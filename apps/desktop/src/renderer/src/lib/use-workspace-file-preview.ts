@@ -10,11 +10,12 @@ type Failure = { status: string; message: string; code?: string }
 
 
 /** Main owns file bytes. A read is admitted only by its original resource and lifecycle. */
-export function useWorkspaceFilePreview(workspaceId: string, path: string, enabled = true, expectedResource?: WorkspaceFilePreviewReadOptions['expectedResource']) {
+export function useWorkspaceFilePreview(workspaceId: string, path: string, enabled = true,
+  expectedResource?: WorkspaceFilePreviewReadOptions['expectedResource'], purpose?: WorkspaceFilePreviewReadOptions['purpose']) {
   const resource = useWorkspaceResourceKey(workspaceId)
   const [attempt, setAttempt] = useState(0)
   const [epoch, setEpoch] = useState(0)
-  const owner = useMemo(() => ({ valid: true, resource }), [resource, path, enabled, attempt, epoch, expectedResource?.hostId, expectedResource?.workspacePath])
+  const owner = useMemo(() => ({ valid: true, resource }), [resource, path, enabled, attempt, epoch, purpose, expectedResource?.hostId, expectedResource?.workspacePath])
   const [loaded, setLoaded] = useState<{ owner: typeof owner; result: ReadyFilePreview } | null>(null)
   const [failed, setFailed] = useState<{ owner: typeof owner; failure: Failure } | null>(null)
   useEffect(() => {
@@ -31,7 +32,8 @@ export function useWorkspaceFilePreview(workspaceId: string, path: string, enabl
       setEpoch(value => value + 1)
     })
     const current = () => !cancelled && owner.valid && workspaceResourceKey(workspaceId) === owner.resource
-    void api.files.readPreview(workspaceId, path, expectedResource ? { expectedResource } : undefined).then(result => {
+    const options = expectedResource || purpose ? { ...(expectedResource && { expectedResource }), ...(purpose && { purpose }) } : undefined
+    void api.files.readPreview(workspaceId, path, options).then(result => {
       if (!current()) return
       if (result.status === 'ready') setLoaded({ owner, result })
       else setFailed({ owner, failure: { ...result,

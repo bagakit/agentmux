@@ -1,5 +1,7 @@
 import type { WorkspaceFilePreviewReadOptions } from '../../../shared/workspace-file-preview'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { OpenWorkspaceFile } from '@agentmux/client-ui/components/AgentMarkdown'
+import { sessionFileResourcePath, type SessionProjectFileContext } from '../lib/session-project-file-context'
 import { usePreviewObjectUrl, useWorkspaceFilePreview } from '../lib/use-workspace-file-preview'
 
 /** Local Markdown image bytes use the same Main authority and resource fence as file media. */
@@ -29,4 +31,24 @@ export function WorkspaceImage({ workspaceId, path, alt, openFile, linked = fals
     </span> : url ? <img src={url} alt={alt} title={title ?? path} onLoad={event => setHeight(event.currentTarget.getBoundingClientRect().height)} onError={() => setFailedUrl(url)} />
       : visible ? <span className="file-markdown-image__loading" role="status">Loading {alt || path}…</span> : null}
   </span>
+}
+
+/** Keep the same origin for the file row and its click, even when a Session is displayed elsewhere. */
+export function withSessionFileThumbnails(open: OpenWorkspaceFile, context: SessionProjectFileContext): OpenWorkspaceFile {
+  const { workspaceId, placement } = context
+  if (context.kind !== 'session' || !workspaceId || !placement) return open
+  const { hostId, path: workspacePath } = placement.resource
+  const renderThumbnail: NonNullable<OpenWorkspaceFile['renderThumbnail']> = (path, image) =>
+    <WorkspaceThumbnail workspaceId={workspaceId} path={sessionFileResourcePath(context, path)}
+      expectedResource={{ hostId, workspacePath }} image={image} />
+  return Object.assign(open, { renderThumbnail })
+}
+
+function WorkspaceThumbnail({ workspaceId, path, expectedResource, image }: {
+  workspaceId: string; path: string; expectedResource: NonNullable<WorkspaceFilePreviewReadOptions['expectedResource']>
+  image: (src: string) => ReactNode
+}) {
+  const { preview } = useWorkspaceFilePreview(workspaceId, path, true, expectedResource, 'thumbnail')
+  const url = usePreviewObjectUrl(preview?.kind === 'image' ? preview : null)
+  return url ? image(url) : null
 }

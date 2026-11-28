@@ -1,7 +1,7 @@
 import type { WorkspaceFileByteRead } from '@agentmux/host/workspace-file-bytes'
 import type { WorkspaceFilePreviewKind } from '@agentmux/editor-extensions/catalog'
 
-export type WorkspaceFilePreviewReadOptions = { expectedRevision?: string; expectedResource?: { hostId: string; workspacePath: string } }
+export type WorkspaceFilePreviewReadOptions = { purpose?: 'thumbnail'; expectedRevision?: string; expectedResource?: { hostId: string; workspacePath: string } }
 
 /** Kinds read as one bounded bytes snapshot. Audio and video stream through their playback lease. */
 export type WorkspaceFileSnapshotKind = Exclude<WorkspaceFilePreviewKind, 'audio' | 'video' | 'book'>

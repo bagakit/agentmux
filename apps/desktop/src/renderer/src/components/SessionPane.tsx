@@ -34,6 +34,7 @@ import { sessionExitPresentation, sessionFrontendPresentation, sessionRecoveryCl
 import { AgentCloseAction } from './AgentCloseAction'
 import { currentContinuitySupervision } from '../lib/continuity-supervision'
 import { workspaceRootForPath } from '../lib/workbench-tabs'
+import { withSessionFileThumbnails } from './WorkspaceImage'
 import { createSessionProjectFileContextSelector, type SessionProjectFileContext } from '../lib/session-project-file-context'
 import { api } from '../lib/api'
 import { useConversationSelfLabel } from '@agentmux/client-ui/platform'
@@ -222,7 +223,7 @@ function observationCleanup(active: RefObject<boolean>) {
 function createProjectFileOpener(selectFileContext: ReturnType<typeof createSessionProjectFileContextSelector>,
   fileContext: SessionProjectFileContext,
   activateFile: ReturnType<typeof useSessionLinkOpening>['activateFile'], setFileLinkIssue: (issue: string) => void) {
-  return (path: string, location?: { line: number; column?: number }, event?: LinkClickModifiers) => {
+  const open = (path: string, location?: { line: number; column?: number }, event?: LinkClickModifiers) => {
     // Freeze the rendered scope and exact display occurrence. Never resolve again from focus.
     if (selectFileContext(useAppStore.getState()) !== fileContext || fileContext.kind === 'unconfirmed') {
       setFileLinkIssue('The rendered file context changed before this click could be confirmed.')
@@ -230,6 +231,7 @@ function createProjectFileOpener(selectFileContext: ReturnType<typeof createSess
     }
     activateFile(path, location, event)
   }
+  return withSessionFileThumbnails(open, fileContext)
 }
 
 function createHistoryResourceReader(hostId: string | undefined, agentSessionId: string) {

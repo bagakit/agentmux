@@ -1205,6 +1205,8 @@ export class WorkspaceFiles {
 
   /** One visible file consumer, one complete bounded snapshot through the existing byte owner. */
   async readPreview(workspace: WorkspaceRecord, requestedPath: string, options: WorkspaceFilePreviewReadOptions & { signal?: AbortSignal } = {}): Promise<WorkspaceFilePreviewResult> {
+    const thumbnail = options.purpose === 'thumbnail'
+    const limit = thumbnail ? 2 * 1024 * 1024 : WORKSPACE_FILE_MAX_BYTES
     try {
       options.signal?.throwIfAborted()
       if (options.expectedResource && (options.expectedResource.hostId !== workspace.hostId || options.expectedResource.workspacePath !== workspace.path))
@@ -1214,12 +1216,17 @@ export class WorkspaceFiles {
       }
       const format = workspaceFilePreviewFormat(requestedPath)
       if (!format) return { status: 'unsupported', message: 'This file format has no built-in bytes preview.' }
+      if (thumbnail && (!options.expectedResource || format.kind !== 'image' || format.sourceEditable)) {
+        return { status: 'unsupported', message: 'Thumbnails require a bitmap in the original Workspace.' }
+      }
       // Audio and video stream by range through their playback lease; a whole-file snapshot is never their path.
       if (format.kind === 'book') return { status: 'unsupported', message: 'Books are read by section from the original file source, not a whole-file snapshot.' }
       if (format.kind === 'audio' || format.kind === 'video') return { status: 'unsupported', message: 'Media plays through its playback stream, not a bytes snapshot.' }
       const resolved = await localExistingPathWithin(workspace, requestedPath)
       if ((await stat(resolved.target)).isDirectory()) return { status: 'directory' }
-      const snapshot = await this.snapshotBytes(workspace, requestedPath, options)
+      const snapshot = thumbnail
+        ? await this.readByteRange(workspace, requestedPath, { ...options, offset: 0, maxBytes: limit, maxFileBytes: limit })
+        : await this.snapshotBytes(workspace, requestedPath, options)
       if (format.kind === 'pdf' && Buffer.from(snapshot.bytes.subarray(0, 5)).toString('ascii') !== '%PDF-') {
         return { status: 'unsupported', message: 'These bytes do not have a PDF header. The original file was kept.' }
       }
@@ -1229,7 +1236,8 @@ export class WorkspaceFiles {
       const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'WORKSPACE_FILE_PREVIEW_UNAVAILABLE'
       const message = error instanceof Error ? error.message : String(error)
       if (code === 'ENOENT') return { status: 'deleted', message: 'This file no longer exists.' }
-      if (code === 'WORKSPACE_FILE_BYTE_LIMIT') return { status: 'too-large', maxBytes: WORKSPACE_FILE_MAX_BYTES, message: 'This file exceeds the 16 MiB preview budget. Open it in a system application to view the original.' }
+      if (code === 'WORKSPACE_FILE_BYTE_LIMIT') return { status: 'too-large', maxBytes: limit,
+        message: thumbnail ? 'This image exceeds the 2 MiB thumbnail budget.' : 'This file exceeds the 16 MiB preview budget. Open it in a system application to view the original.' }
       if (code === 'WORKSPACE_FILE_REVISION_MISMATCH' || code === 'WORKSPACE_FILE_CHANGED_WHILE_READING') return { status: 'changed', message }
       return { status: 'unavailable', code, message }
     }
