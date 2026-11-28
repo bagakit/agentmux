@@ -201,7 +201,7 @@ it('creates a qualified bookmark in the requested Browser using the original rem
   expect(browser).toMatchObject({ id: 'bookmark-browser' })
   const [id, url, workspaceId, profile, mode, viewport, document] = bridge.createBrowser.mock.calls[0]!
   expect([id, workspaceId, profile, mode, viewport]).toEqual(['bookmark-browser', 'workspace', undefined, 'normal', undefined])
-  expect(document).toMatchObject({ capsule: { record: { capsuleId } }, capsuleRemote: source,
+  expect(document).toMatchObject({ agent: null, capsule: { record: { capsuleId } }, capsuleRemote: source,
     capsuleObjectLink: uri, capsuleOrigin: new URL(url).origin })
   expect(acquire).toHaveBeenCalledExactlyOnceWith(source, undefined)
   const status = await new Promise<number | undefined>((resolve, reject) => {

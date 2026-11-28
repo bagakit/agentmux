@@ -73,7 +73,7 @@ async function open(path: string, extra: Partial<Extract<AgentMuxControlRequest,
 function assertCapsuleDocument(regionId: string) {
   expect(create).toHaveBeenCalledExactlyOnceWith(regionId, uri, 'resource', undefined, undefined, undefined, capsuleId)
   expect(nativeCreate).toHaveBeenCalledExactlyOnceWith(regionId, endpoint, 'resource', undefined, 'normal', undefined,
-    { capsule, capsuleOrigin: 'http://127.0.0.1:49152' })
+    { capsule, capsuleOrigin: 'http://127.0.0.1:49152', agent: null })
   expect(api.ui.openObjectLink).not.toHaveBeenCalled()
   expect(api.files.read).not.toHaveBeenCalled()
   fixture.noLifecycle()

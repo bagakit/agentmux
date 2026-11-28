@@ -97,7 +97,8 @@ async function fixture() {
   const create = async (id: string, capsule: CapsuleInspection, url?: string) => {
     expect(capsule.endpoint.status).toBe('available')
     const target = url ?? (capsule.endpoint as { url: string }).url
-    await manager.create(id, target, 'workspace', undefined, 'normal', 'responsive', { capsule })
+    await createCapsuleBrowserDocument({ inspect: capsuleId => owner.call('capsule.inspect', { capsuleId }), browsers: manager },
+      { id, url: target, workspaceId: 'workspace', capsuleId: capsule.record.capsuleId })
     await views.at(-1)!.lastLoad
     return manager.create(id, target, 'workspace')
   }
@@ -272,6 +273,8 @@ const graph=JSON.parse(await readFile(${JSON.stringify(savedPath)},'utf8'));proc
   const cold = JSON.parse(childResult)
   expect(cold.pid).not.toBe(process.pid)
   expect(cold.targets).toEqual([expect.objectContaining({ id: opened.id, objectLink, url: route, status: 'unavailable', capabilities: [] })])
+  expect(cold.targets[0].control).toMatchObject({ owner: 'unknown', agent: null })
+  expect(cold.targets[0].warning).not.toContain('Agent association')
   expect((await manager.release(opened.id, unconfirmed.navigationId)).status).toBe('released')
   expect(manager.resourceTargets(new Map()).find(target => target.id === opened.id)).toMatchObject({ objectLink, url: route })
   await manager.restore(opened.id)
@@ -302,6 +305,7 @@ it('retains the original stable object address through actual Browser target RPC
   expect(cli.code, cli.stderr).toBe(0)
   expect(JSON.parse(cli.stdout).result.targets).toEqual(original.targets)
   expect(original.targets[0]!.control).toEqual(manager.target(opened.id)!.control)
+  expect(original.targets[0]!.control).toMatchObject({ owner: 'human', agent: null, inputIsolation: 'inactive' })
   for (const value of ['http://127.0.0.1:12345/', 'amux://capsule/ID?execute=1', 'amux://capsule/%49D', '', null, 12]) {
     expect(() => parseBrowserTargetsResult({ ...original, targets: [{ ...original.targets[0], objectLink: value }] })).toThrow()
   }
@@ -318,7 +322,7 @@ it('resolves a canonical Capsule address through its original acquisition owner 
   await expect(acquire('stable-browser', uri)).resolves.toMatchObject({ id: 'stable-browser' }); await views[0]!.lastLoad
   expect(create).toHaveBeenCalledExactlyOnceWith('stable-browser', endpoint, 'workspace', undefined, 'normal', 'responsive', {
     capsule: expect.objectContaining({ record: expect.objectContaining({ capsuleId }) }), capsuleOrigin: new URL(endpoint).origin,
-    capsuleOpenOperationIds: ['original-bookmark-open']
+    agent: null, capsuleOpenOperationIds: ['original-bookmark-open']
   })
   expect(manager.target('stable-browser')).toMatchObject({ objectLink: uri, url: endpoint })
   const route = new URL('original/route?q=kept#selection', endpoint).href
@@ -468,6 +472,8 @@ it('retains the original container through external navigation, release and cold
   expect(views).toHaveLength(0)
   await expect(manager.ensure(external.id, async () => saved)).rejects.toThrow('not been resolved')
   const cold = await manager.ensure(external.id, async () => ({ ...saved, capsule: await owner.call('capsule.inspect', { capsuleId: capsule.record.capsuleId }) }))
+  expect(cold.control).toMatchObject({ owner: 'human', agent: null })
+  expect(saved.warning).toBeUndefined()
   expect(cold).toMatchObject({ id: external.id, url: external.url, capsuleActive: false, capsuleId: capsule.record.capsuleId,
     capsuleOpenOperationIds: ['original-open-operation'] })
   const reused = await manager.create(external.id, origin, 'workspace', undefined, undefined, 'responsive', {

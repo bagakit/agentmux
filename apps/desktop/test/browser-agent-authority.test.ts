@@ -65,11 +65,15 @@ describe('Browser exact Agent facts at Core and cold resource boundaries', () =>
     expect(parseBrowserTargetsResult({ targets: [target], coverage: 'complete' }).targets[0]?.control?.agent).toEqual(identity)
     const data = graph.resources['region:region'] as Record<string, any>
     delete data.agent
-    expect(browserColdDescriptor(graph, 'browser')).not.toHaveProperty('agent')
+    const missing = browserColdDescriptor(graph, 'browser')
+    expect(missing).not.toHaveProperty('agent')
+    expect(missing.warning).toContain('Check Agent association')
+    expect(missing.warning).toContain('Choose Agent')
     data.agent = { ...identity, capability: 'must-not-be-persisted' }
     const invalid = browserColdDescriptor(graph, 'browser')
     expect(invalid).toMatchObject({ id: 'browser', url: data.url, warning: expect.stringContaining('association is unconfirmed') })
     expect(invalid).not.toHaveProperty('agent')
+    expect(invalid.warning).toBe(missing.warning)
     expect(coldBrowserTargets(graph, [])[0]?.warning).toContain('association is unconfirmed')
   })
 })
