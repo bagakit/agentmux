@@ -39,7 +39,10 @@ app.whenReady().then(async () => {
       assert.equal(facts.session.control.run.runId, result.baseline.session.control.run.runId, 'Original Run retained')
       assert.deepEqual(counts(facts.calls), counts(result.baseline.calls), 'Status and configuration add no lifecycle/input requests')
       const file = phase + '-' + name + '.png'
-      await fs.writeFile(path.join(evidence, file), (await win.webContents.capturePage()).toPNG())
+      // Request the current composited frame. capturePage can return the previous
+      // workface on the first capture of a background window on macOS.
+      const { data } = await input('Page.captureScreenshot', { format: 'png', fromSurface: true })
+      await fs.writeFile(path.join(evidence, file), Buffer.from(data, 'base64'))
       result.frames.push({ name, file, page: facts.profilePage, theme: facts.theme, dimensions: win.getContentSize(), variant: facts.variant })
     }
     const profile = async () => { await click(button('Profile', 'document.querySelector(".mote-space-frame__header")')); await until('document.querySelector("[data-mote-page=profile]")') }
@@ -114,7 +117,19 @@ app.whenReady().then(async () => {
         const reachable = await read(`(()=>{const e=${button('Resume future checks', 'document.querySelector(".mote-quick-mode-dialog")')},r=e.getBoundingClientRect(),body=e.closest('.mote-quick-mode-dialog__body').getBoundingClientRect(),footer=document.querySelector('.mote-quick-mode-dialog__footer').getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return {details:e.closest('details')!==null,inViewport:r.y>=body.y&&r.bottom<=Math.min(body.bottom,footer.y)&&r.x>=0&&r.right<=innerWidth,hit:e.contains(document.elementFromPoint(x,y)),text:e.closest('[role="status"]')?.textContent}})()`)
         assert.equal(reachable.details, false); assert.equal(reachable.inViewport, true, 'Explicit future recovery is in the first screen'); assert.equal(reachable.hit, true)
         assert.ok(reachable.text.includes('earlier delivery remains unknown'))
-        result.checkedLegacyRecovery.push({ theme, width, ...reachable })
+        const footer = await read(`(() => {
+          const bar = document.querySelector('.mote-quick-mode-dialog__footer')
+          const rect = bar.getBoundingClientRect()
+          const targets = [...bar.querySelectorAll('button')].filter(button => ['Save', 'Cancel'].includes(button.textContent.trim()))
+          return { bottom: rect.bottom, viewport: innerHeight, actions: targets.filter(button => {
+            const r = button.getBoundingClientRect()
+            return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+              button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))
+          }).map(button => button.textContent.trim()) }
+        })()`)
+        assert.ok(footer.bottom <= footer.viewport, JSON.stringify(footer))
+        assert.deepEqual(footer.actions, ['Cancel', 'Save'], 'Both settings actions stay reachable while the pause is explained')
+        result.checkedLegacyRecovery.push({ theme, width, ...reachable, footer })
         await capture('legacy-checked-recovery-' + theme + '-' + (width > 600 ? 'wide' : 'narrow')); await escape()
       }
       win.setContentSize(1180, 820); await read('window.moteInit.theme("dark")')
@@ -241,7 +256,7 @@ app.whenReady().then(async () => {
           assert.equal(target.complete,true,'Target is fully in the actual Dialog viewport');assert.equal(target.hit,true,'Target is not occluded');return target
         }
         await read('window.moteInit.theme("dark");window.moteHeartbeatSurface.variant("quiet")'); await profile(); await refresh()
-        await click(button('Configure heartbeat','document.querySelector(".mote-quick-mode")'))
+        await click(button('Automatic care','document.querySelector(".mote-quick-mode")'))
         await until('document.querySelector(".mote-quick-mode-dialog .mote-heartbeat__report")')
         await click('document.querySelector(".mote-quick-mode-dialog .mote-heartbeat__report summary")')
         result.ideaTarget=await reveal(button('Open Idea',dialog));await capture('report-idea-target-visible')
@@ -260,7 +275,7 @@ app.whenReady().then(async () => {
         for (const field of ['tabs', 'layouts', 'selection']) assert.deepEqual(result.restored[field], seed.original[field], 'Original workface: ' + field)
         result.focusScope = { seed: seed.original.focus, restored: result.restored.focus, globalAgentFocus: 'not-qualified-by-this-draft-fixture' }
         assert.deepEqual(result.restored.session.control, seed.original.session.control)
-        await profile(); await click(button('Configure heartbeat', 'document.querySelector(".mote-quick-mode")'))
+        await profile(); await click(button('Automatic care', 'document.querySelector(".mote-quick-mode")'))
         await until('document.querySelector(".mote-quick-mode-dialog")?.textContent.includes("Check original adoption")')
         const pending = await read('window.moteHeartbeatSurface.pending()')
         assert.deepEqual(pending, seed.pending, 'Frozen complete input restored from original durable owner')
@@ -279,14 +294,14 @@ app.whenReady().then(async () => {
         await profile(); await refresh()
         await until('document.querySelector(".mote-heartbeat__report-summary")')
         await capture('care-report-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
-        await click(button('Configure heartbeat', 'document.querySelector(".mote-quick-mode")'))
+        await click(button('Automatic care', 'document.querySelector(".mote-quick-mode")'))
         await until('document.querySelector(".mote-quick-mode-dialog")')
         await capture('care-settings-' + theme + '-' + (width > 600 ? 'wide' : 'narrow')); await escape()
       }
       win.setContentSize(420,740); await input('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion',value:'reduce' }] })
       await read('window.moteHeartbeatSurface.variant("failed")'); await refresh(); await capture('care-failed-reduced-motion')
       win.setContentSize(1180,820); await read('window.moteInit.theme("dark");window.moteHeartbeatSurface.variant("quiet")'); await refresh()
-      await click(button('Configure heartbeat','document.querySelector(".mote-quick-mode")'))
+      await click(button('Automatic care','document.querySelector(".mote-quick-mode")'))
       const details = 'document.querySelector(".mote-quick-mode-dialog .mote-heartbeat__details summary")'
       await click('document.querySelector(".mote-quick-mode-dialog .mote-heartbeat__report summary")'); await capture('care-report-idea-expanded')
       await click(details)
@@ -359,7 +374,7 @@ app.whenReady().then(async () => {
         await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")'))
         await capture('care-attention-discussion-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
         await click('document.querySelector(".mote-space-frame__header .mote-heartbeat-lamp")', 25)
-      } else await click(button('Configure heartbeat'), 25)
+      } else await click(button('Automatic care'), 25)
       await until('document.querySelector(".mote-quick-mode-dialog [data-mote-maintenance-status=paused]")')
       if (theme === 'dark' && width === 1180) await capture('heartbeat-opening-intermediate', 0)
       await capture('heartbeat-dialog-' + theme + '-' + (width > 600 ? 'wide' : 'narrow'))
@@ -369,7 +384,7 @@ app.whenReady().then(async () => {
     await capture('accepted-profile-dark-wide')
     await read('window.moteReliability.variant("unbound")'); await refresh(); await capture('unbound-profile-dark-wide')
     await input('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    win.setContentSize(420, 740); await click(button('Configure heartbeat')); await capture('unbound-reduced-motion-dark-narrow'); await escape()
+    win.setContentSize(420, 740); await click(button('Automatic care')); await capture('unbound-reduced-motion-dark-narrow'); await escape()
     await read('window.moteReliability.startup()'); await click(button('Discussion', 'document.querySelector(".mote-space-frame__header")'))
     await until(`document.querySelector('[aria-label="Mote startup"]')`)
     await capture('startup-guidance-dark-narrow')

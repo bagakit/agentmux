@@ -36,7 +36,7 @@ app.whenReady().then(async () => {
       win.setContentSize(640, 720); await read('window.moteStartCapture.theme(true)'); await settle()
       await capture('25-executor-setup-draft-narrow')
       await click(`js:[...${panel}.querySelectorAll('button')].find(node=>node.textContent==='配置 Agent')`)
-      await until('document.querySelector(".mote-quick-mode-dialog")?.textContent.includes("Saved settings loaded")', 'Original preferences loaded in actual Quick dialog')
+      await until('document.querySelector(".mote-quick-mode-dialog__footer .primary-button")?.disabled === false', 'Original preferences loaded in actual Quick dialog')
       await click('[aria-label="Executor for new chat"]')
       await until('document.querySelector("[data-value=original-host-executor]")', 'Choices from original preferences rather than client config')
       await capture('26-executor-source-choice-narrow', 'document.querySelector(".mote-quick-mode-dialog")')

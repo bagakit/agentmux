@@ -134,7 +134,7 @@ it.each([['Personality', 'SOUL.md'], ['Memory', 'MEMORY.md'], ['Settings file', 
   }
 )
 
-it('first-use Quick mode saves without a Main and continues to its original welcome without launching or sending', async () => {
+function settingsWithoutMain() {
   const state = useAppStore.getState(), topic = moteTopics[0]!, spaceId = directoryIdentity('local', topic.directoryPath), zoneId = homeZoneId(spaceId)
   useAppStore.setState({ tabs: {}, layouts: { ...state.layouts, [SCRATCH_WORKSPACE_ID]: { ...state.layouts[SCRATCH_WORKSPACE_ID]!, groups: state.layouts[SCRATCH_WORKSPACE_ID]!.groups.map(g => ({ ...g, activeTabId: null, tabOrder: [] })) } },
     spaceZoneBindings: { ...state.spaceZoneBindings, [zoneId]: { workspaceId: SCRATCH_WORKSPACE_ID, spaceId } },
@@ -143,8 +143,16 @@ it('first-use Quick mode saves without a Main and continues to its original welc
     defaults: { executorId: 'fixture' }, source: { resource: { ...params.target.expectedResource, zoneId, zonePath: topic.directoryPath, path: rootPath + '/MOTE.md' }, result: { status: 'deleted' } },
     choices: params.includeChoices === false ? null : { executors: [{ id: 'fixture', name: 'Fixture', providerId: 'fixture' }], conversations: null, destinations: null },
     maintenance: { status: 'unbound', schedule: null, issue: null } }))
-  vi.spyOn(api.motePreferences, 'save').mockImplementation(async params => ({ kind: 'quick', target: params.target, operationId: params.operationId, status: 'saved', message: null,
+  const save = vi.spyOn(api.motePreferences, 'save').mockImplementation(async params => ({ kind: 'quick', target: params.target, operationId: params.operationId, status: 'saved', message: null,
     source: { resource: params.baseline.resource, document: { path: rootPath + '/MOTE.md', content: 'saved', revision }, defaults: effectiveMoteQuickSave(params) } }))
+  return { topic, save }
+}
+function settingsDialog() {
+  return document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+}
+
+it('first-use Quick mode saves without a Main and continues to its original welcome without launching or sending', async () => {
+  const { topic } = settingsWithoutMain()
   await app.mount(); await moteClick(button('Profile')); await moteClick(document.querySelector<HTMLElement>('[aria-label="Mote settings"]')!)
   await vi.waitFor(() => expect(button('Save and continue'), document.querySelector('.mote-quick-mode-dialog')?.textContent).toBeDefined())
   expect(document.querySelector('.mote-quick-mode-dialog [aria-label="Main Agent"]')).toBeNull()
@@ -172,4 +180,67 @@ it('first-use Quick mode saves without a Main and continues to its original welc
   }))
   expect(document.querySelector('[data-mote-space]')?.getAttribute('data-mote-page')).toBe('discussion')
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
+})
+
+it('Mote interaction validates the interval, keeps its failed save near Save and returns to Profile', async () => {
+  const { save } = settingsWithoutMain()
+  const write = save.getMockImplementation()!
+  save.mockImplementationOnce(async params => ({
+    kind: 'quick', target: params.target, operationId: params.operationId, status: 'refused-before-write',
+    source: null, message: 'The original settings need rereading.'
+  }))
+  await app.mount(); await moteClick(button('Profile'))
+  const care = document.querySelector<HTMLButtonElement>('[data-mote-settings-entry="care"]')!
+  const before = useAppStore.getState()
+  await moteClick(care)
+  const settings = settingsDialog()
+  await vi.waitFor(() => expect(settings.querySelector<HTMLButtonElement>('footer .primary-button')?.disabled).toBe(false))
+  expect(button('Save'), 'Automatic care offers Save in the current page').toBeDefined()
+  expect(button('Save and continue'), 'Automatic care never offers first-conversation continuation').toBeUndefined()
+  const interval = settings.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]')!
+  const actual = settings.querySelector('.mote-heartbeat__settings-status')!
+  expect(actual.compareDocumentPosition(interval) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(settings.textContent).not.toContain('Saved settings loaded')
+  await input('Heartbeat interval (minutes)', '0')
+  expect(interval.getAttribute('aria-invalid')).toBe('true')
+  const errorId = interval.getAttribute('aria-describedby')!
+  expect(document.getElementById(errorId)?.closest('.mote-heartbeat__controls')).not.toBeNull()
+  await moteClick(button('Save'))
+  expect(document.activeElement).toBe(interval)
+  expect(save).not.toHaveBeenCalled()
+  await input('Heartbeat interval (minutes)', '43')
+  expect(interval.getAttribute('aria-invalid')).toBeNull()
+  expect(document.getElementById(interval.getAttribute('aria-describedby')!)?.textContent).toContain('30 min')
+  await moteClick(button('Save'))
+  await vi.waitFor(() => expect(settings.querySelector('footer [role="status"]')?.textContent).toContain('original settings need rereading'))
+  expect(interval.value).toBe('43')
+  expect(Object.entries(useLauncherState.getState().drafts).some(([key, value]) => key.startsWith('mote-quick:') && value.moteQuick?.minutes === '43')).toBe(true)
+  await moteClick(button('Reread'))
+  await vi.waitFor(() => expect(settings.querySelector<HTMLButtonElement>('footer .primary-button')?.disabled).toBe(false))
+  save.mockImplementation(write)
+  await moteClick(button('Save'))
+  await vi.waitFor(() => expect(settingsDialog()).toBeNull())
+  expect(save.mock.calls).toHaveLength(2)
+  expect(save.mock.calls[1]![0].values.presence?.intervalMs).toBe(43 * 60000)
+  kept(before)
+  expect(document.activeElement).toBe(care)
+})
+
+it('Mote interaction retries the same original file beside its failed row and keeps settings edits', async () => {
+  const originalOpen = useAppStore.getState().openFile
+  const open = vi.fn<typeof originalOpen>().mockResolvedValueOnce(undefined).mockImplementation(originalOpen)
+  useAppStore.setState({ openFile: open })
+  await app.mount(); await moteClick(button('Profile')); await moteClick(button('Mote settings'))
+  const settings = settingsDialog()
+  await input('Heartbeat interval (minutes)', '43')
+  const personality = [...settings.querySelectorAll('button')].find(node => node.textContent?.startsWith('Personality'))!
+  await moteClick(personality)
+  const feedback = personality.nextElementSibling!
+  expect(feedback.getAttribute('class')).toContain('mote-settings__file-feedback')
+  expect(feedback.querySelector('[role="status"]')?.textContent).toContain('SOUL.md')
+  await moteClick(button('Retry opening SOUL.md'))
+  await vi.waitFor(() => expect(settingsDialog()).toBeNull())
+  expect(open.mock.calls.map(([requested]) => requested)).toEqual([rootPath + '/SOUL.md', rootPath + '/SOUL.md'])
+  expect(Object.values(useLauncherState.getState().drafts).some(value => value.moteQuick?.minutes === '43')).toBe(true)
+  expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })

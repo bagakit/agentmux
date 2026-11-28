@@ -81,7 +81,7 @@ it('keeps the original first message through adjacent setup, selects the Host ch
   expect(button(element, 'Send').disabled).toBe(true)
   expect(element.querySelector('.tiptap')?.textContent).toContain(draft)
   await click(action)
-  await wait(() => expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).toContain('Saved settings loaded'))
+  await wait(() => expect(document.querySelector<HTMLButtonElement>('.mote-quick-mode-dialog__footer .primary-button')?.disabled).toBe(false))
   const field = document.querySelector<HTMLElement>('[aria-label="Executor for new chat"]')!
   await chooseField(field, 'saved')
   expect(field.textContent).toContain('Saved')
@@ -111,7 +111,7 @@ it('keeps the original first message through adjacent setup, selects the Host ch
 it('retains an absent saved Executor when editing unrelated preferences', async () => {
   const m = await original({ executorId: 'retained-original' }), close = vi.fn()
   await mount(<MoteQuickModeDialog scope={m.scope} onOpenPath={async () => false} onClose={close} returnFocus={() => null} />)
-  await wait(() => expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).toContain('Saved settings loaded'))
+  await wait(() => expect(document.querySelector<HTMLButtonElement>('.mote-quick-mode-dialog__footer .primary-button')?.disabled).toBe(false))
   expect(document.querySelector('[aria-label="Executor for new chat"]')?.textContent).toContain('retained-original')
   await click(document.querySelector<HTMLElement>('[aria-label="Check in automatically"]')!)
   await click(button(document.querySelector('.mote-quick-mode-dialog')!, 'Save'))
@@ -139,7 +139,7 @@ it('keeps the draft selection on failed original reads without offering another 
 it('retains the chosen Executor and original file when its Host configuration changes before Save', async () => {
   const m = await original(), close = vi.fn(), before = await readFile(m.f.path, 'utf8')
   await mount(<MoteQuickModeDialog scope={m.scope} onOpenPath={async () => false} onClose={close} returnFocus={() => null} />)
-  await wait(() => expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).toContain('Saved settings loaded'))
+  await wait(() => expect(document.querySelector<HTMLButtonElement>('.mote-quick-mode-dialog__footer .primary-button')?.disabled).toBe(false))
   await chooseField(document.querySelector<HTMLElement>('[aria-label="Executor for new chat"]')!, 'saved')
   const path = join(m.f.h.root, 'configuration.json'), config = JSON.parse(await readFile(path, 'utf8'))
   await writeFile(path, JSON.stringify({ ...config, executors: {} }))

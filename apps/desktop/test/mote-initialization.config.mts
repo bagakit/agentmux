@@ -5,6 +5,11 @@ import { defineConfig } from 'vitest/config'
 import owning from '../scripts/fixtures/mote-navigation-footer/vitest.owning.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'lose-settings-focus': { file: 'MoteDetailsPanel.tsx', before: 'settingsInvoker.current = button', after: 'settingsInvoker.current = null' },
+  'continue-after-care': { file: 'MoteQuickMode.tsx', before: 'const firstConversation = !heartbeatFirst &&', after: 'const firstConversation = !careOnly &&' },
+  'retry-conflicting-heartbeat-immediately': { file: 'mote-heartbeat-reading.ts', before: 'if (sourceChanged && !full)', after: 'if (sourceChanged)' },
+  'skip-interval-focus': { file: 'MoteQuickMode.tsx', before: 'intervalInput.current?.focus({ preventScroll: true })', after: 'void intervalInput' },
+  'wrong-file-on-retry': { file: 'MoteQuickMode.tsx', before: 'onClick={() => void openFile(fileIssue.file)}', after: 'onClick={() => void openFile(MOTE_QUICK_MODE_PATH)}' },
   'wrong-settings-file': { file: 'MoteSettingsSections.tsx', before: 'onClick={() => onOpen(path)}', after: 'onClick={() => onOpen(MOTE_QUICK_MODE_PATH)}' },
   'ignore-priority-edit': { file: 'MoteSettingsSections.tsx', before: 'moteExecutorPriority(props.defaults)', after: 'moteExecutorPriority({ executorId: "fixture" })' },
   'ignore-care-switch': { file: 'MoteQuickMode.tsx', before: 'enabled: event.target.checked', after: 'enabled: presence.enabled' },
@@ -33,4 +38,8 @@ export default defineConfig({ ...owning, root, plugins: [{ name: 'mote-initializ
   { find: /^@agentmux\/terminal-semantics\/headless$/, replacement: resolve(import.meta.dirname, '../../../packages/terminal-semantics/dist/headless.js') },
   { find: /^@agentmux\/identity\/runtime-source$/, replacement: resolve(import.meta.dirname, '../../../packages/identity/dist/runtime-source.js') },
   ...owning.resolve!.alias as import('vite').Alias[]
-] }, test: { ...owning.test, include: ['apps/desktop/test/mote-initialization.test.tsx', 'apps/desktop/test/mote-quick-mode.test.tsx'], testTimeout: 15000 } })
+] }, test: { ...owning.test, include: [
+  'apps/desktop/test/mote-initialization.test.tsx',
+  'apps/desktop/test/mote-quick-mode.test.tsx',
+  'apps/desktop/test/mote-profile-entry.test.tsx'
+], testTimeout: 15000 } })

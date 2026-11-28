@@ -12,7 +12,7 @@ export const mutations={
 
  'drop-safe-input':[reader,[["...(result.input ? { input: result.input } : {})",'...{}']],'^the actual App reads safe input'],
  'borrow-other-report':[report,[['sameInputKey(link.source.inputKey, reference.inputKey) &&','']],'^the original report summary'],
- 'forget-full-request':[quick,[["...(input ? { pending: { input, phase } } : {})",'...{}']],'^explicit guidance adoption'],
+ 'forget-full-request':[quick,[['const pending = requested ? { input: requested } : held','const pending = held']],'^explicit guidance adoption'],
  'new-adoption-operation':[save,[["let input = saved.pending","let input = undefined as typeof saved.pending"]],'^explicit guidance adoption'],
  'resume-after-close':[quick,[["retainDraft(); await checkpointLauncherState()\n      if (lifetime.current !== epoch) return\n      dispatched",'retainDraft(); await checkpointLauncherState()\n      dispatched']],'^closing while the original resume checkpoint'],
  'late-adoption-overwrites-draft':[quick,[["      if (lifetime.current !== epoch) return\n      restored.current = undefined",'      restored.current = undefined']],'^a late adoption resolve'],

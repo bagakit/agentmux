@@ -66,8 +66,8 @@ async function quick() {
   const close = async () => { await act(async () => root.unmount()); container.remove() }
   views.push(close)
   await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]')).not.toBeNull())
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Saved settings loaded'))
   const save = () => document.querySelector<HTMLButtonElement>('.mote-quick-mode-dialog__footer .primary-button')!
+  await vi.waitFor(() => expect(save()?.disabled).toBe(false))
   return { close, onClose, save }
 }
 async function minutes(value: string) {

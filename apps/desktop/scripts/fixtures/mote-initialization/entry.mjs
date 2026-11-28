@@ -38,7 +38,23 @@ const read = path => files[path] === undefined ? { status: 'deleted' } : { statu
 const readPublic = params => { if (params.expectedResource.hostId !== scratch.hostId || params.expectedResource.workspaceId !== scratch.id || params.expectedResource.workspacePath !== scratch.path || params.spaceId !== spaceId || params.zoneId !== zoneId) throw Error('Wrong original controlled Mote resource'); return { resource: resource(params.path), result: read(root + '/' + params.path) } }
 api.files.readPublic = async params => readPublic(params)
 api.files.read = async (workspaceId, path) => { if (workspaceId !== scratch.id) throw Error('Wrong original Workspace'); return read(path) }
+api.files.listPublic = async params => {
+  const owner = params.expectedResource
+  if (params.zoneId !== zoneId || params.spaceId !== spaceId || params.mode !== 'directory' || params.path !== '.' ||
+      owner.hostId !== scratch.hostId || owner.workspaceId !== scratch.id || owner.workspacePath !== scratch.path)
+    throw Error('Expected this Mote’s original directory')
+  const entries = Object.keys(files).map(path => ({
+    path, name: path.slice(root.length + 1), isDirectory: false, isSymlink: false, ignored: false
+  }))
+  return { resource: { ...owner, zoneId, zonePath: absolute, path: root },
+    result: { status: 'directory-listed', entries, complete: true, partialReason: null } }
+}
 api.files.readDirectory = async () => []
+api.goals.execute = async request => {
+  if (request.operation !== 'demand.list') throw Error('Only reading the original goals is expected')
+  return { operation: 'demand.list', demands: [] }
+}
+api.schedule.list = async () => ({ schedules: [], executionScope: 'connected-host' })
 api.files.write = async (workspaceId, input) => {
   if (workspaceId !== scratch.id || files[input.path] === undefined) throw Error('Wrong original write')
   if (revision(files[input.path]) !== input.expectedRevision) return { status: 'conflict', observedRevision: revision(files[input.path]) }

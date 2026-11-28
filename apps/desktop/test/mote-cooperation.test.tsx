@@ -98,7 +98,8 @@ describe('original Mote cooperation Editor and explicit new Launcher', () => {
 
     const write = vi.mocked(api.files.write)
     await app.mount(); await moteClick(button('Profile'))
-    expect(details().querySelector('.mote-behavior-summary select, .mote-behavior-summary textarea')).toBeNull(); expect(details().textContent).toContain('Choose how we work together.')
+    expect(details().querySelector('.mote-behavior-summary select, .mote-behavior-summary textarea')).toBeNull()
+    expect(details().querySelectorAll('[aria-label="Edit behavior settings"]')).toHaveLength(1)
     await studio(); await choices(); await moteClick(action('Extra preferences')); await text('[aria-label="Custom cooperation preferences"]', 'Use concrete examples.'); await moteClick(button('Save'))
     await moteClick(button('Profile'))
     const state = useAppStore.getState(), key = documentKey(SCRATCH_WORKSPACE_ID, path), doc = state.documents[key]!

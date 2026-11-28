@@ -9,7 +9,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useLauncherState, initializeLauncherState } from '../src/renderer/src/lib/launcher-state'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
-import type { MoteQuickPreferencesSaveParams } from '@agentmux/core/mote-preferences'
+import type { MoteQuickPreferencesSaveParams, MoteQuickPreferencesSaveResult } from '@agentmux/core/mote-preferences'
 import { originalMoteHeartbeatReport } from '../src/renderer/src/lib/mote-heartbeat-report'
 
 let app: MoteAppFixture, schedule: ContinuousProgressLoop, page: MoteDialoguePage
@@ -53,7 +53,7 @@ it('keeps the saved conversation and Run visible beside a restored settings draf
     useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id ? { ...session, processState: 'exited' } : session) }))
   })
   const save = vi.spyOn(api.motePreferences, 'save')
-  await moteClick(button('Configure heartbeat', card))
+  await moteClick(button('Automatic care', card))
   const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
   await vi.waitFor(() => expect(dialog.querySelector('.mote-quick-mode__main')?.textContent).toContain('Run ended'))
   const main = dialog.querySelector('.mote-quick-mode__main')!
@@ -112,20 +112,54 @@ it('a later original ref replaces the safe reading without retaining a previous 
   retained()
 })
 it('explicit guidance adoption freezes a complete original request across modal unmount and continues the same operation', async () => {
-  const card = await profile(); await moteClick(button('Configure heartbeat', card))
+  const card = await profile()
+  await moteClick(button('Automatic care', card))
   let dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
   const calls: MoteQuickPreferencesSaveParams[] = []
-  vi.spyOn(api.motePreferences, 'save').mockImplementation(async input => { if (input.kind !== 'quick') throw Error('Wrong fixture owner'); calls.push(structuredClone(input)); throw Error('Original writer response unavailable') })
+  const lostReply = Promise.withResolvers<never>()
+  const confirmedReply = Promise.withResolvers<MoteQuickPreferencesSaveResult>()
+  vi.spyOn(api.motePreferences, 'save').mockImplementation(async input => {
+    if (input.kind !== 'quick') throw Error('Wrong fixture owner')
+    calls.push(structuredClone(input))
+    return calls.length === 1 ? lostReply.promise : confirmedReply.promise
+  })
   await moteClick(button('Use updated guidance', dialog))
   await vi.waitFor(() => expect(calls).toHaveLength(1))
-  const stored = Object.values(useLauncherState.getState().drafts).find(value => value.moteQuick?.pending)?.moteQuick
-  expect(stored?.pending?.input).toEqual(calls[0]); expect(stored?.pending?.phase).toBe('may-have-dispatched')
-  expect(calls[0]?.action?.expectedMain.roleRevision).toBe(role)
-  expect(calls[0]?.values).toEqual(calls[0]?.baseline.defaults)
-  await moteClick(button('Cancel', dialog)); await moteClick(button('Configure heartbeat', card)); dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
-  await vi.waitFor(() => expect(dialog.textContent).toContain('Check original adoption'))
-  await moteClick(button('Check original adoption', dialog)); await vi.waitFor(() => expect(calls).toHaveLength(2))
-  expect(calls[1]).toEqual(calls[0]); retained()
+  const original = calls[0]!, action = original.action!
+  const draftKey = 'mote-quick:' + JSON.stringify(original.target)
+  const pendingInput = () => useLauncherState.getState().drafts[draftKey]?.moteQuick?.pending?.input
+  expect(original.operationId).toBeTruthy()
+  expect(action.expectedMain.roleRevision).toBe(role)
+  expect(original.values).toEqual(original.baseline.defaults)
+  expect(pendingInput()).toEqual(original)
+
+  await moteClick(button('Cancel', dialog))
+  expect(dialog.isConnected).toBe(false)
+  await act(async () => lostReply.reject(Error('Original writer response unavailable')))
+  await moteClick(button('Automatic care', card))
+  dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
+  await vi.waitFor(() => expect(button('Check original adoption', dialog).disabled).toBe(false))
+  expect(calls).toHaveLength(1)
+  expect(pendingInput()).toEqual(original)
+  await moteClick(button('Check original adoption', dialog))
+  await vi.waitFor(() => expect(calls).toEqual([original, original]))
+  expect(pendingInput()).toEqual(original)
+
+  await act(async () => confirmedReply.resolve({
+    kind: 'quick', target: original.target, operationId: original.operationId, status: 'unchanged',
+    source: original.baseline, message: null,
+    maintenanceAdoption: {
+      loopId: action.expectedSchedule.loopId, operationId: original.operationId, requestDigest: 'b'.repeat(64),
+      actor: { kind: 'user', id: 'fixture-user' }, expectedRevision: action.expectedSchedule.revision,
+      oldDefinition: action.expectedDefinition,
+      newDefinition: { intentId: 'updated-definition', operationId: 'updated-definition-operation',
+        baseIntentId: action.expectedDefinition.intentId, guidanceRevision: action.guidanceRevision },
+      guidance: 'Updated original guidance', preparedAt: 4000, publishedAt: 4100, state: 'adopted', issue: null
+    }
+  }))
+  await vi.waitFor(() => expect(pendingInput()).toBeUndefined())
+  expect(calls).toHaveLength(2)
+  retained()
 })
 it('adopting guidance refreshes the original shared card and open dialog without a manual refresh', async () => {
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
@@ -135,7 +169,7 @@ it('adopting guidance refreshes the original shared card and open dialog without
     if (adopted) value.maintenance!.guidance = { ...value.maintenance!.guidance!, currentDefinition: { intentId: 'updated-definition', operationId: 'updated-definition-operation' }, adoptedRevision: 'new-guide' }
     return value
   })
-  const card = await profile(); await moteClick(button('Configure heartbeat', card))
+  const card = await profile(); await moteClick(button('Automatic care', card))
   const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
   await vi.waitFor(() => expect(dialog.querySelector('.mote-heartbeat__guidance-status')?.textContent).toBe('Work cycle adoption not confirmed'))
   vi.spyOn(api.motePreferences, 'save').mockImplementation(async raw => {
@@ -193,7 +227,7 @@ it('closing while the original resume checkpoint is held sends no resume and reo
   schedule.status = 'paused'; schedule.pause = { reason: 'manual', episodeId: 'manual-pause', pausedAt: 2000 }
   const read = vi.mocked(api.motePreferences.read).getMockImplementation()!
   vi.mocked(api.motePreferences.read).mockImplementation(async input => { const result = await read(input); return { ...result, maintenance: { ...result.maintenance!, status: 'paused' } } })
-  const card = await profile(); await moteClick(button('Configure heartbeat', card))
+  const card = await profile(); await moteClick(button('Automatic care', card))
   let release!: () => void
   vi.spyOn(api.ui, 'requestStorageFlush').mockImplementation(() => new Promise<void>(resolve => { release = resolve }))
   const resume = vi.spyOn(api.schedule, 'resume')
@@ -203,16 +237,16 @@ it('closing while the original resume checkpoint is held sends no resume and reo
   expect(held?.operationId).toBeTruthy()
   await moteClick(button('Cancel', document.querySelector('.mote-quick-mode-dialog')!)); await act(async () => release()); await settleMoteApp()
   expect(resume).not.toHaveBeenCalled()
-  await moteClick(button('Configure heartbeat', card)); await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).toContain('Inspect original resume'))
+  await moteClick(button('Automatic care', card)); await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).toContain('Inspect original resume'))
   expect(resume).not.toHaveBeenCalled(); retained()
 })
 it.each(['resolve', 'reject'] as const)('a late adoption %s cannot overwrite a later reopened raw draft', async ending => {
-  const card = await profile(); await moteClick(button('Configure heartbeat', card))
+  const card = await profile(); await moteClick(button('Automatic care', card))
   let finish!: (value: any) => void, fail!: (error: Error) => void, request: MoteQuickPreferencesSaveParams | undefined
   vi.spyOn(api.motePreferences, 'save').mockImplementation(input => { request = input as MoteQuickPreferencesSaveParams; return new Promise((resolve, reject) => { finish = resolve; fail = reject }) })
   await moteClick(button('Use updated guidance', document.querySelector('.mote-quick-mode-dialog')!))
   await vi.waitFor(() => expect(request).toBeDefined())
-  await moteClick(button('Cancel', document.querySelector('.mote-quick-mode-dialog')!)); await moteClick(button('Configure heartbeat', card))
+  await moteClick(button('Cancel', document.querySelector('.mote-quick-mode-dialog')!)); await moteClick(button('Automatic care', card))
   const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!, field = dialog.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]')!
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '47'); field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })) })
   await vi.waitFor(() => expect(Object.values(useLauncherState.getState().drafts).find(value => value.moteQuick?.pending)?.moteQuick?.minutes).toBe('47'))
@@ -250,7 +284,7 @@ it('a typed failed input stays visible beside a quiet statement and its reminder
   retained()
 })
 it('a failed original checkpoint retains the full adoption request without dispatching it', async () => {
-  const card = await profile(); await moteClick(button('Configure heartbeat', card))
+  const card = await profile(); await moteClick(button('Automatic care', card))
   vi.spyOn(api.ui, 'requestStorageFlush').mockRejectedValue(Error('Original device writer unavailable'))
   const save = vi.spyOn(api.motePreferences, 'save')
   await moteClick(button('Use updated guidance', document.querySelector('.mote-quick-mode-dialog')!))
@@ -282,9 +316,9 @@ it.each(['current', 'missing'] as const)('the current work cycle shows its origi
     return { ...value, maintenance }
   })
   await profile()
-  await moteClick(button('Configure heartbeat', document.querySelector('.mote-quick-mode')!))
+  await moteClick(button('Automatic care', document.querySelector('.mote-quick-mode')!))
   const dialog = document.querySelector<HTMLElement>('.mote-quick-mode-dialog')!
-  await vi.waitFor(() => expect(dialog.textContent).toContain('Saved settings loaded'))
+  await vi.waitFor(() => expect(dialog.querySelector<HTMLButtonElement>('footer .primary-button')?.disabled).toBe(false))
   expect([...dialog.querySelectorAll('button')].some(node => node.textContent === 'Use updated guidance')).toBe(false)
   expect(dialog.querySelector('.mote-heartbeat__guidance-status')?.textContent ?? null).toBe(state === 'current' ? 'Current work cycle adopted' : null)
   expect(dialog.textContent).not.toContain('old version'); retained()

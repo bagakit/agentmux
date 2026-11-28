@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { MoteQuickMode } from '../src/renderer/src/components/MoteQuickMode'
+import { MoteDetailsPanel } from '../src/renderer/src/components/MoteDetailsPanel'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -49,7 +49,7 @@ afterEach(async () => {
   await act(async () => root.unmount()); container.remove(); await app.dispose()
   useLauncherState.setState(launcherBaseline, true)
 })
-async function mount() { await act(async () => root.render(<MoteQuickMode scope={{ workspace, topic, rootPath: topic.directoryPath.slice(workspace.path.length + 1) }} active onOpenPath={async () => false} />)); await settleMoteApp() }
+async function mount() { await act(async () => root.render(<MoteDetailsPanel scope={{ workspace, topic, rootPath: topic.directoryPath.slice(workspace.path.length + 1) }} onOpenPath={async () => false} />)); await settleMoteApp() }
 async function openExecutorChoices() {
   await moteClick(container.querySelector<HTMLElement>('[aria-label="Mote settings"]')!)
   await moteClick(document.querySelector<HTMLElement>('.mote-settings__priority summary')!)

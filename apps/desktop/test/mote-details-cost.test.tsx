@@ -6,7 +6,7 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import type { ContinuousProgressLoop, FileReadParams, FileReadResult } from '@agentmux/core'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { createClientUiRoot } from './helpers/client-ui-render'
-import { moteDirectoryListing, moteTopics, defaultAgent, neighborAgent, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
+import { moteDirectoryListing, moteTopics, defaultAgent, defaultTab, neighborAgent, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 import { PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import { SurfaceToolDock } from '../src/renderer/src/components/SurfaceToolDock'
 import { GoalContinuationControl } from '../src/renderer/src/components/GoalContinuationControl'
@@ -27,6 +27,13 @@ vi.mock('@agentmux/client-ui/components/AgentMarkdown', async () => {
 })
 const original = useAppStore.getState(), rootPath = scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)
 const scope = { workspace: scratchWorkspace, topic: moteTopics.find(topic => topic.id === PMO_TEAMS_TOPIC_ID)!, rootPath }
+const conversationScope = {
+  ...scope,
+  topic: { ...scope.topic, quickMode: { status: 'saved' as const, version: 'original-settings', defaults: { conversation: {
+    hostId: defaultAgent.hostId, sessionId: defaultAgent.id, displayWorkspaceId: scratchWorkspace.id,
+    groupId: 'mote-group', tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId,
+  } } } },
+}
 const soul = '# Original fixture SOUL\n' + Array.from({ length: 300 }, (_, index) => `- Saved fact ${index}`).join('\n')
 const notePath = rootPath + '/idea.md'
 const entry = { path: notePath, name: 'idea.md', isDirectory: false, isSymlink: false }
@@ -47,16 +54,17 @@ beforeEach(() => {
   container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container); renders = 0; markdown.renders = 0
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(original, true); vi.restoreAllMocks() })
-async function mount() {
-  await act(async () => root.render(<Profiler id="mote-details" onRender={() => { renders++ }}><MoteDetailsPanel scope={scope} onOpenPath={openPath} onCreateNote={createNote} /></Profiler>))
-  expect(container.querySelector('.mote-details__status')?.textContent).toBe('working')
+async function mount(profileScope = scope) {
+  await act(async () => root.render(<Profiler id="mote-details" onRender={() => { renders++ }}><MoteDetailsPanel scope={profileScope} onOpenPath={openPath} onCreateNote={createNote} /></Profiler>))
+  expect(container.querySelector('.mote-details__identity strong')?.textContent).toBe(profileScope.topic.title)
   expect(container.querySelector('.mote-details__soul')).not.toBeNull()
   expect(api.files.readPublic).toHaveBeenCalled()
   expect(markdown.renders).toBe(0) // A closed native disclosure must not mount the real Markdown consumer.
   renders = 0; markdown.renders = 0
 }
 it('nonempty Details ignores selected Session bookkeeping and never parses closed SOUL Markdown', async () => {
-  await mount()
+  await mount(conversationScope)
+  expect(container.querySelector('.mote-quick-mode__current strong')?.textContent).toBe(defaultAgent.label)
   const parse = vi.spyOn(behavior, 'parseMoteBehaviorDocument')
   for (let index = 0; index < 20; index++) await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id ? { ...session, updatedAt: session.updatedAt + 1, latestOutputBytes: index + 1 } : session) })))
   console.info('T003-fixed-cost', JSON.stringify({ events: 20, commits: renders, behaviorParses: parse.mock.calls.length, closedMarkdownRenders: markdown.renders }))
@@ -66,9 +74,10 @@ it('nonempty Details ignores selected Session bookkeeping and never parses close
 it('Profile keeps the saved topic context on demand and opens its original file without replacing SOUL', async () => {
   const savedScope = { ...scope, topic: { ...scope.topic, summary: 'My original saved project context.' } }
   await act(async () => root.render(<MoteDetailsPanel scope={savedScope} onOpenPath={openPath} onCreateNote={createNote} />))
-  expect(container.textContent).not.toContain(savedScope.topic.summary)
+  expect(container.querySelector('.mote-details__introduction')?.textContent).toContain(savedScope.topic.summary)
   expect(markdown.renders).toBe(0)
   const details = container.querySelector<HTMLDetailsElement>('.mote-details__soul')!
+  expect(details.textContent).not.toContain(savedScope.topic.summary)
   await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
   expect(details.textContent).toContain(savedScope.topic.summary)
   expect(details.textContent).toContain('topic.md · saved context')
@@ -83,7 +92,7 @@ it('Profile keeps the saved topic context on demand and opens its original file 
 it('confirmed empty Profile actions use the original Behavior dialog and Ideas tab', async () => {
   vi.mocked(api.files.listPublic).mockImplementation(async params => moteDirectoryListing(params, rootPath, []))
   await mount()
-  await click('Choose how we work together.')
+  await click('Edit behavior settings')
   expect(document.querySelector('.mote-behavior-dialog')).not.toBeNull()
   const close = document.querySelector<HTMLButtonElement>('[aria-label="Close behavior settings"]')!
   await act(async () => close.click())
@@ -121,11 +130,11 @@ async function input(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelec
 }
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: Error) => void; const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail }); return { promise, resolve, reject } }
 
-it('actual status/source updates remain visible without reparsing the saved behavior', async () => {
-  await mount(); const parse = vi.spyOn(behavior, 'parseMoteBehaviorDocument')
-  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id ? { ...session, status: { state: 'waiting', source: 'user', observedAt: 99 } } : session) })))
-  expect(container.querySelector('.mote-details__status')?.textContent).toBe('waiting')
-  expect(container.querySelector('.mote-details__status .status')?.getAttribute('title')).toBe('waiting · user')
+it('the original conversation name updates without reparsing the saved behavior', async () => {
+  await mount(conversationScope); const parse = vi.spyOn(behavior, 'parseMoteBehaviorDocument')
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id
+    ? { ...session, label: 'The original conversation, renamed' } : session) })))
+  expect(container.querySelector('.mote-quick-mode__current strong')?.textContent).toBe('The original conversation, renamed')
   expect(parse).not.toHaveBeenCalled(); expect(markdown.renders).toBe(0)
 })
 
