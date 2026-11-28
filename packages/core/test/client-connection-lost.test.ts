@@ -91,6 +91,25 @@ describe('AgentMuxClient connection-lost wiring', () => {
     expect((client as unknown as { connected: boolean }).connected).toBe(false)
   })
 
+  it('publishes the failure when explicit retry takes over the same error from a fast attempt', async () => {
+    const client = isolatedClient(), state = internals(client), events = captureEvents(client)
+    let wake!: () => void
+    const held = new Promise<void>(resolve => { wake = resolve })
+    let waits = 0
+    state.reconnectSleep = async () => { if (++waits > 1) await held }
+    state.kernel = fakeKernel({ connect: async () => { throw new Error('same cause') } })
+    try {
+      state.handleConnectionLost(state.connectionEpoch)
+      await vi.waitFor(() => expect(waits).toBe(2))
+      await expect(client.connect()).rejects.toThrow('same cause')
+      expect(events.filter(event => event.type === 'connection-state')).toEqual([
+        expect.objectContaining({ state: 'lost' }),
+        expect.objectContaining({ state: 'retrying', diagnostic: expect.objectContaining({ code: 'CTXMUX_CONNECTION_OBSERVATION_PENDING' }) }),
+        expect.objectContaining({ state: 'retrying', diagnostic: expect.objectContaining({ message: expect.stringContaining('same cause') }) })
+      ])
+    } finally { wake() }
+  })
+
   it('slows recovery after a bounded fast window without flooding consumers', async () => {
     const client = isolatedClient()
     const events = captureEvents(client)
@@ -132,7 +151,7 @@ describe('AgentMuxClient connection-lost wiring', () => {
     const list = vi.fn(async () => [liveRun])
     state.kernel = fakeKernel({ list, isConnected: () => true })
     ;(client as unknown as { open: (epoch: number) => Promise<void> }).open = async () => { (client as unknown as { connected: boolean }).connected = true }
-    ;(state.registry as unknown) = { findByRun: () => undefined, releaseReopenOwner: async () => {} }
+    ;(client as unknown as { runPids: Map<string, number> }).runPids.set(liveRun.runId, liveRun.pid)
 
     state.handleConnectionLost(state.connectionEpoch)
     await vi.waitFor(() => {
@@ -172,7 +191,6 @@ describe('AgentMuxClient 跨成功幸存的抖动预算（半死 daemon）', () 
     state.reconnectSleep = async () => {}
     state.kernel = fakeKernel({ isConnected: () => true })
     ;(client as unknown as { open: (epoch: number) => Promise<void> }).open = async () => { (client as unknown as { connected: boolean }).connected = true }
-    ;(state.registry as unknown) = { findByRun: () => undefined, releaseReopenOwner: async () => {} }
     return { client, events, state }
   }
 
@@ -248,19 +266,10 @@ describe('AgentMuxClient 跨成功幸存的抖动预算（半死 daemon）', () 
     // 跨成功的账永远攒不起来。这条钉住「首次连接也算连接变健康」这个写入点。
     //
     // 这里走的是**真的** `open()`（不像上面几条覆盖掉它），因为要证的恰恰是写入点落在 open 的
-    // 成功尾部：覆盖掉 open 再断言这个字段，等于断言测试自己写的那一行。代价是要把 registry 的
-    // 协作面 fake 齐——那是协作者，不是被测对象。
+    // 成功尾部。用内存 Store 上的实际 registry 完成恢复观察。
     const client = isolatedClient()
     const state = internals(client)
     state.kernel = fakeKernel()
-    ;(state.registry as unknown) = {
-      async releaseReopenOwner() {},
-      async claimStaleLifecycles() { return [] },
-      async load() {},
-      list: () => [],
-      findByRun: () => undefined,
-      isRetiredRun: () => false
-    }
 
     expect(state.connectionHealthySince).toBe(0)
     // 起点必须是**此刻**，不能是任意非零常量。`> 0` 单独一条挡不住这一族：写成 `= 1` 时
@@ -289,14 +298,6 @@ describe('AgentMuxClient 跨成功幸存的抖动预算（半死 daemon）', () 
       // connect 成功，list 失败：wire 通了、daemon 随即不干活。
       list: vi.fn(async () => { throw new Error('stream closed') })
     })
-    ;(state.registry as unknown) = {
-      async releaseReopenOwner() {},
-      async claimStaleLifecycles() { return [] },
-      async load() {},
-      list: () => [],
-      findByRun: () => undefined,
-      isRetiredRun: () => false
-    }
 
     await expect(client.connect()).rejects.toThrow('stream closed')
     expect(state.connectionHealthySince).toBe(0)
@@ -648,8 +649,11 @@ describe('low-frequency recovery preserves original capability', () => {
       expect(connect).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(60_000)
       expect(connect).toHaveBeenCalledTimes(2)
+      // The first failed attempt adds its cause to the initial retry notice.
+      // The second identical result must not create another notice.
       expect(h.events.filter(event => event.type === 'connection-state')).toEqual([
-        expect.objectContaining({ state: 'retrying' })
+        expect.objectContaining({ state: 'retrying' }),
+        expect.objectContaining({ state: 'retrying', diagnostic: expect.objectContaining({ message: expect.stringContaining('offline') }) })
       ])
       available = true
       await vi.advanceTimersByTimeAsync(30_000)
@@ -725,7 +729,7 @@ describe('connection observation failures preserve healthy capabilities', () => 
   it('retains original Hook ingress and input when Session observation fails, and retries that observation', async () => {
     const client = isolatedClient()
     const state = internals(client)
-    const input = vi.fn(async () => ({ run: { acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
+    const input = vi.fn(async (runId: string) => ({ run: { runId, acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
     const kernel = fakeKernel({ input })
     state.kernel = kernel
     const hook = (client as unknown as { hookServer: AgentHookServer }).hookServer

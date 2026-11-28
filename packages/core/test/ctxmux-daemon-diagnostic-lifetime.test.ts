@@ -18,7 +18,7 @@ afterEach(async () => {
 
 async function coldConnect() {
   const directory = await mkdtemp(join(tmpdir(), 'amx-sdk-diagnostic-'))
-  cleanup.push(() => rm(directory, { recursive: true, force: true }))
+  cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }))
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', directory)
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(directory, 'state'))
   const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')

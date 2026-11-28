@@ -90,6 +90,6 @@ export default defineConfig({
     // 见 vitest.setup.ts：把测试夹具跑的 git 与开发者本人的 gitconfig 隔开。
     setupFiles: [join(import.meta.dirname, 'vitest.setup.ts')],
     // Dialog and Menu share the same Radix browser-side dismissal/focus implementations in tests.
-    server: { deps: { inline: [/@radix-ui\//, /\/packages\/[^/]+\/dist\//] } }
+    server: { deps: { inline: [/@ctxmux\/sdk\//, /@radix-ui\//, /\/packages\/[^/]+\/dist\//] } }
   }
 })

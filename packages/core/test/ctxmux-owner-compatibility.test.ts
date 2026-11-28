@@ -86,6 +86,13 @@ describe('Runtime compatibility independent of launch provenance', () => {
     const client = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore() })
     // Only provider discovery is scoped out: this case owns Runtime identity, not CLI installation.
     const overrides = Object.fromEntries(client.catalog().map(entry => [entry.id, join(directory, 'absent', entry.id)]))
+    // Doctor separately probes provider hooks. Let the OS report those exact
+    // absent fixtures while still rejecting every unrequested launch.
+    const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+    processSpies.spawn.mockImplementation((command: string, args: string[], options: import('node:child_process').SpawnOptions) => {
+      expect(Object.values(overrides)).toContain(command)
+      return actual.spawn(command, args, options)
+    })
     try {
       const report = await diagnoseAgentMux({ client, workspacePath: directory,
         env: { HOME: directory, CODEX_HOME: join(directory, 'codex') }, commandOverrides: overrides })
@@ -94,7 +101,7 @@ describe('Runtime compatibility independent of launch provenance', () => {
         protocolVersion: runtime.protocolGeneration, runtimeInstanceId: runtime.daemonInstanceId })
       expect(report.runtime?.ctxmux.serving.sourceCommit).toBeNull()
       expect(report.runtime?.ctxmux.bundled.sourceCommit).toBe(CTXMUX_COMMIT)
-      expect(processSpies.spawn).not.toHaveBeenCalled()
+      for (const [executable] of processSpies.spawn.mock.calls) expect(Object.values(overrides)).toContain(executable)
     } finally { await client.dispose() }
   })
 

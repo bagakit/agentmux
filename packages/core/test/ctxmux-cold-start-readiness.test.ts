@@ -32,6 +32,8 @@ vi.mock('node:fs/promises', async original => {
 import { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 import { CTXMUX_MANIFEST_SHA256, ctxmuxOwnerReceiptPath, defaultCtxmuxStateDirectory } from '../src/runtime-paths.js'
 import { AgentMuxClient } from '../src/client.js'
+import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
+import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
@@ -52,6 +54,7 @@ async function fixture() {
 IFS= read -r command
 case "$command" in
   exit) exit 17 ;;
+  diagnostic) echo "original storage failure" >&2; exit 17 ;;
   withheld-listener) exec "$1" --socket "$3.withheld" --state-dir "$5" --readiness-fd 3 ;;
   closed) exec 3>&-; exec "$1" --socket "$3" --state-dir "$5" ;;
   malformed) printf '{broken\\n' >&3 ;;
@@ -87,6 +90,73 @@ exec "$@"
 }
 
 describe('SDK owns the original durable activation', () => {
+  it('updates runtime.bootstrap after the original delayed child exits, then restores on the next launch', async () => {
+    const h = await fixture()
+    vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(h.directory, 'messages.sqlite'))
+    const client = new AgentMuxClient({ providers: [], store: new AgentMuxMemoryAgentSessionStore() })
+    cleanup.push(() => client.dispose())
+    const fence = { runtimeId: 'test-runtime', ownerInstanceId: 'test-owner' }
+    const host = new AgentMuxHostedRuntimeService(client, null, () => ({ ...fence,
+      protocolVersion: 2, processId: process.pid, availability: 'connected', ctxmux: null }))
+    cleanup.push(() => host.dispose())
+    const read = () => host.call('runtime.bootstrap', { fence, consumerId: 'delayed-child-reader', sessions: 'summary' })
+    await expect(client.connect()).rejects.toMatchObject({ code: 'CTXMUX_STARTUP_PENDING' })
+    await expect(read()).resolves.toMatchObject({ connection: { state: 'retrying', diagnostic: { code: 'CTXMUX_STARTUP_PENDING' } } })
+    await h.launch('diagnostic')
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ connection: { state: 'retrying',
+      diagnostic: { code: 'CTXMUX_UNAVAILABLE', message: expect.stringContaining('original storage failure') } } }))
+    expect(h.children).toHaveLength(1)
+    const retry = client.connect()
+    await vi.waitFor(() => expect(h.children).toHaveLength(2))
+    h.children[1]!.stdin!.write('ready\n')
+    await retry
+    const restored = await host.bootstrap('summary')
+    expect(restored.connection?.state).toBe('restored')
+    expect(restored.connection?.diagnostic).toBeUndefined()
+    expect(h.signals).toEqual([])
+  }, 20_000)
+
+  it('rejoins a late original readiness receipt without waiting for the next scheduled attempt', async () => {
+    const h = await fixture()
+    vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(h.directory, 'messages.sqlite'))
+    const client = new AgentMuxClient({ providers: [], store: new AgentMuxMemoryAgentSessionStore() })
+    cleanup.push(() => client.dispose())
+    await expect(client.connect()).rejects.toMatchObject({ code: 'CTXMUX_STARTUP_PENDING' })
+    await h.launch()
+    await vi.waitFor(async () => expect(client.runtimeIdentity()).toMatchObject({
+      instanceId: (await h.native.runtimeInfo()).daemonInstanceId, ownership: 'owned'
+    }), { timeout: 5_000 })
+    expect(h.children).toHaveLength(1)
+    expect(h.signals).toEqual([])
+  }, 15_000)
+
+  it('does not announce late readiness when the child exits during receipt publication', async () => {
+    const h = await fixture(), controller = new AbortController()
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    cleanup.push(async () => release())
+    boundary.holdReceipt = () => held
+    const ready = vi.fn(), exited = vi.fn()
+    h.adapter.onConnectionAvailable(ready, exited)
+    const first = h.adapter.connect({ signal: controller.signal }).catch(error => error)
+    await vi.waitFor(() => expect(h.children).toHaveLength(1))
+    controller.abort()
+    expect(await first).toMatchObject({ code: 'CONTROL_CANCELLED' })
+    await h.launch()
+    await vi.waitFor(() => expect(boundary.receiptWrites).toBe(1), { timeout: 5_000 })
+    const child = h.children[0]!, done = once(child, 'exit')
+    child.kill('SIGTERM')
+    await done
+    expect(exited).toHaveBeenCalledWith(expect.objectContaining({ code: 'CTXMUX_UNAVAILABLE' }))
+    release()
+    const retry = h.adapter.connect()
+    await vi.waitFor(() => expect(h.children).toHaveLength(2))
+    h.children[1]!.stdin!.write('ready\n')
+    await retry
+    await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(1))
+    expect(h.adapter.identity().daemonInstanceId).toBe((await h.native.runtimeInfo()).daemonInstanceId)
+  }, 15_000)
+
   it('reports the original daemon diagnostic through public Core when the child exits before readiness', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'amx-exit-'))
     cleanup.push(() => rm(directory, { recursive: true, force: true }))
@@ -143,7 +213,7 @@ describe('SDK owns the original durable activation', () => {
     const connecting = h.adapter.connect().catch(error => error)
     await h.launch(command)
     await connecting
-    await vi.waitFor(async () => expect((await h.native.runtimeInfo()).runtimeIdPersistence).toBe('state_dir'))
+    await vi.waitFor(async () => expect((await h.native.runtimeInfo()).runtimeIdPersistence).toBe('state_dir'), { timeout: 5_000 })
     await h.adapter.connect()
     expect(h.adapter.isConnected()).toBe(true)
     expect(h.adapter.runtimeOwnership).toBe('unverified')
@@ -167,7 +237,7 @@ describe('SDK owns the original durable activation', () => {
     expect(await first).toMatchObject({ code: 'CONTROL_CANCELLED' })
     h.adapter.disconnect()
     await h.launch()
-    await vi.waitFor(async () => expect((await h.native.runtimeInfo()).runtimeIdPersistence).toBe('state_dir'))
+    await vi.waitFor(async () => expect((await h.native.runtimeInfo()).runtimeIdPersistence).toBe('state_dir'), { timeout: 5_000 })
     expect(available).not.toHaveBeenCalled()
     await h.adapter.connect()
     expect(h.adapter.isConnected()).toBe(true)

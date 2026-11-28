@@ -1,5 +1,5 @@
 import base from './durable-local-creation.config.mts'
-export default { ...base, test: { ...base.test, include: [
+export default { ...base, test: { ...base.test, server: { deps: { inline: [/@ctxmux\/sdk\//] } }, include: [
   'packages/core/test/ctxmux-live-artifact-independence.test.ts',
   'packages/core/test/ctxmux-owner-compatibility.test.ts',
   'packages/core/test/ctxmux-live-listener-launch.test.ts',
