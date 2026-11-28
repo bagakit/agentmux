@@ -128,6 +128,19 @@ test('rejects a frame gap in the fixed observation after Earlier even when the f
   assert.deepEqual(result.regressions.sort(), ['afterEarlier.frameExcessMs', 'afterEarlier.maxFrameGapMs'])
 })
 
+test('compares adjacent reading and subsequent blocking without inventing a gesture for visible text', () => {
+  const side = (continuationToTextMs, blockingMs) => ({ ...measuredSide(),
+    nextScreen: { continuationToTextMs, phases: { continueReading: { blockingMs: 0 }, afterVisible: { blockingMs } } } })
+  const pairs = [35, 43, 38].map(ms => ({ baseline: side(ms, 0), candidate: side(ms + 20, 65) }))
+  assert.deepEqual(compareReadingTrials(pairs).regressions.sort(), ['afterVisible.blockingMs', 'continuationToTextMs'])
+  pairs[0].candidate = side(null, 0)
+  const mixed = compareReadingTrials(pairs)
+  assert.equal(mixed.metrics.continuationToTextMs, undefined)
+  assert.deepEqual(mixed.regressions, [])
+  const prepared = pairs.map(() => ({ baseline: side(null, 0), candidate: side(null, 65) }))
+  assert.deepEqual(compareReadingTrials(prepared).regressions, ['afterVisible.blockingMs'])
+})
+
 test('still rejects latency and wire regressions with complete frame-phase evidence', () => {
   const pairs = Array.from({ length: 3 }, () => {
     const baseline = measuredSide(), candidate = measuredSide()
