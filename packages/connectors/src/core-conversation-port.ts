@@ -33,12 +33,12 @@ export function createPublicationConversationPort(clients: () => readonly { host
     changes: async (input, signal) => {
       const client = original(input.hostId)
       return await readRoutedConversation(input, request => client.readConversationChanges(request, { signal }),
-        view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }))
+        view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }), signal)
     },
     inspect: async (input, signal) => {
       const client = original(input.hostId)
       return await readRoutedConversation(input, request => client.readAgentConversation(request, { signal }),
-        view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }))
+        view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }), signal)
     },
     observe: async (reference, listener, signal) => {
       const forwarded = forwardConversationInput(reference)
