@@ -31,6 +31,7 @@ import { focusScanAction } from './fixtures/focus-scan-actions'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
 import { NoteFileView } from '../src/renderer/src/components/NoteFileView'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -197,13 +198,24 @@ it.each(['Conversation', 'Message menu', 'Input history'])('saves one selected o
   expect(bookmark).not.toBeNull()
   expect(api.landmarks.list).not.toHaveBeenCalled()
   const daily = recallDailyAddress(new Date())
+  const more = bookmark.closest('.log-turn')?.querySelector<HTMLButtonElement>('.conversation-actions-trigger')
   if (surface === 'Message menu') {
-    await act(async () => bookmark.closest('.log-turn')!.querySelector<HTMLButtonElement>('.conversation-actions-trigger')!.click())
+    await act(async () => more!.click())
     const save = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === '收藏今日日记')!
     expect(save).toBeDefined()
     await act(async () => save.click())
   } else await act(async () => bookmark.click())
   for (let attempt = 0; attempt < 30 && !bookmark.dataset.saved; attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  if (surface === 'Message menu') {
+    const receipt = document.querySelector<HTMLElement>('[role="dialog"][data-capture-result]')!
+    expect(receipt).not.toBeNull()
+    const destination = Object.values(catalog.pages).find(page => page.journalDay === daily.day)
+    expect(destination?.resource).toEqual(resource(daily.path))
+    expect(receipt.textContent).toContain('已保存到「' + destination!.title + '」')
+    expect(document.querySelector('[data-naming]')).toBeNull()
+    await act(async () => receipt.querySelector<HTMLButtonElement>('[aria-label="关闭收藏到今日日记"]')!.click())
+    await act(async () => { await vi.waitFor(() => expect(document.activeElement).toBe(more)) })
+  }
   expect(document.querySelector('.conversation-landmark')).toBeNull()
   expect(bookmark.dataset.saved).toBe('true')
   expect(points).toMatchObject([{ name: 'An idea to keep.', reference: card.reference, routeHostId: scope.hostId }])
@@ -283,21 +295,35 @@ it('writes the chosen original file and projects one exact card from the Noteboo
     onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
   await settle()
   expect(container!.querySelector('.note-recall-heading--source-line')?.textContent).toBe('Original message')
-  const session = composerSession(card.reference.agentSessionId)
-  const focus = vi.fn(() => true), reveal = vi.fn(async () => ({ kind: 'located' as const }))
   const navigation = workbench.useAppStore.getState()
+  // The durable conversation identity can be presented under a different local Session ID.
+  const session = composerSession('presented-agent')
+  const location = { displayWorkspaceId: workspace.id, groupId: 'source-group', tabId: 'source-tab', regionId: 'source-region' }
+  const tab = createWorkbenchTab(location.tabId, { kind: 'agent', phase: 'attached', regionId: location.regionId, workspaceId: workspace.id, sessionId: session.id })
+  const focus = vi.fn(navigation.focusExecutionSession), reveal = vi.fn(navigation.revealConversationItem)
   try {
-    workbench.useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, hostId: card.routeHostId } }],
-      focusExecutionSession: focus, revealConversationItem: reveal, setMainSurface: vi.fn() })
+    workbench.useAppStore.setState({
+      sessions: [{ ...session, control: { ...session.control, hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId } }],
+      tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout(location.groupId, [tab.id]) },
+      activeWorkspaceId: workspace.id, workbenchSpaceSelection: null, mainSurface: 'recall',
+      focusExecutionSession: focus, revealConversationItem: reveal
+    })
     const source = container!.querySelector<HTMLAnchorElement>('.note-recall-heading--source-line a[title="Recall source"]')!
     await act(async () => source.click())
-    expect(focus).toHaveBeenCalledWith(card.reference.agentSessionId)
-    expect(reveal).toHaveBeenCalledWith(card.reference, card.routeHostId)
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(card.reference, card.routeHostId, expect.any(Function))
+    expect(focus).toHaveBeenCalledExactlyOnceWith(session.id, location)
+    const state = workbench.useAppStore.getState()
+    expect(state.mainSurface).toBe('agents')
+    expect(state.conversationRevealIntent).toMatchObject({
+      itemRef: card.reference, routeHostId: card.routeHostId, presentationSessionId: session.id, reference: location
+    })
+    expect(state.conversationRevealIntent!.isCurrent()).toBe(true)
+    await act(async () => state.conversationRevealIntent!.complete({ kind: 'located' }))
+    await expect(reveal.mock.results[0]!.value).resolves.toEqual({ kind: 'located' })
   } finally {
-    workbench.useAppStore.setState({ sessions: navigation.sessions, focusExecutionSession: navigation.focusExecutionSession,
-      revealConversationItem: navigation.revealConversationItem, setMainSurface: navigation.setMainSurface })
+    workbench.useAppStore.getState().conversationRevealIntent?.complete({ kind: 'cancelled' })
+    workbench.useAppStore.setState(navigation, true)
   }
-
 })
 
 it('creates one default Daily per local day and appends different cards to its original file', async () => {
