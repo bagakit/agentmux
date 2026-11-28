@@ -490,6 +490,51 @@ it('binds outline reads to changed source coverage even at the same cut', async 
     nativeSource: { providerId: 'claude', nativeSessionId: 'another-source' } })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
 })
 
+it.each([false, true])('keeps the live outline cut on adjacent history unless the source fails (unavailable: %s)', async unavailable => {
+  const step = (id: string) => ({ type: 'assistant', uuid: id, sessionId: 'native-main',
+    message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'inspect', input: { id } }] } })
+  const f = await nativeHistoryFixture('claude', jsonl([step('older-step'), native('boundary'), step('current-step'), native('tail')]))
+  closes.push(f.close)
+  const { rpc, ref } = await localReader(f)
+  const inspect = (request: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', request)
+  const input = { ...ref, inputProjection: 'committed' as const, processDetails: 'outline' as const, limit: 100 }
+  const initial = completeOutlinePage(await settledConversationOpening(inspect, { ...input, retainLatest: true, limit: 2 }))
+  const [group] = outlineGroups(initial)
+  expect(group?.count).toBe(1)
+  const source = initial.scope.sources.find(value => value.kind === 'native')!
+  await appendFile(f.path, jsonl([native('append')]))
+  const live = completeOutlinePage(await rpc.call('agent.conversation.changes', { ...input, source,
+    view: requestRelativeConversationView(initial.window.view!), checkpoint: initial.window.checkpoint }), initial)
+  expect(outlineGroups(live)[0]).toBe(group)
+  expect(live.coverage.find(row => row.source.kind === 'native')!.current).toBe('complete-through-cut')
+  const cost = probe(); Reflect.set(globalThis, '__amuxConversationCost', cost)
+  if (unavailable) await rename(f.path, f.path + '.retained')
+  let adjacent: AgentConversationReadPage
+  try { adjacent = await inspect({ ...input, cursor: requestRelativeConversationView(live.window.navigation.older!) }) }
+  finally { if (unavailable) await rename(f.path + '.retained', f.path) }
+  const expanded = completeOutlinePage(adjacent, live), [current, older] = outlineGroups(expanded)
+  expect(expanded.window.checkpoint).toEqual(live.window.checkpoint)
+  expect(expanded.coverage.find(row => row.source.kind === 'native')!.current).toBe(unavailable ? 'unavailable' : 'partial')
+  expect(cost.groupSignatures).toBe(1)
+  expect(adjacent.items.filter(entry => entry.kind === 'group')).toHaveLength(1)
+  const child = (cursor: string) => inspect({ ...ref, cursor, processDetails: 'deferred' })
+  const original = await child(group!.read)
+  expect(original.window.checkpoint).toEqual(initial.window.checkpoint)
+  expect(original.coverage).toEqual(initial.coverage)
+  expect(completeOutlinePage(original).units[0]!.records[0]!.reference!.source.recordId).toBe('current-step')
+  if (unavailable) {
+    expect(current!.read).not.toBe(group!.read)
+    expect((await child(current!.read)).coverage).toEqual(expanded.coverage)
+  } else {
+    expect(current).toBe(group)
+    expect(adjacent.items).toContainEqual({ kind: 'base', from: 0, count: live.window.itemCount })
+    const page = await child(older!.read)
+    expect(page.window.checkpoint).toEqual(live.window.checkpoint)
+    expect(page.coverage).toEqual(expanded.coverage)
+    expect(completeOutlinePage(page).units[0]!.records[0]!.reference!.source.recordId).toBe('older-step')
+  }
+})
+
 it('reuses an adjacent outline at the same cut and replaces just the span that gains a visible peer', async () => {
   const { rpc, write, input, inspect, child } = await outlineFixture()
   await write('older', 1, 'step'); await write('boundary', 2)
