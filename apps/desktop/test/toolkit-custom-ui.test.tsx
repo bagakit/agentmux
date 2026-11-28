@@ -146,7 +146,7 @@ describe('Toolkit visible reader and shared selection',()=> {
     expect(add).toHaveBeenCalledTimes(1)
     const [id,value]=add.mock.calls[0]!
     expect(isObjectId(id)).toBe(true)
-    expect(value).toEqual({name:'Local summary',icon:'terminal',enabled:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("fixed"),script:"console.log('Hello from your toolkit')\n",args:[],actions:[]})
+    expect(value).toEqual({name:'Local summary',icon:'terminal',enabled:true,autoStart:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("fixed"),script:"console.log('Hello from your toolkit')\n",args:[],actions:[]})
     expect(onRunTool).not.toHaveBeenCalled()
     expect(save.disabled).toBe(true)
   })
@@ -346,7 +346,7 @@ describe('Toolkit visible reader and shared selection',()=> {
     expect(confirm.isConnected).toBe(true)
     await act(async()=>confirm.click())
     expect(onRemoveTool).toHaveBeenCalledTimes(1)
-    expect(onRemoveTool).toHaveBeenCalledWith('__proto__',{name:'__proto__',icon:'terminal',enabled:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("work"),script:'console.log(1)',args:[]})
+    expect(onRemoveTool).toHaveBeenCalledWith('__proto__',{name:'__proto__',icon:'terminal',enabled:true,autoStart:true,statusBar:'icon',workspacePath:_hygiene_fixturePath("work"),script:'console.log(1)',args:[]})
     expect(dom.container.querySelector('[data-tool-editor="__proto__"]')).toBeNull()
   })
 })

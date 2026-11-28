@@ -7,6 +7,7 @@ import { AgentMuxError, AgentMuxFileAgentSessionStore } from '@agentmux/core'
 import type { CtxmuxRunAdapter } from '../../../packages/core/src/ctxmux-run-adapter.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { ToolkitReceiptStore } from '../src/main/toolkit-receipt-store.js'
+import { RuntimeController } from '../src/main/runtime-controller.js'
 import type { ToolkitScriptSnapshot, ToolkitToolFields } from '@agentmux/core/control'
 import { unwrapSessionObservationResult } from '../src/shared/session-observation-result.js'
 import type { SessionAttachResult } from '../src/shared/contracts.js'
@@ -355,6 +356,29 @@ it('loads a real TUI through public CLI and shares the ordinary terminal attachm
   await until(async () => expect(await inspect()).toMatchObject({ admission: null, latestConfirmed: { run, state: 'stopped', text: '' } }))
   expect((await main.core.runtimeSubject({ kind: 'terminal-run', runId: run.runId })).run.state).not.toBe('running')
   await record('tui-public-terminal', { definition, originalRun: run, originalExecution: execution.executionId, reopenedRun: reopened.session.control.run, outputOverBudget: true, terminalRetained: true })
+})
+
+it('resumes an offline Main startup from the local Core transport without a Toolkit read or a second TUI', async () => {
+  const main = await nativeMain()
+  await add(main)
+  const original = (await inspect()).admission!
+  const runId = original.run!.runId
+  const before = await main.sdk.status(runId)
+  const open = vi.spyOn(RuntimeController.prototype, 'toolkitRunPort').mockRejectedValueOnce(new Error('Transport temporarily unavailable'))
+  await main.restart()
+  await until(() => expect(open).toHaveBeenCalledOnce())
+  const status = vi.spyOn(main.core, 'runtimeSubject')
+  const create = vi.spyOn(main.core, 'createPreparedTerminal')
+  const scan = vi.spyOn(main.core, 'listRuns')
+  main.core.disconnect()
+  await main.core.connectRuntime()
+  await until(() => expect(status).toHaveBeenCalledWith({ kind: 'terminal-run', runId }))
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(await main.sdk.status(runId)).toMatchObject({ id: runId, pid: before.pid, state: { type: 'running' } })
+  expect(scan).not.toHaveBeenCalled()
+  expect(create).not.toHaveBeenCalled()
+  expect(await inspect()).toMatchObject({ state: 'running', admission: { executionId: original.executionId, run: original.run } })
+  await stop(main, original.executionId)
 })
 
 it('normal Main disposal and reconstruction reconnects the exact TUI and does not restart on configuration saves', async () => {
