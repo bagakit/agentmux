@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { moteConnectionBaseline } from '@agentmux/core/mote-preferences'
-import type { ConnectionConfig } from '@agentmux/core/connections'
+import { createClientUiRoot } from './helpers/client-ui-render'
+import { ConnectionBotList } from '../src/renderer/src/components/settings/ConnectionBotList'
+import type { ConnectionConfig, ConnectionRecord } from '@agentmux/core/connections'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { moteBotUi } from './fixtures/mote-bot-ui'
@@ -61,6 +63,27 @@ it('manages the exact same-name bot, then explicitly selects a Mote and saves on
   expect(document.querySelector('[data-mote-identity]'), 'unselected Motes do not fill the bot library').toBeNull()
   for (const id of [firstId, secondId]) expect(record(id).textContent).toContain(application(id).appId)
   await ready(() => expect(record(firstId).querySelector('[data-identity-motes]')?.textContent).toContain('new groups'))
+  const search = document.querySelector<HTMLInputElement>('[aria-label="Find saved bots"]')!
+  expect(search, 'multiple original applications support local filtering').not.toBeNull()
+  const calls = f.connectionCalls.mock.calls.length
+  const filter = async (value: string) => act(async () => {
+    search.focus()
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await filter('same BOT')
+  expect(document.querySelectorAll('.connector-bot-list [data-connection]')).toHaveLength(2)
+  await filter('unrelated identity')
+  expect(document.querySelector('.connector-bot-list [data-connection]')).toBeNull()
+  expect(document.querySelector('[aria-label="Saved bots"]')?.textContent).toContain('No matching saved bots')
+  expect(document.querySelector('.connector-library-empty')).toBeNull()
+  await act(async () => { search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  expect(search.value).toBe('')
+  expect(document.activeElement).toBe(search)
+  await filter('  ' + application(secondId).appId.toUpperCase() + '  ')
+  expect(record(firstId), 'App ID narrows the original same-name list').toBeNull()
+  expect(record(secondId)).not.toBeNull()
+  expect(f.connectionCalls.mock.calls.length).toBe(calls)
   const requested = record(secondId).querySelector<HTMLButtonElement>('.connector-record__open')!
   expect(requested.getAttribute('aria-label')).toContain(application(secondId).appId)
   await act(async () => requested.click())
@@ -87,10 +110,11 @@ it('manages the exact same-name bot, then explicitly selects a Mote and saves on
   await f.click('Choose existing bot')
   const choice = document.querySelector<HTMLElement>('[aria-label="Mote chat bot"]')!
   await act(async () => { choice.focus(); choice.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await ready(() => expect(document.querySelectorAll('[role="menuitemradio"]').length).toBeGreaterThanOrEqual(3))
-  const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(node => node.textContent?.includes(application(secondId).appId))!
+  await ready(() => expect(document.querySelectorAll('.mote-connection-dialog__choices [role="option"]').length).toBeGreaterThanOrEqual(3))
+  const option = [...document.querySelectorAll<HTMLElement>('.mote-connection-dialog__choices [role="option"]')].find(node => node.textContent?.includes(application(secondId).appId))!
   expect(option).toBeDefined(); expect(option.getAttribute('aria-disabled')).not.toBe('true')
   await act(async () => option.click())
+  expect(document.querySelector('[data-connection-observation]')?.textContent, 'confirm same-name identity before saving').toContain(application(secondId).appId)
   expect(await fileEffects()).toEqual(before.fileEffects)
   await f.click('Use this bot')
   await ready(() => expect(f!.saves).toHaveBeenCalledTimes(1))
@@ -122,3 +146,39 @@ it('manages the exact same-name bot, then explicitly selects a Mote and saves on
   expect(f.creationCount).toBe(0)
   expect(useAppStore.getState().agentComposerDrafts['library-retained-agent']).toBe('Keep the original unsent draft')
 }, 30_000)
+
+it('distinguishes the same App ID by service instance and keeps single, unavailable and empty views distinct', async () => {
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createClientUiRoot(host)
+  const onManage = vi.fn()
+  const bot = (issuer: string): ConnectionRecord => ({
+    config: { label: 'Research', adapterId: 'custom', application: { domain: 'chat.example', appId: 'same-app', issuer },
+      connectionId: issuer, enabled: true, credentialRef: 'private-ref' },
+    revision: 1,
+    observation: { authentication: { state: 'unknown' }, transport: { state: 'unknown' }, intake: { state: 'unknown' }, delivery: { state: 'unknown' } }
+  })
+  const first = bot('north.example'), second = bot('south.example')
+  const show = async (records: ConnectionRecord[], issue = '') => act(async () => {
+    root.render(<ConnectionBotList records={records} readings={null} listIssue={issue} onManage={onManage} />)
+  })
+  try {
+    await show([], 'Unknown')
+    expect(host.querySelector('.connector-library-empty')).toBeNull()
+    await show([])
+    expect(host.querySelector('.connector-library-empty')).not.toBeNull()
+    await show([first])
+    expect(host.querySelector('input')).toBeNull()
+    await show([first, second], 'Refresh failed')
+    const field = host.querySelector('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'SOUTH')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const matches = host.querySelectorAll<HTMLButtonElement>('.connector-record__open')
+    expect(matches, 'specific service instance finds only its own bot').toHaveLength(1)
+    expect(matches[0]?.textContent).toContain('south.example')
+    await act(async () => matches[0]!.click())
+    expect(onManage).toHaveBeenCalledWith(second)
+    expect(onManage).toHaveBeenCalledTimes(1)
+  } finally { await act(async () => root.unmount()); host.remove() }
+})

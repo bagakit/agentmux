@@ -11,7 +11,7 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ width: 1380, height: 980, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
     win.webContents.on('console-message', message => { if (message.level === 'error') result.consoleErrors.push({ message: message.message, source: message.sourceId, line: message.lineNumber }) })
     await win.loadFile(html, mode ? { query: { mode } } : undefined)
-    const { read, until, settle, click } = nativeRendererInput(win, result.interactions, '')
+    const { read, until, settle, click, type, press } = nativeRendererInput(win, result.interactions, '')
     let channel = 'lark'
     const pane = () => '[data-settings-pane="' + channel + '"]:not([hidden])'
     const action = (label, within = pane()) => 'js:[...document.querySelectorAll(' + JSON.stringify(within + ' button') + ')].find(node=>node.textContent.trim()===' + JSON.stringify(label) + ')'
@@ -39,6 +39,54 @@ app.whenReady().then(async () => {
     await until('window.channelSettingsProof?.ready')
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     win.showInactive(); win.focus(); win.webContents.focus(); await until('document.hasFocus()')
+    if (mode === 'bot-filter') {
+      const search = pane() + ' [aria-label="Find saved bots"]'
+      const ids = () => read(`[...document.querySelectorAll(${JSON.stringify(pane() + ' .connector-bot-list [data-connection]')})].map(node => node.dataset.connection)`)
+      const requests = () => read('window.channelSettingsProof.facts().calls.filter(call => call.method.startsWith("connection.")).length')
+      const focused = () => read('document.activeElement===document.querySelector(' + JSON.stringify(search) + ')')
+      await show('lark', 'normal', false)
+      const all = await ids(), initial = await requests()
+      await type(search, 'research')
+      assert.deepEqual(await ids(), all.filter(id => id !== 'feishu-paused'))
+      await capture('bot-filter-same-name')
+      await press('Escape')
+      assert.deepEqual(await ids(), all)
+      assert.ok(await focused())
+      assert.equal(await requests(), initial)
+      await show('lark', 'normal', true)
+      const before = await requests()
+      await type(search, 'no matching application')
+      assert.deepEqual(await ids(), [])
+      await capture('bot-filter-empty')
+      await click(pane() + ' [aria-label="Clear bot search"]')
+      assert.ok(await focused())
+      assert.deepEqual(await ids(), all)
+      await type(search, 'APPLICATION_1')
+      assert.deepEqual(await ids(), ['feishu-incomplete'])
+      await capture('bot-filter-id')
+      assert.equal(await requests(), before)
+      await click(pane() + ' [data-connection="feishu-incomplete"] .connector-record__open')
+      await until('document.querySelector(' + JSON.stringify(pane() + ' [data-connection-editor]') + ')?.textContent.includes("cli_preview_application_1")')
+      await show('lark', 'normal', true)
+      await click(pane() + ' [data-mote-directory]')
+      await until('document.querySelectorAll(' + JSON.stringify(pane() + ' [data-mote-identity]') + ').length===6')
+      await click(pane() + ' [aria-label="View bot for Research companion"]')
+      await until('document.querySelector(' + JSON.stringify(pane() + ' [data-connector-mote-detail]') + ')')
+      await click(pane() + ' [aria-label="Mote chat bot"]')
+      const choices = 'document.querySelector(".mote-connection-dialog__choices")?.textContent'
+      await until(choices + '.includes("cli_preview_application_1")')
+      assert.match(await read(choices), /cli_preview_application_0/)
+      await capture('bot-filter-mote')
+      await press('Escape')
+      await until('!document.querySelector(".mote-connection-dialog__choices")')
+      await until('document.querySelector(' + JSON.stringify(pane() + ' [data-connection-observation]') + ')?.textContent.includes("cli_preview_application_0")')
+      await capture('bot-filter-selected')
+      result.facts = await read('window.channelSettingsProof.facts()')
+      assert.deepEqual(result.facts.errors, [])
+      assert.equal(result.facts.draft, 'Keep this original conversation draft.')
+      result.passed = true
+      return
+    }
     if (mode === 'query-reactions') {
       for (const [key, adapter, narrow] of [['lark', 'feishu', false], ['discord', 'discord', true]]) {
         await show(key, 'normal', narrow)

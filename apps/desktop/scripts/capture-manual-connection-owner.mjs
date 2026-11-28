@@ -11,10 +11,11 @@ import { aliases, browserInstalledDependency, desktopRequire, root } from './fix
 
 const controls = process.argv.includes('--platform-controls')
 const reactions = process.argv.includes('--query-reactions')
-const library = process.argv.includes('--channel-library') || controls || reactions
+const botFilter = process.argv.includes('--bot-filter')
+const library = botFilter || process.argv.includes('--channel-library') || controls || reactions
 const fixtureName = library ? 'channel-settings' : 'manual-connection-owner'
 const fixture = resolve(root, 'apps/desktop/scripts/fixtures', fixtureName)
-const evidenceRoot = reactions ? '.bagakit/connector-reaction-flow/visual' : controls ? '.local/group-readiness/platform-controls-visual' : library ? '.local/group-readiness/channel-settings-visual' : '.local/channel-protocol/host-owned-channels/manual-owner-preview'
+const evidenceRoot = botFilter ? '.local/channel-bot-filter' : reactions ? '.bagakit/connector-reaction-flow/visual' : controls ? '.local/group-readiness/platform-controls-visual' : library ? '.local/group-readiness/channel-settings-visual' : '.local/channel-protocol/host-owned-channels/manual-owner-preview'
 const main = controls ? 'controls-main.cjs' : 'main.cjs'
 const evidence = resolve(root, evidenceRoot, 'runs', randomUUID()), temporary = await mkdtemp(resolve(tmpdir(), 'amux-manual-connection-owner-'))
 await mkdir(evidence, { recursive: true })
@@ -48,11 +49,11 @@ try {
     } } }], build: { target: 'esnext', outDir: compiled, emptyOutDir: true } })
   receipt.compiled = Object.fromEntries(await Promise.all((await readdir(compiled, { recursive: true })).filter(name => /\.(?:html|js|css)$/u.test(name)).map(async name => [name, sha(await readFile(resolve(compiled, name)))])))
   const visual = resolve(evidence, 'visual'); await mkdir(visual)
-  const lines = [], execution = await runProbeProcess(desktopRequire('electron'), [resolve(fixture, main), resolve(compiled, 'index.html'), temporary, visual, ...(reactions ? ['query-reactions'] : [])], { cwd: root, temporaryRoot: temporary, env, timeoutMs: 60000, onLine: line => lines.push(line) })
+  const lines = [], execution = await runProbeProcess(desktopRequire('electron'), [resolve(fixture, main), resolve(compiled, 'index.html'), temporary, visual, ...(botFilter ? ['bot-filter'] : reactions ? ['query-reactions'] : [])], { cwd: root, temporaryRoot: temporary, env, timeoutMs: 60000, onLine: line => lines.push(line) })
   await writeFile(resolve(visual, 'capture.log'), lines.join('\n'))
   const render = JSON.parse(await readFile(resolve(visual, 'render.json'), 'utf8'))
   assert.equal(execution.exitCode, 0, JSON.stringify(render.failure)); assert.equal(render.passed, true)
-  assert.equal(render.frames.length, reactions ? 2 : controls ? 4 : library ? 8 : 6)
+  assert.equal(render.frames.length, botFilter ? 5 : reactions ? 2 : controls ? 4 : library ? 8 : 6)
   receipt.render = render; receipt.images = Object.fromEntries(await Promise.all(render.frames.map(async file => [file, sha(await readFile(resolve(visual, file)))])))
   if (library) for (const [file, expected] of Object.entries(receipt.inputs)) assert.equal(sha(await readFile(resolve(root, file))), expected, 'A loaded source changed during capture: ' + file)
   receipt.passed = true
