@@ -18,7 +18,7 @@ const changedNative = { shell: 'original', ctxmux: 'new' }
 
 // Execute the command, route, source fence, build and installation dispatch together.
 // Only external build, signing, bundle assembly and live installation use private stand-ins.
-async function runUpdate({ command = 'update:local', argv = [], before = installed, after = changedShell, staged = false, drift = false }) {
+async function runUpdate({ command = 'update:local', argv = [], before = installed, after = changedShell, staged = false, drift = false, image = 'current' }) {
   const root = await mkdtemp(join(tmpdir(), 'agentmux-update-command-'))
   try {
     const checkout = join(root, 'checkout'), app = join(checkout, 'apps/desktop'), scripts = join(app, 'scripts')
@@ -30,6 +30,8 @@ async function runUpdate({ command = 'update:local', argv = [], before = install
     for (const file of ['update-local.mjs', 'update-renderer.mjs', 'local-update-route.mjs', 'package-identity.mjs']) {
       await cp(join(desktop, 'scripts', file), join(scripts, file))
     }
+    await writeFile(join(scripts, 'package-runtime-upgrade.mjs'),
+      `export async function inspectInstalledRuntimeImage() { return { status: ${JSON.stringify(image)} } }`)
     await cp(join(desktop, 'src/shared/update-policy.ts'), join(app, 'src/shared/update-policy.ts'))
     await symlink(join(desktop, 'node_modules'), join(app, 'node_modules'))
     const source = await readFile(join(desktop, 'scripts/package-macos.mjs'), 'utf8')
@@ -86,6 +88,8 @@ async function runUpdate({ command = 'update:local', argv = [], before = install
 for (const [label, options, expectedIntent] of [
   ['shell changed', {}, 'full'],
   ['first loader adoption', { before: 'absent' }, 'full'],
+  ['old serving image after UI-only installation', { after: installed, image: 'different' }, 'full'],
+  ['reviewed Runtime change', { after: changedNative, argv: ['--runtime-reviewed=review.json'] }, 'full'],
   ['Native explicitly deferred', { after: changedNative, argv: ['--ui-only'] }, 'ui-only'],
   ['explicit App installation even with matching identities', { after: installed, argv: ['--ui-only'] }, 'ui-only']
 ]) {

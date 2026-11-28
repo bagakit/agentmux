@@ -92,6 +92,7 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
   const pid = process.pid, uid = process.getuid!(), birth = ("" + (pid) + " " + (uid) + (" " + _hygiene_fixturePsBirth(23751753000)))
   const run = { id: 'original-run', pid: 12345, backend: 'pty', acceptedInputBytes: 2, outputBytes: 50 }
   let signalled = false, mapped = binaries[0]!, currentLock = lock
+  let mappedName: string | undefined
   let extraLock = false, wrongInode = false, changeBirth = false, mappingReads = 0
   const startSeconds = String(Math.floor(Date.now() / 1000))
   let startMicroseconds = 123456, kernelReads = 0, insideBirthDrift = false, missingBirth = false, kernelUid = uid
@@ -108,7 +109,7 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
     exitConfirmed: boolean; closeConfirmed: boolean; code: number | null; signal: NodeJS.Signals | null; killed: boolean }> = []
   const fields = async (fd: string, path: string) => {
     const metadata = await lstat(path, { bigint: true })
-    return `f${fd}\ntREG\nD0x${metadata.dev.toString(16)}\ni${wrongInode && fd === 'txt' && mappingReads > 1 ? metadata.ino + 1n : metadata.ino}\nn${path}\n`
+    return `f${fd}\ntREG\nD0x${metadata.dev.toString(16)}\ni${wrongInode && fd === 'txt' && mappingReads > 1 ? metadata.ino + 1n : metadata.ino}\nn${fd === 'txt' ? mappedName ?? path : path}\n`
   }
   hooks.live.mockResolvedValue('alive')
   hooks.exec.mockImplementation((executable: string, args: string[], options?: import('node:child_process').ExecFileOptions) => {
@@ -218,10 +219,12 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
     return child
   })
   const signal = vi.spyOn(process, 'kill').mockImplementation((target, name) => {
-    expect(target).toBe(pid); expect(name).toBe('SIGHUP'); signalled = true; mapped = binaries[1]!; return true
+    expect(target).toBe(pid); expect(name).toBe('SIGHUP'); signalled = true; mapped = binaries[1]!; mappedName = undefined; return true
   })
   return { root, old, candidate, configured, state, lock, receiptPath, candidateReceiptPath, legacyReceiptPath, binaries, signal,
-    async prepare() { const plan = await installer.prepareRuntimeUpgrade(old, candidate); plans.push(plan); return plan },
+    async prepare(installed = old, options = {}) { const plan = await installer.prepareRuntimeUpgrade(installed, candidate, options); plans.push(plan); return plan },
+    unlinkServingMapping() { mappedName = join(root, 'unlinked', 'bin', 'ctxmuxd') },
+    setServingPath(path: string) { mapped = path },
     multipleLocks() { extraLock = true }, badImageInode() { wrongInode = true },
     driftBirth() { changeBirth = true; startMicroseconds++ },
     driftBirthInsideObservation() { insideBirthDrift = true },
@@ -455,6 +458,29 @@ it.each(['inode', 'bytes'] as const)('rejects candidate %s drift during its actu
   expect(await readFile(f.receiptPath)).toEqual(bytes)
 })
 
+it('upgrades a serving image left by a UI-only installation despite matching App bundles', async () => {
+  const f = await fixture()
+  await expect(installer.inspectInstalledRuntimeImage(f.candidate, {})).resolves.toEqual({ status: 'different' })
+  const plan = await f.prepare(f.candidate)
+  expect(plan.old.daemonPath).toBe(f.binaries[0])
+  expect(f.signal).not.toHaveBeenCalled()
+  await expect(installer.finishRuntimeUpgrade(plan, f.candidate)).resolves.toMatchObject({ status: 'upgraded', originalRuns: 1 })
+  await expect(installer.inspectInstalledRuntimeImage(f.candidate, {})).resolves.toEqual({ status: 'current' })
+  expect(f.signal).toHaveBeenCalledTimes(1)
+})
+
+it('matches the retained reviewed artifact to the original unlinked serving image', async () => {
+  const f = await fixture()
+  f.unlinkServingMapping()
+  const reviewedOutgoingArtifact = dirname(dirname(f.binaries[0]!))
+  await expect(f.prepare(f.candidate, { reviewedOutgoingArtifact: dirname(dirname(f.binaries[1]!)) }))
+    .rejects.toThrow('not the selected Runtime artifact')
+  expect(f.signal).not.toHaveBeenCalled()
+  const plan = await f.prepare(f.candidate, { reviewedOutgoingArtifact })
+  expect(plan.old.daemonPath).toBe(f.binaries[0])
+  await expect(installer.finishRuntimeUpgrade(plan, f.candidate)).resolves.toMatchObject({ status: 'upgraded', originalRuns: 1 })
+})
+
 it('keeps a compatible cold update eligible with existing state', async () => {
   const f = await fixture()
   hooks.live.mockResolvedValue('dead')
@@ -478,13 +504,15 @@ it('checks persisted state for a dead listener even when both artifacts use the 
   expect(f.wasSignalled()).toBe(false)
 })
 
-it('refuses unequal public handoff declarations before owner extraction, signal or application cutover', async () => {
+it('refuses unequal public handoff declarations before SDK extraction, signal or application cutover', async () => {
   const f = await fixture(), receipt = await readFile(f.receiptPath)
   f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff source-generation)\n')
   f.versionResponse('ctxmuxd 0.1.0 (protocol 18, handoff destination-generation)\n')
   await expect(f.prepare()).rejects.toThrow('Runtime handoff is unsupported: source-generation -> destination-generation')
   expect(f.signal).not.toHaveBeenCalled()
-  expect(hooks.exec.mock.calls.map(([command]) => command).filter(command => command !== '/usr/bin/codesign').sort()).toEqual([...f.binaries].sort())
+  expect(hooks.exec.mock.calls.filter(([, args]) => args.includes('--version')).map(([command]) => command).sort())
+    .toEqual([...f.binaries].sort())
+  expect(hooks.exec.mock.calls.some(([command, args]) => command === '/usr/bin/tar' || args.includes('--inspect'))).toBe(false)
   expect(await readFile(f.receiptPath)).toEqual(receipt)
   expect(await readFile(f.binaries[0]!)).toEqual(Buffer.from('never-executed-private-image-0'))
 })
@@ -494,7 +522,9 @@ it('keeps the original service when a candidate has no verifiable public handoff
   f.versionResponse('ctxmuxd 0.1.0 (protocol 18)\n')
   await expect(f.prepare()).rejects.toThrow('declare its selected version, protocol and handoff')
   expect(f.signal).not.toHaveBeenCalled()
-  expect(hooks.exec.mock.calls.map(([command]) => command).filter(command => command !== '/usr/bin/codesign').sort()).toEqual([...f.binaries].sort())
+  expect(hooks.exec.mock.calls.filter(([, args]) => args.includes('--version')).map(([command]) => command).sort())
+    .toEqual([...f.binaries].sort())
+  expect(hooks.exec.mock.calls.some(([command, args]) => command === '/usr/bin/tar' || args.includes('--inspect'))).toBe(false)
   expect(await readFile(f.receiptPath)).toEqual(receipt)
 })
 
@@ -528,6 +558,7 @@ it('an interrupted version query returns through the original full-install failu
   })) { const target = join(app, path); await mkdir(dirname(target), { recursive: true }); await writeFile(target, body) }
   await mkdir(dirname(current), { recursive: true }); await cp(f.candidate, source, { recursive: true }); await rename(f.old, current); await rename(f.candidate, stage)
   f.binaries[0] = current + originalSuffix; f.binaries[1] = stage + candidateSuffix
+  f.setServingPath(f.binaries[0]!)
   const review = join(f.root, 'private-runtime-review.md'); await writeFile(review, 'Actual private preflight continuity exercise')
   const stageFiles = [join(stage, 'Contents/_CodeSignature/CodeResources'), join(stage, 'Contents/MacOS/AgentMux'), f.binaries[1]!]
   const before = await Promise.all(stageFiles.map(path => readFile(path))), outgoing = await readFile(f.binaries[0]!)
@@ -539,7 +570,10 @@ it('an interrupted version query returns through the original full-install failu
     const { installApplication } = await import('../scripts/package-macos.mjs')
     const pending = installApplication(source, { intent: 'full', homeDirectory: home, preparedApplicationPath: stage, quit, launch })
       .then(value => ({ value }), error => ({ error }))
-    await vi.waitFor(() => expect(f.declarationReaders[0]?.pid).toBeGreaterThan(0), { interval: 5 })
+    await Promise.race([
+      pending.then(result => { throw ('error' in result ? result.error : new Error('Installation ended before reading the candidate version.')) }),
+      vi.waitFor(() => expect(f.declarationReaders[0]?.pid).toBeGreaterThan(0), { interval: 5 })
+    ])
     signalPrivateTestProcess(process.pid, 'SIGINT')
     const result = await pending
     expect(result).toHaveProperty('error.stage', 'runtime-version')
