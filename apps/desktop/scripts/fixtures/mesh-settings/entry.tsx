@@ -14,6 +14,7 @@ import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } f
 import type { AppConfig } from '../../../src/shared/contracts'
 import '../../../src/renderer/src/styles/index.css'
 const ids = ['aa11cc22dd33ee44'.repeat(4), 'bb22dd33ee44ff55'.repeat(4), 'cc33ee44ff55aa66'.repeat(4)]
+const offlinePeer = 'df77ee88aa66bb55'.repeat(4)
 const peer = ids[0]!, target = 'original-mac-publisher-bf8dc3c23ab8'
 const own = { peerId: peer, publicKey: 'public-key-fixture', epoch: 3 }
 let settings: MeshNetworkSettings = { owner: { runtimeId: 'core-original-review', ownerInstanceId: 'instance-review' }, identity: own, revision: 'saved-8', operation: null,
@@ -54,12 +55,17 @@ api.mesh.call = (async (method: string, params: any) => {
  if (method === 'mesh.inspect') {
   await gatewayObservation?.pending
   const result = observation()
-  if ((state === 'mesh-device-directory' || state === 'mesh-geography-overlay') && result.network) result.network.publishedNodes = [
+  if (state === 'signed-mesh-group' && result.network) {
+    result.network.membership = { revision: 2, validUntil: Date.now() + 60_000, members: [...ids, offlinePeer] }
+    result.network.routes[0]!.endpoint = { runtimeId: 'confirmed-node', daemonPublicKeyB64: originalOffer.daemonPublicKeyB64 }
+    result.endpoint = { state: 'available', offer: originalOffer }
+  }
+  if ((state === 'mesh-device-directory' || state === 'mesh-geography-overlay' || state === 'signed-mesh-group') && result.network) result.network.publishedNodes = [
     { peerId: peer, viaPeerId: peer, runtimeId: result.owner.runtimeId, displayName: 'SampleNode', location: null },
     { peerId: ids[1]!, viaPeerId: ids[1]!, runtimeId: 'confirmed-gateway', displayName: 'LAB-W01', location: null },
     { peerId: ids[2]!, viaPeerId: ids[1]!, runtimeId: 'confirmed-node', displayName: 'LAB-E01', location: null },
   ]
-  if (state === 'mesh-geography-overlay' && result.network?.publishedNodes) {
+  if ((state === 'mesh-geography-overlay' || state === 'signed-mesh-group') && result.network?.publishedNodes) {
     result.network.publishedNodes[0]!.location = { latitude: 22.3, longitude: 114.1, label: 'Hong Kong', source: 'public-egress', accuracyKm: 100 }
     result.network.publishedNodes[1]!.location = { latitude: 31.2, longitude: 121.5, label: 'Shanghai', source: 'public-egress', accuracyKm: 100 }
     result.network.publishedNodes[2]!.location = { latitude: 1.35, longitude: 103.8, label: 'Singapore', source: 'site' }

@@ -8,6 +8,9 @@ mkdirSync(evidence, { recursive: true })
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 const mutant = process.env.AGENTMUX_MESH_HOME_MUTANT
 const mutations: Record<string, [string, string, string]> = {
+  'count-group-as-neighbors': ['MeshPathsPane.tsx', "currentNetwork?.peers.filter(peer => peer.state === 'connected').length", 'currentNetwork?.membership?.members.length ?? 0'],
+  'hide-group-device-directory': ['DevicesSettingsPane.tsx', '{group ? meshDevices : null}', '{null}'],
+  'hide-manual-link-purpose': ['MeshAccessLinks.tsx', 'Create an access link manually', 'Share a device access link'],
   'drop-gateway-target': ['ClusterNodeSettingsPane.tsx', 'operatorRequest={request}', 'operatorRequest={undefined}'],
   'substitute-separate-gateway': ['MeshNetworkSettings.tsx', 'requestedRuntimeId !== undefined && requestedRuntimeId !== separateRuntimeId', 'false'],
   'drop-local-diagnostics-report': ['MeshLocalDiagnosticsButton.tsx', 'copyTextToClipboard(report,', "copyTextToClipboard('Report unavailable',"],

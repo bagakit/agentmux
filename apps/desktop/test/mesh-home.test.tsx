@@ -244,7 +244,7 @@ it('the SettingsPanel opens Mesh topology independently and follows its Devices 
   expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')?.textContent).toContain('farm-original.internal')
   await showDevice('neighbor-farm')
   expect(dom.container.querySelector('[data-cluster-host="neighbor-farm"]')?.textContent).toContain('Tailcat')
-  expect(dom.container.querySelector('[aria-label="Cluster machine resources"]')?.textContent).toContain('3 devices')
+  expect(dom.container.querySelector('[aria-label="Cluster machine resources"]')?.textContent).toContain('3 local and saved devices')
   expect(dom.container.querySelector('[aria-label="Selected network object"]')).toBeNull()
   expect(dom.container.querySelector('[data-cluster-page="node"]')).toBeNull()
   const filter = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter saved devices"]')!, reads = vi.mocked(api.mesh.call).mock.calls.length
@@ -923,8 +923,51 @@ it('device row disclosure shows only its own details and leaves Remote View inde
   expect(details(other).hidden).toBe(true)
 })
 
+it('keeps Mesh scope, direct neighbors and reachable endpoints separate', async () => {
+  const self = '1'.repeat(64), gateway = '2'.repeat(64), other = '3'.repeat(64)
+  const identity = { peerId: self, publicKey: 'fixture-public-key', epoch: 1 }
+  let snapshot: MeshNetworkInspection = { ...observed, identity, apply: { state: 'active' }, network: {
+    protocol: 1, state: 'active', identity, networkId: 'scope-fixture', records: [], circuits: [],
+    peers: [{ peerId: gateway, state: 'connected', connectionId: 'fixture-connection', rttMs: 20 }],
+    routes: [{ originPeerId: gateway, serverId: 'observed-endpoint', publisherGeneration: 'generation', hops: 1, path: [self, gateway], rttMs: 20, advertisedIngress: [] }],
+  } }
+  vi.mocked(api.mesh.call).mockImplementation(async method => (method === 'mesh.inspect' ? snapshot : saved) as never)
+  await dom.render(pane()); await meshReady()
+  const topology = () => dom.container.querySelector('.mesh-explorer__heading')?.textContent
+  const facts = () => [...dom.container.querySelectorAll('.cluster-network-facts > div')].find(item => item.querySelector('dt')?.textContent === 'Direct neighbors')?.querySelector('dd')?.textContent
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Manual peer network.'))
+  expect(facts()).toBe('1')
+  expect(topology()).toContain('2 known peers · 0 confirmed links · 1 reachable endpoint')
+
+  snapshot = { ...snapshot, network: { ...snapshot.network!, membership: { revision: 2, validUntil: Date.now() + 60_000, members: [self, gateway, other] } } }
+  await dom.click('.mesh-paths-pane [data-settings-observation-refresh]')
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('3 signed group members.'))
+  expect(facts()).toBe('1')
+  expect(topology()).toContain('3 known peers · 0 confirmed links · 1 reachable endpoint')
+  expect(dom.container.textContent).not.toContain('Manual peer network.')
+  expect(vi.mocked(api.mesh.call).mock.calls.every(([method]) => method === 'mesh.inspect' || method === 'settings.mesh.inspect')).toBe(true)
+})
+
+it('keeps manual access link sharing and its original endpoint on the Gateway page', async () => {
+  const offer = { v: 2 as const, serverId: 'original-endpoint', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: '127.0.0.1:8444', useTls: false } }
+  vi.mocked(api.mesh.call).mockImplementation(async method => (method === 'mesh.inspect' ? { ...observed, endpoint: { state: 'available', offer } } : saved) as never)
+  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  await dom.render(pane({ section: 'network-node', field: 'mesh-configuration' })); await nodeReady()
+  const manualLink = await vi.waitFor(() => {
+    const details = dom.container.querySelector<HTMLDetailsElement>('details.mesh-access-links')
+    expect(details?.querySelector('summary')?.textContent).toBe('Create an access link manually')
+    return details!
+  })
+  await act(async () => { manualLink.open = true; manualLink.dispatchEvent(new Event('toggle')) })
+  expect(manualLink.textContent).toContain('Open group members directly from Devices.')
+  expect(manualLink.textContent).toContain('The target device approves who can open it.')
+  await dom.click('.mesh-endpoint-source button')
+  expect(copy).toHaveBeenCalledExactlyOnceWith(JSON.stringify(offer))
+  expect(vi.mocked(api.mesh.call).mock.calls.every(([method]) => method === 'mesh.inspect' || method === 'settings.mesh.inspect' || method === 'mesh.code')).toBe(true)
+})
+
 it('opens the chosen group Runtime from Devices and retains the signed origin in Remote View', async () => {
-  const self = '1'.repeat(64), peer = '2'.repeat(64), offline = '3'.repeat(64)
+  const self = '1'.repeat(64), peer = '2'.repeat(64), offline = '3'.repeat(64), unconfirmed = '4'.repeat(64)
   const key = 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8='
   const relay = { endpoint: '127.0.0.1:8444', useTls: false }
   const endpoints = ['runtime-one', 'runtime-two'].map((runtimeId, index) => ({
@@ -936,8 +979,11 @@ it('opens the chosen group Runtime from Devices and retains the signed origin in
   const url = connectionOfferUrl('http://127.0.0.1:8444/', offer)
   const snapshot: MeshNetworkInspection = { ...observed, apply: { state: 'active' }, network: {
     protocol: 1, state: 'active', identity: { peerId: self, publicKey: key, epoch: 1 }, networkId: 'group-fixture',
-    records: [], peers: [], circuits: [], routes: endpoints,
-    membership: { revision: 3, validUntil: Date.now() + 60_000, members: [self, peer, offline] },
+    records: [], peers: [], circuits: [], routes: [...endpoints, {
+      serverId: 'unconfirmed-endpoint', originPeerId: unconfirmed, publisherGeneration: 'unconfirmed-publication',
+      path: [self, unconfirmed], hops: 1, rttMs: 24, advertisedIngress: [],
+    }],
+    membership: { revision: 3, validUntil: Date.now() + 60_000, members: [self, peer, offline, unconfirmed] },
   } }
   vi.mocked(api.mesh.call).mockImplementation(async method => {
     if (method === 'mesh.inspect') return snapshot as never
@@ -947,8 +993,17 @@ it('opens the chosen group Runtime from Devices and retains the signed origin in
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: original.endpoint.runtimeId, link: url })
   await dom.render(pane(undefined, 'devices'))
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Remote View for runtime-two"]')).not.toBeNull())
+  const groupDevices = dom.container.querySelector('[aria-label="Mesh group devices"]')
+  expect(dom.container.querySelector('[data-cluster-page="devices"]')?.firstElementChild).toBe(groupDevices)
+  expect(groupDevices?.textContent).toContain('The target device checks your access when you connect.')
+  expect(groupDevices?.textContent).toContain('group-fixture · This Mac')
+  expect(groupDevices?.textContent).not.toContain(snapshot.owner.runtimeId)
+  expect(groupDevices?.textContent).toContain('Route available')
+  expect(dom.container.querySelector('.cluster-machines-hero__content strong')?.textContent).toMatch(/local (or saved device|and saved devices)/)
   expect(dom.container.querySelector('[aria-label="Remote View for runtime-one"]')).not.toBeNull()
-  expect(dom.container.textContent).toContain('No endpoint path observed')
+  expect(groupDevices?.textContent).toContain('No endpoint path observed')
+  expect(groupDevices?.textContent).toContain('Endpoint identity unconfirmed')
+  expect(groupDevices?.querySelectorAll('.cluster-discovered-device button').length).toBe(2)
   expect(open).not.toHaveBeenCalled()
   await dom.click('[aria-label="Remote View for runtime-two"]')
   expect(api.mesh.call).toHaveBeenCalledWith('mesh.group.link', {

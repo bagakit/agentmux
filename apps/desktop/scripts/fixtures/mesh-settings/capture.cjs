@@ -17,6 +17,39 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--mesh-access-entry') {
+   const wait = async expression => {
+     for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
+     throw Error(expression)
+   }
+   await window.loadURL(url + '?scenario=active')
+   await wait("document.querySelector('.mesh-paths-scope')?.textContent.includes('Manual peer network')")
+   await frame('manual-mesh-wide')
+   await window.loadURL(url + '?scenario=signed-mesh-group')
+   await wait("document.querySelector('.mesh-paths-scope')?.textContent.includes('4 signed group members')")
+   await frame('signed-mesh-wide')
+   await evaluate("document.querySelector('.mesh-devices-action').click()")
+   const group = "document.querySelector('[aria-label=\"Mesh group devices\"]')"
+   await wait(`${group}?.querySelector('li button')?.textContent.includes('Remote View')`)
+   assert.equal(await evaluate(`document.querySelector('[data-cluster-page=devices]').firstElementChild === ${group}`), true)
+   await frame('signed-devices-wide')
+   window.setContentSize(520, 860)
+   await evaluate('meshFixture.theme("light")')
+   await frame('signed-devices-narrow')
+   window.setContentSize(1280, 980)
+   await wait("document.querySelector('.settings-sidebar [data-settings-target=network-node]')")
+   await evaluate("document.querySelector('.settings-sidebar [data-settings-target=network-node]').click()")
+   await wait("document.querySelector('.cluster-node-tabs [aria-controls$=-mesh-configuration]')")
+   await evaluate("document.querySelector('.cluster-node-tabs [aria-controls$=-mesh-configuration]').click()")
+   const manual = "document.querySelector('details.mesh-access-links')"
+   await wait(`${manual}?.querySelector('summary')?.checkVisibility()`)
+   window.setContentSize(520, 860)
+   await evaluate(`${manual}.querySelector('summary').click(); ${manual}.scrollIntoView({block: 'center'})`)
+   await wait(`${manual}?.open && ${manual}?.textContent.includes('The target device approves')`)
+   await frame('manual-access-link-narrow')
+   receipt.passed = true
+   return
+ }
  if (scenario === '--local-node-recovery') {
    const wait = async expression => {
      for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
@@ -221,7 +254,7 @@ app.whenReady().then(async()=>{try{
    await read(`document.querySelector('${row}')?.getAttribute('aria-expanded') === 'true'`)
    assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 3)
    assert.equal(await evaluate("document.querySelector('[data-cluster-page=devices]').textContent.includes('Identity unconfirmed')"), true)
-   assert.equal(await evaluate("document.querySelector('.cluster-machines-hero__content strong').textContent"), '2 devices · 1 unconfirmed link')
+   assert.equal(await evaluate("document.querySelector('.cluster-machines-hero__content strong').textContent"), '2 local and saved devices · 1 unconfirmed link')
    await frame('device-entry-original-row-wide')
    await select('[data-settings-target=remote-execution]')
    await read('document.querySelector("[data-quick-task=open-device]")?.checkVisibility()')
