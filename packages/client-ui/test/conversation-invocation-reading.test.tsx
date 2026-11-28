@@ -6,7 +6,7 @@ import { consumeConversationWindowPage, type ConversationWindowAssembly, type Co
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session'
 import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening'
 import { projectConversationWindow } from '../src/lib/conversation-records'
-import { conversationMessageSourceKey } from '../src/lib/conversation-message-location'
+import { conversationMessageSourceKey, type ConversationLocateRequest } from '../src/lib/conversation-message-location'
 import { readConversationProcessDetail } from '../src/lib/read-conversation-process-detail'
 import { ConversationView } from '../src/components/ConversationView'
 import { NativeProcessObservation, NativeProcessStep } from '../src/components/NativeProcessObservation'
@@ -64,11 +64,11 @@ function surface(desktop = false) {
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
   return { host, render: async (node: ReactNode) => act(async () => root.render(desktop ? node : <ClientUiProvider platform={platform}>{node}</ClientUiProvider>)) }
 }
-function view(f: Awaited<ReturnType<typeof fixture>>, snapshot: ConversationWindowSnapshot, located?: string) {
+function view(f: Awaited<ReturnType<typeof fixture>>, snapshot: ConversationWindowSnapshot, location?: ConversationLocateRequest) {
   const projection = projectConversationWindow(snapshot)
   return <ConversationView sessionId={f.ref.agentSessionId} executionHostId="local" records={projection.records} originalRecords={projection.originalRecords}
     page={projection.historyPage} timeline={projection.captured} readProcessDetail={(anchor, signal) => readConversationProcessDetail(f.client, anchor, signal)}
-    {...(located ? { locatedMessageKey: located } : {})} renderProcess={props => <NativeProcessObservation {...props} />} />
+    {...(location ? { locateRequest: location } : {})} renderProcess={props => <NativeProcessObservation {...props} />} />
 }
 const rows = (host: HTMLElement) => [...host.querySelectorAll<HTMLButtonElement>('.wf-tool-row--observation')]
 const visibleRows = (host: HTMLElement) => rows(host).filter(row => !row.hidden)
@@ -155,13 +155,21 @@ it.each([{ correlated: false }, { subject: 'child' as const }, { scope: 'turn' a
     ? ['native-call', 'captured-hook', 'other-call', 'native-result'] : ['native-call', 'captured-hook', 'native-result'])
 })
 
-it('locating an exact member opens its shared invocation and keeps that member source target', async () => {
+it('locating the same original again reopens only its result after an explicit close', async () => {
   const f = await fixture(), snapshot = await f.read(true), { host, render } = surface()
-  const located = conversationMessageSourceKey(f.ref.agentSessionId, { kind: 'native', ...source, recordId: 'native-result' })
-  await render(view(f, snapshot, located))
+  const sourceKey = conversationMessageSourceKey(f.ref.agentSessionId, { kind: 'native', ...source, recordId: 'native-result' })!
+  await render(view(f, snapshot, { sourceKey }))
   await settle(() => expect(host.querySelector('[data-native-record-id="native-result"]')).not.toBeNull())
   expect(visibleRows(host)).toHaveLength(1)
-  expect(host.textContent).toContain('Original native result')
+  const original = host.querySelector<HTMLElement>('[data-deferred-process-id="native-result"] > .wf-native-process__body')!
+  expect(original.textContent).toContain('Original native result')
+  await act(async () => visibleRows(host)[0]!.click())
+  expect(original.hidden).toBe(true)
+  expect(visibleRows(host)[0]!.getAttribute('aria-expanded')).toBe('false')
+  await render(view(f, snapshot, { sourceKey }))
+  await settle(() => expect(original.hidden).toBe(false))
+  expect(host.querySelector('[data-deferred-process-id="native-result"] > .wf-native-process__body')).toBe(original)
+  expect(host.querySelector('[data-native-record-id="native-call"]')).toBeNull()
 })
 
 it.each(['focus', 'selection'])('late confirmed membership retains the same protected original header until %s leaves it', async protection => {
