@@ -18,6 +18,11 @@ type RemotePlan = { method: 'goal.plan'; params: GoalDelegationParamsMap['goal.p
 function unavailable(message: string): never { throw new AgentMuxError(message, 'CONTROL_UNAVAILABLE') }
 function denied(message: string): never { throw new AgentMuxError(message, 'CONTROL_PERMISSION_DENIED') }
 
+// A transport failure may have no diagnostic. Its issue must still be a valid discovery receipt.
+function issueText(value: unknown) {
+  return typeof value === 'string' && value.trim() && !value.includes('\0') ? value : undefined
+}
+
 function connected(client: AgentMuxRpcCorePort) {
   const owner = client.runtimeOwnerIdentity?.()
   return owner?.availability === 'connected' ? owner : undefined
@@ -155,8 +160,10 @@ export async function routeGoalPlan(routes: Routes, method: PlanMethod | 'goal.p
       return { hostId, result }
     } catch (error) {
       context.signal?.throwIfAborted()
-      return { hostId, issue: { code: error instanceof AgentMuxError ? error.code : 'CONTROL_UNAVAILABLE',
-        message: error instanceof Error && error.message ? error.message : 'Refresh this source to check its original Tickets.' } }
+      return { hostId, issue: {
+        code: (error instanceof AgentMuxError ? issueText(error.code) : undefined) ?? 'CONTROL_UNAVAILABLE',
+        message: (error instanceof Error ? issueText(error.message) : undefined) ?? 'Refresh this source to check its original Tickets.',
+      } }
     }
   }))
   const seen = new Set<string>()
