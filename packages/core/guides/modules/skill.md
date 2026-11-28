@@ -1,5 +1,5 @@
 ---
-summary: "Read Skills available to an original Agent Session"
+summary: "Read Skills for an original Session or an exact launch selection"
 roles: "People and Agents choosing workspace Skills"
 when: "Discover Skills before inserting a reference into an Agent prompt"
 ---
@@ -21,3 +21,12 @@ a returned reference into a draft also does not send it. An unavailable Host,
 Session or Provider is a failed read; preserve the draft and retry the original
 target. An empty successful list means discovery found no Skills in those roots,
 not that the Agent lost its input capability.
+
+Before launch, an authenticated person or device can use `amux skill preview
+--host ID --executor ID --cwd PATH`. Discover the same Host's Executor with
+`amux settings executors discover --host ID`; pass its exact Runtime and
+configuration revision when available. The original execution owner resolves
+the selected Provider. Use `--managed` instead of `--cwd` when the launch will
+create its own directory. Only the original Provider's user roots can be read
+before that directory exists. Use `--input` to carry a saved adopted route
+and the exact execution Runtime. Preview never allocates a Session or Run.
