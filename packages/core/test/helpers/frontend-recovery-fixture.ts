@@ -5,11 +5,20 @@ import { headlessFixture, until } from './headless-runtime-fixture.js'
 import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
 export async function frontendRecoveryFixture(cleanups: Array<() => Promise<unknown>>, mode:'code'|'throw'|'late'='code', detached = true) {
   const scope=await headlessFixture();cleanups.push(scope.cleanup)
-  const sdk=await scope.client(),command=join(scope.root,'native.mjs'),events=join(scope.root,'frontends.ndjson'),control=join(scope.root,'control.json'),record=join(scope.root,'rollout-private.jsonl'),native=join(scope.root,'native-inputs.ndjson'),nativeRpc=join(scope.root,'native-rpc.ndjson')
+  const sdk=await scope.client(),command=join(scope.root,'native-cli'),program=join(scope.root,'native.mjs'),events=join(scope.root,'frontends.ndjson'),control=join(scope.root,'control.json'),record=join(scope.root,'rollout-private.jsonl'),native=join(scope.root,'native-inputs.ndjson'),nativeRpc=join(scope.root,'native-rpc.ndjson')
   const sid='00000000-0000-4000-8000-000000000087'
   await writeFile(control,JSON.stringify({fail:[],detach:false}))
-  await writeFile(command,`#!/usr/bin/env node
-import {appendFileSync,openSync,writeSync,readFileSync,existsSync} from 'node:fs'
+  // Version discovery is a real executable call. Keep its fixed answer independent
+  // of starting the Node fixture used for the original terminal and app server.
+  const shellArgument = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'"
+  await writeFile(command, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' 'codex-cli 0.163.0'
+  exit 0
+fi
+exec ${shellArgument(process.execPath)} ${shellArgument(program)} "$@"
+`, { mode: 0o700 })
+  await writeFile(program,`import {appendFileSync,openSync,writeSync,readFileSync,existsSync} from 'node:fs'
 const args=process.argv.slice(2),sid=${JSON.stringify(sid)},control=${JSON.stringify(control)},events=${JSON.stringify(events)}
 if(args.includes('--version')){console.log('codex-cli 0.163.0');process.exit(0)}
 if(args.includes('--help')){console.log('codex resume --no-alt-screen --sandbox --ask-for-approval');process.exit(0)}
