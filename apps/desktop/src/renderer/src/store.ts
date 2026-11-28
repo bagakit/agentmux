@@ -7502,7 +7502,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   mountedSpaceSessions: {},
   observeSpaceMountSessions(target, update) {
     const key = spaceMountKey(target.reference)
-    set(state => { const before = state.mountedSpaceSessions[key], next = observeMountedSessions(target, before, update)
+    publishRuntimeObservation(state => { const before = state.mountedSpaceSessions[key], next = observeMountedSessions(target, before, update)
       return before === next ? state : { mountedSpaceSessions: { ...state.mountedSpaceSessions, [key]: next } }
     })
   },
