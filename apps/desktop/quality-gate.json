@@ -132,7 +132,8 @@
     "recall-version-history": "apps/desktop/test/note-version-history.test.tsx",
     "recall-version-excerpts": "apps/desktop/test/note-version-summary.test.ts",
     "workflow-reviewer-selection": "apps/desktop/test/goal-workflow-settings.test.tsx",
-    "workflow-delivery-review": "apps/desktop/test/goal-plan-delivery-workflow.test.tsx"
+    "workflow-delivery-review": "apps/desktop/test/goal-plan-delivery-workflow.test.tsx",
+    "a2a-pending-sent-receipt": "apps/desktop/test/mailbox-a2a.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -194,7 +195,8 @@
       "runtime-version-reads",
       "recall-version-history",
       "recall-version-excerpts",
-      "workflow-reviewer-selection"
+      "workflow-reviewer-selection",
+      "a2a-pending-sent-receipt"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -292,7 +294,8 @@
       "keyboard-load-overlap",
       "managed-session-recovery",
       "recall-version-history",
-      "workflow-delivery-review"
+      "workflow-delivery-review",
+      "a2a-pending-sent-receipt"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -307,5 +310,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "7bdb373f4f69470ee340616dc441482fc0086511b34e38cb163e3f6d0c1db473"
+  "revision": "2f6b5fc9820a5a9b9415be00691ecb2a483da447c1b1054d08d8fdba7294bfec"
 }

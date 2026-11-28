@@ -43,7 +43,8 @@
     "manual-signalled-frontend-reconnect": "packages/core/test/frontend-supervision-service.test.ts",
     "hosted-frontend-reconnect": "packages/core/test/frontend-startup-recovery.integration.test.ts",
     "cli-help-navigation": "packages/core/test/cli-help-navigation.test.ts",
-    "workflow-collection-cli": "apps/host/test/goal-workflow-review.test.ts"
+    "workflow-collection-cli": "apps/host/test/goal-workflow-review.test.ts",
+    "a2a-native-reconnect": "packages/core/test/codex-durable-queue-native.test.ts"
   },
   "coverage": {
     "performance": [
@@ -87,7 +88,8 @@
       "a2a-native-reference",
       "manual-signalled-frontend-reconnect",
       "hosted-frontend-reconnect",
-      "cli-help-navigation"
+      "cli-help-navigation",
+      "a2a-native-reconnect"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -111,5 +113,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "e1c302beb5aad99c1a527d05908028961dc1e2014052b800215a2b850181696c"
+  "revision": "8a2c23074c7603f868b5eb3636bc92973668e504628c93f81ce276df67a0c924"
 }
