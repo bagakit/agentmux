@@ -28,7 +28,9 @@
     "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
     "focus-resume-cards-and-list-capture": "apps/desktop/scripts/capture-focus-disconnected-recovery.mjs",
     "fork-derived-page": "apps/desktop/test/current-agent-fork-ui.test.tsx",
-    "fork-derived-capture": "apps/desktop/scripts/capture-focus-context-recap-menu.mjs"
+    "fork-derived-capture": "apps/desktop/scripts/capture-focus-context-recap-menu.mjs",
+    "agent-menu-object-sections": "apps/desktop/test/agent-menu-product.test.tsx",
+    "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs"
   },
   "coverage": {
     "performance": [
@@ -63,7 +65,9 @@
       "conversation-tail-intent",
       "visible-conversation-latest",
       "fork-derived-page",
-      "fork-derived-capture"
+      "fork-derived-capture",
+      "agent-menu-object-sections",
+      "agent-menu-section-navigation"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -72,5 +76,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "4fec18e56c9cc6687f149ad767fa894a49ca7864611e055224868fcb9115b07c"
+  "revision": "d0a73c25cf421f193a1b559e438997ea935d08ea2cdb27309c8a26a6ae4c40fd"
 }
