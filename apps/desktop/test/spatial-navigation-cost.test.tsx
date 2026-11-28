@@ -6,8 +6,8 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import type { TopicCategory } from '@agentmux/core/control'
 import type { AppConfig, ScratchTopicSnapshot } from '../src/shared/contracts'
 import { directoryIdentity, homeZoneId, observedSpatialSpaces, originalTopicAddress, spatialCategorySeeds, spatialSources, topicSpatialAddress, type SpaceZoneBindings } from '../src/shared/space-addresses'
-import { desktopSpatialGraph, desktopBindingsFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { desktopSpatialGraph, desktopBindingsFromSpatial, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
+import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
@@ -254,4 +254,45 @@ it('true, false and missing unclassified relationships and ambiguous original id
   expect(originalTopicAddress(scratchWorkspace, failed, {})).toBeNull()
   expect(originalTopicAddress(scratchWorkspace, failed, { first: original })).toEqual({ spaceId, zoneId: 'first' })
   expect(originalTopicAddress(scratchWorkspace, failed, { first: original, second: { ...original } })).toBeNull()
+})
+
+function workbenchRegions(count: number) {
+  const workspace = composerConfig.workspaces[0]!
+  const tabs = Array.from({ length: count }, (_, index) => createWorkbenchTab(`tab-${index}`, {
+    kind: 'launcher', regionId: `region-${index}`, workspaceId: workspace.id
+  }))
+  tabs[0] = addWorkbenchRegion(tabs[0]!, 'region-0', 'right', {
+    kind: 'agent', phase: 'attached', sessionId: 'original-reader', regionId: 'original-reader-region', workspaceId: workspace.id
+  })
+  const work = { config: composerConfig, sessions: [composerSession('original-reader')],
+    tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    layouts: { [workspace.id]: createWorkspaceLayout('original-group', tabs.map(tab => tab.id)) },
+    spaceZoneBindings: {}, spatialRequests: {} }
+  return { work, graph: desktopSpatialGraph(work, []) }
+}
+
+it.each([16, 512])('restores exact Regions with one read per fact across %i saved Tabs', size => {
+  const { work, graph } = workbenchRegions(size)
+  let reads = 0
+  const regions = new Proxy(graph.regions, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) reads++
+    return Reflect.get(target, key, receiver)
+  } })
+  const restored = desktopWorkbenchFromSpatial({ ...graph, regions })
+  expect(restored.layouts).toEqual(work.layouts)
+  expect(Object.keys(restored.tabs)).toEqual(Object.keys(work.tabs))
+  expect(restored.tabs['tab-0']?.layout).toEqual(work.tabs['tab-0']?.layout)
+  expect(restored.tabs['tab-0']?.regions['original-reader-region']).toMatchObject({ kind: 'agent', sessionId: 'original-reader' })
+  console.log('SPATIAL_REGION_COST ' + JSON.stringify({ size, reads, regions: regions.length }))
+  expect(reads).toBe(regions.length)
+})
+
+it('restores exact Regions while reporting the original Tab if its Region belongs elsewhere', () => {
+  const { graph } = workbenchRegions(2)
+  const unavailable = vi.fn()
+  const regions = graph.regions.map(region => region.regionId === 'region-1' ? { ...region, tabId: 'tab-0' } : region)
+  const restored = desktopWorkbenchFromSpatial({ ...graph, regions }, unavailable)
+  expect(unavailable).toHaveBeenCalledExactlyOnceWith('tab-1')
+  expect(Object.keys(restored.tabs)).toEqual(['tab-0'])
+  expect(restored.tabs['tab-0']?.regions['original-reader-region']).toMatchObject({ kind: 'agent', sessionId: 'original-reader' })
 })
