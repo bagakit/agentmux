@@ -1,6 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
-import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { mountedSessionFacts, observeMountedSessions } from '../src/renderer/src/lib/space-mount-sessions'
 import { ordinarySpaceMember, ordinaryMemberObservation } from '../src/renderer/src/lib/ordinary-space-member'
 import { mountedRegionKey } from '../src/renderer/src/lib/space-mount-view'
@@ -14,7 +13,6 @@ afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await
 
 async function originalOccurrence() {
   const f = await createSpaceSessionsFixture(cleanup), sid = 'same-raw-session'
-  f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   const original = await f.d.put(sid), admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'original-foreign-create')
   await f.b.spatial.settleAgentOpen(admission.requestId, original, { workspaceId: 'original-b-project', phase: 'attached',
     agentPresentation: { sessionId: sid, agentSessionId: sid, hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId } })
@@ -31,7 +29,7 @@ it('the original Core admission locates a foreign ordinary Region without borrow
     creationOperationId: 'original-foreign-create', member: { hostId: 'this-B-Core', target: {
       reference: f.reference, regionId: reference.regionId, runtimeId: f.d.owner.runtimeId, agentSessionId: reference.sessionId, expectedRun: original.run } } })
   expect(ordinarySpaceMember(document.graph, reference, 'this-B-Core')).toBe(fact)
-  if (fact.kind !== 'foreign') throw Error('Expected the original foreign occurrence')
+  if (fact.kind !== 'foreign' || !fact.creationOperationId) throw Error('Expected the original foreign occurrence and its admission')
   const { readSpaceSnapshot } = await import('@agentmux/core')
   const snapshot = await readSpaceSnapshot(f.b.rpc, f.reference)
   const occurrence = { regionId: reference.regionId, creationOperationId: fact.creationOperationId,

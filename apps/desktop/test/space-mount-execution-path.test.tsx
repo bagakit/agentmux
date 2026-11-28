@@ -5,7 +5,8 @@ import type { SpaceSessionsObservation, SpaceSessionOccurrence } from '@agentmux
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { mountedSessionFacts, observeMountedSessions } from '../src/renderer/src/lib/space-mount-sessions'
-import { mountedSpaceRegions, mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
+import { mountedSpaceRegions } from '../src/renderer/src/lib/space-mount-view'
+import { originalSourceEntryForSelection } from '../src/renderer/src/lib/original-space-navigation'
 import { MountedExecutionRelation } from '../src/renderer/src/components/MountedExecutionRelation'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { spaceMountKey, type SpaceMountRecord } from '../src/shared/space-mount'
@@ -14,7 +15,7 @@ import { spaceMountFixture } from './helpers/space-mount-fixture'
 
 const dom = composerDOM(), cleanup: Array<() => unknown | Promise<unknown>> = []
 function SourceWorkbench({ mountKey, visible }: { mountKey: string; visible: boolean }) {
-  const workspaceId = useAppStore(state => mountedSpaceTarget(state.mountedSpaceInputs, mountKey)?.workspaceId)
+  const workspaceId = useAppStore(state => originalSourceEntryForSelection(state)?.key === mountKey ? state.activeWorkspaceId : null)
   return workspaceId ? <WorkspaceWorkbench workspaceId={workspaceId} visible={visible} /> : null
 }
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close() })
