@@ -35,6 +35,32 @@ afterEach(async () => { await act(async()=>root.unmount());container.remove();us
 const dom = { get container(){return container},render:async(content:import('react').ReactNode)=>{await act(async()=>root.render(content))},
   click:async(selector:string)=>{const button=container.querySelector<HTMLButtonElement>(selector);expect(button).not.toBeNull();await act(async()=>button!.click())} }
 
+it('shows the original tool request description as plain text with its original command and actions', async () => {
+  const session = pending(), toolDescription = 'Check staging <before the switch>', toolInput = JSON.stringify({ command: 'npm run check -- --staging', description: toolDescription })
+  const request = { ...session.pendingInteraction, toolName: 'Bash', toolInput, toolDescription, toolInputShape: 'command-and-description' as const }
+  useAppStore.setState({ sessions: [{ ...session, pendingInteraction: request }] })
+  await dom.render(<AttentionRequestPanel sessionId={session.id} onClose={() => {}} />)
+  const displayed = dom.container.querySelector('.agent-interaction__tool-description')
+  expect(displayed?.querySelector('.agent-interaction__tool')?.textContent).toBe('Bash · From the tool request')
+  expect(displayed?.textContent).toContain(toolDescription)
+  expect(displayed?.children).toHaveLength(2)
+  expect(dom.container.querySelector('.agent-interaction pre')?.textContent).toBe('npm run check -- --staging')
+  expect(dom.container.querySelector<HTMLDetailsElement>('.agent-interaction__parameters')?.open).toBe(false)
+  expect(dom.container.querySelector('.agent-interaction__parameters pre')?.textContent).toBe(toolInput)
+  expect(dom.container.querySelector<HTMLButtonElement>('.agent-interaction__actions .is-primary')?.disabled).toBe(false)
+  for (const originalInput of [
+    JSON.stringify({ command: 'npm run check -- --staging', description: toolDescription, cwd: '/original/workdir' }),
+    `{"command":"first","command":"second","description":${JSON.stringify(toolDescription)}}`
+  ]) {
+    await act(async () => { useAppStore.setState({ sessions: [{ ...session, pendingInteraction: { ...request, toolInput: originalInput } }] }) })
+    expect(dom.container.querySelector('.agent-interaction pre')?.textContent).toBe(originalInput)
+    expect(dom.container.querySelector('.agent-interaction__parameters')).toBeNull()
+  }
+  await act(async () => { useAppStore.setState({ sessions: [{ ...session, pendingInteraction: { ...session.pendingInteraction, id: 'next-request', toolInput } }] }) })
+  expect(dom.container.querySelector('.agent-interaction__tool-description')).toBeNull()
+  expect(dom.container.querySelector('.agent-interaction pre')?.textContent).toBe(toolInput)
+})
+
 it('the attention view keeps a request from an earlier Run readable but unanswerable, as the Session card does', async () => {
   const session = pending()
   const respond = vi.spyOn(api.sessions, 'respondInteraction')

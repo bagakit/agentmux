@@ -9,7 +9,10 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
-import { agentInteractionActiveRequest, agentInteractionResponseUnavailableReason } from '../src/agent-interaction-state.js'
+import { agentInteractionActiveRequest, agentInteractionRequestsMatch, agentInteractionResponseUnavailableReason, agentPermissionDisplayCommand } from '../src/agent-interaction-state.js'
+import { AgentProviderRegistry } from '../src/agent-provider.js'
+import { normalizeAgentInteractionRequest } from '../src/agent-session-codec.js'
+import { agentInteractionRequestDigest } from '../src/external-author.js'
 import { AgentMuxError } from '../src/errors.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { hostedTestOwner } from './helpers/hosted-runtime-port.js'
@@ -36,10 +39,10 @@ async function fixture() {
     const pending = h.client.agentSession('recipient').pendingInteraction
     return [pending?.request, ...(pending?.additionalRequests ?? [])].find(request => request?.id === id)
   }
-  const open = async (id: string) => {
+  const open = async (id: string, description?: string) => {
     const pending = fetch(binding.endpoint.url, { method: 'POST', headers: { authorization: `Bearer ${binding.endpoint.token}` },
       body: JSON.stringify({ receiptId: id, eventName: 'PermissionRequest', decision: true,
-        payload: { hook_event_name: 'PermissionRequest', session_id: 'native-original', turn_id: 'turn-original', tool_name: 'Bash', tool_input: { command: 'private command' } } }) })
+        payload: { hook_event_name: 'PermissionRequest', session_id: 'native-original', turn_id: 'turn-original', tool_name: 'Bash', tool_input: { command: 'private command', description } } }) })
     await expect.poll(() => read(id)?.kind === 'permission' && read(id)?.evidence.hookReceiptId === id).toBe(true)
     const bindings = Reflect.get(server, 'bindings') as Map<string, { tail: Promise<void> }>
     await bindings.get(binding.endpoint.token)!.tail
@@ -55,6 +58,68 @@ async function fixture() {
   }
   return { ...h, provider, server, binding, events, read, open, input, observe }
 }
+
+it.each(['claude', 'codex'] as const)('%s reads a permission description only from the exact supported native event', providerId => {
+  const fields = new AgentProviderRegistry().get(providerId).hook!.toolFields!
+  const first = { tool_name: 'Bash', tool_input: { command: 'printf probe', description: 'Check the old replica' } }
+  const second = { ...first, tool_input: { ...first.tool_input, description: 'Check the new replica' } }
+  expect(fields('PermissionRequest', first)).toMatchObject({ permissionDescription: 'Check the old replica', permissionInputShape: 'command-and-description' })
+  expect(fields('PermissionRequest', second).permissionDescription).toBe('Check the new replica')
+  const extra = { ...first, tool_input: { ...first.tool_input, cwd: '/original/workdir' } }
+  expect(fields('PermissionRequest', extra).permissionDescription).toBe('Check the old replica')
+  expect(fields('PermissionRequest', extra)).not.toHaveProperty('permissionInputShape')
+  expect(fields('PreToolUse', first)).not.toHaveProperty('permissionDescription')
+  expect(fields('PermissionRequest', { ...first, tool_name: 'mcp__example__run' })).not.toHaveProperty('permissionDescription')
+  expect(fields('PermissionRequest', { ...first, description: 'Previous reason', tool_input: { command: 'printf probe' } })).not.toHaveProperty('permissionDescription')
+})
+
+it('keeps same-turn permission descriptions with their own stored requests and out of reply identity', async () => {
+  const h = await fixture(), first = await h.open('first-described', 'Check the old replica')
+  try {
+    await h.open('second-described', 'Check the new replica')
+    await h.open('no-description')
+    await h.open('long-description', 'An overlong intended explanation. '.repeat(10))
+    await h.open('invalid-description', 'Hidden\nsecond line')
+    const stored = (await h.store.readMetadata('recipient'))!.pendingInteraction!
+    expect(stored.request).toMatchObject({ id: 'first-described', toolDescription: 'Check the old replica', toolInputShape: 'command-and-description',
+      toolInput: JSON.stringify({ command: 'private command', description: 'Check the old replica' }) })
+    expect(stored.additionalRequests).toEqual([
+      expect.objectContaining({ id: 'second-described', toolDescription: 'Check the new replica' }),
+      expect.objectContaining({ id: 'no-description' }),
+      expect.objectContaining({ id: 'long-description' }),
+      expect.objectContaining({ id: 'invalid-description' })
+    ])
+    for (const id of ['no-description', 'long-description', 'invalid-description']) expect(h.read(id)).not.toHaveProperty('toolDescription')
+    if (stored.request.kind !== 'permission') throw new Error('Expected the original permission request')
+    const { toolDescription: _description, toolInputShape: _shape, ...legacy } = stored.request
+    expect(agentPermissionDisplayCommand(stored.request)).toBe('private command')
+    for (const toolInput of [
+      '{invalid',
+      '{"command":"literal","description":"old"}',
+      '{"command":"literal","description":"Check the old replica","cwd":"/original"}',
+      '{"command":"first","command":"second","description":"Check the old replica"}'
+    ]) {
+      const reread = normalizeAgentInteractionRequest({ ...stored.request, toolInput })
+      expect(reread).toMatchObject({ toolInput })
+      expect(reread).not.toHaveProperty('toolInputShape')
+    }
+    expect(normalizeAgentInteractionRequest(legacy)).toEqual(legacy)
+    for (const description of [null, '', '    ', 'x\u202ex', 'x'.repeat(241)]) {
+      expect(normalizeAgentInteractionRequest({ ...legacy, toolDescription: description })).toEqual(legacy)
+    }
+    expect(agentInteractionRequestsMatch(stored.request, legacy)).toBe(true)
+    expect(agentInteractionRequestDigest(stored.request)).toBe(agentInteractionRequestDigest(legacy))
+    expect(agentInteractionRequestsMatch(stored.request, { ...legacy, toolInput: 'different original input' })).toBe(false)
+    const input = withInteractionOperation(h.client, h.input('first-described'))
+    const receipt = await h.client.respondAgentInteraction({ ...input, expectedRequest: legacy,
+      response: { ...input.response, decision: { outcome: 'selected', optionId: 'reject-once' } } })
+    expect(receipt.delivery).toBe('hook-written')
+    expect(await (await first.pending).json()).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny' } } })
+    expect(h.read('second-described')).toMatchObject({ id: 'second-described', toolDescription: 'Check the new replica',
+      permissionHook: { receiptId: 'second-described' } })
+    expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { await h.close() }
+})
 
 it('uses the original callback without a pane, terminal bytes or nonexistent tool call ID and publishes receipts', async () => {
   const h = await fixture(), { pending } = await h.open('original')
@@ -144,13 +209,15 @@ it('does not adopt a callback when the original native witness is unavailable', 
 })
 
 it('the existing Hosted SDK answers the same callback through actual Unix RPC and rejects a wire context slot', async () => {
-  const h = await fixture(), { pending } = await h.open('hosted')
+  const h = await fixture(), { pending } = await h.open('hosted', 'Verify the build before deployment')
   const owner = new AgentMuxHostedRuntimeService(h.client, h.store.path, () => hostedTestOwner(h.client))
   const server = new AgentMuxControlServer({ socketPath: join(h.root, 'control.sock'), coreClients: h.coreClients, hostedRuntime: () => owner })
   await server.start()
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   const hosted = await connectHostedAgentMux({ rpc, waitForReady: false })
   try {
+    const inspected = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: 'recipient' } })
+    expect(inspected.session.pendingInteraction?.request).toMatchObject({ id: 'hosted', toolDescription: 'Verify the build before deployment' })
     h.inner.connected = false
     const connect = vi.spyOn(h.client, 'connect').mockRejectedValue(new Error('Runtime observation unavailable'))
     const status = vi.fn(async () => { throw new Error('Runtime observation unavailable') })

@@ -398,6 +398,23 @@ it('an unaddressable synchronous question opens its original terminal without an
   expect(saved().responses).toEqual([])
 }, 15000)
 
+it('reads the original permission description through Hosted without adding a response', async () => {
+  const toolDescription = 'Check the package contents before deployment'
+  const toolInput = JSON.stringify({ command: 'npm pack --dry-run', description: toolDescription })
+  const original = permission('described-native-request')
+  const f = await authenticatedFixture({ ...original, toolName: 'Bash', toolInput, toolDescription, toolInputShape: 'command-and-description',
+    permissionHook: { receiptId: original.id } })
+  const view = await mount(f.surface())
+  await vi.waitFor(() => expect(view.element.querySelector('.agent-interaction__tool-description')?.textContent).toContain(toolDescription))
+  const source = view.element.querySelector('.agent-interaction__tool-description .agent-interaction__tool')
+  expect(source?.textContent).toBe('Bash · 来自工具请求')
+  // Without the original callback, the terminal details keep the complete native parameters.
+  expect(view.element.querySelector('.agent-interaction__native-details pre')?.textContent).toBe(toolInput)
+  expect(f.client.agentSession(sid).pendingInteraction?.request).toMatchObject({ toolInputShape: 'command-and-description' })
+  expect(f.respond).not.toHaveBeenCalled()
+  expect(f.writes).toHaveLength(0)
+}, 15000)
+
 it.each(['question', 'permission'] as const)('retains a historical synchronous %s operation through remount and queries its Core receipt after native completion without input', async kind => {
   const request: AgentMuxInteractionRequest = kind === 'permission' ? permission('exact-sync-permission') : {
     kind: 'question', id: 'exact-sync-question', agentSessionId: sid, nativeToolCallId: 'sync-native-call',

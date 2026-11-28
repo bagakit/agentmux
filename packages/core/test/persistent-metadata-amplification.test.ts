@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
-import type { AgentMuxStoredAgentSession } from '../src/types.js'
+import type { AgentMuxPendingInteraction, AgentMuxStoredAgentSession } from '../src/types.js'
 
 const sessionId = 'original-saved-session'
 const run = { runId: 'original-run' }
@@ -50,7 +50,7 @@ function oldDatabase(path: string, initial: AgentMuxStoredAgentSession, count: n
   return { oldOperations, scheduled, executor }
 }
 
-async function ordinaryReadWrite(path: string) {
+async function ordinaryReadWrite(path: string, pendingInteraction: AgentMuxPendingInteraction) {
   let sourceBytes = 0, savedBytes = 0, archivePayloadReads = 0
   const originalPrepare = DatabaseSync.prototype.prepare
   const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
@@ -77,13 +77,18 @@ async function ordinaryReadWrite(path: string) {
     const reader = new AgentMuxFileAgentSessionStore(path)
     const before = await reader.readMetadata(sessionId)
     expect(before?.run).toEqual(run)
-    await reader.compareAndSwapMetadata(before, { ...before!, updatedAt: now + 2 })
-    expect((await reader.readMetadata(sessionId))?.updatedAt).toBe(now + 2)
+    await reader.compareAndSwapMetadata(before, { ...before!, updatedAt: now + 2, pendingInteraction })
+    const reopened = new AgentMuxFileAgentSessionStore(path)
+    expect(await reopened.readMetadata(sessionId)).toMatchObject({ updatedAt: now + 2, pendingInteraction })
   } finally { spy.mockRestore() }
   return { sourceBytes, savedBytes, archivePayloadReads }
 }
 
 it('keeps original startup observations out of ordinary reads and writes after a real SQLite reopen', async () => {
+  const pendingInteraction: AgentMuxPendingInteraction = { request: { kind: 'permission', id: 'original-bash-request', agentSessionId: sessionId,
+    title: 'Allow Bash?', toolName: 'Bash', toolDescription: 'Verify the build before deployment',
+    toolInput: JSON.stringify({ command: 'npm run check', description: 'Verify the build before deployment' }),
+    options: [{ id: 'reject-once', label: 'Reject', kind: 'reject-once' }], evidence: { source: 'native-hook', hookReceiptId: 'original-bash-request', run, observedAt: now } } }
   const results = []
   for (const count of [4, 2048]) {
     const root = await mkdtemp(join(tmpdir(), 'amx-startup-observations-'))
@@ -114,7 +119,7 @@ it('keeps original startup observations out of ordinary reads and writes after a
       await reopened.compareAndSwapMetadata(live, { ...live, continuityOperations: { ...live.continuityOperations, [oldId]: oldOperations[oldId]! },
         continuityExecutors: { 'scheduled-wait': executor, [oldId]: executor } })
       expect((await reopened.readMetadata(sessionId))?.continuityOperations?.[oldId]).toBeUndefined()
-      const measurements = await ordinaryReadWrite(path)
+      const measurements = await ordinaryReadWrite(path, pendingInteraction)
       expect(measurements.archivePayloadReads).toBe(0)
       expect(measurements.sourceBytes).toBeGreaterThan(0)
       expect(measurements.savedBytes).toBeGreaterThan(0)
