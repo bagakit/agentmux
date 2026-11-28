@@ -42,6 +42,8 @@ type SpaceAgentIndex = Map<string, { kind: AgentMuxSpatialGraph['spaces'][number
 type SpatialZone = AgentMuxSpatialGraph['zones'][number];
 type SpatialSpace = AgentMuxSpatialGraph['spaces'][number];
 type SpatialRegion = AgentMuxSpatialGraph['regions'][number];
+type SpatialIndexCache<T> = { current?: { stamp: string; load: Promise<T> } | undefined };
+type NameHistorySnapshot = { stamp: string; all: AgentMuxNameChangeRecord[]; byTarget: Map<string, AgentMuxNameChangeRecord[]> };
 type SpaceAgentSnapshot = {
   spaces: Map<string, SpatialSpace>; zones: Map<string, SpatialZone>; bindings: Set<string>;
   regions: Map<string, SpatialRegion>; resources: AgentMuxSpatialGraph['resources'];
@@ -86,7 +88,8 @@ const REGION_CHANGED = 'The exact Region no longer matches this Agent attachment
 const requireNative = createRequire(import.meta.url);
 /** A single filesystem owner. Lock inode is never removed, including after process death. */
 export class AgentMuxSpatialStateStore {
-  private agentMembership: { stamp: string; load: Promise<SpaceAgentSnapshot> } | undefined;
+  private readonly agentMembership: SpatialIndexCache<SpaceAgentSnapshot> = {};
+  private readonly nameHistory: SpatialIndexCache<NameHistorySnapshot> = {};
   private readonly listeners = new Set<(state: AgentMuxSpatialState) => void>();
   private readonly observationErrors = new Map<(state: AgentMuxSpatialState) => void, (error: unknown) => void>();
   private watcher: FSWatcher | null = null;
@@ -292,24 +295,28 @@ export class AgentMuxSpatialStateStore {
     });
   }
   private async readAgentMembership<T>(select: (snapshot: SpaceAgentSnapshot, stable: boolean) => T): Promise<T | null> {
-    let file: FileHandle | undefined, selected = this.agentMembership;
+    return this.readIndexed(this.agentMembership, file => this.readAgentIndex(file), select);
+  }
+  private async readIndexed<S extends { stamp: string }, T>(cache: SpatialIndexCache<S>, load: (file: FileHandle) => Promise<S>,
+    select: (snapshot: S, stable: boolean) => T): Promise<T | null> {
+    let file: FileHandle | undefined;
     try {
       file = await open(this.path, 'r');
       const stamp = spatialFileStamp(await file.stat({ bigint: true }));
-      selected = this.agentMembership;
+      let selected = cache.current;
       if (!selected || selected.stamp !== stamp) {
-        selected = { stamp, load: this.readAgentIndex(file) };
-        this.agentMembership = selected;
+        selected = { stamp, load: load(file) };
+        cache.current = selected;
       }
-      let snapshot: SpaceAgentSnapshot;
+      let snapshot: S;
       try { snapshot = await selected.load; }
       catch (error) {
-        if (this.agentMembership === selected) this.agentMembership = undefined;
+        if (cache.current === selected) cache.current = undefined;
         throw error;
       }
       // A concurrent in-place write may change this handle while it is read. Keep
       // the original read semantics, but never reuse that unstable observation.
-      if (snapshot.stamp !== stamp && this.agentMembership === selected) this.agentMembership = undefined;
+      if (snapshot.stamp !== stamp && cache.current === selected) cache.current = undefined;
       return select(snapshot, snapshot.stamp === stamp);
     } catch (error) {
       // A selector may reject one malformed admission in an otherwise valid revision.
@@ -427,9 +434,10 @@ export class AgentMuxSpatialStateStore {
     return acknowledged;
   }
   private async requiredState(): Promise<AgentMuxSpatialState> {
-    const state = await this.read();
-    if (!state) throw new AgentMuxError('The original spatial document is not ready. Keep original names and retry this change after restoring storage.', 'SPATIAL_STATE_ABSENT');
-    return state;
+    return await this.read() ?? this.absentState();
+  }
+  private absentState(): never {
+    throw new AgentMuxError('The original spatial document is not ready. Keep original names and retry this change after restoring storage.', 'SPATIAL_STATE_ABSENT');
   }
   /** Explicit registration of an already configured resource; reads never ensure it. */
   async registerFolder(resource: FolderSpaceResource) {
@@ -714,10 +722,27 @@ export class AgentMuxSpatialStateStore {
       return record;
     });
   }
+  /** One validated file revision per store. Keep only the history and references into it. */
+  private async readNameHistory<T>(target: AgentMuxNameTarget | undefined, select: (records: AgentMuxNameChangeRecord[]) => T): Promise<T> {
+    const page = await this.readIndexed(this.nameHistory, async file => {
+      const { graph } = this.decode(await file.readFile('utf8'));
+      // decode already validated the original document. Never expose its records to callers.
+      const document = graph.resources[AGENTMUX_DISPLAY_LABEL_RESOURCE] as unknown as import('./display-label.js').AgentMuxDisplayLabelDocument | undefined;
+      const all = document?.records ?? [], byTarget: NameHistorySnapshot['byTarget'] = new Map();
+      for (const record of all) {
+        const key = nameTargetKey(record.target), group = byTarget.get(key);
+        if (group) group.push(record);
+        else byTarget.set(key, [record]);
+      }
+      return { all, byTarget, stamp: spatialFileStamp(await file.stat({ bigint: true })) };
+    }, snapshot => structuredClone(select(target ? snapshot.byTarget.get(nameTargetKey(target)) ?? [] : snapshot.all)));
+    if (page !== null) return page;
+    await this.missingSpatialState();
+    return this.absentState();
+  }
   async listNameChanges(target?: AgentMuxNameTarget, limit = 50): Promise<AgentMuxNameChangeRecord[]> {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) invalid('Name history limit must be between 1 and 1000.');
-    const current = await this.requiredState(), records = displayLabelDocument(current.graph).records;
-    return records.filter(record => !target || nameTargetKey(record.target) === nameTargetKey(target)).slice(-limit);
+    return this.readNameHistory(target, records => records.slice(-limit));
   }
   /** Explicitly confirm the current document; never replay the original name edit. */
   async confirmNameCommit(operationId: string, expectedTarget?: AgentMuxNameTarget, assertCurrent?: () => void | Promise<void>): Promise<AgentMuxSpatialState> {
@@ -738,12 +763,12 @@ export class AgentMuxSpatialStateStore {
   async queryNameChanges(input: { target?: AgentMuxNameTarget; afterId?: string; limit?: number } = {}): Promise<{ records: AgentMuxNameChangeRecord[]; nextCursor: string | null }> {
     const limit = input.limit ?? 50;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) invalid('Name history limit must be between 1 and 1000.');
-    const state = await this.requiredState(), all = displayLabelDocument(state.graph).records;
-    const records = all.filter(record => !input.target || nameTargetKey(record.target) === nameTargetKey(input.target));
-    const cursor = input.afterId === undefined ? -1 : records.findIndex(record => record.id === input.afterId);
-    if (input.afterId !== undefined && cursor < 0) throw new AgentMuxError('Name history cursor is not in this target history.', 'NAME_CURSOR_UNAVAILABLE');
-    const page = records.slice(cursor + 1, cursor + 1 + limit);
-    return { records: page, nextCursor: cursor + 1 + page.length < records.length ? page.at(-1)!.id : null };
+    return this.readNameHistory(input.target, records => {
+      const cursor = input.afterId === undefined ? -1 : records.findIndex(record => record.id === input.afterId);
+      if (input.afterId !== undefined && cursor < 0) throw new AgentMuxError('Name history cursor is not in this target history.', 'NAME_CURSOR_UNAVAILABLE');
+      const page = records.slice(cursor + 1, cursor + 1 + limit);
+      return { records: page, nextCursor: cursor + 1 + page.length < records.length ? page.at(-1)!.id : null };
+    });
   }
   /** One exact label/operation read. ENOENT is absence; unreadable bytes remain an error. */
   async readDisplayLabel(target: AgentMuxNameTarget, operationId?: string): Promise<{ label: import('./display-label.js').AgentMuxDisplayLabel | null; value: string | null; record: AgentMuxNameChangeRecord | null }> {
