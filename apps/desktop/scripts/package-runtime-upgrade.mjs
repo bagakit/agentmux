@@ -334,44 +334,55 @@ async function extractSdk(artifact, directory) {
   return join(directory, 'package/dist/index.js')
 }
 
-async function coldReplayTool(selected) {
-  const replay = selected.manifest.binaries.find(entry => entry.name === 'ctxmux')
-  fail(replay?.path === 'bin/ctxmux', 'The original Native replay executable is unavailable.')
-  const executable = join(selected.root, replay.path)
-  fail(hash(await readFile(executable)) === replay.sha256, 'The Native replay executable does not match its artifact.')
-  return executable
+// The SDK's public attachment collects the whole replay. Cold verification
+// consumes the same native frames through the exact SDK's bounded transport
+// and generated validator, without restoring a terminal or retaining chunks.
+async function coldReplayReader(sdkPath, socket, runtime) {
+  const [transport, validation] = await Promise.all(['wire.js', 'validation.js'].map(module =>
+    import(pathToFileURL(join(dirname(sdkPath), module)).href)))
+  return async run => {
+    const connect = new AbortController()
+    const timeout = setTimeout(() => connect.abort(), OBSERVATION_REQUEST_WAIT_MS)
+    const wire = await transport.JsonLinesConnection.connect(socket, connect.signal).finally(() => clearTimeout(timeout))
+    const read = (stage, operation) => inspectRead(stage, socket, { runId: run.id }, operation)
+    const receive = async () => validation.validateServerFrame(await wire.receive())
+    try {
+      await read('cold replay handshake', () => wire.send({ type: 'hello', hello: { protocol: runtime.protocolGeneration } }))
+      const hello = await read('cold replay handshake', receive)
+      fail(hello.type === 'hello' && hello.runtime.runtimeId === runtime.runtimeId &&
+        hello.runtime.daemonInstanceId === runtime.daemonInstanceId && hello.runtime.protocolGeneration === runtime.protocolGeneration,
+      'The private Native replay came from a different Runtime.')
+      await read('cold replay attach', () => wire.send({
+        type: 'request', request: { type: 'attach', id: run.id, after_byte: run.first_available_byte, view: 'raw' }
+      }))
+      const attached = await read('cold replay attach', receive)
+      const snapshot = attached.type === 'attached' ? attached.snapshot : null
+      fail(snapshot?.run.id === run.id && snapshot.terminal.type === 'not_requested' &&
+        snapshot.replay.first_available_byte === run.first_available_byte &&
+        snapshot.replay.latest_output_bytes === run.durable_output_bytes && !snapshot.replay.truncated,
+      'The original retained Native replay range could not be confirmed.')
+      return await digestColdReplay(read, receive, run)
+    } finally { wire.close() }
+  }
 }
 
-async function digestColdReplay(executable, socket, run) {
-  const child = spawn(executable, ['--socket', socket, 'attach', run.id, String(run.first_available_byte)],
-    { stdio: ['ignore', 'pipe', 'ignore'] })
-  const closed = once(child, 'close')
+async function digestColdReplay(read, receive, run) {
   const content = createHash('sha256')
-  const bytes = child.stdout[Symbol.asyncIterator]()
-  const expected = run.durable_output_bytes - run.first_available_byte
-  let length = 0
-  try {
-    const read = name => inspectRead(name, socket, { runId: run.id }, () => bytes.next())
-    const output = async () => {
-      for (let chunk = await read('cold replay'); !chunk.done; chunk = await read('cold replay')) {
-        length += chunk.value.length
-        fail(length <= expected, 'The private Native replay exceeded the original output range.')
-        content.update(chunk.value)
-      }
-    }
-    const [[code, signal]] = await Promise.all([closed, output()])
-    fail(code === 0 && signal === null && length === expected, 'The original retained Native replay could not be read completely.')
-    return content.digest('hex')
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-    await closed.catch(() => {})
+  let position = run.first_available_byte
+  while (position < run.durable_output_bytes) {
+    const frame = await read('cold replay output', receive)
+    const chunk = frame.type === 'event' && frame.event.type === 'output' ? frame.event.chunk : null
+    fail(chunk?.start_byte === position && chunk.end_byte > position && chunk.end_byte <= run.durable_output_bytes,
+      'The original retained Native replay could not be read completely.')
+    content.update(chunk.data)
+    position = chunk.end_byte
   }
+  return content.digest('hex')
 }
 
 async function inspectColdStore(selected, directory, temporary, label, runtimeId, verifyReplay = false) {
   const sdkPath = await extractSdk(selected, join(temporary, label))
   const { CtxmuxClient } = await import(pathToFileURL(sdkPath).href)
-  const replay = verifyReplay ? await coldReplayTool(selected) : null
   const socket = join(temporary, label + '.sock')
   const daemon = spawn(selected.daemonPath, ['--socket', socket, '--state-dir', directory, '--readiness-fd', '3'],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
@@ -390,6 +401,7 @@ async function inspectColdStore(selected, directory, temporary, label, runtimeId
       runtime.protocolGeneration === selected.manifest.product.protocol,
     'The private cold verifier did not open the expected persistent Runtime.')
     const client = new CtxmuxClient({ socketPath: socket, expectedRuntimeIdentity: runtime })
+    const replay = verifyReplay ? await coldReplayReader(sdkPath, socket, runtime) : null
     const runs = new Map()
     let cursor = null
     do {
@@ -402,7 +414,7 @@ async function inspectColdStore(selected, directory, temporary, label, runtimeId
         runs.set(run.id, { id: run.id, state: run.state.type, first: run.first_available_byte,
           published: run.latest_output_bytes, committed: run.durable_output_bytes,
           ...(replay && run.durable_output_bytes > run.first_available_byte
-            ? { replaySha256: await digestColdReplay(replay, socket, run) } : {}) })
+            ? { replaySha256: await replay(run) } : {}) })
       }
       fail(page.nextCursor === null || page.nextCursor !== cursor, 'The private Native inventory cursor did not advance.')
       cursor = page.nextCursor
