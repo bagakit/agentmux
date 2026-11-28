@@ -83,7 +83,7 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
   flush()
   const shared = new Map<readonly string[], { disclosure: NonNullable<ConversationProcessProps['disclosure']>; controls: string; expanded: boolean }>()
   if (disclosure) for (const keys of new Set(grouped.values())) {
-    const open = keys.some(key => key === locatedRecordId || disclosure.steps.get(key) === true)
+    const open = keys.some(key => disclosure.steps.get(key) === true)
     shared.set(keys, { controls: keys.map(key => `${processId}-${encodeURIComponent(key)}`).join(' '),
       expanded: open,
       disclosure: { ...disclosure,

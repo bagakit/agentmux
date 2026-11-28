@@ -19,7 +19,7 @@ export function DeferredConversationProcess({ record, readDetail, renderDetail, 
   const [loaded, setLoaded] = useState<readonly ConversationWindowSnapshot[] | null>(null)
   const [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false)
   const localBodyId = useId(), bodyId = disclosure?.stepGroup?.bodyId ?? localBodyId, key = record.presentationKey ?? record.id
-  const expanded = located || (disclosure?.steps.get(key) ?? open)
+  const expanded = disclosure?.steps.get(key) ?? (located || open)
   const controlExpanded = disclosure?.stepGroup?.expanded ?? expanded
   const [deferred] = useState(() => record.deferred!)
   const header = record.original.kind === 'deferred' ? record.original.item : null

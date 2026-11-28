@@ -22,7 +22,8 @@ export function CapturedProcessRecord({ record, disclosure, bodyOnly = false, lo
   const localBodyId = useId(), bodyId = disclosure?.stepGroup?.bodyId ?? localBodyId
   const item = record.original.kind === 'captured' ? record.original.item : null
   const title = useMemo(() => item ? stepTitle(item.title, item.toolName, item.toolInput, workspaceRoot) : '', [item, workspaceRoot])
-  const expanded = bodyOnly || located || ((item ? disclosure?.steps.get(item.id) : undefined) ?? localOpen)
+  const key = record.presentationKey ?? record.id
+  const expanded = bodyOnly || (disclosure?.steps.get(key) ?? (located || localOpen))
   const controlExpanded = disclosure?.stepGroup?.expanded ?? expanded
   const shown = expanded || presented
   useEffect(() => { if (located) { setOpen(true); setPresented(true) } }, [located])
@@ -45,7 +46,7 @@ export function CapturedProcessRecord({ record, disclosure, bodyOnly = false, lo
   return <div className="wf-native-process" data-message-source-key={conversationMessageSourceKey(record.agentSessionId, record.source)} data-captured-process-id={item.id} data-conversation-role={record.role}>
     <RecordedToolRow className={`log-row log-row--${item.kind}`} observation={{ id: item.id, title, source: <ConversationSourceLabels sources={record.sources?.fields[item.toolInput !== undefined ? 'toolInput' : 'content'] ?? record.sources?.main} />, persistentSource: true, status: item.status,
       recordedTime: describeActivityRecordTime(item.createdAt, item.createdAt, origin) }} icon={<SemanticIcon name={item.kind === 'tool_call' ? 'conversation.tool-call' : item.kind === 'permission' ? 'status.permission' : 'object.activity'} size={12} />}
-      hidden={disclosure?.stepGroup?.headerHidden ?? false} expanded={controlExpanded} controls={disclosure?.stepGroup?.controls ?? bodyId} onToggle={() => { if (!controlExpanded) setPresented(true); setOpen(!controlExpanded); disclosure?.onStepExpandedChange(item.id, !controlExpanded) }} />
+      hidden={disclosure?.stepGroup?.headerHidden ?? false} expanded={controlExpanded} controls={disclosure?.stepGroup?.controls ?? bodyId} onToggle={() => { if (!controlExpanded) setPresented(true); setOpen(!controlExpanded); disclosure?.onStepExpandedChange(key, !controlExpanded) }} />
     <div id={bodyId} className="wf-native-process__body" hidden={!expanded} inert={!expanded}>{body}</div>
   </div>
 }
