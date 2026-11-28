@@ -31,17 +31,18 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
         getComputedStyle(heading, '::after').borderBlockStartWidth],
       row: [style.fontSize, style.lineHeight, style.columnGap, style.minHeight, style.borderRadius, style.backgroundColor, style.color] }
   })()`)
+  const waitForMenu = selector => until(`${selector} has reached its resting appearance`,()=>read(`(()=>{
+    const menu = document.querySelector(${JSON.stringify(selector)})
+    if (!menu) return false
+    for (let node=menu;node;node=node.parentElement) {
+      if (getComputedStyle(node).opacity !== '1' || node.getAnimations().some(animation=>animation.playState==='running')) return false
+    }
+    return true
+  })()`))
   const openAgentMenu = async selector => {
     const {x,y} = await bounds(selector)
     for (const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,button:'right',x,y,clickCount:1})
-    await until('the original Agent Derive menu is visible',()=>read(`Boolean(document.querySelector('${agentMenu} .derive-panel__action-row'))`))
-    await until('Agent Derive menu has reached its resting appearance',()=>read(`(()=>{
-      const menu = document.querySelector(${JSON.stringify(agentMenu)})
-      for (let node=menu;node;node=node.parentElement) {
-        if (getComputedStyle(node).opacity !== '1' || node.getAnimations().some(animation=>animation.playState==='running')) return false
-      }
-      return true
-    })()`))
+    await waitForMenu(`${agentMenu} .derive-panel__action-row`)
   }
   const closeAgentMenu = async () => { await key('Escape'); await until('original Agent menu closes',()=>read(`!document.querySelector(${JSON.stringify(agentMenu)})`)) }
   let openedAt
@@ -106,7 +107,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await open()
   assert.equal(await read(`document.querySelector('${menu} .mote-task-action__recipient').textContent.includes('1 Agent')`), true)
   await click('[aria-label^="Choose recipient:"]')
-  await until('the original Derive destination chooser is open', () => read(`Boolean(document.querySelector('.composer-menu [role="menuitem"]'))`))
+  await waitForMenu('.composer-menu [role="menuitem"]')
   await frame('dark-derive-destination-1440.png','One source and explicitly selectable original destinations','menu')
   await key('Escape')
   if (await read(`Boolean(document.querySelector('${menu}'))`)) await close()
