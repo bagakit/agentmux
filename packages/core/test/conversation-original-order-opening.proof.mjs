@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { register, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 
 register(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url))
 const conversationSource = new URL('../../conversation/src/', import.meta.url)
@@ -31,7 +32,7 @@ const prepare = db => rebuildCapturedOrder(db, agentSessionId)
 const ids = page => page.items.map(({ item }) => item.event.reference.source.recordId)
 const lastSource = page => page.window.checkpoint.frontier.cuts.find(source => source.kind === 'captured')
 
-async function withIsolatedStore(test) {
+async function withIsolatedStore(test, native = false) {
   const root = await mkdtemp(join(tmpdir(), 'amux-order-proof-'))
   const before = { AGENTMUX_HOME: process.env.AGENTMUX_HOME, AGENTMUX_MESSAGE_QUEUE_PATH: process.env.AGENTMUX_MESSAGE_QUEUE_PATH }
   const path = join(root, 'sessions.db')
@@ -41,10 +42,11 @@ async function withIsolatedStore(test) {
     process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'original-messages')
     const store = new AgentMuxFileAgentSessionStore(path)
     await store.compareAndSwap(null, { ...reference, kind: 'agent', providerId: 'claude', executorId: 'claude',
+      ...(native ? { nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'mixed-order', transcriptPath: join(root, 'native.jsonl') } } : {}),
       workspacePath: root, run, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'test-binding', hookToken: 'test-token' })
     client = new AgentMuxClient({ store })
     db = new DatabaseSync(path)
-    await test({ client, store, db })
+    await test({ client, store, db, root })
   } finally {
     db?.close()
     try { await client?.dispose() }
@@ -89,12 +91,12 @@ async function saveInputs(client, count) {
   return saved.recordedAt
 }
 
-async function complete(client, input) {
-  let page = await client.readAgentConversation(input)
+async function complete(client, input, method = 'readAgentConversation') {
+  let page = await client[method](input)
   const items = [...page.items]
   while (!page.window.complete) {
     assert(page.nextCursor, 'a partial frame must have a continuation')
-    page = await client.readAgentConversation({ ...input, cursor: page.nextCursor })
+    page = await client[method]({ ...input, cursor: page.nextCursor })
     items.push(...page.items)
   }
   return { ...page, items }
@@ -509,8 +511,8 @@ function proveEmptyLane() {
     return selectorMember(`[null,"lane-${label}","original"]`, 1, index + 1, label, clock)
   })
   withOrderSelectorFixture(journalOnly, ({ through, select }) => {
-    // The canonical language includes the observation stream even when it is empty.
-    assert.deepEqual(selectorIds(select(through, through, [], 3)), ['a', 'c', 'b'])
+    // Only the actual lanes at the frozen cut participate in its merge tree.
+    assert.deepEqual(selectorIds(select(through, through, [], 3)), ['c', 'b', 'a'])
   })
 }
 
@@ -1182,7 +1184,129 @@ async function proveUnpreparedRetirementOwner() {
   })
 }
 
+async function journalEntry(store, id, index, clock) {
+  await store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+    id, agentSessionId, kind: 'user_message', source: 'user', status: 'recorded',
+    title: id, content: id, createdAt: clock, updatedAt: clock, authorHuman: true, publicContent: 'confirmed',
+    inputRef: promptKey(index), inputOrigin: { queueId: 'lane-' + id, incarnation: 'original', sequence: 1 },
+    inputSubmission: { status: 'admitted', observation: 'closed' }
+  } })
+}
+
+async function frozenPrefixes(processDetails) {
+  for (const [hasObservation, clocks, expected] of [
+    [false, [20, 9e15, 10], ['C', 'B', 'A']],
+    [true, [0, 9e15, 0], ['A', 'D', 'C', 'B']]
+  ]) await withIsolatedStore(async ({ client, store, db }) => {
+    if (hasObservation) await capture(store, 'A', 20)
+    for (const [index, clock] of clocks.entries())
+      await journalEntry(store, String.fromCharCode((hasObservation ? 66 : 65) + index), index, clock)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', processDetails }
+    for (let limit = 1; limit <= expected.length; limit++) {
+      let page = await complete(client, { ...options, limit })
+      assert.deepEqual(ids(page), expected.slice(0, limit))
+      assert.equal(lastSource(page).sequence, expected.length)
+      while (page.window.navigation.older) {
+        const previous = ids(page)
+        page = await complete(client, { ...options, limit, cursor: page.window.navigation.older })
+        assert(ids(page).length > previous.length)
+        assert.deepEqual(ids(page), expected.slice(0, ids(page).length))
+      }
+      assert.deepEqual(ids(page), expected)
+    }
+  })
+}
+
+async function settledOrder(client, input) {
+  const page = await complete(client, input)
+  const pending = page.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+  return pending?.continuation ? complete(client, { ...input, cursor: pending.continuation }) : page
+}
+
+async function writeNative(root, times) {
+  const entries = times.map(([id, time]) => JSON.stringify({ type: 'assistant', uuid: id, sessionId: 'mixed-order',
+    timestamp: new Date(time).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: id + ' original' }] } }))
+  await writeFile(join(root, 'native.jsonl'), entries.join('\n') + '\n')
+}
+
+async function retiredOrder(processDetails, native) {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    await capture(store, 'A', now + 100)
+    const prior = await capture(store, 'B', now)
+    if (native) await writeNative(root, [['N', now + 50]])
+    else await journalEntry(store, 'C', 0, now + 50)
+    await capture(store, 'H', now + 200)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', processDetails }
+    const read = (limit, cursor) => settledOrder(client, { ...options, limit, cursor })
+    const middle = native ? 'N' : 'C'
+    const full = await read(4), head = await read(1)
+    assert.deepEqual(ids(full), ['H', middle, 'B', 'A'])
+    assert.deepEqual(ids(head), native ? ['H', middle] : ['H'])
+    const replacement = reply('B', now, 'later B')
+    await store.applyTimelineMutation({ ...replacement, type: 'upsert', item: { ...replacement.item, updatedAt: now + 300 } })
+    const exact = await store.readCapturedHistory(agentSessionId, { recordId: 'B', throughSequence: lastSource(head).sequence,
+      recordRevision: prior.position.revision, limit: 1 })
+    assert.equal(exact.records[0].item, null)
+    let page = await read(1, head.window.navigation.older)
+    for (let n = 0; page.window.navigation.older && n < 4; n++) page = await read(1, page.window.navigation.older)
+    assert.equal(page.window.navigation.older, null)
+    assert.deepEqual(lastSource(page), lastSource(head))
+    assert.deepEqual(ids(page), ['H', middle, 'A'])
+    assert(page.coverage.find(source => source.source.kind === 'captured').gaps.some(gap => gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE'))
+  }, native)
+}
+
+async function mixedNativePrefixes(processDetails) {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    await writeNative(root, [['P', now + 300], ['Q', now + 5], ['N', now + 50]])
+    await capture(store, 'A', now + 100)
+    await capture(store, 'B', now)
+    await journalEntry(store, 'J', 0, now + 60)
+    await capture(store, 'H', now + 200)
+    prepare(db)
+    const options = { ...reference, processDetails, inputProjection: 'committed' }
+    const expected = ['H', 'J', 'N', 'Q', 'P', 'B', 'A']
+    let full
+    for (const limit of [1, 2, 3, 4]) {
+      let page = await settledOrder(client, { ...options, limit })
+      assert.deepEqual(ids(page).slice(0, limit), expected.slice(0, limit))
+      for (let n = 0; n < 5; n++) {
+        assert.deepEqual(ids(page), expected.filter(id => ids(page).includes(id)))
+        if (!page.window.navigation.older) break
+        page = await settledOrder(client, { ...options, cursor: page.window.navigation.older, limit })
+      }
+      assert.deepEqual(ids(page), expected)
+      full = page
+    }
+    const original = full.items.find(entry => entry.item.event.reference.source.recordId === 'A').item.records[0]
+    const replacement = reply('A', now + 100, 'updated A')
+    await store.applyTimelineMutation({ ...replacement, type: 'upsert' })
+    await journalEntry(store, 'L', 1, now + 50)
+    const updates = await complete(client, { ...options, view: full.window.view, checkpoint: full.window.checkpoint, limit: 10 }, 'readConversationChanges')
+    assert.deepEqual(ids(updates), ['H', 'J', 'N', 'L', 'Q', 'P', 'B', 'A'])
+    const changed = updates.items.find(entry => entry.item.event.reference.source.recordId === 'A').item.records[0]
+    assert.deepEqual(changed.order, original.order)
+    assert.notEqual(changed.revision, original.revision)
+    assert.equal(changed.original.item.content, 'updated A')
+  }, true)
+}
+
+async function proveFrozenPrefixes() {
+  for (const details of [undefined, 'outline']) {
+    await frozenPrefixes(details)
+    await mixedNativePrefixes(details)
+    await retiredOrder(details, false)
+    await retiredOrder(details, true)
+  }
+  console.log(JSON.stringify({ proof: 'frozen-prefix', native: true, retired: true, plainAndOutline: true }))
+}
+
 const scenarios = new Map([
+  ['frozen-prefix', proveFrozenPrefixes],
   ['unprepared-retirement-owner', proveUnpreparedRetirementOwner],
   ['writer-owner', proveWriterOwner],
   ['historical-coverage', proveHistoricalReturn],
