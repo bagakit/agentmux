@@ -18,6 +18,8 @@
     "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
+    "mesh-connection-graph": "apps/desktop/test/mesh-topology.test.tsx",
+    "mesh-settings-recovery": "apps/desktop/test/mesh-settings-persistence.test.tsx",
     "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx",
     "workbench-reading-cost": "apps/desktop/scripts/verify-terminal-retained-cost.mjs",
     "conversation-tail-intent": "apps/desktop/test/conversation-read-failure-presentation.test.tsx",
@@ -55,6 +57,8 @@
       "focus-ticket-reading",
       "mote-quick-settings",
       "mesh-device-entry",
+      "mesh-connection-graph",
+      "mesh-settings-recovery",
       "workbench-diagnostics",
       "conversation-tail-intent",
       "visible-conversation-latest",
@@ -68,5 +72,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "c3c6b762fa0db883e392576b599ece7f91b5e8a1388b3bfec6bc07c279be3b7c"
+  "revision": "f2c557a5d58aab5f87cb297a2066e736411135f73fd26b37b543103829be87eb"
 }
