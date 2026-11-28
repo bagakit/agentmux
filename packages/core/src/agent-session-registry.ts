@@ -189,9 +189,10 @@ export class AgentMuxAgentSessionRegistry {
   pendingMetadataIds(): readonly string[] { return [...this.writeQueues.keys()] }
 
   /** Take one exact read/publication cut before a later metadata turn may run. */
-  async readMetadata(agentSessionId: string, consume: (session: AgentMuxStoredAgentSession | null) => void, signal?: AbortSignal): Promise<void> {
+  async readMetadata(agentSessionId: string, consume: (session: AgentMuxStoredAgentSession | null) => void, signal?: AbortSignal,
+    options?: { includeArchivedStartupObservations: true }): Promise<void> {
     await this.enqueue(agentSessionId, async readSignal => {
-      const session = await this.store.readMetadata(agentSessionId)
+      const session = await this.store.readMetadata(agentSessionId, options)
       readSignal.throwIfAborted(); consume(session)
     }, signal)
   }

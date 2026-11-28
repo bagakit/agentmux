@@ -2996,14 +2996,13 @@ export class AgentMuxClient {
     return await this.withSessionRecordRead(agentSessionId, async () => {
       safeId(agentSessionId, 'Agent Session id')
       let canonical!: AgentMuxStoredAgentSession | null
-      await this.registry.readMetadata(agentSessionId, session => { canonical = session })
+      await this.registry.readMetadata(agentSessionId, session => { canonical = session }, undefined, options)
       if (canonical) {
         if (canonical.agentSessionId !== agentSessionId) throw new AgentMuxError(
           'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
         const live = await this.registry.readStartedResume(canonical)
-        if (options?.includeArchivedStartupObservations && this.store.readStartupObservationHistory) {
-          const history = await this.store.readStartupObservationHistory(agentSessionId)
-          if (Object.keys(history).length) return this.projectSession({ ...live, continuityOperations: { ...history, ...live.continuityOperations } })
+        if (options?.includeArchivedStartupObservations && live !== canonical && canonical.continuityOperations) {
+          return this.projectSession({ ...live, continuityOperations: { ...canonical.continuityOperations, ...live.continuityOperations } })
         }
         return this.projectSession(live)
       }

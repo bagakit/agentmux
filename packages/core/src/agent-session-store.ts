@@ -373,13 +373,12 @@ export type AgentMuxAgentSessionStore = {
   load(): Promise<readonly unknown[]>
   readSessionDirectory(hostId: string): Promise<AgentSessionDirectoryEntry[]>
   loadMetadata(signal?: AbortSignal): Promise<readonly AgentMuxStoredAgentSession[]>
-  readMetadata(agentSessionId: string): Promise<AgentMuxStoredAgentSession | null>
+  readMetadata(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxStoredAgentSession | null>
   readMetadataForContinuity?(agentSessionId: string, operationId: string): Promise<{
     session: AgentMuxStoredAgentSession | null
     archivedObservation: ArchivedStartupObservation | null
     archivedExecutor?: unknown
   }>
-  readStartupObservationHistory?(agentSessionId: string): Promise<Record<string, AgentMuxContinuityOperation>>
   /** Exact private original invocation only; never materializes cumulative input/recovery bodies. */
   readExecutorInvocation(agentSessionId: string): Promise<unknown>
   /** Bounded original creation relations; never probes or restores a Run. */
@@ -3466,10 +3465,12 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return await this.withReadDatabase(db => this.sessionCatalog(db), document => document.sessions.map(agentSessionMetadata), signal)
   }
 
-  async readMetadata(agentSessionId: string): Promise<AgentMuxStoredAgentSession | null> {
+  async readMetadata(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxStoredAgentSession | null> {
     await this.sessionWriteTails.get(agentSessionId)
-    return await this.withReadDatabase(db => this.sessionMetadata(db, agentSessionId),
-      document => {
+    return await this.withReadDatabase(db => {
+      const session = this.sessionMetadata(db, agentSessionId)
+      return session && options?.includeArchivedStartupObservations ? this.withStartupObservationHistory(db, session) : session
+    }, document => {
         const value = document.sessions.find(session => session.agentSessionId === agentSessionId)
         return value ? agentSessionMetadata(value) : null
       }, undefined, true)
@@ -3487,11 +3488,6 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const session = document.sessions.find(value => value.agentSessionId === agentSessionId)
       return { session: session ? agentSessionMetadata(session) : null, archivedObservation: null }
     }, undefined, true)
-  }
-
-  async readStartupObservationHistory(agentSessionId: string): Promise<Record<string, AgentMuxContinuityOperation>> {
-    await this.sessionWriteTails.get(agentSessionId)
-    return await this.withReadDatabase(db => readArchivedStartupObservations(db, agentSessionId), () => ({}), undefined, true)
   }
 
   async readExecutorInvocation(agentSessionId: string): Promise<unknown> {
@@ -4853,14 +4849,18 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const row = db.prepare('SELECT json FROM future_intents WHERE session_id=? AND intent_id=?').get(id, intentId)
     return row ? JSON.parse(String(row.json)) as AgentFuturePromptIntent : null
   }
+  private withStartupObservationHistory(db: DatabaseSync, session: AgentMuxStoredAgentSession): AgentMuxStoredAgentSession {
+    const history = readArchivedStartupObservations(db, session.agentSessionId)
+    return Object.keys(history).length ? { ...session, continuityOperations: { ...history, ...session.continuityOperations } } : session
+  }
   private completeSession(db: DatabaseSync, id: string): AgentMuxStoredAgentSession | null {
-    let current = this.sessionMetadata(db, id)
-    if (!current) return null
-    const history = readArchivedStartupObservations(db, id)
-    if (Object.keys(history).length) {
+    const metadata = this.sessionMetadata(db, id)
+    if (!metadata) return null
+    let current = this.withStartupObservationHistory(db, metadata)
+    if (current !== metadata) {
       const executors = readArchivedStartupExecutors(db, id)
-      current = { ...current, continuityOperations: { ...history, ...current.continuityOperations },
-        ...(Object.keys(executors).length ? { continuityExecutors: { ...executors, ...continuityExecutorEntries(current.continuityExecutors) } } : {}) }
+      if (Object.keys(executors).length) current = { ...current,
+        continuityExecutors: { ...executors, ...continuityExecutorEntries(current.continuityExecutors) } }
     }
     const present = db.prepare('SELECT future_present FROM sessions WHERE id=?').get(id)!.future_present
     if (!present) return current

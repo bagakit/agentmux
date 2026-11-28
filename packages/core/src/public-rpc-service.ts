@@ -4532,12 +4532,12 @@ export class AgentMuxRpcService {
         const { routeHostId, client, session } = sessions[0]!
         const issues: AgentMuxRpcUnavailable[] = [...(selected?.unavailable ?? []), ...lookupIssues]
         let status: Awaited<ReturnType<AgentMuxClient['statusAgent']>> | null = null
-        let history: typeof session.continuityOperations
+        let durable: typeof session | undefined
         const readHistory = (async () => {
           try {
             const retained = await client.readAgentSession(session.agentSessionId, { includeArchivedStartupObservations: true })
             if (!retained || retained.run.runId !== session.run.runId) throw new AgentMuxError('Session changed during history inspection.', 'STALE_AGENT_SESSION')
-            history = retained.continuityOperations
+            durable = retained
           } catch (error) { issues.push(unavailable(error)) }
         })()
         try {
@@ -4552,9 +4552,13 @@ export class AgentMuxRpcService {
           displayName = { override: label?.value ?? null, source: label?.source ?? null, nameRevision: label?.nameRevision ?? 0, availability: 'observed' }
         } catch (error) { issues.push(unavailable(error)) }
         await readHistory
-        if (status && history) status = { ...status, session: { ...status.session, continuityOperations: { ...history, ...status.session.continuityOperations } } }
-        result = { routeHostId, session: history ? { ...session, continuityOperations: { ...history, ...session.continuityOperations } } : session,
-          status, displayName, unavailable: issues }; break
+        if (status && durable) {
+          const updated = { ...status.session }
+          if (durable.continuityOperations) updated.continuityOperations = durable.continuityOperations
+          else delete updated.continuityOperations
+          status = { ...status, session: updated }
+        }
+        result = { routeHostId, session: durable ?? session, status, displayName, unavailable: issues }; break
       }
       case 'whoami': {
         if (this.ports.forwardControl) {
