@@ -4,9 +4,13 @@ import path from 'node:path'
 import { parse } from 'yaml'
 
 /** Follow this checkout's workspace exports and report every declaration read. */
-export function candidateResolve(root, specifier, { browser = false, source = false, types = false, onManifest } = {}) {
+export function candidateResolve(root, specifier, options) {
+  return createCandidateResolver(root, options)(specifier)
+}
+
+/** A single proof owns its workspace declarations. Resolve and check export paths on every use. */
+export function createCandidateResolver(root, { onManifest, ...conditions } = {}) {
   root = realpathSync(root)
-  const [, name, ...parts] = specifier.split('/')
   const workspacePath = realpathSync(path.join(root, 'pnpm-workspace.yaml'))
   assert.ok(workspacePath.startsWith(root + path.sep), 'Candidate workspace escaped its checkout')
   const workspaceBytes = readFileSync(workspacePath)
@@ -18,17 +22,25 @@ export function candidateResolve(root, specifier, { browser = false, source = fa
   const manifests = globSync(packages.filter(pattern => !pattern.startsWith('!')).map(manifestPattern), {
     cwd: root, exclude: packages.filter(pattern => pattern.startsWith('!')).map(pattern => manifestPattern(pattern.slice(1)))
   })
-  const matches = []
+  const owners = new Map()
   for (const relative of new Set(manifests)) {
     const manifestPath = realpathSync(path.join(root, relative))
-    assert.ok(manifestPath.startsWith(root + path.sep), 'Candidate manifest escaped its checkout: ' + specifier)
+    assert.ok(manifestPath.startsWith(root + path.sep), 'Candidate manifest escaped its checkout: ' + relative)
     const bytes = readFileSync(manifestPath)
     onManifest?.(manifestPath, bytes)
     const manifest = JSON.parse(bytes)
-    if (manifest.name === '@agentmux/' + name) matches.push({ manifestPath, manifest })
+    const matches = owners.get(manifest.name) ?? []
+    matches.push({ directory: path.dirname(manifestPath), manifest })
+    owners.set(manifest.name, matches)
   }
-  assert.equal(matches.length, 1, 'Expected one declared candidate package: ' + specifier)
-  const [{ manifestPath, manifest }] = matches, directory = path.dirname(manifestPath)
+  return specifier => resolveExport(root, owners, specifier, conditions)
+}
+
+function resolveExport(root, owners, specifier, { browser, source, types }) {
+  const [, name, ...parts] = specifier.split('/')
+  const matches = owners.get('@agentmux/' + name)
+  assert.equal(matches?.length, 1, 'Expected one declared candidate package: ' + specifier)
+  const [{ directory, manifest }] = matches
   const key = parts.length ? './' + parts.join('/') : '.'
   let entry = manifest.exports[key], wildcard
   if (!entry) {
