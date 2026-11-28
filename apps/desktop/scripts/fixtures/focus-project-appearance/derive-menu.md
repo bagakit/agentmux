@@ -8,9 +8,9 @@ Run from the repository root.
 node apps/desktop/scripts/capture-focus-project-appearance.mjs --evidence .tmp/derive-menu-visual --group-compact
 ```
 
-- Open both menus with the pointer away from Derive. Hover actions without shifting the menu, move into the reading pane, then move away. The unavailable Fork reveals its exact reason in the preview.
+- Open both menus with the pointer away from Derive. Hover actions without shifting the menu, move into the reading pane, then move away. Check that the availability disclosure names unsupported actions and explains the Provider restriction.
 - Verify that the Agent menu groups Restart and Stop under Session, and placement actions and Close workface under Workface. Use the down arrow from the last Derive action to reach Restart, Stop, then Split Left without focusing a heading.
 - Read and select the original instructions. Open the editor and verify that editing leaves the delivery owner idle until explicit confirmation.
-- In narrow and short viewports, reach the stacked preview and editor with the keyboard or a dedicated touch control. Prepare the edited task in the original Launcher and verify its source reference.
+- In narrow and short viewports, move through the list without replacing it. Use the right arrow or the touch preview button to read in place. Check that Back and Escape restore the original trigger. Prepare the edited task in the original Launcher and verify its source reference.
 
 The receipt binds the actual Renderer and product CSS. The fixture uses controlled Runtime data and isolates PTY painting, so the proof covers presentation, navigation and the Renderer call path. Native Provider execution and the installed App require their own evidence.
