@@ -6,7 +6,7 @@ import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-re
 import type { DesktopContinuityOperation } from '../src/shared/contracts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, moteType, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
-import { defaultAgent, defaultTab, neighborAgent, neighborTab, customTab, customAgent, customMoteId, quietMoteId, moteTopics, moteDirectoryListing, scratchWorkspace } from './fixtures/mote-workface'
+import { defaultAgent, defaultTab, neighborAgent, neighborTab, customTab, customAgent, customMoteId, executionAgent, quietMoteId, moteTopics, moteDirectoryListing, scratchWorkspace } from './fixtures/mote-workface'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -87,14 +87,23 @@ async function expectPersonaRegion(regionId: string) {
   })
 }
 
+async function waitForMoteApp(assertion: () => void) {
+  await vi.waitFor(async () => {
+    await settleMoteApp()
+    assertion()
+  }, { timeout: 4000, interval: 1 })
+}
+
 async function expectOriginalEditor(tabId: string, regionId: string, path: string, content: string) {
-  await vi.waitFor(() => {
-    const editor = node<HTMLTextAreaElement>(`[data-workbench-tab-id="${tabId}"] [data-workbench-region-id="${regionId}"] [data-source-model]`)
-    expect(editor.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
-    const [, originalRegion, documentIdentity] = new URL(editor.dataset.sourceModel!).pathname.split('/').map(decodeURIComponent)
+  await waitForMoteApp(() => {
+    const region = app.container.querySelector<HTMLElement>(`[data-workbench-tab-id="${tabId}"] [data-workbench-region-id="${regionId}"]`)
+    const editor = region?.querySelector<HTMLTextAreaElement>('[data-source-model]') ?? null
+    expect(editor, region?.textContent ?? `Missing workbench region ${tabId}/${regionId}`).not.toBeNull()
+    expect(editor!.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+    const [, originalRegion, documentIdentity] = new URL(editor!.dataset.sourceModel!).pathname.split('/').map(decodeURIComponent)
     expect(originalRegion).toBe(regionId)
     expect(documentIdentity).toContain(path)
-    expect(editor.value).toBe(content)
+    expect(editor!.value).toBe(content)
   })
 }
 
@@ -270,6 +279,159 @@ it('the floating persona menu opens an empty original Mote File without borrowin
   expect(state.tabs[defaultTab.id]).toBe(before.tabs[defaultTab.id]); expect(state.tabs[neighborTab.id]).toBe(before.tabs[neighborTab.id])
   expect(state.sessions).toBe(before.sessions); expect(state.agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
+})
+
+async function openOriginalFloatingProfileFile(label: string) {
+  const trigger = app.panel().querySelector<HTMLButtonElement>('[aria-label="Show Mote profile"]')
+  expect(trigger).not.toBeNull()
+  await moteClick(trigger!)
+  const profile = document.querySelector<HTMLElement>('.mote-profile-popover')
+  expect(profile).not.toBeNull()
+  const files = profile!.querySelector<HTMLDetailsElement>('.mote-details__soul')
+  expect(files).not.toBeNull()
+  await moteClick(files!.querySelector('summary')!)
+  expect(files!.open).toBe(true)
+  const action = [...files!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === label)
+  expect(action, label).toBeDefined()
+  await moteClick(action!)
+}
+
+it.each([['SOUL.md', 'Open original SOUL'], ['topic.md', 'Open original context']])(
+  'empty floating Profile opens original %s in its own Space and reuses its exact File Region', async (name, label) => {
+    const owner = emptyPersonaOwner(false, quietMoteId)
+    const path = scratchTopicLogicalPath(scratchWorkspace, owner.topic)! + '/' + name
+    const content = '# Original quiet Mote file\n\nKeep the saved words.'
+    const control = vi.spyOn(useAppStore.getState(), 'executeControl')
+    const focusRequests = () => control.mock.calls.map(([request]) => request).filter(request => request.operation === 'focus')
+    const openFile = vi.spyOn(useAppStore.getState(), 'openFile')
+    const openLauncher = vi.spyOn(useAppStore.getState(), 'openLauncher')
+    const read = vi.spyOn(api.files, 'read').mockImplementation(async (_workspace, requested) => ({
+      status: 'read', document: { path: requested, content, revision }
+    }))
+    await app.mount()
+    await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: owner.topic.id })); await settleMoteApp()
+    const before = useAppStore.getState()
+    expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: owner.topic.id, targetTabId: null })
+    expect(before.workbenchSpaceSelection?.topicId).toBe(PMO_TEAMS_TOPIC_ID)
+    expect(Object.values(before.tabs).filter(tab => tab.topicId === owner.topic.id)).toEqual([])
+
+    await openOriginalFloatingProfileFile(label)
+    await waitForMoteApp(() => expect(focusRequests()).toHaveLength(1))
+    expect(focusRequests()[0]).toMatchObject({ operation: 'focus', inputPolicy: 'preserve',
+      target: { kind: 'space', spaceId: owner.space.spaceId, zoneId: owner.space.zoneId } })
+    await waitForMoteApp(() => expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({
+      ...owner.space, topicId: owner.topic.id, workspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-group', tabId: expect.any(String), regionId: expect.any(String)
+    }))
+    const current = useAppStore.getState(), choice = current.workbenchSpaceSelection!
+    const tab = current.tabs[choice.tabId!]!, region = tab.regions[choice.regionId!]!
+    expect(tab.space).toEqual(owner.space)
+    expect(region).toMatchObject({ kind: 'file', workspaceId: SCRATCH_WORKSPACE_ID, path })
+    expect(read).toHaveBeenCalledExactlyOnceWith(SCRATCH_WORKSPACE_ID, path)
+    await expectOriginalEditor(tab.id, region.regionId, path, content)
+    expect(current.tabs[defaultTab.id]).toBe(before.tabs[defaultTab.id])
+    expect(current.tabs[neighborTab.id]).toBe(before.tabs[neighborTab.id])
+
+    const reference = { displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: choice.groupId!, tabId: tab.id, regionId: region.regionId }
+    await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: owner.topic.id, targetTabId: tab.id, reference })); await settleMoteApp()
+    await openOriginalFloatingProfileFile(label)
+    await waitForMoteApp(() => expect(openFile).toHaveBeenCalledTimes(2))
+    expect(openFile.mock.calls[1]![0]).toBe(path)
+    expect(openFile.mock.calls[1]![5]).toMatchObject({ reference, space: owner.space })
+    await waitForMoteApp(() => expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: owner.topic.id, targetTabId: tab.id, reference }))
+    const after = useAppStore.getState()
+    expect(focusRequests()).toHaveLength(1)
+    expect(Object.values(after.tabs).filter(candidate => candidate.topicId === owner.topic.id).map(candidate => candidate.id)).toEqual([tab.id])
+    expect(after.tabs[tab.id]?.regions[region.regionId]).toMatchObject({ kind: 'file', path })
+    expect(after.workbenchSpaceSelection).toBe(choice)
+    expect(after.sessions).toBe(before.sessions)
+    expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
+    expect(openLauncher).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
+  }
+)
+
+it('empty floating Profile keeps an unconfirmed saved location without using the background Project', async () => {
+  const owner = emptyPersonaOwner(false, quietMoteId)
+  const unknown = { ...owner.topic, quickMode: { status: 'unconfirmed' as const, message: 'The saved original Main placement is unreadable.' } }
+  const topics = moteTopics.map(topic => topic.id === owner.topic.id ? unknown : topic)
+  vi.mocked(api.scratch.listTopics).mockResolvedValue(topics)
+  vi.mocked(api.scratch.readTopic).mockImplementation(async (_workspace, id) => topics.find(topic => topic.id === id) ?? null)
+  const projectTab = createWorkbenchTab('retained-project-work', { kind: 'agent', phase: 'attached', workspaceId: 'project',
+    regionId: 'retained-project-region', sessionId: executionAgent.id }, 'Original project work')
+  useAppStore.setState(state => ({ tabs: { ...state.tabs, [projectTab.id]: projectTab },
+    layouts: { ...state.layouts, project: createWorkspaceLayout('project-group', [projectTab.id]) },
+    scratchTopicSnapshots: { ...state.scratchTopicSnapshots, [SCRATCH_WORKSPACE_ID]: { ...state.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]!, topics } } }))
+  useAppStore.getState().activateTab('project', 'project-group', projectTab.id)
+  const control = vi.spyOn(useAppStore.getState(), 'executeControl')
+  const openFile = vi.spyOn(useAppStore.getState(), 'openFile')
+  const openLauncher = vi.spyOn(useAppStore.getState(), 'openLauncher')
+  const read = vi.spyOn(api.files, 'read').mockImplementation(async (_workspace, path) => ({ status: 'read', document: { path, content: '# Original SOUL', revision } }))
+  await app.mount()
+  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: owner.topic.id })); await settleMoteApp()
+  const before = useAppStore.getState(), floating = readPmoTeamsTopicFloatingState()
+  expect(before.workbenchSpaceSelection).toMatchObject({ workspaceId: 'project', tabId: projectTab.id, regionId: projectTab.layout.activeRegionId })
+  expect(before.agentComposerDrafts[executionAgent.id]).toBe('Execution unsent')
+  expect(floating).toMatchObject({ open: true, targetTopicId: owner.topic.id, targetTabId: null, reference: null })
+  expect(Object.values(before.tabs).filter(tab => tab.topicId === owner.topic.id)).toEqual([])
+
+  await openOriginalFloatingProfileFile('Open original SOUL')
+  const status = () => app.panel().querySelector<HTMLElement>('.mote-context-status')
+  await waitForMoteApp(() => {
+    expect(control.mock.calls.filter(([request]) => request.operation === 'focus')).toHaveLength(0)
+    expect(status()?.querySelector('[role="status"]')?.textContent ?? '').toContain('Space 打开待重试')
+  })
+  const cause = status()?.querySelector('.mote-context-status__cause')
+  expect(cause?.textContent).toContain('may still have a saved discussion location')
+
+  const after = useAppStore.getState()
+  expect(readPmoTeamsTopicFloatingState()).toEqual(floating)
+  expect(after.workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+  expect(after.tabs).toBe(before.tabs)
+  expect(after.layouts).toBe(before.layouts)
+  expect(after.sessions).toBe(before.sessions)
+  expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(control.mock.calls.filter(([request]) => request.operation === 'focus')).toHaveLength(0)
+  expect(read).not.toHaveBeenCalled(); expect(openFile).not.toHaveBeenCalled(); expect(openLauncher).not.toHaveBeenCalled()
+  expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
+})
+
+it('empty floating Profile keeps a later Mote choice and draft when the original File read returns', async () => {
+  const owner = emptyPersonaOwner(false, quietMoteId)
+  const control = vi.spyOn(useAppStore.getState(), 'executeControl')
+  const openLauncher = vi.spyOn(useAppStore.getState(), 'openLauncher')
+  const content = '# Original quiet file arriving later'
+  let finish!: () => void
+  const read = vi.spyOn(api.files, 'read').mockImplementation((_workspace, path) => new Promise(resolve => {
+    finish = () => resolve({ status: 'read', document: { path, content, revision } })
+  }))
+  await app.mount()
+  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: owner.topic.id })); await settleMoteApp()
+  expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: owner.topic.id, targetTabId: null })
+  expect(Object.values(useAppStore.getState().tabs).filter(tab => tab.topicId === owner.topic.id)).toEqual([])
+  await openOriginalFloatingProfileFile('Open original SOUL')
+  await waitForMoteApp(() => expect(read).toHaveBeenCalledExactlyOnceWith(SCRATCH_WORKSPACE_ID, owner.path))
+  expect(control.mock.calls.map(([request]) => request).filter(request => request.operation === 'focus')).toHaveLength(1)
+
+  await moteClick(app.panel().querySelector<HTMLElement>(`[data-mote-topic-id="${customMoteId}"]`)!)
+  const manage = app.panel().querySelector<HTMLButtonElement>('[data-mote-main-agent-trigger]')
+  expect(manage).not.toBeNull()
+  await moteClick(manage!)
+  const menu = document.querySelector<HTMLElement>('[data-mote-main-agent-dialog]')
+  expect(menu).not.toBeNull()
+  const { question } = await revealDiscussionQuestion(menu!)
+  await typeField(question, 'Keep this later Mote question unsent.')
+  const before = useAppStore.getState(), newer = readPmoTeamsTopicFloatingState()
+  expect(newer).toMatchObject({ open: true, targetTopicId: customMoteId })
+
+  await act(async () => finish()); await settleMoteApp()
+  const after = useAppStore.getState()
+  expect(readPmoTeamsTopicFloatingState()).toEqual(newer)
+  expect(after.workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+  expect(after.documents[documentKey(SCRATCH_WORKSPACE_ID, owner.path)]?.content).toBe(content)
+  expect(document.activeElement).toBe(question)
+  expect(question.value).toBe('Keep this later Mote question unsent.')
+  expect(after.sessions).toBe(before.sessions)
+  expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(openLauncher).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })
 
 it('a delayed floating persona read retains later Mote A to B to A choices and newer input', async () => {

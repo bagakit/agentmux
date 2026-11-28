@@ -23,6 +23,7 @@
     "mote-profile-entry": "apps/desktop/test/mote-profile-entry.test.tsx",
     "mote-profile-home": "apps/desktop/test/mote-profile-home.test.tsx",
     "mote-page-ownership": "apps/desktop/test/mote-page-ownership.test.tsx",
+    "mote-space-home": "apps/desktop/test/mote-space-home.test.tsx",
     "mote-conversation-switcher": "apps/desktop/test/mote-conversation-switcher.test.tsx",
     "mote-profile-cost": "apps/desktop/test/mote-details-cost.test.tsx",
     "mote-settings-feedback": "apps/desktop/test/mote-initialization.test.tsx",
@@ -266,6 +267,7 @@
       "mote-profile-entry",
       "mote-profile-home",
       "mote-page-ownership",
+      "mote-space-home",
       "mote-conversation-switcher",
       "mote-settings-feedback",
       "mesh-device-entry",
@@ -381,5 +383,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "210a5c33d72b50ee59d82efa617ad900a201f60fa8ed96c248010c2ba9e37e99"
+  "revision": "f63b0b9bb6054e6117b44e0a958e6d56210381186509b33e4b07ba96fef9c572"
 }

@@ -6,6 +6,8 @@ import owning from '../scripts/fixtures/mote-navigation-footer/vitest.owning.con
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { file: string; before: string; after: string }> = {
   'oversize-narrow-tools': { file: 'SpaceWorkbenchShell.tsx', before: ' || sidebars.chromeInFrame === true', after: '' },
+  'reuse-unconfirmed-profile': { file: 'PmoTeamsTopicFloatingPanel.tsx', before: "material && (topic.quickMode?.status === 'unconfirmed' ||", after: 'material && (false ||' },
+  'skip-empty-profile-handoff': { file: 'MoteProfilePopover.tsx', before: '!owner.reference && onOpenInSpace ?', after: 'false ?' },
   'generic-thread-title': { file: 'MoteCooperation.tsx', before: "context?.nameSource === 'fallback' ?", after: 'false ?' },
   'hide-requested-materials': { file: 'SpaceTopicsTree.tsx', before: 'sidebars?.revealTools?.()', after: 'void sidebars' },
   'show-thread-tools': { file: 'SpaceWorkbenchShell.tsx', before: ' && sidebars.spaceToolsAvailable !== false', after: '' },
@@ -61,5 +63,6 @@ export default defineConfig({ ...owning, root, plugins: [{ name: 'mote-initializ
   'apps/desktop/test/mote-profile-entry.test.tsx',
   'apps/desktop/test/mote-profile-home.test.tsx',
   'apps/desktop/test/mote-page-ownership.test.tsx',
+  'apps/desktop/test/mote-space-home.test.tsx',
   'apps/desktop/test/mote-conversation-switcher.test.tsx'
 ], testTimeout: 15000 } })
