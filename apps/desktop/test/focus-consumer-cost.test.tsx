@@ -255,6 +255,7 @@ it.each([0, 100, 1000])('visible Focus with no Topic Context never builds a Coll
   seed(noise); useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id.startsWith('outside-')) }))
   observed.reset(); await render(); expect(card('outside-board')).toBeTruthy(); expect(observed.counts.renders).toBeGreaterThan(0)
   expect(reads()).toBe(0); expect(observed.counts.index).toBe(0)
+  expect(observed.counts.categoryComparisons).toBe(0)
   console.log('FOCUS_COST ' + JSON.stringify({ phase: 'no-topic', noise, counts: observed.snapshot() }))
 })
 
