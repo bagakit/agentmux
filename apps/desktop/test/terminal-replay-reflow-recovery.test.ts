@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import headless from '@xterm/headless'
-import { readFileSync } from 'node:fs'
 import { hydrateTerminalReplay } from '@agentmux/client-ui/terminal/replay'
 import { finishTerminalReplayRecovery, terminalReplayGeometryOutcome, terminalViewportSyncOutcome } from '../src/renderer/src/lib/terminal-replay'
 import { classifyServiceNotice } from '../src/renderer/src/lib/service-window-notice'
@@ -167,40 +166,6 @@ describe('attachment geometry across asynchronous replay', () => {
     expect(harness.resize.mock.calls.at(-1)?.[0]).toEqual({ cols: 132, rows: 45 })
     expect(classifyServiceNotice(terminalViewportSyncOutcome(failed, 'running'))).toEqual({ kind: 'healthy' })
     harness.sync.dispose()
-  })
-
-  it('connects the geometry owner to TerminalView before the first replay write', () => {
-    const source = readFileSync(new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url), 'utf8')
-    const begin = source.indexOf('viewport.beginReplay()')
-    const restore = source.indexOf('await applyTerminalCheckpoint(terminal, checkpoint, step.restoreBytes,')
-    const adopt = source.indexOf('resize: size => viewport.acceptOwnerSize(size)', restore)
-    const replay = source.indexOf('cursor = await hydrateTerminalReplay(batch,', adopt)
-    const end = source.indexOf('viewport.endReplay(hasReplay)')
-    expect(begin).toBeGreaterThan(-1)
-    expect(restore).toBeGreaterThan(begin)
-    expect(adopt).toBeGreaterThan(restore)
-    expect(replay).toBeGreaterThan(adopt)
-    expect(end).toBeGreaterThan(replay)
-    expect(source).toContain('finishReplay: () => viewport.endReplay(hasReplay)')
-    const attachStart = source.indexOf('const attach = async (')
-    const attachEnd = source.indexOf('let operation: Promise<void> | null = null', attachStart)
-    expect(attachStart).toBeGreaterThan(-1)
-    expect(attachEnd).toBeGreaterThan(attachStart)
-    const initialAttach = source.slice(attachStart, attachEnd)
-    expect(initialAttach).toContain(': sessions.attach(session.control, 0)')
-    expect(initialAttach).toContain('finishReplay: () => viewport.endReplay(hasReplay)')
-    expect(initialAttach.match(/viewport\.endReplay\(/g)).toHaveLength(1)
-    expect(source).toContain('terminalReplayGeometryOutcome(replaySizeUnknown, session.processState)')
-    const notices = readFileSync(new URL('../src/renderer/src/components/TerminalServiceNotices.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('replayGeometry={replayGeometryNotice}')
-    expect(notices).toContain('<ServiceWindowNotice notice={replayGeometry}')
-    expect(source).toContain('if (!disposed) setViewportSyncFailed(true)')
-    expect(source).toContain('onResizeSuccess: () => {')
-    expect(source).toContain('setViewportSyncFailed(false)')
-    expect(source).toContain('setReplayGap(false)')
-    expect(source).toContain('terminalViewportSyncOutcome(viewportSyncFailed, session.processState)')
-    expect(source).toContain('viewportSync={viewportSyncNotice}')
-    expect(notices).toContain('<ServiceWindowNotice notice={viewportSync}')
   })
 
   it('keeps unknown geometry visible without declaring the healthy Agent broken', () => {

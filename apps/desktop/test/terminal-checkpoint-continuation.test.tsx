@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
+import type { AgentMuxClient } from '../../../packages/core/src/client'
 import type { AgentMuxRunAttachment, AgentMuxTerminalContinuation } from '@agentmux/core'
 import type { RuntimeEvent, AppConfig, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -435,6 +436,72 @@ it.each(['unknown','unavailable'] as const)('keeps %s continuation visible and a
   expect(terminal.modes.mouseTrackingMode).toBe('none')
   await act(async () => terminal.input('z'))
   expect(write).toHaveBeenCalledExactlyOnceWith(session.control,'z','user', expect.objectContaining({ source: 'user' }))
+  expect(recover).not.toHaveBeenCalled()
+})
+
+it('keeps unknown replay geometry distinct from a confirmed repaint of the original live Run', async () => {
+  const result = replay('RETAINED', { ...session, latestOutputBytes: 8 })
+  result.currentSize = null
+  const resize = vi.mocked(api.sessions.resize).mockImplementation(async (_attachment, cols, rows) => ({ cols, rows }))
+  const terminal = await ready(result)
+  await vi.waitFor(() => expect(resize.mock.calls.slice(-2)).toEqual([
+    [result.attachmentId, 80, 23], [result.attachmentId, 80, 24]
+  ]))
+  expect(container.textContent).toContain('Confirming replay geometry')
+  expect(container.textContent).toContain('Retained output may have an incorrect layout because its size is unknown.')
+  expect(container.textContent).toContain('Resize the pane to retry')
+  expect(container.textContent).not.toContain('Synchronizing terminal size')
+  expect(contents(terminal)).toContain('RETAINED')
+  await act(async () => terminal.input('z'))
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'z', 'user', expect.objectContaining({ source: 'user' }))
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(result.session)
+  const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue({ ...result, currentSize: { cols: 80, rows: 24 }, replay: [] })
+  await act(async () => { await refreshObservation!() })
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, result.attachmentId, 8)
+  expect(container.textContent).not.toContain('Confirming replay geometry')
+  await delivered(output(8, '-LIVE'))
+  expect(contents(terminal)).toContain('RETAINED-LIVE')
+  expect(attach).toHaveBeenCalledOnce()
+  expect(recover).not.toHaveBeenCalled()
+})
+
+it.each(['empty', 'checkpoint'])('does not report unknown replay geometry when current size is absent (%s)', async kind => {
+  const result = kind === 'empty' ? { ...replay(''), replay: [] } : continuation('RESTORED')
+  const terminal = await ready({ ...result, currentSize: null })
+  expect(container.textContent).not.toContain('Confirming replay geometry')
+  await delivered(output(result.session.latestOutputBytes, 'LIVE'))
+  expect(contents(terminal)).toContain(kind === 'empty' ? 'LIVE' : 'RESTOREDLIVE')
+})
+
+it('waits for replay before resizing and clears the size warning only after the same attachment confirms a retry', async () => {
+  const result = continuation('VISIBLE')
+  let confirm!: (size: { cols: number; rows: number }) => void
+  const retry = new Promise<{ cols: number; rows: number }>(resolve => { confirm = resolve })
+  const resize = vi.mocked(api.sessions.resize).mockRejectedValueOnce(Error('Size unconfirmed')).mockReturnValueOnce(retry)
+  fixture.holdCallbacks = true
+  state(result.session)
+  attach.mockResolvedValue(result)
+  await render(result.session)
+  await act(async () => { await vi.waitFor(() => expect(fixture.callbacks).toHaveLength(1)) })
+  expect(resize).not.toHaveBeenCalled()
+  fixture.holdCallbacks = false
+  await act(async () => {
+    fixture.callbacks.shift()!()
+    await vi.waitFor(() => expect(resize).toHaveBeenCalledTimes(2))
+  })
+  expect(resize.mock.calls).toEqual([[result.attachmentId, 80, 24], [result.attachmentId, 80, 24]])
+  expect(container.textContent).toContain('Synchronizing terminal size')
+  expect(container.textContent).toContain('The terminal remains available, but the Runtime has not confirmed the requested screen size.')
+  expect(container.textContent).toContain('Resize the pane or return to this tab to retry.')
+  expect(container.textContent).not.toContain('Confirming replay geometry')
+  const terminal = fixture.terminals[0]!
+  await act(async () => terminal.input('x'))
+  expect(write).toHaveBeenCalledExactlyOnceWith(session.control, 'x', 'user', expect.objectContaining({ source: 'user' }))
+  await act(async () => confirm({ cols: 80, rows: 24 }))
+  expect(container.textContent).not.toContain('Synchronizing terminal size')
+  await delivered(output(fence, '-LIVE'))
+  expect(contents(terminal)).toContain('VISIBLE-LIVE')
+  expect(attach).toHaveBeenCalledExactlyOnceWith(session.control, 0, { kind: 'terminal-read' })
   expect(recover).not.toHaveBeenCalled()
 })
 
@@ -904,23 +971,39 @@ it('releases unused local default capacity to the current owner policy without c
   expect(contents(terminal)).toContain('ORIGINAL')
 })
 
+async function memberAttachment(core: AgentMuxClient, agentSessionId: string, data: string) {
+  const subject = await core.runtimeSubject({ kind: 'agent-session', agentSessionId })
+  if (subject.kind !== 'agent') throw Error('Expected the original Agent')
+  const dataBytes = encoder.encode(data)
+  const attachment: AgentMuxRunAttachment = {
+    run: { ...subject.run, latestOutputBytes: dataBytes.length }, gap: null, resizeRevision: 0,
+    terminal: { type: 'unknown', reason: 'origin_unknown' },
+    replay: [{ type: 'data', runId: subject.run.runId, startByte: 0, endByte: dataBytes.length, data, dataBytes }]
+  }
+  return attachment
+}
+
+async function memberTerminal(core: AgentMuxClient, agentSessionId: string, data: string) {
+  // Native resolution is isolated. Hosted attachment still reads the exact durable Session from Core.
+  vi.spyOn(core.metadata, 'resolveRaw').mockImplementation(async id => {
+    const original = await core.readAgentSession(id)
+    if (!original) throw Error('Expected the original durable Session')
+    return original
+  })
+  vi.spyOn(core, 'resizeAgent').mockImplementation(async (_id, run, cols, rows) => ({ ...run, cols, rows }))
+  return vi.spyOn(core, 'refreshRunAttachment').mockResolvedValue(await memberAttachment(core, agentSessionId, data))
+}
+
 it('an explicit member source runs the real Terminal reader through original Core and trusted Main without observer-local IO',async()=>{
   const { createSpaceSessionsFixture } = await import('../../../packages/core/test/helpers/space-session-fixture')
-  const { AgentProviderRegistry } = await import('../../../packages/core/src/agent-provider')
   const { DEFAULT_CONFIG } = await import('../src/main/config-store')
   const { spaceMountTransport } = await import('./helpers/space-mount-fixture')
   const { spaceMemberTerminalSource } = await import('../src/renderer/src/lib/space-member-terminal')
   const cleanup:Array<()=>unknown|Promise<unknown>>=[]
   try {
     const f=await createSpaceSessionsFixture(cleanup),sid='original-scoped-terminal'
-    f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
     const original=await f.d.put(sid),admitted=await f.admit('D-in-B',f.d.owner.runtimeId,sid,'scoped-terminal-creation')
-    const subject=await f.d.core.runtimeSubject({kind:'agent-session',agentSessionId:sid})
-    if(subject.kind!=='agent')throw Error('Expected original Agent subject')
-    const data='source-D-only\r\n',bytes=new TextEncoder().encode(data)
-    const attachment:AgentMuxRunAttachment={run:subject.run,gap:null,resizeRevision:0,terminal:{type:'unknown',reason:'origin_unknown'},
-      replay:[{type:'data',runId:original.run.runId,startByte:0,endByte:bytes.length,data,dataBytes:bytes}]}
-    const nativeReader=vi.spyOn(f.d.core,'refreshRunAttachment').mockResolvedValue(attachment)
+    const nativeReader = await memberTerminal(f.d.core, sid, 'source-D-only\r\n')
     const nativeRelease=vi.spyOn(f.d.core,'releaseRunAttachment').mockResolvedValue()
     const nativeWrite=vi.spyOn(f.d.core,'writeAgent').mockResolvedValue({runId:original.run.runId,appliedByteRange:{startByte:0,endByte:4},acceptedThroughByte:4})
     const carrier={forwardRpc:f.b.rpc.call.bind(f.b.rpc),subscribeRpc:f.b.rpc.subscribe.bind(f.b.rpc)}
@@ -977,7 +1060,7 @@ it('an explicit member source runs the real Terminal reader through original Cor
     await source.sessions.write(current.control,'ping','user')
     expect(nativeWrite).toHaveBeenCalledTimes(2)
 
-    expect(nativeReader).toHaveBeenCalledExactlyOnceWith(original.run,0,'terminal')
+    expect(nativeReader).toHaveBeenCalledExactlyOnceWith(original.run, 0, 'terminal')
     expect(attach).not.toHaveBeenCalled();expect(write).not.toHaveBeenCalled()
     expect(useAppStore.getState().sessions).toBe(before.sessions)
     await act(async()=>root.render(null))
@@ -988,7 +1071,6 @@ it('an explicit member source runs the real Terminal reader through original Cor
 
 it('the mounted Agent workface consumes the real member handle for original Terminal and rich Composer without joining observer Sessions',async()=>{
   const {createSpaceSessionsFixture}=await import('../../../packages/core/test/helpers/space-session-fixture')
-  const {AgentProviderRegistry}=await import('../../../packages/core/src/agent-provider')
   const {DEFAULT_CONFIG}=await import('../src/main/config-store')
   const {spaceMountTransport}=await import('./helpers/space-mount-fixture')
   const {MountedSpaceAgent}=await import('../src/renderer/src/components/MountedSpaceAgent')
@@ -998,12 +1080,9 @@ it('the mounted Agent workface consumes the real member handle for original Term
   const cleanup:Array<()=>unknown|Promise<unknown>>=[]
   try{
     const f=await createSpaceSessionsFixture(cleanup),sid='original-visible-member'
-    f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
     const original=await f.d.put(sid),admitted=await f.admit('D-in-B',f.d.owner.runtimeId,sid,'visible-member-creation')
     const tabId=admitted.address.tabId,zoneId=admitted.address.zoneId;if(!zoneId)throw Error('Expected original admitted Zone');if(!tabId)throw Error('Expected original admitted Tab')
-    const subject=await f.d.core.runtimeSubject({kind:'agent-session',agentSessionId:sid});if(subject.kind!=='agent')throw Error('Expected original Agent')
-    const data='The original D terminal\r\n',dataBytes=new TextEncoder().encode(data)
-    vi.spyOn(f.d.core,'refreshRunAttachment').mockResolvedValue({run:subject.run,gap:null,resizeRevision:0,terminal:{type:'unknown',reason:'origin_unknown'},replay:[{type:'data',runId:original.run.runId,startByte:0,endByte:dataBytes.length,data,dataBytes}]})
+    await memberTerminal(f.d.core, sid, 'The original D terminal\r\n')
     const release=vi.spyOn(f.d.core,'releaseRunAttachment').mockResolvedValue()
     const bytes=vi.spyOn(f.d.core,'writeAgent').mockResolvedValue({runId:original.run.runId,appliedByteRange:null,acceptedThroughByte:1})
     const prompt=vi.spyOn(f.d.core,'submitAgentPrompt')
@@ -1057,7 +1136,6 @@ it('the mounted Agent workface consumes the real member handle for original Term
 
 it('the ordinary Workbench consumes its original foreign Region through real Core and Main without mounted navigation or same-SID local IO', async () => {
   const { createSpaceSessionsFixture } = await import('../../../packages/core/test/helpers/space-session-fixture')
-  const { AgentProviderRegistry } = await import('../../../packages/core/src/agent-provider')
   const { spaceMountTransport } = await import('./helpers/space-mount-fixture')
   const { WorkspaceWorkbench } = await import('../src/renderer/src/components/WorkspaceWorkbench')
   const { DesktopClientUiProvider } = await import('../src/renderer/src/components/DesktopClientUiProvider')
@@ -1071,15 +1149,10 @@ it('the ordinary Workbench consumes its original foreign Region through real Cor
     Object.defineProperty(Element.prototype, 'moveBefore', { configurable: true, value(this: Element, node: Node, before: Node | null) { this.insertBefore(node, before) } })
     cleanup.push(() => { if (moveBefore) Object.defineProperty(Element.prototype, 'moveBefore', moveBefore); else Reflect.deleteProperty(Element.prototype, 'moveBefore') })
     const f = await createSpaceSessionsFixture(cleanup), sid = 'ordinary-shared-raw-SID'
-    f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
     const original = await f.d.put(sid), admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, 'ordinary-original-CID')
     await f.b.spatial.settleAgentOpen(admission.requestId, original, { workspaceId: 'original-b-project', phase: 'attached',
       agentPresentation: { sessionId: sid, agentSessionId: sid, hostId: 'D-in-B', runtimeId: f.d.owner.runtimeId } })
-    const subject = await f.d.core.runtimeSubject({ kind: 'agent-session', agentSessionId: sid })
-    if (subject.kind !== 'agent') throw Error('Expected original D Agent')
-    const data = 'Ordinary B Region, original D terminal\r\n', dataBytes = new TextEncoder().encode(data)
-    const nativeAttachment = vi.spyOn(f.d.core, 'refreshRunAttachment').mockResolvedValue({ run: subject.run, gap: null, resizeRevision: 0, terminal: { type: 'unknown', reason: 'origin_unknown' },
-      replay: [{ type: 'data', runId: original.run.runId, startByte: 0, endByte: dataBytes.length, data, dataBytes }] })
+    const nativeAttachment = await memberTerminal(f.d.core, sid, 'Ordinary B Region, original D terminal\r\n')
     const release = vi.spyOn(f.d.core, 'releaseRunAttachment').mockResolvedValue()
     const raw = vi.spyOn(f.d.core, 'writeAgent').mockResolvedValue({ runId: original.run.runId, appliedByteRange: null, acceptedThroughByte: 1 })
     const submit = vi.spyOn(f.d.core, 'submitAgentPrompt')
@@ -1178,11 +1251,7 @@ it('the ordinary Workbench consumes its original foreign Region through real Cor
     await vi.waitFor(() => expect(Object.values(useAppStore.getState().mountedSpaceSessions[spaceMountKey(f.reference)]!.members)
       .some(fact => fact.state.status === 'observed' && fact.state.session.agentSessionId === sid && fact.state.session.run?.runId === newRun.run.runId)).toBe(true))
     expect((await f.b.spatial.readForLayout())!.graph.regions.find(region => region.regionId === regionId)!.runId).toBe(original.run.runId)
-    const currentSubject = await f.d.core.runtimeSubject({ kind: 'agent-session', agentSessionId: sid })
-    if (currentSubject.kind !== 'agent') throw Error('Expected the same original Agent in its current Run')
-    const continuedData = 'Same original D Session, current Run\r\n', continuedBytes = new TextEncoder().encode(continuedData)
-    nativeAttachment.mockResolvedValue({ run: currentSubject.run, gap: null, resizeRevision: 0, terminal: { type: 'unknown', reason: 'origin_unknown' },
-      replay: [{ type: 'data', runId: newRun.run.runId, startByte: 0, endByte: continuedBytes.length, data: continuedData, dataBytes: continuedBytes }] })
+    nativeAttachment.mockResolvedValue(await memberAttachment(f.d.core, sid, 'Same original D Session, current Run\r\n'))
     await act(async () => useAppStore.setState({ mainSurface: 'workbench' }))
     expect(metadata.mock.calls.at(-1)![2]!.aborted).toBe(true)
     await act(async () => root.render(null))
@@ -1362,6 +1431,8 @@ it('an association placeholder stays unconfirmed in the actual ordinary Workbenc
     vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ ...snapshot, sessions: [session] })
     vi.spyOn(api.spatial, 'read').mockResolvedValue(original)
     vi.spyOn(api.spatial, 'commit').mockResolvedValue(original)
+    // Name acknowledgements belong to the same graph as the incoming association.
+    vi.spyOn(api.spatial, 'retainLabels').mockResolvedValue(original)
     const dispose = await useAppStore.getState().initialize(); releases.push(dispose)
     useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: 'Keep the healthy B input' } })
     const local = useAppStore.getState().sessions, member = vi.spyOn(api.spaceMounts, 'member')
@@ -1369,7 +1440,15 @@ it('an association placeholder stays unconfirmed in the actual ordinary Workbenc
     await act(async () => root.render(<DesktopClientUiProvider><WorkspaceWorkbench workspaceId={origin.workspaceId} visible />
       <SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false} linkOrigin={origin} visible />
     </DesktopClientUiProvider>))
-    await vi.waitFor(async () => { await act(async () => {}); expect(container.textContent).toContain('The original execution Host is not confirmed.'); expect(fixture.terminals).toHaveLength(1) })
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      const placeholder = container.querySelector('.workspace-workbench')
+      expect(placeholder?.textContent).toContain('The original Space member reference is unconfirmed.')
+      expect(placeholder?.querySelector('[data-private-wheel-surface]')).toBeNull()
+      expect(placeholder?.textContent).not.toContain('Keep the healthy B input')
+      expect(fixture.terminals).toHaveLength(1)
+      expect(contents(fixture.terminals[0]!)).toContain('Private screen')
+    })
     expect(member).not.toHaveBeenCalled(); expect(attach).toHaveBeenCalledOnce(); expect(attach.mock.calls[0]![0]).toEqual(session.control)
     fixture.terminals[0]!.input('still-healthy-local')
     await vi.waitFor(() => expect(write).toHaveBeenCalledOnce())
