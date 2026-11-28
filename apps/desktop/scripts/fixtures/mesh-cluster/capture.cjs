@@ -24,6 +24,48 @@ app.whenReady().then(async()=>{try{
  const pathVisibility=async name=>{const value=await evaluate("(()=>{const c=document.querySelector('.mesh-explorer__canvas').getBoundingClientRect();return Array.from(document.querySelectorAll('.react-flow__node')).filter(e=>e.querySelector('[data-on-path]')).map(e=>{const r=e.getBoundingClientRect();return {id:e.dataset.id,inside:r.left>=c.left-1&&r.right<=c.right+1&&r.top>=c.top-1&&r.bottom<=c.bottom+1}})})()");assert.ok(value.length>=3&&value.every(e=>e.inside),'the selected '+name+' must be fully visible beside the inspector');receipt.pathVisibility??={};receipt.pathVisibility[name]=value}
  const top=()=>evaluate("document.querySelector('[data-settings-pane]:not([hidden])').scrollTop=0")
  await fs.mkdir(output,{recursive:true})
+ if (scope === 'domain-overview') {
+  const overview = '.mesh-domain-diagram'
+  const load = async scenario => {
+   await window.loadURL(url + '?scenario=' + scenario)
+   await wait(overview+' .react-flow__edge-path')
+   await delay(550)
+  }
+  window.setContentSize(1410,1260)
+  await load(scope)
+  await frame('domains-dark')
+  await evaluate('meshFixture.theme("light")')
+  await frame('domains-light')
+  window.setContentSize(540,1520)
+  await delay(450)
+  await frame('compact-light')
+  await evaluate('meshFixture.theme("dark")')
+  await frame('compact-dark')
+  window.setContentSize(1300,1040)
+  await load('multi-domain')
+  await frame('shared-device')
+  assert.ok(await evaluate("Array.from(document.querySelectorAll('.mesh-domain-diagram__device')).some(card => card.title.includes('gateway-secondary.internal:443'))"))
+  await click('.mesh-identity-key summary')
+  assert.ok(await evaluate("document.querySelector('.mesh-identity-key').open"))
+  const membership = await evaluate(`(() => {
+   const cards = [...document.querySelectorAll('.mesh-domain-diagram__device')]
+   const areas = [...document.querySelectorAll('.mesh-domain-diagram__domain')].map(e=>e.getBoundingClientRect())
+   return cards.map(card=>{
+    const b=card.getBoundingClientRect()
+    return areas.filter(a=>b.left>=a.left && b.right<=a.right && b.top>=a.top+32 && b.bottom<=a.bottom).length
+   })
+  })()`)
+  assert.equal(membership.filter(x=>x===1).length,4,'three work devices and one lab gateway stay within their own areas')
+  assert.equal(await evaluate("document.querySelectorAll('.mesh-domain-diagram__device[title^=\"Published device name · Shared Studio Mac\"]').length"), 1)
+  window.setContentSize(980,660)
+  await window.loadURL(url+'?scenario=pending-directory')
+  await wait('.mesh-default-paths')
+  await frame('pending-directory')
+  await click('.mesh-default-paths')
+  await wait('.mesh-paths-pane .mesh-explorer__canvas')
+  assert.equal(Object.values(receipt.frameOverflow).some(Boolean),false)
+  receipt.passed=true;return
+ }
  if (scope === 'relay-machines') {
   await window.loadURL(url+'?scenario=relay-machines')
   await nav('mesh-machines')

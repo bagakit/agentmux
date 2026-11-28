@@ -30,6 +30,7 @@
     "mote-settings-feedback": "apps/desktop/test/mote-initialization.test.tsx",
     "mote-settings-renderer": "apps/desktop/scripts/verify-mote-initialization-renderer.mjs",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
+    "mesh-domain-identity": "apps/desktop/test/mesh-home.test.tsx",
     "mesh-connection-graph": "apps/desktop/test/mesh-topology.test.tsx",
     "mesh-settings-conflicts": "apps/desktop/test/mesh-settings.test.tsx",
     "mesh-settings-recovery": "apps/desktop/test/mesh-settings-persistence.test.tsx",
@@ -276,6 +277,7 @@
       "mote-conversation-switcher",
       "mote-settings-feedback",
       "mesh-device-entry",
+      "mesh-domain-identity",
       "mesh-connection-graph",
       "mesh-settings-conflicts",
       "mesh-settings-recovery",
@@ -388,5 +390,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "2e3a2e1b9e3ff29923bdce8c810f3747b85a4fe7f0581a7e8bd85a472f622c8e"
+  "revision": "7e6ef93dffc172e40feb8fb0d12e17f5fbb8339c8b555000e9c7274628d879f9"
 }

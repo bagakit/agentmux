@@ -10,6 +10,10 @@ const mutant = process.env.AGENTMUX_MESH_HOME_MUTANT
 const mutations: Record<string, [string, string, string]> = {
   'count-group-as-neighbors': ['MeshPathsPane.tsx', "currentNetwork?.peers.filter(peer => peer.state === 'connected').length", 'currentNetwork?.membership?.members.length ?? 0'],
   'hide-group-device-directory': ['DevicesSettingsPane.tsx', '{group ? (multipleDomains ? null : meshDevices) : null}', '{null}'],
+  'block-default-paths': ['MeshSettingsPane.tsx', 'standalone !== separateRuntimeId', 'true'],
+  'early-path-reader': ['MeshSettingsPane.tsx', '!pending && (!multiple || inspected)', '(!multiple || inspected)'],
+  'erase-peer-source': ['MeshDomainsDiagram.tsx', "'Published device name · ' + named", "'Peer ID'"],
+  'hide-domain-carrier': ['MeshDomainsDiagram.tsx', 'carriers.size === 1', 'carriers.size === 1000'],
   'hide-multi-domain-diagram': ['MeshSettingsPane.tsx', 'const multiple = domains.length > 1', 'const multiple = false'],
   'hide-manual-link-purpose': ['MeshAccessLinks.tsx', 'Create an access link manually', 'Share a device access link'],
   'drop-gateway-target': ['ClusterNodeSettingsPane.tsx', 'operatorRequest={request}', 'operatorRequest={undefined}'],

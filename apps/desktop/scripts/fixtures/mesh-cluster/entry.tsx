@@ -30,7 +30,8 @@ api.mesh.call = (async (method: string, params: any) => {
  if (state === 'unavailable') throw Object.assign(Error('This original Core has no durable Mesh settings owner.'), { code: 'MESH_OWNER_UNAVAILABLE' })
  if (state === 'settings-error' && method === 'settings.mesh.inspect') throw Error('The original settings reader is unavailable. The authenticated network is still observed.')
  if (method === 'mesh.networks') {
-  if (scenario !== 'multi-domain') return { owner: settings.owner, networks: [] }
+  if (scenario === 'pending-directory') return new Promise<never>(() => {})
+  if (scenario !== 'multi-domain' && scenario !== 'domain-overview') return { owner: settings.owner, networks: [] }
   return { owner: settings.owner, originalDomain: settings.configuration.networkId, networks: [
     { domain: settings.configuration.networkId, role: 'gateway', mode: 'manual', apply: { state: 'active' } },
     { domain: secondary, role: 'participant', mode: 'signed', apply: { state: 'active' } },
@@ -39,6 +40,20 @@ api.mesh.call = (async (method: string, params: any) => {
  if (method === 'mesh.inspect') {
   const result = observation()
   if (['initial','empty'].includes(state)) return { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } }
+  if (scenario === 'domain-overview' && params?.domain) {
+    const domain = params.domain, group = domain === secondary
+    const names = group ? ['', 'Studio North', 'Studio East', 'Build 04', 'Studio West', 'Render 02', 'Render 03', ''] : ['', '', '']
+    const peers = names.map((_, i) => i ? (group ? 'a' : 'b') + String(i).repeat(63) : peer)
+    const records = peers.map((originPeerId, i) => ({ ...result.network!.records[0]!, networkId: domain, originPeerId,
+      advertisedIngress: i === 1 ? [{ endpoint: '192.0.2.20:8444', useTls: true }] : [],
+      neighbors: (i === 1 ? peers.filter(id => id !== originPeerId) : [peers[1]!]).map(peerId => ({
+        peerId, peerEpoch: own.epoch, connectionId: [peerId, originPeerId].sort().join('-'), rttMs: 21,
+        ...(group ? { transport: { carrier: 'ws' as const, dialerPeerId: peers[1]! } } : {})
+      })) }))
+    return { ...result, domain, network: { ...result.network!, networkId: domain, records, routes: [], circuits: [],
+      peers: [{ peerId: peers[1]!, state: 'connected', connectionId: records[0]!.neighbors[0]!.connectionId, rttMs: 21 }],
+      publishedNodes: names.flatMap((displayName, i) => displayName ? [{ displayName, runtimeId: 'node-' + i, peerId: peers[i], viaPeerId: peers[1], location: null }] : []) } }
+  }
   if (!params?.domain || scenario !== 'multi-domain') return result
   const domain = params.domain
   const source = result.network!

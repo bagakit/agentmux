@@ -949,6 +949,61 @@ it('keeps Mesh scope, direct neighbors and reachable endpoints separate', async 
   expect(vi.mocked(api.mesh.call).mock.calls.every(([method]) => method === 'mesh.networks' || method === 'mesh.inspect' || method === 'settings.mesh.inspect')).toBe(true)
 })
 
+it('Mesh overview keeps the default network reachable during a pending directory read and after failure', async () => {
+  let rejectDirectory!: (cause: Error) => void
+  vi.mocked(api.mesh.call).mockImplementation(async method => {
+    if (method === 'mesh.networks') return new Promise<never>((_, reject) => { rejectDirectory = reject })
+    return structuredClone(method === 'mesh.inspect' ? observed : saved) as never
+  })
+  await dom.render(pane())
+  await meshReady()
+  await dom.click('.mesh-default-paths')
+  await vi.waitFor(() => expect(api.mesh.call).toHaveBeenCalledWith('mesh.inspect', {}, expect.anything()))
+  const paths = dom.container.querySelector('.mesh-paths-pane')
+  expect(paths).not.toBeNull()
+  await act(async () => rejectDirectory(Error('Directory unavailable')))
+  expect(dom.container.textContent).toContain('Directory unavailable')
+  expect(dom.container.querySelector('.mesh-paths-pane')).toBe(paths)
+  await dom.click('.mesh-paths-pane [data-settings-observation-refresh]')
+  expect(vi.mocked(api.mesh.call).mock.calls.filter(([method]) => method === 'mesh.inspect')).toHaveLength(2)
+})
+
+it('Mesh overview distinguishes published names, gateway addresses and peer IDs on a confirmed star', async () => {
+  const own = '0'.repeat(64), hub = '8'.repeat(64), named = '1'.repeat(64), hidden = '2'.repeat(64)
+  const domain = 'Studio'
+  const identity = { peerId: own, publicKey: 'local-test-identity', epoch: 2 }
+  const records = [own, named, hidden, hub].map(id => ({
+    originPeerId: id, epoch: 2, revision: 1, networkId: domain, version: 1 as const, signature: 'fixture', publishers: [],
+    advertisedIngress: id === hub ? [{ endpoint: 'relay.example:8444', useTls: true }] : [],
+    neighbors: (id === hub ? [own, named, hidden] : [hub]).map(peerId => ({
+      peerId, peerEpoch: 2, connectionId: [peerId, id].sort().join('-'), rttMs: 12,
+      transport: { carrier: 'ws' as const, dialerPeerId: hub }
+    }))
+  }))
+  const networks = [domain, 'Other'].map(domain => ({ domain, mode: 'manual', role: 'participant', apply: { state: 'active' } }))
+  const snapshot = { ...observed, domain, identity, network: { protocol: 1, state: 'active', networkId: domain, identity,
+    peers: [{ peerId: hub, state: 'connected', connectionId: records[0]!.neighbors[0]!.connectionId, rttMs: 12 }], records, routes: [], circuits: [],
+    publishedNodes: [{ peerId: named, viaPeerId: hub, runtimeId: 'render-01', displayName: 'Render north', location: null }] } }
+  vi.mocked(api.mesh.call).mockImplementation(async (method, input) => {
+    if (method === 'mesh.networks') return { owner: observed.owner, originalDomain: domain, networks } as never
+    if (method === 'mesh.inspect') return ('domain' in input && input.domain === domain ? snapshot : { ...observed, domain: 'Other', network: null }) as never
+    throw Error('No extra reads or writes expected')
+  })
+  await dom.render(pane())
+  const graph = () => dom.container.querySelector('[aria-label="Mesh domains connection diagram"]')!
+  await vi.waitFor(() => expect(graph()?.textContent).toContain('Render north'))
+  const source = (prefix: string) => graph().querySelector('[title^="' + prefix + '"]')!
+  expect(source('Gateway address').getAttribute('title')).toContain('relay.example:8444')
+  expect(source('Gateway address').textContent).toContain('relay.example:8444')
+  expect(source('Published device name')).not.toBeNull()
+  expect(source('Published device name').textContent).toContain('Render north')
+  expect(source('Peer ID').getAttribute('title')).toContain(hidden)
+  expect(graph().querySelectorAll('.mesh-domain-diagram__carrier')).toHaveLength(1)
+  expect(graph().querySelector('.mesh-domain-diagram__carrier')?.textContent).toBe('WS')
+  expect(graph().querySelector('details')?.textContent).toContain('shared Mesh profile')
+  expect(vi.mocked(api.mesh.call).mock.calls.map(([method]) => method)).toEqual(['mesh.networks', 'mesh.inspect', 'mesh.inspect'])
+})
+
 it('shows independent Mesh domains in Settings and opens the shared endpoint through the selected domain', async () => {
   const self = '1'.repeat(64), target = '2'.repeat(64), hop = '3'.repeat(64)
   const daemonPublicKeyB64 = 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8='
