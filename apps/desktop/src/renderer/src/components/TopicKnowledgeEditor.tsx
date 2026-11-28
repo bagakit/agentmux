@@ -14,7 +14,7 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 
 import { knowledgeDraftSession } from '../lib/knowledge-draft-session'
-import { knowledgeDraftKey, type KnowledgeDraft, type KnowledgeFields, type KnowledgeEditTarget, type BoundKnowledgeWrite } from '../../../shared/topic-knowledge-draft'
+import { knowledgeCaptureKey, knowledgeDraftKey, type KnowledgeCapture, type KnowledgeDraft, type KnowledgeFields, type KnowledgeEditTarget, type BoundKnowledgeWrite } from '../../../shared/topic-knowledge-draft'
 export type { KnowledgeEditTarget } from '../../../shared/topic-knowledge-draft'
 
 function resourceOfTopic(topic: KnowledgeTopic, workspace: WorkspaceRecord | undefined): TopicKnowledgeResource | null {
@@ -48,13 +48,13 @@ function sameKnowledgeContents(left: TopicKnowledgeWrite | TopicKnowledge, right
     })
 }
 
-type EditorProps = { presented?: boolean; onClose(): void; onSaved(entry: TopicKnowledge, noteIds?: string[]): void }
+type EditorProps = { onCreated?(topic: KnowledgeTopic): void; presented?: boolean; onClose(): void; onSaved(entry: TopicKnowledge, noteIds?: string[]): void }
 
 /** A view can leave or remount while the original immutable submission stays with its local row. */
 export function TopicKnowledgeEditor({ target, ...props }: EditorProps & { target: KnowledgeEditTarget | null }) {
   return target ? <KnowledgeEditor key={knowledgeDraftKey(target)} initial={target} {...props} /> : null
 }
-function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: EditorProps & { initial: KnowledgeEditTarget }) {
+function KnowledgeEditor({ initial, onCreated, presented = true, onClose, onSaved }: EditorProps & { initial: KnowledgeEditTarget }) {
   const [session] = useState(() => knowledgeDraftSession(knowledgeDraftKey(initial), api.ui))
   const [fresh] = useState<KnowledgeDraft>(() => ({ target: initial, fields: initialKnowledgeFields(initial), entryId: initial.entry?.entryId ?? mintObjectId() }))
   const { draft: retained, issue, busy } = useSyncExternalStore(session.subscribe, session.get)
@@ -92,7 +92,7 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
   }
   function requestClose() {
     if (session.get().busy) return
-    if (dirty || submission) setConfirmDiscard(true)
+    if (dirty || submission || target.creation?.stage === 'checking') setConfirmDiscard(true)
     else void discard()
   }
 
@@ -101,7 +101,7 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
       ...(scope.trim() ? { scope: scope.trim() } : {}), expectedRevision: originalEntry?.revision ?? null }
   }
 
-  async function finish(entry: TopicKnowledge, submittedFields: KnowledgeFields) {
+  async function finish(entry: TopicKnowledge, submittedFields: KnowledgeFields | null) {
     if (current().fields === submittedFields && await session.clear()) {
       onSaved(entry, target.capture?.noteIds)
       onClose()
@@ -113,24 +113,76 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
     await session.checkpoint()
   }
 
-  async function save() {
-    if (!target.expectedResource || submission && !retryAllowed || !title.trim() || !session.begin('saving')) return
-    setError(null); setStatus(null); setCheckedMatch(null); setRetryAllowed(false)
-    const write = draftWrite(target.topicId, target.expectedResource)
-    let sent = false
+  function originalWorkspace() {
+    const capture = target.capture
+    const workspace = useAppStore.getState().config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
+    if (!capture || workspace?.hostId !== capture.hostId || workspace.path !== capture.workspacePath) {
+      throw new Error('The original Topic workspace is unavailable. Restore that workspace to continue.')
+    }
+    return workspace
+  }
+
+  async function bindCreatedTopic(topic: KnowledgeTopic) {
+    const resource = resourceOfTopic(topic, originalWorkspace())
+    if (!resource || topic.contentKind !== 'topic') throw new Error('The original Topic location is unconfirmed. Check the destination again.')
+    session.edit({ ...current(), target: { ...target, expectedResource: resource, topicLabel: topic.title,
+      creation: { ...target.creation!, stage: 'created' } } })
+    await session.checkpoint()
+    onCreated?.(topic)
+    // Refresh the catalogue separately. Its observation cannot take away an exact Host receipt.
+    void refreshTopicSpatial().then(() => useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true))
+      .catch(cause => useAppStore.getState().reportError(cause))
+    return resource
+  }
+
+  async function checkDestination() {
+    if (target.creation?.stage !== 'checking' || !session.begin('checking')) return
+    setError(null)
     try {
+      originalWorkspace()
+      const read = { topicId: target.topicId }
+      const result = parseTopicResult('topic.inspect', await api.topics.call('topic.inspect', read), read)
+      if (result.topic?.contentKind === 'topic') await bindCreatedTopic(result.topic)
+      else if (!result.topic && !result.unavailable.length) {
+        session.edit({ ...current(), target: { ...target, creation: { ...target.creation, stage: 'planned' } } })
+        setStatus('The Topic was not found. Save again to use the same destination identity.')
+      } else setError('The original Topic is not confirmed. Check its location and try again.')
+    } catch (cause) { setError(presentError(cause)) }
+    finally { session.end() }
+  }
+
+  async function save() {
+    if (target.creation?.stage === 'checking') return checkDestination()
+    if ((!target.expectedResource && !target.creation) || submission && !retryAllowed || !title.trim() || !session.begin('saving')) return
+    setError(null); setStatus(null); setCheckedMatch(null); setRetryAllowed(false)
+    let sent = false, saved = false
+    try {
+      let resource = target.expectedResource
+      if (target.creation?.stage === 'planned') {
+        const { title, categoryId } = target.creation
+        session.edit({ ...current(), target: { ...target, creation: { ...target.creation, stage: 'checking' } } })
+        await session.checkpoint()
+        originalWorkspace()
+        const request = { topicId: target.topicId, title, ...(categoryId ? { categoryId } : {}) }
+        const result = parseTopicResult('topic.create', await api.topics.call('topic.create', request), request)
+        resource = await bindCreatedTopic(result.topic)
+      }
+      if (!resource) throw new Error('The original Topic location is unconfirmed.')
+      const write = draftWrite(target.topicId, resource)
       session.edit({ ...current(), submission: write })
       await session.checkpoint()
       sent = true
       const result = parseTopicResult('topic.knowledge.write', await api.topics.call('topic.knowledge.write', write), write)
+      saved = true
       await finish(result.entry, fields)
     } catch (cause) {
       const code = (cause as { code?: unknown } | null)?.code
-      if (!sent || typeof code === 'string' && rejectedBeforeWrite.has(code)) {
+      if (saved) setError('The note was saved. Local draft cleanup is unconfirmed. ' + presentError(cause))
+      else if (!sent || typeof code === 'string' && rejectedBeforeWrite.has(code)) {
         session.edit({ ...current(), submission: null })
         setError(presentError(cause) + ' Your draft is kept here.')
       } else {
-        setError('Save outcome is unknown. Check the saved entry for this draft. ' + presentError(cause))
+        setError('Save outcome is unknown. Check the saved entry for this draft. Your draft is kept here. ' + presentError(cause))
       }
     } finally { session.end() }
   }
@@ -159,13 +211,7 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
     if (!submission || !checkedMatch || !session.begin('saving')) return
     try {
       const same = sameKnowledgeContents(draftWrite(submission.topicId, submission.expectedResource), submission)
-      if (same) await finish(checkedMatch, fields)
-      else {
-        session.edit({ ...current(), confirmed: checkedMatch, submission: null })
-        setCheckedMatch(null)
-        setStatus('The saved entry is now the base. Your newer edits are still here.')
-        await session.checkpoint()
-      }
+      await finish(checkedMatch, same ? fields : null)
     } catch (cause) { setError(presentError(cause)) }
     finally { session.end() }
   }
@@ -204,7 +250,12 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
             <label>Status<select value={certainty} onChange={event => update({ certainty: event.target.value as TopicKnowledge['certainty'] })}><option value="proposal">Proposal</option><option value="inference">Inference</option><option value="fact">Fact</option><option value="decision">Decision</option></select></label></div>
           <label>Applies to<TextInput value={scope} placeholder="Optional context or limits" onChange={event => update({ scope: event.target.value })} /></label>
           {sources.length ? <details className="topic-knowledge-sources"><summary>{sources.length} original source{sources.length === 1 ? '' : 's'}</summary>{sources.map((source, index) => <p key={index}>{knowledgeSourceLabel(source)}</p>)}</details> : null}
-          {target && !target.expectedResource ? <p role="status" className="surface-inline-error">
+          {target.creation && !busy ? <p role="status" className="confirmation-dialog__description">
+            {target.creation.stage === 'checking' ? 'Topic creation is unconfirmed. Check the destination before saving.'
+              : target.creation.stage === 'created' ? 'The Topic exists. Continue saving this note there.'
+              : 'This Topic will be created only when you save the note.'}
+          </p> : null}
+          {!target.creation && !target.expectedResource ? <p role="status" className="surface-inline-error">
             The original Topic location is unconfirmed. You can still edit or copy this draft. Open the original Topic to save to it.
           </p> : null}
           {issue ? <div role="status" className="surface-inline-error">{issue} <Button type="button" onClick={() => void session.retry().catch(() => {})}>Retry local draft</Button></div> : null}
@@ -215,9 +266,9 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
             <Button type="button" disabled={Boolean(busy)} onClick={requestClose}>Cancel</Button>
             {submission && (checkedMatch || retryAllowed) ? <Button type="button" disabled={Boolean(busy)} onClick={() => void checkSaved()}>Check saved entry</Button> : null}
             <Button type={submission && !retryAllowed ? 'button' : 'submit'} variant="primary"
-              disabled={Boolean(busy) || !target?.expectedResource || ((!submission || retryAllowed) && !title.trim())}
+              disabled={Boolean(busy) || (!target.expectedResource && !target.creation) || (target.creation?.stage !== 'checking' && (!submission || retryAllowed) && !title.trim())}
               onClick={checkedMatch ? useSavedEntry : submission && !retryAllowed ? () => void checkSaved() : undefined}>
-              {checkedMatch ? 'Use saved entry' : submission && !retryAllowed ? (busy ? 'Checking…' : 'Check saved entry') : (busy ? 'Saving…' : 'Save knowledge')}
+              {target.creation?.stage === 'checking' ? (busy ? 'Checking…' : 'Check destination') : checkedMatch ? 'Use saved entry' : submission && !retryAllowed ? (busy ? 'Checking…' : 'Check saved entry') : (busy ? 'Saving…' : target.creation?.stage === 'created' ? 'Continue saving' : 'Save knowledge')}
             </Button>
           </footer>
         </form>
@@ -226,6 +277,8 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
     {target ? <ConfirmationDialog open={confirmDiscard && presented} title="Discard knowledge draft?"
       subject={[originalEntry?.title ?? 'New knowledge note', target.topicLabel ?? target.topicId].join(' · ')}
       description={submission ? 'Discard this local draft. The earlier save may already have taken effect.'
+        : target.creation?.stage === 'checking' ? 'The Topic may already exist. Only this local draft will be removed.'
+        : target.creation?.stage === 'created' ? 'The Topic will remain. Only this local draft will be removed.'
         : originalEntry ? 'The saved note will stay as it is.' : 'The unsaved note will be cleared.'}
       cancelLabel="Keep editing" returnFocusRef={editorFocus} confirmLabel="Discard draft" onCancel={() => setConfirmDiscard(false)}
       onConfirm={() => { setConfirmDiscard(false); void discard() }} /> : null}
@@ -234,53 +287,69 @@ function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: Editor
 export function knowledgeSourceLabel(source: TopicKnowledgeSource): string {
   return source.kind === 'file' ? source.path : source.kind === 'url' ? source.url : source.kind === 'note' ? 'Original note' : source.kind === 'notebook' ? 'Original notebook' : source.kind === 'topic' ? 'Original discussion' : source.kind === 'survey' ? 'Original research' : 'Original workface'
 }
-export function TopicKnowledgeCapture({ target, onClose, onSaved }: { target: { title: string; sources: TopicKnowledgeSource[] } | null; onClose(): void; onSaved?: (entry: TopicKnowledge) => void }) {
-  const categories = useAppStore(state => state.topicCategories)
+type Collection = { title: string; sources: TopicKnowledgeSource[]; noteIds?: string[] }
+type CollectionProps = { onClose(): void; onSaved?: EditorProps['onSaved'] }
+export function TopicKnowledgeCapture({ target, ...props }: CollectionProps & { target: Collection | null }) {
   const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
+  if (!target) return null
+  const capture = workspace ? { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path,
+    sources: target.sources, ...(target.noteIds ? { noteIds: target.noteIds } : {}) } : undefined
+  return <CollectionDialog key={capture ? knowledgeCaptureKey(capture) : JSON.stringify(target.sources)}
+    target={target} capture={capture} workspace={workspace} {...props} />
+}
+
+function CollectionDialog({ target, capture, workspace, onClose, onSaved }: CollectionProps & {
+  target: Collection; capture: KnowledgeCapture | undefined; workspace: WorkspaceRecord | undefined
+}) {
+  const categories = useAppStore(state => state.topicCategories)
   const [topics, setTopics] = useState<KnowledgeTopic[]>([]), [topicId, setTopicId] = useState(''), [error, setError] = useState<string | null>(null)
   const [edit, setEdit] = useState<KnowledgeEditTarget | null>(null), [loading, setLoading] = useState(false)
-  const [newTitle, setNewTitle] = useState(''), [categoryId, setCategoryId] = useState(''), [creating, setCreating] = useState(false)
-  const newTopicId = useRef('')
+  const [newTitle, setNewTitle] = useState(target.title.slice(0, 120)), [categoryId, setCategoryId] = useState('')
+  const [session] = useState(() => capture ? knowledgeDraftSession(knowledgeCaptureKey(capture), api.ui) : null)
   function destinationLabel(topic: KnowledgeTopic): string {
     const categoryNames = categories.filter(category => topic.categorySpaceIds.includes(category.spaceId)).map(category => category.title)
     const context = topics.filter(candidate => candidate.title === topic.title).length > 1 ? [topic.hostId, topic.directoryPath] : []
     return [topic.title, ...categoryNames, ...context].join(' · ')
   }
-  useEffect(() => { if (!target) return; let live = true; setError(null); setTopicId(''); setTopics([]); setLoading(true)
-    newTopicId.current = mintObjectId(); setNewTitle(target.title.slice(0, 120)); setCategoryId('')
-    void api.topics.call('topic.ls', {}).then(result => { if (live) { setTopics(result.topics); if (result.unavailable.length) setError(result.unavailable.map(issue => issue.message).join(' ')) } }).catch(cause => { if (live) setError(presentError(cause)) }).finally(() => { if (live) setLoading(false) })
-    return () => { live = false }
-  }, [target])
-  async function continueCapture() {
-    if (!target || creating) return
-    const captured = target, capturedId = newTopicId.current
+  useEffect(() => {
+    let live = true
+    setLoading(true)
+    const release = session?.subscribe(() => {})
+    if (session) void session.load().then(() => {
+      const draft = session.get().draft
+      if (live && draft) setEdit(current => current ?? draft.target)
+    })
+    void api.topics.call('topic.ls', {}).then(result => {
+      if (live) {
+        setTopics(result.topics)
+        if (result.unavailable.length) setError(result.unavailable.map(issue => issue.message).join(' '))
+      }
+    }).catch(cause => { if (live) setError(presentError(cause)) }).finally(() => { if (live) setLoading(false) })
+    return () => { live = false; release?.() }
+  }, [session])
+
+  function continueCapture() {
+    const captured = { title: target.title, sources: target.sources, ...(capture ? { capture } : {}) }
     if (topicId !== '__new_topic__') {
       const topic = topics.find(topic => topic.topicId === topicId)
       if (topic) setEdit({ ...captured, topicId, expectedResource: resourceOfTopic(topic, workspace), topicLabel: destinationLabel(topic) })
-      return
+    } else if (newTitle.trim()) {
+      setEdit({ ...captured, topicId: mintObjectId(), topicLabel: newTitle.trim(), expectedResource: null,
+        creation: { title: newTitle.trim(), ...(categoryId ? { categoryId } : {}), stage: 'planned' } })
     }
-    if (!newTitle.trim()) return
-    setCreating(true); setError(null)
-    try {
-      const result = await api.topics.call('topic.create', { topicId: capturedId, title: newTitle.trim(), ...(categoryId ? { categoryId } : {}) })
-      await refreshTopicSpatial()
-      await useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true)
-      setTopics(topics => [...topics.filter(topic => topic.topicId !== result.topic.topicId), result.topic])
-      setTopicId(result.topic.topicId)
-      setEdit({ ...captured, topicId: result.topic.topicId, expectedResource: resourceOfTopic(result.topic, workspace), topicLabel: result.topic.title })
-    } catch (cause) { setError(presentError(cause) + ' Your source and title are kept. Continuing again uses the same Topic identity.') }
-    finally { setCreating(false) }
   }
-  return <><Dialog.Root open={Boolean(target) && !edit} onOpenChange={open => { if (!open && !edit && !creating) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}>
-    <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" /><Dialog.Content className="confirmation-dialog dialog-surface topic-dialog"
-      onEscapeKeyDown={event => { if (creating) event.preventDefault() }} onInteractOutside={event => { if (creating) event.preventDefault() }}>
+  return <><Dialog.Root open={!edit} onOpenChange={open => { if (!open && !edit) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}>
+    <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" /><Dialog.Content className="confirmation-dialog dialog-surface topic-dialog">
       <Dialog.Title className="confirmation-dialog__title">Collect sources</Dialog.Title><Dialog.Description className="confirmation-dialog__description">Create a knowledge note with references to {target?.title || 'the selected content'}. The original content stays in place.</Dialog.Description>
-      <label>Destination topic<select value={topicId} disabled={creating} onChange={event => setTopicId(event.target.value)}><option value="">Choose a knowledge topic…</option><option value="__new_topic__">Create a knowledge topic…</option>{topics.map(topic => <option key={topic.topicId} value={topic.topicId}>{destinationLabel(topic)}</option>)}</select></label>
-      {topicId === '__new_topic__' ? <><label>Topic title<TextInput value={newTitle} maxLength={120} disabled={creating} onChange={event => setNewTitle(event.target.value)} /></label>
-        <label>Category<select value={categoryId} disabled={creating} onChange={event => setCategoryId(event.target.value)}><option value="">未分类</option>{categories.filter(category => !category.readError).map(category => <option key={category.categoryId} value={category.categoryId}>{category.title}</option>)}</select></label></> : null}
+      <label>Destination topic<select value={topicId} onChange={event => setTopicId(event.target.value)}><option value="">Choose a knowledge topic…</option><option value="__new_topic__">Create a knowledge topic…</option>{topics.map(topic => <option key={topic.topicId} value={topic.topicId}>{destinationLabel(topic)}</option>)}</select></label>
+      {topicId === '__new_topic__' ? <><label>Topic title<TextInput value={newTitle} maxLength={120} onChange={event => setNewTitle(event.target.value)} /></label>
+        <label>Category<select value={categoryId} onChange={event => setCategoryId(event.target.value)}><option value="">Uncategorized</option>{categories.filter(category => !category.readError).map(category => <option key={category.categoryId} value={category.categoryId}>{category.title}</option>)}</select></label></> : null}
       {error ? <p role="status" className="surface-inline-error">{error}</p> : null}{loading ? <p role="status">Reading Topics…</p> : null}
-      <footer><Button type="button" disabled={creating} onClick={onClose}>Cancel</Button><Button type="button" variant="primary" disabled={creating || !topicId || (topicId === '__new_topic__' && !newTitle.trim())} onClick={() => void continueCapture()}>{creating ? 'Creating…' : 'Continue'}</Button></footer>
+      <footer><Button type="button" onClick={onClose}>Cancel</Button><Button type="button" variant="primary" disabled={!topicId || (topicId === '__new_topic__' && !newTitle.trim())} onClick={continueCapture}>Continue</Button></footer>
     </Dialog.Content></DocumentOverlayPortal></Dialog.Root>
-    <TopicKnowledgeEditor target={edit} onClose={() => setEdit(null)} onSaved={entry => { onSaved?.(entry); setEdit(null); onClose() }} />
+    <TopicKnowledgeEditor target={edit} onClose={() => setEdit(null)} onCreated={topic => {
+      setTopics(current => [...current.filter(item => item.topicId !== topic.topicId), topic])
+      setTopicId(topic.topicId)
+    }} onSaved={(entry, noteIds) => { onSaved?.(entry, noteIds); onClose() }} />
   </>
 }

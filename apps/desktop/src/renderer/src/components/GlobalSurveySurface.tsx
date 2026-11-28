@@ -926,8 +926,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       </aside> : null}
     </div>
     <SurveyRecallCapture target={visible && !controlsCoverPage ? recallCapture : null} onClose={() => setRecallCapture(null)} />
-    <TopicKnowledgeCapture target={visible && !controlsCoverPage ? capture : null} onClose={() => setCapture(null)} onSaved={entry => {
-      const noteIds = capture?.noteIds ?? []
+    <TopicKnowledgeCapture target={visible && !controlsCoverPage ? capture : null} onClose={() => setCapture(null)} onSaved={(entry, noteIds = []) => {
       if (!noteIds.length) return
       void (async () => {
         const result = await api.topics.call('topic.inspect', { topicId: entry.topicId })
