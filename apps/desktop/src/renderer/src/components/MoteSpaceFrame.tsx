@@ -31,8 +31,9 @@ const MoteSpaceContext = createContext<{
 export const useMoteSpace = () => useContext(MoteSpaceContext)
 
 /** Local presentation only. The original workbench subtree stays in place in every mode. */
-export function MoteSpaceFrame({ workspaceId, active, children }: {
+export function MoteSpaceFrame({ workspaceId, active, children, withNavigation }: {
   workspaceId: string | undefined; active: boolean; children: ReactNode
+  withNavigation?(frame: ReactNode): ReactNode
 }) {
   const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
   const scope = useMoteWorkfaceScope(workspaceId, undefined, active)
@@ -78,8 +79,10 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
     presentation?.collapse()
   }
   const selectExternalKind = (externalKind: MoteExternalKind) => setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, externalKind }))
-  return <MoteDialogueViewProvider scope={scope} active={visible}><MoteSpaceContext.Provider value={scope && presentation ? { actionsHost, topicId: scope.topic.id, section, select, showOriginalWorkface, threadView: currentThreads.view, externalKind: currentThreads.externalKind, selectExternalKind, selectThreads, navigationRevision: content.revision, threadReference: content.owner === owner && section === 'threads' ? content.threadReference : undefined, threadEvent: content.owner === owner && section === 'threads' ? content.threadEvent : undefined, entryToken: content.owner === owner && section === 'discussion' ? content.entryToken : undefined, originalWorkface: content.owner === owner && section === 'discussion' ? content.originalWorkface : undefined } : null}>
-    <WindowSidebarLayoutContext.Provider value={sidebars ? { ...sidebars, chromeInFrame: visible } : null}>
+  const spaceToolsAvailable = !scope || !presentation || section === 'discussion'
+  const pageSidebars = { ...sidebars, spaceToolsAvailable }
+  const frame = <MoteDialogueViewProvider scope={scope} active={visible}><MoteSpaceContext.Provider value={scope && presentation ? { actionsHost, topicId: scope.topic.id, section, select, showOriginalWorkface, threadView: currentThreads.view, externalKind: currentThreads.externalKind, selectExternalKind, selectThreads, navigationRevision: content.revision, threadReference: content.owner === owner && section === 'threads' ? content.threadReference : undefined, threadEvent: content.owner === owner && section === 'threads' ? content.threadEvent : undefined, entryToken: content.owner === owner && section === 'discussion' ? content.entryToken : undefined, originalWorkface: content.owner === owner && section === 'discussion' ? content.originalWorkface : undefined } : null}>
+    <WindowSidebarLayoutContext.Provider value={{ ...pageSidebars, chromeInFrame: visible }}>
     <div className="mote-space-frame" data-mote-space={visible ? scope.topic.id : undefined} data-mote-space-id={visible ? objectTarget?.spaceId : undefined} data-mote-page={visible ? section : undefined}>
       {scope && presentation ? <MotePageNavigation surface="space" scope={scope} active={visible}
         value={section} onChange={next => select(next)}
@@ -89,4 +92,7 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
     </div>
     </WindowSidebarLayoutContext.Provider>
   </MoteSpaceContext.Provider></MoteDialogueViewProvider>
+  return <WindowSidebarLayoutContext.Provider value={pageSidebars}>
+    {withNavigation ? withNavigation(frame) : frame}
+  </WindowSidebarLayoutContext.Provider>
 }

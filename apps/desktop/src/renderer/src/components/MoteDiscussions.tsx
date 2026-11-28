@@ -16,12 +16,13 @@ import { useMoteSpace } from './MoteSpaceFrame'
 
 const Forward = semanticIconComponent('navigation.forward')
 const Discussion = semanticIconComponent('object.conversation')
+const NO_TABS: Readonly<Record<string, WorkbenchTab>> = {}
 
 /** A bounded directory of original Tabs, using their existing Group visit order. */
 export function MoteDiscussions({ scope, active, limit }: { scope: MoteWorkfaceScope; active: boolean; limit?: number }) {
-  const display = useAppStore(state => state.activeWorkspaceId)
+  const display = useAppStore(state => active ? state.activeWorkspaceId : null)
   const object = useWorkbenchObjectLayout(display ?? scope.workspace.id, undefined, active)
-  const tabs = useAppStore(state => state.tabs)
+  const tabs = useAppStore(state => active ? state.tabs : NO_TABS)
   const presentation = useSpaceContentPresentation(), space = useMoteSpace()
   const dialogue = useMoteDialogueView()
   const [issue, setIssue] = useState('')

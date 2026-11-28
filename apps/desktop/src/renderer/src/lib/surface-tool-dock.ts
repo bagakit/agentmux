@@ -191,14 +191,14 @@ export function clampToolDockWidth(width: number): number {
   return Math.min(TOOL_DOCK_MAX_WIDTH, Math.max(TOOL_DOCK_MIN_WIDTH, width))
 }
 
-export function getToolDockMinimumWidth(projectRailOpen: boolean): number {
-  return projectRailOpen ? TOOL_DOCK_MIN_WIDTH : TOOL_DOCK_COLLAPSED_RAIL_MIN_WIDTH
+export function getToolDockMinimumWidth(chromeOutsideDock: boolean): number {
+  return chromeOutsideDock ? TOOL_DOCK_MIN_WIDTH : TOOL_DOCK_COLLAPSED_RAIL_MIN_WIDTH
 }
 
-export function getRenderedToolDockWidth(width: number, projectRailOpen: boolean): number {
+export function getRenderedToolDockWidth(width: number, chromeOutsideDock: boolean): number {
   return Math.min(
     TOOL_DOCK_MAX_WIDTH,
-    Math.max(width, getToolDockMinimumWidth(projectRailOpen))
+    Math.max(width, getToolDockMinimumWidth(chromeOutsideDock))
   )
 }
 

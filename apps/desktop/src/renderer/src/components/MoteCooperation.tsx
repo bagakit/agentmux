@@ -308,7 +308,8 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
         confirmed, threadFacts.timelines[confirmed.id], threadFacts.names[confirmed.id], undefined, scope.topic.id,
         originalSessionNameMetadata(threadFacts.metadata, confirmed.control)?.promptTitle
       ) : null
-      const name = context?.name ?? title(member)
+      const discussionTitle = context?.nameSource === 'fallback' ? member.regions.find(region => region.title)?.title : null
+      const name = discussionTitle || context?.name || title(member)
       const hostId = member.hostId ?? observed?.control.hostId
       const takeover = observed?.creation?.takeover
       const promotedHere = takeover?.nature === 'promotion' && takeover.destination.organization?.reference.spaceId === spaceId
@@ -319,7 +320,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, presentati
       const relationship = [isPrimary(member) ? '最后确认的主 Agent' : null, provenance].filter(Boolean).join(' · ')
       return { id: member.key, title: name,
         row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}>
-          {context ? <FocusTaskListContent context={context} visible={active} /> : <FocusListLine title={name} identity={<Team size={18} />}
+          {context ? <FocusTaskListContent context={context} title={discussionTitle} visible={active} /> : <FocusListLine title={name} identity={<Team size={18} />}
             supporting={<span className="focus-task-list__summary">状态未确认</span>} />}
           {relationship ? <span className="focus-task-list__detail">{relationship}</span> : null}
         </span>,

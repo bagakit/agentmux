@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useContext, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useMoteMaterialsActions } from '../lib/mote-materials-actions'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
@@ -7,6 +7,7 @@ import { contentSlotPresentation } from '../lib/surface-tool-dock'
 import { useAppStore } from '../store'
 import { scratchTopicPhysicalPath } from '@agentmux/host/mote-model'
 import { MoteDetailsPanel } from './MoteDetailsPanel'
+import { WindowSidebarLayoutContext } from './TopRowChrome'
 import { WorkspaceFilesFrame, type WorkspaceFileActions } from './WorkspaceFilesFrame'
 import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 
@@ -16,6 +17,7 @@ export function MoteFilesTool({ visible, isScratch, scope, reference, onOpenPath
 }) {
   const materials = useMoteMaterialsActions(scope)
   const presentation = useSpaceContentPresentation()
+  const sidebars = useContext(WindowSidebarLayoutContext)
   const originalOpen = onOpenPath ?? materials.open
   const open = useCallback(async (path: string) => {
     const result = await originalOpen(path)
@@ -25,7 +27,7 @@ export function MoteFilesTool({ visible, isScratch, scope, reference, onOpenPath
   const [createRequest, setCreateRequest] = useState<{ requestId: number; parentPath: string }>()
   const requestId = useRef(0)
   return <WorkspaceFilesFrame workspace={scope.workspace} fileTopic={scope.topic} visible={visible} presentation={contentSlotPresentation(isScratch, scope)} title={scope.topic.title}
-    showExplorer={!presentation?.expanded}
+    showExplorer={!presentation?.expanded && sidebars?.spaceToolsAvailable !== false}
     contextPath={scratchTopicPhysicalPath(scope.workspace, scope.topic)}
     explorerKey={scope.workspace.id + scope.topic.id} explorer={{ rootPath: scope.rootPath, rootLabel: scope.topic.title,
       createRequest, onCreateRequestHandled: () => setCreateRequest(undefined), onOpenPath: open, onOpenTerminal: onOpenTerminal ?? materials.terminal }}>
@@ -40,7 +42,8 @@ export function MoteFilesTool({ visible, isScratch, scope, reference, onOpenPath
       onCreateNote={() => {
         const state = useAppStore.getState()
         state.setExplorerCollapsed(scope.workspace.id, false)
-        if (!state.toolsOpen) state.toggleTools()
+        state.setWorkspaceTool('files-branches')
+        sidebars?.revealTools?.()
         presentation?.collapse()
         setCreateRequest({ requestId: ++requestId.current, parentPath: scope.rootPath })
       }} /></div>

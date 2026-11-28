@@ -2,7 +2,7 @@ import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { ProjectActivity } from './ProjectActivity'
 import { SpaceSectionHeader } from './SpaceSectionHeader'
@@ -31,6 +31,7 @@ import { MoteArchiveNotice, useMoteArchiveAction } from './MoteArchiveNotice'
 import { MoteRenameDialog } from './MoteRenameDialog'
 import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { useSpaceContentPresentation } from '../lib/space-content-presentation'
+import { WindowSidebarLayoutContext } from './TopRowChrome'
 import '../styles/mote-directory.css'
 
 const ThemeActionArchiveIcon = semanticIconComponent('action.archive')
@@ -52,6 +53,7 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
   const ownerDocument = useWorkbenchDocument()
   const displayPath = usePathDisplay()
   const contentPresentation = useSpaceContentPresentation()
+  const sidebars = useContext(WindowSidebarLayoutContext)
   const { topics, error } = useScratchTopics(workspace.id, visible)
   const layout = useAppStore((state) => state.layouts[workspace.id])
   const tabs = useAppStore((state) => state.tabs)
@@ -166,7 +168,12 @@ export function SpaceTopicsTree({ workspace, query = '', icons, onChangeIcon, vi
             onRename: () => { renameId.current = topic.id; setRenameTarget(topic) },
             onNewDiscussion: () => { void openMote(id, 'discussion').then(opened => { if (!opened) return; const state = useAppStore.getState(); const layout = state.layouts[workspace.id]
               if (layout) state.openLauncher({ workspaceId: workspace.id, tabGroupId: layout.activeGroupId, topicId: id, reveal: true }) }) },
-            onMaterials: () => { void openMote(id, 'materials').then(opened => { if (!opened) return; setWorkspaceTool('files-branches'); useAppStore.setState({ toolsOpen: true, explorerCollapsed: { ...useAppStore.getState().explorerCollapsed, [workspace.id]: false } }) }) }
+            onMaterials: () => { void openMote(id, 'materials').then(opened => {
+              if (!opened) return
+              setWorkspaceTool('files-branches')
+              useAppStore.getState().setExplorerCollapsed(workspace.id, false)
+              sidebars?.revealTools?.()
+            }) }
           }, moteArchive: {
           archived, disabled: archive.pending === id || id === PMO_TEAMS_TOPIC_ID || !topic.moteArchive || topic.moteArchive.state === 'unknown',
           ...(id === PMO_TEAMS_TOPIC_ID ? { reason: 'Primary Mote cannot be archived' } : {}),

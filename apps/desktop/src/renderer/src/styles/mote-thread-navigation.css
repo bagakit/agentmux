@@ -113,6 +113,19 @@
   }
   .mote-conversation-browser[data-list-first] .mote-conversation-browser__heading > strong { min-width: min(14ch, 40%); }
 }
+@container mote-thread-directory (max-width: 520px) {
+  .mote-cooperation--threads .mote-conversation-browser[data-list-first] .mote-conversation-browser__heading {
+    padding-inline: var(--sp-3);
+  }
+  .mote-cooperation--threads .mote-conversation-browser__heading > [data-mote-reader-back] { margin-inline-end: auto; }
+  .mote-cooperation--threads .mote-conversation-browser__heading > strong {
+    order: 1;
+    flex: 0 0 100%;
+    line-height: 1.35;
+    max-height: 5.4em;
+    overflow: auto;
+  }
+}
 .mote-threads-panel__body .mote-threads[data-view="work"] { padding: 8px 16px 16px; }
 .mote-threads-panel__body .mote-threads__body { display: block; }
 .mote-threads-panel__body .mote-threads__pane { min-height: 0; border: 0; padding: 0; }

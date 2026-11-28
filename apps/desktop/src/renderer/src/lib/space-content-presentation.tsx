@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../store'
+import type { WorkspaceTool } from './surface-tool-dock'
 
 export type SpaceContentPresentation = {
   expanded: boolean
@@ -13,6 +14,7 @@ export function useSpaceContentPresentation() { return useContext(SpaceContentPr
 type Expansion = {
   workspaceId: string
   selection: ReturnType<typeof useAppStore.getState>['workbenchSpaceSelection']
+  workspaceTool: WorkspaceTool
   toolsOpen: boolean
 }
 
@@ -23,7 +25,7 @@ export function useSpaceContentPresentationOwner(): SpaceContentPresentation {
   useLayoutEffect(() => useAppStore.subscribe(state => {
     const owner = current.current
     if (owner && (state.mainSurface !== 'workbench' || state.activeWorkspaceId !== owner.workspaceId ||
-      state.workbenchSpaceSelection !== owner.selection || state.workspaceTool !== 'files-branches' || state.toolsOpen !== owner.toolsOpen)) {
+      state.workbenchSpaceSelection !== owner.selection || state.workspaceTool !== owner.workspaceTool || state.toolsOpen !== owner.toolsOpen)) {
       current.current = null
       setExpansion(null)
     }
@@ -31,9 +33,8 @@ export function useSpaceContentPresentationOwner(): SpaceContentPresentation {
   const expand = useCallback(() => {
     const state = useAppStore.getState()
     if (state.mainSurface !== 'workbench' || !state.activeWorkspaceId) return
-    if (state.workspaceTool !== 'files-branches') useAppStore.setState({ workspaceTool: 'files-branches' })
-    const selected = useAppStore.getState()
-    const owner = { workspaceId: selected.activeWorkspaceId!, selection: selected.workbenchSpaceSelection, toolsOpen: selected.toolsOpen }
+    const owner = { workspaceId: state.activeWorkspaceId, selection: state.workbenchSpaceSelection,
+      workspaceTool: state.workspaceTool, toolsOpen: state.toolsOpen }
     current.current = owner
     setExpansion(owner)
   }, [])

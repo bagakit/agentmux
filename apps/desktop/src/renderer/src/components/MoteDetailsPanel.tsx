@@ -60,7 +60,8 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
   const frame = useMoteSpace()
   const presentation = useSpaceContentPresentation()
   const space = presentation && frame?.topicId === scope.topic.id ? frame : null
-  const discussion = space?.section === 'discussion' || space?.section === 'threads'
+  const showDiscussionDirectory = space?.section === 'discussion'
+  const discussion = showDiscussionDirectory || space?.section === 'threads'
   const section = space && space.section !== 'discussion' && space.section !== 'threads' ? space.section : localSection
   const setSection = (next: MoteSection) => { setLocalSection(next); space?.select(next) }
   const [profileOpen, setProfileOpen] = useState(false)
@@ -109,7 +110,7 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
       </div>
       {personality}
     </section>
-  return <section className="mote-details" data-mote-details={scope.topic.id} data-section={discussion ? 'discussion' : section} data-shared-navigation={space ? 'true' : undefined}>
+  return <section className="mote-details" data-mote-details={scope.topic.id} data-section={space?.section ?? section} data-shared-navigation={space ? 'true' : undefined}>
     {!space ? <div className="mote-details__navigation-bar">{section !== 'profile' ? <strong className="mote-space-frame__name" title={scope.topic.title}>{scope.topic.title}</strong> : null}<SurfaceModeSwitch value={section} active={active} ariaLabel="Mote details"
       options={[{ value: 'profile', label: 'Profile' }, { value: 'ideas', label: 'Ideas' }, { value: 'calendar', label: 'Calendar' }]} onChange={setSection} />
     </div> : null}
@@ -117,8 +118,8 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
       onClose={() => setProfileOpen(false)}
       returnFocus={() => profileInvoker.current?.isConnected && !profileInvoker.current.closest('[hidden], [inert]') ? profileInvoker.current : null} /> : null}
     <div className="mote-details__main">
-    {space ? <div className="mote-details__discussion-directory" hidden={!discussion}>
-      <MoteDiscussions scope={scope} active={active && !!discussion} />
+    {space ? <div className="mote-details__discussion-directory" hidden={!showDiscussionDirectory}>
+      <MoteDiscussions scope={scope} active={active && showDiscussionDirectory} />
     </div> : null}
     <div className="mote-details__mode" hidden={discussion || section === 'calendar'}>
     <MoteContent key={JSON.stringify([scope.workspace.id, scope.workspace.hostId, scope.workspace.path, scope.topic.id, scope.topic.directoryPath, scope.rootPath])}
@@ -451,7 +452,11 @@ function MoteBehaviorSummary({ scope, onEdit, onOpenPath, active }: {
     <details className="mote-details__soul" onToggle={event => setSoulOpen(event.currentTarget.open)}><summary><ThemeFileTextIcon size={12} aria-hidden />Original files<ThemeNavigationDownIcon size={12} aria-hidden /></summary>
       <dl className="mote-details__file-workspace"><dt>Workspace</dt><dd>{scope.workspace.name}</dd></dl>
       {soulOpen && confirmed?.legacySoul && hasPreferences ? <p className="mote-details__hint">Saved in your original SOUL. Save preferences once to move them into BEHAVIOR.md.</p> : null}
-      {soulOpen && scope.topic.summary ? <div className="mote-details__original-context"><span className="mote-details__hint">topic.md · saved context</span><p>{scope.topic.summary}</p><Button type="button" onClick={() => void onOpenPath(scope.rootPath + '/topic.md')}>Open original context</Button></div> : null}
+      {soulOpen ? <div className="mote-details__original-context">
+        <span className="mote-details__hint">topic.md · {scope.topic.summary ? 'saved context' : 'profile'}</span>
+        {scope.topic.summary ? <p>{scope.topic.summary}</p> : null}
+        <Button type="button" onClick={() => void onOpenPath(scope.rootPath + '/topic.md')}>Open original context</Button>
+      </div> : null}
       {soulOpen ? <p className="mote-details__hint">SOUL.md · self instructions</p> : null}
       {active && soulOpen && (soul !== null || scope.topic.soul) ? <AgentMarkdown content={soul ?? scope.topic.soul!.content} className="mote-details__prose" sourcePath={scope.rootPath + '/' + MOTE_SOUL_PATH}
         workspaceRoot={scope.workspace.path} openWorkspaceFile={path => { void onOpenPath(path) }} /> : soulOpen && soul === null && !scope.topic.soul ? <p className="mote-details__hint">Open the original file to inspect it.</p> : null}

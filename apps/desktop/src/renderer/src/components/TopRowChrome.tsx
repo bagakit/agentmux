@@ -37,9 +37,16 @@ export function useWindowSidebarLayout(compact: boolean) {
   const toolsOpen = compact ? choice === 'tools' : preferredTools
   return { projectRailOpen, toolsOpen,
     toggleProjectRail: () => compact ? setCompactChoice(projectRailOpen ? null : 'projects') : toggleProjects(),
-    toggleTools: () => compact ? setCompactChoice(toolsOpen ? null : 'tools') : toggleTools() }
+    toggleTools: () => compact ? setCompactChoice(toolsOpen ? null : 'tools') : toggleTools(),
+    revealTools: () => {
+      if (compact) setCompactChoice('tools')
+      else if (!useAppStore.getState().toolsOpen) toggleTools()
+    } }
 }
-export const WindowSidebarLayoutContext = createContext<(ReturnType<typeof useWindowSidebarLayout> & { chromeInFrame?: boolean }) | null>(null)
+export const WindowSidebarLayoutContext = createContext<(Partial<ReturnType<typeof useWindowSidebarLayout>> & {
+  chromeInFrame?: boolean
+  spaceToolsAvailable?: boolean
+}) | null>(null)
 
 function useSurfaceIdentity() {
   const config = useAppStore((state) => state.config)
@@ -60,6 +67,7 @@ export function TopRowLeadingChrome() {
   const focusMap = mainSurface === 'agents' && focusView === 'map'
   const toolDockOwnsChrome = !projectRailOpen
     && toolsOpen
+    && sidebars?.spaceToolsAvailable !== false
     && mainSurface === 'workbench' && Boolean(workspace)
   const chromeOwnedOutsideMain = !focusMap && (projectRailOpen || toolDockOwnsChrome || sidebars?.chromeInFrame === true)
   const globalSurfaceNeedsTrafficLightInset = focusMap || (mainSurface === 'agents' || mainSurface === 'board' || mainSurface === 'survey' || mainSurface === 'recall') && chromeOwnedOutsideMain
@@ -116,7 +124,7 @@ export function ToolsToggle() {
   const config = useAppStore((state) => state.config)
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId)
   // Only Workbench owns this dock; other surfaces keep its preference for the return.
-  if (mainSurface !== 'workbench') return null
+  if (mainSurface !== 'workbench' || sidebars?.spaceToolsAvailable === false) return null
   const toolsAvailable = mainSurface === 'workbench' && Boolean(config?.workspaces.find((item) => item.id === activeWorkspaceId))
   const scope = 'Space'
   return (

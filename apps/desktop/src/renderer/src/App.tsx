@@ -14,13 +14,6 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { BrandIcon } from './components/BrandIcon'
 import { useAgentAttentionNotifications } from './hooks/useAgentAttentionNotifications'
-import { useSidebarResize } from './hooks/useSidebarResize'
-import {
-  TOOL_DOCK_MAX_WIDTH,
-  TOOL_DOCK_DEFAULT_WIDTH,
-  getRenderedToolDockWidth,
-  getToolDockMinimumWidth
-} from './lib/surface-tool-dock'
 import { SettingsPanel, type SettingsPageId } from './components/SettingsPanel'
 import { GlobalSystemNotices } from './components/GlobalSystemNotices'
 import { ToolkitStatusBar } from './components/toolkit/ToolkitStatusBar'
@@ -52,7 +45,7 @@ import { sameSpatialValue } from './lib/spatial-merge'
 import { surfaceSwitchObservation } from './lib/surface-switch-observation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { ProjectRail } from './components/ProjectRail'
-import { SurfaceToolDock } from './components/SurfaceToolDock'
+import { SpaceWorkbenchShell } from './components/SpaceWorkbenchShell'
 import { WorkspaceWorkbench as WorkspaceWorkbenchView } from './components/WorkspaceWorkbench'
 import { WorkbenchCloseRequests } from './hooks/useWorkbenchTabsClose'
 import { SourceCloseFeedback } from './components/AgentOperationFeedback'
@@ -678,15 +671,8 @@ function DesktopApp() {
     focusVisible, focusProjection, focusTab, selectFocusReference, ordinaryTargets, recallVisible, recallProjection, recallCurrentSelection, selectRecallReference])
   const compactSidebars = windowWidth <= 760 && mainSurface === 'workbench' && Boolean(config?.workspaces.some(item => item.id === activeWorkspaceId))
   const windowSidebars = useWindowSidebarLayout(compactSidebars)
-  const { projectRailOpen, toolsOpen } = windowSidebars
-  const contentSidebars = { ...windowSidebars, toolsOpen: toolsOpen || spaceContent.expanded,
-    toggleTools: () => {
-      if (spaceContent.expanded) { spaceContent.collapse(); if (toolsOpen) windowSidebars.toggleTools() }
-      else windowSidebars.toggleTools()
-    } }
+  const { projectRailOpen } = windowSidebars
   const globalSurfaceOwnsProjectRail = mainSurface === 'board' || mainSurface === 'agents' || mainSurface === 'survey' || mainSurface === 'recall'
-  const toolDockWidth = useAppStore((state) => state.toolDockWidth)
-  const setToolDockWidth = useAppStore((state) => state.setToolDockWidth)
   const executorIdentity = useMemo(() => ({ config }), [config])
   const nativeOverlayWarning = useNativeOverlayChrome()
   const sourceInputs = useAppStore(state => state.mountedSpaceInputs)
@@ -768,11 +754,6 @@ function DesktopApp() {
     if (surveyWorkspaceId) ids.add(surveyWorkspaceId)
     return [...ids]
   }, [config, activeWorkspaceId, workspace, resourceWorkspaces, layouts, focusTab, surveyCatalog, surveySelection, fileEditingProbe])
-  const toolsAvailable = mainSurface === 'workbench' && Boolean(workspace)
-  const toolsVisible = toolsAvailable && (toolsOpen || spaceContent.expanded)
-  const toolDockMinimumWidth = getToolDockMinimumWidth(projectRailOpen)
-  const toolDockMaximumWidth = compactSidebars ? Math.max(toolDockMinimumWidth, Math.min(TOOL_DOCK_MAX_WIDTH, windowWidth - 320)) : TOOL_DOCK_MAX_WIDTH
-  const renderedToolDockWidth = Math.min(toolDockMaximumWidth, getRenderedToolDockWidth(toolDockWidth, projectRailOpen))
   // MERGE：workbench + workspace 时顶行下沉进 pane（root tabbar / chromeline），
   // 主区不再占用独立 topbar 行；Board 与欢迎页仍走顶栏。
   const hasSpaceWorkface = Boolean(workspace || ordinaryLayout)
@@ -781,16 +762,6 @@ function DesktopApp() {
   const workfaceVisible = workbenchVisible && !spaceContent.expanded
   const terminalParkingMeasurement = typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).has('agentmux-resource-probe')
-  const { containerRef, isResizing, onResizeStart, onResizeReset } = useSidebarResize<HTMLDivElement>({
-    isOpen: toolsAvailable && toolsOpen,
-    resizable: toolsVisible && workbenchVisible && !spaceContent.expanded,
-    width: toolDockWidth,
-    defaultWidth: TOOL_DOCK_DEFAULT_WIDTH,
-    minWidth: toolDockMinimumWidth,
-    maxWidth: toolDockMaximumWidth,
-    deltaSign: 1,
-    setWidth: setToolDockWidth
-  })
 
   // rendererUpdateReady is reported from inside beginRendererStartup below — it fires
   // announceReady before awaiting initialize(), so a mounted interface is announced ready even
@@ -925,62 +896,27 @@ function DesktopApp() {
     return <FullPageLoadingSurface scope="app" phase="failed" eyebrow="AgentMux startup" title="Runtime connection failed" detail={error} actions={<button className="small-button" onClick={() => window.location.reload()}>Retry startup</button>} />
   }
 
+  const projectRail = !globalSurfaceOwnsProjectRail && projectRailOpen ? <ProjectRail visible={!settingsOpen} /> : null
+  const topbar = mergedTopRow ? null : <header className="topbar"><TopRowLeadingChrome /></header>
+
   return (
     <GitHistoryProvider workspace={gitWorkspace}>
     <SettingsNavigation.Provider value={settingsNavigation}>
     <DocumentationNavigation.Provider value={documentation.navigation}>
     <SpaceContentPresentationContext.Provider value={spaceContent}>
-    <WindowSidebarLayoutContext.Provider value={contentSidebars}>
+    <WindowSidebarLayoutContext.Provider value={windowSidebars}>
     <ExecutorIdentityContext.Provider value={executorIdentity}>
       <RendererResourceOwners workbenchVisible={workfaceVisible} projectedVisibleTabIds={projectedVisibleTabIds} projectedVisibleRegionIds={projectedVisibleRegionIds} measurementActive={terminalParkingMeasurement}>
       <div
         className={`app-shell ${globalSurfaceOwnsProjectRail || !projectRailOpen ? 'app-shell--project-rail-collapsed' : ''}`}
       >
       <div className="app-shell__workspace" aria-hidden={settingsOpen ? true : undefined} inert={settingsOpen}>
-      {!globalSurfaceOwnsProjectRail && projectRailOpen ? (
-        <ProjectRail visible={!settingsOpen} />
-      ) : globalSurfaceOwnsProjectRail ? null : (
-        null
-      )}
-      <main className={`main-shell ${mergedTopRow ? 'main-shell--merged' : ''}`}>
-        {!mergedTopRow ? (
-          <header className="topbar">
-            <TopRowLeadingChrome />
-          </header>
-        ) : null}
-        <MoteSpaceFrame workspaceId={workspace?.id} active={workbenchVisible}>
-        <div className="workbench-shell">
-              <div
-                ref={containerRef}
-                hidden={!toolsVisible}
-                className={`surface-tool-dock ${isResizing ? 'surface-tool-dock--resizing' : ''}`}
-                data-surface-tool-dock
-                data-content-expanded={spaceContent.expanded ? 'true' : 'false'}
-                data-tools-collapsed={!toolsOpen ? 'true' : 'false'}
-              >
-                <SurfaceToolDock workspace={workspace} visible={workbenchVisible && toolsVisible} />
-                <div
-                  className="surface-tool-width-handle"
-                  hidden={spaceContent.expanded}
-                  role="separator"
-                  aria-label="Resize surface tools"
-                  title="Drag to resize · Double-click or Enter to reset"
-                  aria-orientation="vertical"
-                  aria-valuemin={toolDockMinimumWidth}
-                  aria-valuemax={toolDockMaximumWidth}
-                  aria-valuenow={renderedToolDockWidth}
-                  tabIndex={0}
-                  onMouseDown={onResizeStart} onDoubleClick={onResizeReset}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') { onResizeReset(event); return }
-                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-                    event.preventDefault()
-                    setToolDockWidth(
-                      Math.min(toolDockMaximumWidth, Math.max(toolDockMinimumWidth, renderedToolDockWidth + (event.key === 'ArrowRight' ? 16 : -16)))
-                    )
-                  }}
-                />
-              </div>
+      <MoteSpaceFrame workspaceId={workspace?.id} active={workbenchVisible} withNavigation={frame => <>
+        {projectRail}
+        <main className={`main-shell ${mergedTopRow ? 'main-shell--merged' : ''}`}>{topbar}{frame}</main>
+      </>}>
+        <SpaceWorkbenchShell workspace={workspace} workbench={mainSurface === 'workbench'} active={workbenchVisible}
+          compact={compactSidebars} windowWidth={windowWidth}>{isResizing =>
             <section className="workspace-main-surface" data-desktop-surface={desktopSurface[mainSurface]}
               aria-hidden={spaceContent.expanded || undefined} inert={spaceContent.expanded}>
               {!hasSpaceWorkface && mainSurface === 'workbench' ? (
@@ -1058,9 +994,8 @@ function DesktopApp() {
                 </div>
               ) : null}
             </section>
-          </div>
-        </MoteSpaceFrame>
-      </main>
+        }</SpaceWorkbenchShell>
+      </MoteSpaceFrame>
       </div>
       <PmoTeamsTopicFloatingPanel floating={moteFloating} setFloating={setMoteFloating} projectionState={moteProjection} />
       {settingsRoute ? (

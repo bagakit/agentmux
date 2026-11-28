@@ -323,7 +323,8 @@ export function SurfaceToolDock({
   const presentation = useSpaceContentPresentation()
   const workspaceTool = useAppStore((state) => state.workspaceTool)
   const preferredProjects = useAppStore((state) => state.projectRailOpen)
-  const projectRailOpen = useContext(WindowSidebarLayoutContext)?.projectRailOpen ?? preferredProjects
+  const sidebars = useContext(WindowSidebarLayoutContext)
+  const projectRailOpen = sidebars?.projectRailOpen ?? preferredProjects
   const setWorkspaceTool = useAppStore((state) => state.setWorkspaceTool)
   const layout = useAppStore((state) => workspace ? state.layouts[workspace.id] : undefined)
   const openLauncher = useAppStore((state) => state.openLauncher)
@@ -353,11 +354,13 @@ export function SurfaceToolDock({
         }
         return { id, ...meta }
       })
-  const selectedTool = fileEditingProbe ? 'files-branches' : effectiveWorkspaceTool
+  const expanded = Boolean(moteScope && presentation?.expanded)
+  const selectedTool = fileEditingProbe || expanded ? 'files-branches' : effectiveWorkspaceTool
   const activePaneId = layout?.activeGroupId
-  const showTools = !(moteScope && presentation?.expanded)
+  const showTools = !expanded && sidebars?.spaceToolsAvailable !== false
   return (
-    <aside className="surface-tool-panel" data-tools-header={showTools} aria-label="Space tools">
+    <aside className="surface-tool-panel" data-tools-header={showTools}
+      role={showTools ? undefined : 'presentation'} aria-label={showTools ? 'Space tools' : undefined}>
       <header hidden={!showTools} className={`surface-tool-activitybar surface-tool-activitybar--space ${projectRailOpen ? '' : 'surface-tool-activitybar--compact-chrome'}`}>
         {!projectRailOpen && !moteSpace ? <SidebarToggleChrome /> : null}
         <nav aria-label="Space tool selection">
@@ -405,7 +408,7 @@ export function SurfaceToolDock({
             <WorkspaceGitSlot workspace={gitWorkspace} visible={visible && selectedTool === 'git' && !isScratch && !moteScope} />
           </div>
         ) : null}
-        {visible && effectiveWorkspaceTool === 'agents' && workspace ? (
+        {visible && selectedTool === 'agents' && workspace ? (
           <WorkspaceAgentsTool
             key={workspace.id}
             workspace={workspace}
