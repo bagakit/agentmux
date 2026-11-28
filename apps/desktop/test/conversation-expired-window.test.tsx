@@ -83,6 +83,89 @@ it('actual Activity rebuilds an evicted current view in its original scope and w
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
+type Port = Awaited<ReturnType<typeof desktopConversationReadBridge>>
+
+// Match the frame accepted by this reader. A completed reply may belong to
+// another window, or still be pending admission behind a protected selection.
+async function releaseParked(port: Port, f: Fixture, accepted: { id: string; revision: number }) {
+  const replies = [...vi.mocked(api.conversation.readAgentConversation).mock.settledResults,
+    ...vi.mocked(api.conversation.readConversationChanges).mock.settledResults]
+  const pages = replies.flatMap(result => result.type === 'fulfilled' ? [result.value] : [])
+  const page = pages.find(page => page.agentSessionId === f.session.agentSessionId && page.window.complete &&
+    page.window.id === accepted.id && page.window.revision === accepted.revision && page.window.view)
+  if (!page?.window.view) throw Error('Expected a committed token for the original displayed window')
+  const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const before = await f.store.readMetadata(reference.agentSessionId)
+  const result = await port.releaseConversationView({ ...reference, view: page.window.view })
+  expect(result).toEqual({ ...reference, sourceHostId: page.sourceHostId, viewId: accepted.id, released: true })
+  expect(await f.store.readMetadata(reference.agentSessionId)).toEqual(before)
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+}
+
+it.each(['delayed', 'failed'] as const)('reads a reopened head before its %s watch and catches up the original cut once', async outcome => {
+  const f = await nativeHistoryFixture('claude', jsonl([row('parked-native')]))
+  closes.push(f.close); await captured(f, 'parked-captured')
+  const port = await desktopConversationReadBridge(f, closes), { host, root } = mount()
+  const control = { hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.session.run }
+  const render = (visible = true) => act(async () => root.render(<ActivityView {...activityReadingProps({ control, visible, workspaceRoot: f.root })} />))
+  const bodies = () => [...host.querySelectorAll('.log-turn__body')].map(node => node.textContent)
+  await render()
+  await wait(() => {
+    expect(bodies()).toEqual(expect.arrayContaining(['parked-captured', 'parked-native']))
+    expect(sample(f)).toMatchObject({ loading: false, dirty: false, watch: { bound: true }, accepted: { recordCount: 2 } })
+  })
+  const original = sample(f).accepted!
+  await render(false); await releaseParked(port, f, original)
+  await appendFile(f.path, jsonl([row('reopened-native')])); await captured(f, 'reopened-captured')
+
+  // Let the expired view fail normally. Hold the new subscription before it
+  // reaches Core, so no live notification can rescue a missing catch-up.
+  const watch = vi.mocked(api.conversation.observeConversation), changes = vi.mocked(api.conversation.readConversationChanges)
+  const opening = Promise.withResolvers<void>(), recovery = Promise.withResolvers<void>()
+  closes.push(() => { opening.resolve(); recovery.resolve() })
+  const start = watch.mock.calls.length
+  watch.mockImplementationOnce(port.observeConversation).mockImplementationOnce(async (...args) => {
+    await opening.promise
+    if (outcome === 'failed') throw new AgentMuxError('The new observation was disconnected.', 'CONTROL_UNAVAILABLE')
+    return port.observeConversation(...args)
+  })
+  if (outcome === 'failed') watch.mockImplementationOnce(async (...args) => {
+    await recovery.promise
+    return port.observeConversation(...args)
+  })
+  await render()
+  await wait(() => {
+    expect(watch.mock.calls.slice(start)).toHaveLength(2)
+    expect(sample(f).watch).toMatchObject({ binding: true, bound: false })
+  })
+  expect(bodies(), 'The accepted new body must not wait for its view observation').toContain('reopened-captured')
+  expect(sample(f)).toMatchObject({ loading: false, inFlight: false, held: false, error: null })
+  const reopened = sample(f).accepted!, before = changes.mock.calls.length
+  expect(reopened.id).not.toBe(original.id)
+  expect(reopened.scope).toEqual(original.scope)
+  await appendFile(f.path, jsonl([row('gap-native')])); await captured(f, 'gap-captured')
+  await act(async () => opening.resolve())
+  if (outcome === 'failed') {
+    await wait(() => {
+      expect(sample(f)).toMatchObject({ observationError: { code: 'CONTROL_UNAVAILABLE' }, watch: { binding: true, bound: false } })
+    })
+    expect(sample(f).accepted).toEqual(reopened)
+    expect(bodies()).toContain('reopened-captured')
+    expect(host.querySelector('.activity-feed__reading-service')?.textContent).toContain('The new observation was disconnected.')
+    await act(async () => recovery.resolve())
+  }
+  await wait(() => {
+    expect(sample(f)).toMatchObject({ loading: false, dirty: false, observationError: null,
+      accepted: { id: reopened.id, recordCount: 6 }, watch: { bound: true, closed: false, windowId: reopened.id } })
+  })
+  expect(changes.mock.calls[before]?.[0].checkpoint).toEqual(reopened.checkpoint)
+  for (const source of ['native', 'captured']) {
+    expect(bodies().filter(body => body?.endsWith(source))).toEqual(['parked-', 'reopened-', 'gap-'].map(prefix => prefix + source))
+  }
+  expect(watch.mock.calls.slice(start)).toHaveLength(outcome === 'failed' ? 3 : 2)
+  expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+})
+
 it('actual Activity keeps its selected old frame until the rebuilt current head can be committed', async () => {
   const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 130 }, (_, index) => row('selected-native-' + index, index === 30 ? 'Original **selected words** remain readable.' : 'Native original ' + index))))
   closes.push(f.close); await captured(f, 'initial-captured')
