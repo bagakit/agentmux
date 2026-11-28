@@ -1502,7 +1502,7 @@ export type AppState = GitReadingActions & {
   meshSettingsDrafts: unknown
   meshGatewayCode: string
   meshGatewayRuntimeId: string | null
-  meshDeviceLinks: { draft: string; saved: string[]; bindings?: Record<string, { runtimeId: string; alias: string }> }
+  meshDeviceLinks: { draft: string; saved: string[]; bindings?: Record<string, import('../../shared/mesh-device-link').SavedDeviceBinding> }
   hostRouteDrafts: unknown
   tailcatConnectionDrafts: unknown
   capsuleQuestionEditors: Record<string, CapsuleQuestionEditor>

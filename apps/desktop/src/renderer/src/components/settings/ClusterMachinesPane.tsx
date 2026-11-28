@@ -218,7 +218,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       if (host.kind === 'ssh') fields.push(host.runtimeId ?? '', ...(host.transport === 'tailcat' ? [] : [host.hostname, host.port?.toString() ?? '']))
     }
     for (const relay of machine.relays) fields.push('Relay', relay.label, relay.edgeId, relay.runtimeId)
-    for (const device of machine.devices) fields.push(device.serverId, device.alias ?? '', device.runtimeId ?? '')
+    for (const device of machine.devices) fields.push(device.serverId, device.displayName ?? '', device.alias ?? '', device.runtimeId ?? '')
     return fields.some(field => field.toLocaleLowerCase().includes(needle)) && inFilter(item)
   })
   return <section ref={section} className="cluster-machines" id="cluster-machine-resources" tabIndex={-1} aria-label="Cluster machine resources" data-settings-field="mesh-machines">

@@ -14,7 +14,7 @@ import { MeshPorts, MeshSavedClient, MeshSavedHost, SAVED_CLIENT_ID, SavedConnec
   type SavedClientNode, type SavedHostNode } from './MeshSavedConnections'
 
 import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode } from './MeshSavedDevices'
-import type { SavedDevice } from '../../lib/saved-mesh-devices'
+import { savedDeviceLabel, type SavedDevice } from '../../lib/saved-mesh-devices'
 
 type PeerNode = Node<{ peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
 type MapNode = PeerNode | SavedHostNode | SavedClientNode | DeviceNode
@@ -183,7 +183,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
   const matchedPeers = new Set([...peers.map(peer => peer.id), ...routes.flatMap(route => route.path), ...circuits.flatMap(circuit => circuit.path)])
   const matchesHost = (host: HostConfig) => matches([host.id, host.label, hostConnectionSummary(host)])
   const matchingHosts = hosts.filter(matchesHost)
-  const matchesDevice = (device: SavedDevice) => matches([device.serverId, ...device.routes.map(route => route.gateway)])
+  const matchesDevice = (device: SavedDevice) => matches([savedDeviceLabel(device), device.serverId, ...device.routes.map(route => route.gateway)])
   const matchingDevices = devices.filter(matchesDevice)
   const choosePeer = useCallback((id: string) => { selectSaved(undefined); select({ kind: 'peer', id }); if (!geographic) requestViewport() }, [selectSaved, geographic, requestViewport])
   const chooseSaved = useCallback((id: string) => { select(undefined); selectSaved(id); setScope('network'); setCategory('hosts'); if (!geographic) requestViewport() }, [selectSaved, geographic, requestViewport])
@@ -221,7 +221,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
         return { ...place, label: node.data.host.label, icon: 'object.host', summary: hostConnectionSummary(node.data.host),
           hostId: node.data.host.id, selected: node.data.selected, dimmed: node.data.dimmed, select: () => chooseHost(node.data.host.id) }
       case 'device':
-        return { ...place, label: node.data.device.serverId, icon: 'object.host', summary: 'Saved access link',
+        return { ...place, label: savedDeviceLabel(node.data.device), icon: 'object.host', summary: 'Saved access link',
           deviceId: node.data.device.serverId, selected: node.data.selected, dimmed: node.data.dimmed, select: () => chooseSaved(node.id) }
       case 'meshPeer': {
         const { peer, sharedLocal, selected, dimmed } = node.data
@@ -358,7 +358,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
             <span><strong>{host.label}</strong><small>{hostConnectionSummary(host)}</small></span><span>Saved route</span>
           </button></li>) : null}
           {category === 'hosts' ? matchingDevices.map(device => <li key={device.id}><button type="button" data-mesh-object="device" aria-pressed={savedId === device.id} onClick={() => chooseSaved(device.id)}>
-            <span><strong>{device.serverId}</strong><small>{device.routes.map(route => route.gateway).join(', ')}</small></span><span>Device endpoint</span>
+            <span><strong>{savedDeviceLabel(device)}</strong><small>{device.routes.map(route => route.gateway).join(', ')}</small></span><span>Device endpoint{device.displayName && <small>{device.serverId}</small>}</span>
           </button></li>) : null}
           {category === 'circuits' ? circuits.map(circuit => <li key={circuit.circuitId}><button type="button" data-mesh-object="circuit" aria-pressed={selected?.kind === 'circuit' && selected.id === circuit.circuitId} onClick={() => choose({ kind: 'circuit', id: circuit.circuitId })}><span><strong>{shortMeshIdentity(circuit.serverId)}</strong><small>{shortMeshIdentity(circuit.circuitId)}</small></span><span>Adopted<small>{Math.max(0, circuit.path.length - 1)} network hops</small></span></button></li>) : null}
         </ul>

@@ -1,12 +1,14 @@
-import { meshDeviceMapId, readMeshDeviceLink } from '../../../shared/mesh-device-link'
+import { meshDeviceMapId, readMeshDeviceLink, type SavedDeviceBinding } from '../../../shared/mesh-device-link'
 import { api } from './api'
 import { setAuthoredWorkbench, useAppStore } from '../store'
 
-export type SavedDevice = { id: string; serverId: string; runtimeId?: string; alias?: string; routes: { url: string; gateway: string }[] }
+export type SavedDevice = Partial<SavedDeviceBinding> & { id: string; serverId: string; routes: { url: string; gateway: string }[] }
+
+export function savedDeviceLabel(device: SavedDevice) { return device.displayName || device.serverId }
 
 export function savedDeviceSettingsField(id: string) { return 'saved-device:' + id }
 
-export function savedMeshDevices(urls: readonly string[], bindings?: Record<string, { runtimeId: string; alias: string }>) {
+export function savedMeshDevices(urls: readonly string[], bindings?: Record<string, SavedDeviceBinding>) {
   const devices = new Map<string, SavedDevice>()
   for (const source of urls) {
     let link: ReturnType<typeof readMeshDeviceLink>
@@ -19,15 +21,16 @@ export function savedMeshDevices(urls: readonly string[], bindings?: Record<stri
   return [...devices.values()]
 }
 
-/** Exact saved offer only. An absent alias leaves the last published alias intact. */
-export function recordSavedDeviceIdentity(link: string, identity: { runtimeId: string; alias?: string }): string | undefined {
+/** An opening receipt binds the Runtime. Only an original Node reply updates its published names. */
+export function recordSavedDeviceIdentity(link: string, identity: { runtimeId: string } | SavedDeviceBinding): string | undefined {
   const saved = useAppStore.getState().meshDeviceLinks
   if (!saved.saved.includes(link)) return
   const id = meshDeviceMapId(readMeshDeviceLink(link).offer), previous = saved.bindings?.[id]
   if (previous && previous.runtimeId !== identity.runtimeId) return
-  const alias = identity.alias ?? previous?.alias ?? ''
-  if (!previous || previous.alias !== alias) {
-    setAuthoredWorkbench({ meshDeviceLinks: { ...saved, bindings: { ...saved.bindings, [id]: { runtimeId: identity.runtimeId, alias } } } })
+  const alias = 'alias' in identity ? identity.alias : previous?.alias ?? ''
+  const displayName = 'alias' in identity ? identity.displayName : previous?.displayName
+  if (!previous || previous.alias !== alias || previous.displayName !== displayName) {
+    setAuthoredWorkbench({ meshDeviceLinks: { ...saved, bindings: { ...saved.bindings, [id]: { runtimeId: identity.runtimeId, alias, ...(displayName ? { displayName } : {}) } } } })
   }
   return id
 }

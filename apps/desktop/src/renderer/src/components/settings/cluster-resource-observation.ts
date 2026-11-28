@@ -42,7 +42,7 @@ export function clusterMachines(hosts: readonly HostConfig[], edges: readonly Ho
     const item = row(relay.runtimeId, 'relay', relay.edgeId, relay.label)
     item.relays.push(relay)
   }
-  for (const device of devices) row(device.runtimeId, 'device', device.id, device.alias || 'Relay access link').devices.push(device)
+  for (const device of devices) row(device.runtimeId, 'device', device.id, device.displayName || device.alias || 'Relay access link').devices.push(device)
   return [...rows.values()]
 }
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)

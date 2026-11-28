@@ -5,7 +5,7 @@ import type { HostConfig } from '../../../../shared/contracts'
 import { meshLocationValue, meshPeerLocationKey, type MeshMapLocations } from '../../../../shared/mesh-map-locations'
 import { api } from '../../lib/api'
 import { useMeshDeviceLocations } from './use-mesh-device-locations'
-import { savedMeshDevices } from '../../lib/saved-mesh-devices'
+import { savedDeviceLabel, savedMeshDevices } from '../../lib/saved-mesh-devices'
 import { MeshNetworkMap } from './MeshNetworkMap'
 import { MeshLocationsPanel, type MapAnnotationTarget } from './MeshLocationsPanel'
 import { meshPeerLabel, meshTopologyModel } from './mesh-topology'
@@ -25,8 +25,8 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
 }) {
   const [editingLocation, editLocation] = useState<MapAnnotationTarget>()
   const peerLocations = useAppStore(state => state.config?.meshNetworkMapLocations)
-  const links = useAppStore(state => state.meshDeviceLinks.saved)
-  const devices = useMemo(() => savedMeshDevices(links), [links])
+  const links = useAppStore(state => state.meshDeviceLinks)
+  const devices = useMemo(() => savedMeshDevices(links.saved, links.bindings), [links.saved, links.bindings])
   const locationEditor = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (active && editingLocation !== undefined) locationEditor.current?.scrollIntoView({ block: 'nearest' })
@@ -63,7 +63,7 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
   const savedHosts = useMemo(() => hosts.filter(host => host.kind === 'ssh'), [hosts])
   const networkId = snapshot?.network?.networkId
   const targets = useMemo((): MapAnnotationTarget[] => [
-    ...devices.map(device => ({ field: 'meshNetworkMapLocations' as const, key: device.id, label: device.serverId })),
+    ...devices.map(device => ({ field: 'meshNetworkMapLocations' as const, key: device.id, label: savedDeviceLabel(device) })),
     ...hosts.map(host => ({ field: 'meshMapLocations' as const, key: host.id, label: host.label, local: host.kind === 'local' })),
     ...(networkId ? meshTopologyModel(snapshot).peers.filter(peer => !peer.own).map(peer => ({
       field: 'meshNetworkMapLocations' as const, key: meshPeerLocationKey(networkId, peer.id), label: meshPeerLabel(peer),

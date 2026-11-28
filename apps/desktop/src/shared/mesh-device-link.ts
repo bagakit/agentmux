@@ -1,5 +1,8 @@
 import { parseConnectionLinkUrl, parseConnectionOfferUrl } from '@agentmux/relay/offer'
+import type { NodeIdentity } from '@agentmux/core/node-publishing'
 import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
+
+export type SavedDeviceBinding = Pick<NodeIdentity, 'runtimeId' | 'alias' | 'displayName'>
 
 export type RemoteViewCandidate = { hostId: string } | { relayEdgeId: string } | { deviceLinks: string[] }
 export type RemoteViewTarget = string | { hostId: string; expectedRuntimeId?: string } | { relayEdgeId: string; expectedRuntimeId: string }
