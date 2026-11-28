@@ -80,11 +80,15 @@ App、DMG 和安装副本来自同次构建。逐阶段核对身份，复用功�
 | `conversion` | ctxmux 成功转换的原 JSON 回执 |
 | `runs` | 封存前由原 Runtime 确认的完整 Run 清单。每条记录 `id`、已结束的 `state`、`published` 和 `committed` 输出位置。 |
 
-如果已安装的 App 已经携带候选 Runtime，而原库仍需转换，在同一评审 JSON 中设置 `outgoingArtifact`，指向原库写入者的完整制品目录。安装器按 `source.manifestSha256` 核对该制品，再使用同一个冷转换事务。当前 App 包内的候选制品不能充当原制品。
+人工评审使用旧制品核验时，如果已安装的 App 已经携带候选 Runtime，而原库仍需转换，在同一评审 JSON 中设置 `outgoingArtifact`，指向原库写入者的完整制品目录。安装器按 `source.manifestSha256` 核对该制品，再使用同一个冷转换事务。当前 App 包内的候选制品不能充当原制品。
 
 ### 修复已安装 App 的本机 Runtime
 
-已安装 App 携带候选 Runtime、原库仍需转换时，原 Agent Region 的连接提示可显示本机冷库格式和修复入口。点击 **Review local Runtime repair…** 后，包内 Native 维护程序核对原 owner 回执与旧制品并生成评审和转换目录。确认弹窗显示实际验证过的源格式、目标格式和留存 Run 数。确认后由原安装事务保存工作面并重开 App。找不到准确原制品或原回执时，提示会显示缺口，**Select migration review…** 仍可使用人工准备的评审。
+正常启动已安装的 macOS App 时，主实例确认本机端点已停且候选声明的格式高于原库，自动调用包内维护程序。已认领但结果不明的操作继续查原回执。安装激活和回切重开不会再发起升级，设置刷新与 Region 观察均只读。
+
+包内 ctxmux 的 `convert-state` 持锁读取支持的原库，校验并复制原有历史。维护程序比对原 Runtime 身份、Run 数和保留字节总数，保存 `source.verifier` 为 `ctxmux.convert-state` 的本机评审。安装器用同一候选从独立封存副本重新执行原生转换，核对原生回执，再冷读比对两份结果的每条 Run、输出范围与回放摘要。此路径只接受同一已安装制品，不需要临时 owner 文件或旧 App。原程序仍在运行时不能走这条路径。
+
+核验通过后，原安装事务保存工作面、正常退出、保留原库并重开。安装器在交换前复制 Core 管理的 Hook 和回执，按原样保留托管框架相对链接。自动准备失败时可在原 Region 使用 **Review local Runtime repair…** 再次检查。人工提供的评审仍需单独核对和确认。
 
 已有上述评审与转换目录时，可直接用已安装 App 作为候选，沿原安装事务修复其本机 Runtime。执行时由安装器保存工作面并重开 App。执行和查询使用同一操作 ID 和评审文件路径，查询只读原回执。
 
@@ -101,7 +105,7 @@ node apps/desktop/scripts/repair-installed-runtime.mjs inspect "$operation_id" "
 
 目录封存摘要由安装器的 [`sealColdRuntimeDirectory`](../../apps/desktop/scripts/package-cold-runtime-conversion.mjs) 对已停机、持锁的原库和验证后的转换库分别生成。正式安装在同一事务中交换目录，并把旧库保留在评审中所选的同级目录。回执记录旧库位置及实际启动的 Runtime 身份。首次允许候选接收工作前的交换失败可回切。候选已经可能接收新操作时，若启动结果未确认，则保留两份库和两个包供原事务核对。
 
-退出原 App 前，安装器从两份封存库的私有副本核对实际格式和 Runtime 身份，再用对应的 Native 制品核对完整 Run 清单、保留输出位置及原始输出字节摘要。输出校验每次读取一个 Run，沿 Native 的原始回放输出计算摘要。任一实际事实与评审不符时保留原界面和原库。
+退出原 App 前，安装器从两份封存库的私有副本核对实际格式和 Runtime 身份。手工评审用对应的新旧 Native 制品，自动评审用本机原生转换复验。两条路径都核对完整 Run 清单、保留输出位置及原始输出字节摘要。输出校验每次读取一个 Run，沿 Native 的原始回放输出计算摘要。任一实际事实与评审不符时保留原界面和原库。
 
 原生确认取消后，安装器使用同一 Native 锁核对待回收的转换副本。只有确认副本仍属于本次未执行的评审时才将它移出原位置并清理。已经交换后留下的原库仍随原操作保全。
 
