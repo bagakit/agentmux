@@ -11,6 +11,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { api } from '../lib/api'
+import { useAttentionQuestionDraft } from '../lib/attention-question-draft'
 import type { SessionSnapshot } from '../../../shared/contracts'
 
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
@@ -85,6 +86,13 @@ export function AttentionRequestPanel({
   const selectSession = useAppStore((state) => state.selectSession)
   const respondInteraction = useAppStore((state) => state.respondInteraction)
   const request = session?.kind === 'agent' ? session.pendingInteraction : undefined
+  const draftOwner = useMemo(() => {
+    if (session?.kind !== 'agent' || request?.kind !== 'question' || request.questions.length < 2 ||
+        request.agentSessionId !== session.control.agentSessionId || request.evidence.run?.runId !== session.control.run.runId ||
+        !['acp', 'native-rpc', 'native-hook'].includes(request.evidence.source)) return
+    return { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, runId: session.control.run.runId, request }
+  }, [session?.control, request])
+  const questionDraft = useAttentionQuestionDraft(draftOwner)
   const [requestTarget, setRequestTarget] = useState(request)
   const sameTarget = useMemo(() => request === requestTarget ||
     Boolean(request && requestTarget && agentInteractionRequestsMatch(request, requestTarget)), [request, requestTarget])
@@ -316,8 +324,14 @@ export function AttentionRequestPanel({
   const failureTitle = canCloseFailure(session) ? 'Failed Session' : 'Session attention'
   const requestCard = request ? (
     <AgentInteractionCard
-      key={JSON.stringify([session.hostId, session.id, session.control.run.runId, request.id])}
+      key={questionDraft.key ?? JSON.stringify([session.hostId, session.id, session.control.run.runId, request.id])}
       request={request}
+      questionDraft={questionDraft.entry && { answers: questionDraft.answers, onAnswer: questionDraft.entry.edit }}
+      sourceNotice={questionDraft.issue ? <>
+        {questionDraft.issue === 'read' ? 'Couldn’t read the saved answers. Your current edits are kept.'
+          : 'Couldn’t save these answers. Your current edits are kept.'}{' '}
+        <Button type="button" onClick={() => void questionDraft.entry?.flush().catch(() => {})}>Retry draft</Button>
+      </> : questionDraft.changedVersion ? 'This question changed. Review the current form. Earlier answers are kept.' : undefined}
       responseUnavailableReason={session.interactionResponseUnavailableReason}
       onOpenTerminal={() => {
         // Same handoff as the Session's own card, after navigating to the Region it selected.

@@ -19,6 +19,9 @@ import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '.
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
   type FileViewReadingOwner, type FileViewReadingRecord, type FileViewReadingReceipt } from '../shared/workbench-user-state.js'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../shared/side-question-draft.js'
+import { attentionQuestionDraftAddress, validateAttentionQuestionAnswers,
+  type AttentionQuestionDraft, type AttentionQuestionDraftOwner } from '../shared/attention-question-draft.js'
+import type { AgentMuxQuestionAnswer } from '@agentmux/core'
 
 type UserStateIo = {
   read?: (path: string, encoding: 'utf8') => Promise<string>
@@ -382,6 +385,35 @@ export class WorkbenchUserStateStore {
       // Preserve the root writer's separate view of a competing root write.
       if (this.confirmedDatabaseFile === stamp.before) this.confirmedDatabaseFile = stamp.after
       return record?.revision ?? null
+    })
+  }
+
+  readAttentionQuestionDraft(owner: AttentionQuestionDraftOwner): Promise<AttentionQuestionDraft> {
+    const { original, version } = attentionQuestionDraftAddress(owner)
+    const prefix = digest(original)
+    return this.queue(async () => {
+      if (!await this.openRoot()) return { answers: [], changedVersion: false }
+      const { draft, changedVersion } = await this.database.readAttentionQuestionDraft(prefix, prefix + ':' + digest(version))
+      return { answers: draft === undefined ? [] : validateAttentionQuestionAnswers(owner, draft), changedVersion }
+    })
+  }
+
+  editAttentionQuestionDraft(owner: AttentionQuestionDraftOwner, delta: AgentMuxQuestionAnswer[]): Promise<AgentMuxQuestionAnswer[]> {
+    const { original, version } = attentionQuestionDraftAddress(owner)
+    const name = digest(original) + ':' + digest(version)
+    const edits = validateAttentionQuestionAnswers(owner, delta)
+    return this.queue(async () => {
+      if (!await this.openRoot()) {
+        const empty = JSON.stringify({ version: 1, state: {} })
+        await this.confirmReceipt(await this.database.create(empty, decodeWorkbenchUserState(empty)))
+      }
+      const { draft, before, after } = await this.database.editAttentionQuestionDraft(name, original => {
+        const answers = new Map((original === undefined ? [] : validateAttentionQuestionAnswers(owner, original)).map(answer => [answer.questionId, answer]))
+        for (const edit of edits) answers.set(edit.questionId, edit)
+        return [...answers.values()]
+      })
+      if (this.confirmedDatabaseFile === before) this.confirmedDatabaseFile = after
+      return draft
     })
   }
 

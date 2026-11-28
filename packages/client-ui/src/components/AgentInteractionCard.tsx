@@ -49,6 +49,7 @@ export function AgentInteractionCard({
   responseStatus,
   observedResponse,
   sourceNotice,
+  questionDraft,
   onOpenTerminal,
   onInspect,
   getMoteSource,
@@ -66,7 +67,9 @@ export function AgentInteractionCard({
   responseStatus?: ReactNode
   /** Existing host-owned original intent and its live Core observation. */
   observedResponse?: { input: AgentMuxAgentInteractionInput; receipt: AgentMuxInteractionOperationReceipt } | undefined
-  sourceNotice?: string | undefined
+  sourceNotice?: ReactNode
+  /** Client-owned edits qualified to the displayed original form. */
+  questionDraft?: { answers: ReadonlyMap<string, AgentMuxQuestionAnswer>; onAnswer(answer: AgentMuxQuestionAnswer): void } | undefined
   getMoteSource?(): import('@agentmux/core').AgentInputMoteSource | undefined
   renderReceipt?(receipt: AgentMuxInteractionOperationReceipt): ReactNode
   onOpenTerminal?(): void
@@ -297,10 +300,11 @@ export function AgentInteractionCard({
   }
 
   if (hasQuestionForm) {
+    const answers = questionDraft ? new Map([...questionForm.answers, ...questionDraft.answers]) : questionForm.answers
     return card(<NativeQuestionForm key={questionForm.revision} request={request} disabled={unavailable}
-      answers={questionForm.answers} onAnswer={answer => setQuestionForm(current => ({
+      answers={answers} onAnswer={questionDraft?.onAnswer ?? (answer => setQuestionForm(current => ({
         ...current, answers: new Map(current.answers).set(answer.questionId, answer)
-      }))}
+      })))}
       labels={labels} onRespond={respond} />)
   }
   const { question, choices, dismiss } = questionPlan(request)

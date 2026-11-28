@@ -1833,6 +1833,15 @@ export async function registerIpc(args: {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     return workbenchUserState.readSideQuestionDraft(owner)
   }))
+  handleWithEvent('ui:readAttentionQuestionDraft', (event, owner: import('../shared/attention-question-draft').AttentionQuestionDraftOwner) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.readAttentionQuestionDraft(owner)
+  }))
+  handleWithEvent('ui:editAttentionQuestionDraft', (event, owner: import('../shared/attention-question-draft').AttentionQuestionDraftOwner,
+    delta: import('@agentmux/core').AgentMuxQuestionAnswer[]) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.editAttentionQuestionDraft(owner, delta)
+  }))
   handleWithEvent('ui:writeSideQuestionDraft', (event, owner: import('../shared/side-question-draft').SideQuestionDraftOwner,
     expected: string | null, value: import('../shared/side-question-draft').SavedSideQuestionDraft | null) => ipcResult(() => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())

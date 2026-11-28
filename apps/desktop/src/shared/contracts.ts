@@ -2113,6 +2113,8 @@ export type AgentMuxDesktopApi = {
     readFileViewReading(owner: import('./workbench-user-state').FileViewReadingOwner): Promise<import('./workbench-user-state').FileViewReadingRecord | null>
     writeFileViewReading(record: import('./workbench-user-state').FileViewReadingRecord): Promise<import('./workbench-user-state').FileViewReadingReceipt | null>
     readSideQuestionDraft(owner: import('./side-question-draft').SideQuestionDraftOwner): Promise<import('./side-question-draft').SavedSideQuestionDraft | null>
+    readAttentionQuestionDraft(owner: import('./attention-question-draft').AttentionQuestionDraftOwner): Promise<import('./attention-question-draft').AttentionQuestionDraft>
+    editAttentionQuestionDraft(owner: import('./attention-question-draft').AttentionQuestionDraftOwner, delta: import('@agentmux/core').AgentMuxQuestionAnswer[]): Promise<import('@agentmux/core').AgentMuxQuestionAnswer[]>
     writeSideQuestionDraft(owner: import('./side-question-draft').SideQuestionDraftOwner, expected: string | null,
       value: import('./side-question-draft').SavedSideQuestionDraft | null): Promise<string | null>
     readWorkbenchState(): Promise<string | null>

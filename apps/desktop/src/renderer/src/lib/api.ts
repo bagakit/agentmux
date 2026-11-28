@@ -5,6 +5,7 @@ import { createRendererNodePublishing } from './node-publishing-client'
 import { createPreviewWorkbenchClose } from './preview-workbench-close'
 import { createRendererHostRoutes } from './host-routes-client'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft } from '../../../shared/side-question-draft'
+import { attentionQuestionDraftAddress } from '../../../shared/attention-question-draft'
 import { createRendererSessionRecovery } from './session-recovery-api'
 import { SCREENSHOT_SHORTCUT, SCREENSHOT_SHORTCUT_ALTERNATE, screenshotShortcutAccelerator } from '../../../shared/screenshot-shortcut'
 import { createConversationReadApi } from './conversation-read-api'
@@ -418,6 +419,7 @@ async function mockHistorySources(options?: { observation: true; hostId?: string
 }
 
 const previewSideQuestionDrafts = new Map<string, SavedSideQuestionDraft>()
+const previewAttentionQuestionDrafts = new Map<string, Map<string, import('@agentmux/core').AgentMuxQuestionAnswer[]>>()
 const mockApi: AgentMuxDesktopApi = {
   sourceFiles: { resolve: async () => ({ status: 'unconfirmed', issue: { code: 'SOURCE_FILES_UNAVAILABLE', message: 'The original Source Files owner is unavailable in this preview. Existing buffers are retained.' } }), call: async () => { throw new Error('The original Source Files owner is unavailable.') }, watch: async () => { throw new Error('The original Source Files observer is unavailable.') } },
   clientIncidents: { open: async () => null, report: async () => ({ accepted: false }) },
@@ -930,6 +932,23 @@ const mockApi: AgentMuxDesktopApi = {
     readFileViewReading: async () => null,
     writeFileViewReading: async () => null,
     readSideQuestionDraft: async owner => previewSideQuestionDrafts.get(sideQuestionDraftKey(owner)) ?? null,
+    readAttentionQuestionDraft: async owner => {
+      const { original, version } = attentionQuestionDraftAddress(owner)
+      const versions = previewAttentionQuestionDrafts.get(original)
+      const answers = versions?.get(version)
+      return { answers: answers ?? [], changedVersion: Boolean(versions?.size && !answers) }
+    },
+    editAttentionQuestionDraft: async (owner, delta) => {
+      const { original, version } = attentionQuestionDraftAddress(owner)
+      const versions = previewAttentionQuestionDrafts.get(original) ?? new Map()
+      previewAttentionQuestionDrafts.set(original, versions)
+      const answers = new Map<string, import('@agentmux/core').AgentMuxQuestionAnswer>(
+        versions.get(version)?.map((answer: import('@agentmux/core').AgentMuxQuestionAnswer) => [answer.questionId, answer]))
+      for (const answer of delta) answers.set(answer.questionId, answer)
+      const saved = [...answers.values()]
+      versions.set(version, saved)
+      return saved
+    },
     writeSideQuestionDraft: async (owner, expected, value) => {
       const key = sideQuestionDraftKey(owner)
       if ((previewSideQuestionDrafts.get(key)?.revision ?? null) !== expected) throw new Error('The saved side question changed.')

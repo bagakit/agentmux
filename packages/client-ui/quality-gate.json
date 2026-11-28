@@ -16,7 +16,8 @@
     "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs",
     "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
     "conversation-side-question-frames": "apps/desktop/scripts/capture-message-delivery-diagnostics.mjs",
-    "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs"
+    "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
+    "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -38,7 +39,8 @@
       "conversation-block-png",
       "composer-image-preparation-frames",
       "conversation-side-question-frames",
-      "conversation-side-reference"
+      "conversation-side-reference",
+      "attention-question-draft"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -47,5 +49,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "e97242fc4fdb4b50cc4e0dc70d804de433399b1f5d6f7e898bb50e16368e152c"
+  "revision": "28306154be3e838169fbc27a6db421d5e16c18f35a7b8f93de6af395e703fd27"
 }

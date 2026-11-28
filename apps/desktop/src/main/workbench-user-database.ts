@@ -393,6 +393,31 @@ export class WorkbenchUserDatabase {
     })
   }
 
+  async readAttentionQuestionDraft(prefix: string, name: string): Promise<{ draft: unknown; changedVersion: boolean }> {
+    return this.use(database => {
+      const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'attentionQuestionDraft' AND name = ?").get(name)
+      const changed = !row && database.prepare(`SELECT 1 FROM document_rows
+        WHERE scope = 'attentionQuestionDraft' AND name >= ? AND name < ? LIMIT 1`).get(prefix + ':', prefix + ';')
+      return { draft: row ? JSON.parse(String(row.body)) : undefined, changedVersion: Boolean(changed) }
+    }, true)
+  }
+
+  async editAttentionQuestionDraft<T>(name: string, edit: (original: unknown) => T): Promise<{ draft: T; before: string; after: string }> {
+    return this.use(database => {
+      const { draft, before } = transaction(database, () => {
+        const before = this.fileStamp()
+        const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'attentionQuestionDraft' AND name = ?").get(name)
+        const draft = edit(row ? JSON.parse(String(row.body)) : undefined)
+        const changed = database.prepare(`INSERT INTO document_rows VALUES ('attentionQuestionDraft', ?, ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(name, JSON.stringify(draft))
+        if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', 'attentionQuestionDraft', ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(JSON.stringify(randomUUID()))
+        return { draft, before }
+      })
+      return { draft, before, after: this.fileStamp() }
+    })
+  }
+
   /** Read the requested Cluster settings without loading drafts or opening a writer. */
   private async readSavedMeshFields(names: readonly ('meshGatewayRuntimeId' | 'meshDeviceLinks')[]) {
     const presence = await this.presence()
@@ -582,7 +607,9 @@ export class WorkbenchUserDatabase {
     try {
       const root = metadata(snapshot).contentDigest
       const sideQuestion = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = 'sideQuestionDraft'").get()?.body
-      return typeof sideQuestion === 'string' ? digest(JSON.stringify([root, sideQuestion])) : root
+      const attentionQuestion = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = 'attentionQuestionDraft'").get()?.body
+      const revision = typeof sideQuestion === 'string' ? digest(JSON.stringify([root, sideQuestion])) : root
+      return typeof attentionQuestion === 'string' ? digest(JSON.stringify([revision, attentionQuestion])) : revision
     } finally { snapshot.close() }
   }
 }
