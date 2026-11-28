@@ -7,7 +7,7 @@ import { chmod, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import { ctxmuxOwnerReceiptPath } from '../../../packages/core/src/runtime-paths.ts'
 import { probeSocketLiveness } from '../../../packages/core/src/socket-liveness.ts'
 
@@ -280,13 +280,32 @@ async function readRuntimeVersion(daemonPath) {
   }
 }
 
+// The first line lets the original daemon preflight its own outgoing format.
+// A directional declaration separately identifies what this image writes.
+function parseDeclaration(stdout, selected) {
+  const [header, record, extra] = stdout.trimEnd().split('\n')
+  const match = /^ctxmuxd (\S+) \(protocol (\d+), handoff ([^\s(),]+)\)$/.exec(header)
+  const protocol = selected.manifest.product.protocol
+  fail(match && match[1] === selected.daemonVersion && Number(match[2]) === protocol && extra === undefined,
+    'The selected Runtime candidate did not declare its selected version, protocol and handoff.')
+  const declaration = { version: match[1], protocol, handoff: match[3] }
+  if (record === undefined) return declaration
+  const contract = JSON.parse(record)
+  const token = value => typeof value === 'string' && /^[^\s(),]+$/.test(value)
+  fail(contract?.schema === 'ctxmux.handoff-contract.v1' && contract.protocol === protocol &&
+    Number.isSafeInteger(contract.stateSchema) && contract.stateSchema > 0 && token(contract.writes) &&
+    Array.isArray(contract.accepts) && contract.accepts.every(entry =>
+      Number.isSafeInteger(entry?.protocol) && entry.protocol > 0 && token(entry.handoff)) &&
+    contract.accepts.some(entry => entry.protocol === protocol && entry.handoff === contract.writes),
+  'The selected Runtime handoff contract is invalid.')
+  return { ...declaration, contract }
+}
+
 async function daemonDeclaration(selected) {
   const image = await lstat(selected.daemonPath, { bigint: true })
   fail(image.isFile(), 'The selected Runtime candidate is not a regular executable file.')
   const response = await readRuntimeVersion(selected.daemonPath)
-  const declared = /^ctxmuxd (\S+) \(protocol (\d+), handoff ([^\s(),]+)\)\s*$/.exec(response.stdout)
-  fail(declared && declared[1] === selected.daemonVersion && Number(declared[2]) === selected.manifest.product.protocol,
-    'The selected Runtime candidate did not declare its selected version, protocol and handoff.')
+  const declaration = parseDeclaration(response.stdout, selected)
   const opened = await open(selected.daemonPath, 'r')
   try {
     const metadata = await opened.stat({ bigint: true })
@@ -297,17 +316,23 @@ async function daemonDeclaration(selected) {
     fail(final.isFile() && final.dev === image.dev && final.ino === image.ino,
       'The selected Runtime candidate changed while its version response was being checked.')
   } finally { await opened.close() }
-  return { declaration: { version: declared[1], protocol: Number(declared[2]), handoff: declared[3] }, image }
+  return { declaration, image }
 }
 
-async function handoffMismatch(old, candidate) {
+async function handoffPair(old, candidate) {
   const declarations = await Promise.allSettled([daemonDeclaration(old), daemonDeclaration(candidate)])
   const [source, target] = declarations.map(result => {
     if (result.status === 'rejected') throw result.reason
     return result.value.declaration
   })
-  if (source.protocol !== target.protocol) return `protocol ${source.protocol} -> protocol ${target.protocol}`
-  return source.handoff === target.handoff ? null : `${source.handoff} -> ${target.handoff}`
+  const writer = source.contract?.writes ?? source.handoff
+  // A one-line source will check the header itself before releasing its Runs.
+  const headerMatches = source.contract !== undefined || writer === target.handoff
+  const compatible = target.contract
+    ? headerMatches && (!source.contract || source.contract.stateSchema === target.contract.stateSchema) &&
+      target.contract.accepts.some(entry => entry.protocol === source.protocol && entry.handoff === writer)
+    : !source.contract && source.protocol === target.protocol && headerMatches
+  return { source, target, compatible }
 }
 
 async function qualifyColdState(old, candidate, freshOnly) {
@@ -324,8 +349,15 @@ async function qualifyColdState(old, candidate, freshOnly) {
   if (entries.length === 0) return
   fail(old && !freshOnly, 'Cold Runtime installation requires an empty state directory. Preserve the original Runtime and review its recovery first.')
   if (old.daemonSha256 === candidate.daemonSha256) return
-  fail(await handoffMismatch(old, candidate) === null,
+  const { compatible, target } = await handoffPair(old, candidate)
+  fail(compatible,
     'Cold Runtime state qualification is unavailable for this replacement. Preserve the original Runtime and use a verified cold migration.')
+  if (target.contract) {
+    const { readColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
+    const state = await readColdRuntimeState(directory)
+    fail(state.schema === target.contract.stateSchema,
+      'The selected Runtime cannot open the existing state schema. The original state was kept.')
+  }
 }
 
 async function extractSdk(artifact, directory) {
@@ -1050,9 +1082,10 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   const owner = await processOwner(old.socketPath, old)
   assertServingOwner(observed, owner)
   fail(observed.imageIdentity.cdHash === owner.imageIdentity.cdHash, 'The serving Runtime image changed during upgrade preparation.')
-  const mismatch = await handoffMismatch(old, candidate)
-  if (mismatch) throw Object.assign(new Error(
-    `Runtime handoff is unsupported: ${mismatch}. ` +
+  const { source, target, compatible } = await handoffPair(old, candidate)
+  if (!compatible) throw Object.assign(new Error(
+    `Runtime handoff is unsupported: ${source.contract?.writes ?? source.handoff} -> ${target.handoff}. ` +
+    `Source protocol ${source.protocol}, target protocol ${target.protocol}. ` +
     'The existing application, healthy Runs and durable state were kept. Review a cold restart before switching formats.'),
     { code: 'HANDOFF_FORMAT_MISMATCH' })
   const temporary = await mkdtemp(join(tmpdir(), 'agentmux-install-sdk-'))
@@ -1066,7 +1099,7 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
     assertServingOwner(owner, await processOwner(old.socketPath, old))
     const receiptPath = ctxmuxOwnerReceiptPath(old.socketPath, before.runtime, old.manifestSha256)
     const ownerReceipt = await ownerReceiptDiagnostic(receiptPath, old, before, owner)
-    return { old, candidate, oldSdk, newSdk, before, owner, ownerReceipt, receiptPath, temporary, runtimeEnvironment }
+    return { old, candidate, target, oldSdk, newSdk, before, owner, ownerReceipt, receiptPath, temporary, runtimeEnvironment }
   } catch (error) {
     await rm(temporary, { recursive: true, force: true })
     throw error
@@ -1098,6 +1131,9 @@ export async function alignInstalledRuntime(appPath, runtimeEnvironment) {
     plan = await prepareRuntimeUpgrade(appPath, appPath, { runtimeEnvironment })
     if (!plan) return { status: 'absent' }
     if (plan.old.daemonCdHash === plan.candidate.daemonCdHash) return { status: 'current' }
+    // Only the full installer coordinates replacement of the connected Core.
+    // An old SDK cannot handshake after a cross-protocol exec.
+    if (plan.before.protocol !== plan.target.protocol) return { status: 'incompatible' }
     return await finishRuntimeUpgrade(plan, appPath)
   } catch (error) {
     return { status: error.code === 'HANDOFF_FORMAT_MISMATCH' ? 'incompatible' : 'unknown', reason: error.message }
@@ -1126,6 +1162,7 @@ export async function finishRuntimeUpgrade(plan, currentApp, originalObservation
     const declared = await daemonDeclaration(current)
     const candidateImage = declared.image
     candidateVersion = declared.declaration
+    fail(isDeepStrictEqual(candidateVersion, plan.target), 'The Runtime handoff declaration changed after preflight.')
     try {
       await writeFile(pending, plan.candidate.manifestSha256, { flag: 'wx', mode: 0o600, flush: true })
       claimed = true
