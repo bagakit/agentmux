@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { OutputChunk, RunEvent } from '@ctxmux/sdk'
 import {
   CtxmuxRunAdapter as DefaultAdapter,
@@ -87,12 +87,10 @@ function seamAttachment(events: () => AsyncGenerator<RunEvent, void, void>) {
   }
 }
 
-function primeWithSeamAttachment(adapter: DefaultAdapter): void {
-  // requireClient() 只调 client.attach(runId, afterByte)；给它一个每次都返回同一个接缝 attachment 的
-  // 假 client。cast 走 disconnect 测试同款私有字段注入。
-  ;(adapter as unknown as { client: unknown }).client = {
-    attach: async () => seamAttachment(seamEvents)
-  }
+function primeWithAttachment(adapter: DefaultAdapter, attachment = seamAttachment(seamEvents)) {
+  const attach = vi.fn(async () => attachment)
+  ;(adapter as unknown as { client: unknown }).client = { attach }
+  return attach
 }
 
 // 事件循环由 `void (async …)()` / `void this.pump(…)` 异步驱动；让出宏任务直到 live 的 data 事件到达
@@ -113,7 +111,7 @@ function joinDataText(events: { type: string; data?: string }[]): string {
 describe('CtxmuxRunAdapter 接缝处的多字节字符解码（replay↔live 共用一个流式 decoder）', () => {
   it('observeOutput：切在字符中间的 replay 尾字节由第一个 live chunk 补齐，接缝字符完整无乱码', async () => {
     const adapter = new CtxmuxRunAdapter()
-    primeWithSeamAttachment(adapter)
+    primeWithAttachment(adapter)
     const live: CtxmuxAdapterObservationEvent[] = []
 
     const observation = await adapter.observeOutput('seam-run', 0, (event) => live.push(event))
@@ -127,7 +125,7 @@ describe('CtxmuxRunAdapter 接缝处的多字节字符解码（replay↔live 共
 
   it('attach：同形——replay 与后续 live 事件共用一个 decoder，接缝字符完整无乱码', async () => {
     const adapter = new CtxmuxRunAdapter()
-    primeWithSeamAttachment(adapter)
+    primeWithAttachment(adapter)
     const live: CtxmuxAdapterEvent[] = []
     adapter.onEvent((event) => live.push(event))
 
@@ -141,6 +139,40 @@ describe('CtxmuxRunAdapter 接缝处的多字节字符解码（replay↔live 共
   })
 })
 
+describe.each(['attach', 'replay', 'observeOutput'] as const)('%s projects the requested Replay gap', method => {
+  it.each([
+    { afterByte: 2, gap: { requestedAfterByte: 2, firstAvailableByte: 4 }, text: 'ef' },
+    { afterByte: 4, gap: null, text: 'ef' },
+    { afterByte: 5, gap: null, text: 'f' }
+  ])('reports retained coordinates for cursor $afterByte', async ({ afterByte, gap, text }) => {
+    const adapter = new CtxmuxRunAdapter()
+    const attachment = seamAttachment(async function* () {
+      yield { type: 'exited', state: { type: 'exited', code: 0, signal: null } }
+    })
+    const firstAvailableByte = 4, latestOutputByte = 6
+    const startByte = Math.max(afterByte, firstAvailableByte)
+    attachment.snapshot.run.first_available_byte = firstAvailableByte
+    attachment.snapshot.run.latest_output_bytes = latestOutputByte
+    attachment.snapshot.replay = {
+      first_available_byte: firstAvailableByte,
+      latest_output_bytes: latestOutputByte,
+      truncated: true,
+      chunks: [{ start_byte: startByte, end_byte: latestOutputByte, data: new TextEncoder().encode('ef'.slice(startByte - firstAvailableByte)) }]
+    }
+    const attach = primeWithAttachment(adapter, attachment)
+    const runId = attachment.snapshot.run.id
+    const result = method === 'observeOutput'
+      ? await adapter.observeOutput(runId, afterByte, () => {})
+      : await adapter[method](runId, afterByte)
+    if ('close' in result) await result.close()
+    if (method === 'attach') await adapter.detach(runId)
+
+    expect(attach).toHaveBeenCalledExactlyOnceWith(runId, afterByte)
+    expect(result.run).toMatchObject({ runId, firstAvailableByte, latestOutputBytes: latestOutputByte })
+    expect(result.gap).toEqual(gap)
+    expect(result.replay).toMatchObject([{ startByte, endByte: latestOutputByte, data: text }])
+  })
+})
 
 it('an unsupported native event is an explicit observation error, never a Run exit', () => {
   const adapter = new CtxmuxRunAdapter()
