@@ -9,8 +9,8 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
   const placements = new Map<string, Set<() => boolean>>()
   const terminals = new Map<string, Set<() => RendererTabSwitchTerminal | null>>()
   let serial = 0, active: { record: RendererTabSwitchCost; key: string; start: number } | null = null
-  let frame: number | null = null, frameGeneration = 0
-  const cancel = () => { frameGeneration++; if (frame !== null) cancelFrame(frame); frame = null }
+  let frame: number | null = null
+  const cancel = () => { if (frame !== null) cancelFrame(frame); frame = null }
   const elapsed = () => active!.record.elapsedMs = Math.max(active!.record.elapsedMs, 0, now() - active!.start)
   const finish = (state: 'observed' | 'superseded') => {
     if (!active) return
@@ -49,11 +49,10 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
       !facts?.visible || !facts.revealed ? 'terminal' : record.frameMs === null ? 'frame' : 'input-gate'
     if (record.frameMs !== null && placed && facts?.visible && facts.revealed && (facts.acceptsInput || facts.readOnly)) { finish('observed'); return }
     if (record.selectedMs === null || !placed || !facts?.visible || !facts.revealed || record.frameMs !== null || frame !== null) return
-    const generation = record.id, epoch = frameGeneration
     frame = requestFrame(() => {
-      if (epoch !== frameGeneration || !active || active.record.id !== generation || active.record.state !== 'pending') return
+      if (active?.record !== record) return
       frame = requestFrame(() => {
-        if (epoch !== frameGeneration || !active || active.record.id !== generation || active.record.state !== 'pending') return
+        if (active?.record !== record) return
         frame = null
         const current = readOne(terminals, active.key)
         if (current && !originalTerminal(current)) return
@@ -85,7 +84,7 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
   return {
     begin(target: RendererTabSwitchTarget, mode: RendererTabSwitchCost['mode'], eventTimestamp: number | null, start = now(),
       source: RendererTabSwitchCost['source'] = 'tab-click') {
-      finish('superseded'); cancel()
+      finish('superseded')
       const eventAtMonoMs = eventTimestamp !== null && Number.isFinite(eventTimestamp) && eventTimestamp > 0 && eventTimestamp <= start
         ? eventTimestamp : null
       const inputDelayMs = eventAtMonoMs === null ? null : start - eventAtMonoMs
