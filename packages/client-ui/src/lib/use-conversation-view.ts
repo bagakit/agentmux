@@ -662,6 +662,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (kind !== 'reopen' && (complete.window.revision < base.window.revision || recovery === 'continue' && complete.window.revision === base.window.revision))
               throw Object.assign(new Error('This response did not advance the original conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           }
+          // Core replays a frozen frame on resume. Keep the admitted object and its
+          // presentation when the exact view and revision are already committed.
+          const replayedAccepted = kind === 'resume' && prior && !current.pending && committed.current.snapshot === prior &&
+            complete.window.view === prior.window.view && complete.window.revision === prior.window.revision
+          if (replayedAccepted) complete = prior
           const sourceError = sourceReadError(complete)
           // A replacement may carry a source gap. Keep the old cut only when
           // that gap would remove records the reader already had.
@@ -721,7 +726,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             frame.admission = admission
             requestSignal.addEventListener('abort', cancelPending, { once: true })
           }
-          current.held = beforeCommit.current?.(complete, frame.operation, committed.current.snapshot, Boolean(original)) === false
+          current.held = !replayedAccepted && beforeCommit.current?.(complete, frame.operation, committed.current.snapshot, Boolean(original)) === false
           let protectionReason: ReadingDiagnosticReason = 'unknown'
           // Diagnostic explanation cannot change the original boolean admission.
           if (current.held) { try { protectionReason = heldReason.current?.() ?? 'unknown' } catch { /* Only this explanation is unavailable. */ } }

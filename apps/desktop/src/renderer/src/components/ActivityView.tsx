@@ -424,12 +424,14 @@ export function ActivityView({
     if (!conversationReading) return
     return registerConversationConsumer(consumerId, query => inspectConsumer.current?.(query) ?? null)
   }, [consumerId, Boolean(conversationReading)])
-  const positionedFrame = useRef<{ page: typeof nativeHistoryPage; items: typeof capturedItems; feed: HTMLElement; enabled: boolean } | null>(null)
+  const positionedFrame = useRef<{ page: typeof nativeHistoryPage; items: typeof capturedItems;
+    feed: HTMLElement; document: Document; enabled: boolean } | null>(null)
   useLayoutEffect(() => {
     const previous = positionedFrame.current, enabled = conversationReading?.enabled === true
-    positionedFrame.current = feedEl ? { page: nativeHistoryPage, items: capturedItems, feed: feedEl, enabled } : null
+    positionedFrame.current = feedEl ? { page: nativeHistoryPage, items: capturedItems, feed: feedEl, document: feedEl.ownerDocument, enabled } : null
     if (!enabled || !feedEl) return
-    const frameChanged = !previous?.enabled || previous.feed !== feedEl || previous.page !== nativeHistoryPage || previous.items !== capturedItems
+    const frameChanged = !previous?.enabled || previous.feed !== feedEl || previous.document !== feedEl.ownerDocument ||
+      previous.page !== nativeHistoryPage || previous.items !== capturedItems
     // A notice alone can move a retained anchor; the same commit may also contain a new frame.
     if (anchorRef.current) {
       restoreConversationAnchor(feedEl, anchorRef.current)
@@ -439,7 +441,8 @@ export function ActivityView({
       // Mote can already display its own messages while the original Reader waits.
       else if (hasAcceptedFrame || moteConversation) pinToBottom()
     }
-  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, conversationReading?.enabled, hasAcceptedFrame, moteConversation])
+  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, consumerDocument,
+    conversationReading?.enabled, hasAcceptedFrame, moteConversation])
   useEffect(() => {
     if (!conversationReading?.enabled || !conversationReading.opened || !conversationReading.onClose) return
     returnRef.current?.focus({ preventScroll: true })
