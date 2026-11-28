@@ -963,12 +963,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           <button type="button" className="mobile-menu-row mobile-sheet-app-menu" aria-label="手机设置、提醒与诊断" onClick={() => setSheet('settings')}><ThemeActionMenuIcon size={18} /><span>手机设置、提醒与诊断<small>{label}{notices?.hasDismissed ? ' · 有已收起的提醒' : ''}</small></span><ThemeNavigationSubmenuIcon size={16} /></button>
         </> : <>
           <Dialog.Description id="mobile-sheet-description">连接同一私网里的 Mac。Agent 与会话由 Mac 管理。</Dialog.Description>
-          <p>{gatewayEndpoint ? '网关：' + gatewayEndpoint : 'Mac：' + location.origin} · {label}</p>
-          <p className="mobile-sheet-note">Mac 保持在线即可继续使用对话。</p>
+          <p>{gatewayEndpoint ? '网关：' + gatewayEndpoint : 'Mac：' + location.origin}</p>
+          <p className="mobile-connection-state" role="status">{connection.message}</p>
           {connectionPanel}
           <MobileRecoveryPanel {...(native ? { exportFile: exportNativeWorkfaceFile } : {})} />
           <button className="mobile-menu-row" aria-label="提醒与诊断" onClick={() => setSheet('notices')}><ThemeStatusInfoIcon size={18} /><span>提醒与诊断</span><ThemeNavigationSubmenuIcon size={16} /></button>
-          <p className="mobile-sheet-note">连接会自动恢复。{connection.message}</p>
         </>}
       </Dialog.Content></Dialog.Portal>
     </Dialog.Root></ClientUiProvider>

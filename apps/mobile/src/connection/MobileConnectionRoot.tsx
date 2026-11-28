@@ -363,8 +363,9 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
       window.removeEventListener('storage', workfaceChanged); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume)
     }
   }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening])
+  const recheckConnection = () => retryConnection(value => value + 1)
   const observationPanel = metadataPending ? <div className="mobile-startup-observation" role="status"><button type="button" onClick={() => cancelMetadata.current?.()}>取消本次读取</button></div>
-    : connection.state === 'unavailable' && pin ? <div className="mobile-startup-observation"><button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button></div> : null
+    : connection.state === 'unavailable' && pin ? <div className="mobile-startup-observation"><button type="button" onClick={recheckConnection}>重新检查连接</button></div> : null
   const waiting = <main className="mobile-startup" aria-live="polite" aria-busy={!moduleIssue}>
     {!moduleIssue && <strong>正在准备工作面</strong>}<p>{connection.message}</p>
     {moduleIssue ? <LoadFailure active label="工作面" failure={moduleIssue} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} /> : <div className="mobile-startup-skeleton" aria-hidden="true"><span /><span /><span /></div>}
@@ -374,7 +375,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     <strong>正在接回工作面</strong><p>{connection.message}</p>
     <p>如果无法返回上一页，请恢复这台设备的工作面、身份与 Mac 连接后重新检查。</p>
     <div className="mobile-update-recovery__actions">
-      <button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button>
+      <button type="button" onClick={recheckConnection}>重新检查连接</button>
       <button type="button" onClick={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，请恢复工作面、设备身份与 Mac 连接后重新检查。') }}>返回上一页</button>
     </div>
     {returnIssue && <p role="status">{returnIssue}</p>}
@@ -384,18 +385,20 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
   const gatewayEndpoint = binding.current?.relay.endpoint ?? (admittedDesktop.current?.offer ?? offer)?.relay.endpoint
   function retryDeviceConnection() {
     const original = binding.current
-    if (!deviceAccess || !original) { retryConnection(value => value + 1); return }
+    if (!deviceAccess || !original) { recheckConnection(); return }
     void original.client.connect().catch(cause => {
       if (binding.current !== original) return
       const issue = cause instanceof Error ? cause.message : String(cause)
       setConnection(current => current.state === 'connected' ? current : { ...current, issue })
     })
   }
+  const relayRecoveryPanel = metadataPending ? observationPanel : connection.paired !== false && connection.state === 'unavailable'
+      ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button className="mobile-text-button" type="button" onClick={recheckConnection}>重新检查连接</button></>
+      : undefined
   return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection} prepareReload={prepareReload} native={native}><MobileWebCatalogObservation.Provider value={mobileWeb.observeCatalog}>
     {updatePending ? recovery : App ? <App client={client} connection={connection} platform={platform} native={native} webObservation={mobileWeb.observation} restoreWorkface={restoreWorkface.current}
-    {...(focusComposer ? { focusComposer } : {})} {...(deviceAccess && gatewayEndpoint ? { gatewayEndpoint } : {})} connectionPanel={deviceAccess ? deviceAccess(retryDeviceConnection,
-      connection.state === 'connected' && !desktopReaderUnconfirmed, binding.current !== null) : metadataPending ? observationPanel : connection.paired === false ? undefined : connection.state === 'unavailable'
-        ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button></>
-        : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} /> : waiting}
+      {...(focusComposer ? { focusComposer } : {})} {...(deviceAccess && gatewayEndpoint ? { gatewayEndpoint } : {})} connectionPanel={deviceAccess
+        ? deviceAccess(retryDeviceConnection, connection.state === 'connected' && !desktopReaderUnconfirmed, binding.current !== null)
+        : relayRecoveryPanel} /> : waiting}
   </MobileWebCatalogObservation.Provider></MobileWebUpdateSafetyProvider>
 }

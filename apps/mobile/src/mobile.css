@@ -181,7 +181,7 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-sheet-checks { margin: 23px 0 18px; display: grid; gap: 11px; }
 .mobile-sheet-checks p { display: flex; align-items: flex-start; gap: 10px; font-size: var(--fs-meta); margin: 0; }
 .mobile-sheet-checks svg { margin-top: 3px; flex: 0 0 auto; color: var(--green); }
-.mobile-sheet p.mobile-sheet-note { border-top: 1px solid var(--line-soft); padding-top: 15px; font-size: var(--fs-micro); color: var(--text-3); margin: 18px 0 0; }
+.mobile-sheet p.mobile-connection-state { color: var(--text); font-size: var(--fs-body); margin-bottom: var(--sp-2); }
 .mobile-selected-file { display: flex; align-items: center; gap: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--mobile-radius-group); padding: 16px 13px; color: var(--text); margin: 22px 0; }
 .mobile-selected-file > div { display: grid; gap: 6px; min-width: 0; flex: 1; }
 .mobile-selected-file strong { font-size: var(--fs-body); overflow-wrap: anywhere; }
