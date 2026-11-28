@@ -281,7 +281,7 @@ it('the real Region More review discloses the exact frozen instruction and keeps
   const group = document.querySelector('[role="group"][aria-label="Derived actions"]')!
   const heading = group.querySelector('.derive-panel__heading')
   expect(heading?.textContent).toBe('Derive')
-  expect(heading?.childElementCount).toBe(0)
+  expect(heading?.querySelector('svg[data-semantic-icon="object.derived-actions"][aria-hidden="true"]')).toBeTruthy()
   expect(heading?.matches('[role="menuitem"], [tabindex]')).toBe(false)
   expect(group.previousElementSibling?.matches('.tab-context-menu__separator')).toBe(false)
 

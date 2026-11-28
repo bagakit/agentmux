@@ -28,15 +28,18 @@ it('lists visible official actions, then the user actions in saved order, and ke
   useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: { actions: [review, groupReview, retry], hidden: ['pass-on-experience'] } } })
   const onDerived = vi.fn(), onCustomize = vi.fn()
   const root = await mount({ onDerived, onCustomize })
-  const heading = root.querySelector('.derive-panel__label')!
+  const heading = root.querySelector('.derive-panel__heading')!
   expect(heading.textContent).toBe('Derive')
-  expect(heading.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.derived-actions')
+  expect(heading.firstElementChild?.textContent).toBe('Derive')
+  expect(heading.firstElementChild?.nextElementSibling?.getAttribute('data-semantic-icon')).toBe('object.derived-actions')
   expect(heading.matches('button,[role="menuitem"],[tabindex]')).toBe(false)
   expect(labels(root.querySelector('[role="group"][aria-label="Derived actions"]')!)).toEqual(['Take over', 'Fork current conversation…', 'Review this work…', 'Try another approach…', 'Customize…'])
   expect(labels(root.querySelector('[role="group"][aria-label="Session lifecycle"]')!)).toEqual(['Restart Session…', 'Stop Agent'])
   await act(async () => root.querySelector<HTMLElement>('[data-derived-action="review"]')!.click())
   expect(onDerived).toHaveBeenCalledExactlyOnceWith(review)
-  await act(async () => root.querySelector<HTMLElement>('[data-derived-customize]')!.click())
+  const customize = root.querySelector<HTMLElement>('[data-derived-customize]')!
+  expect(customize.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.settings')
+  await act(async () => customize.click())
   expect(onCustomize).toHaveBeenCalledOnce()
 })
 

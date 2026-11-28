@@ -95,6 +95,7 @@ it('opens a project preview on demand and returns to the same action without del
   const heading = menu.querySelector('.derive-panel__heading')
   const recipient = heading?.nextElementSibling
   expect(heading?.textContent).toBe('Derive')
+  expect(heading?.querySelector('svg[data-semantic-icon="object.derived-actions"][aria-hidden="true"]')).toBeTruthy()
   expect(recipient?.textContent).toMatch(/^\d+ Agents?\s*→/)
   expect(recipient?.querySelector('button[aria-label^="Choose recipient:"]')).toBeTruthy()
   expect(preview()).toBeNull()

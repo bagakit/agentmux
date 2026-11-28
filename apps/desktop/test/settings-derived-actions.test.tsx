@@ -80,7 +80,7 @@ it('adds a custom action from an example, edits it and saves it as the user\'s o
   // The placement preview is the real derived group in miniature, with this action marked current.
   const preview = pane().querySelector('[aria-label="Single Agent menu preview"]')!
   expect(preview.previousElementSibling?.textContent).toBe('Derive')
-  expect(preview.previousElementSibling?.childElementCount).toBe(0)
+  expect(preview.previousElementSibling?.querySelector('svg[data-semantic-icon="object.derived-actions"][aria-hidden="true"]')).toBeTruthy()
   expect(preview.querySelector('[data-derive-previewing]')!.textContent).toBe('Review this work…')
   expect([...preview.querySelectorAll('.derive-panel__actions [data-derive-trigger]')].map(item => item.textContent)).toEqual(['Take over', 'Fork current conversation…', 'Pass on experience', 'Review this work…'])
   expect(preview.querySelector('.derive-panel__instruction')?.textContent).toBe('Review the changes. Do not edit files.')
