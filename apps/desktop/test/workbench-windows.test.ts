@@ -215,6 +215,33 @@ describe('original workface native presentation owner', () => {
     })
     expect(focus).toHaveBeenCalledTimes(laterClick ? 2 : 1)
   })
+  it.each(['original', 'blur', 'other window', 'later request', 'retired document'] as const)(
+    'reconciles main window focus during original receipt persistence: %s', async cause => {
+      const f = await fixture(), child = await opened(f)
+      const [main] = (await f.owner.call('app.window.ls', {}, context)).windows
+      const input = { operationId: 'original-main-focus', windowId: main!.windowId, documentGeneration: main!.documentGeneration! }
+      f.main.focused = false
+      vi.spyOn(f.main, 'focus').mockImplementation(() => {})
+      const save = f.store.saveOperation.bind(f.store)
+      vi.spyOn(f.store, 'saveOperation').mockImplementation(async operation => {
+        await save(operation)
+        if (operation.input.operationId !== input.operationId || operation.state !== 'unknown') return
+        if (cause === 'later request') await f.owner.call('app.window.focus', { ...child, operationId: 'focus-another' }, context)
+        if (cause === 'other window') f.children[0]!.emit('focus')
+        if (cause === 'retired document') f.main.webContents.emit('render-process-gone')
+        if (cause === 'blur') {
+          f.main.focused = true; f.main.emit('focus')
+          f.main.focused = false; f.main.emit('blur')
+        }
+        f.main.focused = true; f.main.emit('focus')
+      })
+      const result = await f.owner.call('app.window.focus', input, context)
+      const expected = { input, state: cause === 'original' ? 'confirmed' : 'unknown' }
+      expect(result.windows[0]?.focused).toBe(true)
+      expect(result.recordedOperation).toMatchObject(expected)
+      expect((await f.owner.call('app.window.ls', { operationId: input.operationId }, context)).recordedOperation).toMatchObject(expected)
+      expect(await f.store.operation(input.operationId)).toMatchObject(expected)
+    })
   it('confirms Show window when exact native focus follows the Renderer ACK during receipt persistence', async () => {
     const f = await fixture(), identity = await opened(f), native = f.children[0]!
     native.focused = false
