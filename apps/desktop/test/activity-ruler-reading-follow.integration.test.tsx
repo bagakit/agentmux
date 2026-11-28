@@ -48,13 +48,13 @@ class VisibleObserver {
 }
 class MeasuringObserver {
  static instances: MeasuringObserver[] = []
- targets = new Set<Element>()
+ targets = new Map<Element, ResizeObserverOptions | undefined>()
  constructor(readonly callback: ResizeObserverCallback) { MeasuringObserver.instances.push(this) }
- observe(element: Element) { this.targets.add(element) }
+ observe(element: Element, options?: ResizeObserverOptions) { this.targets.set(element, options) }
  unobserve(element: Element) { this.targets.delete(element) }
  disconnect() { this.targets.clear() }
- measure(element: Element, width = 332) {
-  const size = { inlineSize: width, blockSize: 14 }
+ measure(element: Element, width = 332, borderHeight = 14) {
+  const size = { inlineSize: width, blockSize: borderHeight }
   this.callback([{ target: element, borderBoxSize: [size], contentRect: new DOMRect(0, 0, width, 14) }] as ResizeObserverEntry[], this as unknown as ResizeObserver)
  }
 }
@@ -68,7 +68,7 @@ async function flush() { await act(async () => { await new Promise(resolve => se
 function originalRef(page: AgentSessionHistoryPage, recordId: string) {
  return { hostId: 'local', agentSessionId: page.agentSessionId, source: { kind: 'native' as const, ...page.source, recordId } }
 }
-async function render(node: ReactNode, expected = page, sourceChanged = false) {
+async function render(node: ReactNode, expected = page, sourceChanged = false, measureHeader = true) {
  if (!sourceChanged) expect(readCount()).toBe(acceptedReadCount ?? 0)
  await act(async () => root.render(node)); await flush()
  if (node !== null) await vi.waitFor(async () => {
@@ -81,6 +81,11 @@ async function render(node: ReactNode, expected = page, sourceChanged = false) {
   expect(consumer?.error).toBeNull(); expect(consumer?.sourceError).toBeNull(); expect(consumer?.observationError).toBeNull()
   expect(consumer?.dirty).toBe(false)
  }, { timeout: 3000 })
+ const header = container.querySelector('.activity-ruler')
+ if (measureHeader && header && !header.closest('details:not([open])')) {
+  const measure = MeasuringObserver.instances.findLast(observer => observer.targets.has(header))
+  if (measure) await act(async () => measure.measure(header, 332, 64))
+ }
  const track = container.querySelector('.activity-ruler__track')
  if (track) {
   const measure = MeasuringObserver.instances.findLast(observer => observer.targets.has(track))
@@ -88,9 +93,9 @@ async function render(node: ReactNode, expected = page, sourceChanged = false) {
  }
  acceptedReadCount = readCount()
 }
-function view(p = page) {
+function view(p = page, moteConversation = false) {
  return <ActivityView {...activityReadingProps({ control: { hostId: 'local', agentSessionId: p.agentSessionId },
-  describeSpeaker: speaker => ({ name: speaker.role === 'agent' ? 'Execution agent' : 'Original user' }) })} />
+  describeSpeaker: speaker => ({ name: speaker.role === 'agent' ? 'Execution agent' : 'Original user' }) })} moteConversation={moteConversation} />
 }
 function rulerRecords(agentSessionId: string, original: AgentSessionHistoryPage, items: readonly AgentTimelineItem[]) {
  // These expected references use the original FileStore's explicit Host. The
@@ -382,6 +387,7 @@ it('keeps a known single older record historical and untimed ordinal records unc
 
 
 it('keeps the original visible reading band during sticky-header measurement handoff', async () => {
+ const geometry = vi.spyOn(Element.prototype, 'getBoundingClientRect')
  await render(view()); await positionReadingViewport('history')
  const original = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
  await act(async () => observer().show([original])); await flush()
@@ -389,17 +395,39 @@ it('keeps the original visible reading band during sticky-header measurement han
  const records = admittedParentRulerRecords()
  expect(band).not.toBeNull(); expect(before).toBe(expectedSpan(records, new Set([records.find(record => record.record.id === 'ruler-5')!.id])))
  const header = container.querySelector<HTMLElement>('.activity-ruler')!
- vi.spyOn(header, 'getBoundingClientRect').mockReturnValue({ height: 80 } as DOMRect)
+ const feed = header.closest<HTMLElement>('.activity-feed')!
+ const first = observer()
+ expect(first.options?.rootMargin).toBe('-64px 0px 0px 0px')
  const measure = MeasuringObserver.instances.find(instance => instance.targets.has(header))!
  expect(measure).toBeDefined()
- await act(async () => measure.measure(header)); await flush()
+ expect(measure.targets.get(header)).toEqual({ box: 'border-box' })
+ await act(async () => measure.measure(header, 332, 79.5)); await flush()
  // No replacement IO callback has arrived yet: an empty transfer placeholder is not viewport truth.
  expect(spanText()).toBe(before)
  expect(container.querySelector('.activity-ruler__band')).toBe(band)
  expect(container.querySelector('[data-native-record-id="ruler-5"]')).toBe(original)
- expect(observer().options?.rootMargin).toBe('-80px 0px 0px 0px')
- await act(async () => observer().show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!])); await flush()
+ const resized = observer()
+ expect(resized).not.toBe(first)
+ expect(resized.options?.rootMargin).toBe('-80px 0px 0px 0px')
+ expect(feed.style.getPropertyValue('--activity-ruler-height')).toBe('80px')
+ await act(async () => measure.measure(header, 360, 80)); await flush()
+ expect(observer()).toBe(resized)
+ expect(geometry.mock.contexts).not.toContain(header)
+ await act(async () => resized.show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!])); await flush()
  expect(spanText()).toBe(expectedSpan(rulerRecords(sid, page, [])))
+})
+
+it('observes the conversation while its reading tools are folded', async () => {
+ const geometry = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+ await render(view(page, true)); await positionReadingViewport('history')
+ const header = container.querySelector<HTMLElement>('.activity-ruler')!
+ expect(header.closest('details:not([open])')).not.toBeNull()
+ const original = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
+ const visible = observer()
+ expect(visible.options?.rootMargin).toBe('-0px 0px 0px 0px')
+ await act(async () => visible.show([original])); await flush()
+ expect(container.querySelector('.activity-ruler__band')).not.toBeNull()
+ expect(geometry.mock.contexts).not.toContain(header)
 })
 
 it('retains visible records, body node and Range while a new native reply arrives', async () => {
@@ -417,8 +445,10 @@ it('retains visible records, body node and Range while a new native reply arrive
  expect(text).not.toBeNull(); const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 5); window.getSelection()!.addRange(range)
  await appendFile(join(home, 'conversation.jsonl'), JSON.stringify(record(22)) + '\n')
  const updated = await client.sessionHistoryPage(sid, { limit: 30 }); expect(updated.items).toHaveLength(23)
- await render(view(updated), updated, true)
+ await render(view(updated), updated, true, false)
  expect(spanText()).toBe(before); expect(container.querySelector('.activity-ruler__band')).toBe(band)
+ expect(observer().options?.rootMargin).toBe('-64px 0px 0px 0px')
+ expect(original.closest<HTMLElement>('.activity-feed')?.style.getPropertyValue('--activity-ruler-height')).toBe('64px')
  expect(container.querySelector('[data-native-record-id="ruler-5"]')).toBe(original)
  expect(text!.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('Reply')
  expect(document.activeElement).toBe(action)

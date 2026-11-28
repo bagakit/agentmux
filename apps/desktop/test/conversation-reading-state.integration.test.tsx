@@ -18,7 +18,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { useAppStore } from '../src/renderer/src/store'
 import { agentHistoryMenuEntry, openAgentHistory } from './helpers/agent-history-menu'
-import { activityReadingProps } from './helpers/activity-reading-props'
+import { activityReadingProps, ReadingRulerResizeObserver } from './helpers/activity-reading-props'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
@@ -281,14 +281,7 @@ function geometry() {
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  )
+  vi.stubGlobal('ResizeObserver', ReadingRulerResizeObserver)
   intersections = []
   vi.stubGlobal(
     'IntersectionObserver',
@@ -673,19 +666,20 @@ describe('Conversation reading state through current Core and presentation owner
     await view.scroll(600)
     await view.scroll(0)
     await act(async () => {
-      for (const observer of intersections)
-        if (observer.targets.has(original))
-          observer.deliver([
-            {
-              target: original,
-              isIntersecting: true,
-              intersectionRatio: 1,
-              time: 0,
-              rootBounds: feed.getBoundingClientRect(),
-              boundingClientRect: original.getBoundingClientRect(),
-              intersectionRect: original.getBoundingClientRect(),
-            },
-          ])
+      const active = intersections.filter(observer => observer.targets.has(original))
+      expect(active.length).toBeGreaterThan(0)
+      for (const observer of active)
+        observer.deliver([
+          {
+            target: original,
+            isIntersecting: true,
+            intersectionRatio: 1,
+            time: 0,
+            rootBounds: feed.getBoundingClientRect(),
+            boundingClientRect: original.getBoundingClientRect(),
+            intersectionRect: original.getBoundingClientRect(),
+          },
+        ])
     })
     await act(async () => original.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
     await act(async () => original.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 })))

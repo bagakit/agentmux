@@ -10,7 +10,7 @@ import { AgentMuxError, type AgentSessionHistoryPage, type AgentTimelineItem } f
 import { consumeConversationWindowPage, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
-import { activityReadingProps } from './helpers/activity-reading-props'
+import { activityReadingProps, ReadingRulerResizeObserver } from './helpers/activity-reading-props'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { useSessionConversationWindow } from '../src/renderer/src/lib/session-conversation-window'
 import { api } from '../src/renderer/src/lib/api'
@@ -1188,6 +1188,7 @@ it.each([2, 1])('a real two-source retained window with %i slots protects both o
 it('actual Activity keeps ruler visibility local and measures only observed rows for a reading anchor', async () => {
   const view = vi.fn(() => null)
   const f = await fixture({ total: 100, renderMessageActions: view })
+  vi.stubGlobal('ResizeObserver', ReadingRulerResizeObserver)
   const observers: Array<{ callback: IntersectionObserverCallback; nodes: Set<Element> }> = []
   vi.stubGlobal('IntersectionObserver', class {
     nodes = new Set<Element>()

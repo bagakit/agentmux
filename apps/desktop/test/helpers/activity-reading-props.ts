@@ -20,3 +20,27 @@ export function activityReadingProps({ control, visible = true, readingKey, labe
       enabled: visible, opened: true, ...(onClose ? { onClose } : {}), ...(returnLabel ? { returnLabel } : {}) },
     describeSpeaker: describeSpeaker ?? createSpeakerResolver({ currentSession: { id: control.agentSessionId, label: label ?? 'Original Agent' } }) }
 }
+
+/** Deliver the original sticky header's first layout in tests of visible reading rows. */
+export class ReadingRulerResizeObserver {
+  private ruler: Element | null = null
+
+  constructor(private readonly callback: ResizeObserverCallback) {}
+
+  observe(element: Element): void {
+    if (!element.matches('.activity-ruler')) return
+    this.ruler = element
+    queueMicrotask(() => {
+      if (this.ruler !== element) return
+      this.callback([{ target: element, borderBoxSize: [{ inlineSize: 500, blockSize: 64 }] } as ResizeObserverEntry], this)
+    })
+  }
+
+  unobserve(element: Element): void {
+    if (this.ruler === element) this.ruler = null
+  }
+
+  disconnect(): void {
+    this.ruler = null
+  }
+}
