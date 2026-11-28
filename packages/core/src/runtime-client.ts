@@ -22,7 +22,8 @@ type AgentMuxRuntimeClientCommonOptions = {
   store?: AgentMuxAgentSessionStore
 }
 
-export type AgentMuxLocalRuntimeClientOptions = AgentMuxRuntimeClientCommonOptions
+export type AgentMuxLocalRuntimeClientOptions = AgentMuxRuntimeClientCommonOptions &
+  Pick<import('./client-contract.js').AgentMuxClientOptions, 'terminalReplyProfile'>
 
 export type AgentMuxSshRuntimeClientOptions = {
   expectedRuntimeId?: string
@@ -42,6 +43,7 @@ export async function connectLocalAgentMuxRuntime(
 ): Promise<AgentMuxClient> {
   const { AgentMuxClient } = await import('./client.js')
   const client = new AgentMuxClient({
+    ...(options.terminalReplyProfile === undefined ? {} : { terminalReplyProfile: options.terminalReplyProfile }),
     ...(options.providers === undefined ? {} : { providers: options.providers }),
     ...(options.store === undefined ? {} : { store: options.store })
   })

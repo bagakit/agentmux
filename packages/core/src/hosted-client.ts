@@ -826,6 +826,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
                   if (range.startByte < cursor) {
                     const dataBytes = event.dataBytes.subarray(cursor - range.startByte)
                     event = { ...event, dataBytes, data: new TextDecoder().decode(dataBytes),
+                      ...(event.terminalReplies?.queryEndBytes ? { terminalReplies: {
+                        ...event.terminalReplies, queryEndBytes: event.terminalReplies.queryEndBytes.filter(end => end > cursor)
+                      } } : {}),
                       evidence: { ...event.evidence, outputByteRange: { startByte: cursor, endByte: range.endByte } } }
                   }
                   cursor = range.endByte

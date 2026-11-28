@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { isTerminalReplyProfile } from './terminal-native-receipt.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseCreationRuntime, type AgentMuxCreationRuntime } from './terminal-creation-retirement.js'
 import type { AgentMuxRun, AgentMuxRunReplayGap } from './types.js'
@@ -97,12 +98,13 @@ export function parseTerminalOutputParams(value: unknown): TerminalOutputParams 
 /** The same public raw Run validation for current observations and original creation ACKs. */
 export function parseRawTerminalRun(value: unknown, runId: string): AgentMuxRun {
   if (!id(runId)) fail()
-  const run = rpcRecord(value, ['runId', 'kind', 'providerId', 'executorId', 'agentSessionId', 'workspacePath', 'pid', 'state', 'cols', 'rows', 'observedAt', 'latestOutputBytes', 'acceptedInputBytes', 'nativeService', 'exitCode', 'exitSignal', 'exitReason', 'interruptionReason'], 'CONTROL_PROTOCOL_ERROR')
+  const run = rpcRecord(value, ['runId', 'kind', 'providerId', 'executorId', 'agentSessionId', 'workspacePath', 'pid', 'state', 'cols', 'rows', 'observedAt', 'latestOutputBytes', 'acceptedInputBytes', 'nativeService', 'terminalReplyProfile', 'exitCode', 'exitSignal', 'exitReason', 'interruptionReason'], 'CONTROL_PROTOCOL_ERROR')
   if (run.runId !== runId || run.kind !== 'terminal' || run.agentSessionId !== null || run.providerId !== null || run.executorId !== null ||
     typeof run.workspacePath !== 'string' || !['running', 'exited', 'interrupted'].includes(String(run.state)) || !count(run.latestOutputBytes) ||
     !count(run.observedAt) ||
     run.acceptedInputBytes !== null && !count(run.acceptedInputBytes) ||
     [run.pid, run.cols, run.rows].some(v => v !== null && (!Number.isSafeInteger(v) || Number(v) < 1))) fail()
+  if (run.terminalReplyProfile !== undefined && !isTerminalReplyProfile(run.terminalReplyProfile)) fail()
   service(run.nativeService)
   if (run.exitCode !== undefined && !Number.isSafeInteger(run.exitCode) ||
     [run.exitSignal, run.interruptionReason].some(v => v !== undefined && typeof v !== 'string')) fail()

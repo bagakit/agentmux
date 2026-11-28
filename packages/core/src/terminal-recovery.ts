@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { isTerminalReplyProfile } from './terminal-native-receipt.js'
 import { rpcRecord } from './rpc-data.js'
 import type { AgentMuxRun, AgentMuxRunRef } from './types.js'
 
@@ -63,13 +64,14 @@ export function parseTerminalRecoveryResult(value: unknown, input: AgentMuxTermi
     if (r.replacementRun !== undefined && !id(rpcRecord(r.replacementRun, ['runId'], 'CONTROL_PROTOCOL_ERROR').runId)) fail()
   } else {
     if (r.kind !== 'reattachable' && r.kind !== 'recovered' || r.phase !== undefined || r.message !== undefined || r.replacementRun !== undefined) fail()
-    const current = rpcRecord(r.run, ['runId', 'kind', 'providerId', 'executorId', 'agentSessionId', 'workspacePath', 'pid', 'state', 'cols', 'rows', 'observedAt', 'latestOutputBytes', 'acceptedInputBytes', 'nativeService', 'exitCode', 'exitSignal', 'exitReason', 'interruptionReason'], 'CONTROL_PROTOCOL_ERROR')
+    const current = rpcRecord(r.run, ['runId', 'kind', 'providerId', 'executorId', 'agentSessionId', 'workspacePath', 'pid', 'state', 'cols', 'rows', 'observedAt', 'latestOutputBytes', 'acceptedInputBytes', 'nativeService', 'terminalReplyProfile', 'exitCode', 'exitSignal', 'exitReason', 'interruptionReason'], 'CONTROL_PROTOCOL_ERROR')
     const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0
     if (!id(current.runId) || current.kind !== 'terminal' || current.providerId !== null || current.executorId !== null || current.agentSessionId !== null || current.workspacePath !== input.workspacePath || current.state !== 'running' ||
         !count(current.observedAt) || !count(current.latestOutputBytes) || current.acceptedInputBytes !== null && !count(current.acceptedInputBytes) ||
         current.pid !== null && (!count(current.pid) || Number(current.pid) < 1) ||
         [current.cols, current.rows].some(size => size !== null && (!count(size) || Number(size) < 1)) ||
         r.kind === 'reattachable' && current.runId !== input.expectedRun.runId) fail()
+    if (current.terminalReplyProfile !== undefined && !isTerminalReplyProfile(current.terminalReplyProfile)) fail()
     service(current.nativeService)
   }
   return structuredClone(r) as AgentMuxTerminalRecoveryResult

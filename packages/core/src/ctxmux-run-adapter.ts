@@ -24,12 +24,14 @@ import {
   CtxmuxRuntimeIdentityMismatchError,
   CtxmuxUnsupportedCapabilityError,
   PROTOCOL_VERSION,
+  NATIVE_TERMINAL_REPLY_VERSION,
   MAX_FRAME_BYTES,
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_INPUT,
   RUNTIME_CAPABILITY_NATIVE_RECOVERABLE_STOP,
   RUNTIME_CAPABILITY_NATIVE_START,
   RUNTIME_CAPABILITY_NATIVE_LIST_LIVE,
   RUNTIME_CAPABILITY_NATIVE_TERMINAL_READ_POSITION,
+  RUNTIME_CAPABILITY_NATIVE_TERMINAL_REPLIES,
   RUNTIME_CAPABILITY_PERSISTENT_STATE,
   RUNTIME_CAPABILITY_PLANNED_EXEC_UPGRADE_CONTINUITY,
   createOperationKey,
@@ -55,7 +57,7 @@ import { classifyReplayGap } from './ctxmux-replay-gap.js'
 import { classifyStreamEnd } from './ctxmux-stream-end.js'
 import { probeSocketLiveness } from './socket-liveness.js'
 import { AGENTMUX_TERMINAL_PROGRAM, missingHostEnvironmentKeys, removeInheritedHostSignals } from './terminal-environment-policy.js'
-import type { AgentMuxRuntimeCompatibilityInput, AgentMuxRunInputData, AgentMuxRuntimeResourceSnapshot, AgentMuxRunAttachmentView, AgentMuxRunAttachmentRequest, AgentMuxTerminalContinuation, AgentMuxNativeService, AgentMuxNativeServiceFailure, AgentMuxOutputGapCauses, AgentMuxAttachmentGapObservation } from './types.js'
+import type { AgentMuxRuntimeCompatibilityInput, AgentMuxRunInputData, AgentMuxRuntimeResourceSnapshot, AgentMuxRunAttachmentView, AgentMuxRunAttachmentRequest, AgentMuxTerminalContinuation, AgentMuxNativeService, AgentMuxNativeServiceFailure, AgentMuxOutputGapCauses, AgentMuxAttachmentGapObservation, AgentMuxTerminalReplyProfile, AgentMuxTerminalReplyProjection } from './types.js'
 import {
   CTXMUX_MANIFEST_SHA256,
   supportedCtxmuxArtifactPlatform,
@@ -178,6 +180,7 @@ export type CtxmuxAdapterRun = {
   firstAvailableByte: number
   acceptedInputBytes: number | null
   nativeService: AgentMuxNativeService | null
+  terminalReplyProfile?: AgentMuxTerminalReplyProfile
 }
 
 export type CtxmuxAdapterDataEvent = {
@@ -187,6 +190,7 @@ export type CtxmuxAdapterDataEvent = {
   endByte: number
   data: string
   dataBytes: Uint8Array
+  terminalReplies?: AgentMuxTerminalReplyProjection
 }
 
 export type CtxmuxAdapterExitEvent = {
@@ -727,6 +731,11 @@ function decodeChunk(
   }
 }
 
+function nativeReplyProfile(run: RunInfo): AgentMuxTerminalReplyProfile | undefined {
+  const profile = run.spec?.terminal_replies
+  return profile && run.backend.type === 'native' ? profile : undefined
+}
+
 type OwnerConfirmedSize = { cols: number; rows: number }
 
 /**
@@ -790,6 +799,8 @@ function projectNativeService(service: NativeServiceSnapshot): AgentMuxNativeSer
 }
 
 export class CtxmuxRunAdapter {
+  constructor(private readonly newRunReplyProfile?: AgentMuxTerminalReplyProfile) {}
+
   readonly socketPath = defaultCtxmuxSocketPath()
   readonly stateDirectory = defaultCtxmuxStateDirectory()
   private client: CtxmuxClient | null = null
@@ -819,6 +830,7 @@ export class CtxmuxRunAdapter {
       this.attachments.delete(run.id)
     }
     const size = snapshotCurrentSize(run)
+    const terminalReplyProfile = nativeReplyProfile(run)
     return {
       runId: run.id,
       lifecycleOperationId: run.spec?.env.AGENTMUX_LIFECYCLE_OPERATION_ID ?? null,
@@ -832,7 +844,8 @@ export class CtxmuxRunAdapter {
       latestOutputBytes: run.latest_output_bytes,
       firstAvailableByte: run.first_available_byte,
       acceptedInputBytes: run.applied_input_bytes,
-      nativeService: run.native_service === null ? null : projectNativeService(run.native_service)
+      nativeService: run.native_service === null ? null : projectNativeService(run.native_service),
+      ...(terminalReplyProfile === undefined ? {} : { terminalReplyProfile })
     }
   }
 
@@ -1356,10 +1369,11 @@ export class CtxmuxRunAdapter {
     env?: Readonly<Record<string, string>>; cols?: number; rows?: number
   }): RunSpec {
     const command = this.launchCommand(input)
-    return defineRun(command.program, {
+    const request = defineRun(command.program, {
       args: command.args, cwd: input.cwd, env: command.env,
       initialSize: { cols: input.cols ?? 80, rows: input.rows ?? 24 }
     })
+    return this.newRunReplyProfile === undefined ? request : { ...request, terminal_replies: this.newRunReplyProfile }
   }
 
   async start(input: {
@@ -1376,6 +1390,10 @@ export class CtxmuxRunAdapter {
       if (expected && (parseCreationRuntime(expected).runtimeId !== this.creationRuntimeIdentity().runtimeId ||
           request.env.AGENTMUX_LIFECYCLE_OPERATION_ID !== operationKey)) throw new AgentMuxError(
         'This dispatch did not reach its original prepared Runtime. The original operation remains unconfirmed.', 'PREPARED_START_RUNTIME_MISMATCH')
+      if (request.terminal_replies !== undefined &&
+          this.runtime?.capabilities[RUNTIME_CAPABILITY_NATIVE_TERMINAL_REPLIES] !== NATIVE_TERMINAL_REPLY_VERSION) throw new AgentMuxError(
+        `The prepared launch requires Native terminal replies version ${NATIVE_TERMINAL_REPLY_VERSION} on its original Runtime. Inspect the original operation.`,
+        'PREPARED_START_PROFILE_UNCONFIRMED')
       // Do not reacquire a connection after source validation or a durable preparation await.
       return this.projectRun(await client.start(request, createOperationKey(operationKey)))
     } catch (error) {
@@ -1638,6 +1656,7 @@ export class CtxmuxRunAdapter {
       let closed = false
       const active = attachment
       const snapshot = active.snapshot
+      const profile = nativeReplyProfile(snapshot.run)
       // replay 与 live 必须共用**同一个** decoder，且 replay 先喂：`decodeChunk` 用的是有状态的
       // 流式解码（`{ stream: true }`），一个多字节 UTF-8 字符被切在 replay 的最后一个 chunk 与第一个
       // live chunk 之间时，前半截留在 decoder 的内部状态里、由下一个（live）chunk 补齐。若给 live 与
@@ -1654,7 +1673,7 @@ export class CtxmuxRunAdapter {
         try {
           for await (const event of active.events()) {
             if (closed) return
-            listener(this.translateLiveEvent(runId, decoder, event))
+            listener(this.translateLiveEvent(runId, decoder, event, profile))
           }
         } catch (error) {
           if (!closed) listener({ type: 'error', runId, error: translateCtxmuxError(error) })
@@ -1961,6 +1980,7 @@ export class CtxmuxRunAdapter {
     decoder: TextDecoder
   ): Promise<void> {
     const sourceClient = this.client
+    const profile = nativeReplyProfile(attachment.snapshot.run)
     let failure: AgentMuxError | undefined
     let sawTerminalEvent = false
     try {
@@ -1975,7 +1995,7 @@ export class CtxmuxRunAdapter {
             current.decodeSeed = decodeSeed(current.decodeSeed, event.chunk.data)
           }
         }
-        this.emitRunEvent(runId, decoder, event)
+        this.emitRunEvent(runId, decoder, event, profile)
       }
     } catch (error) {
       failure = translateCtxmuxError(error)
@@ -2001,7 +2021,8 @@ export class CtxmuxRunAdapter {
   private translateLiveEvent(
     runId: string,
     decoder: TextDecoder,
-    event: AttachmentEvent
+    event: AttachmentEvent,
+    profile?: AgentMuxTerminalReplyProfile
   ): CtxmuxAdapterObservationEvent {
     const eventType = event.type
     const resized = liveResizedSize(event)
@@ -2022,7 +2043,14 @@ export class CtxmuxRunAdapter {
         )
       }
     }
-    if (event.type === 'output') return decodeChunk(runId, decoder, event.chunk)
+    if (event.type === 'output') {
+      const data = decodeChunk(runId, decoder, event.chunk)
+      if (profile) {
+        // The matching SDK validates any provided positions against these original bytes.
+        data.terminalReplies = { profile, queryEndBytes: event.terminal_query_end_bytes ?? null }
+      }
+      return data
+    }
     if (event.type === 'service_changed') {
       return { type: 'service', runId, nativeService: projectNativeService(event.service), observedAt: Date.now() }
     }
@@ -2052,8 +2080,8 @@ export class CtxmuxRunAdapter {
       error: new AgentMuxError(`Unexpected native Run event: ${eventType} (${String(unexpected)})`, 'CTXMUX_EVENT_INVALID') }
   }
 
-  private emitRunEvent(runId: string, decoder: TextDecoder, event: AttachmentEvent): void {
-    const translated = this.translateLiveEvent(runId, decoder, event)
+  private emitRunEvent(runId: string, decoder: TextDecoder, event: AttachmentEvent, profile?: AgentMuxTerminalReplyProfile): void {
+    const translated = this.translateLiveEvent(runId, decoder, event, profile)
     if (translated.type === 'error') {
       this.errorListener?.(translated.error, runId)
       return

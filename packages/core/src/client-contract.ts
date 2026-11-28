@@ -188,6 +188,9 @@ export type AgentMuxAgentAttachment = {
 }
 
 export type AgentMuxClientOptions = {
+  /** Opt in only when every interactive reader honors the Native query ends.
+   * Applies only to newly prepared Runs. Existing launches keep their original owner. */
+  terminalReplyProfile?: import('./types.js').AgentMuxTerminalReplyProfile
   /** Same-turn original semantic-lease borrow; finite Files producers only, never long-lived Runs. */
   spawnFiniteFileProducer?: (spawn: (ownerLeaseFd: number) => ChildProcess) => ChildProcess
 

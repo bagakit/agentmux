@@ -1,5 +1,6 @@
 import type { RunSpec } from '@ctxmux/sdk'
 import { AgentMuxError } from './errors.js'
+import { isTerminalReplyProfile } from './terminal-native-receipt.js'
 import { rpcRecord } from './rpc-data.js'
 
 /** Sensitive Host material. Retain privately and return unchanged only to its execution Host. */
@@ -56,6 +57,7 @@ export function decodePreparedRun(value: unknown, code = 'INVALID_PREPARED_RUN')
     'env',
     'initial_size',
     'declared_inputs',
+    'terminal_replies',
   ])
   const size = record(request.initial_size, ['cols', 'rows'])
   const env = record(request.env)
@@ -70,6 +72,7 @@ export function decodePreparedRun(value: unknown, code = 'INVALID_PREPARED_RUN')
     !request.args.every((value) => string(value)) ||
     !array(request.declared_inputs) ||
     request.declared_inputs.length !== 0 ||
+    (request.terminal_replies !== undefined && !isTerminalReplyProfile(request.terminal_replies)) ||
     !Number.isSafeInteger(size.cols) ||
     (size.cols as number) <= 0 ||
     !Number.isSafeInteger(size.rows) ||

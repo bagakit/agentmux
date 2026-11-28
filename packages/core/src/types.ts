@@ -197,6 +197,8 @@ export type AgentMuxRun = AgentMuxRunRef & {
   acceptedInputBytes: number | null
   /** null only for a non-native Run; a running child alone does not prove service availability. */
   nativeService: AgentMuxNativeService | null
+  /** Immutable reply ownership declared by this exact Native Run. */
+  terminalReplyProfile?: AgentMuxTerminalReplyProfile
   exitCode?: number
   exitSignal?: string
   /**
@@ -209,10 +211,20 @@ export type AgentMuxRun = AgentMuxRunRef & {
   interruptionReason?: string
 }
 
+export type AgentMuxTerminalReplyProfile = 'native_dsr_da' | 'xterm_sixel_identity'
+
+/** Native ownership of live reply decisions on the original Run. */
+export type AgentMuxTerminalReplyProjection = {
+  profile: AgentMuxTerminalReplyProfile
+  /** Absolute, exclusive query ends. Null indicates missing live classification. */
+  queryEndBytes: readonly number[] | null
+}
+
 export type AgentMuxRunDataEvent = AgentMuxRunRef & {
   type: 'data'
   startByte: number
   endByte: number
+  terminalReplies?: AgentMuxTerminalReplyProjection
   /** Original Run bytes; byteLength equals endByte - startByte, including partial UTF-8 sequences. */
   dataBytes: Uint8Array
   /** Streaming semantic text observation; may be empty and is not a byte-addressable payload. */
@@ -2046,6 +2058,7 @@ export type AgentMuxClientEvent = (
       type: 'terminal-output'
       agentSessionId?: string
       run: AgentMuxRunRef
+      terminalReplies?: AgentMuxTerminalReplyProjection
       /** Original bytes for ordered terminal parsing; length matches evidence.outputByteRange. */
       dataBytes: Uint8Array
       /** Streaming semantic text observation; never re-encode this to reconstruct Run bytes. */

@@ -467,6 +467,7 @@ function projectRunWith(
     latestOutputBytes: run.latestOutputBytes,
     acceptedInputBytes: run.acceptedInputBytes,
     nativeService: run.nativeService,
+    ...(run.terminalReplyProfile === undefined ? {} : { terminalReplyProfile: run.terminalReplyProfile }),
     ...(run.state.type === 'exited'
       ? {
           exitCode: run.state.code,
@@ -1627,7 +1628,7 @@ export class AgentMuxClient {
       }
       return await write()
     }))
-    this.kernel = new CtxmuxRunAdapter()
+    this.kernel = new CtxmuxRunAdapter(options.terminalReplyProfile)
     this.hookServer = new AgentHookServer(
       async (event, signal) => {
         await this.acceptHookEvent(event, signal)
@@ -2592,7 +2593,10 @@ export class AgentMuxClient {
             run: this.projectRun(snapshot.run, current)
           })
         } else {
-          for (const event of snapshot.replay) this.publisher.publishRunEvent(event, current)
+          const profile = snapshot.run.terminalReplyProfile
+          for (const event of snapshot.replay) this.publisher.publishRunEvent(profile
+            ? { ...event, terminalReplies: { profile, queryEndBytes: null } }
+            : event, current)
         }
       }, view))
     } catch (error) {
@@ -14962,6 +14966,7 @@ export class AgentMuxClient {
         runId: event.runId,
         startByte: event.startByte,
         endByte: event.endByte,
+        ...(event.terminalReplies ? { terminalReplies: event.terminalReplies } : {}),
         dataBytes: event.dataBytes,
         data: event.data
       }

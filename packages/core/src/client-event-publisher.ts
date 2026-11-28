@@ -208,6 +208,7 @@ export class AgentMuxClientEventPublisher {
         type: 'terminal-output',
         ...(agentSession ? { agentSessionId: agentSession.agentSessionId } : {}),
         run: runRef(event),
+        ...(event.terminalReplies ? { terminalReplies: event.terminalReplies } : {}),
         dataBytes: event.dataBytes,
         data: event.data,
         evidence
