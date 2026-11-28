@@ -82,3 +82,48 @@
 @media (forced-colors: active) { .selection-field:focus-visible { outline-color: Highlight; } }
 
 .selection-field__group { padding: var(--sp-2) var(--sp-4) var(--sp-1); color: var(--text-3); font-size: var(--fs-micro); line-height: 1.4; font-weight: 500; }
+
+.selection-field[data-appearance='compact'] {
+  min-block-size: 30px;
+  padding-inline: var(--sp-3);
+  background: var(--surface-0);
+}
+.selection-field[data-appearance='compact']:is(:hover, [data-state='open']) { background: var(--surface-2); }
+.selection-field > .selection-field__count {
+  flex: none;
+  padding-inline: var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--wash-2);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.selection-field__menu[data-appearance='compact'] {
+  width: clamp(14rem, var(--choice-anchor-width), 23rem);
+  max-inline-size: var(--choice-available-width);
+  max-block-size: min(17rem, var(--choice-available-height));
+}
+.selection-field__menu[data-appearance='compact'] .selection-field__option { min-block-size: 30px; }
+.selection-field__menu[data-appearance='compact'] .selection-field__option[aria-selected='true'] { background: var(--wash-2); }
+.selection-field__menu[data-appearance='compact'] .selection-field__choice { flex: 1; }
+.selection-field__menu[data-appearance='compact'] .selection-field__icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: var(--wash-1);
+}
+.selection-field__menu[data-appearance='compact'] .selection-field__mark { order: 1; color: var(--success); }
+.selection-field__menu[data-appearance='compact'] .selection-field__description { margin-block-start: 0; }
+.selection-field__menu[data-appearance='compact'] .selection-field__search .ui-search-field {
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--fs-body);
+}
+.selection-field__menu[data-appearance='compact'] .selection-field__search .ui-search-field:focus-within { border-color: var(--line-soft); }
+
+@media (pointer: coarse) {
+  .selection-field[data-appearance='compact'], .selection-field__menu[data-appearance='compact'] .selection-field__option { min-block-size: 44px; }
+}
