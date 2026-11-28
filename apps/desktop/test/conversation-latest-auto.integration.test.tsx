@@ -753,7 +753,8 @@ it.each(['button', 'scroll', 'scroll then read earlier again'] as const)('a retu
   const row = this.matches('.log-turn__body') && this.closest<HTMLElement>('[data-native-record-id]')
   return measure.call(row || this)
  })
- await render(); await followAt(extent - viewportHeight)
+ await render(); installGeometry(); await restoreCurrentTail()
+ expect(sample()?.directionalReadPending).toBe(false)
  const inspect = vi.mocked(api.conversation.readAgentConversation), original = inspect.getMockImplementation()!
  let release!: () => void, earlierReturned = false
  const delivery = new Promise<void>(resolve => { release = resolve })
@@ -829,7 +830,8 @@ it('off-tail updates keep the same scroll control and reading position until exp
 
 it('retaining earlier records does not turn a return to the loaded current tail into a refresh', async () => {
  await writeFile(transcript, Array.from({ length: 150 }, (_, n) => JSON.stringify(record(n))).join('\n') + '\n'); expectedTranscript = await readFile(transcript)
- await render(); await followAt(900)
+ await render(); installGeometry(); await restoreCurrentTail()
+ expect(sample()?.directionalReadPending).toBe(false)
  const earlier = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Earlier')!
  expect(earlier).toBeDefined(); await act(async () => earlier.click())
  await waitReading(() => expect(ids()).toHaveLength(150)); expect(ids().at(-1)).toBe('original-149')
