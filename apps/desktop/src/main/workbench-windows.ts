@@ -99,7 +99,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     main.webContents.on('render-process-gone', () => this.departRenderer())
     main.on('focus', () => this.nativeFocused({ windowId: this.mainId, documentGeneration: this.mainGeneration }, main))
     main.on('blur', () => this.nativeBlurred(main))
-    for (const event of ['show', 'hide', 'minimize', 'restore', 'resize', 'move'] as const) (main.on as (event: string, listener: () => void) => BrowserWindow)(event, () => this.changed())
+    for (const event of ['show', 'hide', 'minimize', 'restore'] as const) (main.on as (event: string, listener: () => void) => BrowserWindow)(event, () => this.changed())
   }
 
   setNativeOwner(owner: WorkbenchNativeWindowOwner): () => void {
@@ -263,7 +263,6 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
       record.geometry = this.geometry(window)
       clearTimeout(geometrySave)
       geometrySave = setTimeout(() => { void this.persistWindows() }, 150)
-      this.changed()
     }
     window.on('move', resized); window.on('resize', resized)
     window.once('closed', () => clearTimeout(geometrySave))
