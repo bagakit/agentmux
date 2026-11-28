@@ -8,6 +8,17 @@ type Method = 'auth.test' | 'bots.info' | 'conversations.info' | 'conversations.
   'apps.connections.open' | 'chat.postMessage' | 'chat.update' | 'chat.delete'
 type Fields = Record<string, unknown>
 
+export class SlackRateLimit extends AgentMuxError {
+  readonly retrySeconds: number | undefined
+  constructor(header: string | null) {
+    super('Slack is rate-limiting this request. Retry the original operation after the platform delay.', 'SLACK_RATE_LIMITED')
+    const seconds = header && /^\d+$/u.test(header) ? Number(header) : NaN
+    this.retrySeconds = Number.isSafeInteger(Date.now() + seconds * 1000) ? seconds : undefined
+  }
+}
+export const credentialRejected = (error: unknown) => error instanceof AgentMuxError &&
+  (error.code === 'CONNECTION_CREDENTIAL_REJECTED' || error.code === 'SLACK_APPLICATION_MISMATCH')
+
 export function slackFailure(code = 'SLACK_RESPONSE_UNCONFIRMED'): never {
   throw new AgentMuxError('Slack could not confirm the original request. Check the workspace, application and token permissions. Existing conversations are retained.', code)
 }
@@ -42,16 +53,19 @@ export class SlackClient {
       const response = await this.request(url, { method: post ? 'POST' : 'GET', redirect: 'error',
         headers: { Authorization: 'Bearer ' + token, ...(json ? { 'Content-Type': 'application/json; charset=utf-8' } : {}) },
         ...(json ? { body: params } : {}), signal: signal ? AbortSignal.any([signal, deadline]) : deadline })
-      const retryAfter = response.headers.get('retry-after')
-      if (response.status === 429) {
-        await response.body?.cancel()
-        return { status: 429, data: { ok: false, error: 'ratelimited' } as Fields, retryAfter }
+      if (response.status === 429 || response.status === 401) {
+        try { await response.body?.cancel() } catch { /* The status is already authoritative. */ }
+        if (response.status === 429) throw new SlackRateLimit(response.headers.get('retry-after'))
+        slackFailure('CONNECTION_CREDENTIAL_REJECTED')
       }
       const parsed = await readConnectionApiResponse({ body: response.body, contentType: response.headers.get('content-type'),
         contentLength: response.headers.get('content-length'), cancel: () => response.body?.cancel() })
       if (parsed.format !== 'json') slackFailure()
-      return { status: response.status, data: object(parsed.value), retryAfter }
-    } catch { return slackFailure() }
+      return { status: response.status, data: object(parsed.value) }
+    } catch (error) {
+      if (error instanceof SlackRateLimit || credentialRejected(error)) throw error
+      return slackFailure()
+    }
   }
   async read(credential: string, method: Exclude<Method, `chat.${string}`>, params: Record<string, string>, signal?: AbortSignal) {
     const { status, data } = await this.call(credential, method, params, signal)
@@ -69,10 +83,15 @@ export class SlackClient {
   }
   async identity(scope: Scope, credential: string, signal?: AbortSignal, refresh = false) {
     const known = this.identities.get(scope.connectionId)
-    const identity = !refresh && known?.credential === credential ? known.identity : await this.identify(credential, signal)
-    if (scope.application.domain !== 'slack.com' || scope.application.issuer !== undefined ||
-      scope.application.appId !== application(identity).appId) slackFailure('SLACK_APPLICATION_MISMATCH')
-    this.identities.set(scope.connectionId, { identity, credential })
-    return identity
+    try {
+      const identity = !refresh && known?.credential === credential ? known.identity : await this.identify(credential, signal)
+      if (scope.application.domain !== 'slack.com' || scope.application.issuer !== undefined ||
+        scope.application.appId !== application(identity).appId) slackFailure('SLACK_APPLICATION_MISMATCH')
+      this.identities.set(scope.connectionId, { identity, credential })
+      return identity
+    } catch (error) {
+      if (known?.credential === credential && this.identities.get(scope.connectionId) === known && credentialRejected(error)) this.release(scope.connectionId)
+      throw error
+    }
   }
 }

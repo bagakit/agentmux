@@ -4,7 +4,7 @@ import type { PublicationAdapter } from '../../publication-adapter.js'
 import type { PublicationMapping, PublicationOperation, PublicationReceipt } from '../../publication-store.js'
 import { parsePreparedPublication, type PreparedPublication, type PublicationEffectContext } from '../../publication-wire.js'
 import { publicationPlainText } from '../../publication-plain-text.js'
-import { channelId, messageTs, slackFailure, type SlackClient } from './client.js'
+import { channelId, credentialRejected, messageTs, slackFailure, SlackRateLimit, type SlackClient } from './client.js'
 
 export const SLACK_PUBLICATION = { adapterId: 'slack', renderVersion: 'slack-text-v1', fragmentBytes: 2800, replyMetadata: true } as const
 export function slackRateLimitScopes(prepared: Readonly<PreparedPublication>, target: Readonly<PublicationOperation['target']>) {
@@ -40,21 +40,27 @@ export function slackPublication(client: SlackClient): PublicationAdapter {
       const request = JSON.parse(prepared.request.body!)
       if (request.channel !== channel || (mapping ? request.ts !== original(channel, mapping) || method !== 'chat.update' && method !== 'chat.delete'
         : method !== 'chat.postMessage' || request.ts !== undefined)) slackFailure('SLACK_ORIGINAL_MESSAGE_UNCONFIRMED')
-      try { await client.identity(target, credential, signal); await readChannel(client, credential, channel, signal) } catch { return { state: 'not-applied', reason: 'adapter-unavailable' } }
+      let attempted = false
       try {
+        await client.identity(target, credential, signal)
+        await readChannel(client, credential, channel, signal)
+        attempted = true
         const result = await client.call(credential, method as 'chat.postMessage' | 'chat.update' | 'chat.delete', prepared.request.body!, signal)
-        if (result.status === 429) {
-          context?.reportRateLimit?.({ scopeKey: slackRateLimitScopes(prepared, target).request, observedAt: Date.now(),
-            ...(result.retryAfter && /^\d+$/u.test(result.retryAfter) ? { resetSeconds: Number(result.retryAfter) } : {}) })
-          return { state: 'not-applied', reason: 'rate-limited' }
-        }
         const data = result.data
         if (result.status === 200 && data.ok === false && refused.has(String(data.error))) return { state: 'not-applied', reason: 'platform-rejected' }
         if (result.status !== 200 || data.ok !== true || data.channel !== channel) return unknown
         const messageId = channel + ':' + messageTs(data.ts)
         if (mapping && messageId !== mapping.messageId) return unknown
         return { state: 'confirmed', mapping: { messageId } }
-      } catch { return unknown }
+      } catch (error) {
+        if (error instanceof SlackRateLimit) {
+          context?.reportRateLimit?.({ scopeKey: slackRateLimitScopes(prepared, target).request, observedAt: Date.now(),
+            ...(error.retrySeconds !== undefined ? { resetSeconds: error.retrySeconds } : {}) })
+          return { state: 'not-applied', reason: 'rate-limited' }
+        }
+        if (!attempted) return { state: 'not-applied', reason: 'adapter-unavailable' }
+        return credentialRejected(error) ? { state: 'not-applied', reason: 'platform-rejected' } : unknown
+      }
     }
   }
 }

@@ -2,7 +2,7 @@ import type { ConnectionConfig, ConnectionObservation } from '@agentmux/core/con
 import type { ConnectionAdapter } from '../../connection-host.js'
 import type { ConnectionIngressTransport, ConnectionReceiverEnd } from '../../connection-receivers.js'
 import type { IngressAuthenticator, VerifiedIngressMessage } from '../../durable-ingress.js'
-import { application, channelId, messageTs, object, slackFailure, slackId, SlackClient, userId, type SlackIdentity } from './client.js'
+import { application, credentialRejected, SlackRateLimit, channelId, messageTs, object, slackFailure, slackId, SlackClient, userId, type SlackIdentity } from './client.js'
 import { slackPublication } from './publication.js'
 import { slackRooms } from './rooms.js'
 
@@ -32,8 +32,7 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
       await this.client.identity(config, credential, undefined, true)
       return { authentication: ready, transport: pending, intake: pending, delivery: pending }
     } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
-      return { authentication: { state: code === 'CONNECTION_CREDENTIAL_REJECTED' || code === 'SLACK_APPLICATION_MISMATCH' ? 'unavailable' : 'unknown',
+      return { authentication: { state: credentialRejected(error) ? 'unavailable' : 'unknown',
         reason: 'check-failed' }, transport: pending, intake: pending, delivery: pending }
     }
   }
@@ -58,10 +57,9 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
   }
   private async start(input: Parameters<ConnectionIngressTransport['start']>[0]) {
     const { credential, config } = input
-    const identity = await this.client.identity(config, credential, input.signal, true)
     input.signal.throwIfAborted()
-    if (owners.has(identity.app)) slackFailure('SLACK_RECEIVER_ALREADY_OWNED')
-    owners.add(identity.app)
+    let authentication: ConnectionObservation['authentication'] = pending
+    let ownedApp: string | undefined
     const stopped = new AbortController(), ended = new AbortController()
     const signal = AbortSignal.any([input.signal, stopped.signal])
     let helloDeadline: ReturnType<typeof setTimeout> | undefined
@@ -70,12 +68,21 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
     const finish = (end: ConnectionReceiverEnd) => {
       if (ended.signal.aborted) return
       clearTimeout(helloDeadline)
-      owners.delete(identity.app); this.receivers.delete(stopped)
+      if (ownedApp) owners.delete(ownedApp)
+      this.receivers.delete(stopped)
       ended.abort(end); stopped.abort(); socket?.close()
     }
-    const disconnect = () => finish({ automatic: true, reason: 'check-failed', retryAt: Date.now() + 5_000 })
+    const retry = (seconds = 5) => finish({ automatic: true, reason: 'check-failed', retryAt: Date.now() + seconds * 1_000 })
+    const disconnect = () => retry()
     signal.addEventListener('abort', () => finish({ automatic: false, reason: 'sdk-ended' }), { once: true })
     try {
+      const identity = await this.client.identity(config, credential, signal, true)
+      signal.throwIfAborted()
+      authentication = ready
+      input.observeStages?.({ authentication, transport: pending })
+      if (owners.has(identity.app)) slackFailure('SLACK_RECEIVER_ALREADY_OWNED')
+      ownedApp = identity.app
+      owners.add(ownedApp)
       const result = await this.client.read(credential, 'apps.connections.open', {}, signal)
       signal.throwIfAborted()
       const url = new URL(String(result.url))
@@ -101,7 +108,8 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
         const event = object(payload.event)
         if (event.type !== 'app_mention' || payload.is_ext_shared_channel !== false ||
           payload.context_team_id && payload.context_team_id !== identity.team || event.bot_id || event.user === identity.user ||
-          event.user_team && event.user_team !== identity.team || event.team && event.team !== identity.team) return
+          event.user_team && event.user_team !== identity.team || event.source_team && event.source_team !== identity.team ||
+          event.team && event.team !== identity.team) return
         // Slack's deprecated verification token must not enter the durable event.
         delete payload.token
         const raw = JSON.stringify(payload)
@@ -117,11 +125,16 @@ export class SlackAdapter implements ConnectionAdapter, IngressAuthenticator {
       }
       let work = Promise.resolve()
       ws.addEventListener('message', event => { work = work.then(() => receive(event.data)).catch(disconnect) })
-    } catch { disconnect() }
+    } catch (error) {
+      const rejected = credentialRejected(error)
+      if (authentication !== ready) authentication = { state: rejected ? 'unavailable' : 'unknown', reason: 'check-failed' }
+      if (rejected) finish({ automatic: false, reason: 'check-failed' })
+      else retry(error instanceof SlackRateLimit ? error.retrySeconds : undefined)
+    }
     return { closed: ended.signal, close: () => stopped.abort(),
       lifecycle: () => ended.signal.aborted ? { state: 'ended' as const, reason: (ended.signal.reason as ConnectionReceiverEnd).reason }
         : { state: connected ? 'ready' as const : 'starting' as const },
-      observation: (): ConnectionObservation => ({ authentication: ready,
+      observation: (): ConnectionObservation => ({ authentication,
         transport: ended.signal.aborted ? { state: 'unavailable', reason: 'check-failed' } : connected ? ready : pending,
         intake: received ? ready : pending, delivery: pending }) }
   }
