@@ -54,11 +54,14 @@ collection, independent review and rework while independent ready work continues
 ### Claim an open node
 
 The Supervisor or a person opens a ready node with `goal plan assignment --input FILE`.
-An authorized Agent can find it with `goal plan active` or discover eligible work on
-other Hosts with `goal plan discover`. For one Goal use
-`--goal ID --view claimable`. Pin reads and claims to the original address with
-`--runtime RUNTIME --namespace NS`. If the active index is rebuilding, read the original
-plan for history and retry the active query.
+An authorized Agent can use `goal plan discover` across directly connected Hosts.
+Each remote owner must be able to verify the connection back to the Agent’s Core.
+An issue leaves that source unconfirmed. Other sources remain usable.
+For one Goal use `goal plan active --goal ID --view claimable`. For a remote Goal add
+`--host HOST --runtime RUNTIME --namespace NS` from the same discovery result.
+Keep these coordinates for the claim. If the active index is rebuilding, retry that
+source. A person can inspect the remote plan with `goal plan --goal ID` and the same
+coordinates.
 
 ### Use a system workflow
 
