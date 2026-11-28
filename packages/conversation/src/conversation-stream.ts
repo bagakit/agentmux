@@ -577,8 +577,11 @@ function retainedEventChain(ordered: readonly string[], previous: readonly strin
 }
 
 /** One semantic owner over accepted original records. No IO, state or input authority. */
-function projectConversationGraph<Record extends ConversationSourceRecord, Event>(input: ConversationStreamInput<Record>,
-  materializeEvent: (event: ConversationEventFacts, records: readonly Record[]) => Event): ProjectedConversationTimeline<Record, Event> {
+function sameFact(a: unknown, b: unknown) { return a === b || conversationValuesEqual(a, b) }
+
+function projectConversationGraph<Record extends ConversationSourceRecord, Event extends ConversationEventFacts>(input: ConversationStreamInput<Record>,
+  materializeEvent: (event: ConversationEventFacts, records: readonly Record[]) => Event,
+  previous?: ReadonlyMap<string, { event: Event; records: readonly Record[] }>): ProjectedConversationTimeline<Record, Event> {
   const { agentSessionId } = input
   const native = input.records.filter(record => record.original.kind === 'native')
   const captured = input.records.filter(record => record.original.kind === 'captured')
@@ -736,8 +739,6 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     const unconfirmed = adopted.unconfirmed || [...inputKeys].some(key => adopted.unconfirmedKeys.has(key))
     const inputAdoption = inputKeys.size && (witnesses.length || unconfirmed)
       ? { ...(unconfirmed ? { unconfirmed: true as const } : {}), witnesses } : undefined
-    const body = [primary, ...group.filter(record => record !== primary)]
-    const content = body.flatMap(record => selectors(record).map(selector => ({ recordId: record.id, recordRevision: record.revision, selector, placement: record === primary ? 'body' as const : 'detail' as const })))
     const attribution = conversationEventAuthor(group, primary, agentSessionId)
     for (const recordId of attribution.conflictingRecordIds) gap(byId.get(recordId)!, 'CONVERSATION_AUTHOR_CONFLICT',
       'The same event has conflicting recorded authors; original attributions remain readable.', byId.get(recordId)!.reference ?? undefined)
@@ -746,9 +747,22 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
       const key = JSON.stringify([sourceKey(sourceOf(record)), diagnosticCondition(diagnostic.code, diagnostic.record)])
       if (!diagnostics.has(key)) diagnostics.set(key, diagnostic)
     }
-    const event: ConversationEventFacts = { id, anchorId: id, reference: byId.get(id)?.reference ?? canonicalReferences.get(id) ?? primary.reference,
+    // An immutable ordered group fixes its body, role and author. Other records
+    // can still change its graph edges, adoption witnesses or diagnostics.
+    const retained = previous?.get(id)
+    const reference = byId.get(id)?.reference ?? canonicalReferences.get(id) ?? primary.reference
+    const issues = diagnostics.size ? [...diagnostics.values()] : undefined
+    if (retained && group.length === retained.records.length && group.every((record, index) => record === retained.records[index])) {
+      const before = retained.event
+      if (sameFact(reference, before.reference) && sameFact(inputAdoption, before.inputAdoption) &&
+          sameFact(issues, before.diagnostics) && sameFact(coalesces.length ? coalesces : undefined, before.coalesces) &&
+          (!related.length && !before.relations.length || sameFact(related, before.relations))) return before
+    }
+    const body = [primary, ...group.filter(record => record !== primary)]
+    const content = body.flatMap(record => selectors(record).map(selector => ({ recordId: record.id, recordRevision: record.revision, selector, placement: record === primary ? 'body' as const : 'detail' as const })))
+    const event: ConversationEventFacts = { id, anchorId: id, reference,
       role: conversationRecordRole(primary), author: attribution.author, recordIds: group.map(record => record.id), content, relations: related,
-      ...(diagnostics.size ? { diagnostics: [...diagnostics.values()] } : {}),
+      ...(issues ? { diagnostics: issues } : {}),
       ...(inputAdoption ? { inputAdoption } : {}),
       ...(coalesces.length ? { coalesces } : {}) }
     return materializeEvent(event, group)
@@ -766,16 +780,9 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
 export function projectConversationStream<Record extends ConversationSourceRecord>(input: ConversationStreamInput<Record>,
   previous?: ReadonlyMap<string, { event: ConversationEvent; records: readonly Record[] }>): ConversationTimeline<Record> {
   return projectConversationGraph(input, (event, group) => {
-    const retained = previous?.get(event.id)
-    const sameOriginals = retained && group.length === retained.records.length && group.every((record, index) => record === retained.records[index])
-    if (sameOriginals) {
-      const { revision: _revision, ...facts } = retained.event
-      // Equal graph facts in their emitted JSON order have the same canonical value.
-      if (JSON.stringify(event) === JSON.stringify(facts)) return retained.event
-    }
     const revision = conversationRevision({ policy: 1, versions: group.map(record => [record.id, record.revision]), event })
-    return sameOriginals && revision === retained.event.revision ? retained.event : { ...event, revision }
-  })
+    return { ...event, revision }
+  }, previous)
 }
 
 /** Internal graph input for the version-free SDK summary adapter. Source record versions remain exact. */
