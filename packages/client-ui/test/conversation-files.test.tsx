@@ -24,6 +24,8 @@ it('indexes original explicit references and positions, with no guessed ownershi
   expect(files.map(file => [file.reference.path, file.reference.line, file.reference.column, file.kind])).toEqual([
     ['out/report.pdf', undefined, undefined, 'document'], ['src/main.ts', 7, 3, 'file'], ['out/chart.png', undefined, undefined, 'image'], ['out/data.csv', undefined, undefined, 'document']
   ])
+  expect(conversationFiles([{ kind: 'text', text: '[photo](a.BMP) [icon](b.ico) [vector](c.svg) [disk](disk.dmg)' }], fixturePath("project"))
+    .map(file => file.kind)).toEqual(['image', 'image', 'image', 'file'])
   expect(conversationFiles([{ kind: 'text', text: '[outside](../secret.txt) [remote](https://example.test/x.pdf) [encoded](..%2fsecret.txt) [script](javascript:alert(1))' }], fixturePath("project"))).toEqual([])
 })
 
@@ -133,20 +135,29 @@ it('takes attachment names from the original label only and never fetches to cla
   } finally { clipboard.mockRestore() }
 })
 
-it('only mounts a visible Markdown bitmap and keeps the original click when decoding fails', async () => {
-  const observers = new Map<Element, (isIntersecting: boolean) => void>()
+function trackVisibleFiles() {
+  const observers = new Map<Element, (visible: boolean) => void>()
   vi.stubGlobal('IntersectionObserver', class {
+    private target?: Element
     constructor(private notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
-    observe(target: Element) { observers.set(target, isIntersecting => this.notify([{ target, isIntersecting }])) }
-    disconnect() {}
+    observe(target: Element) {
+      this.target = target
+      observers.set(target, isIntersecting => this.notify([{ target, isIntersecting }]))
+    }
+    disconnect() { if (this.target) observers.delete(this.target) }
   })
+  return observers
+}
+
+it('only mounts a visible Markdown bitmap and keeps the original click when decoding fails', async () => {
+  const observers = trackVisibleFiles()
   try {
     const renderThumbnail = vi.fn((_path: string, image: (src: string) => React.ReactNode) => image('blob:fixture'))
     const open = Object.assign(vi.fn(), { renderThumbnail })
     const { container } = await mount({ openWorkspaceFile: open, content: [
-      { kind: 'text', text: '[logo](out/logo.PNG) [installer](app.DMG) [vector](out/drawing.svg) [remote](https://example.test/photo.png) ' +
-        Array.from({ length: 100 }, (_, i) => '[note](out/notes-' + i + '.md)').join(' ') },
-      { kind: 'resource', resourceType: 'file', reference: 'opaque/image.png', label: 'image.png' }
+      { kind: 'text', text: '[logo](out/logo.PNG) [installer](app.DMG) [vector](out/drawing.svg) [remote](https://example.test/photo.png)' },
+      { kind: 'resource', resourceType: 'file', reference: 'opaque/image.png', label: 'image.png' },
+      { kind: 'text', text: Array.from({ length: 100 }, (_, i) => '[note](out/notes-' + i + '.md)').join(' ') }
     ] })
     const rows = [...container.querySelectorAll('.conversation-files__item')]
     expect(rows).toHaveLength(104)
@@ -164,5 +175,34 @@ it('only mounts a visible Markdown bitmap and keeps the original click when deco
     expect(open).toHaveBeenCalledExactlyOnceWith('out/logo.PNG', undefined, expect.anything())
     await act(async () => show(false))
     expect(rows[0]!.querySelector('img')).toBeNull()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps collapsed image lists searchable without observing every hidden file', async () => {
+  const observers = trackVisibleFiles()
+  try {
+    const renderThumbnail = vi.fn((_path: string, image: (src: string) => React.ReactNode) => image('blob:visible'))
+    const open = Object.assign(vi.fn(), { renderThumbnail })
+    const { container } = await mount({ openWorkspaceFile: open,
+      content: Array.from({ length: 106 }, (_, i) => '[image](out/image-' + i + '.png)').join(' ') })
+    const details = container.querySelector<HTMLDetailsElement>('.conversation-files__more')!
+    const observing = () => [...observers.keys()].filter(n => n.matches('.conversation-file-visual')).length
+    const toggle = (expanded: boolean) => act(async () => {
+      details.open = expanded
+      details.dispatchEvent(new Event('toggle'))
+    })
+    expect(details.textContent).toContain('image-105.png')
+    expect(observing()).toBe(6)
+    expect(renderThumbnail).not.toHaveBeenCalled()
+    await toggle(true)
+    expect(observing()).toBe(106)
+    const first = details.querySelector('.conversation-file-visual')!
+    await act(async () => observers.get(first)!(true))
+    expect(renderThumbnail).toHaveBeenCalledExactlyOnceWith('out/image-6.png', expect.any(Function))
+    expect(first.querySelector('img')).not.toBeNull()
+    await toggle(false)
+    expect(observing()).toBe(6)
+    expect(details.querySelector('img')).toBeNull()
+    expect(open).not.toHaveBeenCalled()
   } finally { vi.unstubAllGlobals() }
 })
