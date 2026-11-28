@@ -6,7 +6,7 @@ import { MoteDialogueViewProvider, useMoteDialogueView } from '../lib/mote-dialo
 import { useMoteDefaultConversation } from '../lib/mote-quick-preferences'
 import { useShallow } from 'zustand/react/shallow'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type ContextType } from 'react'
-import { readThreadQueueEntry, useAppStore, type AgentSteerQueueEntry } from '../store'
+import { readThreadQueueEntry, reconcileVisibleMainThreadDeliveries, useAppStore, type AgentSteerQueueEntry } from '../store'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
 import { MoteWorkfaceContext, useMoteWorkfaceScope, type MoteWorkfaceScope, type MoteRolloverStart } from '../lib/mote-workface'
 import { moteMainServicePresentation } from '../lib/mote-main-service'
@@ -266,6 +266,10 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const entry = !scope || section !== 'discussion' || showOriginal || currentLocal.period ? null : currentLocal.start ? 'welcome' as const
     : roleOwned && !main?.current ? 'welcome' as const : currentMain ? 'current' as const : !dialogue?.page && !dialogue?.issue ? 'reading' as const : 'unconfirmed' as const
   const composerActive = visible && section === 'discussion' && presentation === 'conversation' && !memberIntent && !currentLocal.period
+  const inputObservationTarget = dialogue?.target
+  useEffect(() => {
+    if (composerActive && inputObservationTarget) reconcileVisibleMainThreadDeliveries(inputObservationTarget)
+  }, [composerActive, inputObservationTarget])
   const entryHold = useMoteHeldEntryInput(scope ? moteEntryDraftKey(scope) : null, composerActive)
   const selectedCurrentMain = composerActive && showOriginal && readingMain === currentMain ? currentMain : null
   // The open that saved the message hands it to the exact confirmed Main once its Composer is ready.

@@ -6777,9 +6777,10 @@ function restoredBoolean(candidate: unknown, fallback: boolean): boolean {
 
 // A transient locator into the existing workbench queue. Rebuild it with the
 // durable rows on hydration. A lookup always checks the current authoritative row.
-type ThreadQueueLocation = { owner: string; operationId: string; offset: number }
+type ThreadQueueLocation = { owner: string; operationId: string; offset: number; inspecting?: boolean; receiptArrived?: boolean }
 type ThreadQueueLocations = { byId: Map<string, Map<string, ThreadQueueLocation>>; pending: Set<ThreadQueueLocation> }
 const threadQueueLocations = new Map<string, ThreadQueueLocations>()
+const pendingThreadOperations = new Map<string, Set<ThreadQueueLocation>>()
 function threadQueueAddress(target: MoteMainInputSelection['target']): string {
   const { hostId, workspaceId, workspacePath } = target.expectedResource
   return JSON.stringify([hostId, workspaceId, workspacePath, target.spaceId, target.zoneId])
@@ -6799,15 +6800,24 @@ function locateThreadInput(owner: string, entry: AgentSteerQueueEntry, offset: n
   let location = owners.get(owner)
   if (!location) owners.set(owner, location = { owner, operationId: entry.operationId, offset })
   location.offset = offset
-  if (threadInputNeedsInspection(entry)) locations.pending.add(location)
-  else locations.pending.delete(location)
+  if (threadInputNeedsInspection(entry)) {
+    locations.pending.add(location)
+    let operations = pendingThreadOperations.get(entry.operationId)
+    if (!operations) pendingThreadOperations.set(entry.operationId, operations = new Set())
+    operations.add(location)
+  } else removePendingThreadLocation(locations, location)
+}
+function removePendingThreadLocation(locations: ThreadQueueLocations, location: ThreadQueueLocation): void {
+  locations.pending.delete(location)
+  const operations = pendingThreadOperations.get(location.operationId)
+  if (operations?.delete(location) && !operations.size) pendingThreadOperations.delete(location.operationId)
 }
 function forgetThreadInput(owner: string, entry: AgentSteerQueueEntry): void {
   if (!entry.mainThread || !entry.moteMain?.target?.expectedResource) return
   const address = threadQueueAddress(entry.moteMain.target), locations = threadQueueLocations.get(address)
   const owners = locations?.byId.get(entry.operationId), location = owners?.get(owner)
   if (!locations || !owners || !location) return
-  locations.pending.delete(location)
+  removePendingThreadLocation(locations, location)
   owners.delete(owner)
   if (!owners.size) locations.byId.delete(entry.operationId)
   if (!locations.byId.size) threadQueueLocations.delete(address)
@@ -6818,6 +6828,55 @@ export function readThreadQueueEntry(queue: AgentSteerQueueEntry[] | undefined, 
     location.offset = queue.findIndex(item => item.operationId === location.operationId)
   return queue?.[location.offset]
 }
+
+function mainThreadInputReceipt(result: import('@agentmux/core/mote-dialogue').MoteDialogueInputInspection, operationId: string) {
+  const key = result.recovery?.launchInput?.key ?? result.route?.key
+  return key?.kind === 'prompt' && key.submissionId === operationId && result.input &&
+    dequal(result.input.key, key) ? result.input : undefined
+}
+
+/** An event or a reopened workface can request the original receipt, never a submission. */
+function reconcileThreadDelivery(location: ThreadQueueLocation, receiptArrived = false): void {
+  if (location.inspecting) {
+    if (receiptArrived) location.receiptArrived = true
+    return
+  }
+  const entry = readThreadQueueEntry(useAppStore.getState().agentSteerQueues[location.owner], location)
+  if (!entry?.mainThread || !entry.moteMain || !threadInputNeedsInspection(entry)) return
+  const { target } = entry.moteMain
+  location.inspecting = true
+  void api.moteDialogue.inspectInput({ target, operationId: location.operationId, thread: true }).then(result => {
+    const receipt = mainThreadInputReceipt(result, location.operationId)
+    if (!receipt || !originalInputDeliveryConfirmed(receipt)) return
+    publishRuntimeObservation(state => {
+      const queue = state.agentSteerQueues[location.owner]
+      const current = readThreadQueueEntry(queue, location)
+      if (!queue || !current?.mainThread || !dequal(current.moteMain?.target, target) || !threadInputNeedsInspection(current)) return state
+      const projected = retainInputReceipt(current.inputReceipt, receipt)
+      if (!originalInputDeliveryConfirmed(projected)) return state
+      const { error: _error, errorCode: _code, awaitingExplicitSend: _paused, ...original } = current
+      const next = queue.slice()
+      const setup = original.mainThreadSetup?.binding !== 'confirmed' && result.setup?.queryOperationId === location.operationId
+        ? result.setup : original.mainThreadSetup
+      const settled = { ...original, inputReceipt: projected, archived: true as const, status: 'deferred' as const,
+        ...(setup ? { mainThreadSetup: setup } : {}) }
+      next[location.offset] = settled
+      locateThreadInput(location.owner, settled, location.offset)
+      return { agentSteerQueues: { ...state.agentSteerQueues, [location.owner]: next } }
+    })
+  }).catch(() => { /* Keep the pending original and its explicit inspection action. */ }).finally(() => {
+    location.inspecting = false
+    if (!location.receiptArrived) return
+    location.receiptArrived = false
+    reconcileThreadDelivery(location)
+  })
+}
+
+export function reconcileVisibleMainThreadDeliveries(target: MoteMainInputSelection['target']): void {
+  for (const location of threadQueueLocations.get(threadQueueAddress(target))?.pending ?? [])
+    reconcileThreadDelivery(location)
+}
+
 function pendingThreadInputs(queues: AppState['agentSteerQueues'], target: MoteMainInputSelection['target'],
   operationId: string | undefined, text: string, options: AgentSteerOptions) {
   const matches: { owner: string; entry: AgentSteerQueueEntry }[] = []
@@ -14858,7 +14917,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return 'submitted'
     }
     if (entry && originalInputDeliveryConfirmed(entry.inputReceipt) &&
-        dequal(directSteerInputKey(sessionId, entry), entry.inputReceipt?.key)) return 'submitted'
+        (entry.mainThread || dequal(directSteerInputKey(sessionId, entry), entry.inputReceipt?.key))) return 'submitted'
     if (entry && get().agentSteerInFlight[sessionId] === operationId) {
       return confirmedResumeInputDelivery(entry.resumeInputReceipt) ? 'submitted' : 'unconfirmed'
     }
@@ -14946,7 +15005,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (originalDrain?.submitted.has(operationId) || usesCapturedSteerDelivery(entry) && confirmedSteerDelivery(get().timelines[sessionId], session?.kind === 'agent' ? session.control : undefined, operationId)) return 'submitted'
       const inputKey = directSteerInputKey(sessionId, entry)
       const localReceipt = latest?.inputReceipt
-      if (entry.mainThread && !originalDrain?.failures.has(operationId)) return 'unconfirmed'
+      if (entry.mainThread) {
+        if (latest?.mainThread && dequal(latest.moteMain, entry.moteMain) && originalInputDeliveryConfirmed(localReceipt)) return 'submitted'
+        if (!originalDrain?.failures.has(operationId)) return 'unconfirmed'
+      }
       let receipt = inputKey && localReceipt && dequal(inputKey, localReceipt.key) &&
         dequal(originalInputRoute(entry), originalInputRoute(latest)) ? localReceipt : undefined
       // The original event can archive and evict the hot row before this call resumes.
@@ -15131,7 +15193,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const observation = { target, operationId: entry.operationId, thread: true as const }
             const update = (patch: (item: AgentSteerQueueEntry) => AgentSteerQueueEntry) => set(current => ({
               agentSteerQueues: { ...current.agentSteerQueues, [sessionId]: (current.agentSteerQueues[sessionId] ?? []).map((item, index) => {
-                if (item.operationId !== entry.operationId || !item.mainThread) return item
+                if (item.operationId !== entry.operationId || !item.mainThread ||
+                    item.archived && originalInputDeliveryConfirmed(item.inputReceipt)) return item
                 const updated = patch(item)
                 locateThreadInput(sessionId, updated, index)
                 return updated
@@ -15154,9 +15217,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   ...(entry.focusTask ? { focusTask: entry.focusTask } : {}),
                   ...(entry.sourceChannel ? { sourceChannel: entry.sourceChannel } : {}) } })
               }
-              const key = result.recovery?.launchInput?.key ?? result.route?.key
-              const receipt = key?.kind === 'prompt' && key.submissionId === entry.operationId && result.input &&
-                dequal(result.input.key, key) ? result.input : undefined
+              const receipt = mainThreadInputReceipt(result, entry.operationId)
               const setup = result.setup?.queryOperationId === entry.operationId ? result.setup : undefined
               if (originalInputDeliveryConfirmed(receipt)) {
                 drain.submitted.add(entry.operationId)
@@ -15168,8 +15229,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                   ...(setup?.issue ? { error: setup.issue } : receipt ? {} : { error: '主对话消息正在核对，已保留原消息。' }) }))
               }
             } catch (error) {
-              drain.failures.set(entry.operationId, error)
               update(item => {
+                drain.failures.set(entry.operationId, error)
                 const { inputIntakeStarted, ...pending } = item
                 return { ...pending, ...(requestedInput && inputIntakeStarted ? { inputIntakeStarted } : {}),
                   status: 'deferred', awaitingExplicitSend: true, error: presentError(error) }
@@ -16360,6 +16421,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return
     }
     if (core.type === 'agent-input') {
+      if (core.receipt.key.kind === 'prompt' && originalInputDeliveryConfirmed(core.receipt)) {
+        for (const location of pendingThreadOperations.get(core.receipt.key.submissionId) ?? [])
+          reconcileThreadDelivery(location, true)
+      }
       const sid = core.receipt.key.agentSessionId, pending = get().agentSteerQueues[sid]?.find(entry => entry.directInputControl?.hostId === event.hostId &&
         entry.directInputControl.agentSessionId === sid && entry.directInputControl.run.runId === core.receipt.key.expectedRun.runId &&
         core.receipt.key.kind === 'prompt' && entry.operationId === core.receipt.key.submissionId)
@@ -16621,6 +16686,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     state.mountedSpaceSessions = current.mountedSpaceSessions
     if (state.agentSteerQueues) {
       threadQueueLocations.clear()
+      pendingThreadOperations.clear()
       let changed = false
       const queues = Object.entries(state.agentSteerQueues).map(([sessionId, entries]) => {
         if (!Array.isArray(entries)) return [sessionId, entries] as const
