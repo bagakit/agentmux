@@ -127,9 +127,7 @@
 .mobile-reading-action { align-self: center; padding: 4px 10px; border: 0; background: var(--surface-1); color: var(--text-muted); font-size: var(--fs-meta); min-height: 44px; border-radius: 8px; }
 .mobile-conversation__reader > .mobile-reading-latest { position: absolute; inset-inline-end: var(--sp-3); inset-block-end: var(--sp-2); }
 .mobile-conversation__reading:has(+ .mobile-reading-latest) {
-  --reading-overlay-clearance: calc(var(--conversation-latest-height) + 2 * var(--sp-2));
-  padding-block-end: var(--reading-overlay-clearance);
-  scroll-padding-block-end: var(--reading-overlay-clearance);
+  margin-block-end: calc(var(--conversation-latest-height) + 2 * var(--sp-2));
 }
 .mobile-send-status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-width: 0; margin: 3px 4px 0; color: var(--text-muted); font-size: var(--fs-meta); line-height: 1.4; }
 .mobile-send-status--collapsed { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px; border-radius: var(--mobile-radius-sm); background: var(--surface-1); }
