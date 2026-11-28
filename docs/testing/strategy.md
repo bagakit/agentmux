@@ -178,7 +178,7 @@ Fast 与 Native 分开是为了让失败归因清晰，不允许用 Mock 代替 
 
 定向成本测试固定相关操作、目标与初始状态，只扩大无关数据或消费者。按实际产品链路选用读取和编码字节、解码次数、订阅唤醒、派生、绘制或保留 owner 数量等独立判据。每项同时证明相关变化仍及时到达，原对象、操作回执及恢复语义仍成立。变异恢复全量广播、历史读取或重复处理时，同一断言须能捕获增长。缓存场景覆盖首次加载、命中、相关版本变动和释放，分别保留相应成本与恢复结果。发布验证另测同一代表负载的内存、CPU 或交互响应预算，判级沿[任务验收](#任务验收与假绿防护)。
 
-Run 观察成本用 [冷 Host／Main 集成用例](../../apps/desktop/test/runtime-membership-cold-host.integration.test.ts) 检查。保持原 Agent、活动 Terminal 与保存的结束 Terminal 不变，只扩大无关的已结束摘要。在真实 Hosted RPC 到 Native SDK 边界核对完整 `Status` 的准确目标。支持 `native.list_live` 时确认只接收活跃摘要，旧同代 Runtime 验证逐页筛选。原 Host 重新打开时，确认保存 Region 仍指向已结束的原 Run，可读取其原输出标记。验证零参数 SDK 和公开 CLI 仍能列出无关的保留 Terminal。将成员投影变异回完整目录时，测试须因同一次观察读取不相关 Run 而失败。通过 [Preload 与 Main IPC 用例](../../apps/desktop/test/startup-connection-ipc.test.ts) 验证原空间文件损坏时仍有独立告示与健康 Run 事实。
+Run 观察成本用 [冷 Host／Main 集成用例](../../apps/desktop/test/runtime-membership-cold-host.integration.test.ts) 检查。保持原 Agent、活动 Terminal 与保存的结束 Terminal 不变，只扩大无关的已结束摘要。在真实 Hosted RPC 到 Native SDK 边界核对完整 `Status` 的准确目标。新版候选用 `AGENTMUX_TEST_REQUIRE_LIST_LIVE=1` 执行此用例，要求 `native.list_live` 已确认、只收到活跃摘要。旧同代 Runtime 验证逐页筛选。原 Host 重新打开时，确认保存 Region 仍指向已结束的原 Run，可读取其原输出标记。验证零参数 SDK 和公开 CLI 仍能列出无关的保留 Terminal。将成员投影变异回完整目录时，测试须因同一次观察读取不相关 Run 而失败。通过 [Preload 与 Main IPC 用例](../../apps/desktop/test/startup-connection-ipc.test.ts) 验证原空间文件损坏时仍有独立告示与健康 Run 事实。
 
 live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明 child 消失、同 Run ID 恢复为 historical/interrupted、崩溃前 Replay marker 保留，并由 replacement daemon 的不同 instance identity 证明没有复用死亡 Owner。slow Consumer 从 byte 0 读取时得到真实 Gap，另一 fast Consumer 仍连续收到超过 4 MiB 和最终 marker。
 
