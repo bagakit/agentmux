@@ -3,6 +3,7 @@ import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
+import * as versionText from '../src/renderer/src/lib/note-version-summary'
 import { noteHistoryRevision, noteHistorySnapshot, type NoteHistoryRecord } from '@agentmux/core/note-history'
 import type { FileHistoryParams, FileHistoryResult } from '@agentmux/core/files'
 import { NoteVersionHistory } from '../src/renderer/src/components/NoteVersionHistory'
@@ -89,7 +90,7 @@ it('reads only when the parent activates Saved versions and keeps full trusted I
 
 it('previews exact before/after models read-only and requires explicit whole-document confirmation', async () => {
   await opened(); const before = useAppStore.getState().documents, draft = useAppStore.getState().agentComposerDrafts
-  await dom.click('[aria-label="Preview version original-event-2"]')
+  await dom.click('[aria-label="Preview version 2"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Version preview"]'), dom.container.textContent ?? '').not.toBeNull())
   await vi.waitFor(() => expect(pairs).toHaveLength(1))
   expect(presented(dom.container.querySelector('[aria-label="Version preview"]'))).toBe(true)
@@ -121,17 +122,17 @@ it('rejects a late history window from the previous Note identity', async () => 
   const late = new Promise<FileHistoryResult>(resolve => { release = resolve })
   vi.mocked(api.files.historyPublic).mockImplementation(params => params.noteId === 'original' ? late : Promise.resolve(history(params)))
   await mount(); await vi.waitFor(() => expect(api.files.historyPublic).toHaveBeenCalledTimes(1))
-  await mount(true, 'second'); await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Preview version second-event-2"]')).not.toBeNull())
+  await mount(true, 'second'); await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Preview version 2"]')).not.toBeNull())
   await act(async () => { release(history(target())); await late })
-  expect(dom.container.querySelector('[aria-label="Preview version second-event-2"]')).not.toBeNull()
-  expect(dom.container.querySelector('[aria-label="Preview version original-event-2"]')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Preview version 2"]')).not.toBeNull()
+  expect(dom.container.textContent).toContain('second-event-2'); expect(dom.container.textContent).not.toContain('original-event-2')
 })
 
 it('keeps the newest explicit version selection when an earlier body read returns late', async () => {
   let release!: (value: FileHistoryResult) => void
   const late = new Promise<FileHistoryResult>(resolve => { release = resolve })
   vi.mocked(api.files.historyPublic).mockImplementation(params => params.eventId === 'original-event-2' ? late : Promise.resolve(history(params)))
-  await opened(); await dom.click('[aria-label="Preview version original-event-2"]'); await click('Back to activities'); await dom.click('[aria-label="Preview version original-event-1"]')
+  await opened(); await dom.click('[aria-label="Preview version 2"]'); await click('Back to activities'); await dom.click('[aria-label="Preview version 1"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Version preview"]'), dom.container.textContent ?? '').not.toBeNull())
   await vi.waitFor(() => expect(pairs).toHaveLength(1))
   await act(async () => { release(history({ ...target(), eventId: 'original-event-2', includeContent: true })); await late })
@@ -148,7 +149,7 @@ it('discards an old history read after the parent hides and reactivates the same
   expect(dom.container.querySelector('.note-version-history')).toBeNull()
   await mount(); await vi.waitFor(() => expect(dom.container.querySelector('.note-version-history__activity')).not.toBeNull())
   await act(async () => { release(history(target(), [])); await late })
-  expect(dom.container.querySelector('[aria-label="Preview version original-event-2"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Preview version 2"]')).not.toBeNull()
   expect(dom.container.textContent).not.toContain('No saved versions')
   expect(api.files.historyPublic).toHaveBeenCalledTimes(2)
 })
@@ -158,7 +159,7 @@ it('discards a hidden version body without creating diff models or changing the 
   const late = new Promise<FileHistoryResult>(resolve => { release = resolve })
   vi.mocked(api.files.historyPublic).mockImplementation(params => params.eventId ? late : Promise.resolve(history(params)))
   await opened(); const documents = useAppStore.getState().documents
-  await dom.click('[aria-label="Preview version original-event-2"]')
+  await dom.click('[aria-label="Preview version 2"]')
   await mount(false)
   await act(async () => { release(history({ ...target(), eventId: 'original-event-2', includeContent: true })); await late })
   expect(dom.container.querySelector('[aria-label="Version preview"]')).toBeNull()
@@ -177,7 +178,7 @@ it('retains the loaded window and exact original selection when history is partl
   await opened()
   expect(dom.container.textContent).toContain('History is partly unconfirmed. Older activity metadata is unavailable')
   expect(dom.container.textContent).not.toContain('No saved versions')
-  await dom.click('[aria-label="Preview version original-event-2"]')
+  await dom.click('[aria-label="Preview version 2"]')
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Older activity metadata is unavailable'))
   expect(pairs).toHaveLength(0)
   await click('Back to activities')
@@ -191,8 +192,8 @@ it('presents a selected version immediately while loading or failed, then restor
   vi.mocked(api.files.historyPublic).mockImplementation(params => params.eventId ? late : Promise.resolve(history(params)))
   await opened(); await expand('.note-version-history__identity')
   const activities = dom.container.querySelector('.note-version-history__activities')!, activity = dom.container.querySelector<HTMLDetailsElement>('.note-version-history__activity')!
-  const identity = dom.container.querySelector<HTMLDetailsElement>('.note-version-history__identity')!, opener = dom.container.querySelector<HTMLButtonElement>('[aria-label="Preview version original-event-2"]')!
-  await dom.click('[aria-label="Preview version original-event-2"]')
+  const identity = dom.container.querySelector<HTMLDetailsElement>('.note-version-history__identity')!, opener = dom.container.querySelector<HTMLButtonElement>('[aria-label="Preview version 2"]')!
+  await dom.click('[aria-label="Preview version 2"]')
   const preview = dom.container.querySelector('[aria-label="Version preview"]')
   expect(presented(preview)).toBe(true)
   expect(preview!.textContent).toContain('Reading saved version…')
@@ -217,7 +218,7 @@ it('returns from a pending selected version without letting its late body alloca
   const late = new Promise<FileHistoryResult>(resolve => { release = resolve })
   vi.mocked(api.files.historyPublic).mockImplementation(params => params.eventId ? late : Promise.resolve(history(params)))
   await opened(); const documents = useAppStore.getState().documents
-  await dom.click('[aria-label="Preview version original-event-2"]')
+  await dom.click('[aria-label="Preview version 2"]')
   await click('Back to activities')
   expect(presented(dom.container.querySelector('.note-version-history__activities'))).toBe(true)
   await act(async () => { release(history({ ...target(), eventId: 'original-event-2', includeContent: true })); await late })
@@ -232,7 +233,7 @@ it('does not make Back cancel a real history write, and keeps its unknown result
   let reject!: (reason: unknown) => void
   const applying = new Promise<void>((_resolve, fail) => { reject = fail })
   vi.mocked(useAppStore.getState().applyNoteHistory).mockImplementation(() => applying)
-  await opened(); await dom.click('[aria-label="Preview version original-event-2"]')
+  await opened(); await dom.click('[aria-label="Preview version 2"]')
   await vi.waitFor(() => expect(pairs).toHaveLength(1))
   await click('Restore this entire version…'); await click('Replace saved document')
   const back = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back to activities')!
@@ -286,7 +287,7 @@ it('keeps original events and actions usable when a valid protocol timestamp exc
   await opened()
   expect(dom.container.textContent).toContain('Time unavailable')
   expect(dom.container.textContent).toContain('Agent · Research agent')
-  expect(dom.container.querySelector('[aria-label="Preview version original-event-2"]')).not.toBeNull()
+  expect(dom.container.querySelector('[aria-label="Preview version 2"]')).not.toBeNull()
   await click('Undo this activity…'); await click('Undo selected activity')
   expect(useAppStore.getState().applyNoteHistory).toHaveBeenCalledWith(tabId, regionId, { target: target(), batchId: 'original-batch', batchLastEventId: 'original-event-2' })
 })
@@ -295,10 +296,147 @@ it('shows a shared-file deletion as an absent after document without inventing a
   const row = records()[0]!
   const deleted: NoteHistoryRecord = { ...row, operation: 'delete', source: { eventId: 'original-create-event' }, beforeContent: content('Shared content before collection'), baseRevision: noteHistoryRevision(content('Shared content before collection')), content: null, revision: null }
   vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, [deleted]))
-  await opened(); await dom.click('[aria-label="Preview version original-event-2"]')
+  await opened(); await dom.click('[aria-label="Preview version 2"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Version preview"]')?.textContent).toContain('It has no saved document after the change.'))
   expect(dom.container.textContent).toContain('File deleted')
   expect([...dom.container.querySelectorAll('button')].some(button => button.textContent === 'Restore this entire version…')).toBe(false)
   expect(pairs).toHaveLength(0)
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+})
+
+it.each([5, 50])('reads only four requested versions out of %i, in order, keeping a failed row previewable', async count => {
+  const rows = Array.from({ length: count }, (_, index) => ({
+    ...records()[0]!, sequence: count - index, eventId: 'version-' + index, batchId: 'batch-' + index,
+    parentEventId: index + 1 < count ? 'version-' + (index + 1) : null
+  }))
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => {
+    if (params.eventId === 'version-0') await pending
+    if (params.eventId === 'version-1') throw Error('Read failed')
+    return history(params, rows)
+  })
+  await opened()
+  const calls = vi.mocked(api.files.historyPublic).mock.calls
+  expect(calls).toEqual([[{ ...target(), limit: 50 }]])
+  await click('Summarize 4 versions')
+  expect(calls).toHaveLength(2)
+  await act(async () => { release(); await pending })
+  expect(calls.slice(1)).toEqual([0, 1, 2, 3].map(i => [{ ...target(), eventId: 'version-' + i, includeContent: true, limit: 50 }]))
+  const versions = [...dom.container.querySelectorAll('.note-version-history__revision')]
+  expect(versions[0]!.textContent).toContain('Before → After')
+  expect(versions[1]!.textContent).toContain('Summary unavailable')
+  expect(versions[2]!.textContent).toContain('Before → After')
+  expect(versions[4]!.textContent).not.toContain('Before → After')
+  expect(pairs).toHaveLength(0)
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, rows))
+  await dom.click(`[aria-label="Preview version ${count - 1}"]`)
+  await vi.waitFor(() => expect(pairs).toHaveLength(1))
+  await click('Back to activities')
+  expect(versions[1]!.textContent).toContain('Before → After')
+  expect(document.activeElement).toBe(versions[1])
+  expect(calls).toHaveLength(6)
+  if (count === 5) {
+    await click('Summarize next 1 version')
+    expect(calls).toHaveLength(7)
+    expect(calls.at(-1)![0].eventId).toBe('version-4')
+  }
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+})
+
+it.each(['hide', 'switch', 'preview'])('stops reading summaries on %s and ignores a late answer', async transition => {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => {
+    if (params.eventId === 'original-event-2') await pending
+    return history(params)
+  })
+  await opened(); await click('Summarize 2 versions')
+  if (transition === 'preview') await dom.click('[aria-label="Preview version 1"]')
+  else if (transition === 'hide') { await mount(false); await mount() }
+  else await mount(true, 'other')
+  await act(async () => { release(); await pending })
+  const ids = vi.mocked(api.files.historyPublic).mock.calls.map(([params]) => params.eventId).filter(Boolean)
+  expect(ids).toEqual(transition === 'preview' ? ['original-event-2', 'original-event-1'] : ['original-event-2'])
+  expect(dom.container.querySelectorAll('.note-version-history__headline')).toHaveLength(transition === 'preview' ? 1 : 0)
+  if (transition === 'preview') expect(dom.container.querySelector('.note-version-history__excerpts')?.textContent).toContain('After 1')
+  await mount(false)
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+})
+
+it('distinguishes the selected text change, whole version and activity tail before writing', async () => {
+  await opened(); await dom.click('[aria-label="Preview version 1"]')
+  const preview = dom.container.querySelector('[aria-label="Version preview"]')!
+  await vi.waitFor(() => expect(preview.querySelector('.note-version-history__excerpts')?.textContent).toContain('Before 1'))
+  expect(preview.querySelector('.note-version-history__excerpts')?.textContent).toContain('After 1')
+  expect(preview.textContent).toContain('whole note to version 1')
+  expect(preview.textContent).toContain('Undo versions 1–2')
+  await click('Restore this entire version…')
+  expect(preview.querySelector('[aria-label="Confirm history change"]')?.textContent).toContain('Restore version 1')
+  await click('Cancel')
+  const undo = [...preview.querySelectorAll('button')].find(b => b.textContent === 'Undo this activity…')!
+  await act(async () => undo.click())
+  const panel = preview.querySelector('[aria-label="Confirm history change"]')!
+  expect(panel.textContent).toContain('Undo versions 1–2')
+  expect(document.activeElement).toBe(panel)
+  await click('Cancel'); expect(document.activeElement).toBe(undo)
+  await act(async () => undo.click())
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+  await click('Undo selected activity')
+  expect(useAppStore.getState().applyNoteHistory).toHaveBeenCalledExactlyOnceWith(tabId, regionId, {
+    target: target(), batchId: 'original-batch', batchLastEventId: 'original-event-2'
+  })
+})
+
+it('does not present a partial activity as a single edit or proposed text as a saved outcome', async () => {
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, records(), true))
+  await opened(); await dom.click('[aria-label="Preview version 2"]')
+  const preview = () => dom.container.querySelector('[aria-label="Version preview"]')!
+  await vi.waitFor(() => expect(preview().textContent).toContain('including any outside this list'))
+  expect(preview().textContent).not.toContain('Only this edit')
+  await mount(false)
+  const rows = records(); rows[0]!.status = 'not-applied'
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, rows))
+  await opened(); await click('Summarize 2 versions')
+  expect(dom.container.querySelector('.note-version-history__revision')?.textContent).toContain('Not applied')
+  await dom.click('[aria-label="Preview version 2"]')
+  await vi.waitFor(() => expect(preview().textContent).toContain('Proposed change'))
+  expect(preview().querySelector('p')?.textContent).toBe('Version 2 only · Before → Proposed change')
+  expect(preview().querySelector('.note-version-history__choices')).toBeNull()
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+  await mount(false)
+})
+
+it('uses confirmed event status for summaries and undo eligibility and rejects swapped batch membership', async () => {
+  const rows = records()
+  rows[0]!.status = 'prepared'
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, params.eventId ? records() : rows))
+  await opened()
+  const list = dom.container.querySelector('.note-version-history__activities')!
+  expect(list.textContent).toContain('Awaiting confirmation')
+  expect(list.textContent).not.toContain('Undo this activity')
+  await click('Summarize 2 versions')
+  expect(list.textContent).not.toContain('Awaiting confirmation')
+  expect(list.textContent).toContain('Undo this activity')
+  const other = records(); other[0]!.batchId = 'another-round'
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, other))
+  await dom.click('[aria-label="Preview version 2"]')
+  const panel = dom.container.querySelector('[aria-label="Version preview"]')!
+  expect(panel.textContent).toContain('Refresh history')
+  expect(panel.querySelector('.note-version-history__choices')).toBeNull()
+  expect(pairs).toHaveLength(0)
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+})
+
+it('keeps the original comparison and choices usable when a text summary fails', async () => {
+  vi.spyOn(versionText, 'summarizeNoteVersion').mockImplementation(() => { throw Error('Text projection failed') })
+  await opened(); await dom.click('[aria-label="Preview version 1"]')
+  await vi.waitFor(() => expect(pairs).toHaveLength(1))
+  expect(pairs[0]!.modified.getValue()).toBe(content('After 1'))
+  const preview = dom.container.querySelector('[aria-label="Version preview"]')!
+  expect(preview.textContent).toContain('Text comparison unavailable')
+  expect(preview.textContent).toContain('Restore this entire version…')
+  expect(preview.textContent).toContain('Undo versions 1–2')
+  await click('Back to activities')
   expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
 })

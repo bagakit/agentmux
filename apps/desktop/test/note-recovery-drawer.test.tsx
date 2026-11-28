@@ -214,7 +214,7 @@ it('routes an explicitly selected historical body through the original confirmat
   await vi.waitFor(() => expect(drawer()!.querySelector('.note-version-history__activity')).not.toBeNull())
   expect(mounts.diff).toBe(0)
   await disclose('.note-version-history__activity')
-  await click('Preview version original-event', drawer()!)
+  await click('Preview version 1', drawer()!)
   await vi.waitFor(() => expect(drawer()!.querySelector('[aria-label="Mounted readonly comparison"]')).not.toBeNull())
   expect(api.files.historyPublic).toHaveBeenLastCalledWith({ ...target, eventId: 'original-event', includeContent: true, limit: 50 })
   expect(drawer()!.textContent).toContain(saved.content)

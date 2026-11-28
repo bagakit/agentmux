@@ -821,7 +821,7 @@ it('reads actual collected-file history from its retained trusted File occurrenc
   const response = await f.metadata.readHistory({ noteId: parsed.note.noteId, resource: { hostId: f.workspace.hostId, workspaceId: f.workspace.id, workspacePath: f.workspace.path, path } })
   const deletion = response.entries.find(value => value.operation === 'delete')!
   expect(deletion.status).toBe('committed')
-  const preview = dom.container.querySelector<HTMLButtonElement>(`[aria-label="Preview version ${deletion.eventId}"]`)
+  const preview = dom.container.querySelector<HTMLButtonElement>(`[aria-label="Preview version ${deletion.sequence}"]`)
   expect(preview).not.toBeNull(); await act(async () => preview!.click())
   await vi.waitFor(() => expect(dom.container.textContent).toContain('It has no saved document after the change.'))
   expect(dom.container.textContent).not.toContain('Restore this entire version…')
