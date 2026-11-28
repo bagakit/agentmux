@@ -19,7 +19,7 @@ if (background) {
     }
   })
 } else {
-  let reply
+  let reply, reading, line = 0
   process.stdout.write(Array.from({ length: 240 }, (_, index) => 'PROBE_' + index + '\r\n').join(''))
   process.stdin.on('data', input => {
     for (const byte of input) {
@@ -29,6 +29,19 @@ if (background) {
           process.stdout.write(hiddenReplyRecord(reply))
           reply = undefined
         }
+        continue
+      }
+      if (byte === 1 && !reading) {
+        process.stdout.write(Array.from({ length: 5_100 }, () => 'READING_' + line++ + '\r\n').join(''))
+        reading = setInterval(() => {
+          if (!process.stdout.writableNeedDrain) process.stdout.write('READING_' + line++ + '\r\n')
+        }, 100)
+        continue
+      }
+      if (byte === 2 && reading) {
+        clearInterval(reading)
+        reading = undefined
+        process.stdout.write('READING_DONE\r\n')
         continue
       }
       if (byte === hiddenQueryTrigger) {

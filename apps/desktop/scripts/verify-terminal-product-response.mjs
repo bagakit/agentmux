@@ -9,6 +9,7 @@ import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopProbeProcesses } from './probe-process.mjs'
+import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
@@ -342,9 +343,20 @@ try {
   }))
   const executable = await realpath(join(application, 'Contents/MacOS/AgentMux'))
   phase = 'open-private-desktop'
+  receipt.launchObservations = []
   const launch = desktopFixture({
     desktopRoot: payload, root, privateHome: env.HOME, environment: env, children, connections,
-    waitFor: (label, observe) => waitFor(label, observe, 25000), packagedApplication: resolve(application),
+    packagedApplication: resolve(application),
+    async waitFor(label, observe) {
+      const started = performance.now()
+      const observation = { label, budgetMs: 25_000, observed: false }
+      receipt.launchObservations.push(observation)
+      try {
+        const result = await waitFor(label, observe, observation.budgetMs)
+        observation.observed = true
+        return result
+      } finally { observation.elapsedMs = performance.now() - started }
+    },
     inheritEnvironment: false,
   })
   const probe = await launch('product')
@@ -484,6 +496,8 @@ try {
   } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
   await renderer.evaluate('productTerminalProbe.dispose()')
+  phase = 'active-terminal-reading'
+  receipt.activeReading = await verifyActiveReading({ foreground, background, renderer, sdk, view, waitFor, click, assertOutput })
   phase = 'scroll-and-return'
   await withBackgroundOutput(background, sdk, async started => {
     const originalRun = await sdk.status(foreground.runId)
