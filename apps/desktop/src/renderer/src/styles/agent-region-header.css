@@ -109,3 +109,31 @@
 .connector-header-menu__group > .connector-header-menu__action:last-child { margin-bottom: var(--sp-1); }
 .connector-header-menu__diagnostics { margin-top: var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .connector-header-menu__diagnostics summary { cursor: pointer; color: var(--text-3); }
+
+/* With both notices in a very short Region, their existing triggers share the corner band. */
+.workbench-region:has(.agent-surface[data-agent-header-placement="local"] > .continuity-supervision):has(.terminal-service-window) {
+  container: short-recovery-region / size;
+}
+@container short-recovery-region (height <= 140px) {
+  .agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision):has(.terminal-service-window) > .agent-region-header-home {
+    position: absolute;
+    top: var(--region-focus-ring-width);
+    margin-block-start: 0;
+    max-width: calc(100% - 92px);
+  }
+  .agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision):has(.terminal-service-window) > .continuity-supervision {
+    position: absolute;
+    z-index: 42;
+    inset: 0 auto auto 0;
+  }
+  .agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision):has(.terminal-service-window) > .continuity-supervision .service-disclosure__summary {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision) .terminal-service-window.session-status-float {
+    left: 54px;
+  }
+}
