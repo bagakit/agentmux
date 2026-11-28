@@ -261,7 +261,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
           } else anchorRef.current?.focus()
           return
         }
-        const target = event.target instanceof HTMLElement ? event.target : null
+        const node = event.target as Node
+        const target = node.nodeType === Node.ELEMENT_NODE ? node as Element : null
         if (target?.closest('.composer-pending__details')) return
         const focusedIndex = Number(target?.closest<HTMLElement>('[data-queue-index]')?.dataset.queueIndex ?? currentIndex)
         if (event.key === 'ArrowDown') { event.preventDefault(); move(focusedIndex + 1) }
