@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 
 module.exports = async function captureCompactDiscussion({win,read,click,frame,until,settle,result,key}) {
   const menu = '[data-focus-project-preferences]'
+  const agentMenu = '.focus-context-menu[data-state="open"]'
   const preview = '[data-prompt-preview="analyze"]'
   const editor = '[data-prompt-editor="analyze"] textarea'
   const analyze = '[data-mote-task-action-id="analyze"]'
@@ -18,6 +19,28 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
     const {x,y} = await bounds(selector)
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
   }
+  const deriveLook = selector => read(`(()=>{
+    const menu = document.querySelector(${JSON.stringify(selector)})
+    const heading = menu?.querySelector('.derive-panel__heading'), columns = menu?.querySelector('.derive-panel__columns')
+    const row = columns?.querySelector('[data-derive-previewing] > .tab-context-menu__item')
+    if (!heading || !row) return null
+    const style = getComputedStyle(row), title = getComputedStyle(heading)
+    return { width: menu.offsetWidth, columns: getComputedStyle(columns).gridTemplateColumns, heading: [title.paddingInlineStart, title.minBlockSize],
+      row: [style.fontSize, style.lineHeight, style.columnGap, style.minHeight, style.borderRadius, style.backgroundColor, style.color] }
+  })()`)
+  const openAgentMenu = async selector => {
+    const {x,y} = await bounds(selector)
+    for (const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,button:'right',x,y,clickCount:1})
+    await until('the original Agent Derive menu is visible',()=>deriveLook(agentMenu))
+    await until('Agent Derive menu has reached its resting appearance',()=>read(`(()=>{
+      const menu = document.querySelector(${JSON.stringify(agentMenu)})
+      for (let node=menu;node;node=node.parentElement) {
+        if (getComputedStyle(node).opacity !== '1' || node.getAnimations().some(animation=>animation.playState==='running')) return false
+      }
+      return true
+    })()`))
+  }
+  const closeAgentMenu = async () => { await key('Escape'); await until('original Agent menu closes',()=>read(`!document.querySelector(${JSON.stringify(agentMenu)})`)) }
   let openedAt
   const close = async () => { await key('Escape'); await until('original menu closes',()=>read(`!document.querySelector('${menu}')`)) }
   const open = async (collection=false) => {
@@ -38,9 +61,16 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.ok(selection.neighbor)
   result.scenarios.push({label:'Actual selected card beside an unselected original card',...selection})
   const deriveSource = '[data-focus-presentation-session="alpha-working"] > .focus-derive-selection input'
+  const splitIdentity = `${selected} .focus-context__position`
+  const visibleIdentity = () => read(`getComputedStyle(document.querySelector('${splitIdentity}')).visibility`)
+  await until('the original card has a rendered multi-region identity',()=>read(`Boolean(document.querySelector('${splitIdentity} .workbench-topology'))`))
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:1000,y:300})
+  assert.equal(await visibleIdentity(),'visible')
+  const titleStart = await read(`document.querySelector('${selected} .focus-context__identity strong').getBoundingClientRect().x`)
   await move(selected)
-  await until('the desktop check replaces only the original card avatar',()=>read(`getComputedStyle(document.querySelector('${selected} .focus-context__avatar--compact-content')).visibility === 'hidden'`))
   await frame('dark-derive-selection-hover-1440.png','Focus checkbox is available on hover without changing the open card','selected',true)
+  assert.equal(await visibleIdentity(),'hidden','The pointer checkbox replaces the whole workface identity')
+  assert.equal(await read(`document.querySelector('${selected} .focus-context__identity strong').getBoundingClientRect().x`),titleStart)
   await click(deriveSource)
   await until('Derive selection remains separate from the open workface', () => read(`document.querySelector('${deriveSource}')?.checked && document.querySelector('${selected}')?.classList.contains('is-selected')`))
   const checkMotion = await read(`(()=>{
@@ -64,6 +94,12 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${deriveSource}').checked && document.querySelector('${deriveSource} + span svg').getAnimations().length===0`),true)
   await frame('dark-derive-selection-keyboard-1440.png','Keyboard Focus selection with immediate feedback in reduced-motion mode','selected',true)
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[]})
+  await click('[aria-label="Task layout"]'); await click('[data-focus-layout="list"]')
+  await until('original selection remains on the compact list row',()=>read(`document.querySelector('${selected}').matches('.focus-context--list') && document.querySelector('${deriveSource}').checked`))
+  assert.equal(await visibleIdentity(),'hidden','The selected compact row shows one mark in place of the workface identity')
+  await frame('dark-derive-selection-list-1440.png','The same selected source in Focus compact list','selected')
+  await click('[aria-label="Task layout"]'); await click('[data-focus-layout="cards"]')
+  await until('the original card layout returns',()=>read(`!document.querySelector('${selected}').matches('.focus-context--list')`))
   await open()
   assert.equal(await read(`document.querySelector('${menu} .mote-task-action__recipient').textContent.includes('1 Agent')`), true)
   await click('[aria-label^="Choose recipient:"]')
@@ -96,6 +132,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
     return selected.length === 1 && selected[0].dataset.moteTaskActionId === 'analyze'
   })()`))
   await frame('dark-prompt-hover-1440.png','Pointer moves into the full prompt in the right column','menu',true)
+  const projectDerive = await deriveLook(menu)
   const hoveredText = await read(`document.querySelector('${preview} .mote-task-prompt__body').textContent`)
   assert.ok(hoveredText.length > 45,'The right column contains the full production instruction')
   result.scenarios.push({ label:'Actual Derive columns and retained hover target', ...wideLayout })
@@ -117,10 +154,23 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${editor}').value`),hoveredText)
   assert.ok(Object.values((await read('window.appearanceProof.discussionFacts()')).controls).every(value=>value===0),'Reading and editing produce no Runtime operations')
   await frame('dark-prompt-editor-1440.png','The explicit edit button opens a focused editor without sending','menu',true)
-  await close();win.setContentSize(420,900);await read("window.appearanceProof.theme('light')");await settle()
+  await close()
+  await openAgentMenu(selected)
+  const agentDerive = await deriveLook(agentMenu)
+  await frame('dark-derive-agent-1440.png','Agent menu uses the same title, action density and reading layout as its project','agent-menu')
+  assert.deepEqual(agentDerive,projectDerive,'Both Focus menus use the same measured title, width, columns and active row')
+  result.scenarios.push({label:'Matched Focus Agent and project Derive geometry',agentDerive,projectDerive})
+  await closeAgentMenu()
+  win.setContentSize(420,900);await read("window.appearanceProof.theme('light')");await settle()
   await click(selected)
   await until('narrow selected original card is reachable',()=>read(`(()=>{const e=document.querySelector('${selected}'),r=e.getBoundingClientRect();return e.classList.contains('is-selected')&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`))
   await frame('light-selected-cards-420.png','Actual selected card remains distinct in the narrow original board','selected')
+  await openAgentMenu(selected)
+  const narrowAgent = await deriveLook(agentMenu)
+  assert.equal(narrowAgent.columns.split(' ').length,1,'The narrow viewport stacks the Derive reading pane')
+  assert.ok(narrowAgent.width<=420-16,'Narrow Agent menu stays within the real window')
+  await frame('light-derive-agent-420.png','Narrow Agent menu retains the stacked action and reading section','agent-menu')
+  await closeAgentMenu()
   await open()
   await click('[aria-label="Project appearance"]')
   await until('personal preference editor explicitly expanded',()=>read(`Boolean(document.querySelector('${menu} [data-focus-project-appearance]'))`))
@@ -157,10 +207,10 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
     return {inputWidth:getComputedStyle(input).width,labelWidth:getComputedStyle(label).width,hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===input}
   })()`)
   result.scenarios.push({label:'Focus checkbox touch hit area', ...selectionTarget, ...touchCheckbox})
-  assert.ok(selectionTarget.width>26 && touchCheckbox.hit,'The native checkbox has a larger, reachable touch target: '+JSON.stringify({ ...selectionTarget, ...touchCheckbox }))
+  assert.ok(selectionTarget.width>=44 && touchCheckbox.hit,'The native checkbox has a 44 px touch target: '+JSON.stringify({ ...selectionTarget, ...touchCheckbox }))
   await tap(selectionTarget)
   await until('touch selects the original card for Derive only',()=>read(`document.querySelector('${deriveSource}')?.checked && document.querySelector('${selected}')?.classList.contains('is-selected')`))
-  assert.equal(await read(`getComputedStyle(document.querySelector('${selected} .focus-context__avatar')).visibility`),'visible','Touch keeps the original Agent avatar in its own slot')
+  assert.equal(await visibleIdentity(),'visible','Touch keeps the original multi-region identity in its own slot')
   await until('the checked glyph reaches its touch resting state',()=>read(`document.querySelector('${deriveSource} + span svg').getAnimations().length===0`))
   await frame('dark-derive-selection-touch-420.png','The touch checkbox leaves the source identity visible','selected',true)
   await tap(selectionTarget)

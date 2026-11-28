@@ -5,7 +5,7 @@ import { formatSpaceAddress } from '@agentmux/core/sharing'
 import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore, agentRegionLocationsKnown, agentRegionLocationBindings, agentRegionExecution } from '../../../src/renderer/src/store'
-import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { SCRATCH_WORKSPACE_ID } from '../../../src/shared/contracts'
 import { directoryIdentity, homeZoneId } from '../../../src/shared/space-addresses'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -51,6 +51,11 @@ for (const topic of [originalTopic, secondTopic]) {
 sessions.push({ ...sample, id: 'organization-second-task', label: 'Read the latest implementation evidence', workspacePath: secondTopic.directoryPath,
   control: { ...sample.control, agentSessionId: 'organization-second-task', run: { runId: 'original-second-topic-run' } } })
 const tabs = { ...before.tabs }, layouts = { ...before.layouts }
+if (fixtureMode === '--group-compact') {
+  tabs.original = addWorkbenchRegion(tabs.original, 'original-region', 'right', {
+    kind: 'agent', phase: 'attached', workspaceId: alpha.id, sessionId: 'alpha-attention', regionId: 'original-sibling-region'
+  })
+}
 const secondTab = createWorkbenchTab('organization-second-tab', { kind: 'agent', phase: 'attached', workspaceId: scratch.id, sessionId: 'organization-second-task', regionId: 'organization-second-region' })
 tabs[secondTab.id] = secondTab
 layouts[scratch.id] = { ...layouts[scratch.id], groups: layouts[scratch.id].groups.map((group, index) => index === 0 ? { ...group, tabOrder: [...group.tabOrder, secondTab.id] } : group) }
