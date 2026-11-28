@@ -151,6 +151,37 @@ it('hides original additional step shells and a pure system process without regr
   for (const control of f.controls) expect(control).not.toHaveBeenCalled()
 })
 
+it('keeps a reply disclosure under the pointer when focus enters a peer of a hidden system group', async () => {
+  const f = await nativeHistoryFixture('codex', root => jsonl([
+    { type: 'session_meta', payload: { id: 'native-main', cwd: root } },
+    ...['task_started', 'task_complete'].map((type, index) => ({ type: 'event_msg',
+      timestamp: new Date(1000 + index * 2000).toISOString(), payload: { id: type, type, turn_id: 'turn' } }))
+  ]), { agentSessionId: sid }); closes.push(f.close)
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'reply', agentSessionId: sid,
+    kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Observation',
+    content: 'The original recorded reply.', createdAt: 2000, updatedAt: 2000 } })
+  const result = consumeConversationWindowPage(await settledConversationOpening(input => f.client.readAgentConversation(input),
+    { hostId: 'local', agentSessionId: sid, processDetails: 'outline' }))
+  if (result.kind !== 'complete') throw Error('Expected the original reading window')
+  const value = projectConversationWindow(result.snapshot)
+  const child = vi.fn()
+  await draw({ ...value, page: value.historyPage ?? null }, { outline: result.snapshot.outline, openProcessGroup: child }, 'simple')
+  const toggle = host.querySelector<HTMLButtonElement>('[data-captured-reply-observation="reply"] .conversation-reply-observation__toggle')!
+  expect(toggle).not.toBeNull()
+  expect(toggle.closest('[hidden], [inert]')).toBeNull()
+  const owner = toggle.closest('.native-process-observation')!
+  expect(owner).not.toBeNull()
+  expect(owner.hasAttribute('data-no-visible-process')).toBe(true)
+  await act(async () => toggle.focus())
+  expect(document.activeElement).toBe(toggle)
+  expect(owner.hasAttribute('data-no-visible-process'), 'focusing the reply must not insert a process header above it').toBe(true)
+  await act(async () => toggle.click())
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(owner.querySelector('.conversation-reply-observation__body')?.textContent).toContain('The original recorded reply.')
+  expect(child).not.toHaveBeenCalled()
+  for (const control of f.controls) expect(control).not.toHaveBeenCalled()
+})
+
 it('keeps original per-record usage visible when its raw system record is hidden in a mixed-source process', async () => {
   const f = await nativeHistoryFixture('codex', root => jsonl([
     { type: 'session_meta', payload: { id: 'native-main', cwd: root } },
