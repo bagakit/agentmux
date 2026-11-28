@@ -51,11 +51,9 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&
       intent?.message?.authorHuman === true && intent.prompt === text && isDeepStrictEqual(intent.textInputSource, source)
     const recordedImages = native?.images ?? []
-    const originalText = item.contentParts.length === 1 && recordedImages.length === 0
-    const originalImages = item.contentParts.length === 1 + recordedImages.length && recordedImages.length > 0 &&
-      item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
-      sameInputImages(intent?.message, recordedImages, key, ref.hostId)
-    if (adopted && (originalText || originalImages)) {
+    if (adopted && item.contentParts.length === 1 + recordedImages.length &&
+        item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
+        sameInputImages(intent.message, recordedImages, key, ref.hostId)) {
       return { ...original, conversation: { ...conversation,
         nativeInput: { source, semanticItemId: item.id, clientCorrelation: frame.inputReference, textMessage: true }, adoptedInput: { key } } }
     }
