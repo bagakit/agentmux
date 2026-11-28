@@ -30,7 +30,7 @@ export function readDirectoryRows(db: DatabaseSync, hostId: string): AgentSessio
     LEFT JOIN captured_record_heads h ON h.session_id=d.id AND h.epoch=s.epoch AND h.record_id=(
       SELECT record_id FROM captured_record_heads WHERE session_id=d.id AND epoch=s.epoch
         AND activity=0 AND kind='user_message' ORDER BY first_sequence LIMIT 1)
-    LEFT JOIN captured_record_versions v ON v.session_id=d.id AND v.epoch=s.epoch AND v.sequence=h.latest_sequence` : ''
+    LEFT JOIN captured_record_versions v ON v.session_id=d.id AND v.epoch=s.epoch AND v.sequence=h.latest_sequence AND typeof(v.item_json)='text'` : ''
   const title = captured ? "json_extract(v.item_json,'$.directoryPromptTitle')" : 'NULL'
   const prompt = captured ? `CASE WHEN json_type(v.item_json,'$.directoryPromptTitle') IS NULL
     AND COALESCE(json_extract(v.item_json,'$.contentEligibility'),'') NOT IN ('private','unconfirmed')

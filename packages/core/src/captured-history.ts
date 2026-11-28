@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { capturedOrderCut, retainCapturedOrderFact, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
+import { capturedOrderCut, decodeCapturedRetirement, encodeCapturedRetirement, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -102,8 +102,10 @@ function accepted(db: DatabaseSync, id: string): StreamRow {
 }
 function decode(row: Record<string, unknown>): AgentCapturedTimelineRecord {
   const header = { firstSequence: Number(row.first_sequence), sequence: Number(row.sequence), revision: String(row.revision) };
-  return row.item_json === 'null' || row.item_json === null ? { ...header, item: null, recordId: String(row.record_id) }
-    : { ...header, item: normalizeAgentTimelineItem(JSON.parse(String(row.item_json))) };
+  const body = row.item_json;
+  if (body instanceof Uint8Array) decodeCapturedRetirement(body, header.firstSequence);
+  return body === 'null' || body === null || body instanceof Uint8Array ? { ...header, item: null, recordId: String(row.record_id) }
+    : { ...header, item: normalizeAgentTimelineItem(JSON.parse(String(body))) };
 }
 function decodeHead(row: Record<string, unknown>) {
   const record = decode(row);
@@ -176,11 +178,10 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const itemJson = encodeCapturedDirectoryItem(db, id, stream.epoch, item);
   // Free eligible overflow pages before allocating the replacement. The original
   // write transaction rolls the retirement back if the replacement cannot commit.
-  const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter &&
-    retainCapturedOrderFact(db, id, stream.epoch, head.sequence, head.firstSequence, head.item)
+  const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter
   if (retire) {
-    db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
-      .run(id, stream.epoch, head.sequence);
+    db.prepare('UPDATE captured_record_versions SET item_json=? WHERE session_id=? AND epoch=? AND sequence=?')
+      .run(encodeCapturedRetirement(head.item, head.firstSequence), id, stream.epoch, head.sequence);
   }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, itemJson);
@@ -260,10 +261,10 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     try {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()) {
         // No matched projection: the ordinary body travels in the same result set.
-        // For matched versions SQLite obtains octet_length from the record header.
-        // An older writer may have left a valid-looking projection over a retired body.
+        // SQLite distinguishes retired values by record-header type or legacy short length.
+        // A stale projection cannot replace a retired original body.
         rows = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,p.header_json,p.header_revision,
-          CASE WHEN p.sequence IS NULL OR octet_length(v.item_json)<=4 THEN v.item_json END AS item_json
+          CASE WHEN p.sequence IS NULL OR typeof(v.item_json)='blob' OR octet_length(v.item_json)<=4 THEN v.item_json END AS item_json
           FROM ${from} LEFT JOIN captured_process_headers p ON p.session_id=v.session_id AND p.epoch=v.epoch
             AND p.sequence=v.sequence AND p.record_id=v.record_id AND p.revision=v.revision
           WHERE ${where}`).all(...parameters)

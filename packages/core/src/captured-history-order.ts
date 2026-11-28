@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
@@ -9,10 +10,7 @@ export type CapturedOrderPosition = readonly (readonly [lane: string, position: 
 type Capture = { epoch: string; sequence: number }
 type IndexCut = { baseline: number; indexed_through: number }
 type OrderFact = { lane: string; position: number; recordedAt: number | null }
-const retiredOrderSchema = `CREATE TABLE IF NOT EXISTS captured_retired_order (
- session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
- lane TEXT NOT NULL, position INTEGER NOT NULL, recorded_at REAL,
- PRIMARY KEY(session_id,epoch,sequence))`
+const retiredOrderTag = 'amux-captured-order-v1'
 const orderingSchema = `
  CREATE TABLE IF NOT EXISTS captured_order_cuts (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, baseline INTEGER NOT NULL, indexed_through INTEGER NOT NULL,
@@ -41,28 +39,31 @@ function orderOf(item: Pick<AgentTimelineItem, 'inputOrigin' | 'createdAt'>, fir
     recordedAt: conversationOrderTime(item.createdAt) ?? null }
 }
 
-/** Retiring a body keeps its original position evidence beside the original version header. */
-export function retainCapturedOrderFact(db: DatabaseSync, id: string, epoch: string, sequence: number,
-  first: number, item: AgentTimelineItem): boolean {
-  const order = orderOf(item, first)
-  try {
-    db.exec(retiredOrderSchema)
-    const written = db.prepare('INSERT INTO captured_retired_order VALUES (?,?,?,?,?,?)')
-      .run(id, epoch, sequence, order.lane, order.position, order.recordedAt)
-    if (Number(written.changes) !== 1) throw failure()
-    return true
-  } catch (cause) {
-    if (!db.isTransaction) throw cause
-    process.emitWarning(`Retained original version ${id}/${epoch}/${sequence}: ${String(cause)}`,
-      { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_RETIREMENT_DEFERRED' })
-    return false
+/** The original version's body replacement retains only its ordering evidence. */
+export function encodeCapturedRetirement(item: AgentTimelineItem, first: number): Buffer {
+  const { lane, position, recordedAt } = orderOf(item, first)
+  return Buffer.from(JSON.stringify([retiredOrderTag, lane, position, recordedAt]))
+}
+
+export function decodeCapturedRetirement(value: Uint8Array, first: number): OrderFact {
+  let fields: unknown
+  try { fields = JSON.parse(Buffer.from(value).toString('utf8')) }
+  catch { throw new AgentMuxError('The original captured retirement marker is invalid.', 'INVALID_AGENT_TIMELINE') }
+  if (Array.isArray(fields) && fields.length === 4) {
+    const [tag, lane, position, recordedAt] = fields
+    if (tag === retiredOrderTag && typeof lane === 'string' && Number.isSafeInteger(position) && position > 0 &&
+        (lane !== '' || position === first) &&
+        (recordedAt === null || typeof recordedAt === 'number' && conversationOrderTime(recordedAt) !== undefined))
+      return { lane, position, recordedAt }
   }
+  throw new AgentMuxError('The original captured retirement marker is invalid.', 'INVALID_AGENT_TIMELINE')
 }
 
 function orderOfVersion(row: Record<string, unknown>, id: string, first: number): OrderFact | undefined {
-  if (row.item_json === 'null') {
-    if (typeof row.lane !== 'string' || typeof row.position !== 'number') return
-    return { lane: row.lane, position: row.position, recordedAt: typeof row.recorded_at === 'number' ? row.recorded_at : null }
+  if (row.item_json === 'null') return
+  if (row.item_json instanceof Uint8Array) {
+    try { return decodeCapturedRetirement(row.item_json, first) }
+    catch (cause) { throw failure(cause) }
   }
   const item = JSON.parse(String(row.item_json)) as AgentTimelineItem | null
   if (!item || item.id !== row.record_id || item.agentSessionId !== id) throw failure()
@@ -132,17 +133,13 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
 // Replay only the original versions between the last confirmed root and this operation's cut.
 function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, existing: IndexCut,
   tree: CapturedOrderTree, root: CapturedOrderRoot): boolean {
-  db.exec(retiredOrderSchema)
-  const missing = db.prepare(`SELECT v.sequence,v.record_id,v.item_json,h.first_sequence,f.lane,f.position,f.recorded_at
+  const missing = db.prepare(`SELECT v.sequence,v.record_id,v.item_json,h.first_sequence
     FROM captured_record_versions v LEFT JOIN captured_record_heads h
       ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
-    LEFT JOIN captured_retired_order f ON f.session_id=v.session_id AND f.epoch=v.epoch AND f.sequence=v.sequence
     WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
     .iterate(id, stream.epoch, existing.indexed_through, stream.sequence)
-  const priorVersion = db.prepare(`SELECT v.record_id,v.item_json,f.lane,f.position,f.recorded_at
-    FROM captured_record_versions v LEFT JOIN captured_retired_order f
-      ON f.session_id=v.session_id AND f.epoch=v.epoch AND f.sequence=v.sequence
-    WHERE v.session_id=? AND v.epoch=? AND v.record_id=? AND v.sequence<? ORDER BY v.sequence DESC LIMIT 1`)
+  const priorVersion = db.prepare(`SELECT record_id,item_json FROM captured_record_versions
+    WHERE session_id=? AND epoch=? AND record_id=? AND sequence<? ORDER BY sequence DESC LIMIT 1`)
   let confirmed = existing.indexed_through
   let unknownOrder = false
   for (const version of missing) {
