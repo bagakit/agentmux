@@ -16,7 +16,7 @@ let root: Root, host: HTMLDivElement
 const copyText = vi.fn<ClientUiPlatform['copyText']>(async () => true)
 const platform: ClientUiPlatform = { copyText, overlayContainer: () => document.body, bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); copyText.mockClear(); host = document.createElement('div'); document.body.append(host); root = createRoot(host) })
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+afterEach(async () => { getSelection()?.removeAllRanges(); await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function render(item: AgentTimelineItem, read: boolean, nativeSource = true, nativeText?: string) {
   await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationView sessionId={sid} executionHostId="remote-route" page={nativeSource ? page(read, nativeText) : null} timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: 1, items: [item] }} /></ClientUiProvider>))
   const expand = host.querySelector<HTMLButtonElement>('[data-captured-reply-observation] button[aria-expanded="false"]')
@@ -90,12 +90,20 @@ it('preserves the original focus and body when a later snapshot joins, without h
   const firstButton = host.querySelector<HTMLButtonElement>('[data-captured-reply-observation="hook"] button')!
   await act(async () => { firstButton.focus(); firstButton.click() })
   const body = host.querySelector('[data-captured-reply-observation="hook"] .log-turn__body')!
+  const selection = getSelection()!, range = document.createRange()
+  range.selectNodeContents(body)
+  selection.addRange(range)
+  const synchronousSelection = vi.spyOn(selection, 'isCollapsed', 'get')
   await draw([first, second, failure, third])
   const summary = host.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
   expect(summary.textContent).toContain('2 条')
   expect(summary.getAttribute('aria-expanded')).toBe('true')
   expect(host.querySelector('[data-captured-reply-observation="hook"] .log-turn__body')).toBe(body)
   expect(document.activeElement).toBe(firstButton)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(synchronousSelection).not.toHaveBeenCalled()
+  synchronousSelection.mockRestore()
+  await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
 
   await act(async () => { summary.focus(); summary.click() })
   expect(body.closest('[hidden]')).not.toBeNull()
