@@ -275,6 +275,8 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 相邻的 `process` 并不自动构成一个业务回合，未知的回合也不从标题、时间或工具名补齐。展示定位以统一记录身份进入，raw 引用经贡献映射回该记录；canonical event、源记录与 DOM key 分别表达。合并贡献使代表记录或事件的身份变化时，只沿 Core 的关系保持阅读连续性，不以正文相同猜测同一个节点。折叠选择属于统一记录或稳定的过程身份。过程组节点以 `data-conversation-process-members` 公布客户端已接纳的成员及其原记录引用。Core outline 的折叠组先呈现摘要，成员按需经原组读取进入呈现序列。时间尺消费已有的记录坐标；点击已加载记录的时间点时，沿同一身份先显露所在的过程组与步骤，再定位记录。未披露的原记录定位沿 Core 的组与成员位置。历史范围入口消费同一普通读窗，可在没有时间尺坐标时继续有界补读。
 
+Desktop 时间尺将 [ConversationView](../../packages/client-ui/src/components/ConversationView.tsx) 已提交的序列与 [ConversationOutlineGroup](../../packages/client-ui/src/components/ConversationOutlineGroup.tsx) 当前接纳的子页关联。原组持有按位置索引的步骤与组内顺序，时间尺沿该顺序以组版本和原记录引用投影记录点。选择记录点由原组核对位置和引用后展开，DOM 只用于确认并定位已通过核对的呈现。组换版或阅读面释放撤下对应记录点。已展开的旧页与精确正文沿原读取所有者保留，公共组和正文协议见[过程分组](../specs/conversation-protocol.md#process-outline-and-group-pages)。
+
 相邻回复快照由共享客户端在当前呈现序列内一次扫描确定批次，同一批只求一次展开状态。批次借用原记录的稳定键，各原件保持自己的节点与定位。这个派生只消费当前行和披露选择，不扩大 Core 读窗或另存消息。
 
 ### 一个阅读位置的呈现事务
