@@ -369,6 +369,35 @@ describe('Native replacement review', () => {
     expect(upgradeCall).not.toHaveBeenCalled()
   })
 
+  it('reveals the exact reviewed Runs and Session bindings even when a new check returns the same counts', async () => {
+    const next = replacementCheck([
+      { runId: 'run-a-next', agentSessionId: 'agent-b' },
+      { runId: 'run-b', agentSessionId: 'agent-a-next' },
+      { runId: 'run-c-next', agentSessionId: null }
+    ])
+    checkCall.mockResolvedValueOnce(replacementCheck()).mockResolvedValueOnce(next)
+    await render()
+    for (const runs of [ending, next.nativeReplacement!.ending]) {
+      await review()
+      const block = dom.container.querySelector('[data-upgrade-native-replacement]')!
+      const details = block.querySelector('details')!
+      expect(details.open).toBe(false)
+      expect(details.querySelector('code')).toBeNull()
+      await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+      const rows = Array.from(details.querySelectorAll('dl > div'), row => ({
+        kind: row.querySelector('dt')!.textContent,
+        ids: Array.from(row.querySelectorAll('code'), code => code.textContent)
+      }))
+      expect(rows).toEqual(runs.map(({ runId, agentSessionId }) => agentSessionId === null
+        ? { kind: 'Terminal', ids: [runId] } : { kind: 'Agent Session', ids: [agentSessionId, runId] }))
+      expect(upgradeCall).not.toHaveBeenCalled()
+      if (runs === ending) { await dom.click('[data-upgrade-cancel]'); await dom.click('[data-upgrade-refresh]') }
+    }
+    await confirm()
+    expect(checkCall).toHaveBeenCalledTimes(2)
+    expect(upgradeCall).toHaveBeenCalledExactlyOnceWith(host, next.expected, expect.any(String))
+  })
+
   it('Escape and Cancel leave the reviewed replacement without upgrading', async () => {
     checkCall.mockResolvedValue(replacementCheck())
     await render(); await review()
@@ -385,6 +414,7 @@ describe('Native replacement review', () => {
     const block = dom.container.querySelector('[data-upgrade-native-replacement]')!
     expect(block.querySelector('[data-upgrade-ending]')!.textContent).toBe('No processes are running on Build server, so nothing ends. Sessions, their history and the Runtime identity are kept.')
     expect(block.querySelector('.host-upgrade__observation')).toBeNull()
+    expect(block.querySelector('details')).toBeNull()
     const confirmButton = block.querySelector<HTMLButtonElement>('[data-upgrade-confirm]')!
     expect(confirmButton.className).toBe('primary-button')
     expect(confirmButton.textContent).toBe('Upgrade Core and Native Runtime')
