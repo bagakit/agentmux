@@ -17,7 +17,12 @@ const native = 'Contents/Resources/app/node_modules/@agentmux/core'
 const vendor = join(native, 'vendor/ctxmux', platform)
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
-const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false }))
+const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
+  failAppInstallAt: '', workspace: 'original-workspace' }))
+const hostStopFailure = 'Private Semantic Host shutdown failed.'
+const appInstallFailure = 'Private candidate App directory installation failed.'
+const originalLaunchFailure = 'Private original App relaunch failed.'
+const draftDigest = 'd'.repeat(64)
 
 // The Native owners, socket identity, signature checks, package staging, state
 // locks and swaps all run for real. Only the private GUI/semantic observations
@@ -31,21 +36,39 @@ vi.mock('../scripts/package-process-scope.mjs', async original => ({
 }))
 vi.mock('../scripts/package-semantic-host.mjs', () => ({
   prepareSemanticHostReload: async () => null,
-  stopSemanticHostForInstall: async () => {},
+  stopSemanticHostForInstall: async () => {
+    if (gui.failHostStop) throw new Error(hostStopFailure)
+  },
   confirmSemanticHostReload: async () => {}
 }))
 vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
   ...await original<typeof import('../scripts/package-runtime-upgrade.mjs')>(),
-  observeUiClient: async (app: string) => ({
-    main: { pid: gui.pid, package: await readPackageIdentity(app),
-      renderer: { identity: { shell: 'private-shell', ctxmux: 'private-native' } } },
-    workbench: { loading: false }
-  })
+  observeUiClient: async (app: string) => {
+    const path = join(dirname(app), 'test-workbench')
+    return {
+      schema: 'agentmux.desktop-client-observation.v1',
+      main: { pid: gui.pid, package: await readPackageIdentity(app), runtimes: [],
+        storage: { spatialRevision: 1, userState: { path, availability: 'present', contentDigest: draftDigest,
+          sizeBytes: 1, diskDurability: 'confirmed', confirmedAt: 1, lastFailure: null,
+          lastConfirmedWrite: { path, contentDigest: draftDigest, sizeBytes: 1, diskDurability: 'confirmed', confirmedAt: 1 } } },
+        renderer: { kind: 'bundled', id: 'a'.repeat(64), identity: { shell: 'private-shell', ctxmux: 'private-native' } } },
+      workbench: { loading: false, startupProgress: { step: 'layout' }, activeWorkspaceId: gui.workspace, mainSurface: 'workbench',
+        desktop: null, focus: { executionSessionId: null, pmoSessionId: null }, tabs: [], layouts: {},
+        persistence: { userStatePending: false, userStateContentDigest: draftDigest, spatial: { aligned: true, revision: 1 } } }
+    }
+  }
 }))
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      const [source, destination] = args.map(String)
+      if (destination === gui.failAppInstallAt && source.startsWith(join(dirname(destination), '.AgentMux.install-'))) {
+        throw new Error(appInstallFailure)
+      }
+      return actual.rename(...args)
+    },
     open: async (...args: Parameters<typeof actual.open>) => {
       const file = await actual.open(...args)
       if (String(args[0]) === gui.failureAfterExchange) {
@@ -79,6 +102,10 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     gui.pid = 0
     gui.failureAfterExchange = ''
     gui.failAfterLaunch = false
+    gui.failHostStop = false
+    gui.failAppInstallAt = ''
+    gui.workspace = 'original-workspace'
+    vi.restoreAllMocks()
     for (const child of processes) await stop(child)
     processes.clear()
     vi.unstubAllEnvs()
@@ -183,12 +210,13 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       await writeFile(reviewPath, text)
       return installApplication(newApp, { homeDirectory: home, launch, reviewedRuntime: { path: reviewPath, text }, ...options })
     }
-    async function repair(operationId: string, beforeInstall?: () => Promise<void>, expectedReviewDigest?: string) {
+    async function repair(operationId: string, beforeInstall?: () => Promise<void>, expectedReviewDigest?: string,
+      installerOptions?: Parameters<typeof installApplication>[1]) {
       await writeFile(reviewPath, JSON.stringify(review))
       return repairInstalledRuntime(reviewPath, operationId, { homeDirectory: home, expectedReviewDigest,
         install: async (app: string, options: Parameters<typeof installApplication>[1]) => {
           await beforeInstall?.()
-          return installApplication(app, { ...options, launch })
+          return installApplication(app, { ...options, launch, ...installerOptions })
         } })
     }
     async function readRepair(operationId: string) {
@@ -259,6 +287,65 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       transaction: { ui: { status: 'restored' }, native: { status: 'unchanged' } } })
     await expect(f.readRepair('exchange-failure')).resolves.toMatchObject({ operationId: 'exchange-failure',
       status: 'settled', ui: { status: 'restored' }, native: { status: 'unchanged' } })
+    await f.originalIsKept()
+    await daemon(f.sourceApp, f.socket, f.state)
+    const client = new f.old.CtxmuxClient({ socketPath: f.socket })
+    expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
+    await expectReplay(client, f.run.id)
+  }, 30_000)
+
+  it.each([
+    ['relaunch fails', { stage: 'relaunch-original-app', reason: originalLaunchFailure },
+      'Reopening the original App could not be confirmed.'],
+    ['relaunch fails after the candidate directory could not be installed', {
+      stage: 'relaunch-original-app', reason: originalLaunchFailure
+    }, 'Reopening the original App could not be confirmed.'],
+    ['workbench verification fails', { stage: 'observe-original-workbench',
+      reason: 'The original workbench, Region descriptors or focus have not been restored.' },
+      'The reopened workbench could not be verified.'],
+    ['workbench is restored', null, '']
+  ] as const)('keeps the pre-cutover failure when the original App %s', async (outcome, recoveryFailure, context) => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const originalApp = await lstat(f.oldApp)
+    const appInstallFailed = outcome === 'relaunch fails after the candidate directory could not be installed'
+    const operationId = 'pre-cutover-' + (appInstallFailed ? 'install-candidate-app' : recoveryFailure?.stage ?? 'restored')
+    gui.pid = 4101
+    if (appInstallFailed) gui.failAppInstallAt = f.oldApp
+    else gui.failHostStop = true
+    const quit = vi.fn(async () => {
+      gui.pid = 0
+      return { wasRunning: true, pids: [4101], admissions: [] }
+    })
+    const launch = vi.fn(async (_app: string) => {
+      if (recoveryFailure?.stage === 'relaunch-original-app') throw new Error(originalLaunchFailure)
+      gui.pid = 4102
+      if (recoveryFailure?.stage === 'observe-original-workbench') {
+        gui.workspace = 'different-workspace'
+        let now = Date.now()
+        vi.spyOn(Date, 'now').mockImplementation(() => now += 300_000)
+      }
+      return [gui.pid]
+    })
+    const failure = appInstallFailed
+      ? { stage: 'install-candidate-app', reason: appInstallFailure }
+      : { stage: 'stop-semantic-host', reason: hostStopFailure }
+    const uiStatus = recoveryFailure ? 'unknown' : 'restored'
+    await expect(f.repair(operationId, undefined, undefined, { quit, launch })).rejects.toMatchObject({
+      message: failure.reason, transaction: { native: { status: 'unchanged' }, ui: { status: uiStatus, failure } }
+    })
+    const receipt = await f.readRepair(operationId)
+    expect(receipt).toMatchObject({ operationId, status: 'settled', native: { status: 'unchanged' },
+      ui: { status: uiStatus, failure } })
+    if (recoveryFailure) {
+      expect(receipt.ui.recoveryFailure).toEqual(recoveryFailure)
+      expect(receipt.issue).toBe(`${failure.reason} ${context} ${recoveryFailure.reason}`)
+    } else {
+      expect(receipt.ui).not.toHaveProperty('recoveryFailure')
+      expect(receipt.issue).toBe(hostStopFailure)
+    }
+    expect(quit).toHaveBeenCalledOnce()
+    expect(launch).toHaveBeenCalledExactlyOnceWith(f.oldApp)
+    expect((await lstat(f.oldApp)).ino).toBe(originalApp.ino)
     await f.originalIsKept()
     await daemon(f.sourceApp, f.socket, f.state)
     const client = new f.old.CtxmuxClient({ socketPath: f.socket })
