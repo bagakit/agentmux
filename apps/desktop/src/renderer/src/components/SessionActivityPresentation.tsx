@@ -15,6 +15,7 @@ import { SessionRegionHost } from './SessionRegionHost'
 import { OpenDestinationPopover } from './OpenDestinationBar'
 import { ConversationAnnotationNote, type AppendConversationAnnotation, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
 import { ConversationProcessSurface } from './ConversationProcessSurface'
+import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import type { ConversationSideQuestionControls } from './AgentCurrentForkControls'
 import type { ConversationQuoteBack } from '../lib/conversation-side-question'
 
@@ -109,7 +110,7 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
   return <StableWorkbenchView kind="region" homeId={`${hostId}:parked`} targetId={hostId}
     active={target.active} visible={visible} surface={target.surface} moteInputIntent={target.moteInputIntent} moteContextKey={target.moteContextKey} retainedRegionId={regionId} reference={{ ...reference, regionId }}
     onSelectRegion={() => selectRegion()}>
-    {renderFrame(<ConversationProcessSurface><SessionRegionHost arrangement="columns" className="workbench-session-region-host">
+    {renderFrame(<LoadedConversationProseScope><ConversationProcessSurface><SessionRegionHost arrangement="columns" className="workbench-session-region-host">
       <section ref={surfaceRef} className="agent-surface" data-agent-surface-mode="activity"
         data-session-presentation={hostId} aria-hidden={!visible} inert={!visible}>
         {header ?? <AgentRegionHeader name={name} executorLabel={executorLabel} sessionId={sessionId} sessionKind="agent" executionHost={executionHost}
@@ -127,6 +128,6 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
           active={visible && eligible && Boolean(onAnnotate)} {...(onAnnotate ? { onAnnotate } : {})} />
         {renderComposer ? <div className="agent-input-stack" data-input-surface="activity" hidden={!eligible} inert={!eligible}>{renderComposer(pendingLayout)}</div> : null}
       </section>
-    </SessionRegionHost></ConversationProcessSurface>, target)}
+    </SessionRegionHost></ConversationProcessSurface></LoadedConversationProseScope>, target)}
   </StableWorkbenchView>
 }

@@ -42,6 +42,7 @@ import { createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
 import { createConversationSpeakerFactsSelector, currentConversationSenderDetails, currentConversationSpeakerMetadata } from '../lib/conversation-sender-details'
 import type { LinkClickModifiers } from '@agentmux/client-ui/components/AgentMarkdown'
 import { AgentSessionComposer } from './AgentSessionComposer'
+import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import { ConversationProcessSurface, ConversationProcessDockSlot } from './ConversationProcessSurface'
 import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
 import { ConversationAnnotationNote, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
@@ -114,11 +115,11 @@ function PrimarySessionSurface({ surfaceRef, mode, composer, children }: {
   children: ReactNode
 }) {
   const inputMode = mode === 'terminal' || mode === 'activity' ? mode : undefined
-  return <ConversationProcessSurface><section ref={surfaceRef} className="agent-surface" data-agent-surface-mode={mode}>
+  return <LoadedConversationProseScope><ConversationProcessSurface><section ref={surfaceRef} className="agent-surface" data-agent-surface-mode={mode}>
     {children}
     {composer ? <div className={inputMode ? 'agent-input-stack' : 'agent-input-stack--connecting'} data-input-surface={inputMode}
       aria-label={inputMode === 'terminal' ? 'Agent input channel' : undefined}>{composer}</div> : null}
-  </section></ConversationProcessSurface>
+  </section></ConversationProcessSurface></LoadedConversationProseScope>
 }
 
 // Stable callbacks must not share the render context that owns a full Session.
@@ -1376,7 +1377,7 @@ export function SessionPane({
     ...(!inlineHistory && historyOpen ? { onClose: closeHistory, returnLabel: pendingAgentRestore ? 'Session' : viewMode === 'terminal' ? 'Terminal' : 'Activity' } : {})
   } : undefined
   const activityProps: ComponentProps<typeof ActivityView> = {
-    sessionId: session.kind === 'agent' ? session.control.agentSessionId : session.id, onReadingSpeakers,
+    sessionId: session.kind === 'agent' ? session.control.agentSessionId : session.id, onReadingSpeakers, inspectLoadedProse: true,
     ...(session.kind === 'agent' ? { executionHostId: session.control.hostId, ...(conversationReading ? { conversationReading } : {}) } : {}),
     ...(restorePresentation ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{restorePresentation.title}</strong><span>{restorePresentation.detail}</span></div> } : {}),
     ...(!restorePresentation && recoverableFrontendNotice ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{recoverableFrontendNotice.title}</strong><span>{recoverableFrontendNotice.detail}</span></div> } : {}),

@@ -1,14 +1,55 @@
 import { getModalOverlayContainer, ModalAttachmentDismissal } from '@agentmux/client-ui/components/Modal'
 import { useWorkbenchDocument } from '../lib/workbench-document'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { Button } from '@agentmux/client-ui/components/Button'
 import type { AgentContextWindowUsage, AgentTurnUsage } from '@agentmux/core'
+import type { ConversationRef } from '@agentmux/core/conversation'
 import { contextUsedPercent, formatTokenCount } from '../lib/agent-usage'
+import { LoadedConversationProseContext, type LoadedProse } from '../lib/loaded-conversation-prose'
 import { AgentUsageDetails } from './AgentUsageDetails'
 
 const ThemeObjectPerformanceIcon = semanticIconComponent('object.performance')
+const DisclosureIcon = semanticIconComponent('navigation.disclosure')
+const GoToIcon = semanticIconComponent('navigation.forward')
 
+function LoadedProseDetails({ conversation, onLocated }: { conversation: ConversationRef; onLocated(): void }) {
+  const reader = useContext(LoadedConversationProseContext)
+  const id = useId()
+  const [entries, setEntries] = useState<LoadedProse[] | null>(null)
+  const [unavailable, setUnavailable] = useState(false)
+  const currentReader = () => {
+    const current = reader?.current
+    return current?.hostId === conversation.hostId && current.agentSessionId === conversation.agentSessionId ? current : null
+  }
+  function toggle() {
+    setUnavailable(false)
+    setEntries(entries === null ? currentReader()?.read() ?? [] : null)
+  }
+  function locate(entry: LoadedProse) {
+    if (currentReader()?.locate(entry)) onLocated()
+    else setUnavailable(true)
+  }
+  return <section className="context-loaded-prose">
+    <Button className="context-loaded-prose__toggle" aria-expanded={entries !== null} aria-controls={id} onClick={toggle}>
+      <DisclosureIcon size={12} aria-hidden="true" /> Longest loaded messages
+    </Button>
+    {entries !== null ? <div id={id} className="context-loaded-prose__results">
+      <p>Visible text in this view. Model contents unknown.</p>
+      {entries.length ? <ul className="context-loaded-prose__list">
+        {entries.map(entry => <li key={JSON.stringify(entry.reference)}><Button className="context-loaded-prose__row"
+          aria-label={`Show ${entry.kind.toLowerCase()} ${entry.position}. ${entry.characters.toLocaleString()} characters. ${entry.preview}`}
+          onClick={() => locate(entry)}>
+          <span className="context-loaded-prose__meta"><span>{entry.kind} · <span title="Position in this loaded view">#{entry.position}</span></span><span>{entry.characters.toLocaleString()} chars</span></span>
+          <span className="context-loaded-prose__preview" dir="auto">{entry.preview}</span>
+          <GoToIcon size={12} aria-hidden="true" />
+        </Button></li>)}
+      </ul> : <p>No long messages are available in this reading view.</p>}
+      {unavailable ? <p role="status">The exact message is no longer shown here. Collapse and reopen to refresh the list.</p> : null}
+    </div> : null}
+  </section>
+}
 
 /**
  * The composer's context-usage indicator: an always-visible chip carrying the one scannable number,
@@ -34,8 +75,9 @@ const ThemeObjectPerformanceIcon = semanticIconComponent('object.performance')
  * capacity or used never renders a fake 0% — it says "unavailable". used% and remaining% are derived
  * from ONE rounded number (`remaining = 100 - used`) so they always sum to 100.
  */
-export function AgentContextUsage({ usage, contextWindowUsage, source, visible = true }: { usage?: AgentTurnUsage | undefined; contextWindowUsage?: AgentContextWindowUsage | undefined; source?: string; visible?: boolean }) {
+export function AgentContextUsage({ usage, contextWindowUsage, source, conversation, visible = true }: { usage?: AgentTurnUsage | undefined; contextWindowUsage?: AgentContextWindowUsage | undefined; source?: string; conversation?: ConversationRef | undefined; visible?: boolean }) {
   const document = useWorkbenchDocument()
+  const loadedConversation = useContext(LoadedConversationProseContext)
   const cardId = useId(), anchor = `--context-${cardId.replace(/[^a-zA-Z0-9_-]/gu, '')}`
   const owner = useMemo(() => ({}), [source, visible])
   const latest = useRef(owner); latest.current = owner
@@ -113,6 +155,7 @@ export function AgentContextUsage({ usage, contextWindowUsage, source, visible =
           setOpened(event.newState === 'open' ? owner : null)
         } }}>
         <AgentUsageDetails usage={usage} contextWindowUsage={contextWindowUsage} />
+        {open && conversation && loadedConversation ? <LoadedProseDetails conversation={conversation} onLocated={() => card.current?.hidePopover()} /> : null}
       </div>
       <ModalAttachmentDismissal active={Boolean(open && card.current && getModalOverlayContainer(card.current))} targetRef={card}
         onOwnerRemoved={() => card.current?.hidePopover()}

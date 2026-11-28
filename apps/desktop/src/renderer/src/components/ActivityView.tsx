@@ -17,7 +17,8 @@ import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type ComponentProps, type KeyboardEvent, type RefObject, type WheelEvent } from 'react'
+import { inspectLoadedConversationProse, LoadedConversationProseContext, type LoadedConversationProse } from '../lib/loaded-conversation-prose'
 import type { AgentDisplayState, AgentSessionHistoryPage } from '@agentmux/core'
 import type { AgentObservation } from '@agentmux/core/agent-status'
 import type { AgentTimelineItem } from '../../../shared/contracts'
@@ -205,7 +206,7 @@ export function ActivityView({
   originalChannel,
   moteConversation = false, moteMainService = false,
   questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply,
-  renderMessageActions, renderRecordActions, renderReadingTools
+  renderMessageActions, renderRecordActions, renderReadingTools, inspectLoadedProse
 }: {
   sessionId: string
   executionHostId?: string
@@ -246,6 +247,7 @@ export function ActivityView({
   moteConversation?: boolean
   renderRecordActions?: (reference: ConversationItemRef, active: boolean, routeHostId?: string) => ReactNode
   renderReadingTools?: (active: boolean, revealLoaded: RevealConversationItem) => ReactNode
+  inspectLoadedProse?: boolean
   renderMessageActions?: (source: ConversationReplySource) => ReactNode
   questionReplyRoute?: ComponentProps<typeof ConversationView>['questionReplyRoute']
   questionReplyTarget?: ComponentProps<typeof ConversationView>['questionReplyTarget']
@@ -737,10 +739,11 @@ export function ActivityView({
   }
 
   // This same exact rendered-record owner also serves closed Sessions with no Run.
-  function locateLoadedRecord(sourceKey: string, isCurrent: () => boolean, focus = true): boolean {
+  function locateLoadedRecord(sourceKey: string, isCurrent: () => boolean, focus = true, reference?: ConversationItemRef): boolean {
     if (!readingEnabled || !feedEl?.isConnected || !isCurrent()) return false
+    const exact = reference && JSON.stringify(reference)
     const matches = Array.from(feedEl.querySelectorAll<HTMLElement>('.log-turn[data-message-source-key], .conversation-a2a-notice[data-message-source-key], .conversation-reply-observation[data-message-source-key], .conversation-original-record[data-message-source-key], [data-conversation-process-source-key], [data-deferred-process-id][data-message-source-key], [data-turn-failure-record-id][data-message-source-key]'))
-      .filter(node => node.dataset.messageSourceKey === sourceKey && (node.matches('.conversation-reply-observation') || !node.closest('.conversation-reply-observation')))
+      .filter(node => node.dataset.messageSourceKey === sourceKey && (!exact || node.dataset.conversationItemRef === exact) && (node.matches('.conversation-reply-observation') || !node.closest('.conversation-reply-observation')))
     const owners = matches.filter(node => !matches.some(parent => parent !== node && parent.contains(node)))
     if (owners.length !== 1) return false
     const node = owners[0]!
@@ -763,6 +766,20 @@ export function ActivityView({
     if (inView) setLocateRequest(current => current?.sourceKey === sourceKey ? current : { sourceKey })
     return inView
   }
+
+  const loadedProse = useContext(LoadedConversationProseContext)
+  useLayoutEffect(() => {
+    if (!loadedProse || !inspectLoadedProse || !readingActive || !feedEl || !executionHostId) return
+    const current = () => loadedProse.current === reader && feedEl.isConnected &&
+      !feedEl.closest('[hidden], [inert], [aria-hidden="true"]')
+    const reader: LoadedConversationProse = {
+      hostId: executionHostId, agentSessionId: sessionId,
+      read: () => current() ? inspectLoadedConversationProse(feedEl, conversationRecords, sessionId) : [],
+      locate: entry => locateLoadedRecord(entry.sourceKey, current, true, entry.reference)
+    }
+    loadedProse.current = reader
+    return () => { if (loadedProse.current === reader) loadedProse.current = null }
+  })
   function revealSource(sourceKey: string) {
     setLocateRequest({ sourceKey })
     if (sourceKey !== locatedMessageKey || !feedEl) return

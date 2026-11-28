@@ -20,12 +20,13 @@ export function DesktopMotePeriodConversation({ source, name, visible, onOpenOri
 }
 
 /** One exact original Session. Reading never creates, recovers or retargets it. */
-export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source, originalSessionName, openHttpLink, originalChannel }: {
+export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source, originalSessionName, openHttpLink, originalChannel, inspectLoadedProse }: {
   hostId: string; agentSessionId: string; identity: string; active: boolean
   source?: ConversationReadSource
   originalSessionName?: string
   openHttpLink?: OpenHttpLink
   originalChannel?: ComponentProps<typeof ActivityView>['originalChannel']
+  inspectLoadedProse?: boolean
 }) {
   const reference = useMemo(() => ({ hostId, agentSessionId }), [hostId, agentSessionId])
   const sourceHost = source?.hostId, runtimeId = source?.expectedRuntimeId
@@ -43,6 +44,7 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
   return <section className="mote-session-conversation" aria-label="原对话" data-mote-session-conversation={JSON.stringify(reference)}
     data-mote-earlier-source={originalSessionName ? JSON.stringify(reference) : undefined}>
     <ActivityView key={readingIdentity} sessionId={agentSessionId} executionHostId={hostId} capability="complete-events"
+      {...(inspectLoadedProse ? { inspectLoadedProse } : {})}
       conversationReading={{ reference, identity: readingIdentity, enabled: active, opened: true, readCaptured: true, ...(port ? { port } : {}) }}
       {...(openHttpLink ? { openHttpLink } : {})}
       readingNotice={originalSessionName ? <header className="mote-conversation__handoff">

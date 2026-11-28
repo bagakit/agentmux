@@ -133,6 +133,7 @@
 @import './agent-connector.css';
 @import './session-connecting.css';
 @import '@agentmux/client-ui/styles/composer.css';
+@import './context-loaded-prose.css';
 @import '@agentmux/client-ui/styles/input-history.css';
 @import '@agentmux/client-ui/styles/message-delivery-failure.css';
 @import './original-input-waiting.css';

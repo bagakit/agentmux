@@ -13,6 +13,7 @@ import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/s
 import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { useAppStore } from '../store'
 import { AgentSessionComposer } from './AgentSessionComposer'
+import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import { handsonDraftKey, MoteHandsonCreation } from './MoteHandsonCreation'
 import { MoteSessionConversation } from './MoteSessionConversation'
 import { useLauncherState } from '../lib/launcher-state'
@@ -233,11 +234,11 @@ function HandsonThreadDetail({ thread, project, active, heading, onOpenProject }
       })}
       <Button type="button" onClick={() => setLocations(null)}>取消</Button>
     </div> : null}
-    {agent ? <MoteSessionConversation hostId={agent.hostId} agentSessionId={agent.agentSessionId} identity={handsonEvent(thread.operationId)} active={active} />
+    <LoadedConversationProseScope>{agent ? <MoteSessionConversation hostId={agent.hostId} agentSessionId={agent.agentSessionId} identity={handsonEvent(thread.operationId)} active={active} inspectLoadedProse />
       : <p className="mote-conversation__muted">项目 Agent 尚未确认。</p>}
     {agent && projection ? <MoteWorkfaceContext.Provider value={null}>
       <AgentSessionComposer sessionId={projection.sessionId} paneSession={agent} visible={active}
         mailboxOrigin={{ workspaceId: projection.address.displayWorkspaceId, tabGroupId: projection.address.groupId, tabId: projection.address.tabId, regionId: projection.address.regionId }} />
-    </MoteWorkfaceContext.Provider> : null}
+    </MoteWorkfaceContext.Provider> : null}</LoadedConversationProseScope>
   </>
 }

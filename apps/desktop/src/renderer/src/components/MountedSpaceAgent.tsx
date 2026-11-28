@@ -10,6 +10,7 @@ import { spaceMemberTerminalSource } from '../lib/space-member-terminal'
 import { AgentSessionComposer } from './AgentSessionComposer'
 import { TerminalView } from './TerminalView'
 import { ActivityView } from './ActivityView'
+import { LoadedConversationProseScope } from '../lib/loaded-conversation-prose'
 import { sourceComposerInputReading, sourceConversationPort } from '../lib/focus-source-conversation'
 import { sessionStatusLabel, storedSessionViewMode, structuredSessionViewMode } from '../lib/session-presentation'
 import { activityCapability } from '../lib/agent-observation'
@@ -190,7 +191,7 @@ export function SpaceMemberWorkface({
     ? sourceMemberImageRetention(api.spaceMounts, target, original?.surface) : undefined,
     [readingKey, sessionMetadata?.run.runId, target.target.expectedRun.runId, original?.surface])
   const conversationIssue = readingIssue?.key === readingKey ? readingIssue.message : undefined
-  return <div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
+  return <LoadedConversationProseScope><div ref={surfaceRef} className="agent-surface mounted-space-agent" aria-label="Original member workface" data-agent-surface-mode={mode}>
     {hasIssue || (session?.kind === 'agent' && !session.semanticStatus) ? <ServiceWindowNotice
       disclosure={{ scope: key, id: 'member-observation', cause: JSON.stringify([observed?.watchIssue, observed?.readIssue, session?.kind === 'agent' ? session.semanticStatus?.state ?? null : null]), visible }}
       title="Agent observation unconfirmed"
@@ -223,7 +224,7 @@ export function SpaceMemberWorkface({
           detail="The original Agent and draft are kept. Conversation reading has its own original source."
           actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}
       {activityOpened.current ? <div className="mounted-space-agent__terminal" hidden={mode !== 'activity'} inert={mode !== 'activity'}>
-        {conversation ? <ActivityView sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey}
+        {conversation ? <ActivityView sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey} inspectLoadedProse
           capability={session?.kind === 'agent' ? activityCapability(session) : undefined}
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
             enabled: visible && mode === 'activity', readCaptured: true,
@@ -242,6 +243,6 @@ export function SpaceMemberWorkface({
         onOpenTerminal: () => useAppStore.getState().setViewMode(ownerKey, 'terminal', { focus: false })
       } : {})}
       source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalProgress ? { originalProgress } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
-  </div>
+  </div></LoadedConversationProseScope>
 }
 export { SpaceMemberWorkface as MountedSpaceAgent }
