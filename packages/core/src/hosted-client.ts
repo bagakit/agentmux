@@ -621,7 +621,8 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       if (relayReadings) {
         emit({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
           evidence: { source: 'agentmux', observedAt: Date.now() } })
-        void renewRelayAttachments(relayReadings, () => !disposed && !ended && epoch === eventEpoch && admittedControlEpoch === controlEpoch)
+        // The directory admits the handover. Each output subscription then has its own lifetime.
+        void renewRelayAttachments(relayReadings, () => !disposed && admittedControlEpoch === controlEpoch)
       }
       // Metadata and this event lease are ready. Native projection and reattachment are
       // separate cancellable observations; they cannot hold the durable opening hostage.
@@ -715,8 +716,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   }
   const openingReaders = new Map<string, object>()
   const watchAttachment = async (target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
-    refresh = false, operationId?: string, readerKey?: string, replayOnly = false): Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }> => {
+    refresh = false, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }> => {
     await connectControl()
+    const replayOnly = mode === 'replay'
     let runId = target.runId
     if (!runId && target.kind !== 'agent-session') throw new AgentMuxError('Attachment requires an exact Run or Session.', 'INVALID_CONTROL_REQUEST')
     let key = readerKey ?? runId ?? `session:${target.kind === 'agent-session' ? target.agentSessionId : ''}`
@@ -835,6 +837,11 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
           ...(target.kind === 'agent-session' ? { agentSessionId: target.agentSessionId } : {}),
           evidence: { source: 'agentmux', observedAt: Date.now(), run: { runId: runId! } } })
       }
+      if (mode === 'relay-renewal' && attached.get(key)?.stream === subscription && !disposed && epoch === controlEpoch) {
+        const observation = 'attachment' in result ? result.attachment : result
+        emit({ type: 'terminal-snapshot', ...observation, afterByte,
+          ...('session' in result ? { agentSessionId: result.session.agentSessionId } : {}) })
+      }
       return result
     } catch (error) { await subscription?.dispose(); throw error }
     finally { clearTimeout(timer); if (openingReaders.get(key) === admission) openingReaders.delete(key) }
@@ -844,13 +851,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       if (!current()) return
       if (attached.get(key) !== reading || reading.recovering || openingReaders.has(key)) continue
       try {
-        const afterByte = reading.afterByte
-        const observed = await watchAttachment(reading.target, afterByte, reading.view, false, undefined, key)
-        if (!current()) return
-        if (!attached.has(key)) continue
-        const observation = 'attachment' in observed ? observed.attachment : observed
-        emit({ type: 'terminal-snapshot', ...observation, afterByte,
-          ...('session' in observed ? { agentSessionId: observed.session.agentSessionId } : {}) })
+        await watchAttachment(reading.target, reading.afterByte, reading.view, false, undefined, key, 'relay-renewal')
       } catch (error) {
         if (!current() || attached.get(key) !== reading) continue
         emit({ type: 'agent-error', code: 'RUNTIME_ATTACHMENT_UNAVAILABLE', ...(reading.target.kind === 'agent-session' ? { agentSessionId: reading.target.agentSessionId } : {}),
@@ -1066,7 +1067,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       return 'attachment' in value ? value.attachment : value
     }
     if (method === 'readRunReplay') return await watchAttachment({ kind: 'run', runId: (args[0] as AgentMuxRunRef).runId },
-      (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, true)
+      (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, 'replay')
     const value = await invoke(method, args)
     // An exact durable read observes its owner without updating the Hosted cache.
     if (method === 'readAgentSession') return value
