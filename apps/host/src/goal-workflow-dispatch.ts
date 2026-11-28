@@ -1,4 +1,5 @@
 import { AgentMuxError, decideContinuousProgress, observeRead, type AgentMuxRpcCallContext } from '@agentmux/core'
+import { AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS } from '@agentmux/core/control'
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { goalDispatchSource, type GoalDelegationAuthority, type GoalDelegationParamsMap } from '@agentmux/core/goal-delegation'
 import { deriveObjectId } from '@agentmux/core/object-id'
@@ -49,7 +50,7 @@ export async function workflowDispatch(goal: Demand | null, input: Request, auth
     if (busy.has(agentSessionId)) throw Error('another Ticket is in flight')
     const workerHostId = runtime.locateGoalAgentHost?.(agentSessionId, bound?.hostId)
     if (!workerHostId || !goalAllowsDelegation(goal, owner, { hostId: workerHostId, agentSessionId })) throw Error('no eligible worker binding')
-    const runtimeId = await goalHostRuntimeId(workerHostId)
+    const runtimeId = await readWorker(goalHostRuntimeId(workerHostId), signal)
     assertPlanWorkRole(roles.get(agentSessionId), true, { actor: { kind: 'agent', id: agentSessionId }, hostId: workerHostId, runtimeId }, runtime)
     signal.throwIfAborted()
     return await availableWorker(resolveGoalAgent, clear, agentSessionId, workerHostId, runtimeId, operationId, signal)
@@ -73,9 +74,14 @@ function observers(runtime: Partial<Runtime>, inputClear: GoalAdvancePort['input
   return { resolveGoalAgent, goalHostRuntimeId, inputClear }
 }
 
+// Bound only the individual identity or status read. Desktop owns its input check's own deadline.
+function readWorker<T>(read: Promise<T>, signal: AbortSignal) {
+  return observeRead(read, AbortSignal.any([signal, AbortSignal.timeout(AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS)]))
+}
+
 async function availableWorker(resolveGoalAgent: Runtime['resolveGoalAgent'], inputClear: GoalAdvancePort['inputClear'],
   agentSessionId: string, workerHostId: string, runtimeId: string, operationId: string, signal: AbortSignal) {
-  const { status } = await resolveGoalAgent(agentSessionId, workerHostId)
+  const { status } = await readWorker(resolveGoalAgent(agentSessionId, workerHostId), signal)
   const { session, observation, run } = status
   const decision = decideContinuousProgress({ session, observation, inputByte: run.acceptedInputBytes, tickId: operationId, now: Date.now() })
   if (decision.kind !== 'send') throw Error(decision.reason)
@@ -89,8 +95,10 @@ export async function checkUnsubmittedWorker(intent: DemandDelegationIntent, run
   inputClear: GoalAdvancePort['inputClear'] | undefined, signal?: AbortSignal) {
   const hostId = delegationWorkerHostId(intent)
   const { resolveGoalAgent, goalHostRuntimeId, inputClear: clear } = observers(runtime, inputClear)
-  const target = await firstAvailable([intent.workerAgentSessionId], async (id, bounded) =>
-    availableWorker(resolveGoalAgent, clear, id, hostId, await goalHostRuntimeId(hostId), intent.operationId, bounded), signal)
+  const target = await firstAvailable([intent.workerAgentSessionId], async (id, active) => {
+    const runtimeId = await readWorker(goalHostRuntimeId(hostId), active)
+    return await availableWorker(resolveGoalAgent, clear, id, hostId, runtimeId, intent.operationId, active)
+  }, signal)
   if (target.runId !== intent.workerRunId)
     throw new AgentMuxError('The original worker Run changed before its first submission. Inspect the retained attempt.', 'CONTROL_REQUEST_CONFLICT')
 }
@@ -98,22 +106,22 @@ export async function checkUnsubmittedWorker(intent: DemandDelegationIntent, run
 // Limit independent read probes. No timed-out read can reserve a slot or submit input.
 async function firstAvailable<T>(ids: string[], inspect: (id: string, signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
   const stop = new AbortController()
-  const bounded = AbortSignal.any([stop.signal, AbortSignal.timeout(5000), ...(signal ? [signal] : [])])
+  const active = signal ? AbortSignal.any([stop.signal, signal]) : stop.signal
   const issues: string[] = []
   const pending = ids.values()
   const probe = async () => {
     for (const id of pending) {
-      bounded.throwIfAborted()
-      try { return await inspect(id, bounded) }
+      active.throwIfAborted()
+      try { return await inspect(id, active) }
       catch (error) { if (issues.length < 4) issues.push(id + ': ' + (error instanceof Error ? error.message : String(error))) }
     }
     throw Error('no available assignee')
   }
   try {
-    return await observeRead(Promise.any(Array.from({ length: Math.min(ids.length, 4) }, probe)), bounded)
+    return await observeRead(Promise.any(Array.from({ length: Math.min(ids.length, 4) }, probe)), active)
   } catch {
     signal?.throwIfAborted()
     throw new AgentMuxError('No confirmed free executor for this Ticket. Continue independent work and retry. ' +
-      (issues.join(', ') || (ids.length ? 'Input observation timed out.' : 'Check Goal assignees.')), 'CONTROL_UNAVAILABLE')
+      (issues.join(', ') || 'Check Goal assignees.'), 'CONTROL_UNAVAILABLE')
   } finally { stop.abort() }
 }
