@@ -8,6 +8,12 @@ export type TerminalViewportPixels = {
   height: number
 }
 
+type ResizeRequest = {
+  size: TerminalGridSize
+  temporary: TerminalGridSize | undefined
+  temporaryApplied: boolean
+}
+
 type TerminalViewportSynchronizerOptions = {
   proposeGrid(): TerminalGridSize | null
   fit(): void
@@ -62,7 +68,7 @@ export class TerminalViewportSynchronizer {
   private previousProposedGrid: TerminalGridSize | null = null
   private stabilityFrames = 0
   private lastRequestedGrid: string | null = null
-  private pendingResize: TerminalGridSize | null = null
+  private pendingResize: ResizeRequest | null = null
   private resizeDrain: Promise<void> | null = null
   private lastFittedPixels: TerminalViewportPixels | null = null
   private readonly suspendReasons = new Set<'interactive-resize' | 'hidden' | 'replay'>()
@@ -108,13 +114,7 @@ export class TerminalViewportSynchronizer {
     this.setSuspended('replay', false)
   }
 
-  /**
-   * 这一格现在看不看得见。
-   *
-   * 不可见的终端一律停工：隐藏的 Tab 仍留在 DOM 里（保住 xterm 实例，切回才不必重放），
-   * 但它不该继续 fit / resize / 渲染——保住实例的前提是它闲着不花钱，否则开十个 Tab
-   * 就是十份持续开销。切回时补一次 observe，把隐藏期间错过的几何变化一次性追上。
-   */
+  /** Suspend local layout while hidden. Ordered owner sizes still reach the parser. */
   setVisible(visible: boolean): void {
     if (visible && this.suspendReasons.has('hidden')) this.lastFittedPixels = null
     this.setSuspended('hidden', !visible)
@@ -136,6 +136,10 @@ export class TerminalViewportSynchronizer {
     if (this.suspended === had) return
     if (this.suspended) {
       this.observedWhileSuspended = true
+      if (this.pendingResize) {
+        this.pendingResize = null
+        this.lastFittedPixels = null
+      }
       if (this.frameId !== null) this.options.cancelFrame(this.frameId)
       this.frameId = null
       this.previousProposedGrid = null
@@ -214,12 +218,11 @@ export class TerminalViewportSynchronizer {
         : null
     if (!temporary) return false
     try {
-      const changed = await this.requestResize(temporary)
-      const restored = await this.requestResize(size)
-      return changed && restored
+      return await this.requestResize(size, temporary)
     } catch (error) {
-      // A failed return-to-final resize must re-enter the normal settled-size
-      // owner instead of leaving PTY and xterm geometry divergent.
+      // The parser may already have adopted the temporary size. Its one-cell
+      // difference is real even when the container pixels did not change.
+      this.lastFittedPixels = null
       this.observeViewport()
       throw error
     }
@@ -287,13 +290,15 @@ export class TerminalViewportSynchronizer {
     this.requestStabilityFrame()
   }
 
-  private async fitAndSynchronize(proposed = this.options.proposeGrid()): Promise<void> {
-    if (this.disposed || !proposed || !isUsableGrid(proposed)) return
+  private async fitAndSynchronize(measured?: TerminalGridSize): Promise<void> {
+    if (this.disposed) return
     if (this.suspended) {
       this.observedWhileSuspended = true
       return
     }
 
+    const proposed = measured ?? this.options.proposeGrid()
+    if (!proposed || !isUsableGrid(proposed)) return
     const current = this.options.readGrid()
     const gridDiverged = gridKey(current) !== gridKey(proposed)
     const pixels = this.options.measureViewport()
@@ -320,7 +325,7 @@ export class TerminalViewportSynchronizer {
 
     if (!await this.requestResize(size)) return
 
-    if (!this.awaitingFirstLiveFit) return
+    if (!this.awaitingFirstLiveFit || this.suspended) return
     this.awaitingFirstLiveFit = false
     // 重放那一屏是按当时的 grid 排的；现在的 grid 与它不同 ⇒ 那一屏排错了宽度。而 alt screen
     // 不会自行重排，同尺寸的 TIOCSWINSZ 也不产生 SIGWINCH，所以 TUI 永远收不到重画的理由。
@@ -338,14 +343,15 @@ export class TerminalViewportSynchronizer {
     }
   }
 
-  private async requestResize(size: TerminalGridSize): Promise<boolean> {
+  private async requestResize(size: TerminalGridSize, temporary?: TerminalGridSize): Promise<boolean> {
     const key = gridKey(size)
-    if (key === this.lastRequestedGrid) {
+    if (!temporary && key === this.lastRequestedGrid) {
       await this.resizeDrain
       return this.lastRequestedGrid !== null
     }
     this.lastRequestedGrid = key
-    this.pendingResize = size
+    const request = { size, temporary, temporaryApplied: false }
+    this.pendingResize = request
 
     if (!this.resizeDrain) {
       const drain = this.drainPendingResizes()
@@ -355,21 +361,32 @@ export class TerminalViewportSynchronizer {
       }).catch(() => {})
     }
     await this.resizeDrain
-    return this.lastRequestedGrid !== null
+    return !this.disposed && this.lastRequestedGrid !== null && (!temporary || request.temporaryApplied)
   }
 
   private async drainPendingResizes(): Promise<void> {
     while (!this.disposed && this.pendingResize) {
-      const size = this.pendingResize
+      const request = this.pendingResize
       this.pendingResize = null
       try {
+        if (request.temporary) {
+          request.temporaryApplied = (await this.options.resize(request.temporary)) !== false
+          if (!request.temporaryApplied) {
+            this.lastRequestedGrid = null
+            continue
+          }
+          // A newer visible layout can finish the repaint. If it was withdrawn
+          // while hidden, the original final size still belongs to this pair.
+          if (this.disposed || this.pendingResize) continue
+        }
+        const { size } = request
         const delivered = await this.options.resize(size)
         // 被调用方的闸挡掉时，抹掉「已请求过这个几何」的记账。否则闸重新打开后，同一
         // 几何的观察会被 requestResize 的相同-key 短路吞掉，PTY 永远追不上 xterm。
         // 与下面 catch 的处理一致：两者都是「这个几何没到 PTY」，只是一个安静一个响亮。
         if (delivered === false) this.lastRequestedGrid = null
         else {
-          if (delivered !== true) this.lastRequestedGrid = gridKey(delivered)
+          this.lastRequestedGrid = gridKey(delivered === true ? size : delivered)
           this.options.onResizeSuccess?.()
         }
       } catch (error) {
