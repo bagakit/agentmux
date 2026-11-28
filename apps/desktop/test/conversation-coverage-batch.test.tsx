@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite'
 import { commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
 import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
-import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
+import { holdSourceOpening, type HistoryPageProvider } from '../../../packages/core/test/helpers/settled-conversation-opening'
+import { jsonl, nativeHistoryFixture, seedUnrelatedHistory } from '../../../packages/core/test/fixtures/native-history-session'
+import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
@@ -527,6 +529,92 @@ it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before op
   await paint(); await paint()
   expect(f.calls).toHaveLength(direction === 'earlier' ? 2 : 1)
   expect(inspect.mock.calls.filter(([input]) => input.preserveCurrent), 'The real action cancels unsent optional coverage').toHaveLength(direction === 'earlier' ? 1 : 0)
+})
+
+it.each(['after deferral', 'before deferral arrives', 'during physical I/O'] as const)('Earlier on a saturated Provider keeps the original page when clicked %s', async timing => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const f = await nativeHistoryFixture('claude', jsonl(Array.from({ length: 150 }, (_, index) => ({
+    type: 'assistant', sessionId: 'native-main', uuid: 'original-' + index,
+    timestamp: new Date(_followupFixtureEpoch(0, 0, 1) + index * 1000).toISOString(),
+    message: { role: 'assistant', content: 'Original body ' + index }
+  }))))
+  closes.push(f.close)
+  const unrelated = await seedUnrelatedHistory(f)
+  const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const transport = await desktopConversationReadBridge(f, closes)
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createClientUiRoot(host)
+  closes.push(async () => { await act(async () => root.unmount()); host.remove() })
+  const physical = timing === 'during physical I/O'
+  const releaseReaders = holdSourceOpening(), deliver = holdSourceOpening()
+  const background: Promise<unknown>[] = []
+  closes.push(async () => { deliver.resolve(); releaseReaders.resolve(); await Promise.allSettled(background) })
+  const provider = f.client.providers.get('claude') as HistoryPageProvider, readPage = provider.readSessionHistoryPage.bind(provider)
+  let occupied = 0, completed = 0, deferrals = 0
+  const reads = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async input => {
+    if (input.agentSessionId === unrelated) { occupied++; await releaseReaders.promise; completed++ }
+    else if (input.cursor && physical) await deliver.promise
+    return readPage(input)
+  })
+  const originalReads = () => reads.mock.calls.filter(([input]) => input.agentSessionId === reference.agentSessionId)
+  const inspect = vi.mocked(api.conversation.readAgentConversation)
+  inspect.mockImplementation(async (input, options) => {
+    try { return await transport.readAgentConversation(input, options) }
+    catch (error) {
+      if ((error as { code?: string }).code === 'AGENT_CONVERSATION_BACKGROUND_DEFERRED') {
+        deferrals++
+        if (timing === 'before deferral arrives') await deliver.promise
+      }
+      throw error
+    }
+  })
+  const paint = controlledPaint(), sample = () => inspectConversationConsumers(reference).consumers[0]
+  await act(async () => root.render(<ActivityView {...activityReadingProps({ control: { ...reference, run: f.session.run } })} />))
+  await wait(() => expect(sample()).toMatchObject({ accepted: { recordCount: 100 }, watch: { bound: true }, inFlight: false, dirty: false }))
+  const accepted = sample()!.accepted!, latest = host.querySelector('[data-native-record-id="original-149"]')
+  expect(latest).not.toBeNull()
+  const before = inspect.mock.calls.length
+  for (let i = 0; i < (physical ? 3 : 4); i++) {
+    const read = f.client.sessionHistoryPage(unrelated, { limit: 1 })
+    void read.catch(() => {})
+    background.push(read)
+  }
+  await wait(() => expect(occupied).toBe(background.length))
+  await paint(); await paint()
+  await vi.waitFor(() => expect(physical ? originalReads().length : deferrals).toBe(physical ? 2 : 1), { timeout: 3000 })
+  if (timing === 'after deferral') {
+    await wait(() => expect(sample()?.inFlight).toBe(false))
+    // Another two paint cycles would spend the remaining coverage budget on this same unissued page.
+    await paint(); await paint()
+    expect(deferrals).toBe(1)
+  }
+  expect(sample()?.accepted).toEqual(accepted)
+  expect(inspect.mock.calls.slice(before).map(([input]) => input)).toEqual([
+    expect.objectContaining({ background: true, preserveCurrent: true, cursor: expect.any(String) })])
+  expect(originalReads()).toHaveLength(physical ? 2 : 1)
+  const feed = foldedReadingGeometry(host)
+  await act(async () => feed.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
+  if (timing !== 'after deferral') {
+    expect(sample()?.directionalReadPending).toBe(true)
+    expect(inspect.mock.calls.slice(before)).toHaveLength(1)
+    expect(inspect.mock.calls[before]![1]?.signal?.aborted).toBe(false)
+  }
+  await act(async () => deliver.resolve())
+  await vi.waitFor(() => expect(inspect.mock.calls.slice(before)).toHaveLength(physical ? 1 : 2), { timeout: 3000 })
+  await wait(() => expect(sample()).toMatchObject({ accepted: { id: accepted.id, recordCount: 150 }, inFlight: false }))
+  const requests = inspect.mock.calls.slice(before).map(([input]) => input)
+  expect(requests.map(input => input.background)).toEqual(physical ? [true] : [true, undefined])
+  expect(requests.at(-1)!.cursor).toBe(requests[0]!.cursor)
+  expect(originalReads().map(([input]) => input.cursor)).toEqual([undefined, expect.any(String)])
+  expect(host.querySelector('[data-native-record-id="original-0"]')).not.toBeNull()
+  expect(host.querySelector('[data-native-record-id="original-149"]')).toBe(latest)
+  expect(completed).toBe(0)
+  releaseReaders.resolve()
+  await Promise.all(background)
+  expect(completed).toBe(background.length)
+  expect(f.controls.flatMap(control => control.mock.calls)).toEqual([])
 })
 
 it.each(['after React commits', 'before React commits'] as const)('an Earlier gesture that adopted an optional full-window failure %s continues through its original cursor', async timing => {

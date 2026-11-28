@@ -10,10 +10,12 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     const path = relative(root, id.split('?')[0]!)
     const ahead = 'packages/client-ui/src/lib/use-conversation-read-ahead.ts'
     const anchor = 'packages/client-ui/src/lib/conversation-reading-anchor.ts'
-    if (![owner, ahead, anchor, 'packages/client-ui/src/lib/use-conversation-view.ts',
+    if (![owner, ahead, anchor, 'packages/core/src/client.ts', 'packages/client-ui/src/lib/use-conversation-view.ts',
       'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/desktop/src/renderer/src/components/ConversationReadingRuler.tsx'].includes(path)) return
     const mutation = process.env.AGENTMUX_COVERAGE_BATCH_MUTATION
     const edits: Record<string, [string, string]> = {
+      'queue-optional-earlier': ['if (providerBusy && deferIfBusy) throw new ConversationBackfillDeferred()', ''],
+      'lose-adopted-earlier': ['if (attempt.background) { readOptions.onDeferred?.(); return }', 'return'],
       'ignore-flat-reserve': ['reserve.distance <= previous.distance + 1 &&\n        reserve.extent <= previous.extent + 1', 'false'],
       'ignore-folded-coverage-time': ['for (const row of snapshot?.outline ?? [])', 'for (const row of [])'],
       'hide-range-without-ruler': ['{readingActive && hasAcceptedFrame && hasConversationContent && !conversationReading?.range', '{false'],
@@ -55,7 +57,9 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     if (mutation && !edits[mutation]) throw new Error('Unknown coverage batch mutation')
     let code = source
     const edit = mutation ? edits[mutation] : undefined
-    const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-flat-reserve', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
+    const target = mutation === 'queue-optional-earlier' ? 'packages/core/src/client.ts'
+      : mutation === 'lose-adopted-earlier' ? 'packages/client-ui/src/lib/use-conversation-view.ts'
+      : mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-flat-reserve', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
       : ['hide-range-without-ruler', 'native-only-demand', 'ignore-coverage-direction', 'shift-with-both-edges-visible', 'ignore-physical-scroll-end', 'ignore-first-edge'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
       : ['ignore-request-limit', 'return-latest-through-source', 'tiny-frozen-packets', 'ignore-direction-priority', 'block-direction-reversal', 'preempt-on-opening-ready', 'skip-reopened-epoch', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {
