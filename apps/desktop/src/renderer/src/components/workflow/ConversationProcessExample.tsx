@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import type { AgentSessionHistoryItem } from '@agentmux/core'
+import type { AgentSessionHistoryItem, AgentTimelineItem } from '@agentmux/core'
 import { CONVERSATION_MAX_READ_BYTES, projectConversationTimeline, type ConversationOutlineRow, type ConversationUnit, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { ClientUiProvider, useClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -11,6 +11,7 @@ const speech = (id: string, kind: AgentSessionHistoryItem['kind'], text: string)
   ({ id, kind, contentParts: [{ kind: 'text', text }] })
 const step = (id: string, text: string): AgentSessionHistoryItem =>
   ({ id, kind: 'activity', contentParts: [{ kind: 'reasoning', text }] })
+const answer = '原记录和用量已核对，详细过程可逐段查看。'
 const story: (AgentSessionHistoryItem | { id: string; steps: AgentSessionHistoryItem[] })[] = [
   speech('process-request', 'user-message', '核对原记录和用量，再给我一段结论。'),
   { id: 'record-inspection', steps: [step('inspect-original', '先核对静态示例的原记录。')] },
@@ -19,13 +20,21 @@ const story: (AgentSessionHistoryItem | { id: string; steps: AgentSessionHistory
   { id: 'review-usage', kind: 'activity', turnId: 'review', contentParts: [],
     metrics: { scope: 'turn', usage: { inputTokens: 47, outputTokens: 13, totalTokens: 60 } } },
   { id: 'record-finish', steps: [step('finish-review', '回到原发言，确认结论仍可读。')] },
-  { ...speech('process-reply', 'assistant-message', '原记录和用量已核对，详细过程可逐段查看。'), messagePhase: 'final' }
+  { ...speech('process-reply', 'assistant-message', answer), turnId: 'reply', messagePhase: 'final' },
+  { id: 'reply-usage', kind: 'activity', turnId: 'reply', contentParts: [],
+    metrics: { scope: 'turn', usage: { inputTokens: 25, outputTokens: 8, totalTokens: 33 } } }
 ]
+const snapshots: AgentTimelineItem[] = ['reply-snapshot-first', 'reply-snapshot-second'].map((id, index) => ({
+  id, agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', eventName: 'Stop',
+  title: 'Assistant response', content: answer, status: 'complete', createdAt: 1000 + index, updatedAt: 1000 + index
+}))
 
-const timeline = projectConversationTimeline({ agentSessionId: ref.agentSessionId, historyPage: {
-  agentSessionId: ref.agentSessionId, sourceHostId: ref.hostId, source, nextCursor: null,
-  items: story.flatMap(entry => 'steps' in entry ? entry.steps : [entry])
-} })
+const timeline = projectConversationTimeline({
+  agentSessionId: ref.agentSessionId,
+  historyPage: { agentSessionId: ref.agentSessionId, sourceHostId: ref.hostId, source, nextCursor: null,
+    items: story.flatMap(entry => 'steps' in entry ? entry.steps : [entry]) },
+  timeline: { agentSessionId: ref.agentSessionId, sourceHostId: ref.hostId, revision: 1, items: snapshots }
+})
 const records = new Map(timeline.records.map(record => [record.id, record]))
 const original = new Map(timeline.events.map(event => {
   const record = records.get(event.anchorId)!
@@ -40,7 +49,7 @@ const windowFor = (id: string, units: ConversationUnit[]): ConversationWindowSna
     navigation: { older: null, newer: null }, outside: { older: null, newer: null } }
 })
 const childPages = new Map<string, ConversationWindowSnapshot>()
-const outline: ConversationOutlineRow[] = [...story].reverse().map(entry => {
+const outline: ConversationOutlineRow[] = [...story, ...snapshots].reverse().map(entry => {
   if (!('steps' in entry)) return { kind: 'unit', unit: original.get(entry.id)! }
   const units = [...entry.steps].reverse().map(item => original.get(item.id)!)
   const position = { id: entry.id, revision: 'gallery-original', count: units.length }
