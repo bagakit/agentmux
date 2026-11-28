@@ -135,6 +135,10 @@ CODEX_HOME="$private_seed" pnpm test:real-codex # 显式使用独立 seed，与�
 pnpm check           # typecheck + fast + native + all builds
 ```
 
+组合执行 `pnpm test` 或 `pnpm check` 时，Fast 与 Native 共用一次依赖构建。`pnpm check` 用同一份产物验证类型和测试，完成后构建其余工作区包。单独运行 Fast 或 Native 时，各自仍准备所需依赖。
+
+独立 `node:test` 套件使用 `*.node-test.mjs`，由所属 Node 命令执行。根 Vitest 收集注册给 Vitest 的套件。
+
 对话连续读取用 [独立 Electron 验证](../../apps/desktop/scripts/verify-conversation-progressive-reading.mjs) 核对原 Session、Run、草稿和选区。首读与旧页成本从准确的候选工作树依次执行 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --continuity-sample <证据目录>`，在长正文和密集折叠过程里核对同一套测量点。结果保留原记录、Core 页回执、实际 DOM、Renderer 长任务和翻页请求数。
 
 用 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --direction-input <证据目录>` 核对真实 Electron 中 Chromium 接受的 PageUp、模拟触摸与滚轮事件是否伴随原游标请求和可读正文，另验收满窗返回及新进程恢复原 Run 和草稿。
