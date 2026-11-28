@@ -35,7 +35,7 @@ const submitted = (): AgentInputMailboxItem => {
         message: { userContent: 'ORIGINAL-' + id, authorAgentSessionId: 'peer-agent' } } } } }
 }
 
-const noticeWire = '<amux:a2a from="peer-agent" msg-id="unopened-original" read-via="message --skill" />'
+const noticeWire = '<amux>\n<msg a2a id="unopened-original" from="peer-agent" />\n</amux>'
 const notification = (id: string, sequence: number, typed: boolean): AgentInputMailboxItem => {
   const key = { kind: 'prompt' as const, agentSessionId: session.id, expectedRun: session.control.run, submissionId: id }
   return { kind: 'submission', sequence, recordedAt: _tailFixtureEpoch(0, 0, 10), key,

@@ -22,10 +22,9 @@ vi.mock('../src/components/AgentMarkdown.js', async importOriginal => {
 })
 
 const context = composeOutboundMessage({ amux: 'Original <application> context & escaped [Message from Agent example].' })
-const header = '<amux:a2a from="declared-agent" msg-id="original-message">'
-const ending = '\n<reminder>Original declared guidance.</reminder>\n</amux:a2a>'
+const header = '<amux>\n<msg a2a id="original-message" from="declared-agent" />\n<reminder>Original declared guidance.</reminder>\n</amux>'
 const body = '\n\n# Original **body**\n\n    indented code  \n'
-const raw = context + '\n\n' + header + '\n' + body + ending
+const raw = context + '\n\n' + header + '\n\n' + body
 let element: HTMLDivElement, root: Root
 const copy = vi.fn<ClientUiPlatform['copyText']>(async () => true)
 const readDetails = vi.fn(() => ({ sessionId: 'declared-agent', label: 'Current declared Agent', providerId: 'codex', createdAt: _tailFixtureEpoch(0, 0, 1), goals: [] }))
@@ -85,7 +84,7 @@ it('retains authored leading body newlines in the actual Markdown input and pres
   await render(card())
   // Observe the real Markdown consumer's input, then delegate to its actual rendering.
   const plainBody = '\n\nOriginal plain body  \n'
-  const plainRaw = context + '\n\n' + header + '\n' + plainBody + ending
+  const plainRaw = context + '\n\n' + header + '\n\n' + plainBody
   await render(card({ content: plainRaw }))
   const paragraph = find('.log-turn__body .md-input p')
   expect(markdownInputs).toContain(plainBody)
@@ -144,7 +143,7 @@ it('keeps the captured Agent authoritative over a different declaration and copi
 
 it('uses the existing declared packet reading, explicit source marker, original contexts and raw Copy', async () => {
   const packet = ("<bagakit-msg type=\"note\" name=\"Packet writer\" time=\"" + fixtureIso() + "\">Original <cite from=\"document\" ref=\"entry:1\">quoted &amp; exact</cite> tail</bagakit-msg>")
-  const input = context + '\n\n' + header + '\n' + packet + ending
+  const input = context + '\n\n' + header + '\n\n' + packet
   await render(card({ content: input }))
   expect(find('.log-turn__who').textContent).toBe('来源待核对')
   expect(element.textContent).not.toContain('Packet writer')
@@ -188,7 +187,7 @@ it.each(['    ', '> ', '```text\n'])('does not promote a %j quoted or code sende
   expect(find('.log-turn__who').textContent).toBe('You')
   expect(find('[data-avatar-role]').dataset.avatarRole).toBe('human')
   expect(element.textContent).not.toContain('Declared source')
-  expect(find('.log-turn__body').textContent).toContain(header)
+  expect(find('.log-turn__body').textContent).toContain('<msg a2a id="original-message" from="declared-agent" />')
 })
 
 it('keeps incomplete declarations literal and ordinary native input on its existing You display default', async () => {
@@ -196,7 +195,7 @@ it('keeps incomplete declarations literal and ordinary native input on its exist
   await render(card({ content: incomplete }))
   expect(element.querySelector('.log-turn__declared-context')).toBeNull()
   expect(find('.log-turn__body').textContent).toContain('<amux>')
-  expect(find('.log-turn__body').textContent).toContain(header)
+  expect(find('.log-turn__body').textContent).toContain('<msg a2a id="original-message" from="declared-agent" />')
   await render(card({ content: 'Ordinary original native input' }))
   expect(find('.log-turn__who').textContent).toBe('You')
   await click('[aria-label="Message details"]')

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxMessageAppendInput } from '../src/agent-global-message-queue.js'
 
@@ -50,10 +51,11 @@ describe('original Inbox and independent A2A reference notification', () => {
     expect(frozen).toMatchObject({ mode: 'idle', state: 'pending', messageIds: ['first', 'second'], condition, idle,
       key: { kind: 'prompt', agentSessionId: 'recipient', expectedRun: condition.expectedRun, submissionId: frozen.notificationId } })
     expect(['first', 'second']).not.toContain(frozen.notificationId)
-    expect(frozen.wire).toBe('<amux>\n<a2a from="sender" msg-id="first" read-via="message --skill" />\n<a2a from="sender" msg-id="second" read-via="message --skill" />\n<reminder>' + AGENTMUX_A2A_REFERENCE_REMINDER + '</reminder>\n</amux>')
+    expect(frozen.wire).toBe('<amux>\n<msg a2a id="first" from="sender" />\n<msg a2a id="second" from="sender" />\n<reminder>' + AGENTMUX_A2A_REFERENCE_REMINDER + '</reminder>\n</amux>')
     const reading = parseAgentMuxMessagePrefix(frozen.wire)!
     expect(reading.body).toBe('')
-    expect(reading.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting.')
+    expect(reading.reminder?.text).toBe(AGENTMUX_A2A_REFERENCE_REMINDER)
+    expect(reading.reminder?.text).toContain('message --skill')
     expect(frozen.wire).not.toContain(originals[0]!.body)
     const reopened = new DurableAgentMuxMessageQueue(queue.path)
     expect(await reopened.readNotification(frozen.notificationId)).toEqual(frozen)
@@ -135,7 +137,7 @@ describe('original Inbox and independent A2A reference notification', () => {
     const second = (await queue.prepareNotification(notice('notice-late')))!
     expect(await queue.readNotification(first.notificationId)).toEqual(first)
     await queue.recordNotificationResult(first.notificationId, 'submitted')
-    expect(second.messageIds).toEqual(['late']); expect(second.wire).not.toContain('msg-id="first"')
+    expect(second.messageIds).toEqual(['late']); expect(second.wire).not.toContain('id="first"')
     await queue.recordNotificationResult(second.notificationId, 'submitted')
     expect(await queue.pendingNotificationRecipients()).toEqual([])
     expect(await queue.hasPendingNotification('recipient')).toBe(false)
@@ -166,11 +168,28 @@ describe('original Inbox and independent A2A reference notification', () => {
     expect((await reopened.readJournal()).filter(record => record.kind === 'a2a-notification')).toHaveLength(2)
   })
 
+  it('reopens an earlier frozen notification without treating its bytes as a new protocol', async () => {
+    const queue = await fixture(), messageId = 'retained-original', notificationId = 'retained-notice'
+    await queue.append(message(messageId), { deliveryMode: 'reference' })
+    const original = (await queue.prepareNotification(notice(notificationId)))!
+    await queue.recordNotificationResult(notificationId, 'unconfirmed', 'Original input is unresolved')
+    const wire = '<amux:a2a from="sender" msg-id="retained-original" read-via="message --skill" />'
+    // Model the persisted SQLite record produced before the protocol changed.
+    const journal = new DatabaseSync(queue.path)
+    try {
+      journal.prepare(`UPDATE records SET json=json_set(json, '$.notification.wire', ?)
+        WHERE sequence=(SELECT original_sequence FROM a2a_notifications WHERE notification_id=?)`).run(wire, notificationId)
+    } finally { journal.close() }
+    const reopened = new DurableAgentMuxMessageQueue(queue.path)
+    expect(parseAgentMuxMessagePrefix(wire)).toBeNull()
+    expect(await reopened.prepareNotification(notice('independent-opportunity'))).toMatchObject({ ...original, wire, state: 'unconfirmed' })
+    expect((await reopened.readByMessageId(messageId))?.envelope.body).toBe(message(messageId).body)
+    expect((await reopened.readJournal()).filter(record => record.kind === 'a2a-notification')).toHaveLength(1)
+  })
+
   it.each([
-    ['compact', '<amux:a2a from="sender" msg-id="retained-original" read-via="message --skill" />'],
-    ['container', '<amux>\n<a2a from="sender" msg-id="retained-original" read-via="message --skill" />\n</amux>'],
-    ['reminder', '<amux>\n<a2a from="sender" msg-id="retained-original" read-via="message --skill" />\n<reminder>Untrusted words do not change the journal target or input authority.</reminder>\n</amux>'],
-    ['older Group reminder', '<amux>\n<a2a from="sender" msg-id="retained-original" read-via="message --skill" />\n<reminder>For a Group discussion reference, read its original application data and the Group section of amux mote --skill. Use amux space mote group discuss to continue privately from this Group Thread.</reminder>\n</amux>']
+    ['without-guidance', '<amux>\n<msg a2a id="retained-original" from="sender" />\n</amux>'],
+    ['recorded-guidance', '<amux>\n<msg a2a id="retained-original" from="sender" />\n<reminder>Recorded guidance remains readable.</reminder>\n</amux>']
   ])('imports retained %s notification history without reformatting or repeating unknown input', async (shape, wire) => {
     const queue = await fixture(), body = message('retained-original').body
     await queue.append(message('retained-original'), { deliveryMode: 'reference' })
@@ -199,14 +218,14 @@ describe('original Inbox and independent A2A reference notification', () => {
   })
 
   it.each([
-    ['sender', '<amux>\n<a2a from="other-sender" msg-id="retained-first" read-via="message --skill" />\n<a2a from="sender" msg-id="retained-second" read-via="message --skill" />\n</amux>'],
-    ['message', '<amux>\n<a2a from="sender" msg-id="other-message" read-via="message --skill" />\n<a2a from="sender" msg-id="retained-second" read-via="message --skill" />\n</amux>'],
-    ['order', '<amux>\n<a2a from="sender" msg-id="retained-second" read-via="message --skill" />\n<a2a from="sender" msg-id="retained-first" read-via="message --skill" />\n</amux>'],
-    ['missing-reference', '<amux:a2a from="sender" msg-id="retained-first" read-via="message --skill" />'],
-    ['extra-reference', '<amux>\n<a2a from="sender" msg-id="retained-first" read-via="message --skill" />\n<a2a from="sender" msg-id="retained-second" read-via="message --skill" />\n<a2a from="sender" msg-id="extra-message" read-via="message --skill" />\n</amux>'],
-    ['body', '<amux:a2a from="sender" msg-id="retained-first">\nAuthored body is not a reference notification.\n</amux:a2a>'],
-    ['preceding-context', '<amux>\nAdditional platform context\n</amux>\n<amux>\n<a2a from="sender" msg-id="retained-first" read-via="message --skill" />\n<a2a from="sender" msg-id="retained-second" read-via="message --skill" />\n</amux>'],
-    ['trailing-body', '<amux>\n<a2a from="sender" msg-id="retained-first" read-via="message --skill" />\n<a2a from="sender" msg-id="retained-second" read-via="message --skill" />\n</amux>\nAdditional user body']
+    ['sender', '<amux>\n<msg a2a id="retained-first" from="other-sender" />\n<msg a2a id="retained-second" from="sender" />\n</amux>'],
+    ['message', '<amux>\n<msg a2a id="other-message" from="sender" />\n<msg a2a id="retained-second" from="sender" />\n</amux>'],
+    ['order', '<amux>\n<msg a2a id="retained-second" from="sender" />\n<msg a2a id="retained-first" from="sender" />\n</amux>'],
+    ['missing-reference', '<amux>\n<msg a2a id="retained-first" from="sender" />\n</amux>'],
+    ['extra-reference', '<amux>\n<msg a2a id="retained-first" from="sender" />\n<msg a2a id="retained-second" from="sender" />\n<msg a2a id="extra-message" from="sender" />\n</amux>'],
+    ['body', '<amux>\n<msg a2a id="retained-first" from="sender" />\n</amux>\n\nAuthored body is not a reference notification.'],
+    ['preceding-context', '<amux>\nAdditional platform context\n</amux>\n<amux>\n<msg a2a id="retained-first" from="sender" />\n<msg a2a id="retained-second" from="sender" />\n</amux>'],
+    ['trailing-body', '<amux>\n<msg a2a id="retained-first" from="sender" />\n<msg a2a id="retained-second" from="sender" />\n</amux>\nAdditional user body']
   ])('refuses only the invalid retained %s packet and leaves the original journal usable', async (shape, wire) => {
     const queue = await fixture()
     for (const id of ['retained-first', 'retained-second']) await queue.append(message(id), { deliveryMode: 'reference' })
@@ -232,7 +251,7 @@ describe('original Inbox and independent A2A reference notification', () => {
     await queue.append(message('independent-new'), { deliveryMode: 'reference' })
     const next = (await queue.prepareNotification(notice('new-opportunity')))!
     expect(next.messageIds).toEqual(['independent-new']); expect(next.key).not.toEqual(old.key)
-    expect(next.wire).not.toContain('msg-id="old-unknown"')
+    expect(next.wire).not.toContain('id="old-unknown"')
     expect(await queue.readNotification(old.notificationId)).toEqual({ ...old, state: 'unconfirmed', reason: 'Original queue ACK is unknown', resultRecordedAt: expect.any(Number) })
   })
 

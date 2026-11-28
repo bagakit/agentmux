@@ -21,7 +21,7 @@ async function fixture(kind: 'direct' | 'notice') {
   expect(f.client.agentMessageQueuePath()).toBe(join(f.root, 'global-messages.ndjson'))
   const { agentSessionId, run, createdAt } = f.session, ref = { hostId: 'local', agentSessionId }
   const mid = 'original-letter', sender = 'letter-author', notice = 'incoming-batch'
-  const prompt = kind === 'notice' ? '<amux>\n<a2a from="letter-author" msg-id="original-letter" read-via="message --skill" />\n</amux>' :
+  const prompt = kind === 'notice' ? '<amux>\n<msg a2a id="original-letter" from="letter-author" />\n</amux>' :
     renderAgentMuxMessageEnvelope({ messageId: mid, sender: { kind: 'agent-session', agentSessionId: sender }, senderSessionId: sender, body: 'An original letter.' })
   const key: AgentPromptInputKey = kind === 'notice' ? { kind: 'prompt', submissionId: notice, agentSessionId, expectedRun: run } :
     { kind: 'message', messageId: mid, agentSessionId, expectedRun: run }

@@ -136,7 +136,7 @@ it.runIf(process.platform === 'darwin').each([
     if (carrier === 'direct') expect(omittedMetadata).toBeGreaterThan(0)
     expect(claim?.admission).toMatchObject({ acknowledged: true, transport: 'native', native: { outcome: 'admitted', queuedSubmissionId: expect.any(String), plan: { protocolId: 'codex-durable-queue-0.163', operation: 'queue-idle' } } })
     const wire = claim!.admission!.intent!.prompt
-    expect(wire).toContain(`msg-id="${mid}"`); expect(wire).toContain('read-via="message --skill"'); expect(wire).not.toContain(body)
+    expect(wire).toContain(`id="${mid}"`); expect(wire).toContain('message --skill'); expect(wire).not.toContain(body)
     await vi.waitFor(() => expect(inputs.filter(text => text === wire)).toHaveLength(1), { timeout: 20_000, interval: 100 })
     await vi.waitFor(async () => expect((await readFile(path, 'utf8')).includes(claim!.admission!.native!.plan.clientCorrelation!)).toBe(true), { timeout: 5000, interval: 50 })
     const opened = await recipient.call('message.read', { messageId: mid })
@@ -228,7 +228,7 @@ it.runIf(process.platform === 'darwin')('actual ctxmux Run and source Core survi
     const notified = (await client.readMessage({ messageId: mid }))!, claim = await client.inspectAgentPromptSubmission(notified.notification!.key!)
     expect(claim?.admission).toMatchObject({ transport: 'native', acknowledged: true, native: { outcome: 'admitted', queuedSubmissionId: expect.any(String), plan: { protocolId: 'codex-durable-queue-0.163', operation: 'queue-idle' } } })
     const wire = claim!.admission!.intent!.prompt
-    expect(wire).toContain(`msg-id="${mid}"`); expect(wire).not.toContain(body)
+    expect(wire).toContain(`id="${mid}"`); expect(wire).not.toContain(body)
     await vi.waitFor(() => expect(inputs.filter(text => text === wire)).toHaveLength(1), { timeout: 20_000, interval: 100 })
     await vi.waitFor(async () => expect((await readFile(recipientIdentity.transcriptPath, 'utf8')).includes(claim!.admission!.native!.plan.clientCorrelation!)).toBe(true), { timeout: 5000, interval: 50 })
     expect(inputs.every(text => !text.includes(body))).toBe(true)

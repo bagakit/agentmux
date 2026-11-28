@@ -28,7 +28,7 @@ async function proof(value: unknown) {
 function referenceBridge(wire: string): string {
   const reading = parseAgentMuxMessagePrefix(wire)
   expect(reading?.kind).toBe('references'); expect(reading?.body).toBe('')
-  expect(reading?.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting.')
+  expect(reading?.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting (see message --skill).')
   expect(reading?.reminder?.text).toContain('Report results or blockers for work you accept.')
   return reading!.reminder!.text
 }
@@ -166,7 +166,7 @@ describe('A2A references through actual private Runtime and public CLI', () => {
     const requests = await eventually(h.requests, requests => requests.length > 0).catch(async error => { throw new Error(String(error) + '\n' + JSON.stringify({ status: await h.client.statusAgent('recipient'), original: await h.client.readMessage({ messageId: 'original-0' }), errors: h.events })) })
     expect(requests).toHaveLength(1); expect(requests[0].stateAtReceipt).toBe('done')
     const wire = requests[0].params.input[0].text
-    expect(wire).toContain('msg-id="original-0"'); expect(wire).toContain('msg-id="original-1"'); expect(wire).toContain('read-via="message --skill"')
+    expect(wire).toContain('id="original-0"'); expect(wire).toContain('id="original-1"'); expect(wire).toContain('message --skill')
     const bridge = referenceBridge(wire), skill = await h.humanCli(['message', '--skill'])
     expect(skill.code, skill.stdout + skill.stderr).toBe(0); expect(skill.stdout).toContain(bridge)
     for (const body of bodies) expect(wire).not.toContain(body)
@@ -212,8 +212,8 @@ describe('A2A references through actual private Runtime and public CLI', () => {
     expect(independent?.notification?.key).not.toEqual(original?.notification?.key)
     const bothRequests = await h.requests(); expect(bothRequests).toHaveLength(2)
     expect(bothRequests[1].nativeStatus).toEqual(bothRequests[0].nativeStatus)
-    expect(bothRequests[1].params.input[0].text).toContain('msg-id="independent-new"')
-    expect(bothRequests[1].params.input[0].text).not.toContain('msg-id="unknown-original"')
+    expect(bothRequests[1].params.input[0].text).toContain('id="independent-new"')
+    expect(bothRequests[1].params.input[0].text).not.toContain('id="unknown-original"')
     expect((await h.client.readMessage({ messageId: 'unknown-original' }))?.notification?.key).toEqual(original?.notification?.key)
     await proof({ scenario: 'same-idle-unknown-and-new-mid', originalKey: original?.notification?.key, restoredKey: retained?.notification?.key, independentKey: independent?.notification?.key, oldMid: 'unknown-original', newMid: 'independent-new', requests: bothRequests.map(request => ({ nativeStatus: request.nativeStatus, wire: request.params.input[0].text })) })
     const before = await h.client.statusAgent('recipient')
@@ -292,7 +292,7 @@ describe('A2A references through actual private Runtime and public CLI', () => {
       expect(input.admission.intent.prompt).toBe(notification.wire)
       expect(input.admission.intent.message).toEqual({ a2aNotificationId: notification.notificationId, systemContext: notification.wire })
       expect(input.admission.acknowledged || input.terminalPromptSubmission?.submit.acknowledged).toBe(true)
-      expect(notification.wire).toContain('read-via="message --skill"'); expect(notification.wire).not.toContain('Private original body')
+      expect(notification.wire).toContain('message --skill'); expect(notification.wire).not.toContain('Private original body')
       referenceBridge(notification.wire)
       expect(parseAgentMuxMessagePrefix(notification.wire)?.references?.map(reference => reference.declaredMessageId)).toEqual(notification.messageIds)
     }

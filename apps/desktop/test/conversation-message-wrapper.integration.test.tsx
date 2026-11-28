@@ -143,7 +143,7 @@ it('keeps an already decoded body boundary through explicit complete-resource re
   expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source, recordId, partIndex: 0, expectedReference: reference }))
   const text = host.querySelector('.conversation-resource-text .log-turn__text')!
   expect(text.textContent).toContain('<amux>')
-  expect(text.textContent).toContain('<amux:a2a from="reviewer" msg-id="review:resource">')
+  expect(text.textContent).toContain('<msg a2a id="review:resource" from="reviewer" />')
   expect(text.querySelector('.log-turn__reminder')).toBeNull()
   expect(text.querySelector('.log-turn__declared-context')).toBeNull()
   expect(text.querySelector('.log-turn__citation')).toBeNull()
@@ -158,7 +158,7 @@ it('does not reinterpret an envelope in a later resource as a leading declaratio
   await click('.conversation-resource-text__controls button')
   expect(host.querySelector('.log-turn__reminder')).toBeNull()
   expect(host.querySelector('.log-turn__declared-context')).toBeNull()
-  expect(host.querySelector('.conversation-resource-text')?.textContent).toContain('<amux:a2a')
+  expect(host.querySelector('.conversation-resource-text')?.textContent).toContain('<msg a2a')
 })
 
 async function realReader() {

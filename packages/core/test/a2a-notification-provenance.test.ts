@@ -10,7 +10,7 @@ import type { AgentSessionHistoryItem } from '../src/types.js'
 
 const key: Extract<AgentPromptInputKey, { kind: 'prompt' }> = { kind: 'prompt', agentSessionId: 'recipient', expectedRun: { runId: 'original-run' }, submissionId: 'notice-input' }
 const source = { providerId: 'provider', nativeSessionId: 'original-native' }
-const wire = '<amux:a2a from="peer" msg-id="original-mid" read-via="message --skill" />'
+const wire = '<amux>\n<msg a2a id="original-mid" from="peer" />\n</amux>'
 function native(qualified = true): AgentSessionHistoryItem {
   return { id: 'native-original', kind: 'user-message', turnId: 'native-turn', title: 'Input', content: wire,
     contentParts: [{ kind: 'text', text: wire }], startedAt: _tailFixtureEpoch(0, 0, 10),

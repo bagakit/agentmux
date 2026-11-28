@@ -65,7 +65,7 @@ it('hands the frozen references to Claude’s idle queue and records them submit
   const response = await h.ask('ask-1')
   expect(response.headers.get('x-agentmux-hook-mode')).toBe('decision')
   const { agentmuxNotice } = await response.json() as { agentmuxNotice: { notificationId: string; text: string } }
-  expect(agentmuxNotice.text).toContain('msg-id="pending-1"')
+  expect(agentmuxNotice.text).toContain('id="pending-1"')
   expect(agentmuxNotice.text).not.toContain('Original body')
   const [notice] = await h.notices()
   expect(notice).toMatchObject({ notification: { notificationId: agentmuxNotice.notificationId, wire: agentmuxNotice.text,
@@ -92,7 +92,7 @@ it('returns references to awaiting notification when Claude’s queue drops the 
   // The next real turn end hands the same original reference again, through a new notice.
   const next = await (await h.ask('ask-next', { turnId: 'turn-2' })).json() as { agentmuxNotice: { notificationId: string; text: string } }
   expect(next.agentmuxNotice.notificationId).not.toBe(first.agentmuxNotice.notificationId)
-  expect(next.agentmuxNotice.text).toContain('msg-id="dropped"')
+  expect(next.agentmuxNotice.text).toContain('id="dropped"')
 })
 
 it.each([{ entered: true } as const, { dropped: 'native did not apply the original notice' }])(
@@ -132,8 +132,8 @@ it('decides each native turn once and never hands an earlier notice again', asyn
   expect(await (await h.ask('ask-b')).json()).toEqual({})
   await h.send('second')
   const c = await (await h.ask('ask-c', { turnId: 'turn-2' })).json() as { agentmuxNotice: { text: string } }
-  expect(c.agentmuxNotice.text).toContain('msg-id="second"')
-  expect(c.agentmuxNotice.text).not.toContain('msg-id="first"')
+  expect(c.agentmuxNotice.text).toContain('id="second"')
+  expect(c.agentmuxNotice.text).not.toContain('id="first"')
 })
 
 it('ignores an admission report for another session, an unknown notice or one already settled', async () => {

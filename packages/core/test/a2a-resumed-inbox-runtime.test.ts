@@ -80,7 +80,7 @@ it('source CLI delivers the historical MID reference through a real private resu
   }
   const result = await cli(['message', 'notify', '--host', 'local', '--message-id', 'real-historical-mid', '--operation-id', 'real-notice'])
   expect(result.notification).toMatchObject({ state: 'submitted', key: { expectedRun: resumed.run } })
-  await vi.waitFor(async () => expect(await replay()).toContain('msg-id="real-historical-mid"'))
+  await vi.waitFor(async () => expect(await replay()).toContain('id="real-historical-mid"'))
   expect(await replay()).not.toContain(original.envelope.body); expect((await queue.readByMessageId('real-historical-mid'))?.envelope).toEqual(original.envelope)
   const before = await queue.readJournal(), count = input.mock.calls.length
   const reopened = await cli(['message', 'notify', 'inspect', '--host', 'local', '--operation-id', 'real-notice'])

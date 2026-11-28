@@ -7,7 +7,7 @@ import { InputMailboxRecords } from '@agentmux/client-ui/components/InputMailbox
 import { composerDOM } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM(), run = { runId: 'original-run' }
-const sample = '<amux>AUTHORED CONTEXT SAMPLE</amux>\n\n<amux:a2a from="authored-inner-sender" msg-id="authored-inner-message">\nAUTHORED INNER BODY\n<reminder>AUTHORED REMINDER SAMPLE</reminder>\n</amux:a2a>'
+const sample = '<amux>AUTHORED CONTEXT SAMPLE</amux>\n\n<amux>\n<msg a2a id="authored-inner-message" from="authored-inner-sender" />\n<reminder>AUTHORED REMINDER SAMPLE</reminder>\n</amux>\n\nAUTHORED INNER BODY'
 const key = { kind: 'prompt' as const, agentSessionId: 'original-agent', expectedRun: run, submissionId: 'original-submission' }
 const prompt: AgentInputMailboxItem = { kind: 'controlled', sequence: 1, recordedAt: _tailFixtureEpoch(0, 0, 1),
   intent: { key, admissionIntent: { kind: 'manual-actor', expectedRun: run }, execution: 'immediate',
@@ -69,7 +69,7 @@ it.each(([
   expect(dom.container.querySelector(compact ? '.composer-mailbox__row strong' : '[data-mailbox-author]')?.textContent).toBe('Author unknown')
   if (boundary === 'body') {
     expect(text.textContent).toContain('<amux>AUTHORED CONTEXT SAMPLE</amux>')
-    expect(text.textContent).toContain('<amux:a2a from="authored-inner-sender" msg-id="authored-inner-message">')
+    expect(text.textContent).toContain('<msg a2a id="authored-inner-message" from="authored-inner-sender" />')
     expect(text.textContent).toContain('<reminder>AUTHORED REMINDER SAMPLE</reminder>')
     expect(text.querySelector('.log-turn__reminder')).toBeNull()
     expect(text.querySelector('.log-turn__declared-context')).toBeNull()
@@ -120,7 +120,7 @@ it('keeps the compact body prefix bounded while its single shared Copy retains t
 it('keeps an incomplete wire prefix instead of reading beyond its budget and uses the exact recorded peer presentation', async () => {
   const item = submitted(undefined,true)
   if (item.kind !== 'submission' || !item.record?.admission?.intent) throw new Error('Original submission fixture exists')
-  const wire = `<amux:a2a from="${'long-recorded-declaration-'.repeat(14)}" msg-id="inner-message">\nWIRE BODY AFTER PREFIX\n</amux:a2a>`
+  const wire = `<amux>\n<msg a2a id="inner-message" from="${'long-recorded-declaration-'.repeat(14)}" />\n</amux>\n\nWIRE BODY AFTER PREFIX`
   item.record.admission.intent.prompt = wire
   item.record.admission.intent.message = { authorAgentSessionId: 'recorded-peer' }
   item.record.admission.intent.plan = { kind: 'single-phase', data: wire }

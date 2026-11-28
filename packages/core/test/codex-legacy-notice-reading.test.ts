@@ -8,7 +8,7 @@ import type { AgentPromptSubmissionRecord } from '../src/types.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { context, jsonl, paginatedFixture, source, turn } from './helpers/codex-paginated.js'
 
-const wire = '<amux>\n<a2a from="peer" msg-id="first" read-via="message --skill" />\n<a2a from="peer" msg-id="second" read-via="message --skill" />\n</amux>'
+const wire = '<amux>\n<msg a2a id="first" from="peer" />\n<msg a2a id="second" from="peer" />\n</amux>'
 const openedTurn = { type: 'turn_context', payload: { turn_id: turn } }
 const closes: Array<() => Promise<void>> = []
 afterEach(async () => { for (const close of closes.splice(0)) await close(); vi.restoreAllMocks() })

@@ -69,7 +69,7 @@ function textResource(wire = batch) {
 
 it.each([
   renderAgentMuxMessageReferences(records.slice(0, 1)),
-  '<amux>\n<a2a from="referenced-first" msg-id="original-first" read-via="message --skill" />\n</amux>',
+  '<amux>\n<msg a2a id="original-first" from="referenced-first" />\n</amux>',
   batch, renderAgentMuxMessageReferences(records, 'Separate <platform> reminder & text')
 ])('reads original reference wire without acquiring its authors or acting on its discovery hint', async wire => {
   await render(message({ content: wire }))
@@ -272,9 +272,9 @@ it('keeps the original reference nodes and selected Range on status-only updates
 })
 
 const fullBody = 'Original authored body\n\n' + batch
-const fullShort = renderAgentMuxMessageEnvelope({ sender: { kind: 'agent-session', agentSessionId: 'declared-author' }, senderSessionId: 'declared-author', messageId: 'full-original', body: fullBody })
-const fullLong = '<amux>\n' + fullShort.replace(/^<amux:a2a/u, '<a2a').replace(/<\/amux:a2a>$/u, '</a2a>') + '\n</amux>'
-it.each([fullShort, fullLong])('uses the same opaque full-content reading for long and short envelopes', async wire => {
+const fullWire = renderAgentMuxMessageEnvelope({ sender: { kind: 'agent-session', agentSessionId: 'declared-author' }, senderSessionId: 'declared-author', messageId: 'full-original', body: fullBody })
+it('renders the opaque full-content message with the common envelope', async () => {
+  const wire = fullWire
   await render(message({ content: wire, describeSpeaker: undefined }))
   expect(host.querySelector('.log-turn__references')).toBeNull()
   expect(markdownInputs).toContain(fullBody)
@@ -288,7 +288,7 @@ it.each([fullShort, fullLong])('uses the same opaque full-content reading for lo
 })
 
 it('uses the same long full-content grammar on explicitly opened original resources', async () => {
-  const resource = textResource(fullLong)
+  const resource = textResource(fullWire)
   await render(<ConversationResourceText {...resource} readResource={resource.read} partIndex={0} inputMode />)
   expect(resource.read).not.toHaveBeenCalled()
   await click('.conversation-resource-text__controls button')
@@ -297,7 +297,7 @@ it('uses the same long full-content grammar on explicitly opened original resour
   expect(host.querySelector('.log-turn__text')?.textContent).toContain(batch)
   expect(host.querySelector('.log-turn__reminder')).not.toBeNull()
   await click('[aria-label="Copy complete content"]')
-  expect(copy).toHaveBeenCalledExactlyOnceWith(fullLong, expect.any(Function))
+  expect(copy).toHaveBeenCalledExactlyOnceWith(fullWire, expect.any(Function))
 })
 
 it('uses the same typed-notice reading only after an explicit complete resource read and copies its raw bytes', async () => {
@@ -344,7 +344,7 @@ it('does not attach a late prior reference resource to the replacement original'
 })
 
 it('leaves a wrong read-via literal and never opens its destination', async () => {
-  const body = batch.replaceAll('message --skill', 'https://invalid.example/arbitrary')
+  const body = batch.replace('from="referenced-first" />', 'from="referenced-first" read-via="https://invalid.example/arbitrary" />')
   await render(message({ content: body }))
   expect(host.querySelector('.log-turn__references')).toBeNull()
   expect(markdownInputs).toContain(body)

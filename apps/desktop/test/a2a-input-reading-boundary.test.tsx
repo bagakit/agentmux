@@ -44,6 +44,8 @@ async function readWindow(f: Awaited<ReturnType<typeof nativeHistoryFixture>>) {
     const accepted = consumeConversationWindowPage(page, pending)
     if (accepted.kind === 'complete') {
       const snapshot = accepted.snapshot
+      const opening = snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (opening?.continuation) { cursor = opening.continuation; pending = undefined; continue }
       closes.push(() => f.client.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: snapshot.window.view! }))
       return projectConversationWindow(snapshot)
     }
@@ -81,7 +83,7 @@ it.each(['shared', 'desktop'])('reads a captured message-key producer wire witho
 it('keeps an actual prompt original body opaque even when it is a complete A2A envelope example', async () => {
   await draw(<StaticConversationView sessionId={sid} executionHostId="local" timeline={{ agentSessionId: sid, revision: 1, items: [input('prompt')] }} />)
   expect(host.querySelector('.conversation-protocol')).toBeNull()
-  expect(host.querySelector('.log-turn__body')?.textContent).toContain('<amux:a2a from="declared-sender"')
+  expect(host.querySelector('.log-turn__body')?.textContent).toContain('<msg a2a id=')
   expect(host.querySelector('[data-original-author]')?.getAttribute('data-original-author')).toBe(sender)
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
   expect(copy).toHaveBeenLastCalledWith(wire, expect.any(Function))
@@ -122,7 +124,7 @@ it('keeps a real external journal captured body opaque through the public Core r
   expect(host.querySelector('.conversation-protocol')).toBeNull()
   const turn = host.querySelector<HTMLElement>('.log-turn')!
   expect(JSON.parse(turn.dataset.conversationAuthor!)).toMatchObject({ kind: 'external', actor: external.actor })
-  expect(turn.querySelector('.log-turn__body')?.textContent).toContain('<amux:a2a from="declared-sender"')
+  expect(turn.querySelector('.log-turn__body')?.textContent).toContain('<msg a2a id=')
   expect(turn.querySelector('.log-turn__body')?.textContent).toContain('Keep the complete final paragraph.')
   await act(async () => turn.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click())
   expect(copy).toHaveBeenLastCalledWith(wire, expect.any(Function))

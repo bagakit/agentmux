@@ -346,7 +346,7 @@ describe('remote initial creation admission', () => {
       creation: { executorRevision: f.input.executorRevision, initialMessageOrigin: { source: { runtimeId: 'source-runtime', agentSessionId: 'source-session', runId: 'source-run' } } } })
     expect(first.session.forkedFrom).toBeUndefined()
     expect(f.start).toHaveBeenCalledTimes(1)
-    expect(f.start.mock.calls[0]![0].args[0]).toContain('<amux:a2a from="source-session"')
+    expect(f.start.mock.calls[0]![0].args[0]).toContain('from="source-session" />')
     expect(JSON.stringify(f.start.mock.calls[0])).not.toContain(f.capability)
     const journal = await new DurableAgentMuxMessageQueue(f.target.agentMessageQueuePath()).listAfter()
     expect(journal).toHaveLength(1)

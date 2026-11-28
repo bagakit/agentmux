@@ -81,7 +81,7 @@ it('source CLI preserves ordinary Inbox references and sends an explicit immedia
   }, { timeout: 3000, interval: 20 })
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
   const wire = vi.mocked(f.inner.kernel.input as (...args: any[]) => unknown).mock.calls[0]![1].data as string
-  expect(wire).toContain('<amux:a2a from="caller" msg-id="immediate-mid">')
+  expect(wire).toContain('<msg a2a id="immediate-mid" from="caller" />')
   expect(wire).toContain(body); expect(wire).not.toContain('read-via=')
   await f.cli(['agent', 'send', '--to-session', 'recipient', '--text', body, '--execution', 'immediate', '--operation-id', 'immediate-op', '--message-id', 'immediate-mid'])
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
@@ -98,7 +98,7 @@ it('source CLI notifies an existing MID with one immediate reference and inspect
   expect((await f.queue.readByMessageId('reference-mid'))!.envelope).toEqual(original.envelope)
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
   const wire = vi.mocked(f.inner.kernel.input as (...args: any[]) => unknown).mock.calls[0]![1].data as string
-  expect(wire).toContain('msg-id="reference-mid"'); expect(wire).toContain('read-via="message --skill"')
+  expect(wire).toContain('id="reference-mid"'); expect(wire).toContain('message --skill')
   expect(wire).not.toContain(original.envelope.body)
   const before = await f.queue.readJournal()
   const inspected = await f.cli(['message', 'notify', 'inspect', '--host', 'local', '--operation-id', 'reference-notice'])

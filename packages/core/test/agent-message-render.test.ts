@@ -22,12 +22,19 @@ describe('readable A2A message', () => {
     '<amux>authored declaration</amux>', 'long text '.repeat(20_000)
   ])('keeps the authored body exact through generation and parsing', body => {
     const wire = renderAgentMuxMessageEnvelope({ ...envelope, body })
-    expect(wire.startsWith('<amux:a2a from="agent-source" msg-id="message-id">\n')).toBe(true)
+    expect(wire.startsWith('<amux>\n<msg a2a id="message-id" from="agent-source" />\n')).toBe(true)
     const prefix = parseAgentMuxMessagePrefix(wire)!
     expect(prefix).toMatchObject({ sourceLabel: 'Agent agent-source', declaredAgentSessionId: 'agent-source', declaredMessageId: 'message-id', body })
     expect(prefix.reminder?.text).toBe(AGENTMUX_A2A_REMINDER)
     expect(prefix.reminder?.text).toContain('message --skill')
-    expect(wire).toBe(`<amux:a2a from="agent-source" msg-id="message-id">\n${body}\n${prefix.reminder!.raw}\n</amux:a2a>`)
+    expect(wire).toBe(`<amux>\n<msg a2a id="message-id" from="agent-source" />\n${prefix.reminder!.raw}\n</amux>\n\n${body}`)
+  })
+
+  it('round-trips an identified human message with literal protocol samples in the body', () => {
+    const body = '  Original request\n' + renderAgentMuxMessageEnvelope(envelope)
+    const wire = source.renderHumanMessage('original<&"', body)
+    expect(wire).toBe('<amux>\n<msg h2a id="original&lt;&amp;&quot;" />\n</amux>\n\n' + body)
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ kind: 'content', declaredHumanMessageId: 'original<&"', body })
   })
 
   it('uses the recorded sender rather than a redundant author label and preserves arbitrary message IDs', () => {
@@ -37,7 +44,8 @@ describe('readable A2A message', () => {
   })
 
   it('keeps human or unknown text out of the A2A identity protocol', () => {
-    expect(renderAgentMuxMessageEnvelope({ ...envelope, sender: { kind: 'human', principal: 'local-cli' }, senderSessionId: null })).toBe(envelope.body)
+    const human = renderAgentMuxMessageEnvelope({ ...envelope, sender: { kind: 'human', principal: 'local-cli' }, senderSessionId: null })
+    expect(parseAgentMuxMessagePrefix(human)).toMatchObject({ declaredHumanMessageId: envelope.messageId, body: envelope.body })
     expect(renderAgentMuxMessageEnvelope({ ...envelope, senderSessionId: null })).toBe(envelope.body)
   })
 

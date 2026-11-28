@@ -237,7 +237,7 @@ it('reopens old-version manual unknown derived rows without automatically replay
   expect(read.prepare('SELECT incarnation FROM metadata').get()!.incarnation).toEqual(incarnation); read.close()
   f.idle(); await f.notifications.restore(); await f.settled(); expect(f.native).not.toHaveBeenCalled()
   await f.append('old-version-independent'); await f.notifications.restore(); await f.settled()
-  expect(f.native).toHaveBeenCalledTimes(1); expect(f.native.mock.calls[0]![0]).not.toContain('msg-id="old-version-unknown"')
+  expect(f.native).toHaveBeenCalledTimes(1); expect(f.native.mock.calls[0]![0]).not.toContain('id="old-version-unknown"')
   expect(await reopened.readNotification(notice.notificationId)).toEqual({ ...notice, state: 'unconfirmed', resultRecordedAt: expect.any(Number) })
 })
 
@@ -278,7 +278,7 @@ it('keeps a second unknown manual operation assigned when the earlier operation 
   await f.queue.recordNotificationResult(second.notificationId, 'not-applied')
   expect((await f.queue.readByMessageId('two-unknowns'))?.notification).toEqual({ state: 'pending' })
   await f.append('new-opportunity'); await f.notifications.restore(); await f.settled()
-  expect(f.native).toHaveBeenCalledTimes(1); expect(f.native.mock.calls[0]![0]).toContain('msg-id="two-unknowns"')
+  expect(f.native).toHaveBeenCalledTimes(1); expect(f.native.mock.calls[0]![0]).toContain('id="two-unknowns"')
 })
 
 it('promotes a producer-qualified input ACK in a read-only notice copy without writing the original journal', async () => {
@@ -380,8 +380,8 @@ it('reports the excluded original recovery scope once and preserves current qual
   f.notifications.changed('recipient'); await f.settled(); expect(gaps()).toHaveLength(1)
   const query = vi.spyOn(f.queue, 'excludedNotificationPosition').mockRejectedValue(new Error('Private scope observation unavailable'))
   await f.append('qualified-current'); f.notifications.changed('recipient'); await f.settled()
-  expect(f.native).toHaveBeenCalledTimes(1); expect(f.native.mock.calls[0]![0]).toContain('msg-id="qualified-current"')
-  expect(f.native.mock.calls[0]![0]).not.toContain('msg-id="unconfirmed-history"')
+  expect(f.native).toHaveBeenCalledTimes(1); expect(f.native.mock.calls[0]![0]).toContain('id="qualified-current"')
+  expect(f.native.mock.calls[0]![0]).not.toContain('id="unconfirmed-history"')
   expect(gaps().some(event => event.type === 'agent-error' && event.message.includes('Private scope observation unavailable'))).toBe(true)
   expect((await f.queue.readByMessageId('unconfirmed-history'))?.notification).toEqual({ state: 'pending' }); query.mockRestore()
 })

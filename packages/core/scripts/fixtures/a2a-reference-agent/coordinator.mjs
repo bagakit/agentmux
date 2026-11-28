@@ -201,7 +201,7 @@ catch(error){failed(error);receipt.identityError=error.message;try{save()}catch(
   assert.equal(input.admission.native.plan.protocolId, 'codex-durable-queue-0.163')
   assert.equal(input.admission.native.plan.threadId, initialIdle.session.nativeHandle.sessionId)
   assert.equal(input.admission.intent.message.a2aNotificationId, original.notification.notificationId); assert.equal(input.admission.intent.message.userContent, undefined); assert.equal(input.admission.intent.message.authorHuman, undefined); assert.equal(input.admission.intent.message.authorAgentSessionId, undefined)
-  assert.ok(wire.includes(`msg-id="${messageId}"`) && wire.includes('read-via="message --skill"')); assert.ok(!wire.includes(originalBody))
+  assert.ok(wire.includes(`id="${messageId}"`) && wire.includes('message --skill')); assert.ok(!wire.includes(originalBody))
   const records = await readPrivateNativeRecords(authHome); await save('native-records.json', records)
   const facts = { records, nativeId: initialIdle.session.nativeHandle.sessionId, wire, messageId, originalBody, messageModule, marker, model }
   const discovery = assertDiscovery(facts)

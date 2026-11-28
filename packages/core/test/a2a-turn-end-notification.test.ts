@@ -57,7 +57,7 @@ it('continues one genuinely completing Grok turn with the frozen references and 
   const output = await response.json() as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }
   expect(output.hookSpecificOutput.hookEventName).toBe('Stop')
   const wire = output.hookSpecificOutput.additionalContext
-  expect(wire).toContain('msg-id="pending-1"'); expect(wire).toContain('msg-id="pending-2"')
+  expect(wire).toContain('id="pending-1"'); expect(wire).toContain('id="pending-2"')
   expect(wire).not.toContain('Original body')
   await expect.poll(async () => (await h.read('pending-1'))?.notification?.state).toBe('submitted')
   const [notice] = await h.notices()
@@ -90,8 +90,8 @@ it('decides each native turn once and never answers a later stop of that turn', 
   expect(await (await h.stop('stop-b', { promptId: 'prompt-1' })).json()).toEqual({})
   expect(await h.notices()).toHaveLength(1)
   const next = await (await h.stop('stop-c', { promptId: 'prompt-2' })).json() as { hookSpecificOutput: { additionalContext: string } }
-  expect(next.hookSpecificOutput.additionalContext).toContain('msg-id="second"')
-  expect(next.hookSpecificOutput.additionalContext).not.toContain('msg-id="first"')
+  expect(next.hookSpecificOutput.additionalContext).toContain('id="second"')
+  expect(next.hookSpecificOutput.additionalContext).not.toContain('id="first"')
 })
 
 it('abstains without inventing a notice when nothing new is pending', async () => {

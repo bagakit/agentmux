@@ -91,7 +91,7 @@ it('uses the built-in Grok terminal input to explicitly notify an original MID w
   expect(result.input?.admission?.acknowledged === true || result.input?.terminalPromptSubmission?.submit.acknowledged === true).toBe(true)
   expect(h.inner.kernel.input).toHaveBeenCalledTimes(1)
   const wire = vi.mocked(h.inner.kernel.input as (...args: any[]) => unknown).mock.calls[0]![1].data as string
-  expect(wire).toContain('msg-id="original-grok-reference"')
+  expect(wire).toContain('id="original-grok-reference"')
   expect(wire).not.toContain('Retained original original-grok-reference')
   expect((await h.queue.readByMessageId('original-grok-reference'))?.envelope.body).toBe('Retained original original-grok-reference')
   const repeated = await h.client.notifyMessages(request)

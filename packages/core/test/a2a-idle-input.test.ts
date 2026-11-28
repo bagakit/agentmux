@@ -27,7 +27,7 @@ const referenceReminder: string = entry
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
-const id = 'original-notification', wire = '<amux>\n<a2a from="peer" msg-id="original-message" read-via="message --skill" />\n<reminder>' + referenceReminder + '</reminder>\n</amux>'
+const id = 'original-notification', wire = '<amux>\n<msg a2a id="original-message" from="peer" />\n<reminder>' + referenceReminder + '</reminder>\n</amux>'
 const source = { providerId: 'codex', nativeSessionId: 'original-native-thread' }
 const actor = { protocolId: 'original-protocol', actorId: 'original-actor', lifecycleOperationId: 'original-lifecycle', token: 'a'.repeat(64), launch: { command: 'codex', args: [] } }
 

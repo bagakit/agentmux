@@ -48,7 +48,7 @@ async function openProtocol() {
   expect(protocol.open).toBe(true)
 }
 
-it.each([wire, '<amux>\n<a2a from="sender" msg-id="original-mid" read-via="message --skill" />\n</amux>'])(
+it.each([wire, renderAgentMuxMessageReferences(references, 'Read the original message.')])(
   'reads a visible typed notice as one full Agent card and keeps notification protocol and body Copies separate', async content => {
     await render(notice({ content }))
     expect(read).toHaveBeenCalledExactlyOnceWith(scope, 'original-mid', 'original-notice')
@@ -60,7 +60,7 @@ it.each([wire, '<amux>\n<a2a from="sender" msg-id="original-mid" read-via="messa
     expect(message.querySelector('[data-compact="true"]')).toBeNull()
     expect(host.querySelector('.log-turn__system-toggle')).toBeNull()
     expect(message.querySelector('.log-turn__references')).toBeNull()
-    expect(message.textContent).toContain(wire)
+    expect(message.textContent).toContain('<msg a2a id="original-mid" from="sender" />')
     await click('[data-a2a-original-message-id] [aria-label="Copy message"]')
     expect(copy).toHaveBeenLastCalledWith(body, expect.any(Function))
     await openNoticeDetails()
@@ -89,7 +89,7 @@ it('keeps an original body that consists entirely of protocol-looking text opaqu
   read.mockResolvedValueOnce(original('original-mid', wire))
   await render(notice())
   const message = host.querySelector('[data-a2a-original-message-id]')!
-  expect(message).not.toBeNull(); expect(message.textContent).toContain(wire)
+  expect(message).not.toBeNull(); expect(message.textContent).toContain('<msg a2a id="original-mid" from="sender" />')
   expect(message.querySelector('.log-turn__references')).toBeNull()
   expect(read).toHaveBeenCalledTimes(1)
   await click('[data-a2a-original-message-id] [aria-label="Copy message"]')

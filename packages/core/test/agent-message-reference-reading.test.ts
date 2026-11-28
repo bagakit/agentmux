@@ -4,19 +4,18 @@ import { AGENTMUX_A2A_REFERENCE_REMINDER } from '../src/agent-messaging-guidance
 import { parseAgentMuxMessagePrefix as parse, renderAgentMuxMessageEnvelope as full, renderAgentMuxMessageReferences as references } from '../src/agent-message-render.js'
 
 const records = [{ senderSessionId: 'first-source', messageId: 'first-message' }, { senderSessionId: 'second-source', messageId: 'second-message' }]
-const short = (body: string) => full({ sender: { kind: 'agent-session', agentSessionId: 'first-source' }, senderSessionId: 'first-source', messageId: 'first-message', body })
-const long = (body: string) => '<amux>\n' + short(body).replace(/^<amux:a2a/u, '<a2a').replace(/<\/amux:a2a>$/u, '</a2a>') + '\n</amux>'
-const row = '<a2a from="first-source" msg-id="first-message" read-via="message --skill" />'
+const direct = (body: string) => full({ sender: { kind: 'agent-session', agentSessionId: 'first-source' }, senderSessionId: 'first-source', messageId: 'first-message', body })
+const row = '<msg a2a id="first-message" from="first-source" />'
 const container = (content: string) => `<amux>\n${content}\n</amux>`
 const context = composeOutboundMessage({ amux: 'Separate <literal> context & text.' })
 
 describe('A2A reference and full-content reading boundaries', () => {
-  it.each([short, long])('keeps opaque content independent of nested protocol examples', format => {
+  it('keeps opaque content independent of nested protocol examples', () => {
     for (const body of ['', '\n  original\r\n\tlast  \n', 'arbitrary <body> & &#13; text',
       '</amux>\n</a2a>\n</amux:a2a>', '<!DOCTYPE authored>\n<?authored?>',
-      'before\n<reminder>authored</reminder>\nafter', short('complete nested example'),
-      long('complete nested container'), references(records), 'long content '.repeat(20_000)]) {
-      const input = format(body), reading = parse(input)!
+      'before\n<reminder>authored</reminder>\nafter', direct('complete nested example'),
+      references(records), 'long content '.repeat(20_000)]) {
+      const input = direct(body), reading = parse(input)!
       expect(reading).not.toBeNull()
       expect(reading.kind).toBe('content')
       expect(reading.body).toBe(body)
@@ -30,17 +29,17 @@ describe('A2A reference and full-content reading boundaries', () => {
     }
   })
 
-  it('uses the canonical single-reference shorthand without inventing a notification author or body', () => {
+  it('uses the common container for one reference without inventing a notification author or body', () => {
     const wire = references(records.slice(0, 1))
-    expect(wire).toBe('<amux:a2a from="first-source" msg-id="first-message" read-via="message --skill" />')
+    expect(wire).toBe(container(row))
     expect(parse(wire)).toEqual({ kind: 'references', sourceLabel: '', declaredAgentSessionId: null, body: '', references: [
-      { declaredAgentSessionId: 'first-source', declaredMessageId: 'first-message', readVia: 'message --skill', raw: wire }
+      { declaredAgentSessionId: 'first-source', declaredMessageId: 'first-message', raw: row }
     ] })
   })
 
   it('reads a single container reference and a batch without rewriting original spans or order', () => {
     const wire = references(records), reading = parse(wire)!
-    expect(wire).toBe(container(row + '\n<a2a from="second-source" msg-id="second-message" read-via="message --skill" />'))
+    expect(wire).toBe(container(row + '\n<msg a2a id="second-message" from="second-source" />'))
     expect(reading.kind).toBe('references')
     expect(reading.references?.map(item => [item.declaredAgentSessionId, item.declaredMessageId])).toEqual(records.map(item => [item.senderSessionId, item.messageId]))
     expect(reading.references?.map(item => item.raw).join('\n')).toBe(wire.slice('<amux>\n'.length, -'\n</amux>'.length))
@@ -50,7 +49,7 @@ describe('A2A reference and full-content reading boundaries', () => {
 
   it.each(['', 'Platform <literal> & \r exact\ntext'])('keeps an explicit %j reminder separate from the reference list', reminder => {
     const wire = references(records.slice(0, 1), reminder), reading = parse(wire)!
-    expect(wire.startsWith('<amux>\n<a2a ')).toBe(true)
+    expect(wire.startsWith('<amux>\n<msg a2a ')).toBe(true)
     expect(reading.reminder?.text).toBe(reminder)
     expect(reading.references).toHaveLength(1)
     expect(reading.references![0]!.raw).toBe(row)
@@ -61,11 +60,11 @@ describe('A2A reference and full-content reading boundaries', () => {
   it.each([1, 2])('reads the shared original-message bridge separately from %i exact references', count => {
     const selected = records.slice(0, count), reading = parse(references(selected, AGENTMUX_A2A_REFERENCE_REMINDER))!
     expect(reading.kind).toBe('references'); expect(reading.body).toBe('')
-    expect(reading.references?.map(item => [item.declaredAgentSessionId, item.declaredMessageId, item.readVia]))
-      .toEqual(selected.map(item => [item.senderSessionId, item.messageId, 'message --skill']))
+    expect(reading.references?.map(item => [item.declaredAgentSessionId, item.declaredMessageId]))
+      .toEqual(selected.map(item => [item.senderSessionId, item.messageId]))
     expect(reading.reminder?.text).toBe(AGENTMUX_A2A_REFERENCE_REMINDER)
     expect(reading.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting')
-    expect(reading.reminder?.text).not.toContain('message --skill')
+    expect(reading.reminder?.text.match(/message --skill/gu)).toHaveLength(1)
     expect(reading.reminder?.text).not.toContain('message read --message-id')
   })
 
@@ -83,10 +82,10 @@ describe('A2A reference and full-content reading boundaries', () => {
   })
 
   it.each([
-    container(row.replace('message --skill', 'arbitrary command')),
-    container(row.replace(' read-via="message --skill"', '')),
+    container(row.replace(' />', ' read-via="arbitrary command" />')),
+    container(row.replace(' id="first-message"', '')),
     container(row.replace(' />', '/>')),
-    container(row.replace('from="first-source" msg-id="first-message"', 'msg-id="first-message" from="first-source"')),
+    container(row.replace('id="first-message" from="first-source"', 'from="first-source" id="first-message"')),
     container(row.replace('first-message', '&#102;irst-message')),
     container(row.replace('first-message', '&unknown;')),
     container(row.replace(' />', ' extra="value" />')),
@@ -100,7 +99,8 @@ describe('A2A reference and full-content reading boundaries', () => {
     '<amux>\r\n' + row + '\r\n</amux>',
     '<amux:a2a from="first-source" msg-id="first-message" read-via="message --skill" />\n',
     '<amux:a2a from="first-source" msg-id="first-message" />',
-    short('body').replace('msg-id="first-message">', 'msg-id="first-message" read-via="message --skill">')
+    direct('body').replace('id="first-message"', 'id="first-message" id="again"'),
+    references(records) + '\n\nambiguous inline body'
   ])('retains malformed or ambiguous wire literally rather than decoding a reference: %j', wire => {
     expect(parse(wire)).toBeNull()
   })

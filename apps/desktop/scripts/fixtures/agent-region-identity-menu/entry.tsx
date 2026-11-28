@@ -339,7 +339,7 @@ const probe = {
     })]
     const key = { kind: 'prompt' as const, agentSessionId: session.id, expectedRun: session.control.run, submissionId: `layout-human-${tag}` }
     const body = '<amux>作者自己写下的原始标记，不能再次解包</amux>\n\n' + originalBody(201)
-    const wire = `<amux>原平台上下文-${tag}</amux>\n\n<amux:a2a from="recorded-peer" msg-id="recorded-wire">\n${originalBody(202)}\n</amux:a2a>`
+    const wire = `<amux>原平台上下文-${tag}</amux>\n\n<amux>\n<msg a2a id="recorded-wire" from="recorded-peer" />\n</amux>\n\n${originalBody(202)}`
     layoutInputs = [{ kind: 'controlled', sequence: 2, recordedAt: base + 202 * 60_000, intent: { key, execution: 'immediate',
       admissionIntent: { kind: 'manual-actor', expectedRun: session.control.run }, source: { kind: 'prompt', prompt: body, promptWire: `原wire头-${tag}\n${body}\n原wire尾-${tag}`, authorHuman: true } }, receipt: null,
       failure: { name: 'Error', code: 'ORIGINAL_OBSERVATION_UNKNOWN', message: '原输入回执未确认；正文与准确输入身份保留。' } },
