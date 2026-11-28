@@ -112,13 +112,47 @@ it('saves a selected Executor range and opt-in bypass on the original action', a
   const switches = () => [...pane().querySelectorAll<HTMLInputElement>('fieldset.derived-actions__agent input[role="switch"]')]
   expect(switches().map(input => input.checked)).toEqual([true, false])
   await act(async () => switches()[0]!.click())
-  expect(pane().querySelectorAll('[aria-label="Allowed Executors"] input:checked')).toHaveLength(1)
+  const scope = pane().querySelector<HTMLButtonElement>('button[aria-label="Allowed Executors"]')!
+  await act(async () => scope.click())
+  const options = () => document.querySelector('[role="listbox"][aria-label="Allowed Executors"]')!
+  expect(options().getAttribute('aria-multiselectable')).toBe('true')
+  expect(options().querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(1)
+  const second = options().querySelector<HTMLButtonElement>('[role="option"][aria-selected="false"]')!
+  await act(async () => second.click())
+  expect(options().querySelectorAll('[role="option"][aria-selected="true"]')).toHaveLength(2)
+  expect(scope.textContent).toContain('+1')
+  await act(async () => second.click())
+  await act(async () => scope.click())
   await act(async () => switches()[1]!.click())
   await save()
   expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...complete, allowedExecutorIds: ['codex'], skipDerivePage: true }])
   await act(async () => switches()[0]!.click())
   await save()
   expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...complete, skipDerivePage: true }])
+})
+
+it('keeps a missing saved Executor in the searchable range until explicitly removed', async () => {
+  const action = { id: 'review', label: 'Review', base: 'new-agent' as const, instruction: 'Review the work.', allowedExecutorIds: ['codex', 'old-custom'] }
+  await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [action] } })) })
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => row('review').click())
+  const scope = pane().querySelector<HTMLButtonElement>('button[aria-label="Allowed Executors"]')!
+  await act(async () => scope.click())
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Find allowed executors"]')!
+  expect(search).toBeTruthy()
+  await fill(search, 'old-custom')
+  const missing = document.querySelector<HTMLButtonElement>('[role="option"][data-value="old-custom"]')!
+  expect(missing.getAttribute('aria-selected')).toBe('true')
+  expect(missing.textContent).toContain('Configuration unavailable')
+  await act(async () => {
+    missing.focus()
+    missing.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+  })
+  expect(document.querySelector('[role="option"][data-value="old-custom"]')).toBeNull()
+  expect(document.activeElement).toBe(search)
+  await act(async () => scope.click())
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...action, allowedExecutorIds: ['codex'] }])
 })
 
 it('saves the chosen source count and previews the menus where the action is available', async () => {

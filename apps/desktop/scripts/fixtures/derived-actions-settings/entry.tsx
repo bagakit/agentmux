@@ -16,16 +16,19 @@ import '../../../src/renderer/src/styles/index.css'
 // Real Settings and takeover components in a private document. Config is local preview data;
 // durable saves, the resource owner and agent open --derive are proved by the owning tests.
 const config = await api.config.get()
+const params = new URLSearchParams(location.search)
+const prompts = params.get('scene') === 'prompts'
 const defaultExecutor = Object.keys(config.executors)[1] ?? Object.keys(config.executors)[0]!
 const actions = [
   { id: 'review-this-work', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review the original Agent’s changes. Find concrete bugs and regressions, cite files and explain why each matters. Do not edit files.',
     executorId: defaultExecutor, allowedExecutorIds: [defaultExecutor], skipDerivePage: true },
   { id: 'try-another-approach', label: 'Try another approach', base: 'fork' as const, instruction: 'Set the current approach aside. Propose a different way to reach the same goal, then try it and compare the results.' }
 ]
-useAppStore.setState({ config: { ...config, agentDerivedActions: { actions, hidden: ['pass-on-experience'] } }, loading: false })
+useAppStore.setState({ config: { ...config, agentDerivedActions: { actions, hidden: ['pass-on-experience'] },
+  ...(prompts ? { composerShortcuts: [{ id: 'review', label: 'Review changes', keyword: 'review',
+    body: 'Review the original work and cite concrete findings.', providerId: 'codex' }] } : {}) }, loading: false })
 mountThemeRuntime(window, { ...config.appearance, appAppearance: 'dark' })
 api.config.save = async next => { useAppStore.setState({ config: next }) }
-const params = new URLSearchParams(location.search)
 const root = createRoot(document.getElementById('root')!)
 if (params.get('scene') === 'menu') {
   // The shared Agent menu body with official and saved custom actions, in a real open dropdown.
@@ -43,5 +46,5 @@ if (params.get('scene') === 'menu') {
       diagnostic: 'Preview', origin: { workspaceId: 'preview', tabGroupId: 'preview', tabId: 'preview', regionId: 'preview' },
       derived: actions[0]! }} />
   </div></DesktopClientUiProvider>))
-} else flushSync(() => root.render(<DesktopClientUiProvider><SettingsPanel initialSection="derived-actions" onClose={() => {}} /></DesktopClientUiProvider>))
+} else flushSync(() => root.render(<DesktopClientUiProvider><SettingsPanel initialSection={prompts ? 'prompts' : 'derived-actions'} onClose={() => {}} /></DesktopClientUiProvider>))
 Object.assign(window, { derivedVisual: { appearance: (mode: 'dark' | 'light') => updateThemeSelection({ ...config.appearance, appAppearance: mode }) } })

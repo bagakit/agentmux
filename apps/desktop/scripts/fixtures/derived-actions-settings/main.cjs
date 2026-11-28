@@ -1,11 +1,12 @@
 const { app, BrowserWindow } = require('electron')
+const assert = require('node:assert/strict')
 const { writeFile } = require('node:fs/promises')
 const { mkdirSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 const directory = process.env.DERIVED_VISUAL_ROOT
 for (const key of ['home', 'appData', 'userData', 'sessionData']) { mkdirSync(join(directory, key), { recursive: true }); app.setPath(key, join(directory, key)) }
 const wait = ms => new Promise(done => setTimeout(done, ms))
-const receipt = { captureOnly: true, aestheticReview: 'not-performed', realComponents: ['SettingsPanel', 'DerivedActionsSettingsPane', 'SessionTakeoverSurface'], fixtureConfigOnly: true, userDataTouched: false, screenshots: [] }
+const receipt = { captureOnly: true, aestheticReview: 'not-performed', realComponents: ['SettingsPanel', 'DerivedActionsSettingsPane', 'SessionTakeoverSurface', 'ShortcutSettingsPane'], fixtureConfigOnly: true, userDataTouched: false, screenshots: [] }
 app.whenReady().then(async () => {
   try {
     const win = new BrowserWindow({ width: 1250, height: 900, show: false, title: 'Derived actions · private review', webPreferences: { contextIsolation: true, nodeIntegration: false } })
@@ -24,6 +25,10 @@ app.whenReady().then(async () => {
       await writeFile(join(directory, name + '.png'), Buffer.from(image.data, 'base64'))
       receipt.screenshots.push({ name, file: name + '.png', width, height })
     }
+    const key = async (name, virtualCode) => {
+      for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: virtualCode })
+    }
+    const escape = () => key('Escape', 27)
     await win.loadFile(process.env.DERIVED_VISUAL_HTML)
     await ready('Boolean(window.derivedVisual && document.querySelector(\'[data-settings-pane="derived-actions"] [data-derived-action-id="take-over"]\'))')
     win.showInactive()
@@ -31,16 +36,42 @@ app.whenReady().then(async () => {
     await click('[data-derived-action-id="review-this-work"]')
     await capture('settings-custom-dark', 1250, 900)
     const executorSection = 'fieldset.derived-actions__agent'
-    await ready(`document.querySelectorAll('${executorSection} [aria-label="Allowed Executors"] input:checked').length === 1 &&
+    const range = executorSection + ' button[aria-label="Allowed Executors"]'
+    const checked = '[role="listbox"][aria-label="Allowed Executors"] [role="option"][aria-selected="true"]'
+    await ready(`document.querySelector(${JSON.stringify(range)})?.checkVisibility() &&
       [...document.querySelectorAll('${executorSection} input[role="switch"]')].map(input => input.checked).join() === 'false,true'`)
     await evaluate(`document.querySelector('${executorSection}').scrollIntoView({block:'center'})`)
     await capture('settings-executor-range-dark', 1250, 900)
+    await click(range)
+    await ready(`document.querySelectorAll(${JSON.stringify(checked)}).length === 1`)
+    const secondId = await evaluate(`document.querySelector('[role="listbox"][aria-label="Allowed Executors"] [role="option"][aria-selected="false"]').dataset.value`)
+    const second = '[role="option"][data-value=' + JSON.stringify(secondId) + ']'
+    await click(second)
+    await ready(`document.querySelectorAll(${JSON.stringify(checked)}).length === 2`)
+    await capture('settings-executor-menu-dark', 1250, 900)
+    await click(second)
+    await escape()
     await evaluate('derivedVisual.appearance("light")')
     win.setContentSize(560, 860); await wait(300)
     await click('[data-derived-action-id="review-this-work"]')
     await ready(`document.querySelector('${executorSection}')?.checkVisibility()`)
     await evaluate(`document.querySelector('${executorSection}').scrollIntoView({block:'center'})`)
     await capture('settings-executor-range-narrow-light', 560, 860)
+    await click(range)
+    await ready(`document.querySelectorAll(${JSON.stringify(checked)}).length === 1`)
+    await capture('settings-executor-menu-narrow-light', 560, 860)
+    await key('ArrowDown', 40)
+    await key('End', 35)
+    const lastExecutor = await evaluate(`(() => {
+      const results = document.querySelector('[role="listbox"][aria-label="Allowed Executors"]')
+      const last = [...results.querySelectorAll('[role="option"]')].at(-1)
+      return { focused: document.activeElement === last, scrollTop: results.scrollTop,
+        visible: last.getBoundingClientRect().bottom <= results.getBoundingClientRect().bottom + 1 }
+    })()`)
+    assert.ok(lastExecutor.focused && lastExecutor.scrollTop > 0 && lastExecutor.visible, 'Keyboard navigation scrolls to the final Executor')
+    await escape()
+    await ready(`document.activeElement.matches(${JSON.stringify(range)})`)
+    receipt.executorKeyboard = { ...lastExecutor, focusReturned: true }
     win.setContentSize(1250, 900); await wait(300)
     await evaluate('derivedVisual.appearance("dark")')
     await click('.derived-actions__scope-choice:has(input[value="multiple"])')
@@ -76,6 +107,22 @@ app.whenReady().then(async () => {
     await capture('menu-custom-dark', 520, 620)
     await evaluate('derivedVisual.appearance("light")'); await wait(300)
     await capture('menu-custom-light', 520, 620)
+    win.setContentSize(1250, 900)
+    await win.loadFile(process.env.DERIVED_VISUAL_HTML, { search: 'scene=prompts' })
+    const provider = 'button[aria-label="Prompt Provider scope"]'
+    await ready(`Boolean(document.querySelector('[data-prompt-id="review"]'))`)
+    if (!await evaluate(`document.querySelector(${JSON.stringify(provider)})?.checkVisibility()`)) await click('[data-prompt-id="review"]')
+    await ready(`document.querySelector(${JSON.stringify(provider)})?.checkVisibility()`)
+    await click(provider)
+    await ready(`Boolean(document.querySelector('[role="option"][data-value="codex"][aria-selected="true"]'))`)
+    await capture('settings-prompt-provider-menu-dark', 1250, 900)
+    await escape()
+    await evaluate('derivedVisual.appearance("light")')
+    win.setContentSize(560, 860); await wait(300)
+    if (!await evaluate(`document.querySelector(${JSON.stringify(provider)})?.checkVisibility()`)) await click('[data-prompt-id="review"]')
+    await click(provider)
+    await ready(`Boolean(document.querySelector('[role="option"][data-value="codex"][aria-selected="true"]'))`)
+    await capture('settings-prompt-provider-menu-narrow-light', 560, 860)
     receipt.complete = true
   } catch (error) { receipt.complete = false; receipt.failure = { message: error instanceof Error ? error.message : String(error) } }
   writeFileSync(join(directory, 'capture.json'), JSON.stringify(receipt, null, 2))

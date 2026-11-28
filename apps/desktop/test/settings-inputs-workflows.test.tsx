@@ -24,7 +24,7 @@ async function mount(section: 'profile' | 'prompts' | 'notes') {
   return { ...f, uiSave: save }
 }
 
-function field<T extends HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(label: string) {
+function field<T extends HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | HTMLButtonElement>(label: string) {
   const input = dom.container.querySelector<T>(`[aria-label="${label}"]`)
   expect(input, label).not.toBeNull()
   return input!
@@ -64,15 +64,15 @@ it('edits the original Profile and sends its exact draft and expected profile th
   expect((await f.disk()).profile).toEqual(next.profile)
 })
 
-it('uses the native Prompt scope and shared clear action with the remaining editor draft', async () => {
+it('uses the shared Prompt scope field and clear action with the remaining editor draft', async () => {
   const f = await mount('prompts')
   const query = field<HTMLInputElement>('Search prompts')
-  const provider = field<HTMLSelectElement>('Prompt Provider scope')
+  const provider = field<HTMLButtonElement>('Prompt Provider scope')
   const body = dom.container.querySelector<HTMLTextAreaElement>('[data-prompt-editor] textarea')!
   const count = () => dom.container.querySelectorAll('[data-prompt-id]').length
   expect(query.type).toBe('search')
-  expect(provider.tagName).toBe('SELECT')
-  expect(description(provider)).toBe('Shared, or available to one Provider.')
+  expect(provider.dataset.appearance).toBe('compact')
+  expect(description(provider)).toContain('Shared, or available to one Provider.')
   expect(count()).toBe(1)
   await fill(body, ' ')
   expect(body.getAttribute('aria-invalid')).toBe('true')
@@ -84,7 +84,8 @@ it('uses the native Prompt scope and shared clear action with the remaining edit
   expect(count()).toBe(1)
   expect(body.value).toBe(' ')
   await fill(body, 'Explain what changed.\nThen verify it.')
-  await act(async () => { provider.value = 'codex'; provider.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => provider.click())
+  await act(async () => document.querySelector<HTMLButtonElement>('[role="option"][data-value="codex"]')!.click())
   const save = dom.container.querySelector<HTMLButtonElement>('[data-settings-pane="prompts"] [data-settings-save-bar] button')!
   await act(async () => { save.click(); await f.uiSave.mock.results[0]!.value })
   expect(f.uiSave.mock.calls[0]![1]!.composerShortcuts).toEqual([originalPrompt])

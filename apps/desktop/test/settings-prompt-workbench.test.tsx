@@ -30,7 +30,7 @@ const ids = () => [...dom.container.querySelectorAll<HTMLElement>('[data-prompt-
 const editor = () => dom.container.querySelector<HTMLElement>('[data-prompt-editor]')!
 const field = (name: string) => [...editor().querySelectorAll<HTMLLabelElement>('label')]
   .find(label => label.querySelector('span')?.textContent === name)!.control as HTMLInputElement | HTMLTextAreaElement
-const provider = () => dom.container.querySelector<HTMLSelectElement>('[aria-label="Prompt Provider scope"]')!
+const provider = () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Prompt Provider scope"]')!
 const currentScope = () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Prompt authoring scope"] [aria-pressed="true"]')!
 async function mount() { await dom.render(<SettingsPanel initialSection="prompts" onClose={() => {}} />) }
 async function fill(node: HTMLInputElement | HTMLTextAreaElement, value: string) {
@@ -43,7 +43,10 @@ async function fill(node: HTMLInputElement | HTMLTextAreaElement, value: string)
 async function selectScope(scope: string) {
   await dom.click(scope === 'all' || scope === 'shared' ? `[data-prompt-scope="${scope}"]` : `[data-prompt-scope-provider="${scope}"]`)
 }
-async function bind(value: string) { await act(async () => { provider().value = value; provider().dispatchEvent(new Event('change', { bubbles: true })) }) }
+async function bind(value: string) {
+  await act(async () => provider().click())
+  await act(async () => document.querySelector<HTMLButtonElement>(`[role="option"][data-value="${value}"]`)!.click())
+}
 async function save() {
   await dom.click('[data-settings-save-bar] button')
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -75,7 +78,7 @@ it('inherits a specific scope only on explicit Add and preserves Shared creation
     await dom.click('.prompt-workbench__toolbar button')
     const id = editor().dataset.promptEditor!
     expect(document.activeElement).toBe(field('Name'))
-    expect(provider().value).toBe(scope === 'custom-harness' ? scope : '')
+    expect(provider().dataset.value).toBe(scope === 'custom-harness' ? scope : '')
     expect(dom.container.querySelector(`[data-prompt-id="${id}"] [data-prompt-list-status="invalid"]`)).not.toBeNull()
     created.push({ id, ...(scope === 'custom-harness' ? { providerId: scope } : {}) })
     await fill(field('Keyword'), `added-${created.length}`)
