@@ -42,12 +42,14 @@ it('opens both forms of link for both public authors and copies the exact origin
     author: { kind: 'human', id: 'viewer' }, deliveries: [{ moteId: member.moteId, operationId: 'original-delivery', status: 'accepted' }] }
   const mote: MoteGroupMessage = { ...human, id: 'mote-link', sequence: 2, replyToMessageId: human.id, deliveries: [],
     author: { kind: 'mote', name: member.name, moteId: member.moteId } }
-  const rpc = vi.fn(async (_method: string) => ({ group, viewerId: 'viewer', messages: [human, mote], nextBeforeSequence: null }))
+  const rpc = vi.fn(async (_method: string, _input: unknown) => ({ group, viewerId: 'viewer', messages: [human, mote], nextBeforeSequence: null }))
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
     onOpen={() => {}} onClose={() => {}} openHttpLink={openHttpLink} />))
   expect(openHttpLink).not.toHaveBeenCalled()
   for (const message of [human, mote]) {
     const row = container.querySelector(`[data-group-message-id="${message.id}"]`)!
+    expect(row.querySelector('.log-turn > [data-speech-heading] .log-turn__who')?.textContent).toBe(
+      message.author.kind === 'human' ? '我' : member.name)
     const links = row.querySelectorAll<HTMLAnchorElement>('a[role="link"]')
     expect([...links].map(link => link.title)).toEqual(urls)
     expect(row.querySelector('.md-heading')?.textContent).toBe(message.author.kind === 'human' ? '# 原标题' : '原标题')
@@ -56,14 +58,15 @@ it('opens both forms of link for both public authors and copies the exact origin
     await act(async () => {
       links[0]!.click()
       links[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      row.querySelector<HTMLButtonElement>('[aria-label="复制消息"]')!.click()
+      row.querySelector<HTMLButtonElement>('[aria-label="更多消息操作"]')!.click()
     })
-    expect(row.querySelector('[aria-label="复制消息"] [role="status"]')?.textContent).toBe('已复制')
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find(item => item.textContent === '复制完整消息')!.click())
   }
   expect(openHttpLink.mock.calls.map(([url]) => url)).toEqual([...urls, ...urls])
   expect(container.querySelector('.mote-group__quote')?.textContent).toBe(`我 · @Original member 看 原文 和 ${urls[1]}，再核对 群中提及的文件。`)
   expect(copyText.mock.calls.map(([text]) => text)).toEqual([body, body])
-  expect(rpc.mock.calls.map(call => call[0])).not.toContain('space.mote.group.send')
+  expect(rpc.mock.calls).toEqual([['space.mote.group.inspect', { groupId: group.id, limit: 60, receiptProjection: 'stored' }]])
 })
 
 it('mounts a large published body through the shared reader on demand', async () => {
@@ -94,7 +97,7 @@ it('uses the configured profile for the confirmed viewer and the Mote face for o
   const rpc = vi.fn(async () => ({ group, viewerId: 'viewer', messages, nextBeforeSequence: null }))
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
     renderMoteAvatar={id => <span data-member-avatar={id} />} onOpen={() => {}} onClose={() => {}} />))
-  expect(avatar).toHaveBeenCalledWith({ speaker: { role: 'human', id: 'viewer' }, name: '我', size: 34 })
+  expect(avatar).toHaveBeenCalledWith({ speaker: { role: 'human', id: 'viewer' }, name: '我', size: 22 })
   expect(container.querySelector('[data-group-message-id=own] [data-profile-avatar]')).not.toBeNull()
   expect(container.querySelector('[data-group-message-id=visitor] [data-profile-avatar]')).toBeNull()
   expect(container.querySelector('[data-group-message-id=mote] [data-member-avatar]')?.getAttribute('data-member-avatar')).toBe(sender.moteId)
@@ -271,7 +274,7 @@ it('uses the precise original reply and shows each member’s delivery milestone
     'conic-gradient(color-mix(in srgb, var(--green) 55%, var(--blue)) 0% 25%, var(--text-3) 25% 75%, var(--red) 75% 100%)'
   )
   expect(disclosure.textContent).toBe('')
-  expect(disclosure.parentElement?.querySelector('.mote-group__bubble')).toBeTruthy()
+  expect(disclosure.parentElement?.querySelector('.log-turn')).toBeTruthy()
   expect([...disclosure.parentElement!.querySelectorAll('.mote-group__mention')].map(node => node.textContent)).toEqual(['@Original member'])
   expect(container.querySelector('.mote-group__receipt-popover')).toBeNull()
   await act(async () => disclosure.click())
@@ -279,8 +282,7 @@ it('uses the precise original reply and shows each member’s delivery milestone
   expect([...progress.querySelectorAll('h4')].map(title => title.textContent)).toEqual(['1 已回报', '2 等待接收', '1 投递失败'])
   expect(timeline.contains(progress)).toBe(false)
   expect([timeline.scrollTop, timeline.scrollHeight, timeline.childElementCount]).toEqual(before)
-  expect(container.querySelector('[data-group-message-id="known-reply"]')?.getAttribute('data-long-form')).toBe('true')
-  expect(container.querySelector('[data-group-message-id="unrelated"]')?.hasAttribute('data-long-form')).toBe(false)
+  expect(container.querySelector('[data-group-message-id="known-reply"] .log-turn[data-speaker-role="agent"]')).toBeTruthy()
   expect(container.querySelector('[data-group-message-id="known-reply"] li code')?.textContent).toBe('evidence')
   expect(progress.querySelector('[data-status="reported"]')?.textContent).toContain('Original result')
   expect(progress.querySelector('[data-status="pending"] .mote-group__progress-line button')?.textContent).toBe('核对投递')
@@ -290,7 +292,9 @@ it('uses the precise original reply and shows each member’s delivery milestone
   await act(async () => progress.querySelector('button')!.click())
   expect(container.querySelector('.mote-group__receipt-popover')).toBeNull()
   expect(document.activeElement?.getAttribute('data-group-message-id')).toBe(reply.id)
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-group-message-id="known-reply"] .mote-group__quote-action')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-group-message-id="known-reply"] [aria-label="更多消息操作"]')!.click())
+  await act(async () => [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(item => item.textContent === '回复此消息')!.click())
   expect(document.activeElement?.getAttribute('aria-label')).toBe('群消息')
   expect(container.querySelector('.mote-group__quote-preview')?.textContent).toContain('Original result')
   await act(async () => button('Club 成员')!.click())

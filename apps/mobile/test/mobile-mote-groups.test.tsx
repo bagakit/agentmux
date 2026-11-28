@@ -205,7 +205,7 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   await submit(await waitForElement(sheet(), '.mote-group__composer'))
   await vi.waitFor(() => expect(writes()).toHaveLength(2))
   expect(writes()[1]?.[1]).toEqual(originalRequest)
-  await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] strong')?.textContent).toBe('我'))
+  await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] .log-turn__who')?.textContent).toBe('我'))
   await close()
 
   await click(button(directory, '研究'))
@@ -295,7 +295,7 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
     await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), `从手机发给这个群 [原资料](${linkUrl}) @研究`)
     await click(button(await waitForElement(document.body, '[aria-label="点名成员"]'), '研究'))
     await submit(await waitForElement(sheet(), '.mote-group__composer'))
-    await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] strong')?.textContent).toBe('我'))
+    await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] .log-turn__who')?.textContent).toBe('我'))
     const listing = await rpc.call('space.mote.group.list', { moteId: spaceId })
     expect(listing.groups).toHaveLength(1)
     expect(listing.groups[0]).toMatchObject({ avatarMoteIds: [spaceId], topic: filesTarget, announcement: { body: '只在本群留原项目材料' } })
@@ -311,7 +311,13 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
       deliveries: [{ moteId: spaceId, status: 'failed', issue: 'Original member executor temporarily unavailable' }] })
     await click(await waitForElement(sheet(), '.mote-group__message[data-own] a[role="link"]'))
     expect(openWeb).toHaveBeenCalledExactlyOnceWith(linkUrl, '_blank', 'noopener,noreferrer')
-    await click(await waitForElement(sheet(), '.mote-group__message[data-own] [aria-label="复制消息"]'))
+    await click(await waitForElement(sheet(), '.mote-group__message[data-own] [aria-label="更多消息操作"]'))
+    await click(await vi.waitFor(() => {
+      const item = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        .find(item => item.textContent === '复制完整消息')
+      expect(item).toBeDefined()
+      return item!
+    }))
     expect(copyText).toHaveBeenCalledExactlyOnceWith(originalBody, expect.any(Function))
     expect(prepare).toHaveBeenCalledOnce()
     await click(button(sheet(), '群资料'))

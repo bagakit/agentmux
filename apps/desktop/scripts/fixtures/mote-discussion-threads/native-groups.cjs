@@ -23,7 +23,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
      const anchor = ${trigger}
      const bounds = node => node.getBoundingClientRect().toJSON()
      return { frame: bounds(anchor.closest('.mote-group__timeline')),
-       source: bounds(anchor.closest('.mote-group__message').querySelector('.mote-group__bubble')),
+       source: bounds(anchor.closest('.mote-group__message').querySelector('.log-turn')),
        overlay: bounds(${receipt}) }
    })()`)
    assert.ok(overlay.top >= frame.top - 1 && overlay.bottom <= frame.bottom + 1, 'The receipt stays in the reading viewport and leaves the composer clear')
@@ -93,7 +93,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
  if (threadReview) {
    await click(rail('协作体验研究'))
    await until(panel + '.querySelector("[data-group-message-id=initial] .conversation-avatar--human img")?.naturalWidth === 64', 'Actual Desktop avatar resolver displays the configured local profile')
-   assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] strong")?.textContent'), '我')
+   assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] .log-turn__who")?.textContent'), '我')
    await capture('group-configured-identity')
    await click('[aria-label="群消息"]')
    await win.webContents.insertText('切换会话时保留这份群草稿')
@@ -187,11 +187,12 @@ const groupRow = rail('协作体验研究').slice(3)
  press('Return')
  await until('window.moteNativeGroupsCapture.openedLinks.length === 2', 'Two public links reach the original Desktop opening port')
  assert.deepEqual(await read('window.moteNativeGroupsCapture.openedLinks'), ['https://example.test/club-plan', 'https://example.test/club-result'])
- const copyMessage = messageAction('initial', 'button[aria-label="复制消息"]')
+ const copyMessage = messageAction('initial', 'button[aria-label="更多消息操作"]')
  await read(copyMessage + '.scrollIntoView({block:"center"})')
  await click('js:' + copyMessage)
+ await click(`js:[...document.querySelectorAll('[role=menuitem]')].find(item=>item.textContent==='复制完整消息')`)
  await until('window.moteNativeGroupsCapture.copiedOriginal("initial")', 'Copy carries the exact original public body')
- assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] strong").textContent'), '我')
+ assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] .log-turn__who").textContent'), '我')
  await until(panel + '.querySelector(".mote-group__identity .mote-group-avatar")?.dataset.faces === "1"', 'Saved Group avatar')
  await until(panel + '.querySelector(".mote-group__current-announcement")?.innerText.includes("比较新成员")', 'Current announcement in the header')
  assert.equal(await read('!!' + groupViews), false, 'Member Thread tabs stay out of the default Group header')
@@ -211,15 +212,16 @@ const groupRow = rail('协作体验研究').slice(3)
  const pie = progressDetails + '.querySelector(".mote-group__receipt-pie")'
  assert.ok(await read('getComputedStyle(' + pie + ').backgroundImage.startsWith("conic-gradient")'), 'The native renderer paints the receipt pie')
  assert.deepEqual(await read(`(() => {const trigger=${progressDetails}, pie=${pie}, size=pie.getBoundingClientRect()
-   return { leftOfOwnBubble: size.right < trigger.parentElement.querySelector('.mote-group__bubble').getBoundingClientRect().left,
+   const gap=trigger.parentElement.querySelector('.log-turn').getBoundingClientRect().left - trigger.getBoundingClientRect().right
+   return { besideOwnBubble: gap >= 0 && gap <= 8,
      width: size.width, height: size.height, text: trigger.textContent }
- })()`), { leftOfOwnBubble: true, width: 13, height: 13, text: '' })
+ })()`), { besideOwnBubble: true, width: 13, height: 13, text: '' })
  await until(progressDetails + '?.getAttribute("aria-label").includes("研究搭档 → 设计搭档 已通知")', 'The trigger describes the latest discussion')
  await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员已回报")', 'The trigger describes the reported Mote')
  await until(progressDetails + '?.getAttribute("aria-label").includes("1 位成员等待接收")', 'The trigger describes the pending Mote')
- assert.equal(await read(panel + '.querySelector("[data-group-message-id=public-reply]")?.getAttribute("data-long-form")'), 'true')
- assert.equal(await read('getComputedStyle(' + panel + '.querySelector("[data-group-message-id=public-reply] .mote-group__bubble")).backgroundImage'), 'none')
- assert.equal(await read('getComputedStyle(' + panel + '.querySelector("[data-group-message-id=public-reply] .mote-group__bubble")).backgroundColor'), 'rgba(0, 0, 0, 0)')
+ assert.ok(await read(panel + '.querySelector("[data-group-message-id=public-reply] .log-turn > [data-speech-heading]")?.checkVisibility()'))
+ assert.equal(await read('getComputedStyle(' + panel + '.querySelector("[data-group-message-id=public-reply] .log-turn")).backgroundImage'), 'none')
+ assert.equal(await read('getComputedStyle(' + panel + '.querySelector("[data-group-message-id=public-reply] .log-turn")).backgroundColor'), 'rgba(0, 0, 0, 0)')
  assert.equal(await read(panel + '.querySelector("[role=tab][title=\\"研究搭档的群内会话\\"]")?.textContent'), '研究搭档')
  const iconScale = await read(`(() => {const root=${panel},tab=root.querySelector('.mote-group__conversation-views [role=tab]');return{group:root.querySelector('.mote-group__conversation-header .mote-group-avatar').getBoundingClientRect().width,member:root.querySelector('.mote-group__conversation-views .mote-group__avatar').getBoundingClientRect().width,glyph:tab.querySelector('.semantic-icon').getBoundingClientRect().width,target:tab.getBoundingClientRect().height}})()`)
  assert.deepEqual(iconScale, { group: 30, member: 18, glyph: 13, target: 32 }, 'Group glyphs are quieter without reducing their actual targets')
@@ -297,7 +299,7 @@ const groupRow = rail('协作体验研究').slice(3)
    const props=getComputedStyle(pie), sectors=props.backgroundImage
    return { distinct: new Set(swatches).size, allMatch: swatches.every(swatch=>sectors.includes(swatch)),
      slices: [...pie.style.getPropertyValue('--receipt-fill').matchAll(/(\d+)% (\d+)%/g)].map(([,start,end])=>[Number(start),Number(end)]),
-     leftOfBubble: pie.getBoundingClientRect().right < trigger.parentElement.querySelector('.mote-group__bubble').getBoundingClientRect().left }
+     leftOfBubble: pie.getBoundingClientRect().right < trigger.parentElement.querySelector('.log-turn').getBoundingClientRect().left }
  })()`
  const receiptGeometry = { distinct: 3, allMatch: true, slices: [[0,50],[50,75],[75,100]], leftOfBubble: true }
  assert.deepEqual(await read(coloredReceipt), receiptGeometry, 'Named columns match three proportional, distinct sectors')

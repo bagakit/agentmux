@@ -30,6 +30,10 @@ const mutations = {
   'plain-group-reply': ['MoteGroupConversation.tsx', 'return <AgentMarkdown content={message.body}', "return message.author.kind === 'mote' ? <div>{message.body}</div> : <AgentMarkdown content={message.body}"],
   'drop-group-http-opening': ['MoteGroupConversation.tsx', 'decorateText={decorate} {...(openHttpLink ? { openHttpLink } : {})}', 'decorateText={decorate}'],
   'drop-group-body-scheduling': ['MoteGroupConversation.tsx', 'ConversationBodyWorkContext.Provider value={bodyScope}', 'ConversationBodyWorkContext.Provider value={null}'],
+  'drop-shared-speech-card': ['MoteGroupConversation.tsx', "import { ConversationSpeechCard } from './ConversationMessageCard.js'",
+    "import { ConversationSpeechCard as OriginalSpeechCard } from './ConversationMessageCard.js'\nfunction ConversationSpeechCard({ renderBody }: Parameters<typeof OriginalSpeechCard>[0]) { return renderBody() }"],
+  'reply-to-another-group-message': ['MoteGroupConversation.tsx', 'edit({ ...value, replyToMessageId: message.id })',
+    'edit({ ...value, replyToMessageId: messages[0]?.id ?? message.id })'],
   'wrong-group-attachment-root': ['MoteGroupFiles.tsx', 'resource.zoneId !== target.zoneId', 'false'],
 } as const
 const mutation = variant ? mutations[variant as keyof typeof mutations] : undefined

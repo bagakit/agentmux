@@ -10,7 +10,7 @@
 
 ## 群聊长文与投递状态
 
-运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --native-groups`。在真实浮窗中先采集默认收起的公屏，确认成员页签不常驻、公告没有卡片底色或边框；再从右上角「Club 成员」展开原公屏与成员 Thread 导航，核对原选择、局部选中材质和无整宽分割线的顶部层级。随后核对多段长回复、按位成员计数的投递汇总、中性空草稿发送和中文名册；群身份、导航与操作 glyph 缩小后仍保原点击目标。名册同时覆盖已有最近确认正文、后续观察暂不可用的未知态及其悬停提示。展开同一原消息的投递，核对每位成员、无 Markdown 控制符的原回复摘要、定向讨论短状态和减少动态偏好。窄面亮色回到默认收起状态，继续核对正文滚动视口不穿入固定 chrome，原草稿、@ 点名、最新消息和发送回执保持。`AMUX_MOTE_GROUP_UI_MUTANT=drop-group-long-form` 必须撤掉真实组件的长文标记并使同一场景变红；`AMUX_MOTE_GROUP_UI_MUTANT=drop-group-member-disclosure` 必须强制成员导航常驻并在默认收起断言处变红。
+运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --native-groups`。在真实浮窗中先采集默认收起的公屏，确认成员页签不常驻、公告没有卡片底色或边框；再从右上角「Club 成员」展开原公屏与成员 Thread 导航，核对原选择、局部选中材质和无整宽分割线的顶部层级。随后核对多段长回复、按位成员计数的投递汇总、中性空草稿发送和中文名册；群身份、导航与操作 glyph 缩小后仍保原点击目标。名册同时覆盖已有最近确认正文、后续观察暂不可用的未知态及其悬停提示。展开同一原消息的投递，核对每位成员、无 Markdown 控制符的原回复摘要、定向讨论短状态和减少动态偏好。窄面亮色回到默认收起状态，继续核对正文滚动视口不穿入固定 chrome，原草稿、@ 点名、最新消息和发送回执保持。`AMUX_MOTE_GROUP_UI_MUTANT=drop-shared-speech-card` 撤掉共同消息行后，共同操作菜单和长回复的共享署名断言须失败；`AMUX_MOTE_GROUP_UI_MUTANT=drop-group-member-disclosure` 必须强制成员导航常驻并在默认收起断言处变红。
 
 公屏输入从默认一行切换到共享工具栏与长文编辑，再收回原布局。点名候选从原输入打开，Club 的额外按需回复选项从群资料打开。离尾时的「滚动到最新」不改变正文视口大小。读取前一页时，核对原群游标及原可见消息相对阅读区的位置。`AMUX_MOTE_GROUP_UI_MUTANT=drop-group-reading-anchor` 移除公屏消息锚点后，应在原位阅读断言处失败。
 

@@ -50,7 +50,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await capture('mobile-mote-group-create-390-dark')
   await button('返回', sheet)
   await button('下周实验方向', sheet)
-  await until(`document.querySelector('${sheet} .mote-group__message[data-own] strong')?.textContent==='我'`)
+  await until(`document.querySelector('${sheet} .mote-group__message[data-own] .log-turn__who')?.textContent==='我'`)
 
   await read('(() => { window.clubOpenedLinks = []; window.open = (...args) => { window.clubOpenedLinks.push(args); return null } })()')
   const publicLink = id => sheet + ' [data-group-message-id="' + id + '"] a[role="link"]'
@@ -79,16 +79,21 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   assert.deepEqual(await read(`(() => {
     const button = document.querySelector('${receiptButton}')
     const pie = button.querySelector('.mote-group__receipt-pie')
-    const bubble = button.parentElement.querySelector('.mote-group__bubble')
+    const bubble = button.parentElement.querySelector('.log-turn')
+    const hit = button.getBoundingClientRect()
+    const more = bubble.querySelector('[aria-label="更多消息操作"]').getBoundingClientRect()
     const gradient = getComputedStyle(pie).backgroundImage
     const columns = [...document.querySelectorAll('.mote-group__receipt-column')]
     const colors = columns.map(column => getComputedStyle(column.querySelector('h4 i')).backgroundColor)
-    return { leftOfBubble: pie.getBoundingClientRect().right < bubble.getBoundingClientRect().left,
+    const gap = bubble.getBoundingClientRect().left - hit.right
+    return { besideBubble: gap >= 0 && gap <= 8,
+      touchTargets: [hit, more].every(rect => rect.width >= 44 && rect.height >= 44),
+      iconWidth: pie.getBoundingClientRect().width,
       phases: columns.map(column => column.dataset.status),
       distinct: new Set(colors).size, legendMatches: colors.every(color => gradient.includes(color)) }
-  })()`), { leftOfBubble: true, phases: ['reported', 'pending', 'failed'], distinct: 3, legendMatches: true })
+  })()`), { besideBubble: true, touchTargets: true, iconWidth: 13, phases: ['reported', 'pending', 'failed'], distinct: 3, legendMatches: true })
   await capture('mobile-mote-group-receipt-332-light')
-  await tap(sheet + ' [data-group-message-id="scope-message"] .mote-group__bubble', '关闭回执明细')
+  await tap(sheet + ' [data-group-message-id="scope-message"] .log-turn', '关闭回执明细')
   await until(`!document.querySelector('.mote-group__receipt-popover')`)
   await tap(sheet + ' [aria-label="群消息"]', '在本群点名资料协作')
   win.webContents.insertText('@资料')
@@ -103,7 +108,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   assert.ok(bounds.composer.bottom <= bounds.height && bounds.sheet.right <= bounds.width)
   await capture('mobile-mote-group-compose-332-light')
   assert.equal(await read(`!!document.querySelector('${sheet} .mote-group__audience')`), false, 'Mentions use the editor directly')
-  const fit = await read(`(()=>{const timeline=document.querySelector('${sheet} .mote-group__timeline');const right=timeline.getBoundingClientRect().right;return [...timeline.querySelectorAll('.mote-group__bubble')].every(bubble=>bubble.getBoundingClientRect().right<=right+1)})()`)
+  const fit = await read(`(()=>{const timeline=document.querySelector('${sheet} .mote-group__timeline');const right=timeline.getBoundingClientRect().right;return [...timeline.querySelectorAll('.log-turn')].every(bubble=>bubble.getBoundingClientRect().right<=right+1)})()`)
   assert.ok(fit, 'Quoted message bubbles remain inside the original narrow reading pane')
   await button('群资料', sheet + ' .mote-group__header-actions')
   await until(`document.querySelector('${sheet} .mote-group-settings')?.textContent.includes('管理员')`)
