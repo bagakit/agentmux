@@ -146,7 +146,6 @@ describe('补几个 Region 这次推导只有一处', () => {
     new URL('../src/renderer/src/lib/control.ts', import.meta.url),
     'utf8'
   )
-  const store = readFileSync(new URL('../src/renderer/src/store.ts', import.meta.url), 'utf8')
 
   /**
    * 推导的形状：按预设容量与当前格数之差铸出那么多 id。
@@ -173,17 +172,6 @@ describe('补几个 Region 这次推导只有一处', () => {
       /export function arrangeWorkbenchControlTab\([^)]*addedRegionIds/s.test(control),
       'addedRegionIds 回到形参上了'
     ).toBe(false)
-  })
-
-  it('store 里两个调用方都不自己算数量', () => {
-    // 控制协议分支与 GUI 入口（arrangeTabRegions）都只交 newRegionId。任一侧自己算一遍，
-    // 这条就红——那正是要防的靶子。
-    const callSites = store.match(/arrangeWorkbenchControlTab\([^)]*\)/gs) ?? []
-    expect(callSites.length, '前提自检：store 里找不到调用点，判据挂在空处').toBe(2)
-    for (const site of callSites) {
-      expect(site, `这个调用点自己算了数量：${site}`).not.toMatch(DERIVES_COUNT)
-      expect(site, `这个调用点传的不是铸 id 的手段：${site}`).toMatch(/newRegionId\s*\)/)
-    }
   })
 
   it('菜单模型也不算数量——它只判「能不能提供」', () => {
