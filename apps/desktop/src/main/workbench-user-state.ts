@@ -2,17 +2,18 @@ import { objectAvatarRequest, objectAvatarRequestKey, type ObjectAvatarAssetRequ
 import { avatarSeriesCanonical } from '@agentmux/core/mote-avatar-series'
 import type { SpaceObjectImageTarget } from '@agentmux/core/object-avatar'
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { lstat, mkdir, open, readFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { durableWriteFile, DurableWriteError, restoreMissingRecoveryFile } from '@agentmux/core'
 import type { RecoverySource, RecoveryRestoreMember } from '@agentmux/core'
 import { captureWorkbenchRecoveryFiles, inspectWorkbenchRecoveryFiles } from './workbench-recovery-source.js'
-import { confirmExistingWorkbenchRecoveryMember, holdRecoveredWorkbenchDocument, prepareWorkbenchRecoveryMembers, readWorkbenchRecoveryBytes, readWorkbenchRecoveryMember, recoveryUnavailable } from './workbench-recovery-restore.js'
+import { confirmExistingWorkbenchRecoveryMember, holdRecoveredWorkbenchDocument, prepareWorkbenchRecoveryMembers, readWorkbenchRecoveryBytes, readWorkbenchRecoveryMember, recoveryUnavailable, workbenchRecoveryIssue } from './workbench-recovery-restore.js'
 import { decodeWorkbenchUserState, holdRecoveredWorkbenchDatabase, isWorkbenchUserDatabase, WorkbenchUserDatabase } from './workbench-user-database.js'
 
 import type { WorkbenchInputArchivePage, WorkbenchInputArchiveQuery, WorkbenchUserStateConfirmation, WorkbenchUserStateFailure,
   WorkbenchUserStateReceipt, WorkbenchUserStateObservation } from '../shared/workbench-user-state.js'
 import type { WorkbenchUserStateWrite, WorkbenchUserStateWriteReceipt } from '../shared/workbench-user-state.js'
+import type { WorkbenchRecoveryDocument } from '../shared/workbench-recovery.js'
 export type { WorkbenchUserStateFailure, WorkbenchUserStateReceipt, WorkbenchUserStateObservation } from '../shared/workbench-user-state.js'
 import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '../shared/workbench-user-state.js'
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
@@ -26,6 +27,11 @@ type UserStateIo = {
 
 const digest = (value: string) => createHash('sha256').update(value).digest('hex')
 const size = (value: string) => Buffer.byteLength(value)
+async function documentFilePresent(path: string): Promise<boolean> {
+  const file = await lstat(path).catch(error => { if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw error })
+  if (file && !file.isFile()) throw recoveryUnavailable('DESKTOP_RECOVERY_TARGET_UNCONFIRMED')
+  return file !== null
+}
 async function syncDirectory(path: string): Promise<void> {
   const directory = await open(path, 'r')
   try { await directory.sync() } finally { await directory.close() }
@@ -39,6 +45,7 @@ export class WorkbenchUserStateStore {
   private readonly database: WorkbenchUserDatabase
   private tail: Promise<void> = Promise.resolve()
   private rootOpened = false
+  private rootAdmission: WorkbenchRecoveryDocument['state'] = 'unconfirmed'
   private readonly openedAuxiliary = new Set<string>()
   private readonly recoveryGaps = new Map<string, string>()
   private rendererWriter: object | null = null
@@ -78,6 +85,55 @@ export class WorkbenchUserStateStore {
 
   retainRecoveryGaps(memberIds: readonly string[], reason: string): void {
     for (const id of memberIds) if (id === 'document' || /^(?:object-avatar-requests|file-view-reading)\/[a-f0-9]{64}\.json$/u.test(id)) this.recoveryGaps.set(id, reason)
+  }
+
+  /** Observe only the original target and facts already admitted by its writer. */
+  async inspectRecoveryDocument(): Promise<WorkbenchRecoveryDocument> {
+    try {
+      const target = await this.recoveryPath()
+      const fileName = basename(target)
+      const availability = await documentFilePresent(target) ? 'present' : 'missing'
+      const canRestore = availability === 'missing' && !this.rootOpened
+      const failure = this.observation.availability === 'unconfirmed' ? this.observation.lastFailure : null
+      const code = failure?.code ?? (availability === 'missing' ? this.recoveryGaps.get('document') : undefined)
+      const observation: Omit<WorkbenchRecoveryDocument, 'checkedAt'> = { availability, state: this.rootAdmission, canRestore,
+        ...(fileName === 'workbench-user-state.sqlite' || fileName === 'workbench-user-state.json' ? { fileName } : {}),
+        issue: code ? workbenchRecoveryIssue(code, 'DESKTOP_WORKBENCH_STATE_UNCONFIRMED')
+          : availability === 'missing' && this.rootOpened ? 'DESKTOP_DOCUMENT_ALREADY_OPEN' : null }
+      if (availability === 'present' && target === this.databasePath && observation.state === 'admitted') {
+        try {
+          const original = this.database.fileStamp()
+          await this.database.readMetadata({ readOnly: true })
+          if (original !== this.database.fileStamp()) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+        } catch (error) {
+          return { ...observation, state: 'unconfirmed', canRestore: false,
+            issue: workbenchRecoveryIssue((error as NodeJS.ErrnoException)?.code, 'DESKTOP_WORKBENCH_STATE_UNCONFIRMED'), checkedAt: Date.now() }
+        }
+      }
+      return { ...observation, checkedAt: Date.now() }
+    } catch (error) {
+      return { availability: 'unconfirmed', state: 'unconfirmed', canRestore: false,
+        issue: workbenchRecoveryIssue((error as NodeJS.ErrnoException)?.code, 'DESKTOP_RECOVERY_TARGET_UNCONFIRMED'), checkedAt: Date.now() }
+    }
+  }
+
+  confirmRecoveredDocument(): Promise<void> {
+    return this.queue(async () => {
+      if (await this.readCurrent() === null || this.observation.availability !== 'present') {
+        throw recoveryUnavailable('DESKTOP_RECOVERY_READBACK_UNCONFIRMED')
+      }
+    })
+  }
+
+  private async confirmRootRestoreTarget(target: string): Promise<void> {
+    if (this.rootOpened) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
+    const selected = await this.recoveryPath()
+    // A native image may recover a pre-migration missing root. A current
+    // legacy document and a confirmed native identity both keep precedence.
+    if (selected !== target && (target === this.path || await documentFilePresent(selected))) {
+      throw recoveryUnavailable('DESKTOP_RECOVERY_MEMBER_MISMATCH')
+    }
+    if (this.rootOpened) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
   }
 
   recoverySource(): RecoverySource & { inspect(): Promise<string> } {
@@ -128,16 +184,16 @@ export class WorkbenchUserStateStore {
     return join(this.path + '.' + kind, name!)
   }
   private async prepareRecoveryMember(member: RecoveryRestoreMember, protectCurrent = true): Promise<string | Buffer> {
-    if (protectCurrent && (member.id === 'document' ? this.rootOpened : this.openedAuxiliary.has(member.id))) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
+    if (protectCurrent && member.id !== 'document' && this.openedAuxiliary.has(member.id)) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
     const target = this.recoveryTarget(member)
+    if (protectCurrent && member.id === 'document') await this.confirmRootRestoreTarget(target)
     if (member.id === 'document' && target === this.databasePath) {
       const bytes = await readWorkbenchRecoveryBytes(member, target)
       if (!isWorkbenchUserDatabase(bytes)) throw recoveryUnavailable('DESKTOP_RECOVERY_MEMBER_MISMATCH')
       const prepared = await holdRecoveredWorkbenchDatabase(bytes, await this.database.acknowledged())
-      if (protectCurrent && this.rootOpened) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
+      if (protectCurrent) await this.confirmRootRestoreTarget(target)
       return prepared
     }
-    if (protectCurrent && member.id === 'document' && await this.recoveryPath() === this.databasePath) throw recoveryUnavailable('DESKTOP_RECOVERY_MEMBER_MISMATCH')
     const raw = await readWorkbenchRecoveryMember(member, target)
     let value = raw
     if (member.id === 'document') value = holdRecoveredWorkbenchDocument(raw)
@@ -155,7 +211,8 @@ export class WorkbenchUserStateStore {
         operations.add(request.operationId)
       }
     }
-    if (protectCurrent && (member.id === 'document' ? this.rootOpened : this.openedAuxiliary.has(member.id))) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
+    if (protectCurrent && member.id === 'document') await this.confirmRootRestoreTarget(target)
+    if (protectCurrent && member.id !== 'document' && this.openedAuxiliary.has(member.id)) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
     return value
   }
   private async restoreRecoveryMember(member: RecoveryRestoreMember): Promise<'restored' | 'same' | 'conflict'> {
@@ -173,7 +230,8 @@ export class WorkbenchUserStateStore {
       }
       const existing = await confirmExistingWorkbenchRecoveryMember(member, target)
       if (existing) return existing
-      if (member.id === 'document' ? this.rootOpened : this.openedAuxiliary.has(member.id)) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
+      if (member.id === 'document') await this.confirmRootRestoreTarget(target)
+      else if (this.openedAuxiliary.has(member.id)) throw recoveryUnavailable('DESKTOP_DOCUMENT_ALREADY_OPEN')
       return await restoreMissingRecoveryFile(member.file, target, member.sha256)
     }
     if (member.id === 'document') return await this.queue(restore)
@@ -378,7 +436,8 @@ export class WorkbenchUserStateStore {
   private async readCurrent(): Promise<string | null> {
     // Historical diagnostics must never delay the original user document.
     if (!this.diagnosticRead) this.diagnosticReading = this.readDiagnostic()
-    if (!await this.openDatabase()) {
+    if (!await this.openRoot()) {
+      this.rootAdmission = 'empty'
       Object.assign(this.observation, { availability: 'missing', contentDigest: null, sizeBytes: null,
         diskDurability: 'unconfirmed', confirmedAt: null })
       return null
@@ -387,6 +446,7 @@ export class WorkbenchUserStateStore {
     const { value, metadata: { contentDigest, sizeBytes } } = await this.database.read()
     const current = await this.database.fileStamp()
     const matches = original === current && (this.observation.lastConfirmedWrite === null || this.confirmedDatabaseFile === current)
+    if (matches) this.rootAdmission = 'admitted'
     Object.assign(this.observation, { availability: matches ? 'present' : 'unconfirmed',
       contentDigest: matches ? contentDigest : null, sizeBytes: matches ? sizeBytes : null,
       diskDurability: 'unconfirmed', confirmedAt: null })
@@ -413,8 +473,25 @@ export class WorkbenchUserStateStore {
     return false
   }
 
+  private async openRoot(): Promise<boolean> {
+    try {
+      const exists = await this.openDatabase()
+      this.rootOpened = true
+      return exists
+    } catch (error) {
+      // An initial read or write cannot claim an original root that startup
+      // has already identified as missing. Other failed opens retain their
+      // protection, including unreadable targets and unverified absence.
+      if (!this.rootOpened) {
+        const code = (error as NodeJS.ErrnoException)?.code
+        const knownGap = this.recoveryGaps.has('document') && (code === 'DESKTOP_RECOVERY_SOURCE_UNCONFIRMED' || code === 'WORKBENCH_USER_DATABASE_UNAVAILABLE')
+        if (!knownGap || (await this.inspectRecoveryDocument()).availability !== 'missing') this.rootOpened = true
+      }
+      throw error
+    }
+  }
+
   read(): Promise<string | null> {
-    this.rootOpened = true
     return this.queue(async () => {
       try { return await this.readCurrent() }
       catch (error) { await this.failed('read', error); throw error }
@@ -422,10 +499,12 @@ export class WorkbenchUserStateStore {
   }
 
   readInputArchive(query: WorkbenchInputArchiveQuery): Promise<WorkbenchInputArchivePage> {
-    this.rootOpened = true
     return this.queue(async () => {
       const selected = parseWorkbenchInputArchiveQuery(query)
-      if (!await this.openDatabase()) return { entries: [], nextCursor: null }
+      if (!await this.openRoot()) {
+        this.rootAdmission = 'empty'
+        return { entries: [], nextCursor: null }
+      }
       return this.database.readInputArchive(selected)
     })
   }
@@ -437,6 +516,7 @@ export class WorkbenchUserStateStore {
     const receipt: WorkbenchUserStateReceipt = { ...confirmation,
       ...(inputQueueArchiveOwners === undefined ? {} : { inputQueueArchiveOwners }),
       ...(inputQueueArchived === undefined ? {} : { inputQueueArchived }) }
+    this.rootAdmission = 'admitted'
     Object.assign(this.observation, { availability: 'present', ...confirmation })
     this.observation.lastConfirmedWrite = confirmation
     return structuredClone(receipt)
@@ -446,7 +526,7 @@ export class WorkbenchUserStateStore {
     if (!this.diagnosticRead) this.diagnosticReading = this.readDiagnostic()
     let existed: boolean
     try {
-      existed = await this.openDatabase()
+      existed = await this.openRoot()
     }
     catch (error) { this.failed('read', error); throw error }
     try {
@@ -468,7 +548,6 @@ export class WorkbenchUserStateStore {
 
   /** The native absence check and first import are one owner-serialized operation. */
   importIfAbsent(value: string): Promise<string> {
-    this.rootOpened = true
     return this.queue(async () => {
       let current: string | null
       try { current = await this.readCurrent() }
@@ -491,7 +570,6 @@ export class WorkbenchUserStateStore {
   }
 
   write(value: string): Promise<WorkbenchUserStateReceipt> {
-    this.rootOpened = true
     return this.queue(async () => {
       let document
       try { document = decodeWorkbenchUserState(value) }
@@ -503,7 +581,6 @@ export class WorkbenchUserStateStore {
   /** Admit before joining IO. A delayed old IPC cannot overwrite a newer admitted document.
    * One physical writer and one latest pending image remain bounded even when IO is stuck. */
   writeFromRenderer(writer: object, request: WorkbenchUserStateWrite, current: () => boolean): Promise<WorkbenchUserStateWriteReceipt> {
-    this.rootOpened = true
     const superseded = () => Object.assign(new Error('A newer original Desktop input replaced this save request. Current input is retained.'),
       { code: 'WORKBENCH_USER_STATE_SUPERSEDED' })
     if (!current() || !request || !Number.isSafeInteger(request.writeRevision) || request.writeRevision < 1) return Promise.reject(superseded())

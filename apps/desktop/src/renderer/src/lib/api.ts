@@ -1045,6 +1045,15 @@ const mockApi: AgentMuxDesktopApi = {
     preview: async () => { throw new Error('Backup retention requires the local Desktop Host.') },
     apply: async () => { throw new Error('Backup retention requires the local Desktop Host.') }
   },
+  workbenchRecovery: {
+    inspect: async () => ({
+      document: { availability: 'unconfirmed', state: 'unconfirmed', canRestore: false, issue: 'DESKTOP_WORKBENCH_HOST_UNAVAILABLE', checkedAt: Date.now() },
+      inventory: { state: 'unavailable', issue: 'DESKTOP_WORKBENCH_HOST_UNAVAILABLE' }
+    }),
+    prepare: async () => { throw new Error('Worksurface recovery requires the local Desktop Host.') },
+    apply: async () => { throw new Error('Worksurface recovery requires the local Desktop Host.') },
+    check: async () => { throw new Error('Worksurface recovery requires the local Desktop Host.') }
+  },
   continuousProgress: {
     goals: async () => { throw new Error('Goal continuation facts require the original background Host.') },
     goalAction: async () => { throw new Error('Goal continuation actions require the original background Host.') },
@@ -1838,6 +1847,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
     control: createRendererControlApi(preload.control),
     workbenchClose: { call: (method, input) => preload.workbenchClose.call(method, input).then(unwrapIpcResult) },
     storageRetention: unwrapIpcResultMethods<AgentMuxDesktopApi['storageRetention'], keyof AgentMuxDesktopApi['storageRetention']>(preload.storageRetention, ['inspect', 'preview', 'apply']),
+    workbenchRecovery: unwrapIpcResultMethods<AgentMuxDesktopApi['workbenchRecovery'], keyof AgentMuxDesktopApi['workbenchRecovery']>(preload.workbenchRecovery, ['inspect', 'prepare', 'apply', 'check']),
     browser: {
       ...unwrapIpcResultMethods<AgentMuxDesktopApi['browser'], typeof BROWSER_PROFILE_RESULT_METHODS[number]>(preload.browser as never, BROWSER_PROFILE_RESULT_METHODS),
       runScript: (...args) => preload.browser.runScript(...args).then(unwrapBrowserRunResult)

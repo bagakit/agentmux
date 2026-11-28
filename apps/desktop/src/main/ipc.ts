@@ -13,6 +13,7 @@ import { createSpaceObjectAvatarResolver } from './space-object-avatar-target.js
 import { isObjectAvatarMethod } from '@agentmux/core/object-avatar'
 import { createDesktopWorkbenchClosePorts, WorkbenchCloseOwner } from './workbench-close-owner.js'
 import { DesktopStorageRecoveryExports } from './storage-recovery-exports.js'
+import { createWorkbenchRecoveryApi } from './workbench-recovery.js'
 import { parseSpaceCloseParams, spaceCloseDigest, SPACE_CLOSE_METHODS, type SpaceCloseMethod, type SpaceCloseContext } from '@agentmux/core'
 import { configureChannelHeader, configureGoalsCommonActions, executeSettingsPreferencesControl } from './settings-preferences-control.js'
 import { isSettingsPreferenceMethod } from '@agentmux/core'
@@ -1843,6 +1844,12 @@ export async function registerIpc(args: {
   handleWithEvent('storageRetention:inspect', (_event, ...input: Parameters<typeof retention.inspect>) => ipcResult(() => retention.inspect(...input)))
   handleWithEvent('storageRetention:preview', (_event, ...input: Parameters<typeof retention.preview>) => ipcResult(() => retention.preview(...input)))
   handleWithEvent('storageRetention:apply', (_event, ...input: Parameters<typeof retention.apply>) => ipcResult(() => retention.apply(...input)))
+  const recovery = createWorkbenchRecoveryApi(args.runtime, workbenchUserState)
+  handleWithEvent('workbenchRecovery:inspect', () => ipcResult(() => recovery.inspect()))
+  handleWithEvent('workbenchRecovery:prepare', (_event, input: Parameters<typeof recovery.prepare>[0]) => ipcResult(() => recovery.prepare(input)))
+  handleWithEvent('workbenchRecovery:apply', (event, input: Parameters<typeof recovery.apply>[0]) => ipcResult(() =>
+    recovery.apply(input, () => assertAppDocumentSender(event, contents, args.appDocumentSources()))))
+  handleWithEvent('workbenchRecovery:check', (_event, input: Parameters<typeof recovery.check>[0]) => ipcResult(() => recovery.check(input)))
   handleWithEvent('browser:historyPersistence', async (_event, retry?: true) => {
     if (retry === true) await browserOperationJournal.retryPersistence()
     return browserOperationJournal.persistenceStatus()

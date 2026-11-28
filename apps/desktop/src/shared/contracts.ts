@@ -2232,6 +2232,7 @@ export type AgentMuxDesktopApi = {
   }
   workbenchClose: { call<M extends import('@agentmux/core').SpaceCloseMethod>(method: M, input: import('@agentmux/core').SpaceCloseParams[M]): Promise<import('@agentmux/core').SpaceCloseResults[M]> }
   storageRetention: import('./storage-recovery').DesktopStorageRetentionApi
+  workbenchRecovery: import('./workbench-recovery').DesktopWorkbenchRecoveryApi
   continuousProgress: ContinuousProgressApi
   schedule: {
     readResult(params: AgentMuxRpcParams<'schedule.result.read'>): Promise<AgentMuxRpcResult<'schedule.result.read'>>
@@ -2588,8 +2589,9 @@ export type LocalRuntimeRecoveryStatus = { state: 'unchanged' | 'restored' }
   | { state: 'connecting'; code?: string }
   | null
 
-export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'sourceFiles' | 'moteGroup' | 'topics' | 'spatial'> & {
+export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions' | 'scratch' | 'notebooks' | 'search' | 'browser' | 'hosts' | 'nodePublishing' | 'mesh' | 'hostRoutes' | 'spaceMounts' | 'applications' | 'conversation' | 'landmarks' | 'toolkit' | 'workbenchClose' | 'storageRetention' | 'workbenchRecovery' | 'sourceFiles' | 'moteGroup' | 'topics' | 'spatial'> & {
   storageRetention: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['storageRetention']>
+  workbenchRecovery: import('./ipc-result').IpcResultApi<AgentMuxDesktopApi['workbenchRecovery']>
   spatial: Omit<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'> & import('./ipc-result').IpcResultApi<Pick<AgentMuxDesktopApi['spatial'], 'openAgent' | 'commit'>>
   topics: { call<M extends import('@agentmux/core').TopicMethod>(method: M, params: import('@agentmux/core').TopicParams<M>): Promise<import('./ipc-result').IpcResult<import('@agentmux/core').TopicResult<M>>> }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<import('./ipc-result').IpcResult<AgentMuxRpcResult<M>>> }

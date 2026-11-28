@@ -679,6 +679,12 @@ const api: AgentMuxPreloadApi = {
     preview: (owner, input) => ipcRenderer.invoke('storageRetention:preview', owner, input),
     apply: (owner, input) => ipcRenderer.invoke('storageRetention:apply', owner, input)
   },
+  workbenchRecovery: {
+    inspect: () => ipcRenderer.invoke('workbenchRecovery:inspect'),
+    prepare: input => ipcRenderer.invoke('workbenchRecovery:prepare', input),
+    apply: input => ipcRenderer.invoke('workbenchRecovery:apply', input),
+    check: input => ipcRenderer.invoke('workbenchRecovery:check', input)
+  },
   continuousProgress: {
     goals: goalId => ipcRenderer.invoke('continuousProgress:goals', goalId),
     goalAction: (goalId, loopId, action, revision, operationId, caller) => ipcRenderer.invoke('continuousProgress:goalAction', goalId, loopId, action, revision, operationId, caller),

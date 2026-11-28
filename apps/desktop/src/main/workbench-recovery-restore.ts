@@ -4,6 +4,9 @@ import { dirname, join } from 'node:path'
 import { AgentMuxError, durableWriteFile, recoveryDigest, type RecoveryPreparation, type RecoveryRestoreMember } from '@agentmux/core'
 
 export const recoveryUnavailable = (reason: string) => new AgentMuxError('The original Desktop member cannot be restored while its current owner is unconfirmed. Keep the source and current work.', reason)
+export function workbenchRecoveryIssue(code: unknown, fallback: string): string {
+  return typeof code === 'string' && code.length <= 100 && /^[A-Z0-9_-]+(?:,[A-Z0-9_-]+)*$/u.test(code) ? code : fallback
+}
 const stamp = (value: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':')
 
