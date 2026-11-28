@@ -1,6 +1,7 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useEffect, useState } from 'react'
 import type { NotebookPage } from '@agentmux/core/notebook-catalog'
+import { notebookPathHints } from '../lib/notebook-page-tree'
 import { noteJournalDay } from '@agentmux/core/note-format-metadata'
 import { NotebookDirectoryContextMenu, type NoteTalkHandler } from './NotebookDirectoryContextMenu'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
@@ -53,32 +54,17 @@ type NotebookDirectoryPage = {
 export function notebookDirectoryPageDetails(pages: NotebookPage[], notebookPages: NotebookPage[]) {
   const titles = new Map(notebookPages.map(page => [page.noteId, page.title]))
   const details = new Map<string, NotebookDirectoryPage>()
-  const groups = new Map<string, NotebookDirectoryPage[]>()
   for (const page of pages) {
     const date = notebookPageDate(page)
     const parentTitle = page.parentNoteId ? titles.get(page.parentNoteId) : undefined
     const source = notebookPageSourceLabel(page)
-    const detail = { page, date, parentTitle, source }
-    details.set(page.noteId, detail)
-    const identity = JSON.stringify([page.title, parentTitle, source, date?.kind, date?.compactLabel])
-    const group = groups.get(identity)
-    if (group) group.push(detail)
-    else groups.set(identity, [detail])
+    details.set(page.noteId, { page, date, parentTitle, source })
   }
-  for (const group of groups.values()) {
-    if (group.length < 2) continue
-    const counts = new Map<string, number>()
-    const candidates = group.map(({ page: { resource } }) => {
-      const parts = [resource.hostId, ...`${resource.workspacePath}/${resource.path}`.split('/').filter(Boolean)]
-      const suffixes = parts.map((_, start) => parts.slice(start).join('/')).reverse()
-      if (resource.path.includes('/')) suffixes.shift()
-      for (const suffix of suffixes) counts.set(suffix, (counts.get(suffix) ?? 0) + 1)
-      return suffixes
-    })
-    group.forEach((detail, index) => {
-      detail.pathHint = candidates[index]!.find(suffix => counts.get(suffix) === 1) ?? `${detail.page.resource.path} · ${detail.page.noteId}`
-    })
-  }
+  const hints = notebookPathHints(pages, page => {
+    const { parentTitle, source, date } = details.get(page.noteId)!
+    return JSON.stringify([page.title, parentTitle, source, date?.kind, date?.compactLabel])
+  })
+  for (const [id, pathHint] of hints) details.get(id)!.pathHint = pathHint
   return details
 }
 

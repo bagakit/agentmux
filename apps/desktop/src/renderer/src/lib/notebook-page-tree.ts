@@ -71,3 +71,30 @@ export function notebookDescendants(pages: NotebookPage[], noteId: string): Set<
   while (added) { added = false; for (const page of pages) if (page.parentNoteId && members.has(page.parentNoteId) && !members.has(page.noteId)) { members.add(page.noteId); added = true } }
   return members
 }
+
+/** Group only by the clues that a particular view actually displays. */
+export function notebookPathHints(pages: readonly NotebookPage[], label = (page: NotebookPage) => page.title) {
+  const hints = new Map<string, string>()
+  const groups = new Map<string, NotebookPage[]>()
+  for (const page of pages) {
+    const identity = label(page)
+    const group = groups.get(identity)
+    if (group) group.push(page)
+    else groups.set(identity, [page])
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue
+    const counts = new Map<string, number>()
+    const candidates = group.map(({ resource }) => {
+      const parts = [resource.hostId, ...`${resource.workspacePath}/${resource.path}`.split('/').filter(Boolean)]
+      const suffixes = parts.map((_, start) => parts.slice(start).join('/')).reverse()
+      if (resource.path.includes('/')) suffixes.shift()
+      for (const suffix of suffixes) counts.set(suffix, (counts.get(suffix) ?? 0) + 1)
+      return suffixes
+    })
+    group.forEach((page, index) => {
+      hints.set(page.noteId, candidates[index]!.find(suffix => counts.get(suffix) === 1) ?? `${page.resource.path} · ${page.noteId}`)
+    })
+  }
+  return hints
+}

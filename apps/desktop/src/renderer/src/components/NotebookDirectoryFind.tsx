@@ -4,7 +4,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { NotebookPage } from '@agentmux/core/notebook-catalog'
 import { noteJournalDay } from '@agentmux/core/note-format-metadata'
 import { isImeCompositionKeyDown, useImeEnterGestureOwnership } from '../lib/ime-composition-keyboard-event'
-import { notebookDirectoryRows, notebookPageDirectory } from '../lib/notebook-page-tree'
+import { notebookDirectoryRows, notebookPageDirectory, notebookPathHints } from '../lib/notebook-page-tree'
 import type { RecallSavedMatch } from '../lib/recall-saved-search'
 import '../styles/recall-find.css'
 
@@ -155,7 +155,7 @@ export function NotebookFindField({ find, variant, notebookName }: {
   return <div className={`notebook-find notebook-find--${variant} recall-find-field`}>
     <SearchIcon size={14} aria-hidden="true" />
     <TextInput ref={find.field} type="text" aria-label={variant === 'sidebar' ? `Find pages in ${notebookName}` : 'Search notebook pages'}
-      aria-describedby={`${find.id}-scope`} placeholder="Filter titles and web sources…" value={find.query}
+      aria-describedby={`${find.id}-scope`} placeholder="Titles & web sources" value={find.query}
       onChange={event => find.change(event.target.value)} onKeyDown={find.onKeyDown} onKeyUp={find.ime.onKeyUp}
       onCompositionStart={() => find.ime.setComposing(true)} onCompositionEnd={() => find.ime.setComposing(false)} onBlur={find.ime.reset} />
     {find.query ? <button type="button" className="recall-find-clear" aria-label="Clear filter" onClick={find.clear}>
@@ -168,8 +168,14 @@ export function NotebookFindHighlight({ text, match }: { text: string; match?: {
   return match ? <>{text.slice(0, match.from)}<mark className="recall-find-mark">{text.slice(match.from, match.to)}</mark>{text.slice(match.to)}</> : <>{text}</>
 }
 
-export function NotebookFindFeedback({ find }: { find: NotebookFind }) {
+export function NotebookFindFeedback({ find, pageHints }: { find: NotebookFind; pageHints?: ReadonlyMap<string, string> }) {
   const { id, term, matchCount, currentScope, savedScope, content, directoryUnconfirmed, search } = find
+  const hints = useMemo(() => {
+    const hitPages = new Map(content?.hits.map(({ page }) => [page.noteId, page]))
+    return notebookPathHints([...hitPages.values()])
+  }, [content?.hits])
+  const selected = find.activeChoice?.page
+  const selectedHint = selected && (hints.get(selected.noteId) ?? pageHints?.get(selected.noteId))
   if (!term) return <span id={`${id}-scope`} className="recall-find-scope-description">Page titles and web sources in {currentScope.name}.</span>
   let metadata = matchCount === 0 ? 'No titles or web sources match.' : `${matchCount} ${matchCount === 1 ? 'matching page' : 'matching pages'} by title or web source.`
   if (directoryUnconfirmed) metadata = matchCount === 0 ? 'Title and source coverage is unconfirmed.' : `${matchCount} known ${matchCount === 1 ? 'match' : 'matches'}. Directory coverage is unconfirmed.`
@@ -213,6 +219,7 @@ export function NotebookFindFeedback({ find }: { find: NotebookFind }) {
             <span><NotebookFindHighlight text={excerpt} match={match} /></span>
             <small>{page.title}{date}
               {blockId ? '' : ' · Opens page'}</small>
+            {hints.has(page.noteId) && <small className="recall-find-path" title={hints.get(page.noteId)}>{hints.get(page.noteId)}</small>}
           </button></li>
         })}
       </ul> : null}
@@ -221,6 +228,6 @@ export function NotebookFindFeedback({ find }: { find: NotebookFind }) {
       {!content.checking && remaining === 0 && missing > 0 ? <button type="button" className="note-text-button"
         onClick={() => void search(content.scope)}>Search again</button> : null}
     </div> : null}
-    {find.activeChoice ? <span className="recall-find-scope-description" role="status">{find.activeChoice.page.title}</span> : null}
+    {selected ? <span className="recall-find-scope-description" role="status">{selected.title}{selectedHint && ` · ${selectedHint}`}</span> : null}
   </div>
 }

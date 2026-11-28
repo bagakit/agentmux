@@ -9,6 +9,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { DEFAULT_NOTEBOOK_ID, type Notebook, type NotebookPage } from '@agentmux/core/notebook-catalog'
 import { NotebookFindField, NotebookFindFeedback, NotebookFindHighlight, useNotebookFind, type NotebookSavedSearchScope } from './NotebookDirectoryFind'
+import { notebookPathHints } from '../lib/notebook-page-tree'
 import { isImeCompositionKeyDown } from '../lib/ime-composition-keyboard-event'
 import { NotebookCards, NotebookGraph, NotebookViewPicker, notebookDirectoryPageDetails, type NotebookDirectoryView } from './NotebookViews'
 import { NotebookOperationIssue, useNotebookOperation } from './NotebookOperation'
@@ -37,18 +38,19 @@ export function NotebookNavigation({ notebooks, pages, selectedId, selectedNoteI
   const book = notebooks.find(candidate => candidate.notebookId === selectedId)
   const find = useNotebookFind({ pages, notebookId: selectedId, notebookName: book?.name, archived, query, onQuery, onOpen, collapsed, directoryUnconfirmed, savedScope, active })
   const { rows, term } = find
-  if (!book) return <p className="notebook-no-results" role="status">{selectedId ? 'Original Notebook selection kept. Refresh the directory or choose a Notebook above.' : 'Loading Notebook directory…'}</p>
+  const hints = useMemo(() => notebookPathHints(find.currentScope.pages), [find.currentScope.pages])
+  if (!book) return <>{actions}<p className="notebook-no-results" role="status">{selectedId ? 'Original Notebook selection kept. Refresh the directory or choose a Notebook above.' : 'Loading Notebook directory…'}</p></>
   const hasPages = pages.some(page => page.notebookId === book.notebookId)
   return <div className="survey-notebook-navigation" aria-label="Notebook navigation" data-notebook-id={book.notebookId} data-filtering={Boolean(term)}>
-    <div className="recall-directory-tools">
-      <div className="recall-directory-destinations">
-        <button type="button" className="recall-directory-home" aria-label={`Notebook directory: ${book.name}`} aria-current={directoryActive ? 'page' : undefined} onClick={() => onSelect(book.notebookId)}>Directory</button>
-        {onOpenGraph ? <button type="button" className="recall-directory-home recall-directory-graph" aria-label="Notebook graph" aria-pressed={graphActive} onClick={onOpenGraph}><RelationshipsIcon size={13} aria-hidden="true" /><span>Graph</span></button> : null}
-      </div>
+    <div className="recall-directory-destinations">
       {actions}
+      <button type="button" className="recall-directory-home" aria-label={`Notebook directory: ${book.name}`} aria-current={directoryActive ? 'page' : undefined} onClick={() => onSelect(book.notebookId)}>Directory</button>
+      {onOpenGraph ? <button type="button" className="recall-directory-home recall-directory-graph" aria-label="Notebook graph" aria-pressed={graphActive} onClick={onOpenGraph}><RelationshipsIcon size={13} aria-hidden="true" /><span>Graph</span></button> : null}
     </div>
-    {!directoryOpen || hasPages ? <button type="button" className="survey-notebook-new-page" aria-label={`New top-level page in ${book.name}`} disabled={pending} onClick={onCreate}><ThemeActionCreateNoteIcon size={14} aria-hidden="true" /><span>New page</span></button> : null}
-    <NotebookDirectoryViews archived={archived} onChange={onArchivedChange} />
+    <div className="recall-directory-tools">
+      {!directoryOpen || hasPages ? <button type="button" className="survey-notebook-new-page" aria-label={`New top-level page in ${book.name}`} title={`New top-level page in ${book.name}`} disabled={pending} onClick={onCreate}><ThemeActionCreateNoteIcon size={14} aria-hidden="true" /><span>New page</span></button> : null}
+      <NotebookDirectoryViews archived={archived} onChange={onArchivedChange} />
+    </div>
     {hasPages || savedScope?.pages.length ? <NotebookFindField find={find} notebookName={book.name} variant="sidebar" /> : null}
     <NotebookDirectoryContextMenu pages={rows.map(row => row.page)} onTalk={onTalk}><div className="survey-notebook-pages" aria-label={`${book.name} pages`}
       onKeyDown={event => {
@@ -58,22 +60,25 @@ export function NotebookNavigation({ notebooks, pages, selectedId, selectedNoteI
           find.clear()
         }
       }}>
-      <NotebookFindFeedback find={find} />
+      <NotebookFindFeedback find={find} pageHints={hints} />
       {rows.map(({ page, depth, hasChildren, expanded, match }) => {
         const id = `${find.id}-page-${page.noteId}`
+        const hint = hints.get(page.noteId)
+        const label = hint ? `${page.title} · ${hint}` : page.title
         return <div key={page.noteId} className={term && !match ? 'survey-notebook-page-row recall-find-context' : 'survey-notebook-page-row'} style={{ marginLeft: Math.min(depth, 8) * 10 }}>
-          {hasChildren && !term ? <button className="notebook-tree-toggle" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${page.title}`} aria-expanded={expanded} onClick={() => setCollapsed(held => { const next = new Set(held); if (next.has(page.noteId)) next.delete(page.noteId); else next.add(page.noteId); return next })}>{expanded ? <ThemeNavigationDownIcon size={11} /> : <ThemeNavigationDisclosureIcon size={11} />}</button> : <span className="notebook-tree-spacer" />}
-          {term && !match ? <span className="survey-notebook-page recall-find-parent" title={page.title}>
-            <ThemeObjectNoteIcon size={12} aria-hidden="true" /><span>{page.title}</span>
-          </span> : <button id={id} data-note-id={page.noteId} className="survey-notebook-page" title={page.title}
+          {hasChildren && !term ? <button className="notebook-tree-toggle" aria-label={`${expanded ? 'Collapse' : 'Expand'} ${label}`} aria-expanded={expanded} onClick={() => setCollapsed(held => { const next = new Set(held); if (next.has(page.noteId)) next.delete(page.noteId); else next.add(page.noteId); return next })}>{expanded ? <ThemeNavigationDownIcon size={11} /> : <ThemeNavigationDisclosureIcon size={11} />}</button> : <span className="notebook-tree-spacer" />}
+          {term && !match ? <span className="survey-notebook-page recall-find-parent" title={label}>
+            <ThemeObjectNoteIcon size={12} aria-hidden="true" /><span>{page.title}{hint && <small className="recall-find-path">{hint}</small>}</span>
+          </span> : <button id={id} data-note-id={page.noteId} className="survey-notebook-page" title={label}
             data-find-active={find.activeChoice?.id === id} aria-current={selectedNoteId === page.noteId ? 'page' : undefined}
             data-selected={selectedNoteId === page.noteId} onClick={() => onOpen(page)}>
             <ThemeObjectNoteIcon size={12} aria-hidden="true" />
             <span className="recall-find-page-label"><NotebookFindHighlight text={page.title} match={match?.kind === 'title' ? match : undefined} />
+              {hint && <small className="recall-find-path">{hint}</small>}
               {match?.kind === 'source' ? <small className="recall-find-source"><NotebookFindHighlight text={match.value} match={match} /></small> : null}
             </span>
           </button>}
-          {!term || match ? <button className="notebook-add-child" aria-label={`Add subpage to ${page.title}`} title="Add subpage" onClick={() => onCreateChild(page)}><ThemeActionCreateSubnoteIcon size={12} /></button> : null}
+          {!term || match ? <button className="notebook-add-child" aria-label={`Add subpage to ${label}`} title="Add subpage" onClick={() => onCreateChild(page)}><ThemeActionCreateSubnoteIcon size={12} /></button> : null}
         </div>
       })}
       {!rows.length && !term && (hasPages || !directoryOpen || directoryUnconfirmed) ? <p className="notebook-no-results">{directoryUnconfirmed ? 'Directory coverage is unconfirmed.' : archived ? 'No archived pages' : 'No pages yet'}</p> : null}
@@ -140,7 +145,7 @@ export function NotebookHome({ notebook, pages, pending, onCreate, onOpen, onOpe
       {showFind ? <NotebookFindFeedback find={find} /> : null}
       {navigationVisible && term && !rows.length ? <p className="notebook-no-results">
         {directoryUnconfirmed ? 'Title and web source coverage is still unconfirmed.' : 'No matching pages by title or web source.'}
-        {find.pageCount ? ' Look for matches in saved text using the sidebar.' : ''}
+        {find.pageCount ? ' Saved text matches appear below the search field.' : ''}
       </p> : null}
       {pages.length && (!term || rows.length) ? view === 'cards' ? <NotebookCards pages={visiblePages} details={pageDetails} onOpen={onOpen} onTalk={onTalk} /> : view === 'graph' ? <NotebookGraph notebookId={notebook.notebookId} pages={visiblePages} expandOnFirstView={!term && !archived} onOpen={onOpen} onOpenFile={onOpenFile} onTalk={onTalk} active={active} /> : <NotebookDirectoryContextMenu pages={rows.map(row => row.page)} onTalk={onTalk}>
         <div className="notebook-page-directory" aria-label={archived ? 'Archived pages' : 'Saved pages'}>

@@ -42,8 +42,6 @@ import { directoryIdentity } from '../../../shared/space-addresses'
 
 
 
-const CollectSourcesIcon = semanticIconComponent('action.collect-sources')
-const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
 const ThemeObjectNoteIcon = semanticIconComponent('object.note')
@@ -297,10 +295,11 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     } catch (cause) { if (pendingNote.current) setNoteRecovery(true); setError(`Page could not open: ${presentError(cause)}`) }
     finally { setOpening(false) }
   }
-  const actions = activeNotebook ? <div className="recall-notebook-actions">
-    <button className="survey-icon-button" aria-label="Save notebook to Topic" title="Save notebook to Topic" onClick={() => setCapture({ title: activeNotebook.name, sources: [{ kind: 'notebook', notebookId: activeNotebook.notebookId }], noteIds: pages.filter(page => page.notebookId === activeNotebook.notebookId).map(page => page.noteId) })}><CollectSourcesIcon size={14} /></button>
-    {activeNotebook.notebookId !== DEFAULT_NOTEBOOK_ID ? <button className="survey-icon-button" aria-label="Delete notebook" title="Delete notebook" onClick={() => { if (!deletion.pending) setDeleteTarget({ ...activeNotebook, pageCount: pages.filter(page => page.notebookId === activeNotebook.notebookId).length }); setDeleteOpen(true) }}><ThemeActionRemoveIcon size={14} /></button> : null}
-  </div> : null
+  const openDeletion = deletion.pending && deleteTarget ? () => setDeleteOpen(true)
+    : activeNotebook && activeNotebook.notebookId !== DEFAULT_NOTEBOOK_ID ? () => {
+      setDeleteTarget({ ...activeNotebook, pageCount: notebookPages.length })
+      setDeleteOpen(true)
+    } : undefined
   const dailyPhase = dailyAttempt?.phase
   const dailyBusy = dailyPhase === 'creating' || dailyPhase === 'checking'
   const dailyButton = dailyPhase === 'creating' ? 'Creating today’s Daily…' : dailyPhase === 'checking'
@@ -321,9 +320,21 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
         onToggle={() => setSidebarCollapsed(!sidebarCollapsed)} />
       {deletion.issue && !deleteOpen ? <div className="notebook-change-issue" role="status">{!sidebarCollapsed ? <span>Deletion of “{deleteTarget?.name}” is unconfirmed. {deletion.issue}</span> : null}<button className="note-text-button" aria-label="Check notebook deletion" onClick={() => setDeleteOpen(true)}>{sidebarCollapsed ? <ThemeStatusUnknownIcon size={15} /> : 'Check deletion'}</button></div> : null}
       <aside className="survey-tabs" aria-label="Recall items" hidden={sidebarCollapsed} inert={sidebarCollapsed}>
-        {dailyPages.length > 0 ? <button type="button" className="recall-daily-tab recall-directory-home" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /> Daily</button> : null}
-        <NotebookSelector active={visible && !sidebarCollapsed} triggerRef={notebookTrigger} notebooks={notebooks} selectedId={notebookId} onSelect={openDirectory} pending={opening} onCreate={() => setCreateOpen(true)} />
-        <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}><NotebookNavigation notebooks={notebooks} pages={pages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId} onSelect={openDirectory} directoryOpen={directoryOpen} directoryActive={directoryOpen} directoryUnconfirmed={Boolean(libraryIssue)} savedScope={dailySearchScope} active={observeWork && !sidebarCollapsed} onOpenGraph={directoryOpen ? undefined : openGraph} onOpen={(page, blockId) => void showPage(page, blockId)} onTalk={beginTalk} query={query} onQuery={setQuery} onCreateChild={page => { setQuery(''); void createPage(page.noteId) }} onCreate={() => void createPage()} pending={opening} actions={actions} archived={archived} onArchivedChange={value => { setArchived(value); setQuery('') }} /></div>
+        <NotebookSelector active={visible && !sidebarCollapsed} triggerRef={notebookTrigger} notebooks={notebooks} selectedId={notebookId}
+          onSelect={openDirectory} pending={opening} onCreate={() => setCreateOpen(true)}
+          onCollect={book => setCapture({ title: book.name, sources: [{ kind: 'notebook', notebookId: book.notebookId }], noteIds: notebookPages.map(page => page.noteId) })}
+          onOpenDeletion={openDeletion}
+          pendingDeletion={deletion.pending ? deleteTarget?.name : undefined} />
+        <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}>
+          <NotebookNavigation notebooks={notebooks} pages={notebookPages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId}
+            onSelect={openDirectory} directoryOpen={directoryOpen} directoryActive={directoryOpen} directoryUnconfirmed={Boolean(libraryIssue)}
+            savedScope={dailySearchScope} active={observeWork && !sidebarCollapsed} onOpenGraph={directoryOpen ? undefined : openGraph}
+            onOpen={(page, blockId) => void showPage(page, blockId)} onTalk={beginTalk} query={query} onQuery={setQuery}
+            onCreateChild={page => { setQuery(''); void createPage(page.noteId) }} onCreate={() => void createPage()} pending={opening}
+            actions={dailyPages.length ? <button type="button" className="recall-daily-tab recall-directory-home" title={`Daily in ${dailyNotebook?.name ?? DEFAULT_NOTEBOOK_NAME}`}
+              aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /> Daily</button> : null}
+            archived={archived} onArchivedChange={value => { setArchived(value); setQuery('') }} />
+        </div>
       </aside>
       {sidebarCollapsed ? <div className="survey-item-actions">
         {dailyPages.length > 0 ? <button type="button" className="survey-icon-button recall-daily-tab" aria-label="Daily" title="Daily" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /></button> : null}
