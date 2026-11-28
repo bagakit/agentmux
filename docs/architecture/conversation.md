@@ -289,7 +289,9 @@ Core 语义窗口、已呈现布局与视口是三个不同的范围。取得完
 
 Desktop 时间尺将 [ConversationView](../../packages/client-ui/src/components/ConversationView.tsx) 已提交的序列与 [ConversationOutlineGroup](../../packages/client-ui/src/components/ConversationOutlineGroup.tsx) 当前接纳的子页关联。原组持有按位置索引的步骤与组内顺序，时间尺沿该顺序以组版本和原记录引用投影记录点。选择记录点由原组核对位置和引用后展开，DOM 只用于确认并定位已通过核对的呈现。组换版或阅读面释放撤下对应记录点。已展开的旧页与精确正文沿原读取所有者保留，公共组和正文协议见[过程分组](../specs/conversation-protocol.md#process-outline-and-group-pages)。
 
-相邻回复快照由共享客户端在当前呈现序列内一次扫描确定批次，同一批只求一次展开状态。批次借用原记录的稳定键，各原件保持自己的节点与定位。这个派生只消费当前行和披露选择，不扩大 Core 读窗或另存消息。
+[回复快照](../../packages/client-ui/src/components/ConversationReplyObservationRows.tsx)在普通序列和执行过程内复用同一披露逻辑。单次扫描按来源和可见边界分组，每组只计算一次展开状态。每份快照沿原呈现键记录上次是否已挂载。收起时可以跳过尚未展示的成员，同时保留已读单条在并入组后的原节点。位置表随本次提交替换，不增加 Core 读取或另存消息。
+
+[定位请求](../../packages/client-ui/src/lib/conversation-message-location.ts)与持续高亮的记录键分开传递。命中已接纳记录后，组入口与目标原文都响应本次操作。用户收起后再次定位同一条仍能打开，普通重绘保留用户的收起选择。
 
 [ConversationView](../../packages/client-ui/src/components/ConversationView.tsx) 按各自输入复用阅读派生。原贡献索引随已接纳的原记录数组更新，进度接续、来源标记与回合用量随已接纳的展示记录更新。问题候选沿现有 Core 投影，随已接纳的原页、会话及 Host 身份或同源答案上下文更新。历史分界仅在存在原记录 ID 时查找，随候选记录或该 ID 更新。这些结果借用已有记录，详情开关沿当前结果呈现。
 
