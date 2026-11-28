@@ -276,6 +276,50 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const detail = query('[data-ticket-detail]')
     for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) {
       await size(width)
+      const motion = theme === 'light' ? 'reduce' : 'no-preference'
+      await debuggerSession.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] })
+      // Freeze only the product's own browser effects; capture uses the same mounted reader.
+      async function clickWithMotion(selector, frame, expected) {
+        await evaluate(`(() => {
+          const effects = new Set()
+          const hold = event => {
+            if (!event.target.closest('.goals-ticket-row, .goals-ticket-detail, .goals-ticket-bar__toggle')) return
+            for (const effect of event.target.getAnimations()) {
+              if (effects.has(effect) || !${JSON.stringify(expected)}.includes(effect.animationName || effect.transitionProperty)) continue
+              effects.add(effect)
+              effect.pause()
+              effect.currentTime = effect.effect.getTiming().duration / 4
+            }
+          }
+          const events = ['animationstart', 'transitionstart']
+          events.forEach(name => document.addEventListener(name, hold, true))
+          window.ticketProbe = { effects, release() {
+            events.forEach(name => document.removeEventListener(name, hold, true))
+            return Promise.all([...effects].map(effect => { effect.play(); return effect.finished }))
+          } }
+        })()`)
+        await click(query(selector))
+        if (motion === 'reduce') {
+          assert.equal(await evaluate('window.ticketProbe.effects.size'), 0)
+        } else {
+          await waitFor(`window.ticketProbe.effects.size >= ${expected.length}`)
+          const sample = await evaluate(`[...window.ticketProbe.effects].map(effect => ({
+            name: effect.animationName || effect.transitionProperty, progress: effect.effect.getComputedTiming().progress,
+            duration: effect.effect.getTiming().duration, opacity: getComputedStyle(effect.effect.target).opacity,
+            transform: getComputedStyle(effect.effect.target).transform, dash: getComputedStyle(effect.effect.target).strokeDasharray
+          }))`)
+          assert.ok(expected.every(name => sample.some(entry => entry.name === name && entry.progress > 0 && entry.progress < 1)), JSON.stringify(sample))
+          await capture(`${width}-${theme}-${frame}-midpoint`, width)
+          result.observations.push({ frame, sample })
+        }
+        await evaluate('window.ticketProbe.release().then(() => true)')
+      }
+      await evaluate(`goalsVisual.seedMaturity(); goalsVisual.appearance(${JSON.stringify(theme)})`)
+      await waitFor(`Boolean(${query('[data-goal-summary-stage="you"]')})`)
+      await capture(`${width}-${theme}-goals-overview`, width)
+      await click(query('[data-goal-summary-stage="you"]'))
+      await waitFor(`Boolean(${query('[data-goal-group="you"] [data-goal-next-entry]')})`)
+      await capture(`${width}-${theme}-needs-you`, width)
       await evaluate(`goalsPlan.activeTickets(false, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${query('[data-surface-mode="tickets"]')})`)
       await click(query('[data-surface-mode="tickets"]'))
@@ -283,17 +327,40 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await paint()
       await capture(`${width}-${theme}-ticket-discovery-partial`, width)
       await click(query('[aria-label="Refresh tickets from Studio"]'))
+      await waitFor(`${query('[data-ticket-source="studio"]')}.hidden`)
+      assert.equal(await evaluate('document.querySelector(".goals-ticket-bar").scrollWidth <= document.querySelector(".goals-ticket-bar").clientWidth'), true)
+      assert.equal(await evaluate('document.querySelectorAll("[data-ticket-stage=you]").length'), 1)
+      await capture(`${width}-${theme}-ticket-discovery-healthy`, width)
+      await clickWithMotion('.goals-ticket-bar__toggle', 'ticket-sources', ['transform'])
       await waitFor(`${query('[data-ticket-source="studio"]')}.innerText.includes('0 tickets')`)
-      await click(query('[data-ticket-host="build"]'))
+      await capture(`${width}-${theme}-ticket-sources`, width)
+      assert.ok(await evaluate(`Boolean(${query('[data-goal-plan-ring="2/5"]')})`))
+      await clickWithMotion('[aria-label="Refresh tickets from This device"]', 'ticket-progress', ['stroke-dasharray'])
+      await waitFor(`Boolean(${query('[data-goal-plan-ring="3/5"]')})`)
+      await capture(`${width}-${theme}-ticket-progress`, width)
+      await click(query('.goals-ticket-bar__toggle'))
+      await click(query('[aria-label="Filter ticket project"]'))
+      await waitFor('document.querySelectorAll(".selection-field__menu [role=option]").length === 3')
+      await capture(`${width}-${theme}-ticket-projects`, width)
+      await click(`[...document.querySelectorAll('.selection-field__menu [role=option]')].find(option => option.innerText.includes('Build Mac'))`)
+      await waitFor(`!${query('[data-ticket-host="local"]')}`)
+      await clickWithMotion('[data-ticket-result="release"]', 'goal-delivery', ['goal-ticket-open', 'transform'])
+      await waitFor(`${detail}?.innerText.includes('draft-restore.log:18')`)
+      assert.equal(await evaluate(`getComputedStyle(${detail}).animationName`), motion === 'reduce' ? 'none' : 'goal-ticket-open')
+      await paint()
+      await capture(`${width}-${theme}-goal-delivery`, width)
+      await clickWithMotion('[data-ticket-host="build"][data-active-ticket]', 'ticket-delivery', ['goal-ticket-open', 'transform'])
       await waitFor(`${detail}?.innerText.includes('pnpm test -- workspace-recovery')`)
       assert.match(await evaluate(`${detail}.innerText`), /build-agent · Build Mac/)
-      await click(query('[data-ticket-detail] summary'))
+      await evaluate(`${detail}.scrollIntoView({block:'nearest'})`)
+      await capture(`${width}-${theme}-ticket-delivery`, width)
+      await click(query('[data-ticket-detail] .goals-ticket-address summary'))
       await waitFor(`${detail}?.innerText.includes('preview-release-store')`)
       await evaluate(`${detail}.scrollIntoView({block:'nearest'})`)
       await paint()
       assert.equal(await evaluate(`${region}.scrollWidth <= ${region}.clientWidth && ${detail}.scrollWidth <= ${detail}.clientWidth`), true)
       await capture(`${width}-${theme}-ticket-discovery-plan`, width)
-      result.observations.push({ width, theme, independentRetry: true, originalPlan: true })
+      result.observations.push({ width, theme, motion, independentRetry: true, originalPlan: true, exactResult: true, projectScoped: true })
     }
     return
   }

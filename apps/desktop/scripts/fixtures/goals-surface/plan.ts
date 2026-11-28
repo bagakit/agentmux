@@ -232,39 +232,67 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
       const { demands } = useAppStore.getState()
       const [first, second] = Object.values(demands)
       const owner = { runtimeId: 'preview-ticket-runtime', namespace: 'preview-ticket-store' }
-      const node = (id: string, title: string, state: import('@agentmux/demand').GoalActiveNode['state']): import('@agentmux/demand').GoalActiveNode =>
-        ({ nodeId: id.repeat(43), title, state, unknown: state === 'unknown' ? ['dispatch-link'] : [], predecessors: [] })
+      type ActiveNode = import('@agentmux/demand').GoalActiveNode
+      const node = (id: string, title: string, state: ActiveNode['state'], next: ActiveNode['next'], worker?: string): ActiveNode =>
+        ({ nodeId: id.repeat(43), title, state, next, unknown: state === 'unknown' ? ['dispatch-link'] : [], predecessors: [],
+          ...(worker ? { executor: { hostId: 'local', agentSessionId: worker } } : {}) })
+      const project = { projectName: 'Workspace', projectId: 'workspace' }
       const goals = [
-        { goalId: first!.id, goalUpdatedAt: first!.updatedAt, nodes: [
-          node('A', 'Verify workspace recovery after restart', 'review'),
-          node('B', 'Publish the recovery guide', 'ready'),
-          node('C', 'Check the original Agent connection', 'unknown'),
+        { ...project, goalId: first!.id, title: first!.title, done: 2, total: 5, goalUpdatedAt: first!.updatedAt, nodes: [
+          node('A', 'Verify workspace recovery after restart', 'review', 'collect', 'recovery-agent'),
+          node('B', 'Publish the recovery guide', 'ready', 'claim'),
+          node('C', 'Check the original Agent connection', 'unknown', 'reconcile', 'connection-agent'),
         ] },
-        { goalId: second!.id, goalUpdatedAt: second!.updatedAt, nodes: [
-          node('D', 'Keep the terminal reading position while the original Agent continues to produce output after reconnecting', 'changes'),
-          node('E', 'Record reproducible performance measurements', 'working'),
+        { ...project, goalId: second!.id, title: 'Keep terminal history readable', done: 1, total: 3, goalUpdatedAt: second!.updatedAt, nodes: [
+          node('D', 'Keep the terminal reading position while the original Agent continues to produce output after reconnecting', 'changes', 'rework', 'terminal-agent'),
+          node('E', 'Record reproducible performance measurements', 'working', 'observe', 'profiling-agent'),
         ] },
       ]
       const remote = { runtimeId: 'preview-build-runtime', namespace: 'preview-release-store' }
-      const remoteNode = node('A', 'Check the release on the build machine', 'review')
+      const remoteNode = node('A', 'Check the release on the build machine', 'review', 'inspect-review', 'build-agent')
+      const criterion = { id: 'recovery', text: 'Restore the unsent draft after reopening the signed build.' }
+      const alignment = { revision: 1, summary: 'Preserve the original workspace', criteria: [criterion], openQuestions: [], confirmedAt: first!.createdAt }
+      const grounding = { alignmentRevision: 1, summary: 'The signed build restored the original workspace and all three unsent drafts.',
+        checks: [{ criterionId: 'recovery', outcome: 'met', note: 'All three drafts match the saved content.', evidence: ['artifacts/recovery/draft-restore.log:18'] }] }
+      const attempt = { operationId: 'verify-signed-build', planNodeId: remoteNode.nodeId, capturedCriteria: [criterion],
+        workerAgentSessionId: 'build-agent', hostId: 'local', report: { grounding },
+        collection: { workflowReview: { reviewer: { agentSessionId: 'release-reviewer', hostId: 'Build Mac' } } } }
       const plan = { revision: 2, alignmentRevision: 1, history: [], reviews: [], nodes: [
         { id: remoteNode.nodeId, title: remoteNode.title, outcome: 'Verify that the signed build opens the original workspace and restores the unsent draft.',
-          check: 'pnpm test -- workspace-recovery', criterionIds: ['recovery'], dependsOn: [], executor: { hostId: 'local', agentSessionId: 'build-agent' } },
+          check: 'pnpm test -- workspace-recovery', criterionIds: ['recovery'], dependsOn: [], executor: remoteNode.executor },
       ] }
-      let retry = false
+      const results = [
+        { goalId: 'release', title: 'Restore unsent drafts after an update', resultState: 'awaiting-acceptance' },
+        { goalId: 'evidence', title: 'Verify the offline upgrade path', resultState: 'awaiting-evidence' },
+        { goalId: 'report', title: 'Publish recovery notes', resultState: 'awaiting-report' }
+      ].map(item => ({ ...item, ...project, nodes: [], goalUpdatedAt: first!.updatedAt, done: 1, total: 1 }))
+      let retry = false, localReads = 0
       api.demands.delegation = (async (operation, input) => {
         if (discovery && 'hostId' in input && input.hostId === 'studio' && operation === 'goal.plan.active') {
           if (!retry) { retry = true; throw Error('The saved connection is unavailable.') }
           return { owner: { runtimeId: 'preview-studio-runtime', namespace: 'preview-studio-store' }, view: 'manage', goals: [] }
         }
         if (discovery && 'hostId' in input && input.hostId === 'build') {
-          if (operation === 'goal.plan.active') return { owner: remote, view: 'manage', goals: [{ ...goals[0], nodes: [remoteNode] }] }
-          if (operation === 'goal.plan') return { goalId: first!.id, goalUpdatedAt: first!.updatedAt, plan, diskDurability: 'confirmed',
-            address: formatGoalAddress(first!.id, remote.runtimeId, remote.namespace), delegations: [],
-            planState: { revision: 2, total: 1, done: 0, next: [], nodes: [{ id: remoteNode.nodeId, state: 'review', unknown: [], attempt: null, column: 0, attempts: 0 }] } }
+          if (operation === 'goal.plan.active') return { owner: remote, view: 'manage', goals: [{ ...goals[0], title: 'Test the signed build', total: 1, done: 0, nodes: [remoteNode] }, ...results] }
+          if (operation === 'goal.plan' && input.goalId !== undefined) {
+            const completed = input.goalId !== first!.id
+            return { goalId: input.goalId, goalUpdatedAt: first!.updatedAt, plan, diskDurability: 'confirmed',
+              address: formatGoalAddress(input.goalId, remote.runtimeId, remote.namespace), delegations: [attempt],
+              goalState: { status: completed ? 'in_review' : 'in_progress', alignment, supervisorSessionId: 'lead' },
+              ...(completed && input.goalId !== 'report' ? { grounding: { ...grounding, submissionId: 'release-report', acceptedAt: null } } : {}),
+              planState: { revision: 2, total: 1, done: completed ? 1 : 0, next: [], nodes: [{ id: remoteNode.nodeId,
+                state: completed ? 'done' : 'review', unknown: [], attempt: { delegationOperationId: attempt.operationId, reported: true }, column: 0, attempts: 1 }] } }
+          }
         }
         if (operation !== 'goal.plan.active') return originalDelegation(operation, input)
         if (unavailable) throw Error('The original active Goal index is unconfirmed.')
+        if (discovery && localReads++ > 0) {
+          const original = goals[0]!
+          return { owner, view: 'manage', goals: [
+            { ...original, goalUpdatedAt: original.goalUpdatedAt + 1, done: 3, nodes: original.nodes.filter(item => item.state !== 'ready') },
+            goals[1]
+          ] }
+        }
         return { owner, view: 'manage', goals }
       }) as typeof originalDelegation
       flushSync(() => {
