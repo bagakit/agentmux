@@ -24,6 +24,28 @@ async function fixture() {
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
 
 describe('workspace preview through the existing byte owner', () => {
+  it('limits passive thumbnails to small local bitmaps at the original root without changing deliberate open', async () => {
+    const { workspace, files, root, base } = await fixture()
+    const expectedResource = { hostId: workspace.hostId, workspacePath: root }
+    const options = { purpose: 'thumbnail', expectedResource } as const
+    await writeFile(join(root, 'logo.png'), PNG)
+    expect(await files.readPreview(workspace, 'logo.png', options)).toMatchObject({
+      status: 'ready', kind: 'image', bytes: PNG, readCost: { payloadBytes: PNG.length }
+    })
+    expect(await files.readPreview(workspace, 'logo.png', { purpose: 'thumbnail' })).toMatchObject({ status: 'unsupported' })
+    expect(await files.readPreview({ ...workspace, path: base }, 'logo.png', options)).toMatchObject({ code: 'FILE_RESOURCE_MISMATCH' })
+    for (const path of ['logo.svg', 'app.dmg', 'report.pdf']) {
+      expect(await files.readPreview(workspace, path, options)).toMatchObject({ status: 'unsupported' })
+    }
+    await writeFile(join(base, 'outside.png'), PNG)
+    await symlink(join(base, 'outside.png'), join(root, 'link.png'))
+    expect(await files.readPreview(workspace, 'link.png', options)).toMatchObject({ status: 'unavailable' })
+    const limit = 2 * 1024 * 1024
+    await truncate(join(root, 'logo.png'), limit + 1)
+    expect(await files.readPreview(workspace, 'logo.png', options)).toMatchObject({ status: 'too-large', maxBytes: limit })
+    expect(await files.readPreview(workspace, 'logo.png')).toMatchObject({ status: 'ready', byteLength: limit + 1 })
+  })
+
   it('returns exact PNG bytes and one complete verified scan, including files larger than a public chunk', async () => {
     const f = await fixture()
     const bytes = Buffer.concat([PNG, Buffer.alloc(WORKSPACE_FILE_MAX_READ_BYTES + 3, 128)])

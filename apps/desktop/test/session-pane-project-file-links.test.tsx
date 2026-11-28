@@ -256,7 +256,7 @@ afterEach(async () => {
   restorePopover?.(); restorePopover = undefined
   await reading.close()
   await files.dispose(); await rm(tinyRoot, { recursive: true, force: true })
-  useAppStore.setState(initial, true); vi.restoreAllMocks(); localStorage.clear()
+  useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
 })
 
 describe('current mapped Goal project links through the original mounted Pane', () => {
@@ -392,6 +392,34 @@ describe('current mapped Goal project links through the original mounted Pane', 
     await act(async () => details.querySelector<HTMLButtonElement>('button[data-section="history"]')!.click())
     expect(document.querySelector('.global-system-notices__details')?.textContent).toContain('File was deleted: src/a.ts')
     expect(useAppStore.getState().documents[documentKey(scratch.id, 'src/a.ts')]).toBeUndefined()
+    retained()
+  })
+  it('routes a visible final reply thumbnail through the original Pane, Main and bounded local reader', async () => {
+    const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADElEQVR42mNk+M/wHwAF/gL+3fVbWQAAAABJRU5ErkJggg==', 'base64')
+    await writeFile(join(scratch.path, 'src/logo.png'), bytes)
+    const read = vi.spyOn(api.files, 'readPreview').mockImplementation((workspaceId, path, options) =>
+      files.readPreview(config.workspaces.find(item => item.id === workspaceId)!, path, options))
+    const show = new Map<Element, () => void>()
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+      observe(target: Element) { show.set(target, () => this.notify([{ target, isIntersecting: true }])) }
+      disconnect() {}
+      unobserve(target: Element) { show.delete(target) }
+    })
+    const objectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:session-thumbnail')
+    seed('[logo](src/logo.png) [release](dist/Example.dmg)', false)
+    await mount()
+    expect(read).not.toHaveBeenCalled()
+    const row = container.querySelector('.conversation-file-visual')!
+    expect(show.has(row)).toBe(true)
+    await act(async () => show.get(row)!())
+    expect(read).toHaveBeenCalledExactlyOnceWith(scratch.id, 'src/logo.png', {
+      purpose: 'thumbnail', expectedResource: { hostId: scratch.hostId, workspacePath: scratch.path }
+    })
+    await act(async () => { await read.mock.results[0]!.value })
+    expect(row.querySelector('img')?.getAttribute('src')).toBe('blob:session-thumbnail')
+    expect(Buffer.from(await (objectUrl.mock.calls[0]![0] as Blob).arrayBuffer())).toEqual(bytes)
+    expect(api.files.read).not.toHaveBeenCalled()
     retained()
   })
   it('retains ordinary non-Goal Session’s own host/path route', async () => {

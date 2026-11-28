@@ -943,3 +943,40 @@ describe('remote original file', () => {
     } finally { await f.dispose() }
   })
 })
+
+it('shows a visible reply bitmap from its original Session directory and releases the URL on hide', async () => {
+  seed('notes.md')
+  const { ConversationMessage } = await import('@agentmux/client-ui/components/ConversationMessage')
+  const { withSessionFileThumbnails } = await import('../src/renderer/src/components/WorkspaceImage')
+  const { hostId, path } = composerConfig.workspaces[0]!
+  const open = vi.fn()
+  const opener = withSessionFileThumbnails(open, {
+    kind: 'session', workspaceRoot: path, workspaceId: 'workspace', pathPrefix: 'topic', homeDir: '',
+    placement: { displayWorkspaceId: 'another', resource: { hostId, path }, space: { spaceId: 'original', zoneId: 'zone' } }
+  })
+  const visibility = new Map<Element, (isIntersecting: boolean) => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) { visibility.set(target, isIntersecting => this.notify([{ target, isIntersecting }])) }
+    disconnect() {}
+  })
+  const reply = (active: boolean) => <ConversationMessage messageId="final" speaker={{ role: 'agent', id: 'session' }}
+    conversationSessionId="session" status="complete" messagePhase="final" active={active} workspaceRoot={path} openWorkspaceFile={opener}
+    content="[logo](assets/logo.png) [package](dist/app.dmg)" />
+  await render(reply(true))
+  expect(api.files.readPreview).not.toHaveBeenCalled()
+  const show = visibility.get(container.querySelector('.conversation-file-visual')!)!
+  await act(async () => show(true))
+  expect(api.files.readPreview).toHaveBeenCalledExactlyOnceWith('workspace', 'topic/assets/logo.png', {
+    expectedResource: { hostId, workspacePath: path }, purpose: 'thumbnail'
+  })
+  const image = container.querySelector('.conversation-file-visual img')!
+  expect(image.getAttribute('src')).toBe('blob:fixture-1')
+  await act(async () => image.dispatchEvent(new Event('load')))
+  expect(image.getAttribute('data-loaded')).toBe('true')
+  await render(reply(false))
+  expect(container.querySelector('.conversation-file-visual img')).toBeNull()
+  expect(revokeUrl).toHaveBeenCalledExactlyOnceWith('blob:fixture-1')
+  expect(open).not.toHaveBeenCalled()
+  expect(withSessionFileThumbnails(vi.fn(), { kind: 'unconfirmed', workspaceRoot: '', homeDir: '' }).renderThumbnail).toBeUndefined()
+})
