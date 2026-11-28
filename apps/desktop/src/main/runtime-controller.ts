@@ -497,7 +497,7 @@ export class RuntimeController {
   private readonly hostReconfigurationReservations = new Set<string>()
   private readonly executorConfigReservations = new Set<string>()
   private readonly admittedExecutorLaunches = new Map<string, number>()
-  private readonly terminalColorQueryRemainders = new Map<string, string>()
+  private readonly terminalColorQueryRemainders = new Map<string, { text: string; throughByte: number }>()
   private readonly pendingAgentColorQueryReplies = new Map<string, string>()
   private readonly readyAgentColorQueryRuns = new Map<string, string>()
   private terminalViewColors: TerminalOscColorQueryReplyColors = {
@@ -3694,7 +3694,8 @@ export class RuntimeController {
       const { runId } = event.run
       const queryKey = terminalInputKey(hostId, runId)
       if (event.type === 'terminal-output') {
-        this.observeTerminalColorOutput(hostId, runId, queryKey, event.data)
+        const { startByte, endByte } = event.evidence.outputByteRange
+        this.observeTerminalColorOutput(hostId, runId, queryKey, event.data, startByte, endByte)
       } else {
         // Only new original tail bytes can contain unanswered queries.
         let decoder: TextDecoder | undefined
@@ -3703,7 +3704,7 @@ export class RuntimeController {
           const skip = Math.max(0, event.afterByte - chunk.startByte)
           decoder ??= new TextDecoder()
           const data = decoder.decode(chunk.dataBytes.subarray(skip), { stream: true })
-          this.observeTerminalColorOutput(hostId, runId, queryKey, data)
+          this.observeTerminalColorOutput(hostId, runId, queryKey, data, chunk.startByte + skip, chunk.endByte)
         }
       }
     } else if (event.type === 'agent-session') {
@@ -3825,15 +3826,15 @@ export class RuntimeController {
     }
   }
 
-  private observeTerminalColorOutput(hostId: string, runId: string, key: string, data: string): void {
-    const remainder = this.terminalColorQueryRemainders.get(key) ?? ''
+  private observeTerminalColorOutput(
+    hostId: string, runId: string, key: string, data: string, startByte: number, endByte: number
+  ): void {
+    const previous = this.terminalColorQueryRemainders.get(key)
+    const remainder = previous?.throughByte === startByte ? previous.text : ''
     const scan = scanTerminalOscColorQueries(data, remainder, this.terminalViewColors)
-    if (!scan) return
-    if (scan.remainder !== remainder) {
-      if (scan.remainder) this.terminalColorQueryRemainders.set(key, scan.remainder)
-      else this.terminalColorQueryRemainders.delete(key)
-    }
-    if (!scan.replies.length) return
+    if (scan?.remainder) this.terminalColorQueryRemainders.set(key, { text: scan.remainder, throughByte: endByte })
+    else if (previous) this.terminalColorQueryRemainders.delete(key)
+    if (!scan?.replies.length) return
     const replies = scan.replies.join('')
     const readyAgentSessionId = this.readyAgentColorQueryRuns.get(key)
     if (readyAgentSessionId) {
