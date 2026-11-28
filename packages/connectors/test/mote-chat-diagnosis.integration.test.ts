@@ -7,6 +7,45 @@ import type { ConnectionDelivery, ConnectionDeliveryResultMap } from '@agentmux/
 import { MoteChatStore } from '../src/mote-chat-store.js'
 import { moteChatJourneyFixture as fixture } from './fixtures/mote-chat-journey.js'
 
+it('reads each refused Mote group source only on the original trusted diagnostic path', async () => {
+  const f = await fixture(0, 60_000, 'headless', false, 'grok', undefined, 'bound')
+  const starts = f.start.mock.calls.length
+  const method = 'space.mote.chat.diagnose' as const
+  const request = { target: f.target, conversationKind: 'group', includeSource: true } as const
+  const messages = [
+    { ...f.message('first-refused', f.guest), nativeKind: 'group' as const, roomKey: 'group-first' },
+    { ...f.message('second-refused', { ...f.guest, userId: 'second-refused-person' }), nativeKind: 'group' as const, roomKey: 'group-second' },
+  ]
+  for (const message of messages) expect(await f.wire.post(message)).toBe(202)
+  await vi.waitFor(async () => expect((await f.records()).filter(record => record.code === 'INGRESS_ACTOR_NOT_AUTHORIZED')).toHaveLength(2))
+  const originals = await f.records()
+  const list = vi.spyOn(f.services.ingress!, 'listMoteChatIntake')
+  const inspect = vi.spyOn(f.services.ingress!, 'inspect')
+  const report = await f.sdk.call(method, request)
+  expect(report.incoming?.rows).toHaveLength(2)
+  for (const message of messages) {
+    const record = originals.find(record => record.externalMessageId === message.recordKey)!
+    const key = moteChatDiagnosisKey(f.target, record.ingressId)
+    expect(report.incoming?.rows.find(row => row.key === key)).toMatchObject({ state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED',
+      source: { ingressId: record.ingressId, actor: record.actor, externalConversationId: message.roomKey,
+        externalMessageId: message.recordKey, receivedAt: record.receivedAt } })
+    expect(JSON.stringify(report)).not.toContain(message.text)
+  }
+  expect(list).toHaveBeenCalledExactlyOnceWith(originals[0]!.application, 5, f.target.spaceId)
+  expect(inspect).not.toHaveBeenCalled()
+  expect((await f.cli('diagnose', request)).incoming).toEqual(report.incoming)
+  const summary = await f.sdk.call(method, { target: f.target, conversationKind: 'group' })
+  const managed = await f.cli('diagnose', request, f.credentials(0))
+  for (const result of [summary, managed]) {
+    expect(result.incoming?.rows).toEqual(report.incoming!.rows.map(({ source: _source, ...row }) => row))
+    for (const message of messages) expect(JSON.stringify(result)).not.toContain(message.person)
+  }
+  const changed = await f.sdk.call(method, { ...request, target: { ...f.target, zoneId: 'other-home' } })
+  expect(changed).toMatchObject({ configuration: null, incoming: null, issues: ['target-changed'] })
+  expect(f.start).toHaveBeenCalledTimes(starts)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+}, 20_000)
+
 it('diagnoses the exact recovery carrier of a creator input after a crash', async () => {
   const f = await fixture(1, 60_000, 'headless', false, 'grok', undefined, 'bound')
   const original = (await f.client.readAgentSession('original-main'))!

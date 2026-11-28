@@ -10,13 +10,14 @@ const privateChat = process.argv.includes('--private-chat')
 const peopleOnly = privateChat && process.argv.includes('--people-only')
 const groupModes = privateChat && process.argv.includes('--group-reply-modes')
 const replyReceipts = privateChat && process.argv.includes('--reply-receipts')
+const groupRefusal = privateChat && process.argv.includes('--group-refusal-source')
 const fixture = privateChat ? path.resolve(import.meta.dirname, '../mote-private-chat-history') : import.meta.dirname, root = path.resolve(fixture, '../../../../..')
 const require = createRequire(path.join(root, 'apps/desktop/package.json'))
 const { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esbuild'))
-const directory = path.join(root, `${groupModes ? '.bagakit/mote-group-reply-mode/visual' : peopleOnly ? '.local/connector-entity-components/people-visual' : privateChat ? '.local/channel-protocol/T-037' : '.local/state/mote-memory-profile'}/capture-${globalThis.crypto.randomUUID()}`), compiled = path.join(directory, 'compiled')
+const directory = path.join(root, `${groupRefusal ? '.local/mote-group-refusal-source/visual' : groupModes ? '.bagakit/mote-group-reply-mode/visual' : peopleOnly ? '.local/connector-entity-components/people-visual' : privateChat ? '.local/channel-protocol/T-037' : '.local/state/mote-memory-profile'}/capture-${globalThis.crypto.randomUUID()}`), compiled = path.join(directory, 'compiled')
 
 await fs.mkdir(compiled, { recursive: true }); await fs.mkdir(path.join(directory, 'userData'))
-const receipt = { passed: false, captureOnly: true, captureSubset: groupModes ? 'profile-external-group-reply-modes' : privateChat ? 'private-chat-profile-original-input-reader' : 'memory-profile-original-editor', aestheticReview: 'not-performed', source: {}, images: {},
+const receipt = { passed: false, captureOnly: true, captureSubset: groupRefusal ? 'profile-group-refusal-source' : groupModes ? 'profile-external-group-reply-modes' : privateChat ? 'private-chat-profile-original-input-reader' : 'memory-profile-original-editor', aestheticReview: 'not-performed', source: {}, images: {},
   boundary: privateChat ? 'Original Profile/Editor/NewTabSurface/Store and Desktop styles in an isolated Electron Renderer. Controlled API replies and exact original input receipt; no live user App/Run, Core native lifecycle, model, package or install claim.'
     : 'Original Profile/Editor/NewTabSurface/Store and Desktop styles in an isolated Electron Renderer. Controlled filesystem/history/Goal API replies, synthetic exact Session reference and no configured Executor; no live user App/Run, Core native lifecycle, model, package or install claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -77,7 +78,7 @@ try {
   await fs.writeFile(path.join(compiled, 'index.html'), '<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="entry.css"></head><body><div id="root"></div><script type="module" src="entry.js"></script></body></html>')
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...(peopleOnly ? ['--people-only'] : []), ...(groupModes ? ['--group-reply-modes'] : []), ...(replyReceipts ? ['--reply-receipts'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...(peopleOnly ? ['--people-only'] : []), ...(groupModes ? ['--group-reply-modes'] : []), ...(replyReceipts ? ['--reply-receipts'] : []), ...(groupRefusal ? ['--group-refusal-source'] : [])],
     { temporaryRoot: directory, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
@@ -85,6 +86,7 @@ try {
   if (peopleOnly) assert.equal(receipt.renderer.images.length, 2)
   if (groupModes) assert.equal(receipt.renderer.images.length, 3)
   if (replyReceipts) assert.equal(receipt.renderer.images.length, 2)
+  if (groupRefusal) assert.equal(receipt.renderer.images.length, 3)
   for (const file of receipt.renderer.images) receipt.images[path.relative(root, path.join(directory, file))] = sha(await fs.readFile(path.join(directory, file)))
   receipt.sourceDrift = []
   for (const [file, expected] of Object.entries(receipt.source)) if (sha(await fs.readFile(path.resolve(root, file))) !== expected) receipt.sourceDrift.push(file)

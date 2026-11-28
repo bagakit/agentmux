@@ -59,6 +59,24 @@ it('keeps readiness, original preparation and Core receipt observations separate
   expect(parseMoteChatResult(method, value, input).incoming).toBeNull()
 })
 
+it('binds an opted-in group refusal source to the original intake, application and rejection', () => {
+  const request = { ...input, conversationKind: 'group', includeSource: true } as const
+  expect(parseMoteChatParams(method, request)).toEqual(request)
+  expect(() => parseMoteChatParams(method, { ...input, includeSource: true })).toThrow()
+  const value = diagnosis()
+  const source = { ingressId: 'private-ingress', actor: { application: value.configuration!.connection!.application, idType: 'open_id', userId: 'sender' },
+    externalConversationId: 'original-group', externalMessageId: 'native-message', receivedAt: null }
+  const row = { ...value.incoming!.rows[0]!, state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED', preparation: 'not-admitted', source } as const
+  const wrap = (row: unknown) => ({ ...value, incoming: { rows: [row], more: false } })
+  expect(parseMoteChatResult(method, wrap(row), request).incoming?.rows[0]?.source).toEqual(source)
+  expect(() => parseMoteChatResult(method, wrap(row), { ...input, conversationKind: 'group' })).toThrow()
+  for (const invalid of [
+    { ...row, state: 'received' }, { ...row, preparation: 'other-route' }, { ...row, code: 'INGRESS_INPUT_OUTSIDE_SCOPE' },
+    { ...row, source: { ...source, ingressId: 'neighbor' } }, { ...row, source: { ...source, body: 'private' } },
+    { ...row, source: { ...source, actor: { ...source.actor, application: { ...source.actor.application, appId: 'other-app' } } } }
+  ]) expect(() => parseMoteChatResult(method, wrap(invalid), request)).toThrow()
+})
+
 it('reads launch-carried as an original dispatch receipt without claiming native adoption', () => {
   const value = diagnosis()
   value.incoming!.rows[0]!.input = inputObservation({ status: 'launch-carried', observation: 'observed',
@@ -285,7 +303,8 @@ it('exposes the same exact-target parser through original CLI discovery without 
   const command = AGENTMUX_CLI_COMMANDS.find(entry => entry.method === method)
   expect(command).toBeDefined()
   expect(command!.flags).toEqual({ '--input': 'data' })
-  expect(command!.details).toContain('never private content, people, quotas or Session references')
+  expect(command!.details).toContain('includeSource:true')
+  expect(command!.details).toContain('Managed Agents and default diagnosis keep redacted receipts')
   const directory = await mkdtemp(fixturePath('tmp/amx-mote-diagnosis-'))
   try {
     const path = join(directory, 'input.json')

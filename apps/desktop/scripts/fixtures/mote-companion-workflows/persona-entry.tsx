@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { MoteDetailsPanel } from '../../../src/renderer/src/components/MoteDetailsPanel'
+import { SettingsNavigation, type MoteConnectionSettingsOrigin } from '../../../src/renderer/src/components/SettingsNavigation'
 import { FileSurfaceView } from '../../../src/renderer/src/components/FileSurfaceView'
 import { NewTabSurface } from '../../../src/renderer/src/components/NewTabSurface'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
@@ -25,6 +26,12 @@ import '../../../src/renderer/src/styles/index.css'
 import './persona-scene.css'
 
 const workspacePath = new URLSearchParams(location.search).get('workspacePath')
+const groupRefusal = new URLSearchParams(location.search).has('group-refusal-source')
+export const openBotSettings: MoteConnectionSettingsOrigin[] = []
+const inert = () => {}
+const groupSettings = groupRefusal ? { open: inert, openToolkit: inert, openHost: inert, openChannel: inert, chooseAgent: inert, channelEntries: [],
+  channelPresentation: () => ({ section: 'lark' as const, title: 'Lark', icon: () => null }),
+  openMoteConnection: (origin: MoteConnectionSettingsOrigin) => { openBotSettings.push(origin) } } : null
 if (!workspacePath) throw new Error('This private Renderer requires its exact isolated workspace path.')
 const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path: workspacePath, name: 'Motes', kind: 'folder' as const }
 const rootPath = scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID), path = rootPath + '/context-and-decisions-with-an-original-source.md', anotherPath = rootPath + '/another-original-material.md'
@@ -145,7 +152,7 @@ function Scene() {
       ideaInputs: Object.values(useLauncherState.getState().drafts).flatMap(draft => draft.moteIdea ? [draft.moteIdea] : []), calls, hasLateRead: !!lateRead } },
     theme: (light: boolean) => { document.documentElement.dataset.appearance = light ? 'light' : 'dark' } } })
   return <DesktopClientUiProvider><WindowOverlayHost /><main className="persona-scene">
-    <aside className="persona-scene__profile"><MoteDetailsPanel key={epoch} scope={scope} reference={reference} onOpenPath={materials.open} onCreateNote={() => {}} /></aside>
+    <aside className="persona-scene__profile"><SettingsNavigation.Provider value={groupSettings}><MoteDetailsPanel key={epoch} scope={scope} reference={reference} onOpenPath={materials.open} onCreateNote={() => {}} /></SettingsNavigation.Provider></aside>
     <section className="persona-scene__work"><div className="persona-scene__tab"><div className="persona-scene__navigation" aria-label="Fixture original Mote navigation">{topics.map(topic => <button key={topic.id} className="small-button" data-fixture-mote={topic.id} onClick={() => useAppStore.getState().openScratchTopic(topic.id, workspace.id, { tabId: topic.id === secondId ? secondTab.id : tab.id })}>{topic.title}</button>)}</div>{region?.kind === 'file' ? region.path.split('/').at(-1) : 'New discussion'}</div><div className="workbench-region" style={{ flex: 1, minHeight: 0 }}>
       {selected && region?.kind === 'file' ? <FileSurfaceView tabId={selected.id} surface={region} /> : selected && region?.kind === 'launcher' ? <NewTabSurface tabId={selected.id} regionId={region.regionId} tabGroupId="mote-group" /> : null}
     </div></section>

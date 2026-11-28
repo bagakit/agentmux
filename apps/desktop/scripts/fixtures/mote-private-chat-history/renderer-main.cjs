@@ -4,6 +4,7 @@ const [html, privateRoot, evidence] = process.argv.slice(2)
 const peopleOnly = process.argv.includes('--people-only')
 const groupModes = process.argv.includes('--group-reply-modes')
 const replyReceipts = process.argv.includes('--reply-receipts')
+const groupRefusal = process.argv.includes('--group-refusal-source')
 app.setPath('userData', path.join(privateRoot, 'userData'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const result = { passed: false, images: [], operations: [] }
@@ -12,7 +13,7 @@ app.whenReady().then(async () => {
   try {
     Menu.setApplicationMenu(null)
     win = new BrowserWindow({ width: 1080, height: 850, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
-    await win.loadFile(html, { query: { workspacePath: path.join(privateRoot, 'workspace'), ...(peopleOnly ? { 'people-only': '1' } : {}), ...(groupModes ? { 'group-reply-modes': '1' } : {}) } })
+    await win.loadFile(html, { query: { workspacePath: path.join(privateRoot, 'workspace'), ...(peopleOnly ? { 'people-only': '1' } : {}), ...(groupModes ? { 'group-reply-modes': '1' } : {}), ...(groupRefusal ? { 'group-refusal-source': '1' } : {}) } })
     const read = script => win.webContents.executeJavaScript(script)
     const until = async script => { for (let i = 0; i < 180; i++) { if (await read(script)) return; await pause(30) }; throw Error('Expected original UI state: ' + script) }
     const click = async selector => {
@@ -32,6 +33,36 @@ app.whenReady().then(async () => {
     await until(`!!window.privateChatPreview && document.querySelector('.mote-profile__preferences > summary')`)
     await click('.mote-profile__preferences > summary')
     await until(`document.querySelector('[data-mote-chat-saved="on"]') && document.querySelector('.mote-chat-activity')?.textContent.includes('interrupted')`)
+    if (groupRefusal) {
+      const group = '[data-mote-group-preferences]', activity = group + ' .mote-chat-activity'
+      const messageDetails = activity + ' > details > summary'
+      const first = activity + ' li:first-child .mote-chat-activity__source'
+      const copyMessage = first + ' [aria-label="Copy Message ID"]'
+      await click(group + ' > summary')
+      await until(`document.querySelector('${activity}')?.textContent.includes('INGRESS_ACTOR_NOT_AUTHORIZED')`)
+      await read('privateChatPreview.theme(false)')
+      await capture('group-refusal-summary-wide-dark', activity)
+      await click(messageDetails)
+      await click(first + ' > summary')
+      await until(`document.querySelector('${first}[open]')?.checkVisibility()`)
+      await capture('group-refusal-source-wide-dark', activity)
+      win.setContentSize(420, 850); await until('innerWidth===420'); await read('privateChatPreview.theme(true)')
+      await click(copyMessage)
+      await until(`document.querySelector(${JSON.stringify(copyMessage)})?.dataset.copyState === 'copied'`)
+      await capture('group-refusal-source-narrow-light', activity)
+      const review = await read(`[...document.querySelectorAll('${activity} button')].find(button => button.textContent === 'Review bot member access')?.outerHTML`)
+      assert.ok(review)
+      await click(activity + ' > details > button')
+      const facts = await read('privateChatPreview.facts()')
+      assert.deepEqual(facts.copied, ['om_000000000000000000000000001_primary'])
+      assert.equal(facts.openBotSettings.length, 1)
+      assert.deepEqual(facts.openBotSettings[0].hostingTarget, { hostId: 'chat-host', runtimeId: 'chat-runtime' })
+      assert.deepEqual(facts.openBotSettings[0].connection, { adapterId: 'lark', connectionId: 'private-connection', application: { domain: 'open.feishu.cn', appId: 'private-bot' } })
+      assert.deepEqual(facts.openBotSettings[0].target, facts.reads.find(read => read.method === 'space.mote.chat.diagnose' && read.input.includeSource).input.target)
+      assert.deepEqual(facts.forbidden, [])
+      result.operations.push({ name: 'review-original-bot', ...facts })
+      result.passed = true; return
+    }
     if (replyReceipts) {
       const activity = '.mote-chat-activity'
       const update = async (reply, text) => {

@@ -1,5 +1,5 @@
-import '../mote-companion-workflows/persona-entry'
-import { MOTE_CHAT_DEFAULT_VALUES, moteChatDiagnosisKey, type MoteChatConfiguration, type MoteChatDiagnosis, type MoteChatDiagnosisReply, type MoteGroupPolicy, type MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
+import { openBotSettings } from '../mote-companion-workflows/persona-entry'
+import { MOTE_CHAT_DEFAULT_VALUES, moteChatDiagnosisKey, parseMoteChatResult, type MoteChatConfiguration, type MoteChatDiagnosis, type MoteChatDiagnosisInput, type MoteChatDiagnosisReply, type MoteGroupPolicy, type MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 import type { AgentInputMailboxPage } from '@agentmux/core/agent-input-mailbox'
 import type { AgentInputSubmissionReceipt } from '@agentmux/core'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -12,6 +12,7 @@ const application = { domain: 'open.feishu.cn', appId: 'private-bot' }, actor = 
 const connection = { connectionId: 'private-connection', application }, agentSessionId = 'original-private-agent'
 const peopleOnly = new URLSearchParams(location.search).has('people-only')
 const groupModes = new URLSearchParams(location.search).has('group-reply-modes')
+const groupRefusal = new URLSearchParams(location.search).has('group-refusal-source')
 const externalConversationId = 'original-feishu-group'
 let groupPolicy: MoteGroupPolicy | undefined
 const guest = { ...actor, userId: 'original-guest-research-and-engineering-collaboration' }
@@ -20,6 +21,8 @@ const receipt: AgentInputSubmissionReceipt = { key, ref, originalControlOperatio
   control: { ref, state: 'enabled', at, waiting: { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored' } },
   admission: null, status: 'waiting', observation: 'rejoin-needed' }
 const reads: unknown[] = [], forbidden: string[] = []
+const copied: string[] = []
+if (groupRefusal) api.ui.writeClipboardText = async text => { copied.push(text) }
 let historyState: 'ready' | 'unavailable' | 'loading' = 'ready', finishHistory: (() => void) | undefined
 let inputStatus: 'waiting' | 'admitted' = 'waiting'
 let reply: MoteChatDiagnosisReply | undefined
@@ -45,6 +48,22 @@ api.moteChat.call = async (method, input, target) => {
   const configuration: MoteChatConfiguration = { target: chatTarget!, revision: 1, creator: actor,
     values: { ...MOTE_CHAT_DEFAULT_VALUES, enabled: true, connection } }
   if (method === 'space.mote.chat.inspect') return { configuration, operation: null } as never
+  if (groupRefusal && method === 'space.mote.chat.diagnose' && (input as MoteChatDiagnosisInput).conversationKind === 'group') {
+    const request = input as MoteChatDiagnosisInput
+    if (!request.includeSource) throw Error('The original group source must be requested')
+    const rows = ['primary', 'earlier'].map((name, index) => {
+      const ingressId = 'refusal-' + name
+      return { key: moteChatDiagnosisKey(request.target, ingressId), state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED', codeRecorded: true, preparation: 'not-admitted',
+        source: { ingressId, actor: { ...actor, userId: 'ou_000000000000000000000000002_' + name }, externalConversationId,
+          externalMessageId: 'om_000000000000000000000000001_' + name, receivedAt: (7 * 60 + 16 - index) * 60_000 },
+        input: { status: null, observation: 'not-started', controlState: null, receiptObservation: null,
+          waiting: null, waitObservation: null, preparationReason: null, failureCode: null, runtime: null } }
+    })
+    return parseMoteChatResult('space.mote.chat.diagnose', { targetKey: moteChatDiagnosisKey(request.target), limit: 5,
+      configuration: { revision: 1, enabled: true, connection }, readiness: { state: 'ready', code: null }, service: { enabled: true, revision: 1 },
+      adapterService: { enabled: true, revision: 1 }, connection: null, publications: [], issues: [],
+      incoming: { more: false, rows } }, request) as never
+  }
   if (method === 'space.mote.chat.diagnose') return { targetKey: moteChatDiagnosisKey(chatTarget!), limit: 5,
     configuration: { revision: 1, enabled: true, connection }, readiness: { state: 'ready', code: null }, service: { enabled: true, revision: 1 }, adapterService: { enabled: true, revision: 1 }, connection: null, publications: [], issues: [],
     incoming: { more: false, rows: (reply ? [reply, undefined] : [undefined]).map((receipt, index) => ({
@@ -56,7 +75,7 @@ api.moteChat.call = async (method, input, target) => {
   if (method === 'space.mote.chat.audience') return { people: [{ actor, name: 'Ava Chen', creator: true, revision: 1, total: null, used: 3, remaining: null },
     ...(peopleOnly ? [{ actor: guest, name: null, creator: false, revision: 1, total: 8, used: 3, remaining: 5 }] : [])], next: null } as never
   if (method === 'space.mote.chat.history') {
-    if (groupModes && 'conversationKind' in input && input.conversationKind === 'group') return { generations: [{
+    if ((groupModes || groupRefusal) && 'conversationKind' in input && input.conversationKind === 'group') return { generations: [{
       generationId: 'original-external-group', target: chatTarget, application, actor, conversationKind: 'group', conversationName: '产品支持飞书群',
       externalConversationId, executionHostId: 'execution-host', agentSessionId, createOperationId: 'create-group', phase: 'ready', createdAt: at, lastActivityAt: at
     }], next: null } as never
@@ -106,5 +125,5 @@ Object.assign(window, { privateChatPreview: {
   history(state: typeof historyState) { historyState = state }, finish() { finishHistory?.(); finishHistory = undefined; historyState = 'ready' },
   accepted() { inputStatus = 'admitted' },
   reply(value: MoteChatDiagnosisReply | undefined) { reply = value },
-  facts() { const state = useAppStore.getState(); return { reads, forbidden, drafts: state.agentComposerDrafts, focus: state.focusAgentReveal, sessions: state.sessions.length } }
+  facts() { const state = useAppStore.getState(); return { reads, forbidden, copied, openBotSettings, drafts: state.agentComposerDrafts, focus: state.focusAgentReveal, sessions: state.sessions.length } }
 } })
