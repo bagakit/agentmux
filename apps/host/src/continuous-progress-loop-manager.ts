@@ -1961,12 +1961,12 @@ export class ContinuousProgressLoopManager {
       if (current && waitingGoalInitial(current) && !signal.aborted) this.deferCheck(loop.loopId, Math.max(checkAt, this.now()))
     }
   }
-  private async resolveProgressExecution(loop: ContinuousProgressLoop, targetAgentId: string, checkAt: number, signal: AbortSignal): Promise<ContinuousProgressLoop | null> {
+  private async resolveProgressExecution(loop: ContinuousProgressLoop, checkAt: number, signal: AbortSignal): Promise<ContinuousProgressLoop | null> {
     const { loopId } = loop
     const preparingCurrent = () => this.running && !signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
     let current: Awaited<ReturnType<ContinuousProgressLoopManager['currentAutomationExecution']>>
     try {
-      current = await this.currentAutomationExecution(loop, targetAgentId)
+      current = await this.currentAutomationExecution(loop, loop.targetAgentId)
     } catch (error) {
       if (preparingCurrent()) {
         this.deferCheck(loopId, checkAt)
@@ -1979,24 +1979,25 @@ export class ContinuousProgressLoopManager {
       return null
     }
     if (!preparingCurrent()) return null
-    if (current.target.agentSessionId !== loop.agentSessionId) {
-      if (this.scheduler.listAutomationTarget(current.target, current).some(record => record.loopId !== loopId && !isAgentSchedule(record) && record.taskSource?.kind !== 'goal' && record.status !== 'stopped')) {
-        this.deferCheck(loopId, checkAt)
-        return null
-      }
-      const { inputEpoch: _priorEpoch, ...prior } = loop
-      const updated = { ...prior, ...current.target, ...optionalInputEpoch(current.inputEpoch), revision: (prior.revision ?? 0) + 1,
-        originalAutomationTarget: prior.originalAutomationTarget ?? { hostId: prior.hostId, agentSessionId: prior.agentSessionId,
-          providerId: prior.providerId, workspacePath: prior.workspacePath } }
-      this.scheduler.replace(loopId, updated)
-      await this.saveBeforeDispatch(loopId, checkAt)
-      return updated
+    const executionChanged = !sameContinuousProgressTarget(current.target, loop)
+    if (executionChanged && this.scheduler.listAutomationTarget(current.target, current).some(record => record.loopId !== loopId &&
+        !isAgentSchedule(record) && record.taskSource?.kind !== 'goal' && record.status !== 'stopped')) {
+      this.deferCheck(loopId, checkAt)
+      return null
     }
-    return loop
+    if (loop.targetAgentId && !executionChanged) return loop
+    const { inputEpoch, ...prior } = loop
+    const updated = { ...prior, ...current.target, targetAgentId: current.agentId, revision: (prior.revision ?? 0) + 1,
+      ...optionalInputEpoch(executionChanged ? current.inputEpoch : inputEpoch),
+      ...(executionChanged && !prior.originalAutomationTarget ? { originalAutomationTarget: { hostId: prior.hostId,
+        agentSessionId: prior.agentSessionId, providerId: prior.providerId, workspacePath: prior.workspacePath } } : {}) }
+    this.scheduler.replace(loopId, updated)
+    await this.saveBeforeDispatch(loopId, checkAt)
+    return updated
   }
 
-  private async currentAutomationExecution(original: ContinuousProgressTarget, agentId: string) {
-    const current = await this.automationAgents?.resolve({ agentId })
+  private async currentAutomationExecution(original: ContinuousProgressTarget, agentId: string | undefined) {
+    const current = await this.automationAgents?.resolve(agentId ? { agentId } : { sessionId: original.agentSessionId })
     if (!current || current.retired || current.target.hostId !== original.hostId || current.target.workspacePath !== original.workspacePath)
       throw new AgentMuxError('The Agent’s current authorized execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
     return current
@@ -2012,9 +2013,10 @@ export class ContinuousProgressLoopManager {
   private async runLoop(loopId: string, checkAt: number, now: number | undefined, deliveryState: { controller: AbortController; inputStarted: boolean }): Promise<void> {
     const { controller } = deliveryState
     const original = this.scheduler.get(loopId)
-    const loop = original?.targetAgentId && original.status === 'active' && original.nextCheckAt <= checkAt && !isAgentSchedule(original) &&
-        !original.pendingCompletion && !this.unconfirmedArrangementWrites.has(loopId)
-      ? await this.resolveProgressExecution(original, original.targetAgentId, checkAt, controller.signal) : original
+    const loop = original && original.status === 'active' && original.nextCheckAt <= checkAt && !isAgentSchedule(original) &&
+        !original.pendingCompletion && !this.unconfirmedArrangementWrites.has(loopId) &&
+        (original.targetAgentId || this.automationAgents && original.hostId === 'local' && original.taskSource?.kind !== 'goal')
+      ? await this.resolveProgressExecution(original, checkAt, controller.signal) : original
     if (!loop || loop.status !== 'active' || loop.nextCheckAt > checkAt) return
     if (this.adoptingDefinitions.has(loopId) || this.unconfirmedArrangementWrites.has(loopId) || loop.guidanceAdoptions?.some(value => value.publishedAt !== undefined && value.state !== 'adopted')) return
     const preparingCurrent = () => this.running && !controller.signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
