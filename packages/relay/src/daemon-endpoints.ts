@@ -49,6 +49,7 @@ export function buildRelayWebSocketUrl(params: {
   useTls: boolean;
   serverId: string;
   role: RelayRole;
+  originPeerId?: string;
   /**
    * Per-connection routing identifier used by the daemon to open server data sockets.
    * Clients should NOT provide this — the relay assigns a routing ID on connect.
@@ -66,6 +67,7 @@ export function buildRelayWebSocketUrl(params: {
   if (params.connectionId) {
     url.searchParams.set("connectionId", params.connectionId);
   }
+  if (params.originPeerId) url.searchParams.set("originPeerId", params.originPeerId);
   return url.toString();
 }
 

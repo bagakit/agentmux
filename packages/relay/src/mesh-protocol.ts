@@ -37,7 +37,13 @@ export interface RelayMeshConfiguration {
     endpoints: readonly RelayMeshEndpoint[];
   }[];
   advertisedIngress?: readonly RelayMeshEndpoint[];
+  membership?: {
+    authorityPublicKey: string;
+    directory: RelayMeshDirectory;
+    acceptMembers: boolean;
+  };
 }
+export type RelayMeshPublisherEndpoint = { runtimeId: string; daemonPublicKeyB64: string };
 export interface RelayMeshRecord {
   version: 1;
   networkId: string;
@@ -49,10 +55,12 @@ export interface RelayMeshRecord {
     peerEpoch: number;
     connectionId: string;
     rttMs: number;
+    transport?: { carrier: 'ws' | 'wss'; dialerPeerId: string; observedAt: number };
   }[];
   publishers: {
     serverId: string;
     generation: string;
+    endpoint?: RelayMeshPublisherEndpoint;
   }[];
   advertisedIngress: RelayMeshEndpoint[];
   signature: string;
@@ -65,6 +73,7 @@ export interface RelayMeshRoute {
   hops: number;
   rttMs: number;
   advertisedIngress: RelayMeshEndpoint[];
+  endpoint?: RelayMeshPublisherEndpoint;
 }
 export type RelayMeshNodeProfile = {
   runtimeId: string;
@@ -88,6 +97,7 @@ export interface RelayMeshObservation {
     rttMs: number | null;
   }[];
   records: RelayMeshRecord[];
+  membership?: { revision: number; validUntil: number; members: string[] };
   publishedNodes?: RelayMeshPublishedNode[];
   routes: RelayMeshRoute[];
   circuits: {
@@ -172,31 +182,42 @@ export function parseRelayMeshDialFailure(value: unknown): RelayMeshDialFailure 
   return fail();
 }
 export function parseRelayMeshConfiguration(value: unknown): RelayMeshConfiguration {
-  const p = meshObject(value, ['networkId', 'identity', 'members', 'peers', 'advertisedIngress']);
+  const p = meshObject(value, ['networkId', 'identity', 'members', 'peers', 'advertisedIngress', 'membership']);
   const i = meshObject(p.identity, ['peerId', 'publicKey', 'secretKey', 'epoch']);
-  const publicKey = meshString(i.publicKey), secretKey = meshString(i.secretKey);
-  if (relayMeshPeerId(publicKey) !== i.peerId || !nacl.verify(nacl.sign.keyPair.fromSeed(meshBytes(secretKey, 64).slice(0, 32)).secretKey, meshBytes(secretKey, 64)) || !nacl.verify(nacl.sign.keyPair.fromSeed(meshBytes(secretKey, 64).slice(0, 32)).publicKey, meshBytes(publicKey, 32)))
+  const publicKey = meshString(i.publicKey), secretKey = meshString(i.secretKey), networkId = meshString(p.networkId);
+  const keyPair = nacl.sign.keyPair.fromSeed(meshBytes(secretKey, 64).slice(0, 32));
+  if (relayMeshPeerId(publicKey) !== i.peerId || !nacl.verify(keyPair.secretKey, meshBytes(secretKey, 64)) ||
+      !nacl.verify(keyPair.publicKey, meshBytes(publicKey, 32)))
     fail();
   const identity = { peerId: meshString(i.peerId), publicKey, secretKey, epoch: meshInteger(i.epoch) };
-  const members = meshList(p.members).map(value => {
-    const m = meshObject(value, ['peerId', 'publicKey']), publicKey = meshString(m.publicKey);
-    if (relayMeshPeerId(publicKey) !== m.peerId)
-      fail();
-    return { peerId: meshString(m.peerId), publicKey };
-  });
+  const authoredMembers = meshList(p.members).map(parseDirectoryMember);
+  let membership: RelayMeshConfiguration['membership'];
+  if (p.membership !== undefined) {
+    const trusted = meshObject(p.membership, ['authorityPublicKey', 'directory', 'acceptMembers']);
+    const authorityPublicKey = meshString(trusted.authorityPublicKey);
+    meshBytes(authorityPublicKey, 32);
+    if (typeof trusted.acceptMembers !== 'boolean') return fail();
+    const directory = parseRelayMeshDirectory(trusted.directory, networkId, authorityPublicKey);
+    // A compiled configuration may carry the derived pins through another parser.
+    // User-owned pins can never widen a signed group's membership.
+    if (authoredMembers.length && meshCanonical(authoredMembers) !== meshCanonical(directory.members)) fail();
+    membership = { authorityPublicKey, directory, acceptMembers: trusted.acceptMembers };
+  }
+  const members = membership?.directory.members ?? authoredMembers;
   const pins = new Map(members.map(m => [m.peerId, m.publicKey]));
-  if (pins.size !== members.length || pins.get(identity.peerId) !== identity.publicKey)
+  if (pins.size !== members.length || !membership && pins.get(identity.peerId) !== identity.publicKey)
     fail();
   const peers = meshList(p.peers).map(value => {
     const m = meshObject(value, ['peerId', 'endpoints']), peerId = meshString(m.peerId);
-    if (peerId === identity.peerId || !pins.has(peerId))
+    if (peerId === identity.peerId || !membership && !pins.has(peerId))
       fail();
     return { peerId, endpoints: meshList(m.endpoints).map(parseRelayMeshEndpoint) };
   });
   if (new Set(peers.map(m => m.peerId)).size !== peers.length)
     fail();
-  return { networkId: meshString(p.networkId), identity, members, peers,
-    ...(p.advertisedIngress === undefined ? {} : { advertisedIngress: meshList(p.advertisedIngress).map(parseRelayMeshEndpoint) }) };
+  return { networkId, identity, members, peers,
+    ...(p.advertisedIngress === undefined ? {} : { advertisedIngress: meshList(p.advertisedIngress).map(parseRelayMeshEndpoint) }),
+    ...(membership === undefined ? {} : { membership }) };
 }
 /** Canonical machine encoding; object key order is independent of transport JSON. */
 export function meshCanonical(value: unknown): string {
@@ -217,17 +238,26 @@ export function verifyMesh(value: unknown, signature: unknown, publicKey: string
     return false;
   }
 }
+function parseMeshNeighborTransport(value: unknown): NonNullable<RelayMeshRecord['neighbors'][number]['transport']> {
+  const p = meshObject(value, ['carrier', 'dialerPeerId', 'observedAt'])
+  if (p.carrier !== 'ws' && p.carrier !== 'wss') return fail()
+  const dialerPeerId = meshString(p.dialerPeerId)
+  if (!/^[0-9a-f]{64}$/u.test(dialerPeerId)) return fail()
+  return { carrier: p.carrier, dialerPeerId, observedAt: meshInteger(p.observedAt) }
+}
 export function parseRelayMeshRecord(value: unknown): RelayMeshRecord {
   const p = meshObject(value, ['version', 'networkId', 'originPeerId', 'epoch', 'revision', 'neighbors', 'publishers', 'advertisedIngress', 'signature']);
   if (p.version !== 1)
     fail();
   const neighbors = meshList(p.neighbors).map(value => {
-    const n = meshObject(value, ['peerId', 'peerEpoch', 'connectionId', 'rttMs']);
-    return { peerId: meshString(n.peerId), peerEpoch: meshInteger(n.peerEpoch), connectionId: meshString(n.connectionId), rttMs: meshInteger(n.rttMs, 0) };
+    const n = meshObject(value, ['peerId', 'peerEpoch', 'connectionId', 'rttMs', 'transport']);
+    return { peerId: meshString(n.peerId), peerEpoch: meshInteger(n.peerEpoch), connectionId: meshString(n.connectionId), rttMs: meshInteger(n.rttMs, 0),
+      ...(n.transport === undefined ? {} : { transport: parseMeshNeighborTransport(n.transport) }) };
   });
   const publishers = meshList(p.publishers).map(value => {
-    const n = meshObject(value, ['serverId', 'generation']);
-    return { serverId: meshString(n.serverId), generation: meshString(n.generation) };
+    const n = meshObject(value, ['serverId', 'generation', 'endpoint']);
+    return { serverId: meshString(n.serverId), generation: meshString(n.generation),
+      ...(n.endpoint === undefined ? {} : { endpoint: parsePublisherEndpoint(n.endpoint) }) };
   });
   if (new Set(neighbors.map(n => n.peerId)).size !== neighbors.length || new Set(publishers.map(n => n.serverId)).size !== publishers.length)
     fail();
@@ -236,7 +266,7 @@ export function parseRelayMeshRecord(value: unknown): RelayMeshRecord {
     advertisedIngress: meshList(p.advertisedIngress).map(parseRelayMeshEndpoint), signature: meshString(p.signature) };
 }
 export function parseRelayMeshObservation(value: unknown): RelayMeshObservation {
-  const p = meshObject(value, ['protocol', 'state', 'networkId', 'identity', 'peers', 'records', 'routes', 'circuits', 'publishedNodes'])
+  const p = meshObject(value, ['protocol', 'state', 'networkId', 'identity', 'peers', 'records', 'routes', 'circuits', 'publishedNodes', 'membership'])
   if (p.protocol !== 1 || !['disabled', 'active'].includes(p.state as string)) fail()
   const identity = p.identity === null ? null : (() => {
     const i = meshObject(p.identity, ['peerId', 'publicKey', 'epoch'])
@@ -265,18 +295,180 @@ export function parseRelayMeshObservation(value: unknown): RelayMeshObservation 
     return { peerId: meshString(peerId), viaPeerId: meshString(viaPeerId), ...parseRelayMeshNodeProfile(profile) };
   })
   const networkId = p.networkId === null ? null : meshString(p.networkId)
+  const membership = p.membership === undefined ? undefined : parseObservedMembership(p.membership)
   if (p.state === 'disabled') {
-    if (identity !== null || networkId !== null || peers.length || records.length || routes.length || circuits.length || publishedNodes?.length) fail()
+    if (identity !== null || networkId !== null || peers.length || records.length || routes.length || circuits.length || publishedNodes?.length || membership) fail()
   } else if (!identity || !networkId || records.some(r => r.networkId !== networkId) ||
     routes.some(r => r.path[0] !== identity.peerId) || circuits.some(c => !c.path.includes(identity.peerId))) fail()
-  for (const ids of [peers.map(x => x.peerId), records.map(x => x.originPeerId), routes.map(x => x.serverId), circuits.map(x => x.circuitId), publishedNodes?.map(x => x.peerId) ?? []])
+  for (const ids of [peers.map(x => x.peerId), records.map(x => x.originPeerId), routes.map(x => membership ? x.originPeerId + ':' + x.serverId : x.serverId), circuits.map(x => x.circuitId), publishedNodes?.map(x => x.peerId) ?? []])
     if (new Set(ids).size !== ids.length) fail()
-  return { protocol: 1, state: p.state as RelayMeshObservation['state'], networkId, identity, peers, records, routes, circuits, ...(publishedNodes ? { publishedNodes } : {}) }
+  return { protocol: 1, state: p.state as RelayMeshObservation['state'], networkId, identity, peers, records, routes, circuits, ...(membership ? { membership } : {}), ...(publishedNodes ? { publishedNodes } : {}) }
+}
+function parsePublisherEndpoint(value: unknown): RelayMeshPublisherEndpoint {
+  const endpoint = meshObject(value, ['runtimeId', 'daemonPublicKeyB64'])
+  meshBytes(endpoint.daemonPublicKeyB64, 32)
+  return { runtimeId: meshString(endpoint.runtimeId), daemonPublicKeyB64: meshString(endpoint.daemonPublicKeyB64) }
 }
 export function parseRelayMeshRoute(value: unknown): RelayMeshRoute {
-  const i = meshObject(value, ['serverId', 'originPeerId', 'publisherGeneration', 'path', 'hops', 'rttMs', 'advertisedIngress']);
+  const i = meshObject(value, ['serverId', 'originPeerId', 'publisherGeneration', 'path', 'hops', 'rttMs', 'advertisedIngress', 'endpoint']);
   const path = meshList(i.path).map(meshString);
   if (!path.length || new Set(path).size !== path.length || i.hops !== path.length - 1 || path.at(-1) !== i.originPeerId)
     fail();
-  return { serverId: meshString(i.serverId), originPeerId: meshString(i.originPeerId), publisherGeneration: meshString(i.publisherGeneration), path, hops: meshInteger(i.hops, 0), rttMs: meshInteger(i.rttMs, 0), advertisedIngress: meshList(i.advertisedIngress).map(parseRelayMeshEndpoint) };
+  return { serverId: meshString(i.serverId), originPeerId: meshString(i.originPeerId), publisherGeneration: meshString(i.publisherGeneration), path, hops: meshInteger(i.hops, 0), rttMs: meshInteger(i.rttMs, 0), advertisedIngress: meshList(i.advertisedIngress).map(parseRelayMeshEndpoint),
+    ...(i.endpoint === undefined ? {} : { endpoint: parsePublisherEndpoint(i.endpoint) }) };
+}
+
+const directoryPurpose = 'agentmux-relay-mesh-membership/1'
+const receiptPurpose = 'agentmux-relay-mesh-membership-receipt/1'
+const requestPurpose = 'agentmux-relay-mesh-membership-request/1'
+
+export interface RelayMeshDirectory {
+  networkId: string
+  revision: number
+  validUntil: number
+  members: readonly RelayMeshMember[]
+  signature: string
+}
+
+export interface RelayMeshAdmissionRequest {
+  networkId: string
+  operationId: string
+  member: RelayMeshMember
+  authorityPublicKey: string
+  replyKey: string
+  challenge: string
+  signature: string
+}
+
+export type RelayMeshAdmissionReceipt = {
+  networkId: string
+  operationId: string
+  peerId: string
+  challenge: string
+  state: 'pending' | 'approved' | 'revoked'
+  directory?: RelayMeshDirectory
+  signature: string
+}
+
+function invalidMembership(): never {
+  throw new Error('Invalid Mesh membership data.')
+}
+
+function membershipIdentifier(value: unknown): string {
+  const id = meshString(value)
+  if (id.length > 128) invalidMembership()
+  return id
+}
+
+function parseDirectoryMember(value: unknown): RelayMeshMember {
+  const input = meshObject(value, ['peerId', 'publicKey'])
+  const publicKey = meshString(input.publicKey), peerId = relayMeshPeerId(publicKey)
+  if (input.peerId !== peerId) invalidMembership()
+  return { peerId, publicKey }
+}
+
+function parseDirectoryBody(value: Record<string, unknown>): Omit<RelayMeshDirectory, 'signature'> {
+  const input = meshList(value.members)
+  if (input.length > 4096) invalidMembership()
+  const members = input.map(parseDirectoryMember).sort((left, right) => left.peerId.localeCompare(right.peerId))
+  if (new Set(members.map(member => member.peerId)).size !== members.length) invalidMembership()
+  return { networkId: membershipIdentifier(value.networkId), revision: meshInteger(value.revision), validUntil: meshInteger(value.validUntil), members }
+}
+
+export function signRelayMeshDirectory(
+  input: Omit<RelayMeshDirectory, 'signature'>,
+  authority: RelayMeshIdentity,
+): RelayMeshDirectory {
+  const directory = parseDirectoryBody(input)
+  return { ...directory, signature: signMesh({ purpose: directoryPurpose, ...directory }, authority) }
+}
+
+/** Historical signed directories remain readable. Callers check current eligibility separately. */
+export function parseRelayMeshDirectory(value: unknown, networkId: string, authorityPublicKey: string): RelayMeshDirectory {
+  const fields = meshObject(value, ['networkId', 'revision', 'validUntil', 'members', 'signature'])
+  const directory = parseDirectoryBody(fields)
+  if (directory.networkId !== networkId ||
+    !verifyMesh({ purpose: directoryPurpose, ...directory }, fields.signature, authorityPublicKey)) {
+    throw new Error('The directory does not belong to the confirmed Mesh authority.')
+  }
+  return { ...directory, signature: meshString(fields.signature) }
+}
+
+export function compareRelayMeshDirectories(current: RelayMeshDirectory, incoming: RelayMeshDirectory): 'same' | 'newer' | 'older' {
+  if (current.networkId !== incoming.networkId) invalidMembership()
+  if (incoming.revision < current.revision) return 'older'
+  if (incoming.revision > current.revision) return 'newer'
+  if (current.signature !== incoming.signature) throw new Error('The Mesh authority returned conflicting directories for the same revision.')
+  return 'same'
+}
+
+export function signRelayMeshAdmissionRequest(
+  networkId: string,
+  operationId: string,
+  identity: RelayMeshIdentity,
+  challenge: string,
+  authorityPublicKey: string,
+  replyKey: string,
+): RelayMeshAdmissionRequest {
+  meshBytes(authorityPublicKey, 32)
+  meshBytes(replyKey, 32)
+  const request = { authorityPublicKey, replyKey, networkId: membershipIdentifier(networkId), operationId: membershipIdentifier(operationId), challenge: meshChallenge(challenge),
+    member: parseDirectoryMember({ peerId: identity.peerId, publicKey: identity.publicKey }) }
+  return { ...request, signature: signMesh({ purpose: requestPurpose, ...request }, identity) }
+}
+
+export function parseRelayMeshAdmissionRequest(value: unknown, networkId: string, authorityPublicKey: string): RelayMeshAdmissionRequest {
+  const fields = meshObject(value, ['networkId', 'operationId', 'member', 'challenge', 'signature', 'replyKey', 'authorityPublicKey'])
+  meshBytes(fields.replyKey, 32)
+  const request = { authorityPublicKey: meshString(fields.authorityPublicKey), replyKey: meshString(fields.replyKey), networkId: membershipIdentifier(fields.networkId), operationId: membershipIdentifier(fields.operationId), challenge: meshChallenge(fields.challenge), member: parseDirectoryMember(fields.member) }
+  meshBytes(fields.signature, 64)
+  if (request.networkId !== networkId || request.authorityPublicKey !== authorityPublicKey ||
+    !verifyMesh({ purpose: requestPurpose, ...request }, fields.signature, request.member.publicKey)) {
+    throw new Error('The original Mesh admission request could not be verified.')
+  }
+  return { ...request, signature: meshString(fields.signature) }
+}
+
+export function meshChallenge(value: unknown): string {
+  const challenge = meshString(value)
+  if (!/^[A-Za-z0-9_-]{32}$/u.test(challenge)) invalidMembership()
+  return challenge
+}
+
+export function signRelayMeshAdmissionReceipt(
+  request: RelayMeshAdmissionRequest,
+  state: RelayMeshAdmissionReceipt['state'],
+  authority: RelayMeshIdentity,
+  directory?: RelayMeshDirectory,
+): RelayMeshAdmissionReceipt {
+  const { networkId, operationId, member: { peerId }, challenge } = request
+  const receipt: Omit<RelayMeshAdmissionReceipt, 'signature'> = { networkId, operationId, peerId, challenge, state, ...(directory ? { directory } : {}) }
+  return { ...receipt, signature: signMesh({ purpose: receiptPurpose, ...receipt }, authority) }
+}
+
+export function parseRelayMeshAdmissionReceipt(
+  value: unknown,
+  authorityPublicKey: string,
+  expected: { networkId: string; operationId: string; peerId: string; challenge?: string },
+): RelayMeshAdmissionReceipt {
+  const fields = meshObject(value, ['networkId', 'operationId', 'peerId', 'challenge', 'state', 'directory', 'signature'])
+  const { networkId, operationId, peerId } = expected
+  if (fields.networkId !== networkId || fields.operationId !== operationId || fields.peerId !== peerId)
+    return invalidMembership()
+  const challenge = meshChallenge(fields.challenge), { state } = fields
+  if ((expected.challenge && challenge !== expected.challenge) ||
+      state !== 'pending' && state !== 'approved' && state !== 'revoked') return invalidMembership()
+  const directory = state === 'approved' ? parseRelayMeshDirectory(fields.directory, networkId, authorityPublicKey) : undefined
+  if ((!directory && fields.directory !== undefined) || (directory && !directory.members.some(member => member.peerId === peerId)))
+    return invalidMembership()
+  const receipt: Omit<RelayMeshAdmissionReceipt, 'signature'> = { networkId, operationId, peerId, challenge, state, ...(directory ? { directory } : {}) }
+  if (!verifyMesh({ purpose: receiptPurpose, ...receipt }, fields.signature, authorityPublicKey)) return invalidMembership()
+  return { ...receipt, signature: meshString(fields.signature) }
+}
+
+function parseObservedMembership(value: unknown): NonNullable<RelayMeshObservation['membership']> {
+  const p = meshObject(value, ['revision', 'validUntil', 'members'])
+  const members = meshList(p.members).map(meshString)
+  if (members.length > 4096 || new Set(members).size !== members.length || members.some(peer => !/^[0-9a-f]{64}$/u.test(peer))) return fail()
+  return { revision: meshInteger(p.revision), validUntil: meshInteger(p.validUntil), members }
 }

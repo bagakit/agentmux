@@ -1,13 +1,15 @@
 import { createServer, type Server } from 'node:http'
 import { createRelayRouter } from './routing-server.js'
-import { RelayMeshNetwork } from './mesh-network.js'
+import { RelayMeshNetwork, type RelayMeshPorts } from './mesh-network.js'
 import { parseRelayMeshConfiguration, type RelayMeshConfiguration, type RelayMeshNodeProfile } from './mesh-protocol.js'
+import { MESH_ADMISSION_PATH } from './mesh-admission.js'
 import { createPublisherAdmission, type RelayPublisherGrant } from './publisher-admission.js'
 
 export { hashPublisherToken, type RelayPublisherGrant } from './publisher-admission.js'
 export type { RelayConnectionInfo } from './routing-server.js'
-export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure } from './mesh-protocol.js'
-export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember, RelayMeshDialFailure, RelayMeshNodeProfile, RelayMeshPublishedNode } from './mesh-protocol.js'
+export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure, signRelayMeshDirectory, parseRelayMeshDirectory, compareRelayMeshDirectories, signRelayMeshAdmissionRequest, parseRelayMeshAdmissionRequest, signRelayMeshAdmissionReceipt, parseRelayMeshAdmissionReceipt } from './mesh-protocol.js'
+export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember, RelayMeshDialFailure, RelayMeshNodeProfile, RelayMeshPublishedNode, RelayMeshDirectory, RelayMeshAdmissionRequest, RelayMeshAdmissionReceipt } from './mesh-protocol.js'
+export { requestMeshAdmission, type MeshAdmissionDestination } from './mesh-admission.js'
 export { acquireRelayMeshIdentity, inspectRelayMeshState, reconcileRelayMeshState } from './mesh-state.js'
 export type { RelayMeshStateInspection } from './mesh-state.js'
 
@@ -37,17 +39,28 @@ export function parseRelayGatewayConfiguration(value: unknown): RelayGatewayConf
 }
 
 /** One volatile routing/network owner, usable before or without HTTP listening. */
-export function createRelayGateway(input: RelayGatewayOptions, nodeProfile?: () => Promise<RelayMeshNodeProfile | null>) {
+export function createRelayGateway(
+  input: RelayGatewayOptions,
+  nodeProfile?: () => Promise<RelayMeshNodeProfile | null>,
+  group?: Pick<RelayMeshPorts, 'adoptDirectory' | 'admission' | 'publisherEndpoint'>,
+) {
   let options = structuredClone(input)
   let admission = createPublisherAdmission(input.publishers)
   let mesh: RelayMeshNetwork | undefined
   const router = createRelayRouter({ acceptsServer: id => admission.acceptsServer(id),
     authorizePublisher: (request,id) => admission.authorizePublisher(request,id), publisherCollision: 'reject',
-    canRouteClient: id => Boolean(mesh?.resolvePublisher(id)),
-    openRemoteClient: (id,signal) => mesh!.openClient(id,signal), publisherChanged: () => mesh?.publisherChanged() })
+    canRouteClient: (id, origin) => Boolean(mesh?.resolvePublisher(id, origin)),
+    isLocalOrigin: origin => mesh!.isLocalOrigin(origin),
+    openRemoteClient: (id, signal, origin) => mesh!.openClient(id, signal, origin), publisherChanged: () => mesh?.publisherChanged() })
   mesh = new RelayMeshNetwork({ publishers: router.localPublishers, bridge: router.bridge,
-    acceptClient: (id,socket) => router.acceptClient(id,socket,{},true), ...(nodeProfile ? { nodeProfile } : {}) },input.mesh)
+    acceptClient: (id,socket) => router.acceptClient(id,socket,{},true), ...(nodeProfile ? { nodeProfile } : {}), ...group },input.mesh)
   let stopped = false
+  function configurePublishers(publishers: readonly RelayPublisherGrant[], candidate = createPublisherAdmission(publishers)) {
+    const changed = options.publishers.filter(p => !publishers.some(n => n.serverId === p.serverId && n.tokenHash === p.tokenHash))
+    admission = candidate
+    options = { publishers: [...publishers] }
+    for (const publisher of changed) router.revokePublisher(publisher.serverId)
+  }
   return {
     attach(server: Server) {
       const local = router.attach(server)
@@ -58,13 +71,14 @@ export function createRelayGateway(input: RelayGatewayOptions, nodeProfile?: () 
       const candidate = createPublisherAdmission(next.publishers)
       const network = next.mesh === undefined ? undefined : parseRelayMeshConfiguration(next.mesh)
       mesh!.configure(network)
-      const changed = options.publishers.filter(p => !next.publishers.some(n => n.serverId === p.serverId && n.tokenHash === p.tokenHash))
-      admission = candidate; options = structuredClone(next)
-      for(const publisher of changed) router.revokePublisher(publisher.serverId)
+      configurePublishers(next.publishers, candidate)
     },
+    configurePublishers: (publishers: readonly RelayPublisherGrant[]) => configurePublishers(publishers),
+    groupDirectory: () => mesh!.groupDirectory(),
+    updateGroupDirectory: (directory: import('./mesh-protocol.js').RelayMeshDirectory) => mesh!.updateGroupDirectory(directory),
     inspectMesh: () => mesh!.inspect(), inspectMeshDialFailure: (peerId: string) => mesh!.inspectDialFailure(peerId),
     refreshNodeProfile: () => mesh!.refreshNodeProfile(),
-    resolvePublisher: (serverId:string) => mesh!.resolvePublisher(serverId),
+    resolvePublisher: (serverId: string, originPeerId?: string) => mesh!.resolvePublisher(serverId, originPeerId),
     connectionInfo: router.connectionInfo,
     async stop(): Promise<void> { if(stopped)return;stopped=true;await mesh!.stop();await router.stop() },
   }
@@ -93,7 +107,7 @@ export async function startRelayGateway(input: RelayGatewayConfiguration) {
     if (socket.destroyed || socket.writableEnded) return
     let path: string
     try { path = new URL(request.url ?? '/', 'http://localhost').pathname } catch { path = '' }
-    if (!['/ws','/mesh','/mesh/data'].includes(path)) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
+    if (!['/ws','/mesh','/mesh/data', MESH_ADMISSION_PATH].includes(path)) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
   })
   await new Promise<void>((resolve, reject) => {
     const failed = (error: Error) => { server.removeListener('listening', listening); reject(error) }

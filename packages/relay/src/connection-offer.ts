@@ -11,7 +11,7 @@ export function isLocalNetworkHost(host: string): boolean {
 }
 export const MAX_ALTERNATE_RELAYS = 3
 type RelayAddress = { endpoint: string; useTls: boolean }
-export type ConnectionOffer = { v: 2; serverId: string; daemonPublicKeyB64: string; relay: RelayAddress; alternateRelays?: RelayAddress[] }
+export type ConnectionOffer = { v: 2; serverId: string; daemonPublicKeyB64: string; relay: RelayAddress; alternateRelays?: RelayAddress[]; originPeerId?: string }
 export type ConnectionPin = { daemonPublicKeyB64: string }
 export type ConnectionLink = { kind: 'offer'; offer: ConnectionOffer } | { kind: 'pin'; pin: ConnectionPin }
 export const CONNECTION_METADATA_PATH = '/.well-known/agentmux/connection'
@@ -31,9 +31,10 @@ function parseRelayAddress(value: unknown): URL {
 export function parseConnectionOffer(value: unknown): ConnectionOffer {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid connection offer.')
   const p = value as Record<string, unknown>
-  if (Object.keys(p).some(k => !['v', 'serverId', 'daemonPublicKeyB64', 'relay', 'alternateRelays'].includes(k)) || p.v !== 2 ||
+  if (Object.keys(p).some(k => !['v', 'serverId', 'daemonPublicKeyB64', 'relay', 'alternateRelays', 'originPeerId'].includes(k)) || p.v !== 2 ||
     typeof p.serverId !== 'string' || !/^[A-Za-z0-9_-]{8,160}$/.test(p.serverId) ||
-    typeof p.daemonPublicKeyB64 !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(p.daemonPublicKeyB64)) throw new Error('Invalid connection offer.')
+    typeof p.daemonPublicKeyB64 !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(p.daemonPublicKeyB64) ||
+    p.originPeerId !== undefined && (typeof p.originPeerId !== 'string' || !/^[0-9a-f]{64}$/u.test(p.originPeerId))) throw new Error('Invalid connection offer.')
   const primary = parseRelayAddress(p.relay)
   if (p.alternateRelays !== undefined) {
     if (!Array.isArray(p.alternateRelays) || p.alternateRelays.length > MAX_ALTERNATE_RELAYS) throw new Error('Invalid alternate Relay addresses.')
@@ -59,9 +60,9 @@ export function parseConnectionOffer(value: unknown): ConnectionOffer {
  *
  * Without the flag the Relay endpoint is the page's own host:port and its TLS follows the page scheme.
  */
-const FORMAT = 0x02, EXPLICIT_ENDPOINT = 0x01, KEY_BYTES = 32
+const FORMAT = 0x02, EXPLICIT_ENDPOINT = 0x01, SCOPED_ORIGIN = 0x08, KEY_BYTES = 32
 // One format byte, the key, two length bytes, the longest Host ID and endpoint.
-const MAX_FRAGMENT = Math.ceil((1 + KEY_BYTES + 1 + 160 + 1 + 255) / 3) * 4
+const MAX_FRAGMENT = Math.ceil((1 + KEY_BYTES + 1 + 160 + 1 + 255 + KEY_BYTES) / 3) * 4
 const decodeText = (bytes: Uint8Array) => {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   if (/[\u0000-\u0020\u007f]/u.test(text)) throw new Error('Invalid connection link.')
@@ -82,7 +83,7 @@ const base64urlDecode = (text: string) => {
  */
 export function hasConnectionOffer(input: string): boolean {
   const fragment = new URL(input).hash.slice(1)
-  return fragment.startsWith('offer=') || /^A[g-z0-9_-]/.test(fragment) || fragment.startsWith('B')
+  return fragment.startsWith('offer=') || /^[AC][g-z0-9_-]/.test(fragment) || fragment.startsWith('B')
 }
 
 /** The offer in a link, or null when the link carries none. A malformed offer fragment is refused. */
@@ -93,7 +94,7 @@ export function parseConnectionOfferUrl(input: string): ConnectionOffer | null {
   if (fragment.startsWith('offer=')) throw new Error('This connection link format is no longer supported. Copy a new link from the original Mac.')
   if (fragment.length > MAX_FRAGMENT) throw new Error('Invalid connection link.')
   const bytes = base64urlDecode(fragment)
-  if (bytes.length < 1 + KEY_BYTES + 1 || (bytes[0]! & ~EXPLICIT_ENDPOINT) !== FORMAT) throw new Error('Invalid connection link.')
+  if (bytes.length < 1 + KEY_BYTES + 1 || (bytes[0]! & ~(EXPLICIT_ENDPOINT | SCOPED_ORIGIN)) !== FORMAT) throw new Error('Invalid connection link.')
   let at = 1
   const key = bytes.slice(at, at += KEY_BYTES)
   const take = () => {
@@ -104,9 +105,12 @@ export function parseConnectionOfferUrl(input: string): ConnectionOffer | null {
   const serverId = take()
   const explicit = (bytes[0]! & EXPLICIT_ENDPOINT) !== 0
   const endpoint = explicit ? take() : url.host
+  const scoped = (bytes[0]! & SCOPED_ORIGIN) !== 0
+  const origin = scoped ? bytes.slice(at, at += KEY_BYTES) : null
   if (at !== bytes.length) throw new Error('Invalid connection link.')
   return parseConnectionOffer({ v: 2, serverId, daemonPublicKeyB64: btoa(String.fromCharCode(...key)),
-    relay: { endpoint, useTls: url.protocol === 'https:' } })
+    relay: { endpoint, useTls: url.protocol === 'https:' },
+    ...(origin ? { originPeerId: [...origin].map(byte => byte.toString(16).padStart(2, '0')).join('') } : {}) })
 }
 
 /** A pin is explicit input, never an absent offer or a fabricated Host identity. */
@@ -134,7 +138,9 @@ export function connectionOfferUrl(appUrl: string, offer: ConnectionOffer): stri
   // follows the page, so an endpoint whose TLS differs from the page cannot be expressed.
   if (!sameEndpoint && value.relay.useTls !== (url.protocol === 'https:')) throw new Error('The Relay must use the same TLS choice as the mobile page.')
   const text = (s: string) => { const bytes = new TextEncoder().encode(s); if (bytes.length > 255) throw new Error('Invalid connection offer.'); return [bytes.length, ...bytes] }
-  const bytes = Uint8Array.from([FORMAT | (sameEndpoint ? 0 : EXPLICIT_ENDPOINT), ...key, ...text(value.serverId), ...(sameEndpoint ? [] : text(value.relay.endpoint))])
+  const origin = value.originPeerId?.match(/.{2}/g)?.map(byte => parseInt(byte, 16))
+  const bytes = Uint8Array.from([FORMAT | (sameEndpoint ? 0 : EXPLICIT_ENDPOINT) | (origin ? SCOPED_ORIGIN : 0),
+    ...key, ...text(value.serverId), ...(sameEndpoint ? [] : text(value.relay.endpoint)), ...(origin ?? [])])
   url.hash = base64urlEncode(bytes)
   return url.href
 }
@@ -142,7 +148,7 @@ export function connectionOfferUrl(appUrl: string, offer: ConnectionOffer): stri
 /** Only a same-origin local Relay can discover its Host while retaining the complete key pin. */
 export function connectionLinkUrl(appUrl: string, offer: ConnectionOffer): string {
   const full = connectionOfferUrl(appUrl, offer), url = new URL(full)
-  if (!isLocalNetworkHost(url.hostname) || offer.relay.endpoint !== url.host || offer.relay.useTls !== (url.protocol === 'https:')) return full
+  if (offer.originPeerId || !isLocalNetworkHost(url.hostname) || offer.relay.endpoint !== url.host || offer.relay.useTls !== (url.protocol === 'https:')) return full
   const key = Uint8Array.from(atob(offer.daemonPublicKeyB64), c => c.charCodeAt(0))
   url.hash = base64urlEncode(Uint8Array.from([4, ...key]))
   return url.href
