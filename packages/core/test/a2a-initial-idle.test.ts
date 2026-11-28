@@ -348,7 +348,67 @@ it('keeps the recipient of a new Inbox event queued behind an empty snapshot eli
   expect(h.send).toHaveBeenCalledOnce()
 })
 
-it('preserves a concurrent Inbox wake when the retry Run observation throws', async () => {
+it.each(['recovers', 'outage', 'cursor changed'] as const)(
+  'a failed retry Run observation keeps the original budget without new mail: %s', async scenario => {
+    const h = await fixture('initial'), messageId = 'one-pending-reference'
+    h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
+    await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
+      messageId, operationId: 'send-' + messageId, text: 'Retained during a Run observation error' })
+    await h.settled()
+    const failure = new Error('Private retry status unavailable')
+    const originalStatus = h.runtimeStatus.getMockImplementation()!
+    const observe = vi.fn(async (id: string) => {
+      if (scenario === 'outage' || observe.mock.calls.length === 1) {
+        if (scenario === 'cursor changed') h.changeByte()
+        throw failure
+      }
+      return originalStatus(id)
+    })
+    h.runtimeStatus.mockImplementation(observe)
+    if (scenario === 'recovers') {
+      await vi.waitFor(async () => expect((await h.queue.readByMessageId(messageId))?.notification?.state).toBe('submitted'),
+        { timeout: 6000 })
+    } else {
+      const reads = scenario === 'outage' ? 3 : 2
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledTimes(reads), { timeout: 9000 })
+      await h.settled()
+      expect((await h.queue.readByMessageId(messageId))?.notification?.state).toBe('pending')
+      expect(observe).toHaveBeenCalledTimes(reads)
+    }
+    const outcomes = (await h.rpc.call('message.events', { messageId })).events.filter(e => e.kind === 'a2a-notification-result')
+    expect(outcomes.map(e => e.state)).toEqual(scenario === 'recovers' ? ['not-applied', 'submitted'] : ['not-applied'])
+    expect(h.events.filter(e => e.type === 'agent-error' && e.message.includes(failure.message))).toHaveLength(1)
+    expect(h.prepare).toHaveBeenCalledTimes(scenario === 'recovers' ? 2 : 1)
+    expect(h.send).toHaveBeenCalledTimes(scenario === 'recovers' ? 1 : 0)
+    expect(h.inner.kernel.input).not.toHaveBeenCalled()
+    expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+  })
+
+it('a retry Run observation cannot renew its due check on repeated status changes', async () => {
+  const h = await fixture('initial'), messageId = 'status-changes'
+  h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
+  await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
+    messageId, operationId: 'send-' + messageId, text: 'Original reference' })
+  await h.settled()
+  const status = h.runtimeStatus.getMockImplementation()!, recovered = Promise.withResolvers<void>()
+  const changed = async () => {
+    h.notifications.changed('recipient')
+    throw new Error('Run status changed during observation')
+  }
+  h.runtimeStatus.mockImplementationOnce(changed).mockImplementationOnce(changed).mockImplementationOnce(async id => {
+    recovered.resolve()
+    return status(id)
+  })
+  await recovered.promise
+  await h.settled()
+  expect(h.prepare).toHaveBeenCalledOnce()
+  expect(h.send).not.toHaveBeenCalled()
+  await vi.waitFor(async () => expect((await h.queue.readByMessageId(messageId))?.notification?.state).toBe('submitted'),
+    { timeout: 6000 })
+  expect(h.send).toHaveBeenCalledOnce()
+})
+
+it.each(['Run', 'Inbox'])('preserves a concurrent Inbox wake when the retry %s observation throws', async source => {
   const h = await fixture('initial')
   const send = (messageId: string) => h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
     messageId, operationId: 'send-' + messageId, text: 'Original body ' + messageId })
@@ -357,11 +417,16 @@ it('preserves a concurrent Inbox wake when the retry Run observation throws', as
   await send('first')
   await h.settled()
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
-  h.runtimeStatus.mockImplementationOnce(async () => {
+  const failRead = async () => {
     entered.resolve()
     await release.promise
-    throw new Error('Private Run status observation failed')
-  })
+    throw new Error('Private ' + source + ' observation failed')
+  }
+  if (source === 'Run') h.runtimeStatus.mockImplementationOnce(failRead)
+  else {
+    const journal = Reflect.get(h.client, 'messageQueue') as DurableAgentMuxMessageQueue
+    vi.spyOn(journal, 'hasPendingNotification').mockImplementationOnce(failRead)
+  }
   try {
     await entered.promise
     saved.mockClear()
@@ -373,7 +438,7 @@ it('preserves a concurrent Inbox wake when the retry Run observation throws', as
   } finally { release.resolve() }
   await h.settled()
   const first = await h.queue.readByMessageId('first'), second = await h.queue.readByMessageId('second')
-  expect(h.events.some(event => event.type === 'agent-error' && event.message.includes('Private Run status observation failed'))).toBe(true)
+  expect(h.events.some(event => event.type === 'agent-error' && event.message.includes('Private ' + source + ' observation failed'))).toBe(true)
   expect(second?.notification?.state).toBe('submitted')
   expect(first?.notification?.key).toEqual(second?.notification?.key)
   expect(h.send).toHaveBeenCalledOnce()
