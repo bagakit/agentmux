@@ -52,6 +52,31 @@ it('opens only the Source Session under its concrete or local name, retaining un
   expect(route(original.hostId, region(original.hostId))).toHaveProperty('issue')
 })
 
+it('opens the original multi-question form from Focus and locates only its unanswered fields', async () => {
+  const f = source(), directory = catalog([region(original.hostId)])
+  const form: AgentMuxInteractionRequest = { kind: 'question', id: 'form', agentSessionId: original.agentSessionId,
+    evidence: { source: 'native-rpc', observedAt: 1, run: original.run }, questions: [
+      { id: 'notes', prompt: '备注', options: [], acceptsText: true, textInitialValue: '' },
+      { id: 'dest', prompt: '发送到哪里？', options: [{ id: 'group', label: '工作群' }] }
+    ] }
+  f.sessions.set(original.agentSessionId, { ...original, pendingInteraction: { request: form } })
+  f.client.forwardRpc = vi.fn().mockImplementation(async method => method === 'space.ls' ? { catalog: directory } : { catalog: directory, goals: [], unavailable: [] })
+  const { element } = await mount(<MobileApp client={f.client} connection={{ state: 'connected', message: '已连接' }} platform={createBrowserPlatform()} />)
+  await openPrimary(element, 'Focus')
+  await click(await waitForElement<HTMLButtonElement>(element, '.mobile-needs-you-ticket'))
+  const live = await waitForElement<HTMLElement>(element, '.mobile-conversation__interaction')
+  const jump = await waitForElement<HTMLButtonElement>(live, 'button[aria-label="前往第 2 题 · 发送到哪里？"]')
+  expect(live.querySelector('.agent-question__unanswered')?.textContent).toBe('未答2')
+  await click(jump)
+  expect(document.activeElement).toBe(button(live, '工作群'))
+  expect(button(live, '发送答复').disabled).toBe(true)
+  await click(button(live, '工作群'))
+  expect(live.querySelector('.agent-question__unanswered')).toBeNull()
+  expect(button(live, '发送答复').disabled).toBe(false)
+  expect(f.respond).not.toHaveBeenCalled()
+  expect(f.submit).not.toHaveBeenCalled()
+})
+
 it('keeps duplicate-SID tickets separate, reads the selected request again, and ties the answer to its exact receipt', async () => {
   const f = source(), directory = catalog([region(original.hostId), region('remote')])
   f.client.forwardRpc = vi.fn().mockImplementation(async method => method === 'space.ls' ? { catalog: directory } : { catalog: directory, goals: [], unavailable: [] })

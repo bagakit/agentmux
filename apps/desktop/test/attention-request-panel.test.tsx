@@ -143,13 +143,57 @@ describe('Needs you request panel', () => {
     expect(button('Canary').getAttribute('aria-pressed')).toBe('false')
     expect(button('Send answers').disabled).toBe(true)
     expect(container.querySelector('.agent-interaction__source-notice')?.textContent).toContain('Earlier answers are kept.')
+    expect(container.querySelectorAll('.agent-question__unanswered button')).toHaveLength(2)
 
     await act(async () => useAppStore.setState({ sessions: [source] }))
     expect(textarea().value).toBe('Keep the current rollout')
+    expect(container.querySelector('.agent-question__unanswered')).toBeNull()
     respond.mockResolvedValueOnce({ delivery: 'not-dispatched', operationId: 'different-operation', issue: 'Original response unconfirmed' })
     await act(async () => button('Send answers').click())
     expect(respond).toHaveBeenCalledExactlyOnceWith(session.control, { kind: 'question', requestId: original.id, outcome: 'answered',
       answers: [{ questionId: 'channel', optionId: 'canary' }, { questionId: 'notes', text: 'Keep the current rollout' }] },
+    { operationId: expect.any(String), expectedRequest: original })
+  })
+
+  it('returns to each unanswered question without writing or submitting and uses the original text rules', async () => {
+    const original = { ...request, id: 'mixed-form', evidence: { ...request.evidence, source: 'native-rpc' as const },
+      questions: [...request.questions, { id: 'notes', prompt: 'Release notes', options: [], acceptsText: true as const },
+        { id: 'destination', prompt: 'Send where?', acceptsText: true as const, options: [{ id: 'team', label: 'Team' }] }] }
+    useAppStore.setState({ sessions: [{ ...session, pendingInteraction: original }] })
+    const respond = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    const save = vi.spyOn(api.ui, 'editAttentionQuestionDraft')
+    await act(async () => root.render(<AttentionRequestPanel sessionId={session.id} onClose={vi.fn()} />))
+    const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!
+    const jumps = () => [...container.querySelectorAll<HTMLButtonElement>('.agent-question__unanswered button')]
+    const [first, notes, destination] = container.querySelectorAll('fieldset')
+    const type = async (field: HTMLFieldSetElement, value: string) => act(async () => {
+      const text = field.querySelector('textarea')!
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, value)
+      text.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(jumps().map(button => button.textContent)).toEqual(['1', '2', '3'])
+    await act(async () => jumps()[1]!.click())
+    expect(document.activeElement).toBe(notes!.querySelector('textarea'))
+    expect(save).not.toHaveBeenCalled()
+    await type(notes!, 'Draft')
+    await type(notes!, '')
+    await type(destination!, '  ')
+    expect(jumps().map(button => button.textContent)).toEqual(['1', '3'])
+    expect(jumps()[1]!.getAttribute('aria-label')).toBe('Go to question 3 · Send where?')
+    await act(async () => jumps()[1]!.click())
+    expect(document.activeElement).toBe(destination!.querySelector('button'))
+    expect(submit.disabled).toBe(true)
+    await type(destination!, 'Another team')
+    expect(jumps()).toHaveLength(1)
+    await act(async () => jumps()[0]!.click())
+    expect(document.activeElement).toBe(first!.querySelector('button'))
+    await act(async () => first!.querySelector('button')!.click())
+    expect(jumps()).toHaveLength(0)
+    expect(submit.disabled).toBe(false)
+    expect(respond).not.toHaveBeenCalled()
+    await act(async () => submit.click())
+    expect(respond).toHaveBeenCalledExactlyOnceWith(session.control, { kind: 'question', requestId: original.id, outcome: 'answered',
+      answers: [{ questionId: 'channel', optionId: 'stable' }, { questionId: 'notes', text: '' }, { questionId: 'destination', text: 'Another team' }] },
     { operationId: expect.any(String), expectedRequest: original })
   })
 
