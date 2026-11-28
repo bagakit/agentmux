@@ -27,6 +27,34 @@ async function fixture() {
 }
 
 describe('Runtime-scoped Agent creation authority', () => {
+  it('replaces a reviewed source pin for one purpose without inheriting another purpose', async () => {
+    const f = await fixture(), old = await f.source.identity(), bound = await f.targetBinding()
+    const signer = new AgentMuxCreationAuthority({ stateDirectory: join(f.sourceDirectory, '..', 'new-source'), runtimeId: old.runtimeId })
+    const candidate = await signer.identity()
+    const principal = { kind: 'user' as const, id: 'peer-operator' }
+    const request = { ...bound, sourceRuntimeId: old.runtimeId, publicKey: old.publicKey }
+    await f.target.trust(request, principal)
+    await f.target.trustMessageSource(request, principal)
+    const previous = await f.source.attest(f.sender, f.destination)
+    const next = await signer.attest(f.sender, f.destination)
+    await expect(f.target.verify(next, f.destination)).rejects.toMatchObject({ code: 'AGENT_CREATION_ADMISSION_INVALID' })
+    const replacement = { ...request, publicKey: candidate.publicKey, expectedSourceKeyFingerprint: old.fingerprint }
+    await expect(f.target.trust({ ...replacement, expectedSourceKeyFingerprint: '0'.repeat(64) }, principal))
+      .rejects.toMatchObject({ code: 'AGENT_CREATION_SOURCE_KEY_CONFLICT' })
+    const approved = await f.target.trust(replacement, principal)
+    expect(approved.fingerprint).toBe(candidate.fingerprint)
+    expect(await f.target.trust(replacement, principal)).toEqual(approved)
+    await expect(f.target.verify(previous, f.destination)).rejects.toMatchObject({ code: 'AGENT_CREATION_ADMISSION_INVALID' })
+    expect((await f.target.verify(next, f.destination)).delegatedBy.fingerprint).toBe(candidate.fingerprint)
+    expect((await f.target.listTrustedMessageSources())[0]?.fingerprint).toBe(old.fingerprint)
+
+    const last = new AgentMuxCreationAuthority({ stateDirectory: join(f.sourceDirectory, '..', 'last-source'), runtimeId: old.runtimeId })
+    const candidates = [replacement, { ...replacement, publicKey: (await last.identity()).publicKey }]
+    const changes = await Promise.allSettled(candidates.map(input => f.target.trustMessageSource(input, principal)))
+    expect(changes.filter(change => change.status === 'fulfilled')).toHaveLength(1)
+    expect((await f.target.listTrusted())[0]?.fingerprint).toBe(candidate.fingerprint)
+  })
+
   it('rejects a target Runtime or key change between review and approval without publishing a pin', async () => {
     const f = await fixture(), source = await f.source.identity(), binding = await f.targetBinding()
     const input = { ...binding, sourceRuntimeId: source.runtimeId, publicKey: source.publicKey }
