@@ -316,15 +316,26 @@ finally {
     }
   } catch (error) { receipt.inputVerificationError = error.message; receipt.passed = false; receipt.sourceBound = false }
   receipt.executed = receipt.phases.length > 0
-  await client?.dispose().catch(() => {})
-  const errors = []
-  try { await stopProbeProcesses(process.pid + 1_000_000_000, privateRoot) } catch (error) { errors.push(error.message) }
-  receipt.cleanup = { errors, remaining: await listProbeProcesses(-1, privateRoot), privateRootRemoved: false }
-  if (!receipt.cleanup.remaining.length) { await fs.rm(privateRoot, { recursive: true, force: true }); receipt.cleanup.privateRootRemoved = true }
+  const cleanup = { errors: [], remaining: null, privateRootRemoved: false }
+  receipt.cleanup = cleanup
+  try { await client?.dispose() } catch (error) { cleanup.errors.push(error.message) }
+  try { await stopProbeProcesses(undefined, privateRoot) } catch (error) { cleanup.errors.push(error.message) }
+  // A failed process listing cannot authorize removal or a successful receipt.
+  try {
+    cleanup.remaining = await listProbeProcesses(undefined, privateRoot)
+    if (!cleanup.remaining.length) {
+      await fs.rm(privateRoot, { recursive: true, force: true })
+      cleanup.privateRootRemoved = true
+    }
+  } catch (error) { cleanup.errors.push(error.message) }
+  if (cleanup.errors.length || !cleanup.privateRootRemoved) {
+    receipt.passed = false
+    receipt.failure ??= { name: 'CleanupError', message: cleanup.errors[0] ?? 'Private reading processes remain' }
+  }
   resolver?.deregister()
   for (const [name, value] of priorEnvironment) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
   receipt.completedAt = Date.now()
   await fs.writeFile(path.join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
 }
-assert.deepEqual(receipt.cleanup.errors, []); assert.deepEqual(receipt.cleanup.remaining, []); assert.equal(receipt.passed, true, receipt.failure?.message)
+assert.equal(receipt.passed, true, receipt.failure?.message)
 console.log(JSON.stringify({ passed: receipt.passed, sourceBound: receipt.sourceBound, receipt: path.relative(root, path.join(evidence, 'receipt.json')), independentVisualReview: receipt.independentVisualReview }))
