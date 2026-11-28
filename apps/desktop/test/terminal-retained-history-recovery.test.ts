@@ -9,7 +9,7 @@ import type { RuntimeEvent, SessionAttachResult, SessionSnapshot } from '../src/
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import { AgentMuxClient, AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
 import { RuntimeController } from '../src/main/runtime-controller'
-import { recoverTerminalRetainedOutput, terminalHistoryBoundary } from '@agentmux/client-ui/terminal/replay'
+import { recoverTerminalRetainedOutput, terminalHistoryBoundary, TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
 import type { SessionReplayResult } from '../src/shared/contracts'
 import { TerminalViewportSynchronizer } from '../src/renderer/src/lib/terminal-viewport-sync'
 
@@ -560,4 +560,34 @@ it('uses byte suffixes for multibyte partial overlap and never advances an empty
   const empty=await recoverTerminalRetainedOutput({cursor,throughByte,read:async()=>({replay:[],gap:null}),write})
   expect(write).not.toHaveBeenCalled()
   expect(empty).toEqual({cursor,gap:false,incomplete:true})
+})
+
+
+it.each([2, 16])('borrows whole retained batches without first copying all %i buffers', async count => {
+  const size = TERMINAL_REPLAY_BATCH_BYTES
+  const chunks = Array.from({ length: count }, (_, i) => ({
+    ...replay(new Uint8Array(size).fill(65 + i), 0).replay[0]!, startByte: i * size, endByte: (i + 1) * size
+  }))
+  const written: Uint8Array[] = []
+  const result = await recoverTerminalRetainedOutput({
+    cursor: 0, throughByte: size * count, read: async () => ({ replay: chunks, gap: null }),
+    write: async bytes => { written.push(bytes) }
+  })
+  expect(result).toEqual({ cursor: size * count, gap: false, incomplete: false })
+  expect(written).toHaveLength(count)
+  for (const [i, bytes] of written.entries()) {
+    expect(bytes.byteLength).toBe(size)
+    expect(bytes.buffer === chunks[i]!.dataBytes.buffer).toBe(true)
+  }
+})
+
+it('checks a late undeclared gap before writing even the first complete replay batch', async () => {
+  const size = TERMINAL_REPLAY_BATCH_BYTES
+  const first = replay(new Uint8Array(size), 0).replay[0]!
+  const last = { ...replay('x', 0).replay[0]!, startByte: size + 1, endByte: size + 2 }
+  const write = vi.fn(async () => {})
+  await expect(recoverTerminalRetainedOutput({
+    cursor: 0, throughByte: last.endByte, read: async () => ({ replay: [first, last], gap: null }), write
+  })).rejects.toThrow('continuous byte range')
+  expect(write).not.toHaveBeenCalled()
 })
