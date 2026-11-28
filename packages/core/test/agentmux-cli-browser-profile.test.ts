@@ -14,6 +14,7 @@ import type { AgentMuxNameContext } from '../src/display-label.js'
 
 const DEFAULT_ID = 'D3fau1tPr0f1'
 const WORK_ID = 'W0rkPr0f1leX'
+const recycle = ['delete', '--profile', WORK_ID, '--expected-revision', '3'] as const
 
 describe('browser profile built CLI reaches the public Control owner', () => {
   let root: string, server: AgentMuxControlServer, seen: Array<{ request: AgentMuxControlRequest; actor: AgentMuxNameContext['actor'] | undefined }>
@@ -71,11 +72,15 @@ describe('browser profile built CLI reaches the public Control owner', () => {
             find(request.profileId)
             profiles = profiles.map(profile => ({ ...profile, isDefault: profile.id === request.profileId })); revision += 1
             return { operation: request.operation, revision, profileId: request.profileId }
-          case 'browser.profile.delete':
+          case 'browser.profile.delete': {
+            const profile = find(request.profileId)
+            if (request.expectedRevision !== profile.revision) throw new AgentMuxError('The Profile revision changed.', 'BROWSER_PROFILE_REVISION_CONFLICT')
             if (inUse) throw Object.assign(new AgentMuxError('Browser Profile is still used by an open Browser', 'BROWSER_PROFILE_IN_USE'),
               { details: { browsers: [{ browserId: 'b-1', title: 'Board', url: 'https://example.invalid/', state: 'open' }] } })
             profiles = profiles.filter(profile => profile.id !== request.profileId); revision += 1
-            return { operation: request.operation, revision, profileId: request.profileId, deleted: true }
+            return { operation: request.operation, revision, archive: { id: 'archive-1', revision: 'archive-token', archivedAt: 12,
+              profile: answerAbout ? { ...profile, id: answerAbout } : profile, dataOwner: 'original-partition' } }
+          }
           case 'browser.profile.proxy-sign-in.set':
             find(request.profileId)
             return { operation: request.operation, profileId: request.profileId, saved: true, reconnected: true }
@@ -88,7 +93,11 @@ describe('browser profile built CLI reaches the public Control owner', () => {
           case 'open.browser': {
             const used = request.mode === 'private' ? undefined : find(request.profileId ?? profiles.find(profile => profile.isDefault)!.id)
             return { operation: request.operation, region: { tabId: 't-1', regionId: 'r-new', workspaceId: 'w-1', kind: 'browser', browserId: 'b-new',
-              mode: request.mode ?? 'normal', ...(used ? { profile: { id: used.id, label: used.label } } : {}) } }
+              mode: request.mode ?? 'normal', ...(used ? { profileId: used.id, profile: { id: used.id, label: used.label } } : {}) },
+              survey: request.profileId || request.survey ? {
+                outcome: 'registered', reference: { regionId: 'r-new', browserId: 'b-new' }, issues: [],
+                save: { layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'unconfirmed', reason: null }
+              } : { outcome: 'not-requested', save: null, issues: [] } }
           }
           default: throw new Error(`Unexpected ${request.operation}`)
         }
@@ -242,9 +251,19 @@ describe('browser profile built CLI reaches the public Control owner', () => {
       .then(output => ({ ...output, body: objectCliReceipt(JSON.parse(output.code === 0 ? output.stdout : output.stderr)) }))
     const inWork = await open(['--profile', WORK_ID])
     expect(inWork.code, inWork.stderr).toBe(0)
-    expect(inWork.body.result.region).toMatchObject({ browserId: 'b-new', mode: 'normal', profile: { id: WORK_ID, label: 'Work' } })
-    expect((await open([])).body.result.region.profile).toEqual({ id: DEFAULT_ID, label: 'Personal' })
-    expect((await open(['--private'])).body.result.region).not.toHaveProperty('profile')
+    expect(inWork.body.result).toMatchObject({
+      region: { regionId: 'r-new', browserId: 'b-new', mode: 'normal', profileId: WORK_ID, profile: { id: WORK_ID, label: 'Work' } },
+      survey: { outcome: 'registered', reference: { regionId: 'r-new', browserId: 'b-new' }, save: { diskDurability: 'unconfirmed' } }
+    })
+    const standard = await open([])
+    expect(standard.code, standard.stderr).toBe(0)
+    expect(standard.body.result.region.profile).toEqual({ id: DEFAULT_ID, label: 'Personal' })
+    expect(standard.body.result.survey.outcome).toBe('not-requested')
+    const privatePage = await open(['--private'])
+    expect(privatePage.code, privatePage.stderr).toBe(0)
+    expect(privatePage.body.result.region).not.toHaveProperty('profile')
+    expect(privatePage.body.result.region).not.toHaveProperty('profileId')
+    expect(privatePage.body.result.survey.outcome).toBe('not-requested')
     const both = await open(['--profile', WORK_ID, '--private'])
     expect(both.code).toBe(1)
     expect(both.body.error.code).toBe('INVALID_CLI_ARGUMENT')
@@ -265,22 +284,37 @@ describe('browser profile built CLI reaches the public Control owner', () => {
     expect(stale.body.error).toMatchObject({ code: 'BROWSER_PROFILE_REVISION_CONFLICT', message: expect.stringContaining('current revision is 3') })
     expect((await run(['inspect', '--profile', 'Unkn0wnPr0f1'])).body.error).toMatchObject({ code: 'BROWSER_PROFILE_NOT_FOUND' })
     inUse = true
-    const busy = await run(['delete', '--profile', WORK_ID])
+    const busy = await run(recycle)
+    expect(busy.code).toBe(1)
     expect(busy.body.error).toMatchObject({ code: 'BROWSER_PROFILE_IN_USE', details: { browsers: [{ browserId: 'b-1', state: 'open' }] } })
     expect(profiles.map(profile => profile.id)).toEqual([DEFAULT_ID, WORK_ID])
   })
 
-  it('lets a person delete and passes Main the verified person, never an approval from params', async () => {
-    const deleted = await run(['delete', '--profile', WORK_ID])
-    expect(deleted.code, deleted.stderr).toBe(0)
-    expect(deleted.body.result).toEqual({ revision: 4, profileId: WORK_ID, deleted: true })
-    expect(seen.at(-1)).toEqual({ request: expect.objectContaining({ operation: 'browser.profile.delete', profileId: WORK_ID }),
+  it('recycles the exact revision for the verified person and preserves the original archived Profile', async () => {
+    const original = { ...profiles.find(profile => profile.id === WORK_ID)! }
+    const archived = await run(recycle)
+    expect(archived.code, archived.stderr).toBe(0)
+    expect(archived.body.result).toEqual({ revision: 4, archive: {
+      id: 'archive-1', revision: 'archive-token', archivedAt: 12, profile: original, dataOwner: 'original-partition'
+    } })
+    expect(profiles.map(profile => profile.id)).toEqual([DEFAULT_ID])
+    expect(seen.at(-1)).toEqual({ request: expect.objectContaining({ operation: 'browser.profile.delete', profileId: WORK_ID, expectedRevision: '3' }),
       actor: expect.objectContaining({ verified: true, kind: expect.stringMatching(/^(user|device)$/u) }) })
-    expect(Object.keys(seen.at(-1)!.request).sort()).toEqual(['operation', 'profileId', 'requestId', 'schemaVersion'])
+    expect(Object.keys(seen.at(-1)!.request).sort()).toEqual(['expectedRevision', 'operation', 'profileId', 'requestId', 'schemaVersion'])
+  })
+
+  it('refuses stale recycling and rejects a receipt that archives another Profile', async () => {
+    const stale = await run(['delete', '--profile', WORK_ID, '--expected-revision', 'old'])
+    expect(stale.body.error.code).toBe('BROWSER_PROFILE_REVISION_CONFLICT')
+    expect(profiles.map(profile => profile.id)).toEqual([DEFAULT_ID, WORK_ID])
+    answerAbout = 'OtherProfile'
+    const wrong = await run(recycle)
+    expect(wrong.code).toBe(1)
+    expect(wrong.body.error.code).toBe('CONTROL_PROTOCOL_ERROR')
   })
 
   it('refuses delete for an authenticated managed Agent before the owner, while its reads still work', async () => {
-    const refused = await run(['delete', '--profile', WORK_ID], agent())
+    const refused = await run(recycle, agent())
     expect(refused.code).toBe(1)
     expect(refused.body.error).toMatchObject({ code: 'BROWSER_PROFILE_DELETE_REQUIRES_PERSON', message: expect.stringContaining('ask the person') })
     expect(seen).toEqual([])
@@ -295,7 +329,7 @@ describe('browser profile built CLI reaches the public Control owner', () => {
     [['update', '--profile', WORK_ID, '--expected-revision', '3', '--hue', '300', '--clear-hue']],
     [['update', '--profile', WORK_ID, '--expected-revision', '', '--label', 'x']],
     [['update', '--profile', WORK_ID, '--expected-revision', '3', '--hue', '12.5']],
-    [['inspect']], [['inspect', '--profile', 'self']], [['create']], [['delete', '--profile', WORK_ID, '--approval', '{}']]
+    [['inspect']], [['inspect', '--profile', 'self']], [['create']], [['delete', '--profile', WORK_ID]], [[...recycle, '--approval', '{}']]
   ])('rejects malformed syntax %j before the owner', async args => {
     const output = await run(args)
     expect(output.code).toBe(1)
@@ -319,7 +353,11 @@ describe('browser profile built CLI reaches the public Control owner', () => {
     const update = await runCompiledObjectCli(['browser', 'profile', 'update', '--help'], person())
     expect(update.stdout).toContain('--hue N | --clear-hue'); expect(update.stdout).toContain('BROWSER_PROFILE_REVISION_CONFLICT')
     const remove = await runCompiledObjectCli(['browser', 'profile', 'delete', '--help'], person())
-    expect(remove.stdout).toContain('BROWSER_PROFILE_DELETE_REQUIRES_PERSON'); expect(remove.stdout).toContain('BROWSER_PROFILE_IN_USE')
+    expect(remove.stdout).toContain('--expected-revision TOKEN')
+    expect(remove.stdout).toContain('BROWSER_PROFILE_DELETE_REQUIRES_PERSON')
+    expect(remove.stdout).toContain('BROWSER_PROFILE_IN_USE')
+    expect(remove.stdout).toContain('BROWSER_PROFILE_USAGE_UNKNOWN')
+    expect(remove.stdout).toContain('archive.id')
     const signIn = await runCompiledObjectCli(['browser', 'profile', 'proxy-sign-in', 'set', '--help'], person())
     expect(signIn.stdout).toContain('--input FILE|-')
     expect(signIn.stdout).toContain('BROWSER_PROFILE_PROXY_AUTH_REQUIRES_PERSON')

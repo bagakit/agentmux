@@ -35,7 +35,16 @@ const retentionPlan = { ordinaryGenerations: 3, policy: retentionPolicy, planHas
   reclaimableObjectCount: 1, reclaimableBytes: 128 }
 const retentionReceipt = { policy: { ...retentionPolicy, ordinaryGenerations: retentionPlan.ordinaryGenerations },
   removedGenerationIds: [sample.generationId], reclaimedObjectCount: 1, reclaimedBytes: 128 }
+const signingRequest = { operationId: 'signing-operation', runtimeId: 'original-runtime', expectedFingerprint: 'c'.repeat(64) }
+const signingReceipt = { runtimeId: signingRequest.runtimeId, state: 'available' as const, fingerprint: 'd'.repeat(64), recoveryGenerationIds: [],
+  operation: { operationId: signingRequest.operationId, state: 'complete' as const, previousFingerprint: signingRequest.expectedFingerprint, fingerprint: 'd'.repeat(64) } }
+function signingPort() {
+  return { inspect: vi.fn(async (operationId?: string) => operationId ? signingReceipt : { ...signingReceipt, operation: null }),
+    replace: vi.fn(async () => signingReceipt) }
+}
 const input = (method: StorageRecoveryMethod) => method === 'storage.backup.inspect' ? { generationId: sample.generationId }
+  : method === 'storage.signing.inspect' ? { operationId: signingRequest.operationId }
+  : method === 'storage.signing.replace' ? signingRequest
   : method === 'storage.retention.preview' ? { ordinaryGenerations: retentionPlan.ordinaryGenerations }
   : method === 'storage.retention.apply' ? { ordinaryGenerations: retentionPlan.ordinaryGenerations, planHash: retentionPlan.planHash }
   : method === 'storage.source.prepare' ? { captureId: 'original-capture', members: [originalMember] }
@@ -58,7 +67,14 @@ it.each(methods)('registers %s once with typed params, source CLI discovery and 
   const data = join(namespace, 'maintenance.json'); await writeFile(data, JSON.stringify(input(method)), { mode: 0o600 })
   const retentionArgs = method === 'storage.retention.preview' || method === 'storage.retention.apply' ? ['--keep', String(retentionPlan.ordinaryGenerations)] : []
   if (method === 'storage.retention.apply') retentionArgs.push('--confirm-plan', retentionPlan.planHash)
-  const invocation = await parseAgentMuxCliInvocation([...method.split('.'), ...retentionArgs, ...(method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data] : []), ...(method === 'storage.restore.preflight' || method === 'storage.backup.import' ? ['--data', data] : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation'] : []), ...(method === 'storage.backup.inspect' ? ['--generation', sample.generationId] : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : []), ...(method === 'storage.source.release' ? ['--lease', leaseId] : [])])
+  const args = method === 'storage.signing.inspect' ? ['--operation-id', signingRequest.operationId]
+    : method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data]
+    : method === 'storage.restore.preflight' || method === 'storage.backup.import' || method === 'storage.signing.replace' ? ['--data', data]
+    : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation']
+    : method === 'storage.backup.inspect' ? ['--generation', sample.generationId]
+    : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : retentionArgs
+  if (method === 'storage.source.release') args.push('--lease', leaseId)
+  const invocation = await parseAgentMuxCliInvocation([...method.split('.'), ...args])
   expect(invocation.params).toEqual(input(method))
   expect(agentMuxCommandHelp(method)).toContain('amux storage --skill')
   expect(agentMuxCliModuleCatalog().find(value => value.root === 'storage')?.summary).not.toContain('unavailable')
@@ -66,25 +82,42 @@ it.each(methods)('registers %s once with typed params, source CLI discovery and 
 })
 
 it.each(methods)('dispatches %s to the exact composed owner and decodes its original result', async method => {
-  const owner = port(), exports = exportPort(), current = vi.fn(), service = new AgentMuxRpcService({ storageRecovery: owner, storageRecoveryExports: exports })
+  const owner = port(), exports = exportPort(), signingRecovery = signingPort(), current = vi.fn(), service = new AgentMuxRpcService({ storageRecovery: owner, storageRecoveryExports: exports, signingRecovery })
   const result = await service.call(method, input(method), { ...localUser, assertCurrent: current })
   expect(current).toHaveBeenCalledOnce()
   expect(parseRpcNativeResult(method, result, input(method))).toEqual(result)
-  expect([...Object.values(owner), ...Object.values(exports)].reduce((count, method) => count + method.mock.calls.length, 0)).toBe(1)
+  expect([...Object.values(owner), ...Object.values(exports), ...Object.values(signingRecovery)].reduce((count, method) => count + method.mock.calls.length, 0)).toBe(1)
+  if (method === 'storage.signing.inspect') expect(signingRecovery.inspect).toHaveBeenCalledExactlyOnceWith(signingRequest.operationId)
+  if (method === 'storage.signing.replace') expect(signingRecovery.replace).toHaveBeenCalledExactlyOnceWith(signingRequest)
   if (method === 'storage.backup.inspect') expect(owner.inspect).toHaveBeenCalledWith(sample.generationId)
   if (method === 'storage.retention.apply') expect(owner.retentionApply).toHaveBeenCalledExactlyOnceWith(input(method))
 })
 
+it('allows a status-only signing read and rejects mismatched Runtime, operation and fingerprint identities', async () => {
+  const signingRecovery = signingPort(), service = new AgentMuxRpcService({ signingRecovery })
+  const inspect = await parseAgentMuxCliInvocation(['storage', 'signing', 'inspect'])
+  expect(inspect.params).toEqual({})
+  expect(await service.call('storage.signing.inspect', inspect.params, localUser)).toEqual({ ...signingReceipt, operation: null })
+  expect(signingRecovery.inspect).toHaveBeenCalledExactlyOnceWith(undefined)
+  await expect(service.call('storage.signing.inspect', { operationId: 'other-operation' }, localUser)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+  expect(() => parseRpcNativeResult('storage.signing.replace', { ...signingReceipt, runtimeId: 'other-runtime' }, signingRequest)).toThrow()
+  expect(() => parseRpcNativeResult('storage.signing.replace', { ...signingReceipt, operation: { ...signingReceipt.operation, operationId: 'other-operation' } }, signingRequest)).toThrow()
+  await expect(service.call('storage.signing.replace', { ...signingRequest, expectedFingerprint: 'bad' }, localUser)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  await expect(service.call('storage.signing.inspect', { operationId: '../other' }, localUser)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+  expect(signingRecovery.inspect).toHaveBeenCalledTimes(2)
+  expect(signingRecovery.replace).not.toHaveBeenCalled()
+})
+
 it.each(methods)('rejects additional authority, paths and body fields for %s before touching the owner', async method => {
-  const owner = port(), exports = exportPort(), service = new AgentMuxRpcService({ storageRecovery: owner, storageRecoveryExports: exports })
+  const owner = port(), exports = exportPort(), signingRecovery = signingPort(), service = new AgentMuxRpcService({ storageRecovery: owner, storageRecoveryExports: exports, signingRecovery })
   for (const field of ['path', 'source', 'target', 'manifest', 'record', 'namespace', 'principal', 'operationId'].filter(field => !Object.hasOwn(input(method), field))) {
     await expect(service.call(method, { ...input(method), [field]: 'untrusted' } as never, localUser)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
   }
-  for (const fn of [...Object.values(owner), ...Object.values(exports)]) expect(fn).not.toHaveBeenCalled()
+  for (const fn of [...Object.values(owner), ...Object.values(exports), ...Object.values(signingRecovery)]) expect(fn).not.toHaveBeenCalled()
 })
 
 it.each(['http-user', 'relay-user', 'unix-device', 'no-principal', 'agent-caller', 'delegated-route'] as const)('refuses %s without consulting or forwarding storage', async invalid => {
-  const owner = port(), exports = exportPort(), forwardControl = vi.fn(), service = new AgentMuxRpcService({ storageRecovery: owner, storageRecoveryExports: exports, forwardControl })
+  const owner = port(), exports = exportPort(), signingRecovery = signingPort(), forwardControl = vi.fn(), service = new AgentMuxRpcService({ storageRecovery: owner, storageRecoveryExports: exports, signingRecovery, forwardControl })
   const context: AgentMuxRpcCallContext = { ...localUser }
   if (invalid === 'http-user') context.transport = 'http'
   if (invalid === 'relay-user') context.transport = 'relay'
@@ -93,12 +126,14 @@ it.each(['http-user', 'relay-user', 'unix-device', 'no-principal', 'agent-caller
   if (invalid === 'agent-caller') context.caller = { agentSessionId: 'original-agent', capability: 'synthetic-only' }
   if (invalid === 'delegated-route') context.routeDelegation = {} as never
   for (const method of methods) await expect(service.call(method, input(method), context)).rejects.toBeInstanceOf(Error)
-  for (const fn of [...Object.values(owner), ...Object.values(exports)]) expect(fn).not.toHaveBeenCalled()
+  for (const fn of [...Object.values(owner), ...Object.values(exports), ...Object.values(signingRecovery)]) expect(fn).not.toHaveBeenCalled()
   expect(forwardControl).not.toHaveBeenCalled()
 })
 
 it('keeps an absent original owner unavailable and respects current authority cancellation', async () => {
   const forwardControl = vi.fn(), missing = new AgentMuxRpcService({ forwardControl })
+  await expect(missing.call('storage.signing.inspect', {}, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await expect(missing.call('storage.signing.replace', signingRequest, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   await expect(missing.call('storage.backup.create', {}, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   await expect(missing.call('storage.source.capture', { captureId: 'original-capture' }, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   await expect(missing.call('storage.source.release', exportLease, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
