@@ -14,6 +14,17 @@ it('every declared product meaning has actual default geometry and a collision-f
   expect(hrefs.size).toBe(SEMANTIC_ICON_IDS.length)
 })
 
+it('keeps the Derive group mark distinct from the actions it contains', () => {
+  const group = 'object.derived-actions'
+  const custom = 'action.derived-action'
+  expect(iconShapes(group)).toBe(ICON_GLYPHS['derive-scales'])
+  expect(iconShapes(custom)).toBe(ICON_GLYPHS.sparkles)
+  expect(iconShapes('action.fork-conversation')).toBe(ICON_GLYPHS['git-fork'])
+  const themeChoice = { [group]: { kind: 'glyph', glyph: 'workflow' } } as const
+  expect(iconShapes(group, themeChoice)).toBe(ICON_GLYPHS.workflow)
+  expect(iconShapes(custom, themeChoice)).toBe(iconShapes(custom))
+})
+
 it('gives the Session Messages button a filled face independent of ordinary mail', () => {
   const id = 'object.session-messages'
   expect(getSemanticIconCatalog().icons.find(icon => icon.id === id)?.defaultGlyph).toBe('messages-envelope')
