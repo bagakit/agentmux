@@ -56,7 +56,8 @@
     "attention-question-draft-storage": "apps/desktop/test/workbench-user-state.test.ts",
     "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
     "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs",
-    "retained-session-notification-cost": "apps/desktop/test/retained-consumer-notifications.test.tsx"
+    "retained-session-notification-cost": "apps/desktop/test/retained-consumer-notifications.test.tsx",
+    "original-input-difference": "apps/desktop/test/conversation-send-receipts.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -126,7 +127,8 @@
       "conversation-side-reference",
       "attention-question-draft",
       "conversation-find-history",
-      "message-tool-workspace"
+      "message-tool-workspace",
+      "original-input-difference"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -137,5 +139,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "3dff6ad117913897a4364aa79a24ed917e385cf2335af0333db0adfd76d14619"
+  "revision": "d4081384383f22fe48042880449a02bfc72b95323070ba2c6cdbe14f89b7c3d1"
 }

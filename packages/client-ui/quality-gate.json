@@ -45,7 +45,8 @@
       "conversation-side-reference",
       "attention-question-draft",
       "conversation-find-history",
-      "message-tool-workspace"
+      "message-tool-workspace",
+      "original-attachment-reader"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -54,5 +55,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9365cb2d72719fef21833432bd5389f9ed9b16ce6248b77c61304221b9709bc5"
+  "revision": "ca1576848218927b53005188f9c2e93b8e86e513a81af19cb85a3355566dafcd"
 }
