@@ -29,18 +29,21 @@ afterEach(async () => {
   try { for (const close of closes.splice(0).reverse()) await close() }
   finally { vi.restoreAllMocks(); vi.unstubAllEnvs() }
 })
-async function fixture(kind: 'prompt' | 'message' = 'prompt', trigger?: Parameters<typeof formatAmuxTriggerNote>[0]) {
+async function fixture(kind: 'prompt' | 'message' = 'prompt', trigger?: Parameters<typeof formatAmuxTriggerNote>[0], thread = false) {
   const f = await paginatedFixture([], 'paginated', process.env.AGENTMUX_NATIVE_ADOPTION_COMPILED === '1'), key = kind === 'prompt' ? { kind, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'original-submission' } : { kind, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, messageId: 'original-submission' }
   closes.push(f.close)
-  const token = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor', sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: trigger ? 'queue-idle' as const : 'start-or-steer' as const, clientCorrelation: token }
+  const future = Boolean(trigger) && !thread
+  const token = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor', sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: future ? 'queue-idle' as const : 'start-or-steer' as const, clientCorrelation: token }
   const systemContext = trigger ? formatAmuxTriggerNote(trigger, 'Original Schedule guidance') : 'Private Core system context'
   const prompt = trigger ? composeAgentPrompt('Original user content', systemContext).text : systemContext + '\nOriginal user content'
   const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = { submissionId: 'original-submission', operationId: 'original-submission', inputKey: key, transport: 'native', acknowledged: true,
-    ...(trigger ? { futureIntent: { intentId: 'original-schedule', occurrenceAt: _historyFixtureEpoch(0, 0, 1) } } : {}),
-    intent: { run: f.session.run, ownerInstanceId: 'original-daemon', prompt, plan, execution: kind === 'prompt' && !trigger ? 'immediate' : 'default',
-      message: { userContent: 'Original user content', systemContext, ...(trigger ? {} : { authorHuman: true }) },
-      admissionIntent: kind === 'prompt' && !trigger ? { kind: 'native-conversation', source, expectedRun: f.session.run } : { kind: 'exact-condition', condition: { expectedRun: f.session.run, afterSubmissionId: null } } },
-    native: trigger ? { plan, outcome: 'admitted', queuedSubmissionId: 'original-queue-entry' } : { plan, outcome: 'admitted', turnId: turn } }
+    ...(future ? { futureIntent: { intentId: 'original-schedule', occurrenceAt: _historyFixtureEpoch(0, 0, 1) } } : {}),
+    intent: { run: f.session.run, ownerInstanceId: 'original-daemon', prompt, plan, execution: kind === 'prompt' && !future ? 'immediate' : 'default',
+      message: { userContent: 'Original user content', systemContext, ...(thread && trigger ? { declaredTrigger: trigger } : trigger ? {} : { authorHuman: true }) },
+      admissionIntent: thread ? { kind: 'session-conversation', expectedRun: f.session.run }
+        : kind === 'prompt' && !trigger ? { kind: 'native-conversation', source, expectedRun: f.session.run }
+        : { kind: 'exact-condition', condition: { expectedRun: f.session.run, afterSubmissionId: null } } },
+    native: future ? { plan, outcome: 'admitted', queuedSubmissionId: 'original-queue-entry' } : { plan, outcome: 'admitted', turnId: turn } }
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
   const checkpoint = (await f.client.conversationCheckpoint({ hostId: 'local', agentSessionId: key.agentSessionId })).checkpoint
@@ -85,6 +88,29 @@ it('keeps a typed trigger confined to its original frozen input', async () => {
   const changed = await check(edited, f.admission)
   expect(changed.conversation?.adoptedInput).toBeUndefined()
   expect(changed.contentParts).toEqual(edited.contentParts)
+})
+
+it('adopts the frozen Thread calendar trigger on its exact native input', async () => {
+  const f = await fixture('prompt', 'calendar', true)
+  const admission = f.admission, intent = admission.intent!
+  await appendFile(f.transcriptPath, jsonl([f.native()]))
+  const { items: [item] } = await f.client.sessionHistoryPage(f.key.agentSessionId)
+  expect(item?.conversation?.adoptedInput).toEqual({ key: f.key, trigger: 'calendar' })
+
+  await f.capture()
+  const { snapshot } = await f.read()
+  expect(snapshot.units).toHaveLength(1)
+  expect(snapshot.units[0]?.records).toHaveLength(2)
+  expect(projectConversationWindow(snapshot).inputs).toMatchObject([{ declaredTrigger: 'calendar', content: intent.prompt }])
+
+  const ref = { hostId: 'local', agentSessionId: f.key.agentSessionId }
+  const { declaredTrigger: _trigger, ...manualMessage } = intent.message!
+  const manual = { ...admission, intent: { ...intent, message: manualMessage } }
+  const read = (candidate: typeof admission | typeof manual) => async () =>
+    ({ agentSessionId: ref.agentSessionId, run: f.key.expectedRun, admission: candidate })
+  expect((await confirmNativeInputAdoption(item!, ref, source, read(manual))).conversation?.adoptedInput).toEqual({ key: f.key })
+  const edited = { ...item!, contentParts: [{ kind: 'text' as const, text: intent.prompt + ' (edited)' }] }
+  expect((await confirmNativeInputAdoption(edited, ref, source, read(admission))).conversation?.adoptedInput).toBeUndefined()
 })
 
 it('confirms canonical native metadata against the original durable claim and makes one native event with complete immutable submission detail', async () => {

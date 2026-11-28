@@ -227,6 +227,13 @@ it('dispatches an Agent arrangement to its acknowledged successor Session', asyn
     now += 5_000
     await manager.check(now, schedule.loopId)
     expect((await rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toMatchObject({ targetAgentId: agentId, lastOutcome: 'sent' })
+    const recorded = await f.client.readAgentSessionHistory({ hostId: 'local', agentSessionId: 'successor', source: 'captured', kind: 'user-message' })
+    expect(recorded.userMessages).toMatchObject([{ content: 'Work for the same Agent', declaredTrigger: 'calendar' }])
+    const submissionId = moteScheduleInputOperationId(schedule.loopId, schedule.nextCheckAt)
+    const original = await f.client.inspectAgentPromptSubmission({
+      kind: 'prompt', agentSessionId: 'successor', expectedRun: { runId: 'run-successor' }, submissionId
+    })
+    expect(original?.admission?.intent?.message?.declaredTrigger).toBe('calendar')
     expect(launch).not.toHaveBeenCalled()
   } finally {
     rpc?.dispose()
