@@ -51,7 +51,9 @@ import type { ConversationReadApi } from '../../../shared/conversation-read'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { focusLanesByContext, uniqueFocusLane, type FocusHierarchyFacts, type FocusProjectLane } from '../lib/focus-project-lanes'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
-import { FOCUS_WINDOW_HOURS, HOUR_MS, focusTimePosition, focusTimeSegments, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusTimeSegment, type FocusTimeWindow } from '../lib/focus-time-window'
+import { FOCUS_WINDOW_HOURS, HOUR_MS, focusTimeSegments, focusTimeWindow, focusWheelTimeDelta, focusWindowLabel, focusWorkSegment, type FocusTimeSegment, type FocusTimeWindow } from '../lib/focus-time-window'
+import { timePosition as focusTimePosition } from '../lib/timeline-scale'
+import { TimelineGrid, TimelineRuler } from './TimelineRuler'
 
 const ThemeStatusPresenceRunningIcon = semanticIconComponent('status.presence-running')
 const ThemeConversationMixedIcon = semanticIconComponent('conversation.mixed')
@@ -1047,9 +1049,6 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     for (const label of labels) observer.observe(label, { box: 'border-box' })
     return () => { active = false; observer.disconnect() }
   }, [documentVisible, mode, tickLabels, time, range, ticks])
-  const gridPaths = useMemo(() => (['major', 'short', 'shorter', 'fine'] as const).map(tier => ({ tier,
-    path: ticks.filter(tick => tick.tier === tier).map(tick => `M${focusTimePosition(tick.instant, range)} 0V1`).join(' ')
-  })), [ticks, range])
   const position = focusTimePosition(now, range)
   const previewRecordStart = preview?.records ? Math.min(...preview.records.map(record => record.recordedAt!)) : undefined
   const previewRecordEnd = preview?.records ? Math.max(...preview.records.map(record => record.recordedAt!)) : undefined
@@ -1129,11 +1128,15 @@ export const RecentFocusTimeline = memo(function RecentFocusTimeline({ entries, 
     {dateError ? <p className="recent-focus__date-error" role="status">{dateError}</p> : null}
     {mode !== 'collapsed' ? <div ref={viewportRef} className="recent-focus__viewport">
       <div className="recent-focus__canvas">
-        <svg className="recent-focus__grid" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">{gridPaths.filter(item => item.path).map(item => <path key={item.tier} data-tier={item.tier} d={item.path} vectorEffect="non-scaling-stroke" />)}</svg>
-        <div className="recent-focus__ruler" aria-label="Focus time ruler"><span className="recent-focus__gutter" title={time.zone}>Context</span><div className="recent-focus__time-scale" title={`Scroll horizontally or Shift+scroll to browse time · ${time.zone}`}>{ticks.map(tick => {
-          const position = focusTimePosition(tick.instant, range)
-          return <span key={tick.instant} className="recent-focus__tick" data-tier={tick.tier} data-tick-at={tick.instant} title={time.detailed(tick.instant)} style={{ left: `${position}%` }}>{tickLabels.has(tick.instant) ? <time dateTime={new Date(tick.instant).toISOString()}>{time.minuteClock(tick.instant)}{tick.repeated ? <small>{focusUtcOffset(tick.offset)}</small> : null}</time> : null}</span>
-        })}{position >= 0 && position <= 100 ? <span className="recent-focus__playhead recent-focus__playhead--ruler" data-now={now} style={{ left: `${position}%` }} aria-label={`Current time ${clock(now)}`} /> : null}</div></div>
+        <TimelineGrid window={range} ticks={ticks} className="recent-focus__grid" />
+        <div className="recent-focus__ruler" aria-label="Focus time ruler">
+          <span className="recent-focus__gutter" title={time.zone}>Context</span>
+          <TimelineRuler window={range} ticks={ticks} className="recent-focus__time-scale" tickClassName="recent-focus__tick"
+            title={`Scroll horizontally or Shift+scroll to browse time · ${time.zone}`} describe={tick => time.detailed(tick.instant)}
+            label={tick => tickLabels.has(tick.instant) ? <>{time.minuteClock(tick.instant)}{tick.repeated ? <small>{focusUtcOffset(tick.offset)}</small> : null}</> : null}>
+            {position >= 0 && position <= 100 ? <span className="recent-focus__playhead recent-focus__playhead--ruler" data-now={now} style={{ left: `${position}%` }} aria-label={`Current time ${clock(now)}`} /> : null}
+          </TimelineRuler>
+        </div>
         <div className="recent-focus__tracks">
           {projects.map(project => <FocusTimeProject key={project.key} project={project} registered={registeredProjects.has(project.key)} currentContext={currentContext} onCurrentPresence={onCurrentPresence} onEvent={inspectEvent} onEventChanged={eventChanged} messagesByTrack={messagesByTrack} messagesByReference={messagesByReference} recordedMessageTracks={recordedMessageTracks} workByReference={workByReference} observeWork={nativeWindow.observeWork} observing={documentVisible} window={range} now={now} scaleWidth={scaleWidth} lanesByContext={lanesByContext} time={time} onSelect={selectContext} onPreview={inspectMessage} onDismiss={dismissMessage} onInspect={inspectObservation} onInspectWork={inspectWorkObservation} />)}
         </div>

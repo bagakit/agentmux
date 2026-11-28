@@ -1,5 +1,7 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { IconButton } from '@agentmux/client-ui/components/IconButton'
+import { ModalContent, ModalPortal, ModalRoot, Title as ModalTitle } from '@agentmux/client-ui/components/Modal'
 import { formatDuration } from '@agentmux/client-ui/conversation-time'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
@@ -7,10 +9,12 @@ import type { GoalPlanReviewer } from '@agentmux/demand/goal-plan'
 import type { DemandRecord } from '../lib/global-demand-board'
 import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { api } from '../lib/api'
+import { timePosition, type TimeWindow } from '../lib/timeline-scale'
 import type { GoalPlanNodeView, GoalPlanReadingTarget, GoalPlanReveal } from './GoalPlanGraph'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { markWindowOverlayDismissal, wasWindowOverlayDismissed } from './WindowOverlayHost'
 import { GoalPlanMark, goalPlanRevisionPresentation, goalPlanStateLabel } from './GoalPlanState'
+import { TimelineGrid, TimelineRuler, type TimelineTick } from './TimelineRuler'
 
 export type GoalTimelineOriginal = { kind: 'start' | 'delegation'; operationId: string }
   | { kind: 'confirmation'; revision: number; at: number }
@@ -33,7 +37,13 @@ const eventTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', time
 const unknownActor = 'Unknown author'
 const format = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+const seconds = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
 const Disclosure = semanticIconComponent('navigation.disclosure')
+const ZoomIn = semanticIconComponent('action.zoom-in')
+const ZoomOut = semanticIconComponent('action.zoom-out')
+const Expand = semanticIconComponent('layout.expand')
+const Collapse = semanticIconComponent('layout.collapse')
+const TIME_ZOOM_LEVELS = [1, 2, 4, 8, 16] as const
 
 function participantIdentity(author: Pick<GoalPlanReviewer, 'kind' | 'id'> | undefined) {
   if (!author || author.kind === 'agent') return undefined
@@ -267,17 +277,48 @@ function inlineMilestoneTag(points: readonly { event: TimelineEvent; position: n
 }
 
 /** Place colliding points on separate lanes without changing their time coordinates. */
-function timelinePoints(events: TimelineEvent[], offset: (at: number) => number) {
+function timelinePoints(events: TimelineEvent[], offset: (at: number) => number, plotWidth: number) {
   const lastPosition: number[] = []
+  const hitWidth = 26 / Math.max(1, plotWidth) * 100
   const points = [...events].sort((left, right) => left.at - right.at).map(event => {
     const position = offset(event.at)
-    // Nine percent of the minimum plot width leaves room for a 24px hit target.
-    const free = lastPosition.findIndex(last => position - last >= 9)
+    const free = lastPosition.findIndex(last => position - last >= hitWidth)
     const lane = free === -1 ? lastPosition.length : free
     lastPosition[lane] = position
     return { event, position, lane }
   })
   return { points, lanes: Math.max(1, lastPosition.length) }
+}
+
+function goalTimelineTicks(window: TimeWindow, zoom: number, plotWidth: number, label: Intl.DateTimeFormat): TimelineTick[] {
+  const { start, end } = window, span = end - start
+  const intervals = span < 60_000 ? 1 : span < 120_000 ? 1 : span < 180_000 ? 2 : 3
+  const labelSpacing = label === format ? 138 : label === seconds ? 96 : 80
+  const count = Math.min(intervals * zoom, Math.max(1, Math.floor(plotWidth / labelSpacing)))
+  const ticks: TimelineTick[] = [{ instant: start, tier: 'major', edge: 'start' }]
+  for (let index = 1; index < count; index++) {
+    const instant = Math.round(start + span * index / count)
+    const text = label.format(instant)
+    if (text !== label.format(ticks[ticks.length - 1]!.instant) && text !== label.format(end)) ticks.push({ instant, tier: 'major' })
+  }
+  if (label.format(start) !== label.format(end)) ticks.push({ instant: end, tier: 'major', edge: 'end' })
+  return ticks
+}
+
+function timeViewportWidth(scroller: HTMLDivElement) {
+  const gutter = scroller.querySelector<HTMLElement>('.goal-execution-time__axis-label')
+  return Math.max(1, scroller.clientWidth - (gutter?.offsetWidth ?? 0))
+}
+
+function keepTimelinePointVisible(viewport: HTMLDivElement, point: HTMLElement) {
+  const ruler = viewport.querySelector('.goal-execution-time__axis')?.getBoundingClientRect()
+  const bounds = viewport.getBoundingClientRect()
+  const visibleTop = ruler?.bottom ?? bounds.top
+  const visibleBottom = bounds.top + viewport.clientHeight - 4
+  const row = point.closest('[data-goal-time-row]')?.getBoundingClientRect()
+  const { top, bottom } = row && row.height <= visibleBottom - visibleTop ? row : point.getBoundingClientRect()
+  if (bottom > visibleBottom) viewport.scrollTop += bottom - visibleBottom
+  else if (top < visibleTop) viewport.scrollTop += top - visibleTop
 }
 
 export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpenRecord }: {
@@ -286,12 +327,106 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   onOpenRecord: (target: GoalTimelineOriginal, restoreFocus: () => void) => boolean
 }) {
   const timeline = useRef<HTMLElement>(null), detail = useRef<HTMLHeadingElement>(null)
+  const fullscreenButton = useRef<HTMLButtonElement>(null), exitButton = useRef<HTMLButtonElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const scrollReading = useRef<{ center: number; top: number } | null>(null)
+  const restoreFullscreenFocus = useRef(true)
   const detailsId = useId()
   const [openEvent, setOpenEvent] = useState<OpenEvent | null>(null)
   const [sourceUnavailable, setSourceUnavailable] = useState(false)
+  const [zoom, setZoom] = useState(0)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [inlineHeight, setInlineHeight] = useState(0)
+  const [plotWidth, setPlotWidth] = useState(0)
+  const restoreScroll = useCallback(() => {
+    const element = scroller.current, reading = scrollReading.current
+    if (!element || !reading) return
+    const viewport = timeViewportWidth(element)
+    const width = element.scrollWidth - element.clientWidth + viewport
+    element.scrollLeft = reading.center * width - viewport / 2
+    element.scrollTop = reading.top
+  }, [])
+  const attachScroller = useCallback((element: HTMLDivElement | null) => {
+    scroller.current = element
+    if (element) restoreScroll()
+  }, [restoreScroll])
+  const observePlot = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setPlotWidth(entry.contentRect.width)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  useLayoutEffect(restoreScroll, [restoreScroll, zoom])
   useLayoutEffect(() => {
-    if (openEvent) detail.current?.focus()
-  }, [openEvent])
+    if (openEvent) {
+      detail.current?.focus()
+      if (fullscreen && scroller.current && openEvent.trigger.isConnected) keepTimelinePointVisible(scroller.current, openEvent.trigger)
+    }
+  }, [openEvent, fullscreen])
+
+  function rememberScroll() {
+    const element = scroller.current
+    if (!element) return
+    const viewport = timeViewportWidth(element)
+    const width = element.scrollWidth - element.clientWidth + viewport
+    scrollReading.current = { center: (element.scrollLeft + viewport / 2) / width, top: element.scrollTop }
+  }
+  function changeZoom(next: number) {
+    rememberScroll()
+    if (next === 0 && scrollReading.current) scrollReading.current.center = 0
+    setZoom(next)
+  }
+  function changeFullscreen(next: boolean, returnFocus = true) {
+    rememberScroll()
+    if (next) setInlineHeight(timeline.current?.offsetHeight ?? 0)
+    restoreFullscreenFocus.current = returnFocus
+    setFullscreen(next)
+  }
+  function readTarget(selection: GoalPlanReveal) {
+    if (fullscreen) changeFullscreen(false, false)
+    onSelect(selection)
+  }
+  function present(content: ReactNode) {
+    return <ModalRoot open={fullscreen} onOpenChange={changeFullscreen}>
+      {fullscreen ? <>
+        <div style={{ height: inlineHeight }} aria-hidden="true" />
+        <ModalPortal>
+          <ModalContent className="goal-timeline-fullscreen" aria-describedby={undefined}
+            onOpenAutoFocus={event => {
+              event.preventDefault()
+              restoreScroll()
+              const focus = openEvent ? detail.current : exitButton.current
+              focus?.focus({ preventScroll: true })
+            }}
+            onCloseAutoFocus={event => {
+              event.preventDefault()
+              if (restoreFullscreenFocus.current) fullscreenButton.current?.focus({ preventScroll: true })
+            }}
+            onEscapeKeyDown={event => {
+              if (openEvent) { event.preventDefault(); closeEvent() }
+            }}>
+            <ModalTitle className="goals-visually-hidden">Execution timeline for {demand.title}</ModalTitle>
+            {content}
+          </ModalContent>
+        </ModalPortal>
+      </> : content}
+    </ModalRoot>
+  }
+
+  function toolbar(zoomable: boolean) {
+    return <div className="goal-execution-time__tools" role="group" aria-label="Timeline view">
+      {zoomable ? <>
+        <IconButton type="button" aria-label="Zoom out timeline" title="Zoom out" disabled={zoom === 0} onClick={() => changeZoom(zoom - 1)}><ZoomOut size={14} /></IconButton>
+        <Button type="button" aria-label="Fit timeline to window" title="Fit timeline to window" onClick={() => changeZoom(0)}>Fit</Button>
+        <IconButton type="button" aria-label="Zoom in timeline" title="Zoom in" disabled={zoom === TIME_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(zoom + 1)}><ZoomIn size={14} /></IconButton>
+      </> : null}
+      {fullscreen
+        ? <IconButton ref={exitButton} type="button" aria-label="Exit full screen" title="Exit full screen (Esc)" onClick={() => changeFullscreen(false)}><Collapse size={14} /></IconButton>
+        : <IconButton ref={fullscreenButton} type="button" aria-label="Open timeline full screen" title="Full screen" onClick={() => changeFullscreen(true)}><Expand size={14} /></IconButton>}
+    </div>
+  }
 
   function eventButton(row: Row, event: TimelineEvent, style?: CSSProperties) {
     return <TimelineEventButton key={event.id} event={event} style={style} detailsId={detailsId}
@@ -334,11 +469,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     const restoreFocus = () => restoreEvent(openEvent)
     function openOriginal() {
       if (target && !reading.original) {
-        onSelect({ target: { ...target, ...(event.reviewOperationId ? { reviewOperationId: event.reviewOperationId } : {}) }, trigger, restoreFocus })
+        readTarget({ target: { ...target, ...(event.reviewOperationId ? { reviewOperationId: event.reviewOperationId } : {}) }, trigger, restoreFocus })
       } else if (!original || !onOpenRecord(original, restoreFocus)) {
         setSourceUnavailable(true)
         return
-      }
+      } else if (fullscreen) changeFullscreen(false, false)
       setOpenEvent(null)
     }
     return <section className="goal-execution-time__detail" id={detailsId} aria-labelledby={detailsId + '-title'} onKeyDown={e => {
@@ -392,10 +527,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     )
   )
   if (receiptOnly) {
-    return <section ref={timeline} tabIndex={-1} className="goal-execution-time goal-execution-time--receipts" aria-label="Execution timeline" data-goal-execution-time>
+    return present(<section ref={timeline} tabIndex={-1} className="goal-execution-time goal-execution-time--receipts" aria-label="Execution timeline" data-goal-execution-time>
       <header className="goal-execution-time__header">
-        <h3>Execution timeline</h3>
+        <div className="goal-execution-time__title"><h3>Execution timeline</h3>{fullscreen ? <span className="goal-execution-time__goal" title={demand.title}>{demand.title}</span> : null}</div>
         {hasParticipant ? <span className="goal-execution-time__participation-key">User or device</span> : null}
+        {toolbar(false)}
       </header>
       {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
       <div className="goal-execution-time__receipt-groups">
@@ -405,20 +541,21 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         </div>)}
       </div>
       {eventDetail}
-    </section>
+    </section>)
   }
-  const rawTicks = !hasTimes ? [] : span < 60_000 ? [start] : span < 120_000 ? [start, end]
-    : span < 180_000 ? [start, start + span / 2, end]
-    : [start, start + span / 3, start + span * 2 / 3, end]
-  const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString() ? clock : format
-  const ticks = rawTicks.filter((at, index, list) =>
-    index === 0 || index === list.length - 1 || tickFormat.format(at) !== tickFormat.format(list[index - 1]!)
-  )
-  const offset = (at: number) => (at - start) / Math.max(1, end - start) * 100
-  return <section ref={timeline} tabIndex={-1} className="goal-execution-time" aria-label="Execution timeline" data-goal-execution-time>
+  const window = { start, end }
+  const scale = TIME_ZOOM_LEVELS[zoom]!
+  const tickFormat = hasTimes && new Date(start).toDateString() === new Date(end).toDateString()
+    ? span / scale < 60_000 ? seconds : clock
+    : format
+  const measuredWidth = plotWidth || 260 * scale
+  const ticks = hasTimes ? goalTimelineTicks(window, scale, measuredWidth, tickFormat) : []
+  const offset = (at: number) => timePosition(at, window)
+  return present(<section ref={timeline} tabIndex={-1} className="goal-execution-time" aria-label="Execution timeline" data-goal-execution-time>
     <header className="goal-execution-time__header">
       <div className="goal-execution-time__title">
         <h3>Execution timeline</h3>
+        {fullscreen ? <span className="goal-execution-time__goal" title={demand.title}>{demand.title}</span> : null}
         {hasTimes && span > 0 ? <span className="goal-execution-time__window" data-goal-time-span>{formatTimelineSpan(span)} span</span> : null}
       </div>
       {hasObserved || hasPlanned || hasParticipant ? <div className="goal-execution-time__legend">
@@ -426,42 +563,54 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         {hasPlanned ? <span className="goal-execution-time__key goal-execution-time__key--planned">Planned</span> : null}
         {hasParticipant ? <span className="goal-execution-time__participation-key">User or device</span> : null}
       </div> : null}
+      {hasTimes ? toolbar(span >= 1000) : null}
     </header>
     {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
-    <div className="goal-execution-time__scroll"><div className="goal-execution-time__rows" data-timed={hasTimes || undefined}>
-      <div className="goal-execution-time__row goal-execution-time__axis"><span>Task and attempt</span>
-        <div className="goal-execution-time__ticks">{hasTimes ? ticks.map((at, index) => {
-          const edge = index === 0 ? 'start' : index === ticks.length - 1 ? 'end' : undefined
-          return <time key={at} dateTime={new Date(at).toISOString()} title={format.format(at)}
-            data-goal-tick-edge={edge} style={edge ? undefined : { left: `${offset(at)}%` }}>{tickFormat.format(at)}</time>
-        }) : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}</div></div>
+    <div ref={attachScroller} className="goal-execution-time__scroll" tabIndex={0} role="region" aria-label="Timeline tracks">
+      <div className="goal-execution-time__rows" data-timed={hasTimes || undefined} style={{ '--goal-time-zoom': scale } as CSSProperties}>
+      {hasTimes ? <TimelineGrid window={window} ticks={ticks} className="goal-execution-time__grid" /> : null}
+      <div className="goal-execution-time__row goal-execution-time__axis">
+        <span className="goal-execution-time__axis-label">Task and attempt</span>
+        {hasTimes ? <TimelineRuler window={window} ticks={ticks} className="goal-execution-time__ticks" tickClassName="goal-execution-time__tick"
+          title={zoom ? 'Scroll horizontally or use Shift+scroll to browse time' : undefined}
+          scaleRef={observePlot} describe={tick => eventTime.format(tick.instant)} label={tick => tickFormat.format(tick.instant)} />
+          : <span className="goal-execution-time__unrecorded">No schedule or execution times</span>}
+      </div>
       {rows.map(row => {
         const { target, active: activity } = row
         const active = target && selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal
         const item = target && byId.get(target.nodeId)
         const previous = Boolean(target?.attemptId && item?.delegation?.operationId !== target.attemptId)
         const state = row.ticket ? 'Ticket' : previous ? 'Previous attempt' : item ? goalPlanStateLabel(item) : undefined
-        const attempt = row.number && row.number > 1 ? `Attempt ${row.number}` : undefined
+        const attempt = row.number && (previous || row.number > 1) ? `Attempt ${row.number}` : undefined
         const duration = activity && formatDuration(activity.to - activity.from)
         const activityDetails = activity && `Observed activity · ${duration} · ${format.format(activity.from)} – ${format.format(activity.to)}`
         const marker = <>
           {item && !previous ? <GoalPlanMark item={item} /> : null}
-          <span><strong>{row.title}</strong>{target ? <Disclosure className="goal-execution-time__open" size={11} aria-hidden="true" /> : null}
+          <span className="goal-execution-time__task-copy">
+            <span className="goal-execution-time__task-name"><strong>{row.title}</strong>
+              {target ? <Disclosure className="goal-execution-time__open" size={11} aria-hidden="true" /> : null}
+            </span>
             {state || attempt ? <small>{[state, attempt].filter(Boolean).join(' · ')}</small> : null}
             {duration ? <small className="goal-execution-time__activity-focus" aria-hidden="true">{duration} observed</small> : null}</span>
         </>
-        const { points, lanes } = timelinePoints(row.events, offset)
+        const { points, lanes } = timelinePoints(row.events, offset, measuredWidth)
         const spanWidth = points.length >= 2 ? points.at(-1)!.position - points[0]!.position : 0
-        const tag = inlineMilestoneTag(points, Boolean(activity || row.planned))
+        const last = points.at(-1)?.event
+        const tag = previous && !last?.kind && !last?.participant ? null : inlineMilestoneTag(points, Boolean(activity || row.planned))
         const title = [`Read ${row.title}`, state, attempt, activityDetails].filter(Boolean).join(' · ')
-        function selectRow(trigger: HTMLButtonElement) { if (target) onSelect({ target, trigger }) }
+        function selectRow(trigger: HTMLButtonElement) {
+          if (!target) return
+          const key = timelineRowKey(row)
+          const restoreFocus = fullscreen ? () => timeline.current?.querySelector<HTMLElement>(`[data-goal-time-row-key="${CSS.escape(key)}"] [data-goal-time-open]`)?.focus() : undefined
+          readTarget({ target, trigger, ...(restoreFocus ? { restoreFocus } : {}) })
+        }
         return <div className={`goal-execution-time__row${target ? ' goal-execution-time__row--action' : ''}`} key={timelineRowKey(row)}
-          data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} tabIndex={-1}>
+          data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
           {target ? <button className="goal-execution-time__task" type="button" data-goal-time-open aria-pressed={Boolean(active)}
-            aria-label={title} title={activityDetails} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
+            aria-label={title} title={activityDetails ?? title} onClick={e => selectRow(e.currentTarget)}>{marker}</button>
             : <div className="goal-execution-time__task">{marker}</div>}
           {row.events.length || activity || row.planned ? <div className="goal-execution-time__track" style={{ '--goal-event-lanes': lanes } as CSSProperties}>
-            {ticks.slice(1, -1).map(at => <span className="goal-execution-time__guide" key={at} style={{ left: `${offset(at)}%` }} aria-hidden="true" />)}
             {spanWidth > 0.5 ? <span className="goal-execution-time__span" data-goal-time-outcome={timelineRowOutcome(row.events)}
               style={{ left: `${points[0]!.position}%`, width: `${spanWidth}%` }} aria-hidden="true" /> : null}
             {target ? <button className="goal-execution-time__track-open" type="button" tabIndex={-1} aria-label={title}
@@ -484,5 +633,5 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       })}
     </div></div>
     {eventDetail}
-  </section>
+  </section>)
 }

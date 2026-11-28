@@ -1,7 +1,8 @@
 import type { AgentFocusHistoryIdentity } from './agent-focus'
 import type { AgentTimelineItem, AgentTimelineSnapshot, AgentWorkHistoryProjection } from '@agentmux/core'
 import { projectAgentWorkHistory } from '@agentmux/core/timeline'
-import { focusTimePosition, type FocusTimeWindow } from './focus-time-window'
+import type { FocusTimeWindow } from './focus-time-window'
+import { timePosition } from './timeline-scale'
 
 export const EMPTY_FOCUS_WORK_ITEMS: readonly AgentTimelineItem[] = []
 export const MAX_FOCUS_WORK_RECORDS = 200
@@ -70,7 +71,7 @@ export function projectFocusWorkHistory(
 export function clipFocusWorkInterval(segment: FocusWorkInterval, window: FocusTimeWindow, now: number) {
   const through = segment.end === 'current' ? now : segment.endAt ?? segment.startAt
   if (segment.startAt > Math.min(now, window.end) || through < window.start) return null
-  const left = focusTimePosition(Math.max(window.start, segment.startAt), window)
-  const right = focusTimePosition(Math.min(window.end, through), window)
+  const left = timePosition(Math.max(window.start, segment.startAt), window)
+  const right = timePosition(Math.min(window.end, through), window)
   return { left, width: Math.max(0, right - left), through }
 }
