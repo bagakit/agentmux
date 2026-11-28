@@ -6,6 +6,7 @@ import { inputImageMatches } from './agent-input-resource.js'
 import { fileUploadRevision } from './public-rpc-files.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { parseAgentMuxMessageFrame, parseAgentMuxMessagePrefix } from './agent-message-render.js'
+import { channelInputMessageId } from './agent-message-input.js'
 import { readAmuxTriggerNote } from './amux-protocol-definition.js'
 import type { ConversationRef } from './conversation.js'
 import type { ConversationNativeInputImage } from './conversation-stream.js'
@@ -40,18 +41,22 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   const original = item.conversation ? { ...item, conversation } : item
   const text = item.kind === 'user-message' && item.contentParts[0]?.kind === 'text' ? item.contentParts[0].text : undefined
   const frame = readTextClaim && text !== undefined ? parseAgentMuxMessageFrame(text) : undefined
-  const messageId = frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : undefined
-  if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim && frame?.kind === 'content') {
+  const channelMid = readTextClaim && text !== undefined ? channelInputMessageId(text) : undefined
+  const messageId = frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : channelMid
+  if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim) {
     let claim: AgentPromptSubmissionRecord | null
     try { claim = await readTextClaim(messageId, text) }
     catch { signal?.throwIfAborted(); claim = null }
     signal?.throwIfAborted()
     const admission = claim?.admission, intent = admission?.intent, key = admission?.inputKey
     const message = intent?.message
-    const authorMatches = frame.declaredHumanMessageId !== undefined
+    const managedMessage = key?.kind === 'message' && key.messageId === messageId
+    const authorMatches = channelMid !== undefined
+      ? managedMessage && message?.authorExternal !== undefined && message.authorHuman === undefined && message.authorAgentSessionId === undefined
+      : frame?.declaredHumanMessageId !== undefined
       ? message?.authorHuman === true && message.authorAgentSessionId === undefined && message.authorExternal === undefined
-      : key?.kind === 'message' && key.messageId === messageId && typeof message?.authorAgentSessionId === 'string' &&
-        message.authorAgentSessionId === frame.declaredAgentSessionId && message.authorHuman === undefined && message.authorExternal === undefined
+      : managedMessage && typeof message?.authorAgentSessionId === 'string' &&
+        message.authorAgentSessionId === frame?.declaredAgentSessionId && message.authorHuman === undefined && message.authorExternal === undefined
     const adopted = key && key.agentSessionId === ref.agentSessionId &&
       claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId && !admission?.notApplied &&
       (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&

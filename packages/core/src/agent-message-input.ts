@@ -26,6 +26,21 @@ const CONVERSATION_NOTE: Readonly<Record<string, string>> = {
   group: getAmuxProtocolTemplate('channel-input', 'group')
 }
 
+const channelMidTemplate = getAmuxProtocolTemplate('channel-input', 'mid')
+const channelMidSlot = '{{mid}}'
+const channelMidStart = '<amux>\n' + channelMidTemplate.slice(0, channelMidTemplate.indexOf(channelMidSlot))
+const channelMidEnd = channelMidTemplate.slice(channelMidTemplate.indexOf(channelMidSlot) + channelMidSlot.length)
+
+/** Locator for the original claim only. An authored copy of this line carries no authority. */
+export function channelInputMessageId(wire: string): string | undefined {
+  if (!wire.startsWith(channelMidStart)) return
+  const firstLineEnd = wire.indexOf('\n', channelMidStart.length)
+  if (firstLineEnd < 0) return
+  const line = wire.slice(channelMidStart.length, firstLineEnd)
+  const id = line.slice(0, line.length - channelMidEnd.length)
+  if (line.endsWith(channelMidEnd) && /^[A-Za-z0-9_-]+$/u.test(id)) return id
+}
+
 function reminder(envelope: AgentMuxMessageEnvelope, body: AgentMessageInputRepresentation['body'], quote: AgentMessageInputRepresentation['quote'],
   conversationKind?: ConnectionIngressMessage['conversationKind'], moteReply?: MoteChatReplyReference, moteGroup?: MoteGroupInputGuidance): string {
   const note = conversationKind === undefined ? undefined : CONVERSATION_NOTE[conversationKind]
