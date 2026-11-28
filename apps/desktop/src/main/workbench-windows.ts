@@ -98,7 +98,8 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     })
     main.webContents.on('render-process-gone', () => this.departRenderer())
     main.on('focus', () => this.nativeFocused({ windowId: this.mainId, documentGeneration: this.mainGeneration }, main))
-    for (const event of ['blur', 'show', 'hide', 'minimize', 'restore', 'resize', 'move'] as const) (main.on as (event: string, listener: () => void) => BrowserWindow)(event, () => this.changed())
+    main.on('blur', () => this.nativeBlurred(main))
+    for (const event of ['show', 'hide', 'minimize', 'restore', 'resize', 'move'] as const) (main.on as (event: string, listener: () => void) => BrowserWindow)(event, () => this.changed())
   }
 
   setNativeOwner(owner: WorkbenchNativeWindowOwner): () => void {
@@ -165,8 +166,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
         return this.finish(operation, 'rejected', 'The exact original window document is unavailable for this action.')
       }
       operation.windowId = this.mainId; operation.documentGeneration = this.mainGeneration
-      this.focusNative(this.main)
-      return this.finish(operation, this.main.isFocused() ? 'confirmed' : 'unknown', this.main.isFocused() ? null : 'Native focus has not been confirmed. Original input remains available.')
+      return this.focusWindow(this.main, operation, requested.documentGeneration)
     }
     const record = this.windows.get(requested.windowId)
     operation.windowId = requested.windowId; operation.documentGeneration = requested.documentGeneration
@@ -174,35 +174,36 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
       return this.finish(operation, 'rejected', 'This exact native window document is no longer current. Original workfaces and Agents remain.')
     }
     if (method === 'app.window.return') return this.returnWindow(record, operation)
-    return this.focusChildWindow(record, record.native, operation, requested.documentGeneration)
+    return this.focusWindow(record.native, operation, requested.documentGeneration, record)
   }
 
-  private async focusChildWindow(record: ManagedWindow, native: BrowserWindow, operation: AppWindowOperation, generation: string): Promise<AppWindowPage> {
+  private async focusWindow(native: BrowserWindow, operation: AppWindowOperation, generation: string, record?: ManagedWindow): Promise<AppWindowPage> {
     const focus: WindowFocusObservation = { operation, native, observing: true, nativeFocused: false, rendererApplied: false,
-      current: () => this.rendererAvailable && !this.disposed && this.windows.get(record.windowId) === record &&
-        record.generation === generation && record.native === native && record.phase !== 'returning' && !native.isDestroyed() }
+      current: () => this.rendererAvailable && !this.disposed && !native.isDestroyed() && (record
+        ? this.windows.get(record.windowId) === record && record.generation === generation && record.native === native && record.phase !== 'returning'
+        : this.mainGeneration === generation) }
     this.focusNative(native, focus)
     focus.nativeFocused ||= native.isFocused()
-    const settle = (response: WorkbenchWindowResponse) => {
-      focus.rendererApplied = response.outcome === 'applied'
+    const settle = (response?: WorkbenchWindowResponse) => {
+      focus.rendererApplied = response?.outcome === 'applied'
       const confirmed = this.hasWindowFocus(focus)
-      const message = response.message ?? (confirmed ? null : 'Native focus has not been confirmed for this original action. Original input remains available.')
+      const message = response?.message ?? (confirmed ? null : 'Native focus has not been confirmed for this original action. Original input remains available.')
       return this.finish(operation, confirmed ? 'confirmed' : 'unknown', message)
     }
+    const publish = async (response?: WorkbenchWindowResponse) => {
+      try { return await settle(response) }
+      finally {
+        // Only native evidence acquired before publication can join a delayed child ACK.
+        focus.observing = false
+        if (this.windowFocus === focus && (!focus.nativeFocused || response?.outcome !== 'unconfirmed')) this.windowFocus = null
+      }
+    }
+    if (!record) return publish()
     const initial: Promise<AppWindowPage> = this.request(record, { action: 'focus' }, async late => {
-      // Finish the first journal observation before reconciling its delayed ACK.
       await initial
       try { await settle(late) }
       finally { if (this.windowFocus === focus) this.windowFocus = null }
-    }).then(async response => {
-      try { return await settle(response) }
-      finally {
-        // Later native focus is a current window observation. Only evidence
-        // already acquired during this action can join its delayed ACK.
-        focus.observing = false
-        if (this.windowFocus === focus && (!focus.nativeFocused || response.outcome !== 'unconfirmed')) this.windowFocus = null
-      }
-    })
+    }).then(publish)
     return initial
   }
 
@@ -254,7 +255,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
       this.mayClose.delete(window.id)
     })
     window.on('focus', () => this.nativeFocused({ windowId: record.windowId, documentGeneration: generation }, window))
-    window.on('blur', () => { if (this.windowFocus?.native === window) this.windowFocus = null; this.changed() })
+    window.on('blur', () => this.nativeBlurred(window))
     for (const event of ['show', 'hide', 'minimize', 'restore'] as const) (window.on as (event: string, listener: () => void) => BrowserWindow)(event, () => this.changed())
     let geometrySave: ReturnType<typeof setTimeout> | undefined
     const resized = () => {
@@ -642,6 +643,10 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
         ...(Object.hasOwn(record, 'returnContext') ? { returnContext: record.returnContext } : {}) })) }); return true }
     catch (error) { this.warn(`Window arrangement persistence is unconfirmed. Original work remains. ${String(error)}`); return false }
   }
+  private nativeBlurred(native: BrowserWindow): void {
+    if (this.windowFocus?.native === native) this.windowFocus = null
+    this.changed()
+  }
   private nativeFocused(scope: WorkbenchWindowDocument, native: BrowserWindow): void {
     const current = native === this.main ? scope.windowId === this.mainId && scope.documentGeneration === this.mainGeneration
       : this.windows.get(scope.windowId)?.native === native && this.windows.get(scope.windowId)?.generation === scope.documentGeneration
@@ -654,7 +659,7 @@ export class WorkbenchWindows implements AgentMuxRpcWindowsOwner {
     this.changed()
   }
   private hasWindowFocus(focus: WindowFocusObservation): boolean {
-    return this.windowFocus === focus && focus.rendererApplied && focus.nativeFocused && focus.current() && focus.native.isFocused()
+    return this.windowFocus === focus && (focus.native === this.main || focus.rendererApplied) && focus.nativeFocused && focus.current() && focus.native.isFocused()
   }
   private confirmFocus(scope: WorkbenchWindowDocument, native: BrowserWindow): boolean {
     if (!this.focusIssue || this.focusIssue.windowId !== scope.windowId || this.focusIssue.documentGeneration !== scope.documentGeneration || native.isDestroyed() || !native.isFocused()) return false
