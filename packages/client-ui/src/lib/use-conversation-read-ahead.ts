@@ -38,7 +38,6 @@ export function createConversationDirectionProgress() {
 export function useConversationReadAhead(input: {
   identity: string
   active: boolean
-  loading: boolean
   frame: ConversationWindowSnapshot | null
   canRead: (direction: Direction) => boolean
   readableReserve: (direction: Direction) => ReadableReserve | null
@@ -52,7 +51,7 @@ export function useConversationReadAhead(input: {
 
   const advance = useCallback(() => {
     const next = demand.current, value = current.current
-    if (!next || !value.active || value.loading || !value.frame || next.waiting) return
+    if (!next || !value.active || !value.frame || next.waiting) return
     // Only the completed page from this demand can supply its next reserve.
     if (next.accepted && next.accepted !== value.frame) {
       if (next.accepted.window.id !== value.frame.window.id || value.frame.window.revision >= next.accepted.window.revision) demand.current = null

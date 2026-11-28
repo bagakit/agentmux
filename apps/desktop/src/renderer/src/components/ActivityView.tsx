@@ -351,10 +351,6 @@ export function ActivityView({
   const readAhead = useConversationReadAhead({
     identity: JSON.stringify([sessionId, conversationReading?.identity, conversationReading?.reference.hostId, nativeHistoryPage?.source]),
     active: readingActive,
-    get loading() {
-      const { inFlight, backgroundEarlier } = readingWindow.inspect()
-      return inFlight && !backgroundEarlier
-    },
     frame: readingWindow.snapshot,
     canRead: readingWindow.canReadDirection,
     readableReserve: direction => feedEl && feedEl.clientHeight > 0
@@ -362,15 +358,18 @@ export function ActivityView({
         extent: readingContentEnd(feedEl) }
       : null,
     read: (direction, continuation, allowWindowShift) => {
-      if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
-      followRef.current = { ...followRef.current, following: false }
       const progress: ConversationReadProgress | undefined = continuation && direction === 'earlier' &&
         !readingWindow.error && !readingWindow.automaticReadError && !readingWindow.held ? sourceRead => {
           // Pending original source cards still belong to the record presentation.
           if (sourceRead && submissionReadSources.has(conversationReadSourceKey(sourceRead))) return
           return directionProgress.current?.(sourceRead)
         } : undefined
-      return readingWindow.prepareDirection(direction, progress, allowWindowShift)
+      const pending = readingWindow.prepareDirection(direction, progress, allowWindowShift)
+      if (pending) {
+        if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
+        followRef.current = { ...followRef.current, following: false }
+      }
+      return pending
     }
   })
   useLayoutEffect(() => {

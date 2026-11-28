@@ -25,7 +25,7 @@ export function useMobileReadingGesture(reading: Reading, identity: string, acti
       !directionProgress.isStalled(direction, frame?.window)
   }
   const ahead = useConversationReadAhead({
-    identity, active, loading: reading.reading, frame,
+    identity, active, frame,
     canRead,
     readableReserve: direction => {
       const node = feed.current

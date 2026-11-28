@@ -879,13 +879,17 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const current = owner.current
     if (!current || current.held || !conversationDirectionCursor(displayed, direction)) return null
     if (current.inFlight) {
-      if (direction !== 'older' || current.snapshot?.window.id !== displayed.window.id ||
-        current.attempt?.operation !== 'older' || !current.attempt.background || current.attempt.superseded) return null
-      // The original page may already have advanced this view at Core. An
-      // explicit Earlier consumes that receipt before using its next cursor.
-      current.attempt.background = false
-      current.intent++
-      return settle()
+      const attempt = current.attempt
+      if (!attempt || attempt.superseded) return null
+      if (direction === 'older' && attempt.operation === 'older' && attempt.background && current.snapshot?.window.id === displayed.window.id) {
+        // Explicit Earlier inherits its optional page and the cursor it produces.
+        attempt.background = false
+        current.intent++
+        return settle()
+      }
+      // A reversal can use this same view. read() reconciles a superseded
+      // page that reached Core before its receipt arrived here.
+      if (attempt.operation !== (direction === 'older' ? 'newer' : 'older')) return null
     }
     if (current.snapshot !== displayed) return null
     const initiated = operation.current(direction, preserveCurrent ? { preserveCurrent: true } : {}, false, { directional: true, ...(progress ? { progress } : {}) })
