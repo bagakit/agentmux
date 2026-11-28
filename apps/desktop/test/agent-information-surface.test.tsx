@@ -123,7 +123,7 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
   const empty: AgentSessionHistoryReadPage = { hostId: 'local', agentSessionId: base.id, source: 'native', kind: 'follow-ups', revision: 'a'.repeat(64),
     availability: 'empty', order: 'chronological-page', nextCursor: null, budgetBytes: 65536, nativeSource, items: [] }
   const available: AgentSessionHistoryReadPage = { ...empty, availability: 'available', revision: 'b'.repeat(64), followUpReply: {
-    recordId: 'original-reply', atHead: false, prompts: ['Check the original reply'] } }
+    recordId: 'original-reply', atHead: false, prompts: ['Check the original reply', 'Compare\n the receipts', 'my draft'] } }
   let answer = Promise.resolve(openingCoverage === 'unavailable' ? available : empty)
   const readOriginal = api.sessions.readHistory
   const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) => args[1].kind === 'follow-ups' ? answer : readOriginal(...args))
@@ -137,18 +137,34 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
   await invalidate()
   expect(choice()?.textContent).toBe('Check the original reply')
   expect(read.mock.calls.filter(([, input]) => input.kind === 'follow-ups').map(([, input]) => input.limit)).toEqual(openingCoverage === 'unavailable' ? [12] : [12, 12])
-  await click(choice()!)
-  expect(dom.draft()).toBe('Keep my draft\n\nCheck the original reply')
+  const more = dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__more')!
+  await click(more)
+  const [second, existing] = dom.container.querySelectorAll<HTMLButtonElement>('.composer-follow-ups ul button')
+  await act(async () => {
+    choice()!.click()
+    second!.focus()
+    second!.click()
+    second!.click()
+    existing!.click()
+  })
+  const editedDraft = 'Keep my draft\nCheck the original reply\nCompare the receipts'
+  expect(dom.draft()).toBe(editedDraft)
+  expect(more.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(second)
   expect(send).not.toHaveBeenCalled()
 
+  const next = { ...available, revision: 'c'.repeat(64), followUpReply: { recordId: 'next-reply', atHead: false, prompts: ['Check the new reply'] } }
+  answer = Promise.resolve(next)
+  await invalidate()
+  expect(choice()?.textContent).toBe('Check the new reply')
   const oldRead = deferred<AgentSessionHistoryReadPage>()
   answer = oldRead.promise
   await click(choice()!)
   answer = Promise.resolve(empty)
   await invalidate()
-  await act(async () => oldRead.resolve(available))
+  await act(async () => oldRead.resolve(next))
   expect(choice()).toBeNull()
-  expect(dom.draft()).toBe('Keep my draft\n\nCheck the original reply')
+  expect(dom.draft()).toBe(editedDraft)
   await dom.render(<AgentSessionComposer sessionId={original.id} visible={false} />)
   expect(dispose).toHaveBeenCalledOnce()
 })

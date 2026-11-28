@@ -6,6 +6,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutations = [
   ['apps/desktop/src/renderer/src/lib/use-agent-native-information.ts', 'at - previous.at >= SAMPLE_INTERVAL', 'at - previous.at >= SAMPLE_INTERVAL * 2'],
   ['apps/desktop/src/renderer/src/components/AgentAvatar.tsx', 'near.bottom - near.top >= naturalHeight || ', ''],
+  ['apps/desktop/src/renderer/src/components/ComposerFollowUps.tsx', 'singleLine(draft).includes(line)', 'draft === line'],
   ['packages/client-ui/src/components/AgentComposer.tsx',
     '{identity}{configurationTool}{contextUsage}',
     '{configurationTool}{contextUsage}{identity}'],
