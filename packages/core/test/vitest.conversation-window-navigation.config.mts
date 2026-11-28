@@ -17,6 +17,7 @@ const changes: Record<string, [string, string]> = {
   `],
   'delete-parked-view': ['return this.get(cursor.viewId, ref, cursor.scope).scope', 'const view = this.get(cursor.viewId, ref, cursor.scope); this.views.delete(view.id); return view.scope'],
   'lose-newer-position': ["newer: complete ? historyCursor(navigation.newer, 'newer') : null", 'newer: null'],
+  'omit-evicted-peer-on-shared-page': ["if (captured == null && native != null) captured = returnPage('captured', opposite, native)", 'void captured'],
   'reject-newer-preservation': ['state.pageIndex === undefined || state.batch || state.anchor', 'state.pageIndex === undefined || state.direction || state.batch || state.anchor'],
   'discard-retained-latest': ['if (view.retainLatest && !snapshot.anchor', 'if (false && view.retainLatest && !snapshot.anchor'],
   'read-retained-newer-from-source': ['if (retained) {\n          reusedLatest = true', 'if (false && retained) {\n          reusedLatest = true'],
