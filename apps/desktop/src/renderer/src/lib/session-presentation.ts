@@ -63,19 +63,21 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return duplicates.has(id) ? null : byId.get(id)
 }
 
-/** Captured activity and a repeated working observation can update only presentation clocks. */
+/** Captured activity and repeated Core facts can advance clocks without changing a workface. */
 export function onlyAgentActivityTimeChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
+  const clocksUnchanged = previous.updatedAt === next.updatedAt && previous.agentSessionUpdatedAt === next.agentSessionUpdatedAt
   if (previous.status !== next.status) {
     // Completion and diagnostics consume observation time as part of their result.
     if (previous.status.state !== 'working' || next.status.state !== 'working' || previous.status.failure || next.status.failure) return false
     const { observedAt: previousAt, ...previousFacts } = previous.status
     const { observedAt: nextAt, ...nextFacts } = next.status
-    if (previousAt === nextAt && previous.updatedAt === next.updatedAt || !shallow(previousFacts, nextFacts)) return false
-  } else if (previous.updatedAt === next.updatedAt) return false
+    if (previousAt === nextAt && clocksUnchanged || !shallow(previousFacts, nextFacts)) return false
+  } else if (clocksUnchanged) return false
   const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
   return keys.length === Object.keys(next).length && keys.every(key =>
-    key === 'updatedAt' || key === 'status' || Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
+    key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' ||
+    Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
 }
 
 /** Hidden workfaces hold a stable display result across clock-only changes. Reveal reads the current row. */

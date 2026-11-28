@@ -1118,9 +1118,17 @@ export function projectRuntimeEvent(
         run: { ...core.session.run }
       }
     }
-    // Compare this one plain-data projection, including removed optional facts. An equal timestamp
-    // is not equality; a rejected/equal projection must not notify the Session collection.
-    if (configValuesEqual(item, next)) return { state }
+    // Preserve the identity of unchanged facts in an accepted full snapshot. Compare the
+    // projected keys as well so that a removed fact still reaches its consumers.
+    const previous = item as unknown as Record<string, unknown>
+    const projected = next as Record<string, unknown>
+    const keys = Object.keys(projected)
+    let changed = keys.length !== Object.keys(previous).length
+    for (const key of keys) {
+      if (!Object.hasOwn(previous, key) || !configValuesEqual(previous[key], projected[key])) changed = true
+      else projected[key] = previous[key]
+    }
+    if (!changed) return { state }
     const sessions = replaceSessionPresentation(state.sessions, item, next)
     return { state: { ...state, sessions, ...(next.status.state !== 'working' || next.pendingInteraction ||
       !sameRun(item.control.run, next.control.run) || next.semanticStatus?.stateEnteredAt !== item.semanticStatus?.stateEnteredAt
