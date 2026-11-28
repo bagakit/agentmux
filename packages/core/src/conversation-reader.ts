@@ -1509,6 +1509,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (state.viewRevision !== undefined && state.viewRevision !== view.revision || mode === 'changes' && view.revision > 0 && !same(view.checkpoint, state.checkpoint)) return fail('This operation does not continue the accepted window revision and original source cut.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       const baseRevision = view.revision
       const history = [...view.history], pageIndex = state.pageIndex ?? history.length
+      // Signed navigation names a position already owned by this view revision.
+      const requestedPosition = state.pageIndex === undefined ? state.position : history[pageIndex]?.position ?? history.at(-1)!.after
       const requestedNativePage = requestedHistoryPage(state, 'native')
       const nativePosition = requestedNativePage === undefined ? undefined : history[requestedNativePage]
       let relocated: ReadonlyMap<string, NativeLocation> | undefined
@@ -1519,7 +1521,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         if (index > history.length) return fail('The original page position is not adjacent to this window.')
         const previousPosition = history[index], tail = history.at(-1)
         const only = requested ?? previousPosition?.only
-        const position = only ? previousPosition?.position ?? tail!.after : state.position
+        const position = only ? previousPosition?.position ?? tail!.after : requestedPosition
         const checkpoint = only ? previousPosition?.checkpoint ?? tail!.checkpoint : state.checkpoint!
         const scope = only ? { sources: state.scope.sources.filter(source => source.kind === only) } : state.scope
         const limit = previousPosition?.limit ?? input.limit ?? 30
@@ -1622,7 +1624,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       // A successful retry of the initial physical native page may establish the still-missing native cut.
       let frontier = loaded.batch.end ?? state.checkpoint!
       if (mode === 'inspect' && state.pageIndex !== undefined) {
-        const firstNativeCut = state.position.native === undefined && loaded.nativePage?.changesCursor && !view.checkpoint.cuts.some(cut => cut.kind === 'native')
+        const firstNativeCut = requestedPosition.native === undefined && loaded.nativePage?.changesCursor && !view.checkpoint.cuts.some(cut => cut.kind === 'native')
           ? frontier.cuts.find(cut => cut.kind === 'native') : undefined
         frontier = firstNativeCut ? { ...view.checkpoint, cuts: [...view.checkpoint.cuts, firstNativeCut] } : view.checkpoint
       }
@@ -1777,7 +1779,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const position = snapshot.history[index], tail = snapshot.history.at(-1)
       if (!position && !tail) return null
       const sourcePages = availableSource ? undefined : direction === 'newer' ? navigation.newerPages : navigation.olderPages
-      return encode({ ...ref, ...(availableSource ? { availableSource } : {}), ...(sourcePages ? { sourcePages } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: position?.position ?? tail!.after,
+      return encode({ ...ref, ...(availableSource ? { availableSource } : {}), ...(sourcePages ? { sourcePages } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: {},
         checkpoint: position?.checkpoint ?? tail!.checkpoint, viewId: view.id, viewRevision: snapshot.revision, pageIndex: index, ...(direction ? { direction } : {}) }, CONVERSATION_VIEW_RANGE_PREFIX)
     }
     const older = () => snapshot.groupNext === undefined ? historyCursor(navigation.older) :
