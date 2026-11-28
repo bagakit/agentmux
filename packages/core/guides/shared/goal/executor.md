@@ -11,12 +11,14 @@ Keep responsibility until verified handoff. A discussion or patrol does not star
 Use `goal plan active` at this owner or `goal plan discover` across configured Hosts.
 Read each source independently. An issue means that source is unconfirmed. Check its
 connection back to your original Core and retry with `goal plan active --host HOST`.
-For a remote claim, use the Host and owner coordinates from the same result.
+Use the returned goalId, nodeId and claimToken to claim an open Ticket.
 
-`goal plan claim --host HOST --runtime RUNTIME --namespace NS --goal ID --node NODE --claim-token TOKEN --operation-id OP`
+`goal plan claim --goal ID --node NODE --claim-token TOKEN --operation-id OP`
 
-Keep the exact operation and target if the reply is lost. Retry the same claim to read
-its receipt. Confirm the original executor. Wait for dispatch before executing work.
+For a remote claim, append `--host HOST --runtime RUNTIME --namespace NS` from the
+same discovery result. If the reply is lost, repeat the exact operation at that
+owner to read its receipt. Confirm the assigned executor. Wait for the original
+dispatch before executing work.
 
 For local or remote delegations, read the original message with `message read --message-id SOURCE`.
 Use the verified `envelope.application.data` for the Goal, attempt and frozen criteria.

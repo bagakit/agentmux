@@ -38,11 +38,14 @@ If an eligible idle Agent can take an opened Ticket, notify that Agent with the
 exact Ticket link. Verify the claim before dispatch. An idle Run alone says
 nothing about pending review, follow-up work or whether the Session should close.
 Read the saved claim or assignment in `goal plan`. For a new worker, include its exact
-Session among the Goal assignees. Send authorized ready work or rework with
-`goal delegate`, using the same `intent.planNodeId` and recorded executor.
+Session among the Goal assignees. In an active authorized Goal Loop use
+`goal plan dispatch` with the current revision and original loopId. Retain the
+operation ID if the result is unknown. For a manual assignment or explicit materials,
+use `goal delegate`, using the same `intent.planNodeId` and recorded executor.
 Keep the same node and thread for rework. Use `goal collect` for original reports and `goal collect --help` to reconcile the Inbox acknowledgement.
-An independent reviewer runs the declared check and uses `goal plan review` with the exact
-delivery hash. Advance dependents after the original signed completion is confirmed.
+An independent reviewer runs the declared check. Use `goal plan review-request`
+for the assigned workflow request or `goal plan review` with the exact delivery hash
+for manual review. Advance dependents after the original signed completion is confirmed.
 
 A new passing `goal plan review` receipt carries an `<amux>` note with the exact
 attempt and executor. As the independent reviewer, use `goal inspect --goal ID`

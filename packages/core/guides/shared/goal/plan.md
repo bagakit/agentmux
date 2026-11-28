@@ -81,9 +81,10 @@ the settings. Selecting `off` disables workflow use in settings. Start and
 delegation use the original Goal and role authorization independently of
 these settings. Goal acceptance follows the authorization described by `goal --skill`.
 
-For a new plan delegation in a budgeted workflow, read the original Goal's
-active continuation and put its ID in `intent.workflowLoopId` in the existing
-`goal delegate` input. `maxConcurrent` counts current attempts in that loop
+For automatic dispatch, use `goal plan dispatch --help` with the active Goal
+continuation and the current plan revision. Read `goal delegations` to find
+the original loopId. If explicit materials need `goal delegate`, include
+that same ID in `intent.workflowLoopId`. `maxConcurrent` counts current attempts in that loop
 still awaiting a report. `maxAttempts` counts the new attempts admitted for
 that loop. Reconcile an uncertain delegation under its original operation and
 loop ID. At the budget boundary, read the original plan for completed work and
