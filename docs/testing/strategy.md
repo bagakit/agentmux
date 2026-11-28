@@ -267,7 +267,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 限制类改动按 [RED-LINES《时限与容量必须守真实边界》](../../RED-LINES.md#时限与容量必须守真实边界)验证依据与影响范围。测试从正常业务规模和保护的不变量选择输入，分别证明正常使用、真实越界或故障、其他健康能力以及原身份恢复；覆盖触发后的重试、取消和回执未知时，不能重新种入数据或换身份代签恢复。仅导入实现常量再断言第 `N + 1` 项拒绝，或把常量改大后测试仍绿，只能证明实现遵循自己的选择，不能证明该限制合理。拒绝分支的变异与资源成本检查仍保留，但不代替这些行为证据；按本次受影响的 owner 和消费者选场景，不增加全仓扫描或无关验收。
 
-默认测试必须自带可移植输入，不读取忽略的个人 Tracker 或要求原仓某条旧 Git 对象。Tracker/Git 守卫以临时目录、真实自建 Git commits 验证原 scanner 和 CLI 的正反行为；本机实际任务资料另用 `node scripts/audit-tracker-test-targets.mjs --root <repository>` 显式审计。它只检查已推进任务的无守卫 Vitest 点名目标，不代签完整 gate；缺资料或空扫描报告未确认，退出码 2，存在缺失目标退出码 1，完成且无缺失才为 0。
+默认测试必须自带可移植输入，不读取忽略的个人 Tracker 或要求原仓某条旧 Git 对象。Tracker/Git 守卫以临时目录、真实自建 Git commits 验证原 scanner 和 CLI 的正反行为。本机任务资料另用 `node scripts/audit-tracker-test-targets.mjs --root <repository>` 检查已推进任务的无守卫 Vitest 命令点名的测试文件是否存在。目录与禁用副本不算测试文件，收集配置及实际执行仍由 Vitest 证明。缺资料或空扫描退出 2，存在缺失目标退出 1，完成且无缺失退出 0。
 
 行为测试从实际入口触发操作，断言业务结果、协议回执或相关成本。禁止用生产源码中的局部变量名、私有调用写法、分支顺序或具体语句作为行为通过条件。等价重构应继续通过。以重试为例，验证原输入和操作身份能否保全、是否重复写入，并确认故障确实在该输入路径上触发。
 
@@ -302,9 +302,11 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ## Survey 开页依赖回归
 
-`pnpm verify:survey-opening` 运行[固定验证入口](../../apps/desktop/scripts/verify-survey-opening.mjs)，从当前 checkout Source 消费原 Store／Core、系统 URL／网页文件入口和公共 CLI。`--checks=boundary` 只运行窄能力、模块依赖和必要保存边界；默认入口还改坏实际源码中的目录等待、无关片段保存、请求并发与提前呈现，要求对应业务断言失败，并恢复正常源码再验证。类型负例与运行时导入检查单独归类，不能代替业务消费；用例与实际加载集合必须非空。
+`pnpm verify:survey-opening --checks=baseline` 从当前 checkout 的源码检查类型、运行依赖和实际消费路径。真实 Store／Core、系统 URL／网页文件入口和编译后的公共 CLI 都须参与，用例与实际加载集合必须非空。Verify 在 `pnpm check` 前运行这一入口。
 
-验证在私有临时目录构建 CLI；生成型 Identity runtime 复用原构建配方，类型检查、Renderer 与 CLI 的生成模块解析指向同一份结果，实际加载集合不得含工作区陈旧的 `dist`。临时状态、编译产物和原测试进程由同次验证清理。现有 Verify 工作流在 `pnpm check` 前独立执行该命令；本地通过不证明远端 CI 或分支保护通过。该入口验证因果依赖和原位置 ACK，不代签已安装 App、默认浏览器关联、Native 首帧或网络正文加载的实测。
+修改相应边界时，用 `pnpm verify:survey-opening` 执行专项变异，改坏目录等待、保存、请求并发和提前呈现等实现，要求对应行为断言失败，再恢复正例复验。变异找不到注入点时，专项证据未成立。常规 Verify 仍按当前候选的依赖、类型和实际行为判定。
+
+两种模式共用私有 CLI、原 Identity runtime 构建配方和同一份 Headless Terminal 载荷。临时状态、编译产物和测试进程由同次验证清理。此入口覆盖因果依赖和原位置回执，已安装 App、默认浏览器关联、Native 首帧和网络正文加载另有实测入口。
 
 ## Provider 输入边界回归
 
