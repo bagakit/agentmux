@@ -18,7 +18,9 @@ export class KnowledgeDraftSession {
   private listeners = new Set<() => void>()
   private saved: SavedKnowledgeDraft | null | undefined
   private attempted: SavedKnowledgeDraft | null | undefined
-  private loading?: Promise<void> | undefined
+  private loading: Promise<void> | undefined
+  private conflict = false
+  private attempt = 0
   private batch = createBatchedPersistentStorage<Value>({
     getItem: () => null,
     removeItem: () => this.persist(null),
@@ -52,8 +54,11 @@ export class KnowledgeDraftSession {
     if (this.saved !== undefined) return
     this.loading = this.port.readKnowledgeDraft(this.key).then(saved => {
       // A late first read can hydrate a pristine editor only.
-      if (saved && dirty.has(this)) throw new Error('Another saved draft is here. Copy your edits before reopening it.')
       this.saved = saved
+      if (saved && dirty.has(this)) {
+        this.conflict = true
+        throw new Error('Another saved draft is here. Copy your edits, then discard this local edit to reopen the saved draft.')
+      }
       this.publish({ issue: null, ...(!dirty.has(this) && saved ? { draft: saved.draft } : {}) })
     }).catch(cause => this.fail(cause)).finally(() => { this.loading = undefined })
     return this.loading
@@ -73,19 +78,35 @@ export class KnowledgeDraftSession {
     this.batch.storage.setItem(this.key, { state: draft })
   }
 
-  private async persist(draft: Value) {
+  private async persist(draft: Value): Promise<void> {
+    const attempt = ++this.attempt
     await this.load()
+    if (this.attempt !== attempt) return
+    // Discarding an in-memory conflict must leave the other author's row intact.
+    if (draft === null && this.conflict) {
+      this.conflict = false
+      this.saved = undefined
+      this.attempted = undefined
+      return
+    }
+    if (this.conflict) throw new Error('This draft changed elsewhere. Copy your edits before discarding the local edit.')
     if (this.saved === undefined) throw new Error(this.state.issue ?? 'The original draft is not yet readable.')
     if (this.attempted !== undefined) {
       const observed = await this.port.readKnowledgeDraft(this.key)
+      if (this.attempt !== attempt) return
       if ((observed?.revision ?? null) === (this.attempted?.revision ?? null)) this.saved = observed
-      else if (observed?.revision !== this.saved?.revision) throw new Error('This draft changed in another view. Its saved text is retained.')
+      else if (observed?.revision !== this.saved?.revision) {
+        this.conflict = true
+        if (draft === null) return this.persist(null)
+        throw new Error('This draft changed in another view. Its saved text is retained.')
+      }
       this.attempted = undefined
     }
     if (JSON.stringify(this.saved?.draft ?? null) !== JSON.stringify(draft)) {
       const value = draft ? { revision: crypto.randomUUID(), draft } : null
       this.attempted = value
       const revision = await this.port.writeKnowledgeDraft(this.key, this.saved?.revision ?? null, value)
+      if (this.attempt !== attempt) return
       if (this.attempted !== value || revision !== (value?.revision ?? null)) throw new Error('The original draft write is unconfirmed.')
       this.saved = value
       this.attempted = undefined
