@@ -13,7 +13,9 @@
     "topic-path-lookup": "apps/desktop/test/retained-consumer-notifications.test.tsx",
     "goal-loop-cost": "apps/host/test/goal-plan-progress.test.ts",
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
-    "ticket-discovery": "apps/host/test/goal-ticket-discovery.test.ts"
+    "ticket-discovery": "apps/host/test/goal-ticket-discovery.test.ts",
+    "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
+    "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,7 +23,8 @@
       "goal-read-cost",
       "topic-path-lookup",
       "goal-loop-cost",
-      "ticket-discovery"
+      "ticket-discovery",
+      "ticket-placement"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -33,5 +36,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "f208e99c832edbbb1d8581f0580fb215256839dbbfce2ab53f95be2312df2c63"
+  "revision": "44853957c0fd516a613156dfc5b297acb8fab8bbc6d082140d5f787e0c4335b8"
 }

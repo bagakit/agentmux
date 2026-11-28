@@ -59,7 +59,9 @@
     "original-host-or-sdk-launch": "packages/core/test/executor-launch-origin.test.ts",
     "provider-history-source": "packages/core/test/provider-executor-history.test.ts",
     "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts",
-    "exact-name-history": "packages/core/test/spatial-name-history.test.ts"
+    "exact-name-history": "packages/core/test/spatial-name-history.test.ts",
+    "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
+    "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts"
   },
   "coverage": {
     "performance": [
@@ -87,7 +89,8 @@
       "browser-export-identity",
       "ticket-source-reads",
       "executor-inventory-cost",
-      "exact-name-history"
+      "exact-name-history",
+      "ticket-placement"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -124,7 +127,8 @@
       "a2a-idle-retry",
       "a2a-pending-receipt",
       "browser-export-identity",
-      "exact-name-history"
+      "exact-name-history",
+      "ticket-workflow-review"
     ],
     "memory": [
       "foreground-human-input-receipts",
@@ -135,5 +139,5 @@
       "exact-name-history"
     ]
   },
-  "revision": "f1fcbc4ca940963d868d46a905f257e7913b8d16f99f9b3765832484802b8984"
+  "revision": "e14183892575ee44e9cfb9be5e706e541db7e8cbf20e1b279db5a7a2a85f6f94"
 }

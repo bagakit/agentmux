@@ -4,12 +4,13 @@
     "alignment": "packages/demand/test/demand-alignment.test.ts",
     "revision-explanation-cost": "packages/demand/test/goal-plan-revision.test.ts",
     "workflow-collection-cost": "packages/demand/test/goal-plan.test.ts",
-    "goal-ticket-step": "packages/demand/test/goal-ticket-step.test.ts"
+    "goal-ticket-step": "packages/demand/test/goal-ticket-step.test.ts",
+    "active-index-read": "apps/host/test/goal-active-cost.test.ts"
   },
   "coverage": {
-    "performance": {
-      "gap": "缺少放大无关负载的定向成本断言。"
-    },
+    "performance": [
+      "active-index-read"
+    ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
@@ -21,5 +22,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "556f29fa74fee3b5fe754ec1d5d715ad745cc7230adae38c780cf6b316c760d1"
+  "revision": "8526af59586810d59032cd8bd0cce11cf6ec48b59c0b7b8f76e01acaed644efb"
 }
