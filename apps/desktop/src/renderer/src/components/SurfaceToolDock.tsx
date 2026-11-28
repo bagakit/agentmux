@@ -223,7 +223,7 @@ const WorkspaceAgentListView = memo(function WorkspaceAgentListView({ workspace,
   }
 
   return (
-    <section className="workspace-agents-tool">
+    <section className="workspace-agents-tool" data-agent-list-workspace={workspace.id}>
       <div className="workspace-agents-tool__top">
         <header className="workspace-agents-tool__header" data-selecting={selecting}>
           {selecting ? <span className="workspace-agents-tool__selection" role="status">
