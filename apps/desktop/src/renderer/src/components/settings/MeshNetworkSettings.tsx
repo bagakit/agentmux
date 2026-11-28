@@ -118,12 +118,12 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       configValuesEqual(result.owner, original?.owner) ? result.peerDial : null
   }
 
-  async function inspect(operationId?: string) {
+  async function inspect(operationId?: string, { settingsOnly = false } = {}) {
     reader.current?.abort(); const controller = new AbortController(); reader.current = controller
     const epoch = ++readEpoch.current, originalRuntime = current.current?.owner.runtimeId
     setReading(true); setIssue(''); setNotice('')
     // Network observation and editable settings are independent capabilities.
-    void inspectNetwork(controller.signal)
+    if (!settingsOnly) void inspectNetwork(controller.signal)
     try {
       // A restarted original Core may have a new process fence, never a replacement Runtime.
       const result = await api.mesh.call('settings.mesh.inspect', { ...destination, ...(operationId ? { operationId } : {}) }, { signal: controller.signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) })
@@ -162,7 +162,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   }, [active, settings?.owner.runtimeId, settings?.owner.ownerInstanceId, inspectNetwork])
   const signedRevisionToRead = join && settings && network?.membership && snapshot?.desiredRevision !== settings.revision ? snapshot?.desiredRevision : undefined
   useEffect(() => {
-    if (active && signedRevisionToRead) void inspect()
+    if (active && signedRevisionToRead) void inspect(undefined, { settingsOnly: true })
   }, [active, signedRevisionToRead])
 
   function change(patch: Partial<MeshForm>, pairingInput?: string) {

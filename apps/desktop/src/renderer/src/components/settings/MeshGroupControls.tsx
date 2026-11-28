@@ -55,10 +55,7 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
       const result = await api.mesh.call('mesh.group.inspect', target ? { target } : {}, {
         signal: controller.signal, expectedOwner: { runtimeId, ownerInstanceId }, ...(separateRuntimeId ? { separateRuntimeId } : {})
       })
-      if (!controller.signal.aborted) {
-        if (result.owner.runtimeId !== runtimeId || result.owner.ownerInstanceId !== ownerInstanceId) throw new Error('The original Mesh group could not be confirmed.')
-        setObservation(result)
-      }
+      if (!controller.signal.aborted) setObservation(result)
     } catch (error) {
       if (!controller.signal.aborted) throw error
     }
@@ -140,29 +137,29 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
     <Button type="button" disabled={busy || !invitation.trim()} onClick={() => void run(join)}>{localJoin ? 'Check application at this entry' : 'Join group'}</Button>
   </> : null
 
-  const snapshot = joinView?.snapshot
-  const network = snapshot?.network
-  const identity = settings.identity?.peerId
-  const membership = network?.membership
-  const observedMember = identity && network?.identity?.peerId === identity && membership?.members.includes(identity) ? membership : undefined
-  const now = Date.now()
   const configured = settings.configuration.group
-  const liveMembership = configured && !joinView?.networkIssue && snapshot?.apply.state === 'active' &&
-    snapshot.activeRevision === settings.revision && snapshot.desiredRevision === settings.revision && network?.state === 'active' &&
-    network.networkId === settings.configuration.networkId && observedMember && observedMember.validUntil > now ? network : undefined
   const signed = Boolean(configured || group || localJoin)
   if (joinView && (signed || !sameOwner || issue)) {
+    const { snapshot, networkIssue } = joinView
+    const network = snapshot?.network
+    const identity = settings.identity?.peerId
+    const liveNetwork = configured && !networkIssue && snapshot?.apply.state === 'active' &&
+      snapshot.activeRevision === settings.revision && snapshot.desiredRevision === settings.revision && network?.state === 'active' &&
+      network.networkId === settings.configuration.networkId && identity && network.identity?.peerId === identity && network.membership ? network : undefined
     const networkId = configured ? settings.configuration.networkId : group?.directory.networkId ?? localJoin?.networkId
     const directory = group && group.directory.networkId === networkId && (!configured || group.authorityPublicKey === configured.authorityPublicKey) ? group.directory : undefined
     const currentApplication = localJoin?.networkId === networkId ? localJoin : undefined
-    const liveMembers = liveMembership?.membership?.members
-    const memberCount = liveMembers?.length ?? directory?.members.length
-    const listed = new Set(liveMembers)
-    const authenticated = liveMembership?.peers.some(peer => peer.state === 'connected' && listed.has(peer.peerId)) ?? false
+    const liveDirectory = liveNetwork?.membership
+    const memberCount = liveDirectory?.members.length ?? directory?.members.length
+    const listedMember = liveDirectory ? liveDirectory.members.some(peerId => peerId === identity)
+      : directory?.members.some(peer => peer.peerId === identity) ?? false
+    const validUntil = liveDirectory?.validUntil ?? directory?.validUntil ?? 0
+    const validDirectory = validUntil > Date.now()
+    // Relay publishes connected peers only after applying the original member pins.
+    const authenticated = liveNetwork?.peers.some(peer => peer.state === 'connected') ?? false
     const revoked = currentApplication?.status === 'revoked'
-    const connected = !revoked && authenticated
-    const listedMember = directory?.members.some(peer => peer.peerId === identity) ?? false
-    const member = !revoked && Boolean(liveMembership || directory && listedMember && directory.validUntil > now)
+    const member = !revoked && listedMember && validDirectory
+    const connected = member && authenticated
     let status = signed || issue ? 'Mesh group status unconfirmed' : 'Checking Mesh group…', detail: string | undefined
     if (revoked) {
       status = 'Group application withdrawn'
@@ -170,8 +167,9 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
     } else if (connected) status = 'Connected to Mesh group'
     else if (member) {
       status = 'Mesh group membership confirmed'
-      detail = liveMembership ? 'No authenticated group neighbors are connected.' : 'The current Mesh connection is unconfirmed.'
-    } else if (directory && listedMember && directory.validUntil <= now) status = 'Mesh group membership expired'
+      detail = liveDirectory ? 'No authenticated group neighbors are connected.' : 'The current Mesh connection is unconfirmed.'
+    } else if (listedMember && !validDirectory) status = 'Mesh group membership expired'
+    else if (liveDirectory) detail = 'This device is absent from the current signed directory.'
     else if (currentApplication?.status === 'pending') status = 'Waiting for group approval'
     else if (currentApplication?.status === 'approved') {
       status = 'Membership approved'
