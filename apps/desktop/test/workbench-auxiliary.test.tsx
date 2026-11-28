@@ -467,6 +467,37 @@ it('Launcher input does not hold the workbench and is confirmed by its own launc
   } finally { release.resolve(); await startup.catch(() => undefined) }
 })
 
+it('Mote floating retains just the pinned member selection through native disk reopen and a later explicit close', async () => {
+  const f = await fixture(), owner = f.floating
+  await owner.initializeMoteFloatingPreferences()
+  const reference = { displayWorkspaceId: 'original-workspace', groupId: 'original-group', tabId: 'member-tab', regionId: 'member-region' }
+  const reopen = async () => {
+    const saved = JSON.parse((await new WorkbenchUserStateStore(f.path).read())!)
+    expect(saved.desktopFragments.launcher).toBe(f.values.fragments.launcher)
+    expect(saved.desktopFragments.agentBookmarks).toBe(f.values.fragments.agentBookmarks)
+    return JSON.parse(saved.desktopFragments.moteFloating)
+  }
+  owner.updateMoteFloatingPreference(() => ({ open: true, targetTabId: reference.tabId, reference,
+    conversationIntent: 'member', conversationEntry: 1 }))
+  await f.prepareRendererUpdate('quit')
+  const pinned = await reopen()
+  expect(pinned).toMatchObject({ open: true, reference, conversationIntent: 'member' })
+  expect(pinned).not.toHaveProperty('conversationEntry')
+  const edit = vi.spyOn(f.document, 'write')
+  f.writes.mockClear()
+  for (let i = 2; i <= 100; i++) owner.updateMoteFloatingPreference(() => ({ conversationEntry: i }))
+  await f.document.persistent.flush()
+  expect(edit).not.toHaveBeenCalled()
+  expect(f.writes).not.toHaveBeenCalled()
+  expect(await reopen()).toEqual(pinned)
+  owner.requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
+  await f.prepareRendererUpdate('quit')
+  const closed = await reopen()
+  expect(closed).toMatchObject({ open: false, reference })
+  expect(closed).not.toHaveProperty('conversationIntent')
+  expect(closed).not.toHaveProperty('conversationEntry')
+})
+
 it('Mote floating preferences do not hold startup or replace a later exact presentation', async () => {
   const entered = barrier(), release = barrier(), values = auxiliaryUserValues()
   const original = { ...JSON.parse(values.fragments.moteFloating), open: true }
