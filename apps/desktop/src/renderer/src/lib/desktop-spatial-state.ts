@@ -320,7 +320,7 @@ export class DesktopSpatialPersistence {
     // A replaced owner's late save outcome belongs to nobody; the next owner re-captures the workbench.
     this.warn = error => { if (!this.disposed) warn(error); };
   }
-  get ready(): boolean { return this.state !== null && this.readConfirmed; }
+  get ready(): boolean { return this.state !== null && this.readConfirmed && !this.startup; }
   /** Read-only observation: equal graphs cannot settle an in-flight or unknown write. */
   get pendingChanges(): boolean { return !!(this.startup || this.pending || this.saving || this.unconfirmed); }
   // When unconfirmed structural intent first appeared, and when Core last confirmed a save.
@@ -403,7 +403,7 @@ export class DesktopSpatialPersistence {
   capture(state: SpatialWorkbench & { scratchTopicSnapshots: Record<string, ScratchTopicsSnapshot>;
     projectGroups: NonNullable<SpatialWorkbench['projectGroups']> }): AgentMuxSpatialGraph {
     if (!state.config && this.state) return { ...this.state.graph, projectGroups: state.projectGroups };
-    const base = this.ready && this.state?.revision === (this.pending?.baseline ?? this.applied)?.revision && !this.removed.size && !this.removedProjectGroups.size
+    const base = this.ready && (this.pending || this.state?.revision === this.applied?.revision) && !this.removed.size && !this.removedProjectGroups.size
       ? this.pending?.graph ?? this.applied?.graph : undefined;
     const inputs = [state.config, state.spaceZoneBindings, state.topicCategories, state.projectGroups,
       state.originalSpatialGraph, state.scratchTopicSnapshots, state.tabs, workbenchSessionSelector(state.tabs)(state)];
@@ -433,23 +433,22 @@ export class DesktopSpatialPersistence {
     this.retained = next;
     if (fresh.length) this.warn(new SpatialConflictError(fresh));
   }
+  // Reads, subscription events and write replies share one Core revision frontier.
+  // A newer observation does not resolve an outstanding request or consume its edits.
+  private remember(state: AgentMuxSpatialState): AgentMuxSpatialState {
+    if (!this.state || state.revision >= this.state.revision) this.state = state;
+    return this.state;
+  }
   acceptNames(state: AgentMuxSpatialState): void {
-    if (this.state && state.revision < this.state.revision) return;
-    // The serialized save owns an in-flight or unconfirmed input relationship.
-    // Keep that intent and mark the newer observation so an older layout ACK
-    // cannot apply before flush reconciles the independent name facts.
-    if (this.pending && !this.saving && !this.unconfirmed) {
-      const merged = reconcileSpatialGraphs(this.pending.baseline.graph, this.pending.graph, state.graph);
-      this.pending = { baseline: state, graph: merged.graph };
-      this.retain(merged.conflicts);
-    } else if (this.pending) this.pending = { ...this.pending };
-    this.state = state;
+    this.remember(state);
   }
   async read(): Promise<AgentMuxSpatialState | null> {
-    const observed = await this.port.read();
+    return this.confirmRead(await this.port.read());
+  }
+  private confirmRead(observed: AgentMuxSpatialState | null): AgentMuxSpatialState | null {
     if (observed === null && this.state !== null)
       throw new Error('The original Core spatial document was not returned. Its confirmed references are retained; re-read the original owner.');
-    this.state = observed;
+    if (observed) this.remember(observed);
     this.readConfirmed = true;
     return this.state;
   }
@@ -466,15 +465,13 @@ export class DesktopSpatialPersistence {
     if (!startup)
       throw new Error('The original workbench is still loading. Retry saving when it is ready.');
     // A failed read is unknown, never an absent document. Read again before any write.
-    const remote = await this.awaitReply(this.port.read());
+    const remote = this.confirmRead(await this.awaitReply(this.port.read()));
     if (remote) {
       const uncertain = this.unconfirmed;
       const carried = uncertain && reconcileSpatialGraphs(uncertain.input, startup.graph, uncertain.graph);
       const merged = uncertain && carried
         ? withConflicts(reconcileSpatialGraphs(uncertain.baseline.graph, carried.graph, remote.graph, uncertain.graph), carried.conflicts)
         : reconcileSpatialGraphs(startup.baseline, startup.graph, remote.graph);
-      this.state = remote;
-      this.readConfirmed = true;
       this.startup = null;
       this.retain(merged.conflicts);
       if (sameSpatialValue(merged.graph, remote.graph) && !uncertain) this.publish(remote, startup.graph);
@@ -484,10 +481,9 @@ export class DesktopSpatialPersistence {
       this.unconfirmed = { baseline: { schemaVersion: 1, revision: 0, graph: startup.baseline }, input: graph, graph };
       const next = await this.awaitReply(this.port.commit({ expectedRevision: 0, graph }));
       this.unconfirmed = null;
-      this.state = next;
-      this.readConfirmed = true;
+      const latest = this.remember(next);
       this.startup = null;
-      if (startup.graph === graph) this.publish(next, graph);
+      if (startup.graph === graph) this.publish(latest, graph);
       else this.pending = { baseline: next, graph: reconcileSpatialGraphs(graph, startup.graph, next.graph).graph };
     }
   }
@@ -506,16 +502,14 @@ export class DesktopSpatialPersistence {
     this.observe(state);
   }
   private observe(state: AgentMuxSpatialState): void {
+    if (this.remember(state) === state && (!this.applied || state.revision > this.applied.revision) &&
+        !this.startup && !this.pending) {
+      this.publish(state, this.applied?.graph ?? null);
+    }
     // A pure read can arrive first at the same revision; only the producer ACK
-    // carries name durability, and it must reach its consumer despite rebase.
+    // carries name durability. Publish the matching layout first so a label
+    // projection cannot trigger a write against the preceding revision.
     if (state.nameCommit) this.acknowledgeName?.(state);
-    if (this.state && state.revision < this.state.revision || this.applied && state.revision <= this.applied.revision)
-      return;
-    if (this.startup || this.pending || this.saving)
-      return; // flush reconciles from the original revision.
-    const baseline = this.applied?.graph ?? null;
-    this.state = state;
-    this.publish(state, baseline);
   }
   private publish(state: AgentMuxSpatialState, baseline: AgentMuxSpatialGraph | null): void {
     this.applied = state;
@@ -552,7 +546,7 @@ export class DesktopSpatialPersistence {
    */
   private async commitMerged(local: AgentMuxSpatialGraph, baseline: AgentMuxSpatialState, removals: ReadonlySet<string>,
     groupRemovals: ReadonlySet<string>): Promise<{ next: AgentMuxSpatialState; merged: SpatialMerge }> {
-    let remote = this.unconfirmed ? await this.awaitReply(this.port.read()) : baseline;
+    let remote = this.unconfirmed ? await this.awaitReply(this.port.read()) : this.state ?? baseline;
     for (let attempt = 1; ; attempt++) {
       if (!remote) throw new Error('The durable spatial document is unavailable. Pending work is retained.');
       const uncertain = this.unconfirmed;
@@ -562,6 +556,10 @@ export class DesktopSpatialPersistence {
       const carried = uncertain && reconcileSpatialGraphs(uncertain.input, local, uncertain.graph);
       const merged = uncertain && carried ? withConflicts(reconcileSpatialGraphs(uncertain.baseline.graph, carried.graph, remote.graph, uncertain.graph), carried.conflicts)
         : remote.revision === baseline.revision ? { graph: local, conflicts: [] } : reconcileSpatialGraphs(baseline.graph, local, remote.graph);
+      // A subscription can already contain the entire edit (for example a name
+      // projection). This cannot settle a write whose reply was lost.
+      if (!uncertain && remote.revision > baseline.revision && sameSpatialValue(merged.graph, remote.graph))
+        return { next: remote, merged };
       try {
         const next = await this.awaitReply(this.port.commit({ expectedRevision: remote.revision, graph: merged.graph, allowEntityRemoval: removals.size > 0,
           ...(groupRemovals.size ? { removedProjectGroupIds: [...groupRemovals] } : {}) }));
@@ -572,7 +570,8 @@ export class DesktopSpatialPersistence {
         }
         // Only a document that has moved on is worth merging again right away; anything else is reported, and
         // the next successful read supplies the baseline. An unconfirmed projection is never applied.
-        const newer = attempt < STALE_REVISION_ATTEMPTS ? await this.awaitReply(this.port.read()).catch(() => null) : null;
+        const newer = attempt >= STALE_REVISION_ATTEMPTS ? null : !this.unconfirmed && this.state && this.state.revision > remote.revision
+          ? this.state : await this.awaitReply(this.port.read()).catch(() => null);
         if (!newer || newer.revision <= remote.revision) throw error;
         remote = newer;
       }
@@ -593,9 +592,9 @@ export class DesktopSpatialPersistence {
       const groupRemovals = new Set(this.removedProjectGroups);
       const { next, merged } = await this.commitMerged(local, baseline, removals, groupRemovals);
       const selection = merged.graph === local && next.revision === baseline.revision + 1 &&
-        this.state?.revision === baseline.revision && !this.unconfirmed && this.projected.get(local);
+        !this.unconfirmed && this.projected.get(local);
       this.unconfirmed = null;
-      this.state = next;
+      const latest = this.remember(next);
       // Later local edits were made against our in-flight graph. Preserve the remote changes accepted by
       // that write, without treating our own ACK as a conflict; a later edit to a key another writer changed
       // meanwhile is reported with this save's conflicts.
@@ -612,12 +611,12 @@ export class DesktopSpatialPersistence {
         this.pending = null;
         // An exact CAS of selection alone confirms the layout already on screen.
         // Keep Core's receipt without rebuilding the live Tabs and Regions from it.
-        if (selection) {
+        if (selection && latest === next) {
           this.projected.set(next.graph, selection);
           this.applied = next;
         } else {
           // A conflict applies the committed value against the baseline the UI already shows.
-          this.publish(next, local);
+          this.publish(latest, local);
         }
       }
     })();

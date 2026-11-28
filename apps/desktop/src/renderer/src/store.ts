@@ -5901,7 +5901,9 @@ function applyNameAcknowledgement(saved: import('@agentmux/core/spatial-graph').
   }
   for (const label of Object.values(names?.nameLabels ?? {})) {
     if (label.target.kind !== 'tab' || !tabs[label.target.id]) continue
-    const tab = tabs[label.target.id]!, renamed = renameWorkbenchTab(tab, label.value)
+    const tab = tabs[label.target.id]!
+    if (tab.name === (label.value ?? undefined)) continue
+    const renamed = renameWorkbenchTab(tab, label.value)
     if (renamed !== tab) tabs = { ...tabs, [tab.id]: renamed }
   }
   useAppStore.setState({ ...names, tabs, nameSaveUnconfirmed,
