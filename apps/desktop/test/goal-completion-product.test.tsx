@@ -79,6 +79,36 @@ it('the primary gap completion action preserves the reviewed gap through actual 
   expect((await demands.get('goal'))!.grounding).toMatchObject({ submissionId: submission, acceptedAt: expect.any(Number), checks: report('gap').checks })
 })
 
+it('shows three distinct current gaps and their impacts before accepting the exact report', async () => {
+  const criteria = [
+    { id: 'format', text: 'Export shows the selected date format', note: 'The date still uses the default format.' },
+    { id: 'metadata', text: 'Export includes search metadata', note: 'Search requires one extra manual step.' },
+    { id: 'validation', text: 'Invalid rows are rejected before export', note: 'Invalid rows can reach the downstream reader.' }
+  ]
+  const alignment = await demands.proposeAlignment('goal', { summary: 'A reviewed export.', criteria: criteria.map(({ id, text }) => ({ id, text })), openQuestions: [] })
+  const revision = alignment.demand.alignment!.revision
+  await demands.confirmAlignment('goal', revision)
+  const result = { alignmentRevision: revision, summary: 'The export report.', checks: criteria.map(({ id, note }) => ({
+    criterionId: id, outcome: 'gap' as const, evidence: ['original-result.log'], note
+  })) }
+  const { demand: submitted } = await demands.proposeGrounding('goal', result)
+  await publish(); await mount()
+  const gaps = container.querySelector<HTMLElement>('[aria-label="Gaps in the current result"]')!
+  const finish = button('Accept with gaps and finish')
+  expect(gaps.closest('details')).toBeNull()
+  expect(gaps.compareDocumentPosition(finish) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  for (const { id, text, note } of criteria) {
+    const check = gaps.querySelector(`[data-goal-criterion-id="${id}"]`)!
+    expect(check.textContent).toContain(text)
+    expect(check.textContent).toContain(note)
+    expect(check.querySelector('details')?.open).toBe(false)
+    expect(container.querySelectorAll(`[data-goal-success-criterion="${id}"]`)).toHaveLength(1)
+  }
+  await click('Accept with gaps and finish')
+  await settled(async () => expect((await demands.get('goal'))!.status).toBe('done'))
+  expect(accepts()).toEqual([{ ...accepted(submitted.grounding!.submissionId, true, true), expectedAlignmentRevision: revision }])
+})
+
 it('Done without current acceptance stays in the default list, including when an earlier accepted goal is revised', async () => {
   await demands.update('goal', { status: 'done' }); await publish(); await mount()
   expect(row()).not.toBeNull(); expect(row()?.textContent).toContain('Marked done · No verification report')

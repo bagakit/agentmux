@@ -7,6 +7,7 @@ const repository = resolve(import.meta.dirname, '../../..')
 const identityIssue = await staleDistComplaint(resolve(repository, 'packages/identity'), 'dist/runtime-source.js')
 if (identityIssue) throw new Error(identityIssue)
 export default defineConfig({ ...original, root: repository, resolve: { ...original.resolve, alias: [
+  { find: /^@agentmux\/terminal-semantics\/headless$/, replacement: resolve(repository, 'packages/terminal-semantics/dist/headless.js') },
   { find: /^@agentmux\/connectors$/, replacement: resolve(repository, 'packages/connectors/src/index.ts') },
   { find: /^@agentmux\/connectors\/adapters\/feishu$/, replacement: resolve(repository, 'packages/connectors/src/adapters/feishu/index.ts') },
   { find: /^@agentmux\/identity\/runtime-source$/, replacement: resolve(repository, 'packages/identity/dist/runtime-source.js') },
