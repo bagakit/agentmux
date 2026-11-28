@@ -892,7 +892,8 @@ it('moves only the retained Terminal view to its actual document and keeps the o
   child.body.append(child.adoptNode(rootContainer));currentDocument=child
   await act(async()=>root!.render(tree()))
   expect(fixture.terminals).toHaveLength(1);expect(fixture.terminals[0]).toBe(original);expect(original.open).toHaveBeenCalledTimes(2)
-  expect(originalGpu.disposed).toHaveBeenCalledOnce();expect(fixture.webgl).toHaveLength(2);expect(terminalResourceOwnerCounts().terminalAddons).toBe(2)
+  expect(originalGpu.disposed).toHaveBeenCalledOnce();expect(fixture.webgl).toHaveLength(2);expect(terminalResourceOwnerCounts().terminalAddons).toBe(3)
+  expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
   expect((original as unknown as {element:HTMLElement}).element).toBe(originalElement);expect(originalElement.ownerDocument).toBe(child)
   expect(observe).toHaveBeenCalledExactlyOnceWith(originalElement.parentElement)
   expect(disconnect).toHaveBeenCalledOnce()
@@ -925,7 +926,8 @@ it.each(['reading', 'latest', 'later wheel', 'later pointer', 'later key', 'late
     child.body.append(child.adoptNode(rootContainer));currentDocument=child
     await act(async()=>root!.render(tree()))
     expect(terminal.buffer.active.viewportY).toBe(originalLine)
-    expect(terminalResourceOwnerCounts()).toEqual({terminalViews:1,terminalAddons:2,terminalListeners:10})
+    expect(terminalResourceOwnerCounts()).toEqual({terminalViews:1,terminalAddons:3,terminalListeners:10})
+    expect(terminalAddonOwnerCounts()).toEqual({ terminalBaseAddons: 2, terminalImageAddons: 1, terminalWebglAddons: 1, terminalWebglAddonViews: 1 })
     if(mode.startsWith('later ')){
       terminal.scrollToLine(75)
       const event=mode==='later wheel'?'wheel':mode==='later pointer'?'pointerdown':mode==='later key'?'keydown':'touchstart'
