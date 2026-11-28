@@ -76,15 +76,16 @@ it('observes actual longtask entries with one shared owner, no timer, and discon
 it('distinguishes selector checks and changed selections from committed renders without changing store behavior', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const initial = useAppStore.getState(), host = document.createElement('div'), root = createRoot(host)
+  const scope = { sessionIds: ['own'], navigation: false }
   let renders = 0
   function Probe({ visible }: { visible: boolean }) {
-    const error = useObservedAppStore('composer', visible, { sessionIds: ['own'], navigation: false }, state => state.error)
+    const draft = useObservedAppStore('composer', visible, scope, state => state.agentComposerDrafts.own)
     useObservedConsumerCommit('composer', visible)
     renders++
-    return <output>{error}</output>
+    return <output>{draft}</output>
   }
   try {
-    useAppStore.setState({ error: null })
+    useAppStore.setState({ agentComposerDrafts: {} })
     await act(async () => root.render(<Probe visible={false} />))
     const before = rendererPerformance.snapshot(), rendered = renders
     await act(async () => useAppStore.setState({ agentNames: { unrelated: 'name' } }))
@@ -93,10 +94,15 @@ it('distinguishes selector checks and changed selections from committed renders 
     expect(unchanged.consumers.composer.hidden.changes).toBe(before.consumers.composer.hidden.changes)
     expect(unchanged.consumers.composer.hidden.commits).toBe(before.consumers.composer.hidden.commits)
     expect(renders).toBe(rendered)
-    await act(async () => useAppStore.setState({ error: 'changed' }))
+    await act(async () => useAppStore.setState({ agentNames: { own: 'Original name', unrelated: 'name' } }))
+    const checked = rendererPerformance.snapshot()
+    expect(checked.consumers.composer.hidden.checks).toBeGreaterThan(unchanged.consumers.composer.hidden.checks)
+    expect(checked.consumers.composer.hidden.changes).toBe(unchanged.consumers.composer.hidden.changes)
+    expect(checked.consumers.composer.hidden.commits).toBe(unchanged.consumers.composer.hidden.commits)
+    await act(async () => useAppStore.getState().setAgentComposerDraft('own', 'changed'))
     const changed = rendererPerformance.snapshot()
-    expect(changed.consumers.composer.hidden.changes).toBeGreaterThan(unchanged.consumers.composer.hidden.changes)
-    expect(changed.consumers.composer.hidden.commits).toBeGreaterThan(unchanged.consumers.composer.hidden.commits)
+    expect(changed.consumers.composer.hidden.changes).toBeGreaterThan(checked.consumers.composer.hidden.changes)
+    expect(changed.consumers.composer.hidden.commits).toBeGreaterThan(checked.consumers.composer.hidden.commits)
     expect(host.textContent).toBe('changed')
     await act(async () => root.render(<Probe visible />))
     expect(rendererPerformance.snapshot().consumers.composer.visible.commits).toBeGreaterThan(before.consumers.composer.visible.commits)
