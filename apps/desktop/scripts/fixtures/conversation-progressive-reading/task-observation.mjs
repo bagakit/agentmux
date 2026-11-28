@@ -1,5 +1,5 @@
-// A fixed observation opportunity after Earlier becomes readable.
-export const POST_EARLIER_OBSERVATION_MS = 250
+// Give deferred Renderer work the same observation window after each readable result.
+export const POST_READABLE_OBSERVATION_MS = 250
 
 /** Preserve original completed task entries without claiming coverage of the current snapshot task. */
 export function observeReadingTasks() {

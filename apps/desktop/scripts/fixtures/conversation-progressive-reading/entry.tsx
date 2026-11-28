@@ -19,7 +19,7 @@ import { draft, surfacePending, sceneRows, appendRow } from './scene.mjs'
 import { integrityReadReceipt } from './integrity.mjs'
 import { tierScenes, tierGapScene, tierReadingInput, tierReadingReceipt } from './tiered-reading.mjs'
 import { acceptedEarlierWindow, earlierRequestWindow } from './earlier-frame.mjs'
-import { observeReadingTasks, POST_EARLIER_OBSERVATION_MS } from './task-observation.mjs'
+import { observeReadingTasks, POST_READABLE_OBSERVATION_MS } from './task-observation.mjs'
 import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox-messages'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
@@ -263,11 +263,9 @@ const snapshotTasks = observeReadingTasks()
 let continuityActivityAt: number | undefined
 let continuityVisibility: DocumentVisibilityState | undefined
 let continuityHidden = false
-function observeAfterEarlier(earlierAt: number, frozenFrameCount: number, windowId: string) {
-  const activityAt = continuityActivityAt
-  if (activityAt === undefined) throw new Error('The original Activity intent is missing')
-  const deadline = earlierAt + POST_EARLIER_OBSERVATION_MS
-  return new Promise((resolve, reject) => {
+function waitForReadableWindow(readableAt: number, windowId: string) {
+  const deadline = readableAt + POST_READABLE_OBSERVATION_MS
+  return new Promise<number>((resolve, reject) => {
     let frame = 0
     const stop = () => {
       cancelAnimationFrame(frame)
@@ -283,16 +281,12 @@ function observeAfterEarlier(earlierAt: number, frozenFrameCount: number, window
       if (!checkVisibility()) return
       if ((frameEnds.at(-1) ?? 0) < deadline) { frame = requestAnimationFrame(sample); return }
       stop()
-      const tasks = snapshotTasks()
       const consumer = readingConsumer()
       const presented = Boolean(consumer?.matchesExpectedRun && consumer.accepted?.id === windowId &&
         consumer.gates.enabled && consumer.gates.visible && consumer.gates.activityShown &&
         consumer.viewport.connected && !consumer.viewport.hidden && consumer.viewport.width > 0 && consumer.viewport.height > 0)
-      resolve({ activityAt, earlierAt, deadline, visible: true, presented, frameEnds: frameEnds.slice(frozenFrameCount),
-        longTaskObservation: PerformanceObserver.supportedEntryTypes.includes('longtask'),
-        observedThrough: tasks.observation.observedThrough,
-        longTaskEntries: tasks.longTaskEntries.filter(task =>
-          task.startTime < deadline && task.startTime + task.duration > activityAt) })
+      if (presented) resolve(deadline)
+      else reject(new Error('The original reading window was replaced during phase observation'))
     }
     // The original rAF sampler keeps running. This waits for its frame past the
     // deadline without further DOM inspection or repeated IPC polling.
@@ -301,6 +295,17 @@ function observeAfterEarlier(earlierAt: number, frozenFrameCount: number, window
       frame = requestAnimationFrame(sample)
     }
   })
+}
+async function observeAfterEarlier(earlierAt: number, frozenFrameCount: number, windowId: string) {
+  const activityAt = continuityActivityAt
+  if (activityAt === undefined) throw new Error('The original Activity intent is missing')
+  const deadline = await waitForReadableWindow(earlierAt, windowId)
+  const tasks = snapshotTasks()
+  return { activityAt, earlierAt, deadline, visible: true, presented: true, frameEnds: frameEnds.slice(frozenFrameCount),
+    longTaskObservation: PerformanceObserver.supportedEntryTypes.includes('longtask'),
+    observedThrough: tasks.observation.observedThrough,
+    longTaskEntries: tasks.longTaskEntries.filter(task =>
+      task.startTime < deadline && task.startTime + task.duration > activityAt) }
 }
 new MutationObserver(changes => {
   if (setup.continuity) {
@@ -376,7 +381,7 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   snapshotMetrics() {
     return { ...structuredClone(metrics), ...(setup.continuity ? { frameEnds: [...frameEnds] } : {}), ...snapshotTasks() }
   },
-  observeAfterEarlier,
+  observeAfterEarlier, waitForReadableWindow,
   inFlightCalls() { return [...pendingCalls] },
   consumer: readingConsumer,
   directionState,

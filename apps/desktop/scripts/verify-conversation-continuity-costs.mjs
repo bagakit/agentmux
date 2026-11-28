@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
-import { POST_EARLIER_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
+import { POST_READABLE_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
 const scenes = ['dense', 'longbody']
 const fixtureDirectory = 'apps/desktop/scripts/fixtures/conversation-progressive-reading/'
@@ -49,10 +49,12 @@ function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
 }
 
 export function readingObservationCosts(metrics, observation, { activityAt, latestAt, appendAt, liveAt, wheelAt, earlierAt }) {
-  const deadline = earlierAt + POST_EARLIER_OBSERVATION_MS
+  const appendDeadline = liveAt + POST_READABLE_OBSERVATION_MS
+  const deadline = earlierAt + POST_READABLE_OBSERVATION_MS
   const boundaries = [activityAt, latestAt, appendAt, liveAt, wheelAt, earlierAt, deadline]
   assert.ok(boundaries.every((at, index) => Number.isFinite(at) && (!index || at >= boundaries[index - 1])),
     'Reading stages must share ordered Renderer times')
+  assert.ok(wheelAt >= appendDeadline, 'Earlier must start after the fixed observation following a readable append')
   assert.ok(observation?.visible === true && observation.presented === true,
     'Phase observation must keep the original reading workface visible')
   assert.equal(observation.activityAt, activityAt, 'The absolute observation starts at the original Activity intent')
@@ -80,11 +82,12 @@ export function readingObservationCosts(metrics, observation, { activityAt, late
   // Frames may first start after Activity intent. Retain the original wait for
   // that first opportunity separately from full intervals between rAF callbacks.
   const firstFrameWaitMs = Math.max(0, firstFrameAt - activityAt)
-  const names = ['activityToLatest', 'latestToAppend', 'appendToDom', 'appendToWheel', 'wheelToEarlier', 'afterEarlier']
+  const intervals = { activityToLatest: [activityAt, latestAt], latestToAppend: [latestAt, appendAt],
+    appendToDom: [appendAt, liveAt], afterAppend: [liveAt, appendDeadline], wheelToEarlier: [wheelAt, earlierAt],
+    afterEarlier: [earlierAt, deadline] }
   const overlap = (start, end, low, high) => Math.max(0, Math.min(end, high) - Math.max(start, low))
   return { firstFrameWaitMs, deadline, observedThrough: observation.observedThrough,
-    stages: Object.fromEntries(names.map((name, index) => {
-      const [start, end] = [boundaries[index], boundaries[index + 1]]
+    stages: Object.fromEntries(Object.entries(intervals).map(([name, [start, end]]) => {
       const maxFrameGapMs = gaps.reduce((max, [from, to]) => overlap(from, to, start, end) ? Math.max(max, to - from) : max, 0)
       const frameExcessMs = gaps.reduce((total, [from, to]) => total + overlap(from + 50, to, start, end), 0)
       const blockingMs = tasks.reduce((total, task) =>
@@ -286,7 +289,7 @@ async function compare(input, expectedCandidate) {
     return { scene, trials, ...compareReadingTrials(trials) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Complete frame intervals and the share of frame and task excess after 50ms are compared by interaction stage. Post-Earlier uses a fixed observed opportunity. Whole-flow frame percentiles remain diagnostic.' } : {}),
+    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Complete frame intervals and the share of frame and task excess after 50ms are compared by interaction stage. A readable append and Earlier each have a fixed observed opportunity. Whole-flow frame percentiles remain diagnostic.' } : {}),
     scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 

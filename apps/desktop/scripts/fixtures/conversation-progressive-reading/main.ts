@@ -426,6 +426,7 @@ app.whenReady().then(async () => {
       const written = await append([appended])
       const live = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(appended.payload.id)},true)`)
       assert.notEqual(live.cut, cut, 'A real native append must advance the accepted cut')
+      await read(`readingProof.waitForReadableWindow(${JSON.stringify(live.at)},${JSON.stringify(live.windowId)})`)
       const earlier = await read(`(() => {
         const feed=document.querySelector('.activity-feed'), bounds=feed.getBoundingClientRect();
         return {point:{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2}, top:feed.scrollTop,
