@@ -170,6 +170,11 @@
 .focus-context-group[data-focus-sparse='true'] > .focus-context-group__cards > :is(.focus-context, .focus-context-card) { max-width: none; }
 .focus-context-group__cards > .focus-recovery-toggle { grid-column: 1 / -1; }
 .focus-context-group__header { display: flex; min-height: 24px; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
+.focus-project-lanes__groups[data-focus-lane-layout='cards'] > .focus-context-group > .focus-context-group__header {
+  --focus-card-heading-gap: var(--sp-2);
+  min-height: calc(24px - var(--focus-card-heading-gap));
+  margin-block-end: var(--focus-card-heading-gap);
+}
 .focus-context-group__header[data-position-pending='true'] { flex-wrap: wrap; }
 .focus-context-group__pending { display: block; padding: 0 var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .focus-context-group__header > .focus-context-group__pending { margin-inline-start: auto; padding: 0; }
