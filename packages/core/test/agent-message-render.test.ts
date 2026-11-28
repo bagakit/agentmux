@@ -30,11 +30,20 @@ describe('readable A2A message', () => {
     expect(wire).toBe(`<amux>\n<msg a2a id="message-id" from="agent-source" />\n${prefix.reminder!.raw}\n</amux>\n\n${body}`)
   })
 
-  it('round-trips an identified human message with literal protocol samples in the body', () => {
-    const body = '  Original request\n' + renderAgentMuxMessageEnvelope(envelope)
+  it('round-trips an identified human message with whitespace and literal closing tags', () => {
+    const body = '\n  Original request\r\n' + renderAgentMuxMessageEnvelope(envelope) +
+      '\n```text\n</msg></amux>\n```\r\n'
     const wire = source.renderHumanMessage('original<&"', body)
-    expect(wire).toBe('<amux>\n<msg h2a id="original&lt;&amp;&quot;" />\n</amux>\n\n' + body)
+    expect(wire).toBe('<amux><msg h2a id="original&lt;&amp;&quot;">\n' + body + '\n</msg></amux>')
     expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ kind: 'content', declaredHumanMessageId: 'original<&"', body })
+    expect(parseAgentMuxMessagePrefix(wire + '\nOutside the message')).toBeNull()
+  })
+
+  it('reads the original bytes of frozen human inputs with the body after the header', () => {
+    const wire = '<amux>\n<msg h2a id="retained-original" />\n</amux>\n\n  Original request\r\n'
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({
+      kind: 'content', declaredHumanMessageId: 'retained-original', body: '  Original request\r\n'
+    })
   })
 
   it('uses the recorded sender rather than a redundant author label and preserves arbitrary message IDs', () => {

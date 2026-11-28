@@ -504,7 +504,7 @@ it.runIf(process.platform === 'darwin')('AMUX message IDs join same-text sends t
       expect(messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
       expect(messageId).not.toBe(id)
       messageIds.add(messageId)
-      expect(original!.intent!.prompt).toBe(`<amux>\n<msg h2a id="${messageId}" />\n</amux>\n\n${prompt}`)
+      expect(original!.intent!.prompt).toBe(`<amux><msg h2a id="${messageId}">\n${prompt}\n</msg></amux>`)
       await h.rpc.call('agent.input.submit', { ...publicInput(h, id, prompt), admissionIntent: { kind: 'manual-actor' } })
       await vi.waitFor(async () => {
         expect(h.inputs.filter(text => text === original!.intent!.prompt)).toHaveLength(1)
