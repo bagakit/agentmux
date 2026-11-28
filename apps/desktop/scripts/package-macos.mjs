@@ -4,6 +4,7 @@ import { updateRoute } from '../src/shared/update-policy.ts'
 import { hashRuntimeArtifact } from './update-identity.mjs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 import {
   cp,
   lstat,
@@ -1193,6 +1194,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       let relaunched, observed, terminalRebindings, workbenchContinuity, launchBaseline
       const coldReplacement = coldPlan || runtimeChanged && !runtimeUpgrade && !uiRuntime
       let coldStateMayAcceptWork = false
+      stage = 'observe-launch-baseline'
       try {
         launchBaseline = await scopedProcesses(destination)
         if (coldPlan) {
@@ -1207,10 +1209,13 @@ export async function installApplication(appPath, { intent = installIntent, home
         } else if (coldReplacement) {
           native = { status: 'unknown', reason: 'The candidate may initialize a new Runtime during its cold startup.' }
         }
+        stage = 'launch-candidate-app'
         relaunched = await launch(destination)
+        stage = 'observe-candidate-workbench'
         const activation = await awaitUiActivation(destination, before, uiRuntime ?? (coldPlan ? null : runtimeUpgrade))
         observed = activation.observation; terminalRebindings = activation.terminalRebindings; workbenchContinuity = activation.workbenchContinuity
         if (coldPlan) native = { status: 'committed', coldConversion: await confirmColdRuntimeConversion(coldPlan, destination) }
+        stage = 'confirm-semantic-host-reload'
         await confirmSemanticHostReload(semanticHost, destination)
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
@@ -1235,13 +1240,37 @@ export async function installApplication(appPath, { intent = installIntent, home
           throw Object.assign(error, { transaction: result })
         }
         // An unobserved GUI cannot be force-quit or treated as safely rolled back.
-        if (before && !coldReplacement && native.status !== 'committed' && previousInstall && (await processIdsForApplication(destination)).length === 0) {
-          await rename(destination, next)
-          if (uiRuntime) await confirmUiRuntime(uiRuntime)
-          await rename(previousInstall, destination)
-          await launch(destination)
-          await awaitUiActivation(destination, before, uiRuntime)
-          result.ui = { status: 'restored', error: error.message }
+        if (before && !coldReplacement && native.status !== 'committed' && previousInstall) {
+          result.ui.failure = { stage, reason: error.message }
+          let recoveryStage = 'observe-candidate-processes'
+          try {
+            if ((await processIdsForApplication(destination)).length === 0) {
+              if (uiRuntime) {
+                // Keep the canonical App in place throughout the Runtime read. A delayed launch can finish meanwhile.
+                recoveryStage = 'confirm-original-ui-runtime'
+                await confirmUiRuntime(uiRuntime)
+                recoveryStage = 'recheck-candidate-processes'
+                assert((await processIdsForApplication(destination)).length === 0,
+                  'The candidate GUI appeared during Runtime confirmation. Both application images were kept.')
+              }
+              // Exchange both names in one filesystem operation. If the retained
+              // image moved or the swap fails, the candidate is still launchable.
+              recoveryStage = 'restore-original-app-directory'
+              const requireNative = createRequire(typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined'
+                ? new URL('../../../packages/core/package.json', import.meta.url) : import.meta.resolve('@agentmux/core'))
+              const { swapSync } = requireNative('fs-native-extensions')
+              swapSync(destination, previousInstall)
+              result.candidate = previousInstall
+              result.previous = destination
+              recoveryStage = 'relaunch-original-app'
+              await launch(destination)
+              recoveryStage = 'observe-original-workbench'
+              await awaitUiActivation(destination, before, uiRuntime)
+              result.ui.status = 'restored'
+            }
+          } catch (recoveryError) {
+            result.ui.recoveryFailure = { stage: recoveryStage, reason: recoveryError.message }
+          }
         }
         throw Object.assign(error, { transaction: result })
       }
