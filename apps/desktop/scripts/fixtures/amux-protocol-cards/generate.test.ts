@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
-import { AGENTMUX_PROTOCOL_CATALOG } from '@agentmux/core/agent-message-render'
+import { AGENTMUX_PROTOCOL_CATALOG, renderAgentMuxMessageEnvelope } from '@agentmux/core/agent-message-render'
 import { composeOutboundMessage } from '@agentmux/core/agent-outbound-message'
 import { nativeHistoryFixture, jsonl } from '../../../../../packages/core/test/fixtures/native-history-session'
 
@@ -11,9 +11,11 @@ it('exports nonempty original Core reading frames without starting or changing a
   const generic = `<amux:review note="${'original-id-'.repeat(18)}" scope="Read only">Original opaque body.\n<amux:continue /> remains authored content.\n&unknown; stays literal.</amux:review>`
   const request = '今晚先绕开受影响的出口。谁负责切换？请保留 DNS 和 SG 的原写法。'
   const guidance = 'Use the original incident context when answering.\nKeep the author’s technical terms.\nConfirm the active request before acting.'
+  const direct = renderAgentMuxMessageEnvelope({ messageId: 'original-mail', senderSessionId: 'original-sender',
+    sender: { kind: 'agent-session', agentSessionId: 'original-sender' }, body: 'Read the original reply before advancing.' })
   const inputs = {
     markers: [generic, example('continue'), example('reaction')],
-    collaboration: [composeOutboundMessage({ amux: guidance, user: request }), example('browser'), example('a2a'), example('a2a-reference')],
+    collaboration: [composeOutboundMessage({ amux: guidance, user: request }), example('browser'), direct, example('a2a')],
     events: [...AGENTMUX_PROTOCOL_CATALOG.find(entry => entry.id === 'trigger')!.examples.map(sample => sample.wire),
       example('channel-quote'), example('goal-confirmation')],
     answers: [example('capsule-answer')]

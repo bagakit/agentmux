@@ -52,7 +52,10 @@ const clientAliases = Object.entries(clientExports).sort(([a], [b]) => Number(a.
 
 export default defineConfig({
   ...overview,
-  resolve: { ...overview.resolve, alias: [...(overview.resolve!.alias as []), ...clientAliases], conditions: ['browser'] },
+  resolve: { ...overview.resolve, alias: [...(overview.resolve!.alias as []), ...clientAliases,
+    // The generated xterm bundle lives beside the built headless entry.
+    { find: /^@agentmux\/terminal-semantics\/headless$/u, replacement: resolve(overview.root!, 'packages/terminal-semantics/dist/headless.js') }
+  ], conditions: ['browser'] },
   plugins: [{ name: 'amux-protocol-source-proof', enforce: 'pre', resolveId(id) {
     const match = /^@agentmux\/([^/]+)(.*)$/u.exec(id)
     if (!match) return
