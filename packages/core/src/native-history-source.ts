@@ -9,42 +9,58 @@ export type NativeContentRange = NativeContentExtent & { start: number; end: num
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 function changed(message: string): never { throw new AgentMuxError(message, 'AGENT_SESSION_HISTORY_SOURCE_CHANGED') }
 
-async function exactFile(range: NativeContentRange, signal: AbortSignal): Promise<FileHandle> {
+function openNativeRange(range: NativeContentRange, signal: AbortSignal): Promise<FileHandle> {
   signal.throwIfAborted()
-  const file = await open(range.path, constants.O_RDONLY | constants.O_NONBLOCK)
-  try {
-    const current = await file.stat(), named = await stat(range.path)
-    if (!current.isFile() || current.dev !== range.dev || current.ino !== range.ino || current.size < range.cut ||
-      named.dev !== current.dev || named.ino !== current.ino) changed('The original native content file was replaced or truncated.')
-    const length = Math.min(128, range.cut), head = Buffer.alloc(length), tail = Buffer.alloc(length)
-    const first = await file.read(head, 0, length, 0), last = await file.read(tail, 0, length, range.cut - length)
-    signal.throwIfAborted()
-    if (first.bytesRead !== length || last.bytesRead !== length || digest(head) !== range.head || digest(tail) !== range.tail)
-      changed('The original native content boundary changed.')
-    return file
-  } catch (error) { await file.close(); throw error }
+  return open(range.path, constants.O_RDONLY | constants.O_NONBLOCK)
 }
+
+async function verifyNativeRangeIdentity(file: FileHandle, range: NativeContentRange) {
+  const current = await file.stat(), named = await stat(range.path)
+  if (!current.isFile() || current.dev !== range.dev || current.ino !== range.ino || current.size < range.cut ||
+    named.dev !== current.dev || named.ino !== current.ino) changed('The original native content file was replaced or truncated.')
+}
+
+async function readExactNativeBytes(file: FileHandle, range: NativeContentRange, offset: number, length: number, signal: AbortSignal): Promise<Buffer> {
+  signal.throwIfAborted()
+  await verifyNativeRangeIdentity(file, range)
+  const witnessBytes = Math.min(128, range.cut), head = Buffer.alloc(witnessBytes), tail = Buffer.alloc(witnessBytes)
+  const first = await file.read(head, 0, witnessBytes, 0), last = await file.read(tail, 0, witnessBytes, range.cut - witnessBytes)
+  signal.throwIfAborted()
+  if (first.bytesRead !== witnessBytes || last.bytesRead !== witnessBytes || digest(head) !== range.head || digest(tail) !== range.tail)
+    changed('The original native content boundary changed.')
+  const data = Buffer.alloc(length), read = await file.read(data, 0, length, range.start + offset)
+  signal.throwIfAborted()
+  if (read.bytesRead !== length) changed('The original native content changed during reading.')
+  await verifyNativeRangeIdentity(file, range)
+  return data
+}
+
 export async function nativeRangeBytes(range: NativeContentRange, offset: number, length: number, signal: AbortSignal): Promise<Buffer> {
-  const file = await exactFile(range, signal)
+  const file = await openNativeRange(range, signal)
+  try { return await readExactNativeBytes(file, range, offset, length, signal) }
+  finally { await file.close() }
+}
+
+/** A contiguous read owns one descriptor, including while the consumer processes a block. */
+async function* nativeRangeBlocks(range: NativeContentRange, signal: AbortSignal): AsyncGenerator<Buffer> {
+  const size = range.end - range.start
+  if (size === 0) return
+  const file = await openNativeRange(range, signal)
   try {
-    const data = Buffer.alloc(length), read = await file.read(data, 0, length, range.start + offset)
-    signal.throwIfAborted()
-    if (read.bytesRead !== length) changed('The original native content changed during reading.')
-    const after = await file.stat(), named = await stat(range.path)
-    if (after.dev !== range.dev || after.ino !== range.ino || after.size < range.cut || named.dev !== after.dev || named.ino !== after.ino)
-      changed('The original native content changed during reading.')
-    return data
+    for (let offset = 0; offset < size; offset += 64 * 1024) {
+      yield await readExactNativeBytes(file, range, offset, Math.min(64 * 1024, size - offset), signal)
+    }
   } finally { await file.close() }
 }
 
 /** Decode bounded, complete string lexemes using JSON.parse; retain at most one split escape. */
 export async function* nativeStringChunks(range: NativeContentRange, signal: AbortSignal): AsyncGenerator<{ range: NativeContentRange; raw: string; text: string }> {
   const decoder = new TextDecoder('utf-8', { fatal: true })
-  let pending = '', start = range.start
-  for (let offset = 0; offset < range.end - range.start; offset += 64 * 1024) {
-    const length = Math.min(64 * 1024, range.end - range.start - offset)
-    const last = offset + length === range.end - range.start
-    let raw = pending + decoder.decode(await nativeRangeBytes(range, offset, length, signal), { stream: !last })
+  let pending = '', start = range.start, physicalEnd = start
+  for await (const block of nativeRangeBlocks(range, signal)) {
+    physicalEnd += block.byteLength
+    const last = physicalEnd === range.end
+    let raw = pending + decoder.decode(block, { stream: !last })
     let end = raw.length
     const slash = raw.lastIndexOf('\\')
     if (!last && slash !== -1) {
