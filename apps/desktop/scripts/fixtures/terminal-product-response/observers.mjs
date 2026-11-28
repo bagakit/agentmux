@@ -30,6 +30,15 @@ export function readTerminalView(terminal) {
   }
 }
 
+export function findVisibleTerminalRecord(terminal, expected) {
+  if (!terminal) return null
+  const buffer = terminal.buffer.active
+  for (let row = buffer.viewportY; row < buffer.viewportY + terminal.rows; row++) {
+    if (buffer.getLine(row)?.translateToString(true).trim() === expected) return { row, top: buffer.viewportY }
+  }
+  return null
+}
+
 export function installTerminalProbe(terminal) {
   const parsed = new Map()
   const rendered = new Map()
