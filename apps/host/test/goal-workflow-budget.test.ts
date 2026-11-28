@@ -94,6 +94,35 @@ async function originalContinuation(name: string) {
   return { host, args, inspect, input, turn, expectedRun, operationId, goalId: goal.id, currentVersion: confirmed.goal.updatedAt }
 }
 
+it.each([false, true])('the first result check preserves review and can wake for new work (lost ACK %s)', async lost => {
+  const f = await originalContinuation('goal-first-result')
+  await f.host.call(null, ['goal', 'update', '--goal', f.goalId, '--status', 'in_review'])
+  await f.turn('done')
+  if (lost) {
+    const core = f.host.client(), submit = core.submitAgentPrompt.bind(core)
+    vi.spyOn(core, 'submitAgentPrompt').mockImplementationOnce(async (...args) => {
+      await submit(...args)
+      throw new AgentMuxError('Lost after delivery.', 'AGENT_TURN_END_UNCONFIRMED')
+    })
+    expect((await f.host.cli(null, f.args)).stderr).toContain('AGENT_TURN_END_UNCONFIRMED')
+    await f.host.call(null, ['goal', 'inspect', '--goal', f.goalId, '--dispatch-operation', f.operationId])
+  } else await f.host.call(null, f.args)
+  await f.host.stop(); await f.host.start()
+  const { goal, goalContinuations } = await f.inspect()
+  expect(goal.status).toBe('in_review')
+  const check = goalContinuations[0].initialDelivery.goalResultCheck
+  expect(check).toMatch(/^[0-9a-f]{64}$/u)
+  expect(goalContinuations).toMatchObject([{ status: 'paused', pause: { reason: 'goal-wait' },
+    initialDelivery: { state: 'confirmed' }, lastGoalResultCheck: check, lastOutcome: 'sent' }])
+  await f.host.call(null, ['goal', 'update', '--goal', f.goalId, '--status', 'in_progress'])
+  await vi.waitFor(async () => {
+    const resumed = await f.inspect()
+    expect(resumed.goal.status).toBe('in_progress')
+    expect(resumed.goalContinuations).toMatchObject([{ status: 'active' }])
+  }, { timeout: 30_000, interval: 250 })
+  expect(f.host.native.input).toHaveBeenCalledTimes(1)
+})
+
 it.each(['original Supervisor', 'manual pause', 'withdrawn Supervisor'] as const)('a source-paused Goal Loop is requalified through the real Host with %s', async state => {
   const f = await originalContinuation('goal-requalify')
   await f.turn('done')
@@ -147,6 +176,39 @@ it('original Goal continuation initial input waits while busy and autonomously a
   }, { timeout: 8_000, interval: 50 })
   expect((await f.input())?.admission?.intent?.message?.systemContext).toContain('Goal role: manager')
   expect((await f.inspect()).goalContinuations).toMatchObject([{ loopId, status: 'active', initialDelivery: { state: 'confirmed', operationId: f.operationId } }])
+  expect(f.host.native.input).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a known unsent Goal Start inspectable when a later manual submission changes the predecessor', async () => {
+  const f = await originalContinuation('goal-initial-predecessor')
+  await f.turn('working')
+  const { continuation } = await f.host.call(null, f.args)
+  expect(continuation).toMatchObject({ status: 'paused', pause: { reason: 'preparation' },
+    initialDelivery: { state: 'prepared', condition: { afterSubmissionId: null } } })
+  // A person can submit between two supervisor observations. Keep the last busy
+  // snapshot visible to the scheduler until Core has acknowledged that input.
+  const core = f.host.client()
+  const observation = vi.spyOn(core, 'statusAgent').mockResolvedValue(await core.statusAgent('supervisor'))
+  await f.turn('done')
+  await core.submitAgentPrompt({ agentSessionId: 'supervisor', expectedRun: f.expectedRun, afterSubmissionId: null,
+    operationId: 'manual-first', prompt: 'Manual input remains available.', authorHuman: true })
+  observation.mockRestore()
+  expect((await core.statusAgent('supervisor')).session.promptCompletionAdmission?.submissionId).toBe('manual-first')
+  await vi.waitFor(async () => {
+    const read = await f.host.rpc.call('goal.inspect', { goalId: f.goalId })
+    expect(read.goalContinuations).toMatchObject([{ pause: { reason: 'source-changed' } }])
+  }, { timeout: 8_000, interval: 100 })
+  await f.host.stop()
+  await f.host.start()
+  await f.turn('done')
+  const checked = await f.host.call(null, ['goal', 'inspect', '--goal', f.goalId, '--dispatch-operation', f.operationId])
+  expect(checked.goalContinuations).toMatchObject([{ loopId: continuation.loopId, initialDelivery: continuation.initialDelivery,
+    status: 'paused', pause: { reason: 'source-changed' }, lastOutcome: 'skipped', lastDecision: expect.stringContaining('previous submission') }])
+  expect(checked.goal.dispatches).toMatchObject([{ operationId: f.operationId, stage: 'submitted' }])
+  const repeat = await f.host.cli(null, f.args)
+  expect(repeat.code).toBe(1)
+  expect(repeat.stderr).toContain('previous submission')
+  expect(await f.input()).toBeNull()
   expect(f.host.native.input).toHaveBeenCalledTimes(1)
 })
 
@@ -245,8 +307,10 @@ it.each([false, true])('original Goal continuation initial input keeps unknown a
 
   if (applied) {
     expect(await f.input()).toMatchObject({ admission: { submissionId: f.operationId, acknowledged: true } })
+    expect((await f.inspect()).goalContinuations).toMatchObject([{ loopId, status: 'paused', initialDelivery: { state: 'unknown' } }])
     const checked = await f.host.call(null, ['goal', 'inspect', '--goal', f.goalId, '--dispatch-operation', f.operationId])
-    expect(checked.goalContinuations).toMatchObject([{ loopId, status: 'paused', initialDelivery: { state: 'unknown' } }])
+    expect(checked.goal.dispatches).toMatchObject([{ operationId: f.operationId, stage: 'confirmed' }])
+    expect(checked.goalContinuations).toMatchObject([{ loopId, status: 'active', initialDelivery: { state: 'confirmed', operationId: f.operationId } }])
     const rejoined = await f.host.call(null, f.args)
     expect(rejoined.continuation).toMatchObject({ loopId, status: 'active', initialDelivery: { state: 'confirmed', operationId: f.operationId } })
   } else {

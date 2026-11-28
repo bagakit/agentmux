@@ -23,5 +23,6 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   }
 }], resolve: { alias: sourceAliases.map(({ find, replacement }) => ({
   find: new RegExp('^' + find.replace(/[.+?^${}()|[\]\\]/gu, '\\$&').replace('*', '(.*)') + '$', 'u'), replacement: replacement.replace('*', '$1')
-})) }, test: { include: ['apps/desktop/test/goal-plan-continuation-product.test.ts', 'apps/host/test/goal-plan-progress.test.ts'],
+})) }, test: { include: ['apps/desktop/test/goal-plan-continuation-product.test.ts', 'apps/host/test/goal-plan-progress.test.ts',
+    'packages/demand/test/goal-ticket-step.test.ts', 'packages/core/test/goal-plan-guidance.test.ts', 'packages/core/test/amux-protocol-catalog.test.ts'],
   setupFiles: [join(root, 'vitest.setup.ts')], maxWorkers: 1, fileParallelism: false, testTimeout: 60_000, hookTimeout: 60_000 } })

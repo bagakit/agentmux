@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { DemandDelegation } from '@agentmux/demand/delegations'
 import type { GoalPlan, GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
-import { decideGoalProgressSource, type GoalProgressRecord } from '../src/continuous-progress-task-source.js'
+import { demandExecutionReferences, demandResponsibilityScope } from '@agentmux/demand/responsibility'
+import { decideGoalProgressSource, readContinuousProgressTaskSource, type GoalProgressRecord } from '../src/continuous-progress-task-source.js'
 
 /**
  * Monitoring a Goal with a plan: the Supervisor's continuous progress keeps checking while any
@@ -28,9 +29,58 @@ describe('Goal plan monitoring', () => {
   })
 
   it('continues while nodes are open and names each by state', () => {
-    const decision = decideGoalProgressSource(source, goal({ plan: plan([node('a'), node('b'), node('c', ['a'])]), delegations: [attempt('b', { report: undefined })] }))
+    const decision = decideGoalProgressSource(source, goal({ plan: plan([node('a'), node('b'), node('c', ['a'])]), delegations: [attempt('b')] }))
     expect(decision.action).toBe('continue')
     expect(decision.reason).toBe('Goal goal: plan r3 0/3 done; ready: a; working: b.')
+  })
+
+  it('checks the actual Supervisor and executor identities before recommending dispatch', () => {
+    const g = goal({ sessionIds: ['mote', 'worker'], assigneeSessionIds: ['mote', 'worker'],
+      plan: plan(['mote', 'removed', 'worker'].map(id => node(id, [], { executor: { hostId: 'local', agentSessionId: id } }))) })
+    const decision = decideGoalProgressSource(source, g, undefined, 'local')
+    expect(JSON.parse(decision.continuation!.split('\n\n')[1]!)).toMatchObject({
+      first: { id: 'worker', kind: 'dispatch' }, nodes: [{ next: { kind: 'assign' } }, { next: { kind: 'assign' } }, { next: { kind: 'dispatch' } }] })
+  })
+
+  it('parks a verified wait without suppressing another ready Ticket or repeating work', () => {
+    const g = goal({ plan: plan([node('a')]), delegations: [attempt('a')] })
+    const execution = demandExecutionReferences(g)[0]!
+    g.progressUpdates = [{ operationId: 'wait-a', phase: 'waiting-external', expectedScope: demandResponsibilityScope(g), execution,
+      author: { kind: 'agent', id: 'mote' }, reportingRunId: 'mr', recordedAt: 5, managerVerified: true,
+      basis: { stateEnteredAt: 1, activityRevision: null, inputSubmissionId: null }, summary: 'Waiting for a device', evidence: [], nextAction: 'Recheck',
+      waiting: { reference: 'device', resumeWhen: 'available' } }]
+    expect(decideGoalProgressSource(source, g)).toMatchObject({ action: 'pause', pauseReason: 'goal-wait', reason: expect.stringContaining('wait-a') })
+    const more = decideGoalProgressSource(source, { ...g, plan: plan([node('a'), node('b')]) })
+    expect(JSON.parse(more.continuation!.split('\n\n')[1]!)).toMatchObject({
+      first: { id: 'b', kind: 'assign' }, nodes: [{ id: 'a', next: { kind: 'wait', operationId: 'wait-a' } }, { id: 'b', next: { kind: 'assign' } }] })
+  })
+
+  it('reserves one report check for an unplanned review and stops asking after acceptance becomes possible', () => {
+    const g = goal({ status: 'in_review' })
+    const check = decideGoalProgressSource(source, g)
+    expect(check.goalResultCheck).toMatch(/^[0-9a-f]{64}$/u)
+    const reported = { alignmentRevision: 1, submissionId: 'same-work', summary: 'Waiting', acceptedAt: null,
+      checks: [{ criterionId: 'api', outcome: 'met' as const, evidence: ['not a reference'], note: '' }] }
+    expect(decideGoalProgressSource(source, { ...g, grounding: reported }, check.goalResultCheck)).toMatchObject({ action: 'pause', pauseReason: 'goal-wait' })
+    reported.checks[0]!.evidence = ['tests/api.log']
+    expect(decideGoalProgressSource(source, { ...g, grounding: reported })).toMatchObject({ action: 'pause', reason: expect.stringContaining('person to accept') })
+    expect(decideGoalProgressSource(source, { ...g, grounding: { ...reported, acceptedAt: 12 } })).toMatchObject({ action: 'pause', reason: expect.stringContaining('been accepted') })
+  })
+
+  it('reads only the original Goal and keeps the same input size as unrelated work and past attempts grow', async () => {
+    const target = goal({ plan: plan([node('a')]), delegations: [attempt('a')] })
+    const records = new Map([[target.id, target]])
+    const reads: string[] = []
+    const read = async (id: string) => { reads.push(id); return records.get(id) ?? null }
+    const request = () => readContinuousProgressTaskSource(source, new AbortController().signal, read)
+    const before = await request()
+    for (let i = 0; i < 1024; i++) records.set('other-' + i, goal({ id: 'other-' + i }))
+    const previous = Array.from({ length: 256 }, (_, i) => attempt('a', { operationId: 'old-' + i, preparedAt: 0, text: 'x'.repeat(8192) }))
+    target.delegations = [...previous, attempt('a')]
+    const after = await request()
+    expect(before.continuation).toContain('d-a')
+    expect(after.continuation).toBe(before.continuation)
+    expect(reads).toEqual(['goal', 'goal'])
   })
 
   it('keeps monitoring through unknown nodes and asks the Supervisor to reconcile them', () => {

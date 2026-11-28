@@ -8,12 +8,17 @@ const root = resolve(import.meta.dirname, '../../..')
 const proof = await mkdtemp(join(tmpdir(), 'goal-ticket-continuation-'))
 const runs = [
   { id: 'baseline' },
-  { id: 'drop-delivery', title: 'a real planned tick reaches Core', expected: 'a scheduled review names the precise original delivery',
-    path: 'apps/host/src/continuous-progress-task-source.ts', anchor: "kind: 'review', delegationOperationId: attempt.operationId, deliveryHash",
-    replacement: "kind: 'review', delegationOperationId: attempt.operationId" },
-  { id: 'old-supervisor', title: 'a cold old loop checks the current plan Supervisor', expected: 'expected',
+  { id: 'skip-collection', title: 'a real planned tick reaches Core', expected: 'an uncollected report names its exact reply and delivery',
+    path: 'packages/demand/src/goal-patrol.ts', anchor: "if (!delegation.collection) return { kind: 'collect', ...delivery, replyMessageId: delegation.report.replyMessageId }",
+    replacement: "if (!delegation.collection) return { kind: 'review', ...delivery }" },
+  { id: 'lose-first-plan', title: 'new authorization freezes', expected: 'input includes the frozen Goal handoff',
+    path: 'apps/host/src/continuous-progress-loop-manager.ts', anchor: 'goalLoopPrompt(source, work, input.goalInstruction)',
+    replacement: 'goalLoopPrompt(source, input.prompt, input.goalInstruction)' },
+  { id: 'repeat-evidence', title: 'one evidence check survives restart.*lost ACK false', expected: 'same deliveries stay parked after restart',
+    path: 'apps/host/src/continuous-progress-task-source.ts', anchor: 'if (lastCheck === goalResultCheck)', replacement: 'if (false)' },
+  { id: 'old-supervisor', title: 'a cold old loop checks the current plan Supervisor', expected: 'role removal pauses the original loop',
     path: 'apps/host/src/continuous-progress-loop-manager.ts',
-    anchor: "source.action === 'continue' && goal?.plan && !loop.pendingCompletion && goal.supervisorSessionId !== loop.agentSessionId",
+    anchor: '(!goal || goal.supervisorSessionId !== loop.agentSessionId || !goal.assigneeSessionIds.includes(loop.agentSessionId))',
     replacement: 'false' },
   { id: 'restored' },
 ]
@@ -22,8 +27,8 @@ try {
     const loaded = join(proof, change.id)
     const result = await new Promise((resolve, reject) => {
       const child = spawn(join(root, 'node_modules/.bin/vitest'), ['run', '--configLoader', 'runner', '--no-cache', '--reporter=json',
-        '--config', 'apps/desktop/test/vitest.goal-plan-continuation.config.mts', 'apps/desktop/test/goal-plan-continuation-product.test.ts',
-        ...(title ? ['-t', title] : [])], {
+        '--config', 'apps/desktop/test/vitest.goal-plan-continuation.config.mts',
+        ...(title ? ['apps/desktop/test/goal-plan-continuation-product.test.ts', '-t', title] : [])], {
         cwd: root, env: { ...process.env, GOAL_MANAGER_ROLE_MUTATION: expected ? JSON.stringify(change) : '', GOAL_MANAGER_ROLE_LOADED: loaded },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -41,9 +46,14 @@ try {
       assert.ok(source.some(item => item.path === change.path && item.mutant === change.id && item.loadedSHA256 !== item.originalSHA256))
       assert.equal(result.code, 1, failures)
       assert.equal(report.numFailedTests, 1, failures)
+      assert.equal(report.numPassedTests, 0)
       assert.ok(failures.includes(expected), failures)
     } else {
       assert.equal(result.code, 0, result.stderr + failures)
+      for (const name of ['goal-plan-continuation-product', 'goal-plan-progress', 'goal-ticket-step', 'goal-plan-guidance', 'amux-protocol-catalog']) {
+        const suite = report.testResults.find(item => item.name.endsWith('/' + name + '.test.ts'))
+        assert.ok(suite?.assertionResults.length > 0, 'Missing original suite: ' + name)
+      }
       assert.equal(report.numPassedTests, report.numTotalTests)
     }
     console.log(JSON.stringify({ id: change.id, result: expected ? 'mutation killed' : 'passed' }))

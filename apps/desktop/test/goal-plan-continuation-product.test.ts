@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { ContinuousProgressLoop } from '@agentmux/core'
+import { parseGoalContinuationLoop, type ContinuousProgressLoop } from '@agentmux/core'
 import type { DemandDelegationIntent } from '@agentmux/demand/delegations'
 import type { GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { goalTickets } from '../../../packages/demand/test/helpers/goal-tickets.js'
@@ -14,7 +14,7 @@ import { createGoalRuntime } from '../../host/src/goal-runtime.js'
 import { injectedContextCore } from './helpers/injected-context-core.js'
 
 const cleanup: Array<() => Promise<unknown>> = []
-afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const supervisor = { kind: 'agent' as const, id: 'supervisor' }
 const criteria = [{ id: 'accepted', text: 'The original criterion' }]
 const node = (id: string, patch: Partial<GoalPlanNodeInput> = {}): GoalPlanNodeInput => ({ id, title: id, outcome: `Read the original body of ${id}`, check: `check ${id}`,
@@ -24,8 +24,10 @@ const task = (nodeId: string): DemandDelegationIntent => ({ operationId: `delega
   text: `Original task body ${nodeId}`, alignmentRevision: 1, criterionIds: ['accepted'], planNodeId: nodeId })
 
 async function fixture() {
+  // The test owns due times. Do not race a wall-clock tick while publishing the real plan.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const root = await mkdtemp(join(tmpdir(), 'amux-plan-continuation-'))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  cleanup.push(() => rm(root, { recursive: true, force: true, maxRetries: 3 }))
   let now = Date.now(), beforeObserve: (() => Promise<void>) | undefined
   const native = await injectedContextCore(root, { kind: 'agent', agentSessionId: 'supervisor', providerId: 'codex', executorId: 'fixture', hostId: 'local', workspacePath: root,
     run: { runId: 'original-run' }, retiredRuns: [], hookBindingId: 'binding', hookToken: 'token', createdAt: now - 1000, updatedAt: now - 1000,
@@ -50,10 +52,10 @@ async function fixture() {
       subscribe: listener => goals.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)) })
   cleanup.push(() => manager.stop()); await manager.start()
   const revise = async (nodes: GoalPlanNodeInput[]) => { const original = await goals.get('goal'); return tickets.revise('goal', { operationId: `plan-${(original!.plan?.revision ?? 0) + 1}`, expectedRevision: original!.plan?.revision ?? 0, alignmentRevision: 1, nodes }, supervisor) }
-  const report = async (id: string, verdict?: 'pass' | 'changes') => {
+  const report = async (id: string, verdict?: 'pass' | 'changes', outcome: 'met' | 'unknown' = 'met') => {
     const original = task(id)
     const submitted = await tickets.submit('goal', original.operationId, { operationId: `report-${id}`, replyMessageId: `reply-${id}`, authorAgentSessionId: 'worker',
-      grounding: { alignmentRevision: 1, summary: `Delivered ${id}`, checks: [{ criterionId: 'accepted', outcome: 'met', evidence: [`logs/${id}.log`], note: '' }] } }, 'worker')
+      grounding: { alignmentRevision: 1, summary: `Delivered ${id}`, checks: [{ criterionId: 'accepted', outcome, evidence: [`logs/${id}.log`], note: '' }] } }, 'worker')
     const deliveryHash = submitted.demand.delegations?.find(entry => entry.operationId === original.operationId)?.report?.delivery?.hash
     if (verdict) await tickets.review('goal', { operationId: `review-${id}`, nodeId: id, delegationOperationId: original.operationId, verdict, ...(deliveryHash ? { deliveryHash } : {}),
       check: { command: `check ${id}`, result: 'Actual result', evidence: [`checks/${id}.log`] }, note: verdict === 'changes' ? 'Return this change on the original thread.' : '' }, { kind: 'agent', id: 'reviewer' })
@@ -62,7 +64,11 @@ async function fixture() {
   const delegate = async (id: string, linked = true) => { const original = { ...task(id), planNodeId: tickets.id(id) }; await goals.prepareDelegation('goal', original, 'supervisor'); if (linked) await goals.linkDelegation('goal', original.operationId, original.sourceMessageId, 'supervisor') }
   return { native, runtime, goals, loops, manager, read, submitted, originalSubmit, loop, revise, delegate, report, ticketId: tickets.id, observeAfter: (action: () => Promise<void>) => { beforeObserve = action }, advance: () => { now += 60_000 } }
 }
-function handoff(prompt: string) { return JSON.parse(prompt.slice(prompt.indexOf('\n\n') + 2)) }
+function handoff(prompt: string) {
+  const payload = prompt.split('\n').find(line => line.startsWith('{"schema":"agentmux.goal-'))
+  expect(payload, 'input includes the frozen Goal handoff').toBeDefined()
+  return JSON.parse(payload!)
+}
 
 it('a real planned tick reaches Core as a manager with every open node and its original thread', async () => {
   const f = await fixture(), ready = Array.from({ length: 40 }, (_, i) => node(`ready-${i}`))
@@ -86,11 +92,81 @@ it('a real planned tick reaches Core as a manager with every open node and its o
     attempt: { delegationOperationId: 'delegate-unknown', sourceMessageId: 'source-unknown', threadId: 'thread-unknown', workerHostId: 'worker-host', workerAgentSessionId: 'worker' } })
   expect(deliveryHash).toMatch(/^[a-f0-9]{64}$/u)
   expect(frozen.nodes.find((node: { id: string }) => node.id === f.ticketId('review'))?.next,
-    'a scheduled review names the precise original delivery').toEqual({ kind: 'review', delegationOperationId: 'delegate-review', deliveryHash })
+    'an uncollected report names its exact reply and delivery').toEqual({ kind: 'collect', delegationOperationId: 'delegate-review', replyMessageId: 'reply-review', deliveryHash })
+  expect(frozen.first, 'delivery takes precedence over opening another branch').toEqual({ id: f.ticketId('review'), kind: 'collect' })
+  expect(frozen.nodes.find((item: { id: string }) => item.id === f.ticketId('changes'))?.next).toEqual({ kind: 'rework' })
+  expect(frozen.nodes.find((item: { id: string }) => item.id === f.ticketId('working'))?.next).toEqual({ kind: 'observe' })
   expect(frozen.nodes[0]?.next).toEqual({ kind: 'dispatch', executor: ready[0]!.executor, predecessors: [] })
   const original = await f.native.core.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: 'supervisor', expectedRun: { runId: 'original-run' }, submissionId: operationId })
   expect(original?.admission).toMatchObject({ acknowledged: true, intent: { message: { userContent: prompt, systemContext: guidance } } })
   expect(f.native.writes.length).toBeGreaterThan(0); expect(f.native.start).not.toHaveBeenCalled(); expect(f.native.stop).not.toHaveBeenCalled()
+})
+
+it('a collected delivery goes to independent review before new assignments', async () => {
+  const f = await fixture()
+  await f.revise([node('unassigned', { executor: null }), node('reported')])
+  await f.delegate('reported')
+  const deliveryHash = await f.report('reported')
+  await f.goals.collectDelegationReport('goal', 'delegate-reported', { operationId: 'collect', replyMessageId: 'reply-reported' }, supervisor)
+  await f.manager.check()
+  const frozen = handoff(f.submitted.mock.calls[0]![1])
+  expect(frozen.first).toEqual({ id: f.ticketId('reported'), kind: 'review' })
+  expect(frozen.nodes[0].next).toEqual({ kind: 'assign' })
+  expect(frozen.nodes[1].next).toEqual({ kind: 'review', deliveryHash, delegationOperationId: 'delegate-reported' })
+})
+
+it('new authorization freezes the original plan together with the first request and never replaces it on retry', async () => {
+  const f = await fixture()
+  await f.manager.stop()
+  await f.revise([node('unassigned', { executor: null })])
+  const store = new ContinuousProgressLoopStore(join(f.loop.workspacePath, 'new-loops.json'))
+  const owner = new ContinuousProgressLoopManager(store, async () => 'sent', Date.now,
+    (loop, tick, now, signal) => f.runtime.observeContinuousProgress(loop, tick, now, signal), undefined,
+    { read: f.read, inspectInitial: async () => 'confirmed' })
+  cleanup.push(() => owner.stop())
+  const request = { hostId: 'local', agentSessionId: 'supervisor', providerId: 'codex', workspacePath: f.loop.workspacePath,
+    goalId: 'goal', alignmentRevision: 1, prompt: 'Original Goal', intervalMs: 60_000, operationId: 'explicit-start', goalInstruction: 'My exact instruction' }
+  const prepared = await owner.prepareGoal(request)
+  const prompt = prepared.initialDelivery!.prompt
+  expect(prompt).toContain('Original Goal')
+  expect(prompt).toContain(request.goalInstruction)
+  expect(handoff(prompt).first, 'first input carries an actionable original Ticket').toEqual({ id: f.ticketId('unassigned'), kind: 'assign' })
+  await f.revise([node('unassigned', { executor: null }), node('additional')])
+  expect((await owner.prepareGoal(request)).initialDelivery).toEqual(prepared.initialDelivery)
+})
+
+it.each([false, true])('one evidence check survives restart and receipt recovery without repeated input (lost ACK %s)', async lost => {
+  const f = await fixture()
+  await f.revise([node('missing'), node('other')])
+  await f.delegate('missing'); await f.delegate('other'); await f.report('other', 'pass')
+  await f.report('missing', 'pass', 'unknown')
+  if (lost) f.submitted.mockImplementationOnce(async (...args) => { await f.originalSubmit(...args); throw new Error('Lost evidence ACK') })
+  await f.manager.check()
+  expect(f.submitted, 'a signed delivery with missing evidence gets one check').toHaveBeenCalledOnce()
+  const check = handoff(f.submitted.mock.calls[0]![1])
+  expect(check).toMatchObject({ schema: 'agentmux.goal-result-check.v1', goalId: 'goal', criterionIds: ['accepted'], planRevision: 1 })
+  expect(check.basis).toMatch(/^[0-9a-f]{64}$/u)
+  const [saved] = await f.loops.load()
+  if (lost) {
+    expect(saved?.pendingCompletion?.goalResultCheck).toBe(check.basis)
+    expect(saved?.lastGoalResultCheck).toBeUndefined()
+  } else expect(saved?.lastGoalResultCheck).toBe(check.basis)
+  expect(() => parseGoalContinuationLoop({ ...saved, lastGoalResultCheck: 123 })).toThrow()
+  await f.manager.stop()
+  await f.revise([node('other'), node('missing')])
+  await f.goals.update('goal', { title: 'Renamed without changing the work' })
+  const writes = f.native.writes.length
+  let now = Date.now() + 120_000
+  const second = new ContinuousProgressLoopManager(f.loops, (...args) => deliverContinuousProgress(f.runtime, ...args), () => now,
+    (loop, tick, at, signal) => f.runtime.observeContinuousProgress(loop, tick, at, signal), undefined,
+    { read: f.read, inspectInitial: async () => 'confirmed' })
+  cleanup.push(() => second.stop()); await second.start()
+  await second.check(); now += 120_000; await second.check()
+  expect(second.list()[0], 'same deliveries stay parked after restart').toMatchObject({
+    lastGoalResultCheck: check.basis, status: 'paused', pause: { reason: 'goal-wait' } })
+  expect(f.native.writes).toHaveLength(writes)
+  expect(f.submitted).toHaveBeenCalledOnce()
+  expect((await f.goals.get('goal'))!.grounding?.acceptedAt).toBeFalsy()
 })
 
 it('one new tick freezes the same Goal snapshot that decided to continue', async () => {
@@ -126,7 +202,7 @@ it('unknown delivery reconciles the frozen original manager input after the plan
 
 it('a Goal without a plan keeps its exact original prompt and Supervisor guidance through Core', async () => {
   const f = await fixture(); await f.manager.check()
-  expect(f.submitted).toHaveBeenCalledOnce(); expect(f.submitted.mock.calls[0]![1]).toBe(f.loop.prompt)
+  expect(f.submitted).toHaveBeenCalledOnce(); expect(f.submitted.mock.calls[0]![1].split('</amux:goal>\n\n').at(-1)).toBe(f.loop.prompt)
   expect(f.submitted.mock.calls[0]![7]).toContain('Goal role: manager')
 })
 
@@ -165,11 +241,11 @@ it('the authoritative Supervisor change pauses new planned manager input while k
 it('a cold old loop checks the current plan Supervisor before creating a new tick claim', async () => {
   const f = await fixture(); await f.revise([node('ready')]); await f.manager.stop()
   await f.goals.update('goal', { supervisorSessionId: 'reviewer' })
-  await f.loops.save([f.loop])
+  expect((await f.loops.load())[0]).toMatchObject({ loopId: f.loop.loopId, status: 'active' })
   const second = new ContinuousProgressLoopManager(f.loops, (...args) => deliverContinuousProgress(f.runtime, ...args), () => Date.now() + 120_000,
     (loop, tick, now, signal) => f.runtime.observeContinuousProgress(loop, tick, now, signal), undefined, { read: id => f.goals.get(id), inspectInitial: async () => 'confirmed' })
   cleanup.push(() => second.stop()); await second.start(); await second.check()
-  expect(second.list()[0]).toMatchObject({ loopId: 'original-loop', status: 'paused', lastDecision: expect.stringContaining('current Supervisor') })
+  expect(second.list()[0], 'role removal pauses the original loop').toMatchObject({ loopId: 'original-loop', status: 'paused', lastDecision: expect.stringContaining('current Supervisor') })
   expect(second.list()[0]!.pendingCompletion).toBeUndefined(); expect(f.submitted).not.toHaveBeenCalled()
 })
 
