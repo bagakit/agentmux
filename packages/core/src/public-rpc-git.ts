@@ -1,6 +1,6 @@
 import type {
   GitBranchComparisonSnapshot, GitBranchCompareInput, GitBranchComparisonResult, GitCommitDetailsInput, GitCommitDetailsResult, GitCommitSnapshot,
-  GitDiffDescriptor, GitDiffSide, GitFileDiff, GitHistoryInput, GitHistoryResult, GitHistorySnapshot, GitWorktreesResult
+  GitDiffDescriptor, GitDiffSide, GitFileDiff, GitHistoryInput, GitHistoryResult, GitHistorySnapshot, GitReviewResult, GitWorktreesResult
 } from '@agentmux/git/types'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
@@ -22,6 +22,7 @@ export type WorktreeCloseoutReceipt = {
 export type GitParameterMap = {
   'git.worktrees': GitTarget
   'git.worktree.close': WorktreeCloseoutParams
+  'git.review': GitTarget & { url: string }
   'git.history': GitTarget & GitHistoryInput
   'git.commit': GitTarget & GitCommitDetailsInput
   'git.compare': GitTarget & { input: GitBranchCompareInput }
@@ -30,6 +31,7 @@ export type GitParameterMap = {
 export type GitResultMap = {
   'git.worktrees': GitWorktreesResult
   'git.worktree.close': WorktreeCloseoutReceipt
+  'git.review': GitReviewResult
   'git.history': GitHistoryResult
   'git.commit': GitCommitDetailsResult
   'git.compare': GitBranchComparisonResult
@@ -46,7 +48,7 @@ export interface AgentMuxRpcGitOwner {
   call<M extends GitMethod>(method: M, params: GitParameterMap[M], context?: AgentMuxRpcCallContext): Promise<GitResultMap[M]>
 }
 export const AGENTMUX_RPC_GIT_METHODS = {
-  'git.worktrees': 'long',
+  'git.worktrees': 'long', 'git.review': 'long',
   'git.compare': 'long', 'git.history': 'long', 'git.commit': 'long', 'git.diff': 'long', 'git.worktree.close': 'long'
 } as const satisfies Record<GitMethod, 'short' | 'long'>
 export function isGitMethod(value: unknown): value is GitMethod {
@@ -131,9 +133,12 @@ function diffDescriptor(value: unknown, code: string): GitDiffDescriptor {
 }
 export function parseGitParams<M extends GitMethod>(method: M, value: unknown, code = 'INVALID_CONTROL_REQUEST'): GitParameterMap[M] {
   const p = rpcRecord(value, ['workspaceId', 'expectedResource',
-    ...(method === 'git.worktrees' ? [] : method === 'git.worktree.close' ? ['operationId', 'discardChanges'] : method === 'git.history' ? ['ref', 'limit', 'cursor'] : method === 'git.commit' ? ['oid', 'parentOid'] : ['input'])], code)
+    ...(method === 'git.worktrees' ? [] : method === 'git.review' ? ['url'] : method === 'git.worktree.close' ? ['operationId', 'discardChanges'] : method === 'git.history' ? ['ref', 'limit', 'cursor'] : method === 'git.commit' ? ['oid', 'parentOid'] : ['input'])], code)
   parseTarget(p, code)
-  if (method === 'git.worktree.close') {
+  if (method === 'git.review') {
+    identity(p.url, code)
+    if (!/^https:\/\/[^/\s@?#]+\/[^?#\s]+$/u.test(p.url)) invalid('Use the original full HTTPS review URL without credentials, query or fragment.', code)
+  } else if (method === 'git.worktree.close') {
     identity(p.operationId, code)
     if (p.discardChanges !== undefined && typeof p.discardChanges !== 'boolean') invalid('Discard changes must be an explicit boolean.', code)
   } else if (method === 'git.commit') {
@@ -191,7 +196,28 @@ function side(value: unknown, code: string): GitDiffSide {
 }
 export function parseGitResult<M extends GitMethod>(method: M, value: unknown, params: GitParameterMap[M]): GitResultMap[M] {
   const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, undefined, code)
-  if (method === 'git.worktrees') {
+  if (method === 'git.review') {
+    rpcRecord(p, ['hostId', 'workspacePath', 'repoPath', 'url', 'title', 'state', 'author', 'description', 'sourceBranch', 'targetBranch', 'headOid', 'feedback'], code)
+    if (p.hostId !== params.expectedResource.hostId || p.workspacePath !== params.expectedResource.workspacePath ||
+        p.url !== (params as GitParameterMap['git.review']).url) invalid('Remote review belongs to another resource or URL.', code)
+    absolutePath(p.repoPath, code); oid(p.headOid, code)
+    branchName(p.sourceBranch, code); branchName(p.targetBranch, code)
+    for (const key of ['title', 'author', 'description', 'state']) text(p[key], code)
+    if (p.feedback !== null) {
+      const page = rpcRecord(p.feedback, ['notes', 'clipped'], code)
+      if (typeof page.clipped !== 'boolean') invalid('Missing review page boundary.', code)
+      array(page.notes, code, item => {
+        const note = rpcRecord(item, ['author', 'body', 'position', 'resolved'], code)
+        text(note.author, code); text(note.body, code)
+        if (note.resolved !== null && typeof note.resolved !== 'boolean') invalid('Invalid review resolution state.', code)
+        if (note.position === null) return
+        const pos = rpcRecord(note.position, ['path', 'line', 'side', 'headOid'], code)
+        filePath(pos.path, code); count(pos.line, code)
+        if (!pos.line || pos.side !== 'old' && pos.side !== 'new') invalid('Invalid review position.', code)
+        if (pos.headOid !== null) oid(pos.headOid, code)
+      })
+    }
+  } else if (method === 'git.worktrees') {
     rpcRecord(p, ['kind', 'hostId', 'workspacePath', 'checkedAt', 'directories', ...(p.kind === 'ready' ? ['repoPath', 'worktrees', 'warnings'] : p.kind === 'unavailable' ? ['reason'] : [])], code)
     identity(p.hostId, code); absolutePath(p.workspacePath, code)
     if (p.hostId !== params.expectedResource.hostId || p.workspacePath !== params.expectedResource.workspacePath ||

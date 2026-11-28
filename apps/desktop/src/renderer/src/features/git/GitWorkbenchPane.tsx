@@ -9,6 +9,7 @@ import { EditorReleasedState } from '../../components/EditorReleasedState'
 import { useGitHistoryReader, useSharedGitHistory } from './history/GitHistoryContext'
 import { GitCommitDetails } from './commit/GitCommitDetails'
 import { useGitCommitDetails } from './commit/useGitCommitDetails'
+import { RemoteReview } from './RemoteReview'
 import { GitDiffCanvas } from './diff/GitDiffCanvas'
 
 const ThemeGitCommitIcon = semanticIconComponent('git.commit')
@@ -65,6 +66,7 @@ function RepositoryReader(props: ViewProps) {
       <button className="small-button" aria-label="View repository history" onClick={() => openHistory(workspace.id, surface.scope, history ? history.reference : surface.history?.reference)}><ThemeObjectHistoryIcon size={13} /><span>History</span></button>
       {surface.selection && <button className="small-button" aria-label="Locate commit in history" onClick={() => openHistory(workspace.id, surface.scope, history ? history.reference : surface.history?.reference, { ...surface.scope, ...surface.selection! })}>Locate in history</button>}
     </Header>
+    <RemoteReview key={JSON.stringify([surface.workspaceId, surface.scope])} surface={surface} />
     <CommitReview {...props} />
   </section>
 }

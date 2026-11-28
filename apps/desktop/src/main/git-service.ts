@@ -37,6 +37,10 @@ export class GitService {
     return this.repository(workspaceId, config).history(input)
   }
 
+  review(workspaceId: string, url: string, config: AppConfig) {
+    return this.repository(workspaceId, config).review(url)
+  }
+
   compareBranches(workspaceId: string, input: GitBranchCompareInput, config: AppConfig) {
     return this.repository(workspaceId, config).compareBranches(input)
   }

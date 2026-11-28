@@ -1137,6 +1137,9 @@ Keep operationId. After an unknown result use space mote chat inspect --input FI
   command('git.commit', '--workspace ID --host ID --workspace-path PATH --oid OID [--parent OID]', 'Read the full fixed commit message, parents and changed files.',
     { ...GIT_TARGET, '--oid': 'data', '--parent': 'data' }, f => parseGitParams('git.commit', gitCommit(f)) as unknown as Record<string, unknown>,
     'Use a complete commit OID from git history. Omitted parent selects the first direct parent; a root has null parent. A selected parent must be a direct parent. Files are in entries; no checkout or index write occurs.'),
+  command('git.review', '--workspace ID --host ID --workspace-path PATH --url URL', 'Read a remote review and its first discussion page from the original project.',
+    { ...GIT_TARGET, '--url': 'data' }, f => parseGitParams('git.review', { ...gitTarget(f), url: value(f, '--url', true) }) as unknown as Record<string, unknown>,
+    'Discover the workspace ID, hostId and path in app snapshot. Pass the full HTTPS review URL. The original Host reads through its configured service. Null feedback means the page was not confirmed. No checkout, posting or Git writes.'),
   command('git.compare', '--workspace ID --host ID --workspace-path PATH --base BRANCH --target BRANCH --mode merge-base|two-point', 'Produce a fixed original local branch comparison for git diff.',
     { ...GIT_TARGET, '--base': 'data', '--target': 'data', '--mode': 'value' }, f => parseGitParams('git.compare', { ...gitTarget(f), input: {
       baseBranch: value(f, '--base', true), targetBranch: value(f, '--target', true), mode: value(f, '--mode', true) } }) as unknown as Record<string, unknown>,

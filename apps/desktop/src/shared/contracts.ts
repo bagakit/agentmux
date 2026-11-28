@@ -2718,7 +2718,7 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions'
    * before calling it — `workspaceRelativeGitPath` in the renderer does that, and returns null for the
    * changes a subfolder workspace cannot show at all.
    */
-  git: import('./git-contracts').GitProjectIdentityApi & import('./git-contracts').GitWorktreesApi & GitBranchComparisonApi & GitHistoryApi & GitCommitApi & {
+  git: import('./git-contracts').GitProjectIdentityApi & import('./git-contracts').GitWorktreesApi & import('./git-contracts').GitReviewApi & GitBranchComparisonApi & GitHistoryApi & GitCommitApi & {
     status(workspaceId: string): Promise<GitStatusResult>
     stage(workspaceId: string, repoPath: string): Promise<void>
     commit(workspaceId: string, message: string): Promise<void>

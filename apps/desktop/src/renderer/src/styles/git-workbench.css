@@ -98,3 +98,14 @@
   .git-workbench__review--diff { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(120px, 40%) minmax(0, 1fr); }
   .git-workbench__diff { border-left: 0; border-top: 1px solid var(--line); }
 }
+
+.git-remote-review { flex: none; max-height: 64%; padding: var(--sp-2) var(--sp-3); border-bottom: 1px solid var(--line); overflow: auto; overscroll-behavior: contain; font-size: var(--fs-meta); line-height: 1.55; }
+.git-remote-review summary { width: fit-content; cursor: pointer; color: var(--text-2); }
+.git-remote-review form { display: flex; align-items: center; gap: var(--sp-2); margin-block: var(--sp-2); }
+.git-remote-review input { min-width: 0; flex: 1; }
+.git-remote-review section { color: var(--text-3); overflow-wrap: anywhere; user-select: text; }
+.git-remote-review section > strong { color: var(--text); font-size: var(--fs-title); }
+.git-remote-review article { padding-top: var(--sp-2); margin-top: var(--sp-2); border-top: 1px solid var(--line); }
+.git-remote-review article strong { color: var(--text-2); font-weight: 500; }
+.git-remote-review p { margin: var(--sp-1) 0; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.git-remote-review__scope { margin-top: var(--sp-3); }

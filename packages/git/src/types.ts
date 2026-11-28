@@ -220,7 +220,7 @@ export interface GitHistoryApi {
 }
 
 /** Readonly observation at the exact registered resource; never inferred from saved branch labels. */
-export type GitWorktreesTarget = { workspaceId: string; expectedResource: { hostId: string; workspacePath: string } }
+export type GitResourceTarget = { workspaceId: string; expectedResource: { hostId: string; workspacePath: string } }
 export type GitWorktreeEntry = { path: string; branch: string | null; kind: 'main' | 'linked' | 'bare'; detached: boolean; aliases: string[] }
 /** Same-Host filesystem observation, independent of registration in the Git collection. */
 export type GitDirectoryObservation =
@@ -233,6 +233,7 @@ export type GitWorktreesResult =
   | (GitWorktreesObservation & { kind: 'ready'; repoPath: string; worktrees: GitWorktreeEntry[]; warnings: string[] })
   | (GitWorktreesObservation & { kind: 'not-a-git-repository' })
   | (GitWorktreesObservation & { kind: 'unavailable'; reason: string })
+export type GitWorktreesTarget = GitResourceTarget
 export interface GitWorktreesApi { worktrees(input: GitWorktreesTarget): Promise<GitWorktreesResult> }
 
 /** One immutable commit and the direct parent selected for its file comparison. */
@@ -265,4 +266,29 @@ export type GitDiffDescriptor = GitBranchDiffDescriptor | GitCommitDiffDescripto
 export interface GitCommitApi {
   commitDetails(workspaceId: string, input: GitCommitDetailsInput): Promise<GitCommitDetailsResult>
   commitDiff(workspaceId: string, descriptor: GitCommitDiffDescriptor): Promise<GitFileDiff>
+}
+
+/** Read-only feedback belongs to the original review revision, never a checkout. */
+export type GitReviewNote = {
+  author: string
+  body: string
+  resolved: boolean | null
+  position: { path: string; line: number; side: 'old' | 'new'; headOid: string | null } | null
+}
+export type GitReviewTarget = GitResourceTarget & { url: string }
+export interface GitReviewApi { review(input: GitReviewTarget): Promise<GitReviewResult> }
+export type GitReviewResult = {
+  hostId: string
+  workspacePath: string
+  repoPath: string
+  url: string
+  title: string
+  state: string
+  author: string
+  description: string
+  sourceBranch: string
+  targetBranch: string
+  headOid: string
+  /** First page of human feedback. A failed or unverifiable page is distinct from an empty page. */
+  feedback: { notes: GitReviewNote[]; clipped: boolean } | null
 }

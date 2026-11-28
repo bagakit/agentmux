@@ -325,6 +325,7 @@ const api: AgentMuxPreloadApi = {
       ipcRenderer.invoke('workspaces:keepOneOfFanOut', input)
   },
   git: {
+    review: (input: import('../shared/git-contracts').GitReviewTarget) => ipcRenderer.invoke('git:review', input),
     worktrees: (input: import('../shared/git-contracts').GitWorktreesTarget) => ipcRenderer.invoke('git:worktrees', input),
     commitDetails: (workspaceId: string, input: import('../shared/git-contracts').GitCommitDetailsInput) =>
       ipcRenderer.invoke('git:commitDetails', workspaceId, input),

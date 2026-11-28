@@ -7,6 +7,7 @@ import type {
   GitStatusResult, GitHistoryCommit, GitHistoryInput, GitHistoryRef, GitHistoryResult, GitHistorySnapshot,
   GitCommitDetailsInput, GitCommitDetails, GitCommitDetailsResult, GitCommitDiffDescriptor
 } from './types.js'
+import { readGitLabReview } from './gitlab-review.js'
 import { normalizeGitProjectRemote } from './project-identity.js'
 
 /** Structural port: no Core, process registry or UI dependency. */
@@ -755,6 +756,18 @@ export class GitRepository {
     } catch (error) {
       return unavailable(scrubGitCredentials(error instanceof Error ? error.message : 'Repository source observation failed.'))
     }
+  }
+
+  async review(url: string) {
+    const original = await this.projectIdentity()
+    if (original.kind !== 'known' || original.identities.length !== 1) {
+      throw new Error('Could not confirm a single project for this repository. Check its origin or sole remote and retry.')
+    }
+    const result = await readGitLabReview(this.runner, original.identities[0]!, url)
+    const current = await this.projectIdentity()
+    if (current.kind !== 'known' || current.repoPath !== original.repoPath || current.identities.length !== 1 ||
+        current.identities[0] !== original.identities[0]) throw new Error('The repository source changed. Check the original remote and retry.')
+    return { ...result, hostId: original.hostId, workspacePath: this.location.path, repoPath: original.repoPath }
   }
 
   async history(input: GitHistoryInput = {}): Promise<GitHistoryResult> {
