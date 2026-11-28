@@ -11,7 +11,9 @@ const graph = process.env.MOBILE_EXACT_GRAPH
 const mutant = process.env.MOBILE_EXACT_MUTANT
 const variants: Record<string, { file: string; before: string; after: string; test: string }> = {
   'wait-whole-directory': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'waitForReady: false', after: 'waitForReady: true', test: '^actual main reads' },
-  'ignore-saved-mobile-standby': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'if (reopenSavedWorkface) {', after: 'if (false) {', test: '^a paired mobile cold open' },
+  'ignore-saved-mobile-standby': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx',
+    before: 'if (reopenSavedWorkface) value = (await openRelayHostedWorkface(options)).client',
+    after: 'if (false) value = (await openRelayHostedWorkface(options)).client', test: '^a paired mobile cold open' },
   'ignore-mobile-active-reader': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'const result = await value.recheckRelayReader?.()', after: 'const result = undefined', test: '^the paired mobile foreground' },
   'stop-at-first-mobile-standby': { file: 'packages/core/src/relay-hosted-routes.ts',
     before: 'firstWorkfaceRelay(eligible, concurrent, lifetime', after: 'firstWorkfaceRelay(concurrent === 1 ? eligible.slice(0, 1) : eligible, concurrent, lifetime',
