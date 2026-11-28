@@ -13,11 +13,14 @@ if (args.length && (args[0] !== '--dist' || args.length > 2)) throw new Error('U
 async function check(directory) {
   const load = name => import(pathToFileURL(join(directory, name + '.js')).href)
   const [modules, help, commands, generated, pmo, outbound, goal, patrol] = await Promise.all([
-    'agentmux-cli-module-skills', 'agentmux-cli-help', 'agentmux-cli-commands', 'generated/agentmux-guides-index',
+    'agentmux-cli-module-skills', 'cli-help', 'agentmux-cli-commands', 'generated/agentmux-guides-index',
     'agentmux-pmo-playbook', 'agent-outbound-message', 'goal-role-guidance', 'goal-patrol'
   ].map(load))
   const paths = [...new Set(commands.AGENTMUX_CLI_COMMANDS.flatMap(({ method }) =>
     method.split('.').map((_, index, parts) => parts.slice(0, index + 1).join('.'))))]
+  const catalog = help.agentMuxCliHelpCatalog()
+  if (catalog.length !== paths.length || catalog.some((entry, index) => entry.path !== paths[index]))
+    throw new Error('The public CLI help directory differs from the executable command registry')
   const roots = paths.filter(path => !path.includes('.')).sort()
   if (!roots.length || JSON.stringify(roots) !== JSON.stringify(Object.keys(generated.MODULE_GUIDES).sort()))
     throw new Error('Module guides differ from the executable command registry')

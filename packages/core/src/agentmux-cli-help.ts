@@ -12,19 +12,83 @@ import { AGENT_EXECUTION_GUIDE } from './agent-execution-guide.js'
 import { agentMuxBaseSkill, agentMuxCliModuleCatalog, agentMuxModuleSkillEntry } from './agentmux-cli-module-skills.js'
 
 export { AGENTMUX_SELF_CONTEXT_VERB } from './agent-self-context.js'
-const syntax = (entry: AgentMuxCliCommand) => `amux ${entry.method.replaceAll('.', ' ')}${entry.usage ? ' ' + entry.usage : ''}`
-const entries = (path: string) => AGENTMUX_CLI_COMMANDS.filter(entry => entry.method === path || entry.method.startsWith(path + '.'))
-/** Only immediate descendants: an object index does not unfold unrelated branches. */
-const list = (path: string, selected: readonly AgentMuxCliCommand[]) => {
-  const depth = path ? path.split('.').length + 1 : 1
-  const children = [...new Set(selected.filter(entry => entry.method !== path).map(entry => entry.method.split('.').slice(0, depth).join('.')))]
-  return children.map(child => {
-    const exact = selected.find(entry => entry.method === child)
-    const usage = exact?.usage && !exact.usage.includes('\n') ? ' ' + exact.usage : ''
-    const summary = exact?.summary ?? '[group] ' + (CLI_GROUP_SUMMARIES[child] ?? 'Description unavailable in this build.')
-    return `  amux ${child.replaceAll('.', ' ')}${usage}\n    ${summary}`
+
+/** A read-only directory for local documentation. A command may also have children. */
+export interface AgentMuxCliHelpEntry {
+  readonly path: string
+  readonly kind: 'group' | 'command'
+  readonly summary: string
+  readonly usage?: string
+  /** Actual registered option names that the usage line does not spell out. */
+  readonly options?: readonly string[]
+  /** Owner of the corresponding --skill, including Mote conversations under space. */
+  readonly module: string
+  readonly children: readonly string[]
+}
+
+// Only deduplicate presentation. Invocation and help selection always use
+// the registered parser, independent of the displayed syntax and prose.
+function additionalOptions(command: AgentMuxCliCommand | undefined) {
+  if (!command?.flags) return []
+  const visible = new Set(command.usage.match(/--[a-zA-Z0-9-]+/gu))
+  return Object.keys(command.flags).filter(name => !visible.has(name))
+}
+
+function buildDirectory() {
+  const commands = new Map(AGENTMUX_CLI_COMMANDS.map(command => [command.method, command]))
+  const modules = new Map(agentMuxCliModuleCatalog().map(module => [module.root, module.summary]))
+  const children = new Map<string, string[]>()
+  for (const method of commands.keys()) {
+    let path = ''
+    for (const part of method.split('.')) {
+      const parent = path
+      path = parent ? parent + '.' + part : part
+      if (!children.has(path)) {
+        children.set(path, [])
+        children.get(parent)?.push(path)
+      }
+    }
+  }
+  const paths = new Map<string, AgentMuxCliHelpEntry>()
+  for (const [path, descendants] of children) {
+    const command = commands.get(path)
+    const options = additionalOptions(command)
+    const conversation = /^space\.mote\.(group|direct)(\.|$)/u.test(path)
+    paths.set(path, Object.freeze({
+      path, kind: command ? 'command' : 'group',
+      summary: command?.summary ?? modules.get(path) ?? CLI_GROUP_SUMMARIES[path] ?? 'Description unavailable in this build.',
+      ...(command?.usage ? { usage: command.usage } : {}),
+      ...(options.length ? { options: Object.freeze(options) } : {}),
+      module: conversation ? 'mote' : path.split('.')[0]!,
+      children: Object.freeze(descendants)
+    }))
+  }
+  return { commands, paths, catalog: Object.freeze([...paths.values()]) }
+}
+let index: ReturnType<typeof buildDirectory> | undefined
+const directory = () => index ??= buildDirectory()
+
+export function agentMuxCliHelpCatalog(): readonly AgentMuxCliHelpEntry[] {
+  return directory().catalog
+}
+
+export function agentMuxCliGroupHelp(path: string): string | null {
+  return directory().paths.get(path)?.kind === 'group' ? agentMuxCommandHelp(path) : null
+}
+
+type HelpMode = 'brief' | 'full'
+const syntax = (entry: AgentMuxCliHelpEntry, includeUsage: boolean) =>
+  `amux ${entry.path.replaceAll('.', ' ')}${includeUsage && entry.usage ? ' ' + entry.usage : ''}`
+
+function list(entry: AgentMuxCliHelpEntry, mode: HelpMode) {
+  const { paths } = directory()
+  return entry.children.map(path => {
+    const child = paths.get(path)!
+    const label = child.kind === 'group' ? '[group] ' : ''
+    return `  ${syntax(child, mode === 'full')}\n    ${label}${child.summary}`
   }).join('\n')
 }
+
 const CAPSULE_OPEN_GUIDE = /* @__PURE__ */ guideText(guideActionsCapsuleOpen)
 
 const COMMON = /* @__PURE__ */ guideText(guideSharedCommandSafety)
@@ -34,7 +98,7 @@ export const AGENTMUX_CLI_HELP = `amux — object-first Agent and Desktop contro
 Usage: amux [--endpoint <descriptor> | --source-host <ID>] <object> <action> [arguments]
        amux whoami
        amux --help [object [action ...]]
-       amux --help --full <object> [action ...]   Include the complete local reference
+       amux --help --full <object> [action ...]   Include syntax, shared rules and complete local references
        amux --skill
        amux <module> --skill
        amux --version
@@ -42,11 +106,12 @@ Usage: amux [--endpoint <descriptor> | --source-host <ID>] <object> <action> [ar
 Modules (read amux MODULE --help for operations, MODULE --skill for guidance):
 ${agentMuxCliModuleCatalog().map(module => `  amux ${module.root}\n    ${module.summary}`).join('\n')}
 
+Where supported, --operation-id identifies the original business action.
 ${COMMON}`
 
 // The short view changes disclosure only. Both views use the same registered
 // command, and full references are read locally, before any endpoint resolution.
-const manuals: Readonly<Record<string, () => string>> = {
+export const CLI_MANUALS: Readonly<Record<string, () => string>> = {
   'agent.open': () => AGENT_OPEN_WORKFLOW,
   'agent.execution': () => AGENT_EXECUTION_GUIDE,
   'browser.run': () => AGENTMUX_BROWSER_PROGRAM_GUIDE,
@@ -60,15 +125,10 @@ const manuals: Readonly<Record<string, () => string>> = {
   settings: () => AGENTMUX_SETTINGS_RESOURCE_GUIDE
 }
 
-export function agentMuxCommandHelp(path: string, mode: 'brief' | 'full' = 'brief'): string | null {
-  const selected = entries(path)
-  if (!selected.length) return null
-  const exact = selected.find(entry => entry.method === path)
-  const conversation = /^space\.mote\.(group|direct)(\.|$)/u.test(path)
-  const moduleEntry = agentMuxModuleSkillEntry(conversation ? 'mote' : path.split('.')[0]!)
-  const moduleGuide = moduleEntry ? `Module guide (local, read-only): ${moduleEntry}` : ''
+function guideFor(path: string, mode: HelpMode) {
+  if (mode === 'full' && CLI_MANUALS[path]) return ''
   const isToolkit = path === 'toolkit' || path.startsWith('toolkit.')
-  const guide = path === 'system.endpoint' ? 'Without flags, report the endpoint without connecting. --inspect reads its owner publication. A reply confirms only this response. --stdio relays RPC to the original Unix service. Only --inspect accepts --source-host. Keep the same service, Host and operation IDs after an unknown reply. Never share tokens or private addresses.'
+  return path === 'system.endpoint' ? 'Without flags, report the endpoint without connecting. --inspect reads its owner publication. A reply confirms only this response. --stdio relays RPC to the original Unix service. Only --inspect accepts --source-host. Keep the same service, Host and operation IDs after an unknown reply. Never share tokens or private addresses.'
     : path === 'capsule.open' ? CAPSULE_OPEN_GUIDE
     : path === 'notebook' ? 'Read the original Note with notebook inspect --note NOTE_ID --content. Preserve its identity, revision and block anchors. Use file write for the body and notebook apply for catalog changes.'
     : path.startsWith('notebook.') ? 'Read amux --help --full notebook for original Note content, links and editing conditions.'
@@ -94,25 +154,44 @@ export function agentMuxCommandHelp(path: string, mode: 'brief' | 'full' = 'brie
     : path === 'browser.run' ? 'Select the exact Browser with amux browser targets. Respect human control. After an unknown effect, inspect the page and use amux browser inspect --operation-id ID before another action.\nRead a program from stdin\n  echo \'return await snapshot()\' | amux browser run --browser ID'
     : path === 'browser.task' ? 'Publishing a draft does not run it. Use the exact saved version and keep the original run ID and cursor. Only the person can approve a human checkpoint.'
     : path.startsWith('browser.task.') ? 'Read amux --help --full browser task for task parameters, run/cursor and human-checkpoint boundaries.'
-    : path === 'browser.targets' && mode === 'brief' ? guideText(guideSharedBrowserTargetChoice) +
+    : path === 'browser.targets' ? guideText(guideSharedBrowserTargetChoice) +
       '\nReady describes the Browser. Verify the actual navigation separately. Partial coverage cannot confirm an absent page. Association grants no input authority. Respect human control.'
     : ''
-  const manual = manuals[path]
-  const name = path.replaceAll('.', ' ')
-  const children = list(path, selected)
-  const flags = Object.entries(exact?.flags ?? {}).map(([key, kind]) => key + (kind === 'boolean' ? '' : ' VALUE')).join(' ')
+}
+
+function details(path: string, mode: HelpMode): string | undefined {
+  const { commands, paths } = directory()
+  const command = commands.get(path)
+  const names = mode === 'full' ? Object.keys(command?.flags ?? {}) : paths.get(path)?.options
+  const options = names?.map(name => name + (command?.flags?.[name] === 'boolean' ? '' : ' VALUE')).join(' ')
   return [
-    exact?.summary ?? CLI_GROUP_SUMMARIES[path] ?? name,
-    mode === 'brief' && (exact?.fullDetails || manual) && `Full reference: amux --help --full ${name}`,
-    exact && `Usage: ${syntax(exact)}`,
-    exact?.details,
-    flags && 'Registered options: ' + flags,
+    command?.details, options && 'Registered options: ' + options,
+    mode === 'full' && command?.fullDetails, guideFor(path, mode)
+  ].filter(Boolean).join('\n\n') || undefined
+}
+
+/** Additional reading for the selected entry only. No command parsing or service access. */
+export function agentMuxCliHelpDetails(path: string): string | undefined {
+  return directory().paths.has(path) ? details(path, 'brief') : undefined
+}
+
+export function agentMuxCommandHelp(path: string, mode: HelpMode = 'brief'): string | null {
+  const entry = directory().paths.get(path)
+  if (!entry) return null
+  const moduleEntry = agentMuxModuleSkillEntry(entry.module)
+  const isToolkit = entry.module === 'toolkit'
+  const children = list(entry, mode)
+  const full = mode === 'full'
+  const expandable = !isToolkit || children || directory().commands.get(path)?.fullDetails || CLI_MANUALS[path]
+  return [
+    entry.summary,
+    !full && expandable && `Full reference: amux --help --full ${path.replaceAll('.', ' ')}`,
+    entry.kind === 'command' && `Usage: ${syntax(entry, true)}`,
+    details(path, mode),
     children && 'Subcommands:\n' + children,
-    mode === 'full' && exact?.fullDetails,
-    guide,
-    moduleGuide,
-    !isToolkit && COMMON,
-    mode === 'full' && manual?.()
+    moduleEntry && `Module guide (local, read-only): ${moduleEntry}`,
+    full && !isToolkit && COMMON,
+    full && CLI_MANUALS[path]?.()
   ].filter(Boolean).join('\n\n')
 }
 

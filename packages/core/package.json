@@ -366,6 +366,10 @@
       "types": "./dist/delivery-attempt.d.ts",
       "import": "./dist/delivery-attempt.js"
     },
+    "./cli-help": {
+      "types": "./dist/cli-help.d.ts",
+      "import": "./dist/cli-help.js"
+    },
     "./cli-atomic-file": {
       "types": "./dist/cli-atomic-file.d.ts",
       "import": "./dist/cli-atomic-file.js"

@@ -32,10 +32,10 @@ import { assertAgentToolContextAvailable } from './agent-tool-context.js'
 import { parseFileWriteParams } from './public-rpc-files.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, rpcEncode } from './public-rpc-wire.js'
 import {
-  AGENTMUX_CLI_COMMANDS, agentMuxCliArguments, agentMuxCliMatch,
+  agentMuxCliArguments, agentMuxCliMatch,
   agentMuxCliRequestsHelp, parseAgentMuxCliInvocation
 } from './agentmux-cli-commands.js'
-import { AGENTMUX_CLI_HELP, AGENTMUX_CLI_SKILL, agentMuxCommandHelp } from './agentmux-cli-help.js'
+import { AGENTMUX_CLI_HELP, AGENTMUX_CLI_SKILL, agentMuxCliGroupHelp, agentMuxCommandHelp } from './agentmux-cli-help.js'
 import { agentMuxPmoPlaybook } from './agentmux-pmo-playbook.js'
 import { agentMuxModuleSkill } from './agentmux-cli-module-skills.js'
 import { isConnectionCredentialMethod } from './connection-credential-codec.js'
@@ -270,20 +270,14 @@ async function main(): Promise<number> {
   }
   if (args.length === 1 && (args[0] === '--version' || args[0] === '-V')) { process.stdout.write(`amux ${packageManifest.version}\n`); return 0 }
   const match = agentMuxCliMatch(args)
-  const trailingHelp = args.at(-1) === '--help' || args.at(-1) === '-h'
-  if (!match && trailingHelp) {
-    const help = agentMuxCommandHelp(args.slice(0, -1).join('.'))
-    if (!help) throw new AgentMuxError('Unknown command. Run amux --help.', 'INVALID_CLI_ARGUMENT')
-    process.stdout.write(help + '\n'); return 0
-  }
-  // An executable ancestor may also have a pure subgroup. Only a group
-  // path can select it. Keep positional IDs and option values literal.
+  // A pure group can sit below an executable ancestor. Its bare name is
+  // navigable, but an existing command's positional data stays literal.
   if (!match || !match.command.positionalData && match.tail.length && !match.tail[0]!.startsWith('-')) {
+    const trailingHelp = args.at(-1) === '--help' || args.at(-1) === '-h'
     const path = (trailingHelp ? args.slice(0, -1) : args).join('.')
-    if (AGENTMUX_CLI_COMMANDS.some(entry => entry.method.startsWith(path + '.')) &&
-        !AGENTMUX_CLI_COMMANDS.some(entry => entry.method === path)) {
-      process.stdout.write(agentMuxCommandHelp(path)! + '\n'); return 0
-    }
+    const help = !match && trailingHelp ? agentMuxCommandHelp(path) : agentMuxCliGroupHelp(path)
+    if (help) { process.stdout.write(help + '\n'); return 0 }
+    if (!match && trailingHelp) throw new AgentMuxError('Unknown command. Run amux --help.', 'INVALID_CLI_ARGUMENT')
   }
   if (match && await agentMuxCliRequestsHelp(match.command, match.tail)) {
     process.stdout.write(agentMuxCommandHelp(match.command.method)! + '\n'); return 0

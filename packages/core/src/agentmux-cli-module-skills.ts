@@ -38,17 +38,15 @@ export interface AgentMuxCliModule {
   readCommand: string
 }
 
-function registeredRoots(): string[] {
-  return [...new Set(AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]!))]
-}
+const registeredRoots = new Set(AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]!))
 
 export function agentMuxModuleSkillEntry(root: string): string | null {
-  return registeredRoots().includes(root) && Object.hasOwn(definitions, root) ? `amux ${root} --skill` : null
+  return registeredRoots.has(root) && Object.hasOwn(definitions, root) ? `amux ${root} --skill` : null
 }
 
 /** Includes unsupported document slots honestly, so a missing owner is never silently hidden. */
 export function agentMuxCliModuleCatalog(): readonly AgentMuxCliModule[] {
-  return registeredRoots().map(root => {
+  return [...registeredRoots].map(root => {
     const definition = Object.hasOwn(definitions, root) ? definitions[root] : undefined
     return { root, summary: definition?.summary ?? 'Module guidance unavailable in this version',
       roles: definition?.roles ?? 'Use current command help', when: definition?.when ?? 'Inspect supported commands before acting',
