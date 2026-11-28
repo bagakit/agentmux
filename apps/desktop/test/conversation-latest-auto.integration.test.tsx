@@ -94,11 +94,12 @@ async function followAt(top: number) {
  const feed = installGeometry(); feed.scrollTop = top
  await act(async () => feed.dispatchEvent(new Event('scroll')))
 }
-async function resizeReadingViewport() {
+async function observeReadingViewportResize() {
  const callbacks = resizeObservers.filter(observer => observer.targets.has(viewport()))
  expect(callbacks.length, 'the actual reading observer must watch this viewport').toBeGreaterThan(0)
- await act(async () => { for (const observer of callbacks) observer.invoke() }); await flush()
+ await act(async () => { for (const observer of callbacks) observer.invoke() })
 }
+async function resizeReadingViewport() { await observeReadingViewportResize(); await flush() }
 function tailDistance() { const feed = viewport(); return feed.scrollHeight - feed.clientHeight - feed.scrollTop }
 async function restoreCurrentTail() {
  const feed = viewport(); feed.scrollTop = extent - viewportHeight; markProgrammaticReadingScroll(feed)
@@ -730,13 +731,13 @@ it('keeps an unchanged accepted frame without remeasuring its positioned tail', 
  await render(false)
  resizeGeometry(1550)
  const original = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
- let replay: { id: string; revision: number } | undefined
+ let replay: { id: string; revision: number; update: string | undefined } | undefined
  let release!: () => void
  const held = new Promise<void>(resolve => { release = resolve })
  vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (input, ...rest) => {
   const frame = await original(input, ...rest)
   if (input.view && !input.cursor && !replay) {
-   replay = { id: frame.window.id, revision: frame.window.revision }
+   replay = { id: frame.window.id, revision: frame.window.revision, update: typeof frame.update === 'string' ? frame.update : undefined }
    await held
   }
   return frame
@@ -745,8 +746,8 @@ it('keeps an unchanged accepted frame without remeasuring its positioned tail', 
  const tailReads = () => rectangles.mock.contexts.filter(node => node === tail).length
  try {
   await mountReading()
-  await waitReading(() => expect(replay).toEqual({ id: accepted?.id, revision: accepted?.revision }))
-  await flush()
+  await vi.waitFor(() => expect(replay).toEqual({ id: accepted?.id, revision: accepted?.revision, update: 'unchanged' }))
+  await observeReadingViewportResize()
   expect(viewport().scrollTop).toBe(950)
   expect(container.querySelector('[data-conversation-reading-tail]')).toBe(tail)
   const count = tailReads()
@@ -1057,11 +1058,19 @@ it('hides the affordance after programmatic restoration reaches the loaded curre
  expect(tailDistance()).toBe(0); expect(requests).toHaveLength(before); expect(currentButton()).toBeNull()
 })
 
-it('actual ResizeObserver callbacks hide at the tail without scroll or page changes and never grant follow after growth', async () => {
- await render(); await followAt(900); await followAt(600); expect(currentButton()).not.toBeNull()
+it.each([true, false])('actual ResizeObserver callbacks hide at the tail without page changes and never grant follow after growth (measurable anchor=%s)', async measurable => {
+ await render()
+ if (!measurable) {
+  const rectangles = vi.mocked(HTMLElement.prototype.getBoundingClientRect), original = rectangles.getMockImplementation()!
+  rectangles.mockImplementation(function (this: HTMLElement) {
+   return this.matches('[data-native-record-id]') ? rect(0, 0) : original.call(this)
+  })
+ }
+ await followAt(900); await followAt(600); expect(currentButton()).not.toBeNull()
  const originalIds = ids(), before = requests.length
  resizeGeometry(900); await resizeReadingViewport()
  expect(viewport().scrollTop).toBe(300); expect(tailDistance()).toBe(0); expect(currentButton()).toBeNull(); expect(requests).toHaveLength(before); expect(ids()).toEqual(originalIds)
+ await act(async () => viewport().dispatchEvent(new Event('scroll')))
  resizeGeometry(1500); await resizeReadingViewport()
  expect(viewport().scrollTop).toBe(300); expect(tailDistance()).toBeGreaterThan(64); expect(currentButton()).not.toBeNull()
  expect(requests).toHaveLength(before)
