@@ -979,10 +979,11 @@ export class RelayMeshNetwork {
   }
   attach(server: Server) { if (this.stopped || this.attachments.has(server))
     throw new Error('Mesh listener already attached.'); this.attachments.add(server); server.on('upgrade', this.upgrade); return { detach: () => { this.attachments.delete(server); server.removeListener('upgrade', this.upgrade); } }; }
-  inspect(): RelayMeshObservation {
+  inspect(options?: { deviceAccess?: true }): RelayMeshObservation {
     const c = this.config;
     const publishedNodes = c ? this.publishedNodes() : [];
-    const routes = this.routes(), deviceAccessCandidates = this.deviceAccessCandidates(routes);
+    const routes = this.routes();
+    const deviceAccessCandidates = options?.deviceAccess ? this.deviceAccessCandidates(routes) : undefined;
     return structuredClone({ protocol: 1, state: c ? 'active' : 'disabled', networkId: c?.networkId ?? null, identity: c ? { peerId: c.identity.peerId, publicKey: c.identity.publicKey, epoch: c.identity.epoch } : null,
       peers: [...new Set([...(c?.peers.map(peer => peer.peerId) ?? []), ...this.links.keys()])].map(peerId => {
         const link = this.links.get(peerId);
@@ -990,7 +991,7 @@ export class RelayMeshNetwork {
           connectionId: link?.connectionId ?? null, rttMs: link?.rttMs ?? null };
       }),
       records: [...this.records.values()], routes, circuits: [...this.circuits.values()].map(({ socket: _socket, ...publicCircuit }) => publicCircuit),
-      ...(deviceAccessCandidates.length ? { deviceAccessCandidates } : {}),
+      ...(deviceAccessCandidates?.length ? { deviceAccessCandidates } : {}),
       ...(c?.membership ? { membership: { revision: c.membership.directory.revision, validUntil: c.membership.directory.validUntil,
         members: c.members.map(member => member.peerId) } } : {}),
       ...(publishedNodes.length ? { publishedNodes } : {}) }) as RelayMeshObservation;
