@@ -850,12 +850,18 @@ export async function prepareUiRuntime(currentApp, candidateApp, observation, { 
   }
 }
 
-/** Re-read the exact original service and Runs without Native mutation. */
-export async function confirmUiRuntime(plan) {
-  const { stdout } = await exec(process.execPath, [script, '--identity', plan.newSdk, plan.old.socketPath], {
+// Preflight owns the inventory. Rechecking the listener must not enumerate
+// unrelated history again before assertRunsKept reads the original IDs.
+async function inspectIdentity(sdk, socket) {
+  const { stdout } = await exec(process.execPath, [script, '--identity', sdk, socket], {
     maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   })
-  const after = JSON.parse(stdout)
+  return JSON.parse(stdout)
+}
+
+/** Re-read the exact original service and Runs without Native mutation. */
+export async function confirmUiRuntime(plan) {
+  const after = await inspectIdentity(plan.newSdk, plan.old.socketPath)
   const originalRuns = await assertRunsKept(plan, after, plan.newSdk)
   return { runtime: after.runtime, originalRuns }
 }
@@ -1031,7 +1037,7 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
   try {
     const owner = await processOwner(plan.old.socketPath, plan.old)
     assertServingOwner(plan.owner, owner)
-    const before = await inspect(plan.oldSdk, plan.old.socketPath)
+    const before = await inspectIdentity(plan.oldSdk, plan.old.socketPath)
     await assertRunsKept(plan, before, plan.oldSdk)
     const current = await artifact(currentApp, plan.runtimeEnvironment)
     fail(current.daemonSha256 === plan.candidate.daemonSha256 && current.manifestSha256 === plan.candidate.manifestSha256,
@@ -1046,7 +1052,7 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
     const deadline = Date.now() + 15_000
     do {
       try {
-        const after = await inspect(plan.newSdk, plan.old.socketPath)
+        const after = await inspectIdentity(plan.newSdk, plan.old.socketPath)
         fail(after.protocol === plan.candidate.manifest.product.protocol && after.runtime.protocolGeneration === after.protocol,
           'The Runtime did not adopt the candidate protocol.')
         const upgradedOwner = await processOwner(plan.old.socketPath, plan.candidate)
@@ -1076,7 +1082,7 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
     try {
       const oldOwner = await processOwner(plan.old.socketPath, plan.old)
       assertServingOwner(plan.owner, oldOwner)
-      const old = await inspect(plan.oldSdk, plan.old.socketPath)
+      const old = await inspectIdentity(plan.oldSdk, plan.old.socketPath)
       await assertRunsKept(plan, old, plan.oldSdk)
       return { status: 'old-confirmed', signalSent: false, protocol: old.protocol, daemonPid: oldOwner.pid, candidateVersion, error: lastError.message }
     } catch (confirmationError) {
