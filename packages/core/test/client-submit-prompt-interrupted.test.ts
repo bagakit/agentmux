@@ -1,3 +1,5 @@
+/// <reference lib="es2024.promise" />
+
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { AgentMuxClient } from '../src/client.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxError } from '../src/errors.js'
+import type { AgentPromptSubmissionCoordinator } from '../src/prompt-submission.js'
 import type { AgentScreenEvidenceStore } from '../src/screen-evidence.js'
 import type { CtxmuxAdapterOutputObservation } from '../src/ctxmux-run-adapter.js'
 import type {
@@ -82,6 +85,7 @@ type Internals = {
   kernel: Record<string, unknown>
   registry: { load(hostId: string): Promise<void> }
   screenEvidence: AgentScreenEvidenceStore
+  promptSubmission: Pick<AgentPromptSubmissionCoordinator, 'observeReadiness'>
 }
 
 async function submitClient(
@@ -146,6 +150,65 @@ async function submitClient(
 }
 
 describe('submitAgentPrompt during screen replacement', () => {
+  it('persists original composer readiness from the one late historical frame after rebuilding the same screen', async () => {
+    const fixture = await submitClient(UNOBSERVED_READINESS)
+    const { client, state } = fixture
+    const original = client.agentSession(AGENT_SESSION_ID)
+    const { activeComposer, frameStart, frameEnd } = client.providers.get('codex').terminalPromptRender!
+    const paint = `\x1b[2;1H${activeComposer} `
+    const frame = Buffer.from(frameStart + paint + frameEnd)
+    const cut = frame.length
+    const size = { cols: 80, rows: 24 }
+    const history = Promise.withResolvers<unknown>()
+    const replay = vi.fn(() => history.promise)
+    const observe = vi.fn(async (): Promise<CtxmuxAdapterOutputObservation> => ({
+      run: { ...runProjection(0), latestOutputBytes: cut }, resizeRevision: 0, gap: null, replay: [], close: async () => {},
+      terminal: { type: 'basic-vt', resizes: [], restoreBytes: Buffer.from(paint), checkpoint: {
+        runId: RUN_ID, throughByte: cut, resizeRevision: 0, size, restoreSize: size,
+        restoreScrollbackRows: null, resizeAfterRestoreBytes: 0, historyPolicy: { status: 'observed', scrollbackRows: 100 }
+      } }
+    }))
+    state.kernel.observeOutput = observe
+    state.kernel.replay = replay
+    state.kernel.openInput = async (runId: string) => {
+      expect(runId).toBe(RUN_ID)
+      return {
+        run: { ...runProjection(0), latestOutputBytes: cut },
+        waitWritable: async () => {},
+        input: async (data: string) => {
+          fixture.writes.push(data)
+          return { appliedByteRange: { startByte: 0, endByte: Buffer.byteLength(data) } }
+        }
+      }
+    }
+    const waitForGrid = () => state.screenEvidence.wait(original, cut, false,
+      screen => screen.composerText(activeComposer) === '',
+      { timeoutMs: 1000, timeoutMessage: 'Original grid unavailable', terminalMessage: 'Original Run exited' })
+
+    state.promptSubmission.observeReadiness(original, original.terminalPromptReadiness!)
+    await expect(waitForGrid()).resolves.toBe(cut)
+    fixture.discardEvidence()
+    state.promptSubmission.observeReadiness(original, original.terminalPromptReadiness!)
+    await expect(waitForGrid()).resolves.toBe(cut)
+    expect(observe).toHaveBeenCalledTimes(2)
+    expect(replay).toHaveBeenCalledExactlyOnceWith(RUN_ID, 0, 'raw')
+    expect(client.agentSession(AGENT_SESSION_ID).terminalPromptReadiness).toEqual(UNOBSERVED_READINESS)
+
+    await expect(client.writeAgent({ agentSessionId: AGENT_SESSION_ID, expectedRun: original.run, source: 'user', data: ' ' }))
+      .resolves.toEqual({ runId: RUN_ID, appliedByteRange: { startByte: 0, endByte: 1 }, acceptedThroughByte: 1 })
+    expect(fixture.writes).toEqual([' '])
+    history.resolve({ run: { ...runProjection(1), latestOutputBytes: cut }, gap: null,
+      replay: [{ startByte: 0, endByte: cut, dataBytes: frame }] })
+
+    await vi.waitFor(() => {
+      expect(client.agentSession(AGENT_SESSION_ID)).toMatchObject({
+        agentSessionId: original.agentSessionId, run: original.run,
+        terminalPromptReadiness: { ...UNOBSERVED_READINESS, readyThroughByte: cut }
+      })
+    }, { timeout: 1500 })
+    expect(replay).toHaveBeenCalledTimes(1)
+  })
+
   it('finishes the original submit when only the history policy observation is unavailable', async () => {
     const fixture = await submitClient(READY_READINESS)
     const size = { cols: 80, rows: 24 }

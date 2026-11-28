@@ -1,6 +1,9 @@
+/// <reference lib="es2024.promise" />
+
 import { fixturePath } from './helpers/fixture-values.js'
 import { expect, it, vi } from 'vitest'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
+import type { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
 import { AgentScreenEvidenceStore } from '../src/screen-evidence.js'
 import type { CtxmuxAdapterObservationEvent } from '../src/ctxmux-run-adapter.js'
 import type { AgentMuxAgentSession } from '../src/types.js'
@@ -118,4 +121,93 @@ it('keeps a live grid usable during slow frame replay and rejects a late frame f
   expect(replay).toHaveBeenCalledTimes(2)
   pendingAgain.reject(new Error('Private frame read ended'))
  } finally { store.discardAll() }
+})
+
+it.each(['Run', 'cut', 'resize revision', 'gap', 'geometry fence'] as const)('keeps rebuilt readiness gated by its original %s evidence', async mismatch => {
+  const providers = new AgentProviderRegistry()
+  const { activeComposer, frameStart, frameEnd } = providers.get('codex').terminalPromptRender!
+  const paint = `\x1b[2;1H${activeComposer} `
+  const frame = Buffer.from(frameStart + paint + frameEnd)
+  const cut = frame.length
+  const originalRead = Promise.withResolvers<unknown>()
+  const replacementRead = Promise.withResolvers<unknown>()
+  const replay = vi.fn((runId: string) => runId === session.run.runId ? originalRead.promise : replacementRead.promise)
+  let throughByte = cut
+  let resizeRevision = mismatch === 'geometry fence' ? 1 : 0
+  let acceptLive!: (event: CtxmuxAdapterObservationEvent) => void
+  const store = new AgentScreenEvidenceStore({
+    providers,
+    kernel: {
+      replay,
+      observeOutput: async (runId: string, _after: number, listener: typeof acceptLive) => {
+        acceptLive = listener
+        return {
+          run: { runId, cols: 100, rows: 30, latestOutputBytes: throughByte },
+          resizeRevision, gap: null, replay: [], close: async () => {},
+          terminal: { type: 'basic-vt', checkpoint: { ...checkpoint(throughByte), runId, resizeRevision },
+            restoreBytes: Buffer.from(paint), resizes: [] }
+        }
+      }
+    } as never
+  })
+  const composerEmpty = (screen: AgentTerminalScreen) => screen.composerText(activeComposer) === ''
+  const gridOnly = { ...options, requireCompleteFrame: false }
+  try {
+    await expect(store.wait(session, cut, false, composerEmpty, {
+      ...gridOnly, checkpointFrameFence: { outputByte: 0, resizeRevision }
+    })).resolves.toBe(cut)
+    store.discard(session.agentSessionId)
+    const current = mismatch === 'Run' ? { ...session, run: { runId: 'new-run' } } : session
+    if (mismatch === 'cut') throughByte += 1
+    if (mismatch === 'resize revision') resizeRevision += 1
+    const wait = { ...gridOnly, checkpointFrameFence: { outputByte: mismatch === 'geometry fence' ? cut : 0, resizeRevision } }
+    await expect(store.wait(current, throughByte, false, composerEmpty, wait)).resolves.toBe(throughByte)
+    const bytes = mismatch === 'cut' ? Buffer.concat([frame, Buffer.from(' ')]) : frame
+    originalRead.resolve({ run: { runId: session.run.runId, latestOutputBytes: bytes.length },
+      gap: mismatch === 'gap' ? { requestedAfterByte: 0, firstAvailableByte: 1 } : null,
+      replay: [{ startByte: 0, endByte: bytes.length, dataBytes: bytes }] })
+    if (mismatch === 'geometry fence') {
+      await expect(store.wait(current, cut, false, composerEmpty, { ...wait, requireCompleteFrame: true })).resolves.toBe(cut)
+    }
+    const needsFrame = { ...wait, requireFrameAfterBoundary: true }
+    await expect(store.wait(current, 0, true, composerEmpty, needsFrame)).rejects.toMatchObject({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
+    const endByte = throughByte + frame.length
+    acceptLive({ type: 'data', runId: current.run.runId, startByte: throughByte, endByte, data: frame.toString(), dataBytes: frame })
+    await expect(store.wait(current, 0, true, composerEmpty, needsFrame)).resolves.toBe(endByte)
+    expect(replay.mock.calls.filter(([runId]) => runId === session.run.runId)).toHaveLength(1)
+  } finally {
+    store.discardAll()
+    replacementRead.resolve({ gap: { requestedAfterByte: 0, firstAvailableByte: 1 } })
+  }
+})
+
+it('starts a fresh read when the prior history settles before the replacement handshake registers', async () => {
+  const providers = new AgentProviderRegistry()
+  const { activeComposer, frameStart, frameEnd } = providers.get('codex').terminalPromptRender!
+  const paint = `\x1b[2;1H${activeComposer} `
+  const frame = Buffer.from(frameStart + paint + frameEnd)
+  const cut = frame.length
+  const run = { runId: session.run.runId, cols: 100, rows: 30, latestOutputBytes: cut }
+  const snapshot = { run, resizeRevision: 0, gap: null, replay: [], close: async () => {},
+    terminal: { type: 'basic-vt', checkpoint: { ...checkpoint(cut), resizeRevision: 0 }, restoreBytes: Buffer.from(paint), resizes: [] } }
+  const frames = { run, gap: null, replay: [{ startByte: 0, endByte: cut, dataBytes: frame }] }
+  const firstRead = Promise.withResolvers<typeof frames>()
+  const secondAttach = Promise.withResolvers<typeof snapshot>()
+  const observeOutput = vi.fn().mockResolvedValueOnce(snapshot).mockReturnValueOnce(secondAttach.promise)
+  const replay = vi.fn().mockReturnValueOnce(firstRead.promise).mockResolvedValueOnce(frames)
+  const store = new AgentScreenEvidenceStore({ providers, kernel: { observeOutput, replay } as never })
+  const composerEmpty = (screen: AgentTerminalScreen) => screen.composerText(activeComposer) === ''
+  try {
+    await expect(store.wait(session, cut, false, composerEmpty, { ...options, requireCompleteFrame: false })).resolves.toBe(cut)
+    store.discard(session.agentSessionId)
+    const replacement = store.wait(session, 0, true, composerEmpty, {
+      ...options, timeoutMs: 1000, requireFrameAfterBoundary: true
+    })
+    expect(observeOutput).toHaveBeenCalledTimes(2)
+    expect(replay).toHaveBeenCalledTimes(1)
+    firstRead.resolve(frames)
+    secondAttach.resolve(snapshot)
+    await expect(replacement).resolves.toBe(cut)
+    expect(replay).toHaveBeenCalledTimes(2)
+  } finally { store.discardAll() }
 })

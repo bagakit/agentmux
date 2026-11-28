@@ -76,6 +76,10 @@ it.each(['open', 'partial', 'missing', 'synthetic', 'gap', 'fence', 'geometry'] 
   const bytes = variant === 'open' ? Buffer.concat([raw, Buffer.from(markers.start)]) : variant === 'partial' ? Buffer.concat([raw, Buffer.from(markers.start.slice(0, 4))]) : raw
   const f = fixture(true, bytes, variant)
   try {
-    expect(await result(f.store.wait(session, bytes.length, false, predicate, options))).toEqual({ code: variant === 'fence' ? 'OUTPUT_GAP' : variant === 'geometry' ? 'CTXMUX_EVENT_INVALID' : 'AGENT_PROMPT_RENDER_TIMEOUT' })
+    if (variant !== 'geometry') {
+      // A short or unavailable historical frame read leaves the restored grid usable.
+      expect(await result(f.store.wait(session, bytes.length, false, predicate, { ...options, requireCompleteFrame: false }))).toEqual({ value: bytes.length })
+    }
+    expect(await result(f.store.wait(session, bytes.length, false, predicate, options))).toEqual({ code: variant === 'geometry' ? 'CTXMUX_EVENT_INVALID' : 'AGENT_PROMPT_RENDER_TIMEOUT' })
   } finally { f.store.discardAll() }
 })

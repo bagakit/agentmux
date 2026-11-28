@@ -59,7 +59,7 @@ try{
  for(const [file,expressions]of[
   ['packages/core/src/client.ts',[/planPromptInput\(outbound,[^\n]*execution/u,/submitPromptInternal\([\s\S]*?execution: input\.execution/u]],
   ['packages/core/src/prompt-submission.ts',[/inspectPromptExecution\?\.\(screen\.snapshot\(\)\)/u,/readPromptExecutionEvidence\(nativeContext\)/u,/this\.applyInput\(session, submissionId/u,/screen\.geometryRevision !== frameRefresh\.resizeRevision/u,/frameRefresh: \{ \.\.\.frozen, acknowledged: true \}/u]],
-  ['packages/core/src/screen-evidence.ts',[/for \(const step of terminalContinuationSteps\(observation\)\)/u,/\}, 'terminal'\)/u,/built\.accept\(\{ type: 'frame-history', chunks: frames\.replay, resizeRevision, geometryBoundaryByte: geometryBoundary \}\)/u]],
+  ['packages/core/src/screen-evidence.ts',[/for \(const step of terminalContinuationSteps\(observation\)\)/u,/\}, 'terminal'\)/u,/current\.evidence\.accept\(\{ type: 'frame-history', chunks: frames\.replay, resizeRevision, geometryBoundaryByte: geometryBoundary \}\)/u]],
   ['packages/core/src/agent-session-store.ts',[/prepare\.refresh === undefined/u,/terminalInputPhase\(refresh, 'prompt native frame refresh'\)/u]],
   ['packages/core/src/providers/codex.ts',[/refresh: '\\u001b\[I'/u,/readPromptExecutionEvidence: readCodexPromptExecutionEvidence/u,/inspectPromptExecution: inspectCodexPromptExecution/u]]
  ]){const source=await readFile(join(root,file),'utf8');for(const expression of expressions)assert(expression.test(source),`Missing production caller ${file} ${expression}`);report.callers.push({file,witnesses:expressions.length})}
@@ -77,8 +77,9 @@ try{
   ['full-draft','packages/core/src/providers/codex-prompt-execution.ts',"if (composer.cells.slice(markerColumn + 2).some(cell => cell.chars.trim() && !cell.dim)) return 'unavailable'","if (false) return 'unavailable'"],
   ['native-session-binding','packages/providers/src/codex/turn-evidence.ts',"if (meta.type !== 'session_meta' || (meta.payload?.session_id ?? meta.payload?.id) !== handle.sessionId) return null","if (meta.type !== 'session_meta') return null"],
   ['checkpoint-screen-attributes','packages/core/src/screen-evidence.ts','else built.accept(step)',"else if (step.type !== 'restore') built.accept(step)"],
-  ['checkpoint-frame-proof','packages/core/src/screen-evidence.ts',"built.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })",'/* deliberately omit the real frame proof */'],
-  ['one-frame-read-per-run','packages/core/src/screen-evidence.ts',' && !this.frameReads.has(runId)',''],
+  ['checkpoint-frame-proof','packages/core/src/screen-evidence.ts',"current.evidence.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })",'/* deliberately omit the real frame proof */'],
+  ['one-frame-read-per-run','packages/core/src/screen-evidence.ts','if (this.frameReads.has(runId)) return','if (false) return'],
+  ['exact-frame-checkpoint-cut','packages/core/src/screen-evidence.ts','current.frameCheckpoint.throughByte !== throughByte || ',''],
   ['transport-source-binding','packages/core/src/prompt-submission.ts','provider.verifyPromptExecutionTransport && transportEvidence?.sourceId !== nativeEvidence?.sourceId','false'],
   ['transport-boundary','packages/core/src/prompt-submission.ts','provider.verifyPromptExecutionTransport && !await provider.verifyPromptExecutionTransport({ ...nativeContext,','false && !await provider.verifyPromptExecutionTransport({ ...nativeContext,'],
   ['cold-resize-old-frame','packages/core/src/screen-evidence.ts','frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined','frameFence?.outputByte'],
