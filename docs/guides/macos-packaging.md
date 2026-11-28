@@ -31,7 +31,19 @@
 
 跨状态格式时，用新目录验证新制品，用旧版与旧库验证原恢复，再在停机封存副本上演练转换。切换前暂停向原 Runtime 提交新工作，等原 Run 自然结束或取得用户对中断的确认。逐 Run 核对已发布和已持久提交的输出位置，包括已经退出的 Run。记录已知的发布位置，必要时由原版在原库完成恢复。原 Runtime 确认提交位置覆盖所记录的发布位置后，才可封存。无法确认时，保留旧包和原库并停止切换。
 
-当前打包入口没有执行旧库转换的命令。评审记录应带准确的新旧制品与平台、原输出的提交确认、转换验证和原 Session 恢复证据。转换工具或者本机验证尚未交付时，保留已安装 App 和原库，继续在隔离目录验收候选。
+由 ctxmux 在停机封存副本上执行转换。验证候选确实冷读到原 Runtime、Run 和原字节，再将准备好的状态目录交给完整安装。转换或本机验证尚未完成时，保留已安装 App 和原库，继续在隔离目录验收候选。
+
+完整安装通过 `--runtime-reviewed=<文件>` 读取 JSON 评审。跨格式切换使用其中的 `coldConversion` 对象。
+
+| 字段 | 内容 |
+| --- | --- |
+| `schema` | `agentmux.cold-runtime-conversion.v1` |
+| `source` | 当前已装 Runtime 的 `manifestSha256`、原 `runtimeId` 和停机原库的 `stateSha256` |
+| `target` | 经验证候选的 `manifestSha256`、冷读所得 `runtimeId`、`stateSha256` 和 `stateDirectory`。该目录与原库同级，路径可以相对于评审文件。 |
+| `conversion` | ctxmux 成功转换的原 JSON 回执 |
+| `runs` | 封存前由原 Runtime 确认的完整 Run 清单。每条记录 `id`、已结束的 `state`、`published` 和 `committed` 输出位置。 |
+
+目录封存摘要由安装器的 [`sealColdRuntimeDirectory`](../../apps/desktop/scripts/package-cold-runtime-conversion.mjs) 对已停机、持锁的原库和验证后的转换库分别生成。正式安装在同一事务中交换目录，并把旧库保留在评审中所选的同级目录。回执记录旧库位置及实际启动的 Runtime 身份。首次允许候选接收工作前的交换失败可回切。候选已经可能接收新操作时，若启动结果未确认，则保留两份库和两个包供原事务核对。
 
 `--cold-runtime` 仅用于明确选择全新 Runtime 的完整安装。安装器两次核对所选监听已停止且状态目录为空或尚未创建。目录里已有文件、监听恢复或观察不明时，保留现场并停在替换前。现有状态的跨格式升级沿上段迁移验收，普通同代更新仍用原入口。
 
