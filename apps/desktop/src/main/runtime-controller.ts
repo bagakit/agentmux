@@ -33,7 +33,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import type { ToolkitRunPort } from './toolkit-run-port.js'
+import type { ToolkitCreationTarget, ToolkitRunPort } from './toolkit-run-port.js'
 
 import { isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -1820,15 +1820,15 @@ export class RuntimeController {
     } catch (error) { dispose(); throw error }
   }
 
-  async inspectToolkitTuiCreation(prepared: import('@agentmux/core').AgentMuxPreparedTerminal, includeRetirementBlocker?: true) {
-    return await this.toolkitTuiCreationReceipt(prepared, undefined, includeRetirementBlocker)
+  async inspectToolkitCreation(prepared: ToolkitCreationTarget, includeRetirementBlocker?: true) {
+    return await this.toolkitCreationReceipt(prepared, undefined, includeRetirementBlocker)
   }
 
   async retireToolkitTuiCreation(prepared: import('@agentmux/core').AgentMuxPreparedTerminal, runtimeId: string) {
-    return await this.toolkitTuiCreationReceipt(prepared, runtimeId)
+    return await this.toolkitCreationReceipt(prepared, runtimeId)
   }
 
-  private async toolkitTuiCreationReceipt(prepared: import('@agentmux/core').AgentMuxPreparedTerminal, runtimeId?: string, includeRetirementBlocker?: true) {
+  private async toolkitCreationReceipt(prepared: ToolkitCreationTarget, runtimeId?: string, includeRetirementBlocker?: true) {
     const client = this.configuredClient('local')
     // The existing owner may check or retire this key without starting an unavailable Runtime.
     const target = { hostId: 'local', operationId: prepared.createOperationId }

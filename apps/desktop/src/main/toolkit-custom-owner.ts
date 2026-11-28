@@ -11,7 +11,7 @@ import { parseToolkitSnapshot, parseToolkitRunInput, parseToolkitActionInput, TO
 import type { AppConfig } from '../shared/contracts.js'
 import type { ConfigOwner } from './config-owner.js'
 import { findToolkitTool, toolkitTools } from './toolkit-config.js'
-import type { ToolkitRunPort } from './toolkit-run-port.js'
+import type { ToolkitCreationTarget, ToolkitRunPort } from './toolkit-run-port.js'
 import type { ToolkitReceiptStore } from './toolkit-receipt-store.js'
 import { captureToolkitPackage, readToolkitPackageSnapshot, writeToolkitPackageSnapshot, removeToolkitPackageSnapshot, type CapturedToolkitPackage } from './toolkit-package.js'
 
@@ -47,7 +47,7 @@ export class CustomToolkitOwner {
   private loadWork: Promise<void> = Promise.resolve()
   private closed = false
   constructor(private readonly args: { config: ConfigOwner; receipts: Pick<ToolkitReceiptStore, 'read' | 'save'>
-    inspectTuiCreation?(prepared: AgentMuxPreparedTerminal, includeRetirementBlocker?: true): Promise<TerminalCreationInspection>
+    inspectCreation?(prepared: ToolkitCreationTarget, includeRetirementBlocker?: true): Promise<TerminalCreationInspection>
     retireTuiCreation?(prepared: AgentMuxPreparedTerminal, runtimeId: string): Promise<TerminalCreationInspection>
     openRunPort(): Promise<ToolkitRunPort>; runner: string; env: Record<string, string>; snapshotRoot?: string; bundled?: { ids: readonly string[]; get(current: AppConfig, id: string): ToolkitToolDefinition | undefined }; now?: () => number }) {}
   private now() { return (this.args.now ?? Date.now)() }
@@ -149,7 +149,7 @@ export class CustomToolkitOwner {
             await this.observeOriginalExecution(tool)
             return
           }
-          if (tool.admission.run && !tool.live) await this.recover(tool)
+          await this.observeOriginalExecution(tool)
           if (tool.admission) return
         }
         const { definition } = await this.resolve(tool)
@@ -256,7 +256,7 @@ export class CustomToolkitOwner {
         value.manualStartRequired = saved.manualStartRequired === true
         value.preparationPending = saved.preparationPending === true
         value.latest = parsed.latestConfirmed; value.admission = parsed.admission
-        // Launch material is private and consumed only by an explicit original create continuation.
+        // Read-only reconciliation and explicit continuation share the original private intent.
         value.createIntent = saved.createIntent
         if (value.admission) value.admission = { ...value.admission, state: 'unknown', reason: value.admission.definition.mode === 'tui' && value.admission.state === 'unknown' && value.admission.reason
           ? value.admission.reason : value.admission.document === null
@@ -289,7 +289,7 @@ export class CustomToolkitOwner {
   async get(id: string): Promise<ToolkitSnapshot> {
     const tool = await this.load(id)
     await this.observeOriginalExecution(tool)
-    if (tool.display?.admission?.run && !tool.display.live && !this.closed) await this.recover(tool.display)
+    if (tool.display?.admission) await this.observeOriginalExecution(tool.display)
     await this.resolve(tool).catch(() => {})
     return this.current(tool)
   }
@@ -482,7 +482,9 @@ export class CustomToolkitOwner {
       if (!tool.error && tool.admission?.invocationId === input.invocationId && tool.admission.run === null && !this.closed) {
         if (tool.live?.starting) await tool.live.starting
         else if (tool.pendingLaunch && tool.pendingLaunch !== 'not-observed') await this.observeOriginalExecution(tool)
-        else if (tool.admission.state === 'unknown') {
+        else if (tool.admission.definition.mode !== 'tui' && tool.createIntent !== undefined && this.args.inspectCreation) {
+          await this.recover(tool, undefined, signal)
+        } else if (tool.admission.state === 'unknown') {
           signal.throwIfAborted()
           const needsPreparation = tool.preparationPending && tool.createIntent === undefined
           const retained = this.execution(tool, tool.admission)
@@ -734,9 +736,12 @@ export class CustomToolkitOwner {
   private async observeOriginalExecution(tool: Tool): Promise<void> {
     if (this.closed || tool.error || !tool.admission) return
     const tui = tool.admission.definition.mode === 'tui'
-    if (tui && tool.live?.starting) { await tool.live.starting; return }
+    if (tool.live?.starting) {
+      if (tui || tool.admission.state === 'unknown' && !tool.admission.run) await tool.live.starting
+      return
+    }
     if (!tool.admission.run) {
-      if (tui && (tool.launchSaveError || tool.createIntent !== undefined && this.args.inspectTuiCreation)) await this.recover(tool)
+      if (tool.launchSaveError || tool.createIntent !== undefined && this.args.inspectCreation) await this.recover(tool)
       return
     }
     if (!tool.live) await this.recover(tool)
@@ -748,24 +753,60 @@ export class CustomToolkitOwner {
       tool.pendingLaunch = pending; tool.loadError = reason; this.publish(tool)
     }
   }
+  private async readLaunch(target: ToolkitCreationTarget, checkBlocker?: true) {
+    const inspect = this.args.inspectCreation!
+    const receipt = checkBlocker ? await inspect(target, checkBlocker) : await inspect(target)
+    const original = receipt.admission
+    if (receipt.hostId !== 'local' || receipt.operationId !== target.createOperationId || receipt.known !== Boolean(original) ||
+        original && (original.workspacePath !== target.workspacePath || original.startFailure && original.startFailure.operationId !== receipt.operationId ||
+          original.observation.runtime && original.observation.runtime.runtimeId !== original.runtime.runtimeId ||
+          original.run && (original.run.kind !== 'terminal' || original.run.workspacePath !== target.workspacePath))) {
+      throw new AgentMuxError('The launch observation belongs to another Tool Run.', 'CONTROL_PROTOCOL_ERROR')
+    }
+    return receipt
+  }
+  private async reconcileScriptLaunch(execution: Execution, continuation?: AbortSignal): Promise<boolean> {
+    const { tool, admission } = execution
+    const intent = this.parseCreateIntent(tool.createIntent, admission, Boolean(tool.parent))
+    if (!intent) return false
+    const { admission: original } = await this.readLaunch({ createOperationId: admission.executionId, workspacePath: intent.workspacePath })
+    if (this.closed || tool.live !== execution) return false
+    if (!original && continuation) {
+      // Only an explicit, exact repeat can finish a request Core has not admitted.
+      continuation.throwIfAborted()
+      admission.state = 'pending'; admission.reason = 'Continuing the original request.'
+      this.publish(tool)
+      await this.saveAdmission(execution)
+      await this.start(execution, true)
+      return false
+    }
+    if (original?.observation.availability === 'retained' && original.observation.runtime && original.run) {
+      admission.run = { hostId: 'local', runId: original.run.runId }
+      await this.save(tool)
+      return true
+    }
+    // A missing Run alone says nothing about whether the script executed.
+    if (original?.phase === 'dispatched' && original.run === null && !original.retirement &&
+        original.observation.availability === 'not-observed' && original.observation.runtime &&
+        original.startFailure?.disposition === 'not_applied') {
+      await this.confirm(execution, 'failed', `Core confirmed Start was not applied (${original.startFailure.code}).`, null)
+    } else if (original) {
+      this.unknown(execution, original.issue ?? (original.startFailure
+        ? `The original Start outcome is unconfirmed (${original.startFailure.code}).`
+        : 'The original Start has no confirmed Run. Check its receipt again.'))
+    }
+    return false
+  }
   private async reconcileTuiLaunch(execution: Execution, action?: PendingLaunchAction) {
     const tool = execution.tool
     if (tool.launchSaveError) await this.saveTuiLaunchFailure(execution)
     if (this.closed || tool.live !== execution) return false
-    const inspectOriginal = this.args.inspectTuiCreation
-    if (tool.createIntent === undefined || !inspectOriginal) {
+    if (tool.createIntent === undefined || !this.args.inspectCreation) {
       if (action) throw new AgentMuxError('The exact original launch receipt is unavailable.', 'CONTROL_UNAVAILABLE')
       return false
     }
     const prepared = this.tuiPreparation(execution)
-    const readOriginal = async (checkBlocker?: true) => {
-      const receipt = checkBlocker ? await inspectOriginal(prepared, checkBlocker) : await inspectOriginal(prepared)
-      if (receipt.hostId !== 'local' || receipt.operationId !== prepared.createOperationId ||
-          receipt.admission && receipt.admission.workspacePath !== prepared.workspacePath) {
-        throw new AgentMuxError('The launch observation belongs to another Tool Run.', 'CONTROL_PROTOCOL_ERROR')
-      }
-      return receipt
-    }
+    const readOriginal = (checkBlocker?: true) => this.readLaunch(prepared, checkBlocker)
     let receipt = await readOriginal(action?.kind === 'release' || tool.pendingLaunch === 'retirement-unavailable' ? true : undefined)
     if (this.closed || tool.live !== execution) return false
     let original = receipt.admission
@@ -820,7 +861,7 @@ export class CustomToolkitOwner {
     tool.launchSaveError = null
     return true
   }
-  private async recover(tool: Tool, action?: PendingLaunchAction): Promise<void> {
+  private async recover(tool: Tool, action?: PendingLaunchAction, continuation?: AbortSignal): Promise<void> {
     const execution = this.execution(tool, tool.admission!); tool.live = execution
     if (execution.admission.definition.mode === 'tui') {
       execution.starting = Promise.resolve().then(async () => {
@@ -847,6 +888,7 @@ export class CustomToolkitOwner {
     // The entire attachment attempt belongs to this owner, including failed-attempt release.
     execution.starting = Promise.resolve().then(async () => {
       try {
+        if (!execution.admission.run && !await this.reconcileScriptLaunch(execution, continuation)) return
         execution.port = await this.args.openRunPort()
         const attached = await this.attach(execution)
         if (execution.ended || tool.live !== execution || execution.uncertain) return
@@ -860,6 +902,11 @@ export class CustomToolkitOwner {
           catch (releaseError) { this.unknown(execution, message(error) + '; recovery attachment release is unconfirmed: ' + message(releaseError)) }
         }
         if (tool.live === execution) tool.live = null
+      } finally {
+        if (!execution.admission.run) {
+          if (tool.live === execution) tool.live = null
+          execution.complete()
+        }
       }
     }).finally(() => { execution.starting = null })
     await execution.starting

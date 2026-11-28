@@ -1,4 +1,5 @@
 import type { AgentMuxClientEvent, AgentMuxRun, AgentMuxRunAttachment, AgentMuxRunRef, AgentMuxTerminalCreateInput, AgentMuxPreparedTerminal } from '@agentmux/core'
+export type ToolkitCreationTarget = Pick<AgentMuxPreparedTerminal, 'createOperationId' | 'workspacePath'>
 export interface ToolkitRunPort {
   prepare(input: AgentMuxTerminalCreateInput): Promise<AgentMuxPreparedTerminal>
   createPrepared(input: AgentMuxPreparedTerminal): Promise<AgentMuxRun>
