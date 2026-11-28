@@ -6,7 +6,9 @@ import { nativeRuntimeRepairForWindow } from '../src/main/native-runtime-repair.
 
 const app = vi.hoisted(() => ({
   home: '',
-  readWorker: vi.fn<(args: string[]) => Promise<unknown>>()
+  readWorker: vi.fn<(args: string[]) => Promise<unknown>>(),
+  confirm: vi.fn(),
+  writeOriginal: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -15,7 +17,7 @@ vi.mock('electron', () => ({
     getAppPath: () => join(app.home, 'Applications/AgentMux.app/Contents/Resources/app'),
     getPath: () => app.home
   },
-  dialog: {}
+  dialog: { showMessageBox: app.confirm }
 }))
 vi.mock('node:os', async original => ({ ...await original<typeof import('node:os')>(), homedir: () => app.home }))
 vi.mock('node:child_process', async original => ({
@@ -27,8 +29,8 @@ vi.mock('node:child_process', async original => ({
 vi.mock('@agentmux/core', () => ({
   defaultCtxmuxSocketPath: () => join(app.home, 'private.sock'),
   probeSocketLiveness: async () => 'dead',
-  durableWriteFile: vi.fn(),
-  mintObjectId: vi.fn()
+  durableWriteFile: app.writeOriginal,
+  mintObjectId: () => 'private-runtime-review'
 }))
 
 const target = { tabId: 'private-tab', regionId: 'private-region', agentSessionId: 'private-session' }
@@ -41,6 +43,8 @@ describe.runIf(process.platform === 'darwin')('Desktop Main exact cold eligibili
     app.home = await mkdtemp('/private/tmp/amx-repair-main-')
     process.execPath = join(app.home, 'Applications/AgentMux.app/Contents/MacOS/AgentMux')
     app.readWorker.mockReset()
+    app.confirm.mockReset()
+    app.writeOriginal.mockReset()
   })
   afterEach(async () => {
     process.execPath = originalExecutable
@@ -73,6 +77,22 @@ describe.runIf(process.platform === 'darwin')('Desktop Main exact cold eligibili
     const repair = nativeRuntimeRepairForWindow({} as BrowserWindow, async () => true)
     expect(await repair.observe(target)).toEqual({ ...location, previousOperationId: recovered.operationId })
     expect(await repair.observe(target, true)).toMatchObject({ state: 'operation', operationId: recovered.operationId, native: 'committed' })
+  })
+
+  it('discards only the prepared review when the native confirmation returns Keep working', async () => {
+    const review = { reviewFile: join(app.home, 'original-review.json'), digest: 'a'.repeat(64), sourceSchema: 6,
+      targetSchema: 12, originalRuns: 1 }
+    app.readWorker.mockImplementation(async ([action]) => action === 'eligibility' ? location : action === 'prepare' ? review : {})
+    app.confirm.mockResolvedValue({ response: 0 })
+    const repair = nativeRuntimeRepairForWindow({} as BrowserWindow, async () => true)
+    await expect(repair.request(target, false, vi.fn())).resolves.toBeNull()
+    expect(app.confirm).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      message: 'Convert Runtime state from schema 6 to 12?',
+      buttons: ['Keep working', 'Repair and reopen'], defaultId: 0, cancelId: 0
+    }))
+    expect(app.readWorker.mock.calls.map(([args]) => args[0])).toEqual(['eligibility', 'prepare', 'discard'])
+    expect(app.readWorker).toHaveBeenLastCalledWith(['discard', 'private-runtime-review', review.reviewFile, review.digest])
+    expect(app.writeOriginal).not.toHaveBeenCalled()
   })
 
   it('requires an explicit trusted action before ending a claim that does not exist', async () => {
