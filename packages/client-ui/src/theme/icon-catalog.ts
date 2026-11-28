@@ -67,6 +67,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.project': { label: 'Project', glyph: 'project-folder' },
   'object.prompt': { label: 'Prompt', glyph: 'prompt-sheet' },
   'object.composer-details': { label: 'Composer details', glyph: 'input-tools' },
+  'status.resume-pending': { label: 'Pending session resume', glyph: 'resume-point' },
   'action.resume-session': { label: 'Resume original Session', glyph: 'session-resume' },
   'action.restart-terminal': { label: 'Restart terminal', glyph: 'terminal-restart' },
   'action.restart-session': { label: 'Restart Session', glyph: 'terminal-restart' },

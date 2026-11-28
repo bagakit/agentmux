@@ -1010,6 +1010,16 @@ export const AUTHORED_ICON_DEFINITIONS = {
     shapes: [["path", {"d": "M5 3h10l4 4v14H5Z M15 3v5h4"}], ["path", {"d": "M8 12h8 M8 16h5"}]],
     design: { rest: "A reusable instruction page with authored lines, distinct from an executing terminal.", motion: { kind: "still", animation: "none", description: "Complete static identity; no inferred activity.", trigger: "The original object or settings group is displayed; this drawing grants no permission and reports no operation result." } }
   },
+  "resume-point": {
+    shapes: [
+      ["path", { d: "M4.4 5.8h9.05a5.95 5.95 0 0 1 0 11.9H12" }],
+      ["rect", { x: "3", y: "14.8", width: "5.8", height: "5.8", rx: "1", fill: "currentColor", stroke: "none" }]
+    ],
+    design: {
+      rest: "A return line stops just short of the block cursor marking the retained place.",
+      motion: { kind: "still", animation: "none", description: "The cursor and return line stay still.", trigger: "The original Session is pending resume." }
+    }
+  },
   "session-resume": {
     shapes: [["path",{"d":"M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2"}],["path",{"d":"M2 12h12 M10 8l4 4-4 4","data-semantic-icon-part":"feedback-forward","pathLength":"1"}]],
     design: {

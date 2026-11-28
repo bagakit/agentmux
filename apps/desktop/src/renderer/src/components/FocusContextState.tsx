@@ -61,7 +61,7 @@ function PendingResumeMark({ context }: { context: FocusContext }) {
   useWorkbenchTooltipFocus(mark, tooltip, false, context.id)
   return <>
     <span ref={mark} className="focus-recovery-mark" data-recovery="pending" {...tooltip.props}>
-      <SemanticIcon name="object.session-recovery" size={14} aria-hidden="true" />
+      <SemanticIcon name="status.resume-pending" size={14} aria-hidden="true" />
     </span>
     {tooltip.content}
   </>
