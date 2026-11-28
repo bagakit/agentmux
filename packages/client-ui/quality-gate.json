@@ -5,7 +5,8 @@
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
     "folded-message-markdown": "packages/client-ui/test/conversation-long-message.test.tsx",
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
-    "reading-activation-cost": "packages/client-ui/test/conversation-progressive-content.test.tsx"
+    "reading-activation-cost": "packages/client-ui/test/conversation-progressive-content.test.tsx",
+    "visible-conversation-latest": "apps/desktop/test/conversation-latest-auto.integration.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -15,7 +16,8 @@
     "fluency": [
       "conversation-frames",
       "folded-message-markdown",
-      "conversation-fluency-gate"
+      "conversation-fluency-gate",
+      "visible-conversation-latest"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -24,5 +26,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "216c375f6013c4420fd8a1c8d783df2e69caf35e3f7d8e49f58925e14e0d3934"
+  "revision": "6d6de7b505f367fe435261b321984eac3217aa94ef0c6401715e71a8740466f8"
 }
