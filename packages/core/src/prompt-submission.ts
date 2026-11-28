@@ -268,6 +268,8 @@ export type AgentPromptInputControl = {
   nativeIdleOnly?: true
   recoveryInput?: import('./agent-input-wait.js').AgentInputCallContext['recoveryInput']
   futureReminderNoticeId?: string
+  /** The original producer wrapped this prompt with its AMUX message identity. */
+  identifiedHumanText?: string
 }
 
 /**
@@ -604,9 +606,16 @@ export class AgentPromptSubmissionCoordinator {
     }
     // Reuse the durable decoder before any journal dispatch claim. The selected
     // carrier plan and complete producer content must remain readable together.
+    const textHandle = control?.identifiedHumanText && !this.deps.registry.isDurabilityUnconfirmed(session.agentSessionId) &&
+      session.nativeHandle?.kind === 'provider' && session.nativeHandle.providerId === session.providerId &&
+      (!session.nativeBinding || sameRun(session.nativeBinding.run, session.run)) &&
+      (!session.observedNativeHandle || sameNativeHandle(session.observedNativeHandle, session.nativeHandle)) ? session.nativeHandle : undefined
+    const textInputSource = rejoiningFrozenPlan ? frozen.intent?.textInputSource
+      : textHandle ? { providerId: textHandle.providerId, nativeSessionId: textHandle.sessionId } : undefined
     const freezeIntent = (selectedPlan: AgentPromptInputPlan | AgentNativePromptInputPlan) => normalizePromptInputIntent({
       run: { ...session.run }, ownerInstanceId: this.deps.kernel.identity().daemonInstanceId,
       prompt, plan: selectedPlan, execution,
+      ...(textInputSource ? { textInputSource } : {}),
       ...(admissionIntent ? { admissionIntent: structuredClone(admissionIntent) } : {}),
       ...(message === undefined ? {} : { message: structuredClone(message) })
     })
@@ -964,7 +973,7 @@ export class AgentPromptSubmissionCoordinator {
         // The exact Provider queue arbitrates idle dispatch atomically; a screen cannot renew a consumed boundary.
         nativeFutureAdmissionReady = nativeIdleOnly && prepared.plan.operation === 'queue-idle'
         await observeInput(diagnostic, 'provider-verify', () => assertNativeIdle())
-        const correlation = carrier?.kind === 'native' ? carrier.plan.clientCorrelation : createNativeInputCorrelation(inputKey)
+        const correlation = carrier?.kind === 'native' ? carrier.plan.clientCorrelation : control?.identifiedHumanText ?? createNativeInputCorrelation(inputKey)
         const freshPlan = { ...prepared.plan, ...(correlation ? { clientCorrelation: correlation } : {}) }
         if (carrier?.kind === 'native' && !isDeepStrictEqual(carrier.plan, freshPlan)) throw new AgentMuxError(
           'The original native carrier preparation changed. Keep its original gate and plan.', 'AGENT_PROMPT_SOURCE_CHANGED')

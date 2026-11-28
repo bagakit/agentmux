@@ -40,8 +40,9 @@ export function parseConversationProvenance(value: unknown): ConversationRecordP
   if (images !== undefined && (!Array.isArray(images) || !images.length)) throw new AgentMuxError('Invalid original input images.', 'INVALID_CONVERSATION_PROVENANCE')
   const adopted = p.adoptedInput === undefined ? undefined : object(p.adoptedInput)
   const trigger = adopted?.trigger
-  if (native && (Object.keys(native).some(key => !['source', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'userMessageRecordId', 'images'].includes(key)) ||
-      (native.turnId === undefined) === (native.queuedSubmissionId === undefined) || native.userMessageRecordId !== undefined && native.turnId === undefined) ||
+  if (native && (Object.keys(native).some(key => !['source', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'userMessageRecordId', 'images', 'textMessage'].includes(key)) ||
+      [native.turnId, native.queuedSubmissionId, native.textMessage].filter(value => value !== undefined).length !== 1 ||
+      native.textMessage !== undefined && native.textMessage !== true || native.userMessageRecordId !== undefined && native.turnId === undefined) ||
       source && Object.keys(source).some(key => !['providerId', 'nativeSessionId'].includes(key)) ||
       adopted && (Object.keys(adopted).some(key => !['key', 'purpose', 'trigger'].includes(key)) || adopted.purpose !== undefined && adopted.purpose !== 'a2a-notification' ||
         trigger !== undefined && !isAmuxTriggerKind(trigger) || !native)) throw new AgentMuxError('Invalid native input provenance.', 'INVALID_CONVERSATION_PROVENANCE')
@@ -52,7 +53,8 @@ export function parseConversationProvenance(value: unknown): ConversationRecordP
       semanticItemId: text(native.semanticItemId), clientCorrelation: text(native.clientCorrelation),
       ...(Array.isArray(images) ? { images: images.map(nativeInputImage) } : {}),
       ...(native.userMessageRecordId === undefined ? {} : { userMessageRecordId: text(native.userMessageRecordId) }),
-      ...(native.queuedSubmissionId === undefined ? { turnId: text(native.turnId) } : { queuedSubmissionId: text(native.queuedSubmissionId) }) } } : {}),
+      ...(native.textMessage === true ? { textMessage: true as const } : native.queuedSubmissionId === undefined
+        ? { turnId: text(native.turnId) } : { queuedSubmissionId: text(native.queuedSubmissionId) }) } } : {}),
     ...(adopted ? { adoptedInput: { key: validateAgentPromptInputKey(adopted.key),
       ...(adopted.purpose === 'a2a-notification' ? { purpose: 'a2a-notification' as const } : {}),
       ...(isAmuxTriggerKind(trigger) ? { trigger } : {}) } } : {}),

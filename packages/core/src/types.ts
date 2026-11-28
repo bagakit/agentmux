@@ -1274,6 +1274,8 @@ export type AgentMuxAgentSession = {
       run: AgentMuxRunRef
       ownerInstanceId: string
       prompt: string
+      /** Original saved source of an AMUX text message, independent of dispatch transport. */
+      textInputSource?: AgentSessionHistorySource
       plan: AgentPromptInputPlan | AgentNativePromptInputPlan | AgentLaunchPromptInputPlan
       execution?: AgentPromptExecution
       admissionIntent?: import('./agent-prompt-condition.js').AgentPromptAdmissionIntent

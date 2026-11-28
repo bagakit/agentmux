@@ -17,7 +17,10 @@ export type ConversationInvocationRef = ConversationRef & ConversationInvocation
 /** Exact bytes of an inline native input image in submission order. */
 export type ConversationNativeInputImage = { mimeType: string; byteLength: number; revision: string }
 /** A queue-consumer identity proves adoption only; it is never a native turn identity. */
-export type ConversationNativeInputTarget = { turnId: string; queuedSubmissionId?: never } | { queuedSubmissionId: string; turnId?: never }
+export type ConversationNativeInputTarget =
+  | { turnId: string; queuedSubmissionId?: never; textMessage?: never }
+  | { queuedSubmissionId: string; turnId?: never; textMessage?: never }
+  | { textMessage: true; turnId?: never; queuedSubmissionId?: never }
 /** Produced at the original Provider/Core normalization boundary, never decoded from an opaque item ID. */
 export type ConversationRecordProvenance = {
   sameEvent?: ConversationItemRef
@@ -214,7 +217,8 @@ export function conversationEventPrimary<Record extends ConversationSourceRecord
         key !== undefined && conversationInputKey(record) === key) ?? notice
     }
   }
-  if (primary.original.kind === 'native' && primary.original.item.conversation?.nativeInput?.queuedSubmissionId !== undefined) {
+  const originalInput = primary.original.kind === 'native' ? primary.original.item.conversation?.nativeInput : undefined
+  if (originalInput?.queuedSubmissionId !== undefined || originalInput?.textMessage) {
     const key = conversationInputKey(primary)
     if (key) return records.find(record => record.original.kind === 'captured' && conversationInputKey(record) === key) ?? primary
   }
@@ -378,14 +382,15 @@ export const conversationInputWitnessGroup = (fact: ConversationInputWitness): s
   const source = fact.record.source
   return JSON.stringify([fact.record.hostId, fact.record.agentSessionId, source.kind === 'native' ? source.providerId : null,
     source.kind === 'native' ? source.nativeSessionId : null,
-    fact.queuedSubmissionId === undefined ? ['turn', fact.turnId] : ['queued', fact.queuedSubmissionId], fact.clientCorrelation])
+    fact.textMessage ? ['text'] : fact.queuedSubmissionId === undefined ? ['turn', fact.turnId] : ['queued', fact.queuedSubmissionId], fact.clientCorrelation])
 }
 export function conversationNativeInputWitness(record: ConversationInputRecord): ConversationInputWitness | undefined {
   if (record.original.kind !== 'native' || record.reference?.source.kind !== 'native') return undefined
   const fact = record.original.item.conversation?.nativeInput, adopted = record.original.item.conversation?.adoptedInput
   // A branded canonical candidate supplies no input key or adoption authority.
   // Only an exact qualified witness can relate its complete token/source/target to a key.
-  const target = fact && (fact.queuedSubmissionId === undefined
+  const target = fact && (fact.textMessage ? (record.original.item.kind === 'user-message' && fact.semanticItemId === record.reference.source.recordId
+    ? { textMessage: true as const } : undefined) : fact.queuedSubmissionId === undefined
     ? (record.original.item.kind === 'user-message' || record.original.item.kind === 'activity' && fact.semanticItemId === record.reference.source.recordId &&
       (!adopted || adopted.purpose === 'a2a-notification' && !record.original.item.conversation?.sameEvent ||
         fact.userMessageRecordId !== undefined && conversationSameEventTarget(record, fact.source)?.source.recordId === fact.userMessageRecordId)) &&

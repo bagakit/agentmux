@@ -619,8 +619,11 @@ export function normalizePromptInputIntent(value: unknown): NonNullable<NonNulla
     return value
   }
   const input = normalizePromptInputPlan(source.plan)
+  const textSource = source.textInputSource === undefined ? undefined : record(source.textInputSource, 'original text input source')
   return { run: originalRun, ownerInstanceId: string(source.ownerInstanceId, 'promptCompletionAdmission.intent.ownerInstanceId'),
     prompt: bytes(source.prompt), plan: input,
+    ...(textSource ? { textInputSource: { providerId: string(textSource.providerId, 'text input Provider'),
+      nativeSessionId: string(textSource.nativeSessionId, 'text input native Session') } } : {}),
     ...(admissionIntent === undefined ? {} : { admissionIntent }),
     ...(source.execution === undefined ? {} : { execution: (() => {
       if (source.execution !== 'default' && source.execution !== 'immediate') {

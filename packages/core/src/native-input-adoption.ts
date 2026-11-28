@@ -5,10 +5,27 @@ import { isDeepStrictEqual } from 'node:util'
 import { inputImageMatches } from './agent-input-resource.js'
 import { fileUploadRevision } from './public-rpc-files.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
+import { parseAgentMuxMessagePrefix } from './agent-message-render.js'
+import { agentPromptLogicalInputId } from './agent-prompt-condition.js'
 import { readAmuxTriggerNote } from './amux-protocol-definition.js'
 import type { ConversationRef } from './conversation.js'
+import type { ConversationNativeInputImage } from './conversation-stream.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
-import type { AgentSessionHistoryItem, AgentSessionHistorySource, AgentPromptSubmissionRecord } from './types.js'
+import type { AgentSessionHistoryItem, AgentSessionHistorySource, AgentPromptSubmissionRecord, AgentPromptMessageContent } from './types.js'
+
+function sameInputImages(message: AgentPromptMessageContent | undefined, actual: readonly ConversationNativeInputImage[], key: AgentPromptInputKey, hostId: string): boolean {
+  const expected = message?.inputImages ?? []
+  if (expected.length !== actual.length) return false
+  if (!expected.length) return true
+  const body = message?.userContent
+  if (body === undefined) return false
+  const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
+  return expected.every((image, index) => {
+    const observed = actual[index]!, upload = image.upload
+    return inputImageMatches(image, key, body, bodyRevision) && upload.hostId === hostId &&
+      upload.revision === observed.revision && upload.byteLength === observed.byteLength && upload.mimeType === observed.mimeType
+  })
+}
 
 /** Original claim lookup only. Reading cannot settle, dispatch or rewrite an input. */
 export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, ref: ConversationRef, source: AgentSessionHistorySource,
@@ -18,6 +35,35 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   // A previously projected user-observation link is qualified again against this read's claim.
   if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
   const original = item.conversation ? { ...item, conversation } : item
+  const text = item.kind === 'user-message' && item.contentParts[0]?.kind === 'text' ? item.contentParts[0].text : undefined
+  const frame = text?.startsWith('<amux input-ref=') ? parseAgentMuxMessagePrefix(text) : undefined
+  if (frame?.inputReference && frame.declaredHumanMessageId !== undefined) {
+    const key = nativeInputCorrelationKey(frame.inputReference)
+    if (!key || key.kind !== 'prompt' || key.agentSessionId !== ref.agentSessionId || agentPromptLogicalInputId(key) !== frame.declaredHumanMessageId || !ref.hostId) return original
+    let claim: AgentPromptSubmissionRecord | null
+    try { claim = await readClaim(key) }
+    catch { signal?.throwIfAborted(); claim = null }
+    signal?.throwIfAborted()
+    const admission = claim?.admission, intent = admission?.intent
+    const adopted = claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId &&
+      isDeepStrictEqual(admission?.inputKey, key) && !admission?.notApplied &&
+      (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&
+      intent?.message?.authorHuman === true && intent.prompt === text && isDeepStrictEqual(intent.textInputSource, source)
+    const recordedImages = native?.images ?? []
+    const originalText = item.contentParts.length === 1 && recordedImages.length === 0
+    const originalImages = item.contentParts.length === 1 + recordedImages.length && recordedImages.length > 0 &&
+      item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
+      sameInputImages(intent?.message, recordedImages, key, ref.hostId)
+    if (adopted && (originalText || originalImages)) {
+      return { ...original, conversation: { ...conversation,
+        nativeInput: { source, semanticItemId: item.id, clientCorrelation: frame.inputReference, textMessage: true }, adoptedInput: { key } } }
+    }
+    // Edited or unrelated text cannot borrow an earlier admission.
+    if (intent?.textInputSource && !native?.images?.length) {
+      const { nativeInput: _alternate, ...remaining } = conversation
+      return { ...original, conversation: remaining }
+    }
+  }
   if (!native) return original
   const key = nativeInputCorrelationKey(native.clientCorrelation)
   if (!key && !native.clientCorrelation.startsWith('amux-input-v1.')) return original
@@ -33,6 +79,12 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     signal?.throwIfAborted()
     const record = await readClaim(key), claim = record?.admission, intent = claim?.intent, plan = claim?.transport === 'native' ? claim.native.plan : undefined
     signal?.throwIfAborted()
+    // Identified text contributes through its original user record. Separate
+    // native image evidence can still qualify the matching attachment bytes.
+    if (intent?.textInputSource && !native.images?.length) {
+      const { nativeInput: _alternate, ...remaining } = conversation
+      return { ...original, conversation: remaining }
+    }
     if (!record || !claim || !intent || !plan || record.agentSessionId !== ref.agentSessionId || record.run.runId !== key.expectedRun.runId ||
         !isDeepStrictEqual(claim.inputKey, key) || !isDeepStrictEqual(intent.run, key.expectedRun) || !isDeepStrictEqual(intent.plan, plan) ||
         plan.clientCorrelation !== native.clientCorrelation || plan.sourceId !== nativeInputSourceId(source) ||
@@ -46,13 +98,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     // An editable native queue entry adopts the frozen answer only while its
     // actual content still matches. A retained correlation alone is insufficient.
     const expectedImages = intent.message?.inputImages ?? [], recordedImages = native.images ?? []
-    const userBody = intent.message?.userContent
-    const bodyRevision = expectedImages.length && userBody !== undefined ? fileUploadRevision(new TextEncoder().encode(userBody)) : undefined
-    const completeImages = expectedImages.length === recordedImages.length && expectedImages.every((image, index) => {
-      const actual = recordedImages[index]!, upload = image.upload
-      return userBody !== undefined && bodyRevision !== undefined && inputImageMatches(image, key, userBody, bodyRevision) &&
-        upload.hostId === ref.hostId && upload.revision === actual.revision && upload.byteLength === actual.byteLength && upload.mimeType === actual.mimeType
-    })
+    const completeImages = sameInputImages(intent.message, recordedImages, key, ref.hostId)
     const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
       item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
     const nativeImage = item.kind === 'user-message' && item.contentParts.some(part => part.kind === 'resource' &&

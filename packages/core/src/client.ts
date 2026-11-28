@@ -165,7 +165,7 @@ import {
   type AgentMuxMessageReceipt
 } from './agent-global-message-queue.js'
 import { sessionSemanticResumeSourceRuns, originalInputResumeEnvironment } from './agent-session-resume-sources.js'
-import { renderAgentMuxMessageEnvelope } from './agent-message-render.js'
+import { renderAgentMuxMessageEnvelope, renderHumanMessage } from './agent-message-render.js'
 import { agentInputSubmissionStatus, agentInputJournalKey, agentInputDeliveryKey, validateAgentInputWaitRef, isHumanPromptAdmission, isRestorableLocalPromptInput,
   type AgentInputJournalIntent, type AgentInputJournalEntry, type AgentInputSelector, type AgentInputSubmissionReceipt,
   type AgentInputWaitRef, type AgentInputWaitStopReceipt, type AgentInputSavedEnvironment, type AgentInputCallContext, type AgentRawInputCallContext } from './agent-input-wait.js'
@@ -192,8 +192,8 @@ import { advanceDelivery, type AgentThread } from './agent-message.js'
 import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { observeMessageJournal } from './agent-message-observer.js'
-import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
-import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
+import { acpPromptEndRecordId, acpPromptRequestId, createNativeInputCorrelation, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
+import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptLogicalInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest, type ScheduledPromptHistoryRequest, type ScheduledPromptHistory } from './scheduled-prompt-history.js';
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { finalPromptNativeResult, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
@@ -9725,7 +9725,7 @@ export class AgentMuxClient {
     // A message's authored envelope was already checked against the immutable
     // journal. Resume its original Input recipe; a newer formatter or reminder
     // cannot change bytes or producer facts after a possibly applied claim.
-    const frozen = inputControl?.frozen ?? (producer === 'message' || input.agentMuxNote || inputContext || platformNotification ? (await this.inspectAgentPromptSubmission(inputControl?.deliveryKey ?? {
+    const frozen = inputControl?.frozen ?? (producer === 'message' || input.authorHuman || input.agentMuxNote || inputContext || platformNotification ? (await this.inspectAgentPromptSubmission(inputControl?.deliveryKey ?? {
       agentSessionId: input.agentSessionId, expectedRun: input.expectedRun,
       ...(producer === 'message' ? { kind: 'message', messageId: input.operationId } : { kind: 'prompt', submissionId: input.operationId })
     }))?.admission?.intent : undefined)
@@ -9754,7 +9754,6 @@ export class AgentMuxClient {
     // Ordinary prompt retries must still submit the same explicit body, note
     // and provenance. A text envelope never supplies those producer facts.
     const retainWire = frozen && (producer === 'message' || isDeepStrictEqual(frozen.message, authored))
-    const outbound = retainWire ? frozen.prompt : messageSource?.promptWire ?? waitingSource?.promptWire ?? composed.text
     const message = producer === 'message' && frozen?.message ? frozen.message : authored
     const operationId = safeId(input.operationId, 'Agent prompt operation id')
     // 握手绝不做发 prompt 的前置门。这里不是生命周期路径——run 早就活着，用户此刻正在提交。
@@ -9772,6 +9771,12 @@ export class AgentMuxClient {
     const inputKey: AgentPromptInputKey = inputControl?.deliveryKey ?? (producer === 'prompt'
       ? { kind: producer, agentSessionId: session.agentSessionId, expectedRun, submissionId: operationId }
       : { kind: producer, agentSessionId: session.agentSessionId, expectedRun, messageId: operationId })
+    // Preserve the native syntax of slash commands and structured replies.
+    const savedWire = retainWire ? frozen.prompt : messageSource?.promptWire ?? waitingSource?.promptWire
+    const identifiedHumanText = savedWire === undefined && message.authorHuman === true && !questionReply &&
+      Boolean(content.trim()) && !content.trimStart().startsWith('/') ? createNativeInputCorrelation(inputKey) : undefined
+    const outbound = savedWire ?? (identifiedHumanText
+      ? renderHumanMessage(agentPromptLogicalInputId(inputKey), composed.text, identifiedHumanText) : composed.text)
     const provider = this.providers.get(session.providerId)
     const condition = admissionIntent.kind === 'exact-condition' ? admissionIntent.condition : admissionIntent
     const assertCurrentSubmission = (current: AgentMuxAgentSession): void => {
@@ -9849,6 +9854,7 @@ export class AgentMuxClient {
               input.expectedCompletionId, input.signal, input.allowUncertainTurn, renderObservation.signal, input.expectedInputByte, admittedMessage, input.execution, input.expectedFutureIntent, assertCurrentSubmission, transportQualification,
               inputKey,
               { ...(authority ? { authority } : {}), ...inputControl, ...(restoredFrom === undefined ? {} : { restoredFrom }),
+                ...(identifiedHumanText ? { identifiedHumanText } : {}),
                 // Historical asynchronous answers are new native input, not a live
                 // callback or steer. The original thread owns idle queue dispatch.
                 ...(questionReply ? { requiredNativeSource: questionReply.source, nativeIdleOnly: true as const } : {}),
