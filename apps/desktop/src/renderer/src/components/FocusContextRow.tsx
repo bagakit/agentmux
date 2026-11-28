@@ -17,7 +17,7 @@ import { AgentContextContent, FocusShortcutHeading, mandatoryAgentContextDetails
 import type { FocusContextIdentity } from '../lib/focus-context-identity'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { FocusGoalLinks } from './FocusGoalLinks'
-import { FocusContextStatus } from './FocusContextState'
+import { FocusContextStateMark, FocusContextStatus } from './FocusContextState'
 import type { FocusGoalLinks as GoalLinks } from '../lib/focus-goal-links'
 import type { FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { agentWorkfaceLocationLabel } from '../lib/desktop-focus-navigation'
@@ -91,10 +91,13 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   const shortIssue = context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' :
     context.runUnobserved || context.detailKind === 'service' && context.bucket !== 'attention' ? context.stateLabel :
       context.detailKind === 'observation' && !context.recap ? 'Activity unknown' : undefined)
-  const recovery = context.interruptionOnly && !context.access ?
+  const status = context.interruptionOnly && !context.access ?
     <button type="button" className="focus-context__recovery-route" aria-label={`Open session to view recovery options for ${context.name}`} title={context.detail} onClick={openSession}>
-      {context.stateLabel}<OpenSessionIcon size={11} />
-    </button> : shortIssue ? <span className="focus-context__footer-status" title={context.detail}>{shortIssue}</span> : null
+      <FocusContextStateMark context={context} />
+    </button> : <>
+      <FocusContextStatus context={context} animate={active && visible} opacity={mandatoryAgentContextDetails(context, 'card') ? undefined : disclosure?.status} />
+      {shortIssue ? <span className="focus-context__footer-status" title={context.detail}>{shortIssue}</span> : null}
+    </>
   const age = <FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={visible} />
   const editRoute = rename && mandatoryAgentContextDetails(context, 'card')
     ? <button type="button" className="focus-context__rename-open" aria-label="Open Agent" title="Open Agent" onClick={openSession}><OpenSessionIcon size={13} /></button> : null
@@ -113,11 +116,9 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   </FocusAgentNameEdit> : context.kind === 'agent' ? <FocusContextMenu selection={menuSelection} open={active && menuOpen} context={context} onOpenChange={setMenuOpen} onRestoreFocus={hover.suppressRestoredFocus} onRename={beginRename} pinGroup={pinGroup} onUnpin={onUnpin ? () => { if (hover.anchor.current) onUnpin(hover.anchor.current) } : undefined}>{card}</FocusContextMenu> : card
   if (compact) return main
   const goal = goalLinks ? <FocusGoalLinks links={goalLinks} onOpenChange={goalDisclosure} /> : null
-  const showFullStatus = mandatoryAgentContextDetails(context, 'card')
   return <div className="focus-context-card">
     {main}
-    {!list ? <FocusZoneFooter zone={topic} card
-      status={<><FocusContextStatus context={context} animate={active && visible} opacity={showFullStatus ? undefined : disclosure?.status} />{recovery}</>}
+    {!list ? <FocusZoneFooter zone={topic} card status={status}
       metadata={<>{deviceLabel}{rename ? age : null}{context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}</>}
       actions={goal || pinControl || createdBy || createdAgents ? <>{goal}{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
     {context.kind === 'agent' ? <FocusCommunicationFeedback subject={focusListActivityKey(context)} /> : null}

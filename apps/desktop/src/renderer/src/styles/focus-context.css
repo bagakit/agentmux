@@ -303,10 +303,11 @@
 .focus-context__scan-meta:empty { display: none; }
 .focus-context__scan-meta time { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .focus-context__recovery-route {
-  display: inline-flex; flex: none; align-items: center; gap: 3px; padding: 0 2px;
-  border: 0; border-radius: 3px; background: transparent; font: inherit; color: var(--amber-text); cursor: pointer;
+  display: inline-grid; flex: none; place-items: center; min-inline-size: 22px; min-block-size: 22px; padding: 0;
+  border: 0; border-radius: 4px; background: transparent; color: var(--amber-text); cursor: pointer;
 }
-.focus-context__recovery-route:is(:hover, :focus-visible) { background: var(--amber-bg); }
+.focus-context__recovery-route:hover { background: var(--amber-bg); }
+.focus-context__recovery-route:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .focus-context__footer-status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .focus-context-card > [data-focus-scan-card] ~ .agent-operation-feedback { padding-top: 0; font-size: var(--fs-micro); }
 .focus-context-card > [data-focus-scan-card] ~ .agent-operation-feedback button.agent-operation-feedback__label {
@@ -323,8 +324,6 @@
   .focus-context-card[data-focus-card-key]:has([data-focus-scan-card]), [data-focus-scan-card] {
     transition: background-color 180ms cubic-bezier(.2,.75,.3,1), outline-color 180ms ease-out;
   }
-  .focus-context__recovery-route > svg { transition: transform 180ms cubic-bezier(.2,.75,.3,1); }
-  .focus-context__recovery-route:is(:hover, :focus-visible) > svg { transform: translate(1px, -1px); }
   [data-focus-scan-card]:active { transition-duration: 65ms; }
 }
 @media (prefers-reduced-motion: reduce) {
