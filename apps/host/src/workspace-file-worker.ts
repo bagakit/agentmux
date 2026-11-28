@@ -171,7 +171,14 @@ export async function runWorkspaceFileWorker(
   // A reader/error result is not producer quiescence. Mutation scopes may be
   // released only after this original child has closed all its process IO.
   const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
-    child.once('error', error => { childError = error })
+    child.once('error', (error: NodeJS.ErrnoException) => {
+      // A spawn ENOENT concerns the executable or cwd. Only the worker protocol can
+      // report a missing target here, so keep its file errors distinct below.
+      childError = error.code === 'ENOENT'
+        ? Object.assign(new Error('The Workspace file worker could not start. Check its installation and working directory, then retry.', { cause: error }),
+          { code: 'WORKSPACE_FILE_WORKER_UNAVAILABLE' })
+        : error
+    })
     child.once('close', (code, signal) => resolve({ code, signal }))
   })
   if (pendingDiagnostic.startsWith(LOCAL_READ_IDENTITY)) readIdentity = undefined
