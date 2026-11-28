@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../store'
 import type { RenderableServiceNotice } from './service-window-notice'
 import { compactNotificationIdentity } from './notification-read-identity'
+import { useObservedAppStore, type RetainedConsumerScope } from './use-observed-app-store'
 
 export type ServiceNoticeItem = {
   id: string
@@ -25,6 +26,7 @@ export type ServiceNoticeItem = {
 }
 
 const EMPTY_RECEIPTS: Readonly<Record<string, string>> = Object.freeze({})
+const RECEIPT_SCOPE: RetainedConsumerScope = { sessionIds: [], navigation: false }
 const fingerprints = new WeakMap<ServiceNoticeItem, { facts: readonly unknown[]; value: string }>()
 export function serviceNoticeFingerprint(item: ServiceNoticeItem): string {
   const cause = item.cause ?? item.notice.notice
@@ -40,7 +42,7 @@ export function serviceNoticeFingerprint(item: ServiceNoticeItem): string {
 
 /** Only acknowledgement is persisted. Only a complete, available owner projection may prune receipts. */
 export function useReadReceipts(scope: string, current: Readonly<Record<string, string>>, available = true, complete = true) {
-  const receipts = useAppStore((state) => state.noticeReadReceipts[scope] ?? EMPTY_RECEIPTS)
+  const receipts = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE, state => state.noticeReadReceipts[scope] ?? EMPTY_RECEIPTS)
   const signature = useMemo(() => JSON.stringify(current), [current])
   useEffect(() => {
     if (!available || !complete) return
@@ -72,7 +74,7 @@ export function useServiceNotices(scope: string, notices: readonly ServiceNotice
   const receipts = useReadReceipts(scope, current, available, complete)
   // Select only these readers' values: reading an unrelated Session must not wake
   // every retained local surface. The original global owner alone prunes shared receipts.
-  const shared = useAppStore(useShallow(state => notices.map(item => item.readKey
+  const shared = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE, useShallow(state => notices.map(item => item.readKey
     ? state.noticeReadReceipts[item.readScope ?? 'global:sessions']?.[item.readKey] : undefined)))
   const sharedValue = (item: ServiceNoticeItem) => item.readScope === 'global:events' ? 'read' : serviceNoticeFingerprint(item)
   const signature = JSON.stringify(notices.map(item => [item.readKey, item.readScope, item.readOrigin, current[item.id]]))
