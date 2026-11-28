@@ -5,7 +5,7 @@ import { projectConversationWindow, CONVERSATION_MAX_READ_BYTES,
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import type { ConversationViewClient } from '../lib/use-conversation-view.js'
 import { createConversationViewCustody } from '../lib/conversation-view-custody.js'
-import { readConversationProcessDetail } from '../lib/read-conversation-process-detail.js'
+import { readConversationProcessDetail, type ConversationProcessDetailReader } from '../lib/read-conversation-process-detail.js'
 import { describeConversationWindow } from '../lib/conversation-records.js'
 import { createSpeakerResolver, type DescribeSpeaker } from '../lib/conversation-speaker.js'
 import type { ConversationReadingGeometry } from '../lib/conversation-body-work.js'
@@ -99,10 +99,10 @@ function BoundedPeriod({ source, client, visible, name, geometry, describeSpeake
     return (speaker, size) => speaker.role === 'agent' && speaker.id === reference.agentSessionId
       ? { ...original(speaker, size), name, ...(mainAvatar ? { avatar: mainAvatar(size) } : {}) } : original(speaker, size)
   }, [describeSpeaker, reference.agentSessionId, name, mainAvatar])
-  const detail = useCallback((...args: Parameters<typeof readConversationProcessDetail> extends [unknown, ...infer Rest] ? Rest : never) => {
+  const detail = useCallback<ConversationProcessDetailReader>((target, signal) => {
     if (!client) return Promise.reject(new Error('原 Host 暂不可用，已保留这段历史。'))
-    return readConversationProcessDetail(client, ...args)
-  }, [client])
+    return readConversationProcessDetail(client, target, signal, reference.hostId)
+  }, [client, reference.hostId])
   return <section className="mote-conversation__earlier" data-mote-period={source.period?.id} aria-busy={busy}>
     <PeriodHeading source={source} name={name} />
     {issue && <p role="status">{issue}<button type="button" onClick={() => void read()}>重新读取这段对话</button></p>}

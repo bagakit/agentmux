@@ -2,12 +2,12 @@ import { conversationGroupReader, type OpenConversationGroup } from './read-conv
 import { readConversationFrame } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
-import { readConversationProcessDetail } from './read-conversation-process-detail.js'
+import { readConversationProcessDetail, type ConversationProcessDetailReader } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { conversationOpeningRefinesScope, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_SOURCE_OPENING_READY,
-  type ConversationVersionedAnchor, type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
+  type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
 import type { ReadingDiagnosticReason } from '@agentmux/core/reading-diagnostic'
@@ -17,7 +17,7 @@ import { conversationDiagnosticFrame, conversationDiagnosticSource, type Convers
 export type ConversationViewClient = Pick<AgentMuxClient, 'readAgentConversation' | 'readConversationChanges' | 'observeConversation' | 'releaseConversationView'>
 export type { OpenConversationGroup } from './read-conversation-group.js'
 export type ConversationViewOperation = 'latest' | 'older' | 'newer' | 'changes' | 'resume' | 'reopen'
-export type ConversationProcessDetailReader = (anchor: ConversationVersionedAnchor, signal: AbortSignal) => Promise<ConversationWindowSnapshot>
+export type { ConversationProcessDetailReader } from './read-conversation-process-detail.js'
 type Operation = ConversationViewOperation
 export type ConversationSourceRead = { reference: ConversationRef; nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']> }
 /** Hosts may render an operation's progress in its control without republishing the whole view. */
@@ -841,9 +841,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
     if (!client || !reference) throw new Error('The original group reader is unavailable.')
     return conversationGroupReader(client, reference)
   }, [client, reference?.hostId, reference?.agentSessionId])
-  const readProcessDetail = useCallback<ConversationProcessDetailReader>((anchor, signal) => {
-    if (!client || !reference || anchor.frontier.hostId !== reference.hostId || anchor.frontier.agentSessionId !== reference.agentSessionId) return Promise.reject(new Error('The original process detail belongs to another reading scope.'))
-    return readConversationProcessDetail(client, anchor, signal)
+  const readProcessDetail = useCallback<ConversationProcessDetailReader>((target, signal) => {
+    if (!client || !reference || target.record.agentSessionId !== reference.agentSessionId ||
+        'frontier' in target && target.frontier.hostId !== reference.hostId) return Promise.reject(new Error('The original process detail belongs to another reading scope.'))
+    return readConversationProcessDetail(client, target, signal, reference.hostId)
   }, [client, reference?.hostId, reference?.agentSessionId])
   const earlier = useCallback(async (limit?: number, options: Pick<ConversationTimelineReadInput, 'preserveCurrent'> & { background?: boolean } = {}) => {
     const { background, ...selection } = options

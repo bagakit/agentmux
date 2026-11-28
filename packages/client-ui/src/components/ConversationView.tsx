@@ -1,6 +1,6 @@
 export type { ConversationGroupTargets } from '../lib/read-conversation-group.js'
 import type { ConversationGroupTargets, OpenConversationGroup } from '../lib/read-conversation-group.js'
-import type { ConversationOutlineRow } from '@agentmux/core/conversation'
+import type { ConversationOutlineRow, ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { ConversationRetainedDetails } from './ConversationRetainedDetails.js'
 import { NativeProcessObservation, NativeProcessStep } from './NativeProcessObservation.js'
 import { DeferredConversationProcess } from './DeferredConversationProcess.js'
@@ -226,16 +226,17 @@ export const ConversationView = memo(function ConversationView({
       {() => renderRecordBody(record, undefined, disclosure)}
     </ConversationTurnFailure> : renderRecordBody(record, wrapBody, disclosure)}</ConversationDetailRecord>
   }
+  function renderProcessDetail(snapshot: ConversationWindowSnapshot): ReactNode {
+    const detail = projectConversationWindow(snapshot)
+    return detail.records.map(original => original.original.kind === 'native'
+      ? renderNativeRecord(original.original.item, body => <NativeProcessStep item={original.original.kind === 'native' ? original.original.item : neverCaptured()} source={detail.historyPage?.source} bodyOnly>{body}</NativeProcessStep>, original, undefined, detail.historyPage)
+      : <CapturedProcessRecord key={original.id} record={original} bodyOnly {...(reading.workspaceRoot ? { workspaceRoot: reading.workspaceRoot } : {})} />)
+  }
   const renderRecordBody: ConversationRecordRenderer = (record, wrapBody, disclosure) => record.original.kind === 'deferred'
     ? <DeferredConversationProcess key={conversationDeferredMountKey(record)}
         record={record} {...(readProcessDetail ? { readDetail: readProcessDetail } : {})} active={reading.active !== false}
         located={locatedMessageKey === conversationMessageSourceKey(sessionId, record.source) || record.deferred!.records.some(source => conversationMessageSourceKey(sessionId, source.reference!.source) === locatedMessageKey)} {...(disclosure ? { disclosure } : {})}
-        renderDetail={snapshot => {
-          const detail = projectConversationWindow(snapshot)
-          return detail.records.map(original => original.original.kind === 'native'
-            ? renderNativeRecord(original.original.item, body => <NativeProcessStep item={original.original.kind === 'native' ? original.original.item : neverCaptured()} source={detail.historyPage?.source} bodyOnly>{body}</NativeProcessStep>, original, undefined, detail.historyPage)
-            : <CapturedProcessRecord key={original.id} record={original} bodyOnly {...(reading.workspaceRoot ? { workspaceRoot: reading.workspaceRoot } : {})} />)
-        }} />
+        renderDetail={renderProcessDetail} />
     : record.original.kind === 'native'
     ? renderNativeMessage(record.original.item, record, wrapBody, disclosure)
     : <div data-conversation-layout-key={record.presentationKey ?? record.id}>{renderCaptured(record, disclosure, true)}{renderOriginals(originalContributors(record))}</div>
@@ -346,7 +347,8 @@ export const ConversationView = memo(function ConversationView({
       if (control?.closest('.conversation-native-thread') === event.currentTarget) layout.bodyWork.beginReadingAt(control)
     }}
     data-native-provider={page?.source.providerId} data-native-source={describedRecords.some(record => record.original.kind === 'captured') || insertions?.length || !page ? undefined : JSON.stringify([page.source.providerId, page.source.nativeSessionId])}>
-    <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}>{coverageDetail}</ConversationCoverage>
+    <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}
+      original={readProcessDetail && reading.active !== false ? { read: readProcessDetail, render: renderProcessDetail } : undefined}>{coverageDetail}</ConversationCoverage>
     {(showAdditional ? additionalKeys.size : additionalCount) > 0 ? <div className="conversation-detail-summary">
       <button type="button" aria-expanded={showAdditional} title="仅当前已加载窗口，不改变保存的详情档位"
         onClick={() => setExtraDetails({ scope: detailScope, expanded: !showAdditional })}>
