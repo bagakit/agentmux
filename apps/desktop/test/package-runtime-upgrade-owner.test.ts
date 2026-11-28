@@ -816,3 +816,44 @@ it('an interrupted version query returns through the original full-install failu
     expect(await readFile(draft, 'utf8')).toBe('{"session":"original","draft":"unsent original input"}')
   } finally { process.argv = process.argv.filter(value => value !== `--runtime-reviewed=${review}`) }
 }, 30_000)
+
+it('aligns the original instance once on ordinary startup and keeps a matching image on the read-only path', async () => {
+  const f = await fixture()
+  const result = await installer.alignInstalledRuntime(f.candidate, {})
+  expect(result).toMatchObject({ status: 'upgraded', originalRuns: 1, daemonInstanceId: f.runtime.daemonInstanceId })
+  expect(f.signal).toHaveBeenCalledTimes(1)
+  const before = f.versionCalls()
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toEqual({ status: 'current' })
+  expect(f.versionCalls()).toBe(before)
+  expect(f.signal).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a live original instance when its startup handoff cannot be qualified', async () => {
+  const f = await fixture()
+  f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff other)\n')
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'incompatible' })
+  f.missingKernelBirth()
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'unknown' })
+  hooks.live.mockResolvedValue('dead')
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toEqual({ status: 'absent' })
+  expect(f.signal).not.toHaveBeenCalled()
+})
+
+it('never repeats an unresolved request for this outgoing owner or treats it as safe to roll back', async () => {
+  const f = await fixture()
+  const pending = f.receiptPath + '.handoff'
+  await writeFile(pending, 'prior-candidate')
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'unknown', signalSent: false })
+  const plan = await f.prepare()
+  expect(await installer.finishRuntimeUpgrade(plan, f.candidate)).toMatchObject({ status: 'unknown', signalSent: false })
+  expect(f.signal).not.toHaveBeenCalled()
+  expect(await readFile(pending, 'utf8')).toBe('prior-candidate')
+})
+
+it('releases only its own request on a failed signal so a later verified startup can succeed', async () => {
+  const f = await fixture()
+  f.signal.mockImplementationOnce(() => { throw new Error('signal refused') })
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'old-confirmed', signalSent: false })
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'upgraded' })
+  expect(f.signal).toHaveBeenCalledTimes(2)
+})
