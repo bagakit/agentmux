@@ -16,6 +16,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { readFocusAgentPresentation } from '../src/renderer/src/lib/desktop-presentation'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 const dom = composerDOM({ agentInformation: true }), initial = useAppStore.getState(), workspace = composerConfig.workspaces[0]!
@@ -50,6 +51,29 @@ async function query(value: string) {
  const input = document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
 }
+it('records Focus card and Space Tab clicks against the same original workface without claiming terminal readiness', async () => {
+ useAppStore.setState({ viewModes: { original: 'terminal' } })
+ await dom.render(createElement(App))
+ const visibleCard = card('original')!
+ expect(visibleCard).toBeTruthy()
+ await act(async () => visibleCard.click())
+ const focus = rendererPerformance.snapshot().tabSwitches.at(-1)!
+ expect(focus).toMatchObject({ source: 'focus-card-click', mode: 'terminal',
+  target: { displayWorkspaceId: workspace.id, groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region', presentationId: 'focus-workbench' },
+  actionResult: 'returned', selectedSource: 'selection-owner', selectedMs: expect.any(Number),
+  placedMs: expect.any(Number), terminalMs: null, frameMs: null, inputReadyMs: null, eventAtMonoMs: null })
+ expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
+ const space = document.querySelector<HTMLButtonElement>('.surface-navigation button[aria-label^="Space:"]')!
+ expect(space).toBeTruthy()
+ await act(async () => space.click())
+ const tab = document.querySelector<HTMLButtonElement>('button[data-workbench-tab-id="original-tab"]:not([hidden] *)')!
+ expect(tab).toBeTruthy()
+ await act(async () => tab.click())
+ const record = rendererPerformance.snapshot().tabSwitches.at(-1)!
+ expect(record).toMatchObject({ source: 'tab-click', mode: 'terminal',
+  target: { ...focus.target, presentationId: 'space' }, terminalMs: null, inputReadyMs: null })
+ expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
+})
 it('reveals the exact Host through the actual App without a Region and never substitutes another Host', async () => {
  const original = useAppStore.getState(), remote = { ...working('other-host'), control: { ...working('target').control, hostId: 'remote' } }
  useAppStore.setState({ sessions: [working('original'), remote, working('target')] })

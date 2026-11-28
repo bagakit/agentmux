@@ -30,7 +30,7 @@ export function deepMetricsSnapshot(): ToolkitMetricsSnapshot {
       writeRequests: { started: 1, completed: 1, failed: 0, pending: 0, wall: timing(), lastStartedAt: 1, lastSettledAt: 2 },
       lastEvent: { kind: 'keydown', observedAt: 1000, delayMs: 2, visible: true, liveReady: true,
         acceptsInput: true, readOnly: false, buffer: 'normal', mouseTrackingMode: 'none' } } }]
-  performance.tabSwitches = [{ id: 1, target: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region', presentationId: 'presentation' },
+  performance.tabSwitches = [{ id: 1, source: 'tab-click', target: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region', presentationId: 'presentation' },
     elapsedMs: 1, pendingStage: null,
     handlerAt: _historyFixtureEpoch(0, 0, 1), eventAtMonoMs: null, handlerStartMonoMs: 1, actionEndedMs: 1, actionResult: 'returned', selectedSource: 'layout-effect', inputDelayMs: 2, selectedMs: 1, placedMs: 1, terminalMs: 1, inputReadyMs: 1, frameMs: 1,
     state: 'observed', mode: 'terminal', terminal: { sessionId: 'session', runId: 'run', readySinceAt: 1,

@@ -27,7 +27,7 @@ const decoders = [
   } }
 ]
 function switchFixture(): RendererTabSwitchCost {
-  return { id: 1, target: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region', presentationId: 'space' },
+  return { id: 1, source: 'tab-click', target: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region', presentationId: 'space' },
     elapsedMs: 35, pendingStage: null,
     handlerAt: fixtureEpoch(1, 42496, 882), eventAtMonoMs: 87.5, handlerStartMonoMs: 100, actionEndedMs: 2, actionResult: 'returned', selectedSource: 'layout-effect', inputDelayMs: 12.5, selectedMs: 1, placedMs: 3, terminalMs: 4, inputReadyMs: 35, frameMs: 21.5,
     state: 'observed', mode: 'terminal', terminal: { sessionId: 'session', runId: 'run', readySinceAt: fixtureEpoch(1, 38117, 446),
@@ -40,9 +40,11 @@ function without(value: object, key: string): Record<string, unknown> {
 describe.each(decoders)('$name tab-switch records', ({ parse }) => {
   it('preserves exact presentation, fractional elapsed phases and current ready terminal facts', () => {
     const record = switchFixture()
-    const performance = { ...performanceFixture(), tabSwitches: [record] }
+    const card = { ...record, id: 2, source: 'focus-card-click', selectedSource: 'selection-owner',
+      target: { ...record.target, presentationId: 'focus-workbench' } }
+    const performance = { ...performanceFixture(), tabSwitches: [record, card] }
     const parsed = parse(JSON.parse(JSON.stringify(performance)))
-    expect(parsed.tabSwitches).toEqual([record])
+    expect(parsed.tabSwitches).toEqual([record, card])
     expect(parsed.tabSwitches[0]!.target.presentationId).toBe('space')
     expect(parsed.tabSwitches[0]!.terminal!.readySinceAt).toBeLessThan(record.handlerAt)
   })

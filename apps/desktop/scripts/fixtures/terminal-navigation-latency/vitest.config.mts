@@ -4,7 +4,8 @@ import { defineConfig } from 'vitest/config'
 import base from '../../../../../vitest.config'
 const root = resolve(import.meta.dirname, '../../../../..')
 const edits: Record<string, [string, string, string]> = {
-  'button-disconnected': ['components/WorkspaceWorkbench.tsx', 'tabSwitchObservation.begin(switchTarget, mode, event.nativeEvent.timeStamp)', 'void event.nativeEvent.timeStamp'],
+  'button-disconnected': ['components/WorkspaceWorkbench.tsx', 'tabSwitchObservation.begin(switchTarget, mode, trustedRendererEventTimestamp(event.nativeEvent, window), handlerStartMonoMs)', '(-1)'],
+  'focus-card-disconnected': ['App.tsx', 'tabSwitchObservation.begin(target, mode, click.eventTimestamp, click.start, \'focus-card-click\')', '(-1)'],
   'placement-disconnected': ['components/StableWorkbenchView.tsx', "if (!switchTarget || (kind === 'region') !== (projection?.entity.kind === 'region')) return", 'if (switchTarget) return'],
   'terminal-disconnected': ['components/TerminalView.tsx', '() => switchReaderRef.current?.() ?? null', '() => null'],
   'coarse-occurrence': ['lib/tab-switch-observation.ts', 'active.record.target.groupId === target.groupId', 'true'],
@@ -19,6 +20,6 @@ export default defineConfig({ ...base, root, plugins: [{ name: 'production-tab-s
     process.stderr.write(`MUTATION_APPLIED=${mutant}\n`)
     return { code: code.replaceAll(edit[1], edit[2]), map: null }
   }
-} }], test: { ...base.test, include: ['apps/desktop/test/tab-switch-*.test.*', 'apps/desktop/test/terminal-webgl-visibility.test.tsx',
+} }], test: { ...base.test, include: ['apps/desktop/test/tab-switch-*.test.*', 'apps/desktop/test/focus-agent-navigation.test.tsx', 'apps/desktop/test/terminal-webgl-visibility.test.tsx',
   'apps/desktop/test/renderer-performance.test.tsx', 'packages/core/test/renderer-tab-switch-codec.test.ts',
   'packages/core/test/metrics-control-host.test.ts'], passWithNoTests: false, fileParallelism: false, maxWorkers: 1 } })
