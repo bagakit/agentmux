@@ -36,6 +36,7 @@ remain literal original Space/event inputs; they are not rewritten or guessed as
 ## Read-only presentation cost
 
 `space ls` / `space inspect` omit presentation by default and retain original topology.
+Use `space ls --directory` to list the original Spaces, Zones and bindings before choosing a workface. This read omits Tabs, Regions and their display locations.
 `--presentation-status` maps to JSON `presentation: "status"`: original names, object
 appearance and current status, without timeline, history, recap or conversation-derived
 result classification. Use it for ordinary directories and needs-you observations.
