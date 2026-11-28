@@ -10,7 +10,9 @@ import { pathToFileURL } from 'node:url'
 import { AgentMuxFileAgentSessionStore, connectLocalAgentMux } from '../../../packages/core/dist/index.js'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/dist/spatial-state.js'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
-import { payloadUpdateIdentity } from './update-identity.mjs'
+import { radixOverlayAliases } from '../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
+import { noteParsingAliases } from '../../../packages/client-ui/scripts/note-parsing-aliases.ts'
+import { hashTree, hashRuntimeArtifact } from './update-identity.mjs'
 
 const execFile = promisify(execFileCallback)
 const desktop = path.resolve(import.meta.dirname, '..')
@@ -26,9 +28,15 @@ const privateCore = path.join(privateRoot, 'node_modules/@agentmux/core')
 const hash = value => createHash('sha256').update(value).digest('hex')
 const files = async directory => (await Promise.all((await fs.readdir(directory, { withFileTypes: true })).map(entry => entry.isDirectory()
   ? files(path.join(directory, entry.name)) : [path.join(directory, entry.name)]))).flat()
-const sourceFiles = [new URL(import.meta.url).pathname, path.join(desktop, 'scripts/probe-process.mjs'),
+const workspaceMoveHelper = path.join(desktop, 'resources/bin/agentmux-workspace-move')
+const sourceFiles = [workspaceMoveHelper, new URL(import.meta.url).pathname, path.join(desktop, 'scripts/probe-process.mjs'),
   path.join(desktop, 'scripts/update-identity.mjs'),
+  path.join(root, 'packages/client-ui/scripts/radix-overlay-aliases.ts'),
+  path.join(root, 'packages/client-ui/scripts/note-parsing-aliases.ts'),
   path.join(desktop, 'scripts/fixtures/terminal-wheel/xterm-instrumented.ts'), ...await files(fixture),
+  ...await files(path.join(root, 'packages/client-ui/src')), ...await files(path.join(root, 'packages/client-ui/dist')),
+  ...await files(path.join(root, 'apps/host/src')), ...await files(path.join(root, 'apps/host/dist')), path.join(desktop, 'test/helpers/client-ui-render.tsx'),
+  path.join(root, 'test/fixtures/stored-demand.mjs'),
   ...await files(path.join(desktop, 'src')), ...await files(path.join(root, 'packages/core/src')),
   ...await files(path.join(root, 'packages/core/dist')), ...await files(path.join(root, 'packages/core/vendor/ctxmux')),
   ...await files(path.join(root, 'packages/core/bin')), ...await files(path.join(root, 'packages/layout/src')),
@@ -39,6 +47,16 @@ const sourceFiles = [new URL(import.meta.url).pathname, path.join(desktop, 'scri
   path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'), path.join(root, 'pnpm-lock.yaml'), electron]
 const hashes = async () => Object.fromEntries(await Promise.all(sourceFiles.map(async file => [path.relative(root, file), hash(await fs.readFile(file))])))
 const names = ['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'AGENTMUX_SPATIAL_STATE_STORE', 'AGENTMUX_MESSAGE_QUEUE_PATH']
+// This private shell loads the fixture Main, not the packaged Desktop out directory.
+async function privateShellIdentity() {
+  const shell = hash(JSON.stringify({
+    executable: hash(await fs.readFile(electron)),
+    preload: hash(await fs.readFile(path.join(fixture, 'preload.cjs'))),
+    main: await hashTree(privateRoot, ['out/main', 'resources/bin']),
+    core: await hashTree(privateCore, ['package.json', 'bin', 'dist'])
+  }))
+  return { shell, ctxmux: await hashRuntimeArtifact(privateCore, 'vendor/ctxmux') }
+}
 const previousEnvironment = new Map(names.map(name => [name, process.env[name]]))
 const receipt = { schema: 'agentmux.desktop-focus-navigation.native.v1', passed: false, phases: [],
   scope: diagnosticOnly ? 'diagnostic-delayed-input-only' : 'three-ordinary-generations',
@@ -46,7 +64,9 @@ const receipt = { schema: 'agentmux.desktop-focus-navigation.native.v1', passed:
   limitations: [
     'Only this invocation owns the private App profile, Control socket, durable Session store and ctxmux daemon.',
     'Ordinary independent Electron generations load the actual App/Store/Mote/caret owners through the production Control bridge.',
+    'The first private Electron process stages its own managed Hook interpreter. This checks navigation, not cold interpreter publication latency.',
     'The native Provider executable is the repository fake Codex CLI with authenticated hooks and a real Provider native handle; this does not assert upstream Provider behavior.',
+    'A private Files adapter supplies the Host Main reader with the saved MOTE.md for the actual CLI-created Agent. Dialogue history is empty in this fixture.',
     'Renderer API boundaries for config, files and provider discovery are private. Session lifecycle, attachment, bytes, optional warm shells, Scratch resource owner and Demand durability are real.',
     'The empty initial snapshot is one explicit private boundary fault, followed by real canonical reconciliation; no production outage is asserted.',
     'Tab/Region/layout restoration reads the same Core spatial store with filesystem and directory-sync ACK. UI preferences and drafts retain their original Chromium writer; its flush request alone is not a disk ACK.',
@@ -61,62 +81,78 @@ const privateEnvironment = () => {
   process.env.AGENTMUX_MESSAGE_QUEUE_PATH = path.join(privateRoot, 'messages.ndjson')
 }
 try {
-  const [commit, tree, diff] = await Promise.all([
-    execFile('git', ['rev-parse', 'HEAD'], { cwd: root }),
-    execFile('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root }),
-    execFile('git', ['diff', '--binary', 'HEAD'], { cwd: root, maxBuffer: 32 * 1024 * 1024 })])
-  receipt.candidate = { commit: commit.stdout.trim(), tree: tree.stdout.trim(), diffSha256: hash(diff.stdout) }
-  receipt.inputs = await hashes()
-  for (const directory of ['repo', 'target', 'empty', 'topics']) await fs.mkdir(path.join(privateRoot, directory))
-  await execFile('git', ['init', '-b', 'main', path.join(privateRoot, 'repo')])
-  await fs.writeFile(path.join(privateRoot, 'repo/input.txt'), 'Private focus proof source\n')
-  await execFile('git', ['-C', path.join(privateRoot, 'repo'), 'add', 'input.txt'])
-  await execFile('git', ['-C', path.join(privateRoot, 'repo'), '-c', 'user.name=Private proof', '-c', 'user.email=proof@invalid', 'commit', '-m', 'Private input'])
-  await execFile('git', ['-C', path.join(privateRoot, 'repo'), 'worktree', 'add', '-b', 'side', path.join(privateRoot, 'repo-side')])
-  await fs.mkdir(path.join(privateRoot, 'node_modules/@agentmux'), { recursive: true })
-  await fs.mkdir(privateCore)
-  // A compiled candidate is immutable for all ordinary processes and public CLI calls.
-  // Source SHA remains checked before/after; a peer build cannot replace this loaded artifact.
-  for (const name of ['package.json', 'dist', 'bin', 'vendor']) await fs.cp(path.join(root, 'packages/core', name), path.join(privateCore, name), { recursive: true })
-  await fs.symlink(path.join(root, 'packages/core/node_modules'), path.join(privateCore, 'node_modules'))
-  await fs.symlink(path.join(root, 'packages/demand'), path.join(privateRoot, 'node_modules/@agentmux/demand'))
-  await fs.copyFile(path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'), path.join(privateRoot, 'fake-codex-cli.mjs'))
-  await build({ configFile: false, root: fixture, base: './', logLevel: 'error',
-    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"', __TERMINAL_WHEEL_UMD_URL__: '"unused"' },
-    resolve: { alias: [{ find: /^@xterm\/xterm$/, replacement: path.join(desktop, 'scripts/fixtures/terminal-wheel/xterm-instrumented.ts') }] },
-    build: { target: 'esnext', outDir: path.join(privateRoot, 'renderer'), emptyOutDir: true } })
-  await build({ configFile: false, root: fixture, logLevel: 'error', ssr: { noExternal: ['zod'] },
-    build: { ssr: path.join(fixture, 'main.ts'), target: 'node22', outDir: path.join(privateRoot, 'main'), emptyOutDir: true,
-      rollupOptions: { external: ['electron', '@agentmux/core', '@agentmux/demand', /^@agentmux\/core\//],
-        output: { format: 'es', entryFileNames: 'main.mjs' } } } })
-  receipt.compiled = Object.fromEntries(await Promise.all([...await files(path.join(privateRoot, 'renderer')), ...await files(path.join(privateRoot, 'main'))]
-    .map(async file => [path.relative(privateRoot, file), hash(await fs.readFile(file))])))
-  receipt.coreArtifact = Object.fromEntries(await Promise.all([path.join(privateCore, 'package.json'), ...await files(path.join(privateCore, 'dist')), ...await files(path.join(privateCore, 'bin')), ...await files(path.join(privateCore, 'vendor'))]
-    .map(async file => [path.relative(privateCore, file), hash(await fs.readFile(file))])))
-  for (const [file, digest] of Object.entries(receipt.coreArtifact)) assert.equal(digest, receipt.inputs[path.join('packages/core', file)], `Loaded Core candidate: ${file}`)
-  receipt.updateIdentity = await payloadUpdateIdentity(root)
-  const rendererFiles = Object.fromEntries(Object.entries(receipt.compiled).filter(([file]) => file.startsWith('renderer/')).map(([file, digest]) => [file.slice('renderer/'.length), digest]))
-  const rendererId = hash(JSON.stringify({ identity: receipt.updateIdentity, files: Object.entries(rendererFiles).sort() }))
-  receipt.rendererRelease = { id: rendererId, identity: receipt.updateIdentity, files: rendererFiles }
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    !name.startsWith('AGENTMUX_') && !name.startsWith('CTXMUX_') && name !== 'ELECTRON_RUN_AS_NODE'))
+  const privateMoveHelper = path.join(privateRoot, 'resources/bin/agentmux-workspace-move')
+  const env = Object.fromEntries(['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'SHELL', 'USER', 'LOGNAME']
+    .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]))
   Object.assign(env, {
+    HOME: path.join(privateRoot, 'home'), XDG_CACHE_HOME: path.join(privateRoot, 'cache'),
+    XDG_CONFIG_HOME: path.join(privateRoot, 'home/.config'), XDG_DATA_HOME: path.join(privateRoot, 'home/.local/share'),
+    AGENTMUX_WORKSPACE_MOVE_HELPER: privateMoveHelper, CODEX_HOME: path.join(privateRoot, 'codex-private'),
     AGENTMUX_RUNTIME_DIRECTORY: path.join(privateRoot, 'runtime'),
     AGENTMUX_STATE_DIRECTORY: path.join(privateRoot, 'runtime', 'state'),
     AGENTMUX_SPATIAL_STATE_STORE: path.join(privateRoot, 'runtime', 'state', 'spatial-state.json'),
     AGENTMUX_MESSAGE_QUEUE_PATH: path.join(privateRoot, 'messages.ndjson'),
     ...(diagnosticOnly ? { AGENTMUX_FOCUS_PROOF_DIAGNOSTIC: 'delayed-input' } : {})
   })
+  const git = (...args) => execFile('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: root, env, maxBuffer: 32 * 1024 * 1024 })
+  const [commit, tree, diff] = await Promise.all([
+    git('rev-parse', 'HEAD'),
+    git('rev-parse', 'HEAD^{tree}'),
+    git('diff', '--binary', 'HEAD')])
+  receipt.candidate = { commit: commit.stdout.trim(), tree: tree.stdout.trim(), diffSha256: hash(diff.stdout) }
+  receipt.inputs = await hashes()
+  // ScratchTopics resolves the native helper from the compiled Desktop Main location.
+  await fs.mkdir(path.dirname(privateMoveHelper), { recursive: true })
+  await fs.copyFile(workspaceMoveHelper, privateMoveHelper)
+  assert.equal(hash(await fs.readFile(privateMoveHelper)), receipt.inputs[path.relative(root, workspaceMoveHelper)])
+  for (const directory of ['repo', 'target', 'empty', 'scratch', 'home', 'appData', 'userData', 'sessionData', 'cache']) await fs.mkdir(path.join(privateRoot, directory))
+  await git('init', '-b', 'main', path.join(privateRoot, 'repo'))
+  await fs.writeFile(path.join(privateRoot, 'repo/input.txt'), 'Private focus proof source\n')
+  await git('-C', path.join(privateRoot, 'repo'), 'add', 'input.txt')
+  await git('-C', path.join(privateRoot, 'repo'), '-c', 'user.name=Private proof', '-c', 'user.email=proof@invalid', 'commit', '--no-verify', '-m', 'Private input')
+  await git('-C', path.join(privateRoot, 'repo'), 'worktree', 'add', '-b', 'side', path.join(privateRoot, 'repo-side'))
+  await fs.mkdir(path.join(privateRoot, 'node_modules/@agentmux'), { recursive: true })
+  await fs.mkdir(privateCore)
+  // A compiled candidate is immutable for all ordinary processes and public CLI calls.
+  // Source SHA remains checked before/after; a peer build cannot replace this loaded artifact.
+  for (const name of ['package.json', 'dist', 'bin', 'vendor']) await fs.cp(path.join(root, 'packages/core', name), path.join(privateCore, name), { recursive: true })
+  await fs.symlink(path.join(root, 'packages/core/node_modules'), path.join(privateCore, 'node_modules'))
+  // The bundled Host uses a dynamic native require from the private Main.
+  await fs.symlink(path.join(root, 'apps/host/node_modules/fs-native-extensions'), path.join(privateRoot, 'node_modules/fs-native-extensions'))
+  await fs.symlink(path.join(root, 'packages/demand'), path.join(privateRoot, 'node_modules/@agentmux/demand'))
+  await fs.copyFile(path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'), path.join(privateRoot, 'fake-codex-cli.mjs'))
+  await build({ configFile: false, root: fixture, base: './', logLevel: 'error',
+    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"', __TERMINAL_WHEEL_UMD_URL__: '"unused"' },
+    resolve: { dedupe: ['react', 'react-dom'], alias: [
+      { find: /^@xterm\/xterm$/, replacement: path.join(desktop, 'scripts/fixtures/terminal-wheel/xterm-instrumented.ts') },
+      ...Object.entries({ ...radixOverlayAliases, ...noteParsingAliases }).map(([find, replacement]) => ({ find, replacement }))
+    ] },
+    worker: { format: 'es' },
+    build: { target: 'esnext', minify: false, reportCompressedSize: false, outDir: path.join(privateRoot, 'renderer'), emptyOutDir: true } })
+  await build({ configFile: false, root: fixture, logLevel: 'error', ssr: { noExternal: true },
+    build: { ssr: path.join(fixture, 'main.ts'), target: 'node22', outDir: path.join(privateRoot, 'out/main'), emptyOutDir: true,
+      rollupOptions: { external: ['electron', '@agentmux/core', '@agentmux/demand', /^@agentmux\/core\//],
+        output: { format: 'es', entryFileNames: 'main.mjs' } } } })
+  await fs.copyFile(path.join(fixture, 'bootstrap.cjs'), path.join(privateRoot, 'out/main/bootstrap.cjs'))
+  receipt.compiled = Object.fromEntries(await Promise.all([...await files(path.join(privateRoot, 'renderer')), ...await files(path.join(privateRoot, 'out/main'))]
+    .map(async file => [path.relative(privateRoot, file), hash(await fs.readFile(file))])))
+  receipt.coreArtifact = Object.fromEntries(await Promise.all([path.join(privateCore, 'package.json'), ...await files(path.join(privateCore, 'dist')), ...await files(path.join(privateCore, 'bin')), ...await files(path.join(privateCore, 'vendor'))]
+    .map(async file => [path.relative(privateCore, file), hash(await fs.readFile(file))])))
+  for (const [file, digest] of Object.entries(receipt.coreArtifact)) assert.equal(digest, receipt.inputs[path.join('packages/core', file)], `Loaded Core candidate: ${file}`)
+  receipt.updateIdentity = await privateShellIdentity()
+  const rendererFiles = Object.fromEntries(Object.entries(receipt.compiled).filter(([file]) => file.startsWith('renderer/')).map(([file, digest]) => [file.slice('renderer/'.length), digest]))
+  const rendererId = hash(JSON.stringify({ identity: receipt.updateIdentity, files: Object.entries(rendererFiles).sort() }))
+  receipt.rendererRelease = { id: rendererId, identity: receipt.updateIdentity, files: rendererFiles }
   receipt.privateEnvironment = Object.fromEntries(names.map(name => [name, env[name]]))
   const spatialState = new AgentMuxSpatialStateStore(env.AGENTMUX_SPATIAL_STATE_STORE)
   for (const phase of diagnosticOnly ? ['seed'] : ['seed', 'restore', 'empty-restore']) {
     const phaseRoot = path.join(privateRoot, `phase-${phase}`)
     await fs.mkdir(phaseRoot)
     const stderr = []
-    const exit = await runProbeProcess(electron, [path.join(privateRoot, 'main/main.mjs'), path.join(privateRoot, 'renderer/index.html'),
+    const exit = await runProbeProcess(electron, [path.join(privateRoot, 'out/main/bootstrap.cjs'), path.join(privateRoot, 'renderer/index.html'),
       privateRoot, phase, path.join(fixture, 'preload.cjs'), evidence, process.execPath, path.join(privateCore, 'bin/amux'),
       receipt.candidate.commit, receipt.candidate.tree, rendererId, JSON.stringify(receipt.updateIdentity), phaseRoot],
-      { temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: 160000,
+      { temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: phase === 'seed' ? 600000 : 180000,
         onLine: line => { stderr.push(line.slice(0, 2000)); process.stderr.write(`${phase}: ${line.slice(0, 400)}\n`) } })
     const entry = { phase, exit, stderr }; receipt.phases.push(entry)
     await fs.writeFile(path.join(evidence, `${phase}-stderr.log`), stderr.join('\n'))
@@ -134,7 +170,7 @@ try {
     client ??= await connectLocalAgentMux({ store: new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json')) })
     receipt.runtimeIdentity = client.runtimeIdentity()
     const current = (await client.listRuns()).filter(one => one.state === 'running').map(one => ({ runId: one.runId, pid: one.pid,
-      kind: one.kind, agentSessionId: one.agentSessionId, workspacePath: one.workspacePath }))
+      kind: one.kind, agentSessionId: one.agentSessionId, workspacePath: one.workspacePath })).sort((a, b) => a.runId.localeCompare(b.runId))
     assert.ok(current.length >= 4, 'All four private Agent Runs survive; optional warm owners are not excluded')
     if (phase === 'seed') {
       const setup = native.steps.find(one => one.name === 'authorized-initial-setup')?.facts
@@ -147,11 +183,20 @@ try {
         assert.equal(running.kind, 'agent'); assert.equal(running.agentSessionId, one.agentSessionId); assert.equal(running.workspacePath, one.cwd)
       }
       assert.deepEqual(native.persisted.map(one => ({ agentSessionId: one.agentSessionId, runId: one.run.runId,
-        workspacePath: one.workspacePath, creation: one.creation })).sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId)),
+        workspacePath: one.workspacePath,
+        creation: { createOperationId: one.creation.createOperationId, initialPrompt: one.creation.initialPrompt } })).sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId)),
         agents.map(one => ({ agentSessionId: one.agentSessionId, runId: one.runId, workspacePath: one.cwd,
           creation: { createOperationId: one.createOperationId, initialPrompt: one.initialPrompt } })).sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId)),
       'The nonempty durable Session store matches the four actual public setup receipts')
-      for (const one of native.persisted) assert.ok(one.nativeHandle && Object.keys(one.nativeHandle).length > 0, 'Each original durable Session has its acquired native handle')
+      for (const one of native.persisted) {
+        const handle = one.nativeHandle
+        assert.equal(handle?.kind, 'provider', 'Each original durable Session has its acquired native handle')
+        assert.equal(handle.sessionId, 'native-' + one.agentSessionId)
+        assert.equal(handle.transcriptPath, path.join(privateRoot, 'codex-private/sessions', 'rollout-' + one.agentSessionId + '.jsonl'))
+        const metadata = JSON.parse((await fs.readFile(handle.transcriptPath, 'utf8')).split('\n', 1)[0])
+        assert.equal(metadata.payload.id, handle.sessionId)
+        assert.equal(metadata.payload.cwd, one.workspacePath)
+      }
       receipt.originalRuns = current; receipt.originalSessions = native.persisted
     }
     else {
@@ -163,8 +208,8 @@ try {
   if (!diagnosticOnly) assert.equal(new Set(receipt.phases.map(one => one.native.pid)).size, 3, 'Independent ordinary App processes are observed')
   receipt.inputsAfter = await hashes()
   assert.deepEqual(receipt.inputsAfter, receipt.inputs, 'Source or compiled Core input changed during verification')
-  receipt.updateIdentityAfter = await payloadUpdateIdentity(root)
-  assert.deepEqual(receipt.updateIdentityAfter, receipt.updateIdentity, 'Loaded production shell/ctxmux identity changed during verification')
+  receipt.updateIdentityAfter = await privateShellIdentity()
+  assert.deepEqual(receipt.updateIdentityAfter, receipt.updateIdentity, 'Loaded private shell/ctxmux identity changed during verification')
   if (diagnosticOnly) receipt.diagnosticPassed = true
   else receipt.passed = true
 } catch (error) { receipt.failure = { name: error.name, message: error.message, stack: error.stack } }
@@ -178,11 +223,27 @@ finally {
       privateEnvironment()
       client = await connectLocalAgentMux({ store: new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json')) })
     }
-    if (client) { for (const run of await client.listRuns()) if (run.state === 'running') await client.stopTerminal({ runId: run.runId }); await client.dispose() }
+    if (client) {
+      try {
+        // Each managed Run belongs to its Agent. Use the last durable pairing,
+        // including any replacement created by Restart in the previous process.
+        const store = new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json'))
+        const running = new Set((await client.listRuns()).filter(run => run.state === 'running').map(run => run.runId))
+        for (const session of await store.load()) {
+          if (running.has(session.run.runId)) await client.stopAgent(session.agentSessionId, session.run)
+        }
+      } finally { await client.dispose() }
+    }
   } catch (error) { errors.push(error.message) }
   try { await stopProbeProcesses(process.pid + 1_000_000_000, privateRoot) } catch (error) { errors.push(error.message) }
-  receipt.cleanup = { errors, remaining: await listProbeProcesses(-1, privateRoot), temporaryRootRemoved: false }
-  if (receipt.cleanup.remaining.length === 0) { await fs.rm(privateRoot, { recursive: true, force: true }); receipt.cleanup.temporaryRootRemoved = true }
+  receipt.cleanup = { errors, remaining: null, temporaryRootRemoved: false }
+  try {
+    receipt.cleanup.remaining = await listProbeProcesses(-1, privateRoot)
+    if (receipt.cleanup.remaining.length === 0) {
+      await fs.rm(privateRoot, { recursive: true, force: true })
+      receipt.cleanup.temporaryRootRemoved = true
+    }
+  } catch (error) { errors.push(error.message) }
   for (const [name, value] of previousEnvironment) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
   await fs.writeFile(path.join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2))
 }

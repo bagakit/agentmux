@@ -1,12 +1,15 @@
 import { seedStoredDemand } from '../../../../../test/fixtures/stored-demand.mjs'
 import assert from 'node:assert/strict'
-import { localRuntimeConnector } from '../../../test/helpers/local-runtime-connector'
+import { createHash } from 'node:crypto'
+import { createHostMoteMainReader } from '../../../../host/src/mote-dialogue'
+import { MOTE_QUICK_MODE_PATH, serializeMoteQuickMode } from '../../../../host/src/mote-quick-mode'
+import { scratchTopicIdentityPath, scratchTopicLogicalPath } from '../../../../host/src/mote-topic-model'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { execFile as execFileCallback } from 'node:child_process'
 import { promisify } from 'node:util'
 import { app, BrowserWindow, ipcMain } from 'electron'
-import { AgentMuxControlServer, AgentMuxFileAgentSessionStore } from '@agentmux/core'
+import { AgentMuxClient, AgentMuxControlServer, AgentMuxFileAgentSessionStore, defaultCtxmuxStateDirectory } from '@agentmux/core'
 import { AgentMuxSpatialStateStore, type AgentMuxSpatialCommit } from '@agentmux/core/spatial-state'
 import { agentMuxCliMatch } from '../../../../../packages/core/src/agentmux-cli-commands'
 import { openDemandStore } from '@agentmux/demand'
@@ -26,8 +29,6 @@ import type { AppConfig } from '../../../src/shared/contracts'
 const execFile = promisify(execFileCallback)
 const [html, privateRoot, phase, preload, evidence, nodeExecutable, cliPath, sourceCommit, sourceTree, rendererId, identityJson] = process.argv.slice(2)
 assert.ok(privateRoot && path.isAbsolute(privateRoot), 'The Focus spatial fixture requires its explicit private root')
-app.setPath('userData', path.join(privateRoot, 'user-data'))
-app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 process.env.AGENTMUX_RUNTIME_DIRECTORY = path.join(privateRoot, 'runtime')
 process.env.AGENTMUX_STATE_DIRECTORY = path.join(privateRoot, 'runtime', 'state')
 process.env.AGENTMUX_SPATIAL_STATE_STORE = path.join(privateRoot, 'runtime', 'state', 'spatial-state.json')
@@ -35,25 +36,42 @@ process.env.AGENTMUX_MESSAGE_QUEUE_PATH = path.join(privateRoot, 'messages.ndjso
 const configFile = path.join(privateRoot, 'config.json')
 const initialConfig: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private proof' }],
   executors: { fixture: { label: 'Private fixture', providerId: 'codex', command: nodeExecutable,
-    args: [path.join(privateRoot, 'fake-codex-cli.mjs')], env: { AGENTMUX_FAKE_READY_MODE: 'before' }, injectAgentMuxGuide: false } },
+    args: [path.join(privateRoot, 'fake-codex-cli.mjs')], env: {
+      CODEX_HOME: path.join(privateRoot, 'codex-private'), AGENTMUX_FAKE_READY_MODE: 'before',
+      AGENTMUX_FAKE_NATIVE_RECORD: '1', AGENTMUX_FAKE_NATIVE_PRESERVE: '1',
+      AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: path.join(privateRoot, 'codex-private', 'sessions')
+    }, injectAgentMuxGuide: false } },
   workspaces: [
     { id: 'source', hostId: 'local', name: 'Source project', path: path.join(privateRoot, 'repo'), kind: 'folder' },
     { id: 'source-side', hostId: 'local', name: 'Side Zone', path: path.join(privateRoot, 'repo-side'), kind: 'worktree', repoPath: path.join(privateRoot, 'repo'), branch: 'side' },
     { id: 'target', hostId: 'local', name: 'Target directory', path: path.join(privateRoot, 'target'), kind: 'folder' },
     { id: 'empty', hostId: 'local', name: 'Empty directory', path: path.join(privateRoot, 'empty'), kind: 'folder' },
-    { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Topics', path: path.join(privateRoot, 'topics'), kind: 'folder' }],
+    { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Topics', path: path.join(privateRoot, 'scratch'), kind: 'folder' }],
   appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
 let config = phase === 'seed' ? initialConfig : JSON.parse(await fs.readFile(configFile, 'utf8')) as AppConfig
 const store = new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json'))
 const spatialState = new AgentMuxSpatialStateStore(process.env.AGENTMUX_SPATIAL_STATE_STORE)
 const topics = new ScratchTopics()
 const demands = openDemandStore({ root: path.join(privateRoot, 'user-data', 'demands') })
-const runtime = new RuntimeController(store, localRuntimeConnector, topics)
+const startupObservations: string[] = []
+const runtime = new RuntimeController(store, async (host, sessions) => {
+  assert.equal(host.id, 'local')
+  const local = new AgentMuxClient({ store: sessions })
+  // A slow activation keeps the same client and daemon under the phase watchdog.
+  for (;;) {
+    try { await local.connect(); return local }
+    catch (error: any) {
+      if (error?.code !== 'CTXMUX_STARTUP_PENDING') { await local.dispose(); throw error }
+      startupObservations.push(error.message)
+    }
+  }
+}, topics)
 const configOwner = new ConfigOwner({ read: () => config,
   save: async next => { await fs.writeFile(configFile, JSON.stringify(next)); return next }, publish: next => { config = next } })
 const worktrees = new WorktreeService(id => runtime.executionHost(id), { save: (next, before) => configOwner.edit(before, next) })
 const calls: { operation: string; args: unknown[]; at: number }[] = []
 const result: Record<string, any> = { schema: 'agentmux.desktop-focus-navigation.phase.v1', phase, pid: process.pid,
+  startupObservations, profile: Object.fromEntries(['home', 'appData', 'userData', 'sessionData'].map(key => [key, app.getPath(key as any)])),
   candidate: { sourceCommit, sourceTree, rendererId }, passed: false, steps: [], cli: [], screenshots: [] }
 const diagnosticOnly = process.env.AGENTMUX_FOCUS_PROOF_DIAGNOSTIC === 'delayed-input'
 let coldDiagnosticActive = false
@@ -74,6 +92,25 @@ const canonicalGate = phase === 'empty-restore' ? new Promise<void>(resolve => {
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const client = () => (runtime as any).hosts.get('local').client
 const scratch = () => config.workspaces.find(one => one.id === SCRATCH_WORKSPACE_ID)!
+async function moteDocument() {
+  const topic = await topics.read(scratch(), PMO_TEAMS_TOPIC_ID)
+  assert.ok(topic)
+  const logicalDirectory = scratchTopicLogicalPath(scratch(), topic)
+  const zonePath = scratchTopicIdentityPath(scratch(), topic)
+  const file = path.join(zonePath, MOTE_QUICK_MODE_PATH)
+  assert.ok(logicalDirectory && file.startsWith(privateRoot + path.sep))
+  return { file, zonePath, logicalDirectory, relative: path.join(logicalDirectory, MOTE_QUICK_MODE_PATH) }
+}
+const mainReader = createHostMoteMainReader({ configurationPath: configFile, spatial: spatialState,
+  files: { async read(input: any) {
+    assert.equal(input.path, MOTE_QUICK_MODE_PATH)
+    const { file, zonePath, logicalDirectory, relative } = await moteDocument()
+    const content = await fs.readFile(file, 'utf8')
+    const revision = 'sha256:' + createHash('sha256').update(content).digest('hex')
+    return { resource: { ...input.expectedResource, zoneId: input.zoneId, zonePath, logicalDirectory, path: relative },
+      result: { status: 'read', document: { path: relative, content, revision } } }
+  } } as any })
+
 const bridge = new DesktopControlIpcBridge({ isAvailable: () => Boolean(win && !win.isDestroyed()),
   sendRequest: request => {
     coldPoint('main-control-send', { requestId: request.requestId, operation: request.operation })
@@ -93,7 +130,19 @@ ipcMain.handle('focus-proof:request', async (_event, operation, ...args) => {
   switch (operation) {
     case 'setup': return { phase, config }
     case 'spatial-read': return spatialState.read()
+    case 'spatial-retain-labels': return spatialState.retainDisplayLabels(args[0])
     case 'spatial-commit': return spatialState.commit(args[0] as AgentMuxSpatialCommit)
+    case 'dialogue': {
+      const main = await mainReader.readCurrentMoteMain(args[0])
+      result.mainObservation = main
+      return { main, links: [], incarnation: null, throughSequence: 0, next: null, coverage: 'linked-sources-only',
+        sourceStatus: 'read', sourceIssue: null }
+    }
+    case 'providers': {
+      // The private connector owns one local Core and has no hosted RPC route.
+      const catalog = client().catalog()
+      return args[0]?.observation ? { catalog, catalogsByHost: { local: catalog }, warnings: [] } : catalog
+    }
     case 'topics': return topics.list(scratch())
     case 'demands': return demands.list()
     case 'ensure-topic': return args[1] === PMO_TEAMS_TOPIC_ID ? topics.ensureMote(scratch(), args[1]) : topics.ensure(scratch(), args[1])
@@ -115,7 +164,13 @@ ipcMain.handle('focus-proof:request', async (_event, operation, ...args) => {
       }
       return actual
     }
-    case 'recover': return runtime.recoverSession(args[0], config, args[1])
+    case 'recover': {
+      const outcome = await runtime.recoverSession(args[0], config, args[1], args[2], args[3])
+      result.recoveries ??= []
+      result.recoveries.push({ operationId: args[2], kind: outcome.kind,
+        control: 'session' in outcome ? outcome.session?.control : undefined })
+      return outcome
+    }
     case 'attach': return runtime.attachSession(win.webContents.id, args[0], args[1], config)
     case 'replay': return runtime.readSessionReplay(win.webContents.id, args[0], args[1])
     case 'detach': return runtime.detachSession(win.webContents.id, args[0])
@@ -133,10 +188,17 @@ ipcMain.handle('focus-proof:request', async (_event, operation, ...args) => {
 })
 const state = () => win.webContents.executeJavaScript('window.focusProofState()')
 const evaluate = (expression: string) => win.webContents.executeJavaScript(expression)
+// Compare the durable selection, never the process-local entry token or its transient effects.
+const floatingSelection = (value: any) => value && JSON.parse(JSON.stringify({
+  open: value.open, preview: value.preview, targetTopicId: value.targetTopicId, targetTabId: value.targetTabId,
+  targetAgent: value.targetAgent, reference: value.reference, groupSelection: value.groupSelection,
+  agentTarget: value.agentTarget, conversationIntent: value.conversationIntent ?? 'main', railMode: value.railMode,
+  size: value.size, focusChatTopicId: value.focusChatTopicId, inboxGroups: value.inboxGroups ?? [], linkedMotes: value.linkedMotes ?? []
+}))
 const durable = (value: any) => ({ tabs: value.tabs, layouts: value.layouts,
   activeWorkspaceId: value.activeWorkspaceId, mainSurface: value.mainSurface, selectedDemandId: value.selectedDemandId,
   workbenchSpaceSelection: value.workbenchSpaceSelection, agentComposerDrafts: value.agentComposerDrafts,
-  agentFocus: value.agentFocus, viewModes: value.viewModes, floating: value.floating })
+  agentFocus: value.agentFocus, viewModes: value.viewModes, floating: floatingSelection(value.floating) })
 const until = async (expression: string, budget = 15000) => {
   const deadline = Date.now() + budget
   do { const value = await evaluate(expression); if (value) return value; await delay(35) } while (Date.now() < deadline)
@@ -156,7 +218,7 @@ async function screenshot(name: string) {
   result.screenshots.push({ path: filename, selection: { mainSurface: observed.mainSurface, activeWorkspaceId: observed.activeWorkspaceId,
     goalId: observed.selectedDemandId, space: observed.workbenchSpaceSelection }, floating: observed.floating, caret: observed.caret })
 }
-async function cli(args: string[], expectedExit = 0) {
+async function cli(args: string[], expectedExit: number | 'surface' = 0) {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   for (const name of ['AGENTMUX_ENV', 'AGENTMUX_AGENT_SESSION_ID', 'AGENTMUX_AGENT_CAPABILITY', 'AGENTMUX_RUN_ID',
     'AGENTMUX_WORKSPACE_ID', 'AGENTMUX_REGION_ID', 'AGENTMUX_TAB_ID', 'AGENTMUX_VIEW_ID']) delete env[name]
@@ -164,15 +226,16 @@ async function cli(args: string[], expectedExit = 0) {
   const startedAt = Date.now()
   coldPoint('main-cli-start')
   let stdout = '', stderr = '', exitCode = 0
-  try { const output = await execFile(nodeExecutable, [cliPath, '--endpoint', `unix:${server.path}`, ...args], { env, timeout: 25000, maxBuffer: 1024 * 1024 }); stdout = output.stdout; stderr = output.stderr }
+  try { const output = await execFile(nodeExecutable, [cliPath, '--endpoint', `unix:${server.path}`, ...args], { env, timeout: args[0] === 'agent' && args[1] === 'open' ? 120000 : 25000, maxBuffer: 1024 * 1024 }); stdout = output.stdout; stderr = output.stderr }
   catch (error: any) { stdout = error.stdout ?? ''; stderr = error.stderr ?? ''; exitCode = typeof error.code === 'number' ? error.code : -1 }
   const lines = stdout.trim().split('\n')
   const entry: Record<string, any> = { args, stdout, stderr, exitCode, startedAt, finishedAt: Date.now() }
   coldPoint('main-cli-end', { exitCode })
   result.cli.push(entry)
   assert.equal(lines.length, 1, 'The public CLI returns one JSON receipt')
-  assert.equal(exitCode, expectedExit, `${args.join(' ')}: ${stdout}\n${stderr}`)
   const receipt = JSON.parse(lines[0])
+  const cold = expectedExit === 'surface' && receipt.result?.presentation?.state === 'pending'
+  assert.equal(exitCode, expectedExit === 'surface' ? Number(cold) : expectedExit, `${args.join(' ')}: ${stdout}\n${stderr}`)
   const match = agentMuxCliMatch(args)
   assert.ok(match, 'The invocation must belong to the original unique command registry')
   assert.ok(receipt && typeof receipt === 'object' && !Array.isArray(receipt))
@@ -186,20 +249,36 @@ const lifecycle = (entries: typeof calls) => entries.filter(one => ['launch-agen
 async function preservation(name: string, args: string[], presentation = 'main-visible') {
   return recordStep(name, async () => {
     const beforeCalls = calls.length, before = durable(await state())
-    const receipt = await cli(args, presentation === 'main-visible' ? 0 : 1)
+    const surface = args[0] === 'app' && args[1] === 'focus'
+    const receipt = await cli(args, surface ? 'surface' : presentation === 'main-visible' ? 0 : 1)
+    let settled
+    if (surface) {
+      assert.equal(receipt.navigation.selection.surface, args[3])
+      if (receipt.presentation.state === 'pending') {
+        assert.equal(receipt.partial, true)
+        assert.deepEqual(receipt.issues.map((one: any) => one.code), ['DESKTOP_PRESENTATION_PARTIAL'])
+        // A cold React surface may commit after the command. Observe it without issuing a second focus.
+        const deadline = Date.now() + 15_000
+        do {
+          settled = parseDesktopClientObservation((await cli(['app', 'inspect'])).observation).workbench.desktop
+          assert.deepEqual(settled.selection, receipt.navigation.selection)
+        } while (settled.presentation.state === 'pending' && Date.now() < deadline)
+        assert.deepEqual(settled.input, receipt.input.after)
+      }
+    }
     const input = await evaluate('window.focusProofPreservedInput()')
     assert.ok(input.sameElement && input.sameView && input.sameAnchor && input.sameFocus && input.sameOffsets && input.sameValue,
       `Original Mote caret/View changed: ${JSON.stringify(input)}`)
     assert.deepEqual(input.events.filter((one: any) => ['focusin', 'focusout', 'compositionend'].includes(one.type)), [])
     assert.equal(receipt.input.outcome, 'preserved')
     assert.equal(receipt.input.after.scope, 'floating')
-    assert.equal(receipt.presentation.state, presentation)
-    assert.equal(receipt.partial, presentation !== 'main-visible')
+    assert.equal((settled ?? receipt).presentation.state, presentation)
+    assert.equal(receipt.partial, Boolean(settled) || presentation !== 'main-visible')
     assert.deepEqual(lifecycle(calls.slice(beforeCalls)), [], 'Navigation never authorizes lifecycle, preparation or input')
     const after = durable(await state())
     assert.deepEqual(after.agentComposerDrafts, before.agentComposerDrafts)
     assert.deepEqual(after.floating, before.floating)
-    return { receipt, actualInput: input, beforeCalls, afterCalls: calls.length }
+    return { receipt, settled, actualInput: input, beforeCalls, afterCalls: calls.length }
   })
 }
 async function observeBorrowedHomeNotice(tabId: string, regionId: string) {
@@ -215,7 +294,7 @@ async function observeBorrowedHomeNotice(tabId: string, regionId: string) {
     const actual = markers.filter(visible)
     if (actual.length !== 1) throw new Error('Expected one actually visible Main borrowed View notice, got ' + actual.length)
     const marker = actual[0], serviceWindow = marker.querySelector('.service-window'), slot = marker.closest('.workbench-tab-slot')
-    const lines = ['step', 'mode', 'restore'].map(name => { const element = serviceWindow?.querySelector('.service-window__' + name);
+    const lines = ['step', 'mode', 'restore'].map(name => { const element = serviceWindow?.querySelector(name === 'step' ? '.surface-state__title' : '.service-window__' + name);
       return { name, present: Boolean(element), visible: visible(element), unobscured: unobscured(element), text: element?.textContent ?? null } })
     const rect = serviceWindow?.getBoundingClientRect(), hit = rect ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null
     const panel = document.querySelector('[data-pmo-teams-topic-floating]')
@@ -237,13 +316,16 @@ async function observeBorrowedHomeNotice(tabId: string, regionId: string) {
   ])
   return notice
 }
-async function freshTerminalInput(name: string, address: any, character: string, precedingReceipt?: any, expectedPresentation: 'main-visible' | 'floating' = 'main-visible') {
+async function freshTerminalInput(name: string, address: any, character: string, precedingReceipt?: any) {
   return recordStep(name, async () => {
     const beforeDom = await evaluate(`({ liveReady: window.focusProofReadyTerminal(${JSON.stringify(address.to.regionId)}, ${JSON.stringify(address.agent.agentSessionId)}, ${JSON.stringify(address.agent.runId)}),
       regionPresent: Boolean(document.querySelector('[data-workbench-region-id=' + CSS.escape(${JSON.stringify(address.to.regionId)}) + ']')) })`)
-    const receipt = precedingReceipt ?? await cli(['space', 'focus', '--region', address.to.regionId, '--input', 'target'], expectedPresentation === 'floating' ? 1 : 0)
-    assert.equal(receipt.presentation.state, expectedPresentation)
-    assert.equal(receipt.partial, expectedPresentation === 'floating')
+    const receipt = precedingReceipt ?? await cli(['space', 'focus', '--region', address.to.regionId, '--input', 'target'])
+    // Explicit target transfers the original terminal to Space. Preserve, tested above, leaves it borrowed.
+    assert.equal(receipt.presentation.state, 'main-visible')
+    assert.equal(receipt.partial, false)
+    assert.equal(receipt.input.after.scope, 'main')
+    assert.equal(receipt.input.after.tabId, address.to.tabId)
     assert.equal(receipt.input.outcome, 'transferred')
     assert.equal(receipt.input.after.regionId, address.to.regionId)
     assert.equal(receipt.input.after.sessionId, address.agent.agentSessionId)
@@ -280,6 +362,7 @@ async function finish(passed: boolean) {
   if (win && !win.isDestroyed()) result.final = await state().catch(() => null)
   result.persisted = (await store.load()).map(one => ({ agentSessionId: one.agentSessionId, run: one.run,
     nativeHandle: one.nativeHandle, workspacePath: one.workspacePath, creation: one.creation }))
+    .sort((a, b) => a.agentSessionId.localeCompare(b.agentSessionId))
   try { result.runs = (await client().listRuns()).filter((one: any) => one.state === 'running').map((one: any) => ({ runId: one.runId, pid: one.pid })) }
   catch (error) { result.runObservationFailure = String(error) }
   try { result.spatialState = await spatialState.read() }
@@ -303,6 +386,19 @@ app.whenReady().then(async () => {
       await seedStoredDemand(demands, { id: 'private-goal-exact', title: 'Exact requested Goal', status: 'in_progress', description: 'This exact Goal must stay selected.' })
     }
     runtime.commit(await runtime.prepare(config))
+    if (phase === 'seed') {
+      // Stage the real, private Electron Hook interpreter before timing public navigation.
+      // It has its own fixture reference, never an Agent's creation or delivery identity.
+      await recordStep('prepare-private-hook-interpreter', async () => {
+        const directory = path.join(defaultCtxmuxStateDirectory(), 'hooks')
+        assert.equal(directory, path.join(privateRoot, 'runtime/state/ctxmux/hooks'))
+        const { prepareManagedHookRuntime } = await import(/* @vite-ignore */ path.join(privateRoot, 'node_modules/@agentmux/core/dist/managed-hook-runtime.js'))
+        const use = { runtimeId: client().runtimeIdentity().runtimeId, operationId: 'private:focus:fixture-interpreter' }
+        const prepared = await prepareManagedHookRuntime(directory, undefined, use)
+        assert.ok(prepared.nodePath.startsWith(directory + path.sep) && prepared.runnerPath.startsWith(directory + path.sep))
+        return { ...prepared, use }
+      })
+    }
     win = new BrowserWindow({ width: 1250, height: 880, show: false,
       webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false, preload } })
     win.webContents.on('console-message', (_event, level, message) => { if (level >= 2) process.stderr.write(`Renderer: ${message}\n`) })
@@ -324,6 +420,17 @@ app.whenReady().then(async () => {
     let ids: any
     if (phase === 'seed') {
       ids = await recordStep('authorized-initial-setup', async () => {
+        // Renderer loading completes before the Core spatial and Scratch owners have published.
+        const deadline = Date.now() + 15000
+        while (true) {
+          const graph = (await spatialState.read())?.graph
+          if (graph && ['source', 'target', 'empty'].every(id => graph.zones.some(zone => zone.workspaceId === id)) &&
+            graph.spaces.some(space => space.kind === 'mote') &&
+            ['view:focus-proof-topic', 'view:focus-proof-empty'].every(id =>
+              graph.spaces.some(space => space.kind === 'topic' && space.topicId === id))) break
+          if (Date.now() >= deadline) throw new Error('The original Workspaces, Mote and Topics were not published by Core.')
+          await delay(100)
+        }
         const catalog = (await cli(['space', 'ls'])).catalog
         const zone = (id: string) => catalog.zones.find((one: any) => one.workspaceId === id)
         const moteSpace = catalog.spaces.find((one: any) => one.kind === 'mote')
@@ -352,7 +459,9 @@ app.whenReady().then(async () => {
         const topic = await open('topic', ['--space', topicSpace.spaceId, '--new-tab'])
         await demands.linkSession('private-goal-linked', source.agent.agentSessionId)
         await evaluate('window.focusProofRefreshDemands()')
-        await recordStep('actual-hover-preview-readonly', async () => {
+        const mainReference = { hostId: 'local', sessionId: mote.agent.agentSessionId, displayWorkspaceId: SCRATCH_WORKSPACE_ID,
+          groupId: mote.to.groupId, tabId: mote.to.tabId, regionId: mote.to.regionId }
+        const hover = async (confirmed: boolean) => recordStep(confirmed ? 'actual-hover-preview-readonly' : 'unconfirmed-hover-preview', async () => {
           const before = await state(), cursor = calls.length
           const box = await evaluate(`(() => { const button = document.querySelector('[data-pmo-teams-topic-launcher] button');
             if (!button) throw new Error('Actual Mote launcher absent'); const rect = button.getBoundingClientRect();
@@ -360,14 +469,18 @@ app.whenReady().then(async () => {
           assert.ok(box.width > 0 && box.height > 0)
           await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y })
           await until('window.focusProofState().floating?.preview === true')
-          await delay(250)
+          if (confirmed) await until(`(() => {
+            const panel = document.querySelector('[data-pmo-teams-topic-floating]')
+            const node = panel?.querySelector('[data-workbench-region-id=' + CSS.escape(${JSON.stringify(mote.to.regionId)}) + ']')
+            return node?.getBoundingClientRect().height > 0 && !node.closest('[hidden],[inert],[aria-hidden="true"]')
+          })()`)
           const current = await state()
           assert.equal(current.floating.open, false)
           assert.deepEqual(current.tabs, before.tabs)
           assert.equal(current.caret.regionId, before.caret.regionId)
           assert.deepEqual(lifecycle(calls.slice(cursor)), [], 'Hover preview grants no lifecycle/input/preparation authority')
           const observed = parseDesktopClientObservation((await cli(['app', 'inspect'])).observation)
-          result.hoverPreviewObservation = { observed, dom: await evaluate(`(() => {
+          const observation = { observed, dom: await evaluate(`(() => {
             const panel = document.querySelector('[data-pmo-teams-topic-floating]')
             const id = ${JSON.stringify(observed.workbench.desktop.floating.regionId)}
             const nodes = [...document.querySelectorAll('[data-workbench-region-id]')].filter(node => node.dataset.workbenchRegionId === id)
@@ -381,18 +494,48 @@ app.whenReady().then(async () => {
           })()`) }
           assert.equal(observed.workbench.desktop.floating.state, 'preview')
           assert.equal(observed.workbench.desktop.floating.tabId, mote.to.tabId)
-          assert.equal(observed.workbench.desktop.floating.presentation, 'visible')
-          await screenshot('actual-hover-preview')
+          const { panel, candidates } = observation.dom
+          assert.ok(panel?.popoverOpen && panel.rect.width > 0 && panel.rect.height > 0 && !panel.hidden && !panel.inert)
+          assert.equal(panel.region, observed.workbench.desktop.floating.regionId)
+          const visibleRegions = candidates.filter((one: any) => one.panelContains && !one.inert && !one.hidden &&
+            one.rect.width > 0 && one.rect.height > 0 && one.visibility === 'visible')
+          if (confirmed) {
+            const main = result.mainObservation
+            assert.equal(main?.status, 'ready', main?.issue)
+            assert.deepEqual(main.current, mainReference)
+            assert.ok(main.documentRevision && main.roleRevision)
+            assert.ok(calls.slice(cursor).some(one => one.operation === 'dialogue' && one.args[0].spaceId === moteSpace.spaceId))
+          }
+          assert.equal(visibleRegions.length, confirmed ? 1 : 0)
+          assert.equal(observed.workbench.desktop.floating.sessionId, mote.agent.agentSessionId)
+          assert.equal(observed.workbench.desktop.floating.regionId, mote.to.regionId)
+          assert.equal(observed.workbench.desktop.floating.presentation, confirmed ? 'visible' : 'pending')
+          await screenshot(confirmed ? 'actual-hover-preview' : 'unconfirmed-hover-preview')
           await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 10, y: 10 })
           await until('window.focusProofState().floating?.preview === false && window.focusProofState().floating?.open === false')
           const closed = parseDesktopClientObservation((await cli(['app', 'inspect'])).observation)
           assert.equal(closed.workbench.desktop.floating.state, 'closed')
           assert.deepEqual(lifecycle(calls.slice(cursor)), [])
-          return { before: { caret: before.caret, floating: before.floating }, box, current: { caret: current.caret, floating: current.floating }, observed, closed }
+          return { before: { caret: before.caret, floating: before.floating }, box, current: { caret: current.caret, floating: current.floating }, observation, ...(confirmed ? { main: result.mainObservation } : {}), closed }
         })
+        await hover(false)
+        const { file } = await moteDocument()
+        const original = await fs.readFile(file, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error })
+        await fs.writeFile(file, serializeMoteQuickMode(original, { conversation: mainReference }))
+        await evaluate('window.focusProofObserveMain(); true')
+        await hover(true)
         await evaluate(`window.focusProofInitializeMote(${JSON.stringify(mote.to.tabId)}, ${JSON.stringify(mote.agent.agentSessionId)}); true`)
         await until('window.focusProofMoteInput() && window.focusProofMoteInput().getBoundingClientRect().height > 0')
-        await delay(400)
+        await recordStep('explicit-member-visible', async () => {
+          const observed = parseDesktopClientObservation((await cli(['app', 'inspect'])).observation)
+          const { floating } = observed.workbench.desktop
+          assert.equal(floating.tabId, mote.to.tabId)
+          assert.equal(floating.regionId, mote.to.regionId)
+          assert.equal(floating.sessionId, mote.agent.agentSessionId)
+          assert.equal(floating.presentation, 'visible')
+          await screenshot('explicit-member')
+          return observed
+        })
         await evaluate('window.focusProofFocusMoteInput(); true')
         await win.webContents.debugger.sendCommand('Input.insertText', { text: 'Private unsent Mote draft' })
         await until(`window.focusProofState().agentComposerDrafts[${JSON.stringify(mote.agent.agentSessionId)}]?.includes('Private unsent Mote draft')`)
@@ -426,7 +569,31 @@ app.whenReady().then(async () => {
         assert.deepEqual(durable(await state()), before)
         assert.deepEqual(lifecycle(calls.slice(cursor)), [])
         await screenshot('borrowed-view-partial-inline-service-window')
-        return { receipt: borrowed.receipt, notice, input, calls: calls.slice(cursor) }
+        // Qualify both sizes while the original primary is still borrowed, before directed terminal input returns it.
+        const [width, height] = win.getSize()
+        const panelHeight = "document.querySelector('[data-pmo-teams-topic-floating]').getBoundingClientRect().height"
+        const originalHeight = await evaluate(panelHeight)
+        const narrowNotices = []
+        for (const [w, h] of [[920, 750], [980, 660]]) {
+          win.setSize(w, h)
+          await until(`window.outerWidth === ${w} && window.outerHeight === ${h}`)
+          await until(`(() => {
+            const box = document.querySelector('[data-workbench-borrowed-view-notice]')?.getBoundingClientRect()
+            const panel = document.querySelector('[data-pmo-teams-topic-floating]')?.getBoundingClientRect()
+            return box && panel?.height > 0 && (panel.top >= box.bottom || panel.right <= box.left)
+          })()`)
+          narrowNotices.push(await observeBorrowedHomeNotice(ids.mote.to.tabId, ids.mote.to.regionId))
+          await screenshot(w === 920 ? 'narrow-borrowed-inline-service-window' : 'short-borrowed-inline-service-window')
+        }
+        win.setSize(width, height)
+        await until(`window.outerWidth === ${width} && window.outerHeight === ${height}`)
+        await until(`${panelHeight} === ${originalHeight}`)
+        const resized = await evaluate('window.focusProofPreservedInput()')
+        assert.ok(resized.sameElement && resized.sameView && resized.sameAnchor && resized.sameFocus && resized.sameOffsets && resized.sameValue)
+        assert.deepEqual(resized.events.filter((one: any) => ['focusin', 'focusout', 'compositionend'].includes(one.type)), [])
+        assert.deepEqual(durable(await state()), before)
+        assert.deepEqual(lifecycle(calls.slice(cursor)), [])
+        return { receipt: borrowed.receipt, notice, narrowNotices, input, resized, calls: calls.slice(cursor) }
       })
       await recordStep('zero-tab-no-lifecycle', async () => {
         const cursor = calls.length, before = await state(), runs = await client().listRuns()
@@ -469,7 +636,7 @@ app.whenReady().then(async () => {
       await freshTerminalInput('mounted-target-native-input', ids.source, 'q')
       await freshTerminalInput('target-native-input', ids.target, 'x')
       await evaluate(`window.focusProofHumanViewMode(${JSON.stringify(ids.mote.agent.agentSessionId)}, 'terminal'); true`)
-      await freshTerminalInput('mote-native-input', ids.mote, 'm', undefined, 'floating')
+      await freshTerminalInput('mote-native-input', ids.mote, 'm')
       await evaluate(`window.focusProofHumanViewMode(${JSON.stringify(ids.mote.agent.agentSessionId)}, 'activity'); true`)
       await until('window.focusProofMoteInput()')
       await evaluate('window.focusProofFocusMoteInput(); window.focusProofCaptureInput()')
@@ -551,17 +718,30 @@ app.whenReady().then(async () => {
         assert.equal(afterHuman.regionCaretFocus, null)
         await screenshot('later-navigation-keeps-human-focus-input')
         const returned = await cli(['space', 'focus', '--region', ids.target.to.regionId], 1)
-        // Leaving Focus unmounts its search input under the current App owner.
+        // Retained Focus keeps the original Search node hidden and inert. Chromium releases its caret.
         // Display navigation reports unavailable and never replays the cancelled target caret.
         const hiddenFocus = await evaluate('window.focusProofCapturedInputState()')
         const afterReturn = await state()
         Object.assign(result.humanNavigationDiagnostics, { returned, hiddenFocus, afterReturn })
+        const { spaceId, zoneId, workspaceId, groupId, tabId, regionId } = ids.target.to
+        assert.equal(returned.navigation.state, 'applied')
+        assert.deepEqual(returned.navigation.requested, { kind: 'space', regionId })
+        assert.deepEqual(returned.navigation.selection.space, { spaceId, zoneId, workspaceId, groupId, tabId, regionId, topicId: null })
+        assert.deepEqual(afterReturn.workbenchSpaceSelection, returned.navigation.selection.space)
+        assert.deepEqual(returned.presentation, { provenance: 'observed', state: 'main-visible', tabId, regionId, blockers: [] })
+        assert.equal(returned.partial, true)
+        assert.equal(returned.input.policy, 'preserve')
         assert.equal(returned.input.outcome, 'unavailable')
-        assert.ok(hiddenFocus.capturedExists && hiddenFocus.capturedWasFocusInput && hiddenFocus.currentFocusInputCount === 0 &&
-          !hiddenFocus.capturedIsFocusInput && !hiddenFocus.capturedConnected,
-          'The original Focus input is unmounted after leaving Focus, with no replacement Search input')
-        assert.deepEqual(returned.input.after, { provenance: 'observed', scope: 'none', ownerKind: null,
-          tabId: null, regionId: null, sessionId: null, connected: null, visible: null, inert: null })
+        assert.ok(hiddenFocus.capturedExists && hiddenFocus.capturedWasFocusInput && hiddenFocus.currentFocusInputCount === 1 &&
+          hiddenFocus.capturedIsFocusInput && hiddenFocus.capturedConnected && hiddenFocus.capturedHidden && hiddenFocus.capturedInert,
+          'The single original Search input stays mounted, hidden and inert after leaving Focus')
+        assert.deepEqual(returned.input.before, { provenance: 'observed', scope: 'main', ownerKind: 'other',
+          tabId: null, regionId: null, sessionId: null, connected: true, visible: true, inert: false })
+        // At receipt time Chromium can still report the same hidden Search before releasing it.
+        assert.deepEqual(returned.input.after, returned.input.after.scope === 'main'
+          ? { ...returned.input.before, visible: false, inert: true }
+          : { provenance: 'observed', scope: 'none', ownerKind: null,
+              tabId: null, regionId: null, sessionId: null, connected: null, visible: null, inert: null })
         assert.equal(hiddenFocus.activeConnected, true)
         assert.equal(hiddenFocus.activeSameCaptured, false)
         assert.equal(hiddenFocus.activeEditable, false, 'Default return never assigns another editable input owner')
@@ -675,11 +855,8 @@ app.whenReady().then(async () => {
           rightCaret: nodes.rightCaret, rightSelection: nodes.rightSelection, rightValueSame: nodes.rightValueSame, leftValueSame: nodes.leftValueSame }
         assert.deepEqual(physicalInput, { leftSame: true, rightSame: true, leftActive: false, rightActive: true,
           rightCaret: true, rightSelection: true, rightValueSame: true, leftValueSame: true })
-        assert.equal(after.tabs[ids.mote.to.tabId].layout.activeRegionId, ids.moteSecond.to.regionId)
-        assert.deepEqual(after.tabs[ids.mote.to.tabId].layout.root, before.tabs[ids.mote.to.tabId].layout.root)
-        assert.deepEqual(after.tabs[ids.mote.to.tabId].regions, before.tabs[ids.mote.to.tabId].regions)
-        const otherTabs = (tabs: Record<string, any>) => Object.fromEntries(Object.entries(tabs).filter(([tabId]) => tabId !== ids.mote.to.tabId))
-        assert.deepEqual(otherTabs(after.tabs), otherTabs(before.tabs))
+        // The floating occurrence owns this selection. The underlying Space must not move.
+        assert.deepEqual(after.tabs, before.tabs)
         assert.deepEqual(after.workbenchSpaceSelection, before.workbenchSpaceSelection)
         assert.deepEqual(after.layouts, before.layouts)
         assert.equal(after.activeWorkspaceId, before.activeWorkspaceId)
@@ -723,11 +900,11 @@ app.whenReady().then(async () => {
         assert.deepEqual(lifecycle(calls.slice(cursor)), [])
         await screenshot('settings-covered')
         await evaluate("document.querySelector('[aria-label=\"Close settings\"]').click(); true")
-        await until("!document.querySelector('[aria-label=\"Search settings\"]')")
+        await until("document.querySelector('[data-settings-page][hidden][inert] [aria-label=\"Search settings\"]')")
         return { before, receipt, input, observed }
       })
       await recordStep('quick-switch-covered-preserve', async () => {
-        await evaluate('window.focusProofOpenQuickSwitcher(); true')
+        assert.equal(await evaluate('window.focusProofOpenQuickSwitcher()'), true, 'The original document consumed the quick switch chord')
         await until("document.querySelector('[aria-label=\"Search sessions and tabs\"]')")
         await win.webContents.debugger.sendCommand('Input.insertText', { text: 'Private quick query' })
         const before = await evaluate('window.focusProofCaptureInput()'), cursor = calls.length
@@ -743,13 +920,14 @@ app.whenReady().then(async () => {
       })
       await recordStep('shortcuts-covered-preserve', async () => {
         await evaluate('window.focusProofOpenShortcuts(); true')
-        await until("document.querySelector('[data-settings-page=\"keyboard-shortcuts\"]')")
+        await until("document.querySelector('[data-settings-page=\"keyboard-shortcuts\"]:not([hidden]):not([inert])')")
         const cursor = calls.length
         const receipt = await cli(['goal', 'focus', '--goal', 'private-goal-exact'], 1)
         assert.equal(receipt.presentation.state, 'covered'); assert.deepEqual(receipt.presentation.blockers, ['settings'])
         assert.deepEqual(lifecycle(calls.slice(cursor)), [])
         await screenshot('shortcuts-covered')
         await evaluate("document.querySelector('[aria-label=\"Close settings\"]').click(); true")
+        await until("document.querySelector('[data-settings-page][hidden][inert] [aria-label=\"Search settings\"]')")
         return { receipt }
       })
       await recordStep('original-ui-tab-close-keeps-session-and-parent', async () => {
@@ -821,14 +999,22 @@ app.whenReady().then(async () => {
         const narrowCursor = calls.length, narrowInputBefore = await evaluate('window.focusProofCaptureInput()')
         assert.equal(beforeNarrow.tabs[ids.mote.to.tabId]?.regions[narrowInputBefore.caret.regionId]?.sessionId, ids.mote.agent.agentSessionId)
         assert.ok(narrowInputBefore.caret.floating && narrowInputBefore.caret.connected && narrowInputBefore.caret.visible && !narrowInputBefore.caret.inert)
-        const narrowBorrowed = await cli(['space', 'focus', '--tab', ids.mote.to.tabId], 1)
-        assert.equal(narrowBorrowed.navigation.selection.space.tabId, ids.mote.to.tabId)
-        assert.equal(narrowBorrowed.presentation.state, 'floating'); assert.equal(narrowBorrowed.partial, true)
-        const narrowNotice = await observeBorrowedHomeNotice(ids.mote.to.tabId, narrowInputBefore.caret.regionId)
+        // The primary now lives in Space. Its independent Mote copy holds the right editor.
+        const narrowMain = await cli(['space', 'focus', '--tab', ids.mote.to.tabId])
+        assert.equal(narrowMain.navigation.selection.space.tabId, ids.mote.to.tabId)
+        assert.equal(narrowMain.navigation.selection.space.regionId, ids.mote.to.regionId)
+        assert.equal(narrowMain.presentation.state, 'main-visible')
+        assert.equal(narrowMain.presentation.regionId, ids.mote.to.regionId)
+        assert.equal(narrowMain.partial, false)
+        assert.equal(narrowMain.input.outcome, 'preserved')
+        assert.equal(narrowMain.input.after.scope, 'floating')
+        assert.equal(narrowMain.input.after.regionId, ids.moteSecond.to.regionId)
+        assert.equal(narrowMain.floating.regionId, ids.moteSecond.to.regionId)
+        assert.equal(narrowMain.floating.presentation, 'visible')
         const narrowInput = await evaluate('window.focusProofPreservedInput()')
         assert.ok(narrowInput.sameElement && narrowInput.sameView && narrowInput.sameAnchor && narrowInput.sameFocus && narrowInput.sameOffsets && narrowInput.sameValue)
         assert.deepEqual(narrowInput.events.filter((one: any) => ['focusin', 'focusout', 'compositionend'].includes(one.type)), [])
-        await screenshot('narrow-borrowed-inline-service-window')
+        await screenshot('narrow-primary-with-floating-input')
         const narrowReturned = await cli(['space', 'focus', '--zone', ids.empty.zoneId])
         assert.equal(narrowReturned.navigation.selection.space.tabId, null)
         assert.equal(narrowReturned.navigation.selection.space.zoneId, ids.empty.zoneId)
@@ -838,6 +1024,7 @@ app.whenReady().then(async () => {
         assert.deepEqual(expected.tabs, beforeNarrow.tabs)
         assert.deepEqual(expected.agentFocus, beforeNarrow.agentFocus)
         assert.deepEqual(expected.floating, beforeNarrow.floating)
+        assert.equal(expected.floating.conversationIntent, 'member')
         assert.deepEqual(expected.agentComposerDrafts, beforeNarrow.agentComposerDrafts)
         assert.deepEqual(expected.viewModes, beforeNarrow.viewModes)
         const modes = await evaluate('window.focusProofPersistedModes()')
@@ -851,13 +1038,16 @@ app.whenReady().then(async () => {
         assert.deepEqual(saved.workbench, { tabs: expected.tabs, layouts: expected.layouts }, 'Core retains the complete original Tab/Region/layout graph; UI preferences use their original writer')
         await fs.writeFile(path.join(privateRoot, 'spatial-expected.json'), JSON.stringify(independentSpatial))
         await fs.writeFile(path.join(privateRoot, 'expected.json'), JSON.stringify(expected))
-        return { expected, receipt, actualWriterModes: modes, coreSpatialState: independentSpatial, narrowInputBefore, narrowBorrowed, narrowNotice, narrowInput, narrowReturned }
+        return { expected, receipt, actualWriterModes: modes, coreSpatialState: independentSpatial, narrowInputBefore, narrowMain, narrowInput, narrowReturned }
       })
     } else {
       ids = JSON.parse(await fs.readFile(path.join(privateRoot, 'ids.json'), 'utf8'))
       await recordStep('ordinary-process-durable-restore', async () => {
         const expected = JSON.parse(await fs.readFile(path.join(privateRoot, phase === 'empty-restore' ? 'restore-expected.json' : 'expected.json'), 'utf8'))
-        const actual = durable(await state())
+        const restored = await state()
+        assert.equal(restored.floating.conversationEntry, undefined, 'A restart cannot issue a fresh navigation command')
+        assert.equal(restored.floating.conversationIntent, 'member')
+        const actual = durable(restored)
         const expectedSpatial = JSON.parse(await fs.readFile(path.join(privateRoot, phase === 'empty-restore' ? 'restore-spatial-expected.json' : 'spatial-expected.json'), 'utf8'))
         const saved = await evaluate('window.focusProofDurableWorkbench()')
         const independentSpatial = await spatialState.read()
@@ -886,7 +1076,15 @@ app.whenReady().then(async () => {
           assert.ok(result.canonicalSnapshotHeld?.agentSessionIds.includes(ids.target.agent.agentSessionId), 'The held response contains actual healthy Core facts')
           assert.ok(result.canonicalSnapshotHeld.runIds.includes(ids.target.agent.runId), 'The held response references the same original healthy Run')
           await delay(160)
-          assert.equal(await evaluate('document.activeElement === document.body'), true)
+          // A restored popover can own non-editable focus. Never manufacture a body focus.
+          const passive = await evaluate(`(() => {
+            const element = document.activeElement
+            if (element === document.body) return 'body'
+            const panel = document.querySelector('[data-pmo-teams-topic-floating][data-mote-presentation="pinned"]')
+            return element === panel && panel?.matches(':popover-open') && !panel.isContentEditable &&
+              panel.dataset.moteTargetTab === ${JSON.stringify(ids.mote.to.tabId)} ? 'original-panel' : null
+          })()`)
+          assert.ok(passive, 'Only the body or the exact original non-editable Mote panel may own focus')
           await evaluate('window.focusProofCaptureInput()')
           const before = await state(), cursor = calls.length
           const absent = await evaluate(`!document.querySelector('[data-workbench-region-id=' + CSS.escape(${JSON.stringify(ids.target.to.regionId)}) + '] .xterm-helper-textarea')`)
@@ -909,9 +1107,8 @@ app.whenReady().then(async () => {
           assert.equal(preservedReceipt.input.before.scope, 'none')
           assert.equal((await state()).regionCaretFocus, null)
           const preserved = await evaluate('window.focusProofPreservedInput()')
-          assert.equal(preserved.sameElement, true, 'Default navigation before first mount keeps the original body')
+          assert.equal(preserved.sameElement, true, 'Default navigation before first mount keeps the original non-editable focus')
           assert.deepEqual(preserved.events.filter((one: any) => ['focusin', 'focusout'].includes(one.type)), [])
-          assert.equal(await evaluate('document.activeElement === document.body'), true)
           coldDiagnosticActive = true
           coldPoint('main-first-mount-input-begin')
           await evaluate(`window.focusProofBeginColdDiagnostics(${JSON.stringify(ids.target.to.regionId)}); true`)
@@ -927,10 +1124,10 @@ app.whenReady().then(async () => {
             assert.equal(held.regionCaretFocus.regionId, ids.target.to.regionId)
             assert.ok(Number.isSafeInteger(held.regionCaretFocus.nonce))
             assert.ok(!held.sessions.some((one: any) => one.id === ids.target.agent.agentSessionId))
-            assert.equal(await evaluate('document.activeElement === document.body'), true)
             const heldInput = await evaluate('window.focusProofPreservedInput()')
             assert.equal(heldInput.sameElement, true)
             assert.deepEqual(heldInput.events.filter((one: any) => ['focusin', 'focusout'].includes(one.type)), [])
+            assert.deepEqual(lifecycle(calls.slice(cursor)), [], 'Navigation cannot recover or write while the original snapshot is held')
             coldPoint('main-canonical-response-release')
             canonicalReleased = true
             releaseCanonical!(); releaseCanonical = undefined
@@ -946,10 +1143,13 @@ app.whenReady().then(async () => {
             assert.deepEqual(after.agentComposerDrafts, before.agentComposerDrafts)
             assert.equal(after.workbenchSpaceSelection.regionId, ids.target.to.regionId)
             assert.equal(after.regionCaretFocus, null)
-            assert.deepEqual(lifecycle(calls.slice(cursor)), [], 'Canonical first mount consumes only the explicit caret intent, with no lifecycle, preparation or payload')
+            // Startup reattaches the same two original Runs when the held snapshot arrives.
+            // Both generations independently verify every recovery request and its Core reply below.
+            assert.deepEqual(lifecycle(calls.slice(cursor)).filter(call => call.operation !== 'recover'), [],
+              'First mount cannot launch, stop, submit, prepare or write')
             await screenshot('canonical-first-mount-exact-target-input')
             return { boundaryFault: 'One initial empty snapshot, then a finitely held unchanged real Core snapshot response.',
-              actualHeldFacts: result.canonicalSnapshotHeld, before, preservedReceipt, preserved, held, beforeNode,
+              actualHeldFacts: result.canonicalSnapshotHeld, passive, before, preservedReceipt, preserved, held, beforeNode,
               receipt, after, mountedNode, calls: calls.slice(cursor) }
           } finally {
             const renderer = await evaluate('window.focusProofEndColdDiagnostics()').catch(error => ({ failure: String(error) }))
@@ -1042,9 +1242,24 @@ app.whenReady().then(async () => {
         return { expected, returned, actualWriterModes: modes, coreSpatialState: independentSpatial }
       })
     }
+    if (phase !== 'seed') {
+      const requests = calls.filter(call => call.operation === 'recover')
+      assert.equal(requests.length, 2, 'Both ordinary and delayed startup check only the two original workspace Agents')
+      assert.equal(result.recoveries?.length, requests.length)
+      for (const { agent } of [ids.source, ids.target]) {
+        const control = { kind: 'agent', hostId: 'local', agentSessionId: agent.agentSessionId, run: { runId: agent.runId } }
+        const request = requests.find(call => (call.args[0] as typeof control).agentSessionId === agent.agentSessionId)
+        assert.ok(request, 'The original workspace Agent was observed at startup')
+        const operationId = request.args[2]
+        assert.ok(typeof operationId === 'string' && operationId.length > 0)
+        assert.deepEqual(request.args, [control, agent.cwd, operationId, { trigger: 'startup' }])
+        assert.deepEqual(result.recoveries.find((one: any) => one.operationId === operationId),
+          { operationId, kind: 'reattachable', control }, 'Core must confirm the original Run without resuming a new process')
+      }
+    }
     await finish(true)
   } catch (error: any) {
-    result.failure = { name: error.name, message: error.message, stack: error.stack }
+    result.failure = { name: error.name, message: error.message, stack: error.stack, cause: error.cause?.message }
     if (win && !win.isDestroyed()) await screenshot('failure').catch(() => {})
     process.stderr.write(`focus-proof-failed ${phase}: ${error.message}\n`)
     await finish(false)

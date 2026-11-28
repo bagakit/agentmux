@@ -96,11 +96,14 @@ const request = window.focusProofBoundary.request
 const setup = await request('setup')
 api.spatial = {
   read: () => request('spatial-read'),
+  retainLabels: values => request('spatial-retain-labels', values),
   commit: input => request('spatial-commit', input),
   onChange: listener => window.focusProofBoundary.onSpatialChange(listener)
 }
 api.config.get = async () => setup.config
-api.providers.list = async () => []
+window.focusProofObserveMain = () => { api.moteDialogue.read = ({ target }) => request('dialogue', target) }
+if (setup.phase !== 'seed') window.focusProofObserveMain()
+api.providers.list = options => request('providers', options)
 api.demands.list = async () => request('demands')
 api.files.readDirectory = async () => []
 api.files.observe = async () => {}
@@ -115,7 +118,7 @@ api.sessions.launchAgent = async input => request('launch-agent', input)
 // Optional warm shells are real. Navigation is required to leave their owner alone.
 api.sessions.launchTerminal = async input => request('launch-terminal', input)
 api.sessions.creation = async (host, id) => request('creation', host, id)
-api.sessions.recover = async (control, cwd) => request('recover', control, cwd)
+api.sessions.recover = async (control, cwd, operationId, recovery) => request('recover', control, cwd, operationId, recovery)
 api.sessions.attach = async (control, byte) => request('attach', control, byte)
 api.sessions.replay = async (id, byte) => request('replay', id, byte)
 api.sessions.detach = async id => request('detach', id)
@@ -370,7 +373,7 @@ window.focusProofHumanViewMode = (sessionId, mode) => useAppStore.getState().set
 window.focusProofOpenQuickSwitcher = () => {
   const mac = isMacPlatform()
   const chord = chordForPlatform(bindingById('quick-switch.toggle'), mac)
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: chord.key, metaKey: chord.primary && mac,
+  return !document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: chord.key, metaKey: chord.primary && mac,
     ctrlKey: chord.primary && !mac, shiftKey: chord.shift, altKey: chord.alt, bubbles: true, cancelable: true }))
 }
 window.focusProofOpenShortcuts = () => document.querySelector('.window-status-bar [data-shortcut-help-open]').click()
