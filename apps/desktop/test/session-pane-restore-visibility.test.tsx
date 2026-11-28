@@ -56,6 +56,47 @@ function notice(){const node=container.querySelector('.activity-feed__read-notic
 function unchanged(session:SessionSnapshot){expect(useAppStore.getState().sessions).toEqual([session]);expect(useAppStore.getState().agentComposerDrafts.a).toBe('UNSENT_REAL_STORE_DRAFT')}
 
 describe('actual SessionPane restoration presentation',()=>{
+ it('mounts ended terminal history on first display and retains the opened reader', async () => {
+  const terminal = (id: string, processState: SessionSnapshot['processState']): SessionSnapshot => {
+    const { hostId, workspacePath, createdAt, status, control: { run } } = agent(id)
+    return { id, kind: 'terminal', hostId, workspacePath, label: id, createdAt, updatedAt: createdAt,
+      processState, status: { ...status, state: processState === 'running' ? 'running' : 'exited' },
+      latestOutputBytes: 4096, providerId: null, control: { kind: 'terminal', hostId, run, runId: run.runId } }
+  }
+  const ended = Array.from({ length: 24 }, (_, n) => terminal(`retained-terminal-${n}`, 'exited'))
+  const running = terminal('running-terminal', 'running')
+  const unobserved = { ...terminal('unobserved-terminal', 'interrupted'), runUnobserved: true as const }
+  const sessions = [...ended, running, unobserved]
+  useAppStore.setState({ sessions })
+  const display = (visibleId?: string) => render(<>{sessions.map(session => <div key={session.id} data-terminal={session.id}>
+    <SessionPane sessionId={session.id} surfaceKind="terminal" interactiveResize={false} visible={session.id === visibleId}
+      linkOrigin={{ workspaceId: 'ws', tabId: session.id, regionId: session.id }} />
+  </div>)}</>)
+  const leaf = (id: string) => container.querySelector(`[data-terminal="${id}"] [data-leaf="terminal"]`)
+
+  await display()
+  expect(container.querySelectorAll('[data-leaf="terminal"]')).toHaveLength(2)
+  expect(leaf(running.id)).not.toBeNull()
+  expect(leaf(unobserved.id)).not.toBeNull()
+
+  const original = ended[0]!
+  await display(original.id)
+  const reader = leaf(original.id)!
+  expect(reader).not.toBeNull()
+  expect(captured.terminalSessions.find(session => session.id === original.id)?.control).toEqual(original.control)
+  expect(container.querySelectorAll('[data-leaf="terminal"]')).toHaveLength(3)
+  const selection = document.createElement('textarea')
+  selection.value = 'Original terminal output'
+  reader.append(selection)
+  selection.setSelectionRange(9, 17)
+  await display(running.id)
+  await display(original.id)
+  expect(leaf(original.id)).toBe(reader)
+  expect(selection.isConnected).toBe(true)
+  expect([selection.selectionStart, selection.selectionEnd]).toEqual([9, 17])
+  expect(useAppStore.getState().sessions).toBe(sessions)
+ })
+
  it('shows the exact private durable Core/public resume cause in the actual original workface', async () => {
   const f = await pendingResumeCause(), sid = f.decoded.session.agentSessionId
   const original = { ...agent(sid, f.decoded.session.run.runId), processState: 'interrupted' as const }

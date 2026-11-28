@@ -14,7 +14,8 @@ export default defineConfig({ ...base,
   const changes: Record<string, [string, string, string]> = {
    'ignore-core-starting': ['lib/continuity-presentation.ts', "if (decision?.kind === 'starting')", 'if (false)'],
    'ignore-run-binding': ['lib/continuity-presentation.ts', '(operation.newRun ?? operation.previousRun).runId === session.control.run.runId', 'true'],
-   'hide-history-title': ['components/SessionPane.tsx', '<strong>{restorePresentation.title}</strong>', '{null}']
+   'hide-history-title': ['components/SessionPane.tsx', '<strong>{restorePresentation.title}</strong>', '{null}'],
+   'mount-ended-terminal-eagerly': ['components/SessionPane.tsx', '!deferTerminalHistory && (session.kind', '(session.kind']
   }
   const change = mutation ? changes[mutation] : undefined
   if (mutation && !change) throw Error('Unknown restore visibility mutation: ' + mutation)
