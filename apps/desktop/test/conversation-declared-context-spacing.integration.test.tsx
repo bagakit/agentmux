@@ -181,7 +181,8 @@ it('actual three-record reading keeps IDs, unknown facts, paragraph DOM and Rang
   const feed = host.querySelector<HTMLElement>('.activity-feed'); expect(feed).not.toBeNull(); feed!.scrollTop = 167
   await draw(f, 'working'); expect(turn(f.ids[0]!)).toBe(row); expect(paragraph(row)).toBe(p); expect(row.querySelector('.log-turn__text')).toBe(body)
   expect(row.querySelector('details.log-turn__declared-context')).toBe(disclosure); expect(disclosure.open).toBe(true); expect(range.startContainer).toBe(text); expect(window.getSelection()!.toString()).toBe('Clarify'); expect(feed!.scrollTop).toBe(167)
-  const noTail = turn(f.ids[1]!); expect(parseAgentMuxMessagePrefix(contextOnly.text)?.body).toBe(''); expect(noTail.querySelectorAll('.log-turn__text p.md-paragraph')).toHaveLength(0); expect(noTail.querySelectorAll('[aria-label="附带说明"]')).toHaveLength(1)
+  const noTail = turn(f.ids[1]!); expect(parseAgentMuxMessagePrefix(contextOnly.text)?.body).toBe(''); expect(noTail.querySelectorAll('.log-turn__text p.md-paragraph')).toHaveLength(0)
+  expect([...noTail.querySelectorAll('.log-turn__text button')].map(button => button.textContent)).toEqual(['No request yet. Complete any read-only initialization below, then wait for the user.'])
   expect(row.querySelector('.log-turn__who')?.textContent).toBe('You'); expect(row.querySelector('.log-turn__declared-source')).toBeNull(); await copy(row, plain); await originalWindow(f)
   if (process.env.AGENTMUX_CONTEXT_SPACING_SCENE_OUTPUT) {
     const output = resolve(process.env.AGENTMUX_CONTEXT_SPACING_SCENE_OUTPUT); await mkdir(resolve(output, '..'), { recursive: true })

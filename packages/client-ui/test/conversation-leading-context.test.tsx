@@ -230,12 +230,18 @@ it('shows the authored tail immediately and reads ordinary declarations from the
   expect(copy).toHaveBeenCalledExactlyOnceWith(wire, expect.any(Function))
 })
 
-it('keeps a single named entry for a context-only message and never invents an empty paragraph', async () => {
-  await render(card({ content: context }))
+it('lets readers distinguish notes without opening them, and preserves the exact original on open and copy', async () => {
+  const first = 'Review delivery · Keep title & body aligned'
+  const second = 'Collect report · Verify the original terminal'
+  const reminder = composeOutboundMessage({ amux: first + '\n\nInspect the exact original Ticket.' })
+  await render(<>{card({ content: reminder })}{card({ messageId: 'other-record', content: composeOutboundMessage({ amux: second }) })}</>)
   expect(element.querySelector('[aria-label="查看 AMUX 协议"]')).toBeNull()
   expect(element.querySelector('.log-turn__body p')).toBeNull()
-  await click('.log-turn__body [aria-label="附带说明"]')
-  expect(find('[role="dialog"] pre').textContent).toBe(context)
+  expect([...element.querySelectorAll('.log-turn__body button')].map(row => row.textContent)).toEqual([first, second])
+  await click(`[aria-label="${first}"]`)
+  expect(find('[role="dialog"] pre').textContent).toBe(reminder)
+  await click('[aria-label="Copy message"]')
+  expect(copy).toHaveBeenCalledExactlyOnceWith(reminder, expect.any(Function))
 })
 
 it('dismisses an open protocol inspector when the original work surface is hidden or removed', async () => {

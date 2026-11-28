@@ -179,11 +179,12 @@ it('actual Codex reader preserves two consecutive public-composed context-only r
   const f = await fixture('codex', [contextOnly.text, contextOnly.text]); await draw(f)
   const parsed = parseAgentMuxMessagePrefix(contextOnly.text)!; expect(parsed.declaredContexts).toHaveLength(2); expect(parsed.body).toBe('')
   expect(parsed.sourceLabel).toBe(''); expect(parsed.declaredAgentSessionId).toBeNull(); expect(contextOnly.systemContext).not.toContain('First original context.')
+  const headline = 'The user request follows.'
   for (const id of f.ids) {
-    const row = turn(id), contexts = await openProtocol(row, '附带说明'); expect(contexts).toHaveLength(2)
+    const row = turn(id), contexts = await openProtocol(row, headline); expect(contexts).toHaveLength(2)
     expect(contexts.map(context => context.querySelector('summary')?.textContent)).toEqual(['查看原文 1', '查看原文 2'])
     expect(contexts.map(context => context.querySelector('pre')?.textContent)).toEqual(parsed.declaredContexts!.map(context => context.raw))
-    expect(row.querySelectorAll('.log-turn__text button[aria-label="附带说明"]')).toHaveLength(1); expect(row.querySelector('.log-turn__who')?.textContent).toBe('You')
+    const buttons = row.querySelectorAll('.log-turn__text button[aria-haspopup="dialog"]'); expect([...buttons].map(button => button.textContent)).toEqual([headline]); expect(row.querySelector('.log-turn__who')?.textContent).toBe('You')
     expect(row.querySelector('.log-turn__declared-source')).toBeNull(); await copy(row, contextOnly.text)
   }
   expect(f.ids).toEqual(['original-codex-1', 'original-codex-2'])
@@ -257,6 +258,6 @@ it('the accepted Activity retains original declarations, tail Range, DOM, scroll
   const reads = f.read.mock.calls.length
   await draw(f)
   expect([...host.querySelectorAll<HTMLElement>('.activity-feed [data-native-record-id]')].map(item => item.dataset.nativeRecordId)).toEqual(f.ids)
-  expect(host.querySelectorAll('.log-turn__declared-context')).toHaveLength(1); expect(host.querySelectorAll('button[aria-label="附带说明"],button[aria-label="查看 AMUX 协议"]')).toHaveLength(3); expect(body.querySelector('strong')?.textContent).toBe('Read the original tail'); expect(f.read).toHaveBeenCalledTimes(reads)
+  expect(host.querySelectorAll('.log-turn__declared-context')).toHaveLength(1); expect(host.querySelectorAll('.conversation-declaration__toggle,button[aria-label="查看 AMUX 协议"]')).toHaveLength(3); expect(body.querySelector('strong')?.textContent).toBe('Read the original tail'); expect(f.read).toHaveBeenCalledTimes(reads)
   expect(turn(f.ids[0]!)).toBe(row); expect(range.startContainer).toBe(selected); expect(window.getSelection()!.toString()).toBe('Read the original tail')
 })
