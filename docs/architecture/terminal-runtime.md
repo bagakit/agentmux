@@ -270,7 +270,7 @@ ctxmux 的 Replay 有界。Gap 表示请求 cursor 与 `firstAvailableByte` 之�
 
 同一 Region 重建 xterm 时，[读位模块](../../apps/desktop/src/renderer/src/lib/terminal-region-reading.ts)提交原 Run 的 Native seed 引用、字节位置和尺寸序号。Core 在同一条有序步骤中标出该切点，Desktop 核对实际网格后恢复读位，并在应用后续输出时检查所选原行是否仍在。seed 引用只在原 Native 内存模型内有效，历史淘汰或 daemon 原位更新后可能过期。此时客户端用原 Run 的 Attachment 读取当前画面，输入仍按原 Run 的资格提交。
 
-[回放写入](../../packages/client-ui/src/terminal/replay.ts)以有界批次向 xterm 写入 checkpoint 和历史字节。单片段沿用原缓冲区的只读视图，多个片段只分配本批实际长度，并在解析回调完成后让出宿主线程。实时输出复用同一个[字节合并函数](../../packages/client-ui/src/terminal/live-output.ts)。调整批次大小或缓冲归属时，保留 Resize 边界和原始字节游标。
+[回放写入](../../packages/client-ui/src/terminal/replay.ts)为 Desktop 和 Mobile 合批连续的原字节。尺寸变化、字节缺口和阅读切点结束当前批次。合成检查点单独分块写入，原字节游标仍沿 Runtime 边界更新。单片段沿用原缓冲区的只读视图，多个片段只分配本批实际长度。两端在解析回调完成后让出宿主线程，尺寸密集时也按批次让出。实时输出复用同一个[字节合并函数](../../packages/client-ui/src/terminal/live-output.ts)。
 
 转冷的设计边界按已有三层归属执行。实时终端查询的协议状态、答复和应用字节区间，最终由确认持有该 PTY 的 ctxmux Run 负责。AgentMux Core 消费原 Run 的协议输入来源与回执，继续处理 Provider 握手、消息和恢复。Desktop 管理真实读位、选区和按需呈现。终端查询移交以实际 Run 和已声明的查询范围为单位，实时只答一次，历史与合成恢复不触发写入。多个 Desktop 视图与交互 CLI 同时打开也应成立。显示端对已接管查询的处理不得改写原始输出或按长相吞掉真实用户输入。
 
