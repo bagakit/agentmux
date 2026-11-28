@@ -31,8 +31,8 @@ export type AgentComposerProps = ComposerCompletionProps & {
   tools?: ReactNode | ((references: ReactNode) => ReactNode)
   // Accessible name for Send when its timing differs, e.g. it waits for a pending Agent request.
   submitLabel?: string
-  // Supplied when the host offers a visibly distinct queue action beside Send.
-  queueLabel?: string
+  // Name the host’s regular Enter action only when it differs from explicit Send.
+  enterActionLabel?: string
   submitHint?: string
   feedback?: ReactNode
   postureTool?: ReactNode
@@ -82,7 +82,7 @@ export function AgentComposer({
   onCompletionQuery,
   completionFeedback,
   submitLabel,
-  queueLabel,
+  enterActionLabel,
   submitHint,
   feedback,
   postureTool,
@@ -129,7 +129,7 @@ export function AgentComposer({
     disabled={!canSubmit} onClick={onSubmit} aria-label={sendLabel} title={submitLabel ?? (onInterrupt ? 'Send now' : sendLabel)}>
     <SemanticIcon name="conversation.send-draft" size={16} aria-hidden="true" />
   </button> : null
-  const sendOptions = queueLabel && onQueue && canSubmit ? <DropdownMenu.Root modal={false}>
+  const sendOptions = enterActionLabel && onQueue && canSubmit ? <DropdownMenu.Root modal={false}>
     <DropdownMenu.Trigger asChild>
       <button type="button" className="composer-send composer-send--options" aria-label="Send options" title="Send options">
         <SemanticIcon name="control.select-open" size={14} aria-hidden="true" />
@@ -138,7 +138,7 @@ export function AgentComposer({
     <DropdownMenu.Portal>
       <DropdownMenu.Content className="agent-dropdown-menu--action-list" aria-label="Send options" align="end" side="top" sideOffset={4} collisionPadding={8}>
         <DropdownMenu.Item className="agent-dropdown-menu__action" onSelect={onSubmit}>{submitLabel ?? 'Send now'}</DropdownMenu.Item>
-        <DropdownMenu.Item className="agent-dropdown-menu__action" onSelect={onQueue}>{queueLabel}</DropdownMenu.Item>
+        <DropdownMenu.Item className="agent-dropdown-menu__action" onSelect={onQueue}>{enterActionLabel}</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root> : null

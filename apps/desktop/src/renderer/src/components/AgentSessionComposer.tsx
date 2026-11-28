@@ -776,7 +776,7 @@ export function AgentSessionComposer({
             onSet={modeId => { void setPosture(session.control, postureChoice(session.providerId, postureControl, modeId)).catch(() => {}) }} /> } : {})}
       {...((moteDraftKey || text.trim()) && (requestPending || submitMode.workingTurn) ? {
         onQueue: queue,
-        ...(!requestPending || nativeQueuePending ? { queueLabel: 'Queue for later' } : {})
+        ...(!requestPending || nativeQueuePending ? { enterActionLabel: 'Queue for later' } : {})
       } : {})}
     />
     </>
