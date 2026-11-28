@@ -201,14 +201,20 @@ it('refuses wrong Native owner, stale cursor, managed actors and active/retired 
   for (const bad of [{ ...input, ownerInstanceId: 'different-incarnation' }, { ...input, target: { ...input.target, runtimeId: 'different-runtime' } }])
     await expect(f.rpc.call('terminal.stop', bad)).rejects.toMatchObject({ code: 'TERMINAL_RUNTIME_MISMATCH' })
   await expect(f.rpc.call('terminal.stop', { ...input, target: { ...input.target, run: f.agent.run } })).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
-  await f.store.retireRuns([f.target.run])
-  for (const action of ['terminal.stop', 'terminal.interrupt', 'terminal.input'] as const) await expect(f.rpc.call(action, { ...input, ...(action === 'terminal.input' ? { expectedByte: 0, dataBase64: 'YQ==' } : {}) })).rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+  const retired = await f.host.client.createTerminal({ command: process.execPath, args: ['-e', 'process.stdin.resume()'],
+    workspacePath: f.root, createOperationId: 'private-retired-run' })
+  const retiredTarget = { ...f.target, run: { runId: retired.runId } }
+  await f.store.retireRuns([retiredTarget.run])
+  for (const action of ['terminal.stop', 'terminal.interrupt', 'terminal.input'] as const) {
+    await expect(f.rpc.call(action, { ...input, target: retiredTarget, ...(action === 'terminal.input' ? { expectedByte: 0, dataBase64: 'YQ==' } : {}) }))
+      .rejects.toMatchObject({ code: 'RUN_KIND_MISMATCH' })
+  }
   expect(f.calls.input).not.toHaveBeenCalled(); expect(f.calls.interrupt).not.toHaveBeenCalled(); expect(f.calls.stop).not.toHaveBeenCalled()
   await f.host.client.writeTerminalBytes(f.target.run, 'still-healthy')
   expect((await f.native.client.status(f.run.runId)).state.type).toBe('running')
 })
 
-it('lost Input and Interrupt ACKs remain unknown across original Host reopen and never replay', async () => {
+it('recovers a lost Input ACK through the original Host while a lost Interrupt ACK stays unknown', async () => {
   const f = await fixture(), actualInput = f.originalInput, actualInterrupt = f.originalInterrupt
   f.calls.input.mockImplementationOnce(async (...args) => { await actualInput(...args); throw new core.AgentMuxError('Private input ACK lost', 'PRIVATE_ACK_LOST') })
   const input = { ...f.wire('lost-input'), expectedByte: 0, dataBase64: 'eA==' }, unknownInput = receipt(await f.cli('input', input), 1)
@@ -218,16 +224,23 @@ it('lost Input and Interrupt ACKs remain unknown across original Host reopen and
   expect(unknownSignal).toMatchObject({ outcome: 'unknown', acknowledgement: null })
   expect(receipt(await f.cli('interrupt', signal), 1)).toEqual(unknownSignal)
   expect(receipt(await f.cli('input', input), 1)).toEqual(unknownInput)
-  expect((await f.inspect(input.operationId)).operation).toEqual(unknownInput); expect((await f.inspect(signal.operationId)).operation).toEqual(unknownSignal)
+  const recovered = (await f.inspect(input.operationId)).operation
+  expect(recovered).toMatchObject({
+    operationId: unknownInput.operationId, nativeOperationId: unknownInput.nativeOperationId,
+    outcome: 'applied', diskDurability: 'confirmed',
+    acknowledgement: { kind: 'input', runId: f.run.runId,
+      appliedByteRange: { startByte: 0, endByte: 1 }, acceptedThroughByte: 1 }
+  })
+  expect((await f.inspect(signal.operationId)).operation).toEqual(unknownSignal)
   expect(f.calls.input).toHaveBeenCalledTimes(1); expect(f.calls.interrupt).toHaveBeenCalledTimes(1)
   await f.reopen()
-  expect(receipt(await f.cli('input', input), 1)).toEqual({ ...unknownInput, diskDurability: 'unconfirmed' })
+  expect(receipt(await f.cli('input', input), 1)).toEqual({ ...recovered, diskDurability: 'unconfirmed' })
   expect(receipt(await f.cli('interrupt', signal), 1)).toEqual({ ...unknownSignal, diskDurability: 'unconfirmed' })
   expect(f.calls.input).not.toHaveBeenCalled(); expect(f.calls.interrupt).not.toHaveBeenCalled(); expect(f.calls.stop).not.toHaveBeenCalled()
   expect((await f.native.client.status(f.run.runId)).state.type).toBe('running')
   receipt(await f.cli('input', { ...f.wire('new-explicit-input'), expectedByte: 1, dataBase64: 'eQ==' }))
   receipt(await f.cli('interrupt', f.wire('new-explicit-interrupt')))
-  expect((await f.inspect(input.operationId)).operation).toMatchObject({ outcome: 'unknown' })
+  expect((await f.inspect(input.operationId)).operation).toMatchObject({ outcome: 'applied' })
   expect((await f.inspect(signal.operationId)).operation).toMatchObject({ outcome: 'unknown' })
 })
 
@@ -287,7 +300,7 @@ it('the actual Desktop raw Stop consumer uses the same original Core receipt and
   expect(() => unwrapSessionStopReply(reply)).toThrow('desktop-raw-stop')
 })
 
-it('settles a late original Input ACK after caller cancellation without replay or blocking unrelated Agent input', async () => {
+it('recovers an applied Input while the cancelled caller is still awaiting its ACK', async () => {
   const f = await fixture(), input = { ...f.wire('late-original-input'), expectedByte: 0, dataBase64: 'eg==' }
   let release!: () => void, enter!: () => void
   const held = new Promise<void>(resolve => { release = resolve }), entered = new Promise<void>(resolve => { enter = resolve })
@@ -296,10 +309,33 @@ it('settles a late original Input ACK after caller cancellation without replay o
   const caller = new AbortController(), sent = f.rpc.call('terminal.input', input, { signal: caller.signal }).catch(error => error)
   await entered; caller.abort(new Error('Private CLI reader cancelled'))
   expect(await sent).toBeInstanceOf(Error)
-  expect((await f.inspect(input.operationId)).operation).toMatchObject({ phase: 'dispatching', outcome: 'unknown' })
+  expect((await f.inspect(input.operationId)).operation).toMatchObject({ phase: 'settled', outcome: 'applied' })
   await f.host.client.writeAgent({ agentSessionId: f.agent.agentSessionId, expectedRun: f.agent.run, data: 'unrelated-still-healthy', source: 'user' })
   release()
   await vi.waitFor(async () => expect((await f.inspect(input.operationId)).operation).toMatchObject({ phase: 'settled', outcome: 'applied', acknowledgement: { appliedByteRange: { startByte: 0, endByte: 1 } } }), { timeout: 5000 })
+  expect(f.calls.input).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the recovered Native receipt when the original dispatch reports a late error', async () => {
+  const f = await fixture(), input = { ...f.wire('receipt-before-late-error'), expectedByte: 0, dataBase64: 'eA==' }
+  let release!: () => void, enter!: () => void
+  const held = new Promise<void>(resolve => { release = resolve }), entered = new Promise<void>(resolve => { enter = resolve })
+  f.calls.input.mockImplementationOnce(async (...args) => {
+    await f.originalInput(...args)
+    enter()
+    await held
+    throw new core.AgentMuxError('Private late ACK loss', 'PRIVATE_ACK_LOST')
+  })
+  const sent = f.rpc.call('terminal.input', input)
+  let observed
+  try {
+    await Promise.race([entered, sent])
+    observed = (await f.inspect(input.operationId)).operation
+    expect(observed).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed',
+      acknowledgement: { appliedByteRange: { startByte: 0, endByte: 1 } } })
+  } finally { release() }
+  expect(await sent).toEqual(observed)
+  expect((await f.inspect(input.operationId)).operation).toEqual(observed)
   expect(f.calls.input).toHaveBeenCalledTimes(1)
 })
 

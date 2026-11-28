@@ -68,9 +68,17 @@ it.each(['before-write', 'after-write'] as const)(
       const query = { hostId: target.hostId, run: target.run, runtimeId: target.runtimeId, operationId: original.operationId }
       const inspected = await reconnected.call('terminal.operation.inspect', query)
       expect(inspected.operation).toMatchObject({
-        operationId: original.operationId, nativeOperationId: originalReceipt.nativeOperationId, target,
-        outcome: 'unknown', acknowledgement: null
+        operationId: original.operationId, nativeOperationId: originalReceipt.nativeOperationId, target
       })
+      if (fault === 'after-write') {
+        expect(inspected.operation).toMatchObject({
+          outcome: 'applied', diskDurability: 'confirmed',
+          acknowledgement: { kind: 'input', runId: run.runId,
+            appliedByteRange: { startByte: 0, endByte: appliedBeforeLoss.length }, acceptedThroughByte: appliedBeforeLoss.length }
+        })
+      } else {
+        expect(inspected.operation).toMatchObject({ outcome: 'unknown', acknowledgement: null })
+      }
       const cli = await runCompiledObjectCli([
         '--endpoint', 'unix:' + scope.socketPath, 'terminal', 'operation', 'inspect', '--host', target.hostId,
         '--runtime', target.runtimeId, '--run', run.runId, '--operation-id', original.operationId
@@ -81,6 +89,16 @@ it.each(['before-write', 'after-write'] as const)(
       const final = await reconnected.call('terminal.inspect', { target })
       expect(final.run).toMatchObject({ pid: terminal.run.pid, state: 'running', acceptedInputBytes: cursor })
       expect(await until(output, value => value.includes(laterInput), 'subsequent PTY input')).toBe('ready:' + appliedBeforeLoss + laterInput)
+
+      if (fault === 'after-write') {
+        await scope.restart()
+        const cold = await connect()
+        try {
+          await scope.stopNativeDaemon()
+          const persisted = await cold.call('terminal.operation.inspect', query)
+          expect(persisted.operation).toEqual({ ...inspected.operation, diskDurability: 'unconfirmed' })
+        } finally { await cold.dispose() }
+      }
     } finally {
       await reconnected.dispose()
     }
