@@ -16,11 +16,20 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
       code = code.replace(anchor, anchor + '\n    return false')
     }
     const paneInverse = process.env.AGENTMUX_PANE_NOTIFICATION_INVERSE
-    if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts' && paneInverse) {
-      assert.equal(paneInverse, 'admit-composer-drafts')
-      const anchor = 'sessionPane: paneSessionFacts'
-      assert.equal(code.split(anchor).length - 1, 1)
-      code = code.replace(anchor, 'sessionPane: sessionFacts')
+    if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts') {
+      const check = 'const previousSession = (before ??= sessionPresentationById(previous.sessions)).get(id)'
+      assert.equal(code.split(check).length - 1, 1)
+      code = code.replace(check, ';(globalThis as any).__agentmuxSessionNotificationCheck?.(id)\n      ' + check)
+      if (paneInverse === 'scan-all-sessions') {
+        const admission = 'const owner = sessionPresentationReplacementOwner(previous.sessions, current.sessions)'
+        assert.equal(code.split(admission).length - 1, 1)
+        code = code.replace(admission, 'const owner = undefined')
+      } else if (paneInverse) {
+        assert.equal(paneInverse, 'admit-composer-drafts')
+        const anchor = 'sessionPane: paneSessionFacts'
+        assert.equal(code.split(anchor).length - 1, 1)
+        code = code.replace(anchor, 'sessionPane: sessionFacts')
+      }
     }
     const speakerInverse = process.env.AGENTMUX_PANE_SPEAKER_INVERSE
     if (speakerInverse) assert.ok(['restore-imperative-metadata', 'forget-project-membership'].includes(speakerInverse))

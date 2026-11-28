@@ -18,6 +18,7 @@ import { rendererPerformance } from '../src/renderer/src/lib/renderer-performanc
 import * as topics from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
@@ -29,10 +30,17 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({
 }) => <div data-pty-paint data-pane-autofocus={String(autoFocus)} data-pane-observed-at={session.status.observedAt} /> }))
 const dom = composerDOM()
 const speakerMetadataReads = { count: 0 }
+const sessionNotificationChecks: string[] = []
 const speakerFixtureCleanup: Array<() => unknown | Promise<unknown>> = []
-beforeEach(() => { speakerMetadataReads.count = 0; vi.stubGlobal('__agentmuxConversationSpeakerMetadataRead', () => speakerMetadataReads.count++) })
+beforeEach(() => {
+  speakerMetadataReads.count = 0
+  sessionNotificationChecks.length = 0
+  vi.stubGlobal('__agentmuxConversationSpeakerMetadataRead', () => speakerMetadataReads.count++)
+  vi.stubGlobal('__agentmuxSessionNotificationCheck', (id: string) => sessionNotificationChecks.push(id))
+})
 afterEach(async () => {
   Reflect.deleteProperty(globalThis, '__agentmuxConversationSpeakerMetadataRead')
+  Reflect.deleteProperty(globalThis, '__agentmuxSessionNotificationCheck')
   if (speakerFixtureCleanup.length) { await dom.render(null); for (const close of speakerFixtureCleanup.splice(0).reverse()) await close() }
 })
 const browser = { id: 'browser', browserId: 'browser', kind: 'browser' as const,
@@ -84,7 +92,9 @@ for (const count of [1, 32, 100]) it(`production mounted ${count} retained Pane/
   expect(editors).toHaveLength(count)
   expect(editors[0]!.textContent).toBe('Draft retained-0')
   const before = checks()
+  sessionNotificationChecks.length = 0
   await unrelatedUpdates()
+  expect(sessionNotificationChecks, 'an event with no mounted consumer checks no retained row').toEqual([])
   const after = checks()
   expect(after, JSON.stringify({ count, before, after })).toEqual(before)
   expect(useAppStore.getState().sessions.find(session => session.id === 'unrelated')?.status.state).toBe('working')
@@ -129,6 +139,7 @@ it('hidden working observations advance the original clock without committing ei
   expect(editor?.textContent).toBe('Original input draft')
   expect(dom.container.querySelector('button[aria-label="Interrupt the current turn"]')).not.toBeNull()
   const before = rendererPerformance.snapshot().consumers
+  sessionNotificationChecks.length = 0
   const started = performance.now()
   for (let index = 1; index <= 8; index++) await publish(index)
   const elapsedMs = performance.now() - started
@@ -137,7 +148,8 @@ it('hidden working observations advance the original clock without committing ei
     paneCommits: after.sessionPane.hidden.commits - before.sessionPane.hidden.commits,
     composerChecks: after.composer.hidden.checks - before.composer.hidden.checks,
     composerCommits: after.composer.hidden.commits - before.composer.hidden.commits }
-  console.log('HIDDEN_WORKING_COST ' + JSON.stringify({ events: 8, panes: 32, elapsedMs, ...changes }))
+  console.log('HIDDEN_WORKING_COST ' + JSON.stringify({ events: 8, panes: 32, elapsedMs, sessionRowsChecked: sessionNotificationChecks.length, ...changes }))
+  expect(sessionNotificationChecks).toEqual(Array.from({ length: 8 }, () => session.id))
   expect(useAppStore.getState().sessions[0]?.status.observedAt).toBe(start + 8)
   expect(useAppStore.getState().sessions[0]?.control).toBe(session.control)
   expect(changes, 'ordinary clock updates must not check or commit a hidden Pane or Composer')
@@ -153,6 +165,28 @@ it('hidden working observations advance the original clock without committing ei
   expect(checks().commits).toBeGreaterThan(beforeWaiting.commits)
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(dom.draft(session.id)).toBe('Original input draft')
+})
+
+it('compares the published collection when a Session replacement skips its predecessor', async () => {
+  const first = composerSession('first-replacement'), second = composerSession('second-replacement')
+  const original = [first, second]
+  useAppStore.setState({ sessions: original })
+  function Status({ id }: { id: string }) {
+    const scope = useMemo(() => ({ sessionIds: [id], navigation: false }), [id])
+    const status = useObservedAppStore('sessionPane', true, scope, state => state.sessions.find(session => session.id === id)?.status.state)
+    return <output data-owner={id}>{status}</output>
+  }
+  await dom.render(<><Status id={first.id} /><Status id={second.id} /></>)
+  const working = replaceSessionPresentation(original, first, { ...first, status: { ...first.status, state: 'working' } })
+  const waiting = replaceSessionPresentation(working, second, { ...second, status: { ...second.status, state: 'waiting' } })
+  sessionNotificationChecks.length = 0
+  await act(async () => useAppStore.setState({ sessions: waiting }))
+  expect(sessionNotificationChecks).toEqual([first.id, second.id])
+  expect(dom.container.querySelector(`[data-owner="${first.id}"]`)?.textContent).toBe('working')
+  expect(dom.container.querySelector(`[data-owner="${second.id}"]`)?.textContent).toBe('waiting')
+  await act(async () => useAppStore.setState({ sessions: original }))
+  expect(dom.container.querySelector(`[data-owner="${first.id}"]`)?.textContent).toBe(first.status.state)
+  expect(dom.container.querySelector(`[data-owner="${second.id}"]`)?.textContent).toBe(second.status.state)
 })
 
 it('reads only the edited Composer scope and refreshes all changed drafts on full replacement', async () => {
