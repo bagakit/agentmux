@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -75,6 +75,24 @@ export async function sealColdRuntimeDirectory(directory) {
     await confirmLease(path, owner)
     return result
   } finally { await owner.file.close() }
+}
+
+/** Detach the exact uninstalled copy while the Native exchange lock still holds. */
+export async function discardColdRuntimeCopy(directory, expectedSeal) {
+  const owner = await lease(directory)
+  let detached
+  try {
+    assert(await seal(directory) === expectedSeal,
+      'The cancelled conversion differs from the prepared copy and has been retained.')
+    detached = await mkdtemp(join(dirname(directory), '.repair-discard-'))
+    await confirmLease(directory, owner)
+    await rename(directory, join(detached, 'state'))
+  } finally {
+    try { await owner.file.close() }
+    finally {
+      if (detached) await rm(detached, { recursive: true })
+    }
+  }
 }
 
 /** Read the Native database's versioned metadata without letting SQLite create

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readFile, realpath, rm, rmdir, unlink } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, rmdir, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -125,10 +125,8 @@ async function discardPreparedReview(operationId, reviewFile, expectedDigest) {
   await confirmPrivateDirectory(staged)
   const operation = await lstat(directory).catch(error => { if (error.code !== 'ENOENT') throw error })
   assert(!operation, 'Inspect the original Runtime repair before discarding its conversion.')
-  const { sealColdRuntimeDirectory } = await import('./package-cold-runtime-conversion.mjs')
-  assert(await sealColdRuntimeDirectory(staged) === conversion.target.stateSha256,
-    'The cancelled conversion differs from the prepared copy and has been retained.')
-  await rm(staged, { recursive: true })
+  const { discardColdRuntimeCopy } = await import('./package-cold-runtime-conversion.mjs')
+  await discardColdRuntimeCopy(staged, conversion.target.stateSha256)
   await unlink(path)
   await rmdir(review)
 }
