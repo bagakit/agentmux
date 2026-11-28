@@ -3250,7 +3250,8 @@ describe('RuntimeController configuration transaction', () => {
     })
   })
 
-  it('scans only new original snapshot tail for color queries, preserving a split prefix and excluding seed or already answered bytes', async () => {
+  it.each(['contiguous', 'live-gap', 'replay-gap'] as const)(
+    'answers color queries only across matching original byte ranges (%s)', async boundary => {
     const controller=await configuredController()
     controller.setTerminalViewColors({foreground:'#ffffff',background:'#000000'})
     const client=runtimeFixture.FakeClient.instances[0]!
@@ -3262,18 +3263,38 @@ describe('RuntimeController configuration transaction', () => {
       evidence:{source:'terminal-output',observedAt:_reshape_fixtureEpoch(0, 0, 1),outputByteRange:{startByte:100,endByte:afterByte}}} satisfies AgentMuxClientEvent)
     await vi.waitFor(()=>expect(client.writeAgent).toHaveBeenCalledExactlyOnceWith({ agentSessionId: 'agent-1', expectedRun: { runId: 'run-1' }, source: 'terminal-protocol', data: '\x1b]11;rgb:0000/0000/0000\x1b\\' }))
     client.writeAgent.mockClear()
-    const data=old+'?'
-    const beforeTerminator=100+Buffer.byteLength(data)
-    client.eventListener?.({type:'terminal-snapshot',agentSessionId:'agent-1',afterByte,
-      run:{runId:'run-1',kind:'agent',providerId:'codex',executorId:'codex',agentSessionId:'agent-1',workspacePath:_hygiene_fixturePath("repo"),
-        pid:123,state:'running',cols:80,rows:24,observedAt:_reshape_fixtureEpoch(0, 0, 2),latestOutputBytes:beforeTerminator+1,acceptedInputBytes:0},
-      terminal:{type:'basic-vt',checkpoint:{runId:'run-1',throughByte:100,resizeRevision:0,size:{cols:80,rows:24}},
-        restoreBytes:Buffer.from('\x1b]10;?\x07'),resizes:[]},gap:null,resizeRevision:0,
-      replay:[
-        {type:'data',runId:'run-1',startByte:100,endByte:beforeTerminator,data,dataBytes:Buffer.from(data)},
-        {type:'data',runId:'run-1',startByte:beforeTerminator,endByte:beforeTerminator+1,data:'\x07',dataBytes:Buffer.from('\x07')}
-      ]} satisfies AgentMuxClientEvent)
-    await vi.waitFor(()=>expect(client.writeAgent).toHaveBeenCalledExactlyOnceWith({ agentSessionId: 'agent-1', expectedRun: { runId: 'run-1' }, source: 'terminal-protocol', data: '\x1b]10;rgb:ffff/ffff/ffff\x1b\\' }))
+    const gap = boundary === 'contiguous' ? 0 : 3
+    const completion = '?\x07'
+    const fresh = '\x1b]11;?\x07'
+    const startByte = afterByte + gap
+    const endByte = startByte + completion.length + fresh.length
+    if (boundary === 'live-gap') {
+      const data = completion + fresh
+      client.eventListener?.({ type: 'terminal-output', agentSessionId: 'agent-1', run: { runId: 'run-1' },
+        data, dataBytes: Buffer.from(data), evidence: { source: 'terminal-output',
+          observedAt: _reshape_fixtureEpoch(0, 0, 2), outputByteRange: { startByte, endByte } } })
+    } else {
+      const first = gap ? '?' : old + '?'
+      const firstByte = gap ? startByte : 100
+      const beforeTerminator = firstByte + Buffer.byteLength(first)
+      const suffix = '\x07' + fresh
+      client.eventListener?.({ type: 'terminal-snapshot', agentSessionId: 'agent-1', afterByte,
+        run: { runId: 'run-1', kind: 'agent', providerId: 'codex', executorId: 'codex', agentSessionId: 'agent-1',
+          workspacePath: _hygiene_fixturePath("repo"), pid: 123, state: 'running', cols: 80, rows: 24,
+          observedAt: _reshape_fixtureEpoch(0, 0, 2), latestOutputBytes: endByte, acceptedInputBytes: 0, nativeService: null },
+        terminal: { type: 'basic-vt', checkpoint: { runId: 'run-1', throughByte: 100, resizeRevision: 0, size: { cols: 80, rows: 24 } },
+          restoreBytes: Buffer.from('\x1b]10;?\x07'), resizes: [] },
+        gap: gap ? { requestedAfterByte: afterByte, firstAvailableByte: startByte } : null, resizeRevision: 0,
+        replay: [
+          { type: 'data', runId: 'run-1', startByte: firstByte, endByte: beforeTerminator, data: first, dataBytes: Buffer.from(first) },
+          { type: 'data', runId: 'run-1', startByte: beforeTerminator, endByte, data: suffix, dataBytes: Buffer.from(suffix) }
+        ] } satisfies AgentMuxClientEvent)
+    }
+    const foreground = '\x1b]10;rgb:ffff/ffff/ffff\x1b\\'
+    const background = '\x1b]11;rgb:0000/0000/0000\x1b\\'
+    await vi.waitFor(() => expect(client.writeAgent).toHaveBeenCalled())
+    expect(client.writeAgent.mock.calls.map(([input]) => input.data)).toEqual(
+      boundary === 'contiguous' ? [foreground + background] : [background])
   })
 
   it('shares one retained Run Attachment across concurrent Desktop View leases', async () => {
