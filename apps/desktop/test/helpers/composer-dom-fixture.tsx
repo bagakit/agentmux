@@ -47,7 +47,19 @@ export function composerDOM(options?: { agentInformation?: boolean }) {
     useAppStore.setState(initial, true)
     vi.restoreAllMocks()
   })
+  const editor = () => {
+    const input = container.querySelector<HTMLElement>('[role="textbox"]')
+    if (!input) throw new Error('Expected a mounted Composer editor')
+    return input
+  }
+  async function press(key: string, options: KeyboardEventInit = {}, target = editor()) {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
+    await act(async () => { target.dispatchEvent(event) })
+    return event
+  }
   return {
+    editor,
+    press,
     get container() { return container },
     render: async (element: ReactNode) => { await act(async () => root.render(element)) },
     click: async (selector: string) => {

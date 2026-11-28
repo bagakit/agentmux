@@ -7,12 +7,7 @@ import { composerDOM } from './helpers/composer-dom-fixture'
 import { KeyboardShortcutsPane } from '../src/renderer/src/components/settings/KeyboardShortcutsPane'
 
 const dom = composerDOM()
-const editor = () => dom.container.querySelector<HTMLElement>('[role="textbox"]')!
-async function press(key: string, options: KeyboardEventInit = {}, target = editor()) {
-  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options })
-  await act(async () => { target.dispatchEvent(event) })
-  return event
-}
+const { editor, press } = dom
 
 it('real shared editor keeps ordinary sending, immediate steering, IME and native newline distinct', async () => {
   const submit = vi.fn(), queue = vi.fn(), interrupt = vi.fn(), changed = vi.fn()
@@ -53,7 +48,7 @@ it('real shared editor routes arrows to suggestions first and otherwise to this 
   await press('ArrowUp', {}, document.activeElement as HTMLElement)
   expect(document.activeElement?.textContent).toContain('/retry')
   await press('Enter', {}, document.activeElement as HTMLElement)
-  expect(select).toHaveBeenCalledWith('/retry', 'command'); expect(submit).not.toHaveBeenCalled(); expect(history).not.toHaveBeenCalled()
+  expect(select).toHaveBeenCalledExactlyOnceWith('/retry', 'command', { text: '/retry', description: 'Retry' }); expect(submit).not.toHaveBeenCalled(); expect(history).not.toHaveBeenCalled()
   await press('Escape')
   expect(dom.container.querySelector('[role="listbox"]')).toBeNull()
   expect(document.activeElement).toBe(editor())
@@ -83,8 +78,8 @@ it('real shared editor expands a keyword at the caret and leaves normal Tab focu
   input.focus()
   await act(async () => { input.editor.commands.setTextSelection(input.editor.state.doc.content.size - 1) })
   expect((await press('Tab')).defaultPrevented).toBe(true)
-  expect(change).toHaveBeenCalledWith('expanded prompt')
-  expect(select).toHaveBeenCalledWith('review', 'keyword')
+  expect(change).toHaveBeenCalledWith('expanded prompt ')
+  expect(select).toHaveBeenCalledExactlyOnceWith('review', 'keyword', expect.objectContaining({ text: 'review' }))
   await dom.render(<AgentComposer value="ordinary" onChange={change} disabled={false} placeholder="Message" />)
   expect((await press('Tab')).defaultPrevented).toBe(false)
 })
@@ -94,7 +89,9 @@ it('both the global inventory and the filtered Message Tool settings render the 
   expect(dom.container.querySelector('[data-shortcut-group="message-tool"] h3')?.textContent).toBe('Message Tool')
   const binding = (id: string) => dom.container.querySelector(`[data-binding-id="${id}"]`)!
   expect([...binding('message-tool.send').querySelectorAll('kbd')].map(key => key.textContent)).toEqual(['Enter'])
-  expect(binding('message-tool.send-immediately').textContent).toContain('Does not interrupt')
+  const direct = COMPOSER_KEYBOARD_BINDINGS.find(item => item.id === 'message-tool.send-immediately')!
+  expect(direct.description).toContain('native policy')
+  expect(binding(direct.id).textContent).toContain(direct.description)
   expect(binding('message-tool.previous').textContent).toContain('this Agent’s history')
   await dom.render(<KeyboardShortcutsPane group="message-tool" />)
   expect(dom.container.querySelectorAll('[data-binding-id]')).toHaveLength(7)
@@ -102,7 +99,7 @@ it('both the global inventory and the filtered Message Tool settings render the 
   expect(dom.container.querySelector('[data-shortcut-group="terminal"]')).toBeNull()
   const search = dom.container.querySelector<HTMLInputElement>('input[aria-label="Find a command or shortcut"]')!
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'steer')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'native policy')
     search.dispatchEvent(new Event('input', { bubbles: true }))
   })
   expect([...dom.container.querySelectorAll<HTMLElement>('[data-binding-id]')].map(row => row.dataset.bindingId)).toEqual(['message-tool.send-immediately'])
