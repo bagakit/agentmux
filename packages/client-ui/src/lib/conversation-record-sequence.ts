@@ -11,29 +11,27 @@ export type ConversationSequenceEntry =
 export type ConversationRecordSequenceRow = ConversationSequenceEntry
   | { kind: 'process'; id: string; records: readonly ConversationRecord[]; entries: readonly ConversationSequenceEntry[] }
 export type ConversationSequence = { rows: readonly ConversationRecordSequenceRow[]; groups: ReadonlyMap<string, string> }
-export type ConversationProcessIndex = { head: string; first: string; groups: readonly string[]; steps: number }
+type IndexMember = { id: string; count: number; recordCount: number; loaded?: boolean }
+export type ConversationProcessIndex = { head: string; first: string; groups: readonly string[]; steps: number; loaded?: boolean }
 
 /** A visible index groups headings only. Each member keeps its own original read and placement. */
 export function indexConversationProcessGroups(rows: ConversationSequence['rows'], previous: ReadonlyMap<string, ConversationProcessIndex>,
-  eligible: (insertion: ConversationSequenceInsertion, group: ConversationProcessGroup) => boolean): ReadonlyMap<string, ConversationProcessIndex> {
+  memberOf: (row: ConversationRecordSequenceRow) => IndexMember | 'hidden' | undefined): ReadonlyMap<string, ConversationProcessIndex> {
   const indices = new Map<string, ConversationProcessIndex>()
-  let groups: string[] = [], steps = 0
+  let groups: string[] = [], steps = 0, recordCount = 0, loaded = false
   function flush() {
     if (groups.length > 1) {
       const first = groups[0]!, members = new Set(groups)
       const head = groups.map(id => previous.get(id)?.head).find(id => id !== undefined && members.has(id)) ?? first
-      const index = { head, first, groups, steps }
+      const index = { head, first, groups, steps: loaded ? recordCount : steps, ...(loaded ? { loaded } : {}) }
       for (const id of groups) indices.set(id, index)
     }
-    groups = []; steps = 0
+    groups = []; steps = 0; recordCount = 0; loaded = false
   }
   for (const row of rows) {
-    const group = row.kind === 'anchor' ? row.insertion.group : undefined
-    if (row.kind !== 'anchor' || !group || group.failureCount || (group.status && group.status !== 'complete') || !eligible(row.insertion, group)) {
-      flush()
-      continue
-    }
-    groups.push(group.id); steps += group.count
+    const member = memberOf(row)
+    if (!member) flush()
+    else if (member !== 'hidden') { groups.push(member.id); steps += member.count; recordCount += member.recordCount; loaded ||= member.loaded === true }
   }
   flush()
   return indices

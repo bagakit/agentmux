@@ -6,12 +6,15 @@ export function conversationMetricsLabel({ metrics }: ConversationMetricsObserva
   return metrics.scope === 'turn' ? '本轮用量' : '本次响应用量'
 }
 
-export function ConversationMetricsInline({ observation }: { observation: ConversationMetricsObservation }) {
+export function ConversationMetricsInline({ observation, compact = false }: { observation: ConversationMetricsObservation; compact?: boolean }) {
   const { durationMs, usage } = observation.metrics
+  const time = durationMs === undefined ? compact ? null : '耗时未记录' : `用时 ${formatDuration(durationMs)}`
+  const output = usage?.outputTokens === undefined ? compact ? null : '输出用量未记录' : `输出 ${usage.outputTokens.toLocaleString()} tokens`
+  if (!time && !output) return null
   return <span className="conversation-metrics__inline">
-    <span>{durationMs === undefined ? '耗时未记录' : `用时 ${formatDuration(durationMs)}`}</span>
-    <span aria-hidden="true">·</span>
-    <span>{usage?.outputTokens === undefined ? '输出用量未记录' : `输出 ${usage.outputTokens.toLocaleString()} tokens`}</span>
+    {time ? <span>{time}</span> : null}
+    {time && output ? <span aria-hidden="true">·</span> : null}
+    {output ? <span>{output}</span> : null}
   </span>
 }
 

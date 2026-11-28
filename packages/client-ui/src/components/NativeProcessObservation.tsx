@@ -10,17 +10,7 @@ import { SemanticIcon } from '../theme/icons.js'
 import { RecordedStepsCard as WorkflowCard, RecordedToolRow as WorkflowToolRow, RecordedAgentRow as WorkflowAgentRow, type WorkflowObservationStatus, type WorkflowRecordedTime, type RecordedProcessObservation } from './WorkflowObservation.js'
 import { ConversationMetricsDetails, ConversationMetricsInline, conversationMetricsLabel } from './ConversationMetrics.js'
 import type { ConversationRecord } from '../lib/conversation-records.js'
-
-/** The recorded failure flag is enough to expose an issue, never to invent its cause. */
-function recordedFailure(record: Pick<ConversationRecord, 'original'>): boolean {
-  const original = record.original.kind === 'deferred' ? record.original.item : record.original
-  if (original.kind === 'captured') return original.item.status === 'failed'
-  const parts = 'parts' in original ? original.parts : original.item.contentParts
-  const collaboration = 'parts' in original ? original.collaboration : original.item.collaboration
-  return original.item.turnOutcome?.status === 'failed'
-    || collaboration?.kind === 'operation' && collaboration.status === 'failed'
-    || parts.some(part => part.kind === 'tool-result' && part.failed === true)
-}
+import { recordedProcessFailure } from '../lib/conversation-process-members.js'
 
 function recordedStatus(item: Pick<AgentSessionHistoryItem, 'collaboration' | 'turnOutcome'>): WorkflowObservationStatus | undefined {
   const collaboration = item.collaboration
@@ -65,7 +55,7 @@ function groupRecordTime(records: ConversationProcessProps['records']): Workflow
 }
 
 /** Read-only observations over Core records. A native reference is never a Desktop Session. */
-export function NativeProcessObservation({ id, group, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
+export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
   const processId = useId()
   const [localExpanded, setExpanded] = useState(initiallyExpanded ?? !compact)
   const expanded = disclosure?.expanded ?? localExpanded
@@ -100,7 +90,7 @@ export function NativeProcessObservation({ id, group, hideGroupSummary, controls
   const records = sourceRecords.filter(record => !conversationProcessPeer(record))
   const noVisibleProcess = hideGroupSummary || !group && !metrics && !entries.some(entry => entry.kind === 'record' && entry.hasMetrics)
     && !records.some(record => isRecordVisible?.(record) !== false)
-  const failureCount = group?.failureCount ?? records.filter(record => (record.deferred?.records ?? record.records ?? [record]).some(recordedFailure)).length
+  const failureCount = group?.failureCount ?? records.filter(record => (record.deferred?.records ?? record.records ?? [record]).some(recordedProcessFailure)).length
   const items = records.flatMap(record => record.original.kind === 'native' ? [record.original.item] : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? [{ ...record.original.item.item, ...(record.original.item.collaboration ? { collaboration: record.original.item.collaboration } : {}) }] : [])
   const anchored = layout.some(entry => entry.kind !== 'record' || conversationProcessPeer(entry.record))
   const nativeOnly = !group && records.every(record => record.source.kind === 'native')
@@ -124,9 +114,10 @@ export function NativeProcessObservation({ id, group, hideGroupSummary, controls
     : firstTool?.kind === 'tool-call' ? firstTool.name : header?.item.title
   const observation: RecordedProcessObservation = { id, label: metrics ? conversationMetricsLabel(metrics) : compact ? '执行过程' : 'Process', stepCount: group?.count ?? records.length, ...(!group ? { countUnit: 'records' as const } : {}),
     ...(title ? { title } : {}),
-    ...(metrics ? { metrics: <ConversationMetricsInline observation={metrics} /> } : {}),
+    ...(metrics ? { metrics: <ConversationMetricsInline observation={metrics} compact={indexMember === true} /> } : {}),
     ...(status ? { status } : {}), ...(recordedTime ? { recordedTime } : {}) }
   return <div className={compact ? 'native-process-observation native-process-observation--compact' : 'native-process-observation'} data-no-visible-process={noVisibleProcess || undefined}><WorkflowCard compact={compact} observation={observation} actions={actions}
+    subordinate={indexMember}
     keepContentVisible={anchored} expanded={expanded} onExpandedChange={open => { if (open) setReadOnce(true); setExpanded(open); disclosure?.onExpandedChange(open) }}
     notice={failureCount > 0 ? <p className="native-process-observation__issue" role="status">
       <SemanticIcon name="status.failed" size={12} />
@@ -144,7 +135,7 @@ export function NativeProcessObservation({ id, group, hideGroupSummary, controls
       const members = grouped.get(key), common = members && shared.get(members)
       const bodyId = `${processId}-${encodeURIComponent(key)}`
       const stepDisclosure = common && members ? { ...common.disclosure, stepGroup: {
-        headerHidden: members[0] !== key && !recordedFailure(record), bodyId,
+        headerHidden: members[0] !== key && !recordedProcessFailure(record), bodyId,
         controls: common.controls
       } } : disclosure
       return <div key={key} className="native-process-observation__step" hidden={!expanded || !visible && !entry.hasMetrics} inert={!expanded || !visible && !entry.hasMetrics}>{item ? renderRecord(record, body =>

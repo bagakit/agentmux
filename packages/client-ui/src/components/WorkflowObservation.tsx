@@ -21,6 +21,7 @@ type ObservationProps = {
   observation: RecordedProcessObservation
   actions?: ReactNode
   compact?: boolean
+  subordinate?: boolean | undefined
   /** Anchored originals stay mounted; their owner hides individual process entries. */
   keepContentVisible?: boolean
   expanded: boolean
@@ -68,7 +69,7 @@ export function WorkflowStatusGlyph({ status, size = 12, recorded = false }: { s
     size={size} animation={status === 'running' && !recorded ? 'work' : 'none'} className={`wf-ico wf-ico--${status}`} />
 }
 
-export function RecordedStepsCard({ observation, compact = false, keepContentVisible = false, expanded, onExpandedChange, notice, actions, children }: ObservationProps) {
+export function RecordedStepsCard({ observation, compact = false, subordinate, keepContentVisible = false, expanded, onExpandedChange, notice, actions, children }: ObservationProps) {
   const contentId = useId()
   const body = useRef<HTMLDivElement>(null)
   const [readOnce, setReadOnce] = useState(expanded)
@@ -80,6 +81,8 @@ export function RecordedStepsCard({ observation, compact = false, keepContentVis
   }, [userDisclosure, expanded])
   if (observation.stepCount === 0) return null
   const { recordedTime, status } = observation
+  const count = `${observation.stepCount} ${compact ? observation.countUnit === 'records' || observation.metrics ? subordinate ? '条记录' : '条已加载记录' : '步'
+    : observation.countUnit === 'records' || observation.metrics ? 'loaded records' : 'steps'}`
   const description = [recordedTime ? `${recordedTime.from} – ${recordedTime.to} · ${recordedTime.offset}` : '',
     status === undefined && !observation.metrics ? compact ? '状态未记录' : 'Status not recorded' : ''].filter(Boolean).join(' · ')
   return <article className="wf-card wf-card--observation" data-observation-id={observation.id} data-status={status}
@@ -87,17 +90,18 @@ export function RecordedStepsCard({ observation, compact = false, keepContentVis
     <div className="wf-observation__header">
     <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-compact={compact || undefined} data-open={expanded ? '' : undefined}
       aria-expanded={expanded} aria-controls={contentId}
+      aria-label={subordinate && !observation.metrics && observation.label ? `${observation.label} · ${count}` : undefined}
       title={description || undefined}
       aria-description={description || undefined}
       onClick={() => { setUserDisclosure(!expanded); onExpandedChange(!expanded) }}>
-      <span className="log-fold__node" aria-hidden="true"><SemanticIcon name={compact ? 'navigation.down' : 'navigation.disclosure'} size={compact ? 10 : 12} className="wf-chev log-fold__chevron" /></span>
+      <span className="log-fold__node" aria-hidden="true"><SemanticIcon name={compact ? 'navigation.down' : 'navigation.disclosure'} size={compact ? 8 : 12} className="wf-chev log-fold__chevron" /></span>
       <span className="log-fold__label">
-        {observation.label ? <span className="wf-observation__label">{observation.label}</span> : null}
+        {observation.label && (!subordinate || observation.metrics) ? <span className="wf-observation__label">{observation.label}</span> : null}
         {recordedTime && !compact ? <span className="log-fold__time" title={recordedTime.offset}>
           <span>{recordedTime.from}</span><span aria-hidden="true">–</span><span>{recordedTime.to}</span>
         </span> : null}
         {observation.metrics}
-        <span className="log-fold__steps">{observation.stepCount} {compact ? observation.countUnit === 'records' || observation.metrics ? '条已加载记录' : '步' : observation.countUnit === 'records' || observation.metrics ? 'loaded records' : 'steps'}</span>
+        {!subordinate || !observation.metrics ? <span className="log-fold__steps">{count}</span> : null}
         {observation.elapsed ? <span className="log-fold__elapsed">{observation.elapsed}</span> : null}
         {status === 'running' ? <span className="wf-chip" title="Last recorded operation status"><WorkflowStatusGlyph status="running" recorded />Recorded running</span> : null}
         {status === 'interrupted' ? <span className="wf-chip"><WorkflowStatusGlyph status="interrupted" recorded />Interrupted</span> : null}

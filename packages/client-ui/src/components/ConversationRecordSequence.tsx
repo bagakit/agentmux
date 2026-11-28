@@ -6,7 +6,7 @@ import { conversationPresentationKey, conversationProcessPeer, indexConversation
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { projectConversationMetrics, type ConversationMetricsObservation } from '../lib/conversation-metrics.js'
 import { ConversationMetrics } from './ConversationMetrics.js'
-import { processMembers } from '../lib/conversation-process-members.js'
+import { processMembers, recordedProcessFailure } from '../lib/conversation-process-members.js'
 import { SemanticIcon } from '../theme/icons.js'
 export type { ConversationProcessMember } from '../lib/conversation-process-members.js'
 
@@ -15,6 +15,7 @@ export type ConversationRecordRenderer = (record: ConversationRecord, wrapBody?:
 export type ConversationProcessProps = {
   id: string
   group?: ConversationProcessGroup
+  indexMember?: boolean | undefined
   hideGroupSummary?: boolean
   controls?: ReactNode
   /** Explicit host disclosure; record position never implies a live execution state. */
@@ -61,11 +62,36 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
 }) {
   const [disclosure, setDisclosure] = useState<{ source: string; groups: ReadonlyMap<string, boolean>; steps: ReadonlyMap<string, boolean> }>({ source: sourceKey, groups: new Map(), steps: new Map() })
   const [indexDisclosure, setIndexDisclosure] = useState<{ source: string; open: ReadonlySet<string> }>({ source: sourceKey, open: new Set() })
+  const [focusedProcess, setFocusedProcess] = useState<string | null>(null)
   const previousIndices = useRef<{ source: string; indices: ReadonlyMap<string, ConversationProcessIndex> } | null>(null)
+  const nativeItem = (record: ConversationRecord) => record.original.kind === 'native' ? record.original.item
+    : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? record.original.item.item : undefined
+  const metrics = projectConversationMetrics(records.flatMap(record => {
+    const item = nativeItem(record)
+    return item ? [item] : []
+  }))
+  function recordVisible(record: ConversationRecord) {
+    const item = nativeItem(record)
+    return isRecordVisible?.(record) !== false || !!item && (metrics.has(item.id) || !!item.metricsDiagnostic || !!item.turnOutcomeDiagnostic)
+  }
+  const hasVisiblePeer = (insertion: ConversationSequenceInsertion) => insertion.peers?.some(peer =>
+    peer.boundary || peer.before.length > 0 || isRecordVisible?.(peer.record) !== false)
   const indices = indexConversationProcessGroups(sequence.rows,
-    previousIndices.current?.source === sourceKey ? previousIndices.current.indices : new Map(),
-    (insertion, group) => groupVisible?.(group.id) !== false && !groupPinned?.(group.id) && !insertion.peers?.some(peer =>
-      peer.boundary || peer.before.length > 0 || isRecordVisible?.(peer.record) !== false))
+    previousIndices.current?.source === sourceKey ? previousIndices.current.indices : new Map(), row => {
+      if (!renderProcess) return
+      if (row.kind === 'record') return recordVisible(row.record) ? undefined : 'hidden'
+      if (row.kind === 'anchor' && row.insertion.group) {
+        const { group } = row.insertion
+        if (hasVisiblePeer(row.insertion) || groupPinned?.(group.id) || group.failureCount || group.status && group.status !== 'complete') return
+        return groupVisible?.(group.id) === false ? 'hidden' : { id: group.id, count: group.count, recordCount: group.recordCount }
+      }
+      if (row.kind !== 'process') return
+      if (row.entries.some(entry => entry.kind !== 'record') || groupPinned?.(row.id)) return
+      const visible = row.records.filter(recordVisible)
+      if (!visible.length) return 'hidden'
+      if (visible.some(record => conversationProcessPeer(record) || recordNeedsAttention(record))) return
+      return { id: row.id, count: visible.length, recordCount: visible.length, loaded: true }
+    })
   useLayoutEffect(() => { previousIndices.current = { source: sourceKey, indices } }, [sourceKey, indices])
   const openIndices = new Set<string>()
   if (indexDisclosure.source === sourceKey) for (const [id, index] of indices) {
@@ -87,8 +113,10 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
     setIndexDisclosure(previous => {
       if (previous.source !== sourceKey) return { source: sourceKey, open: new Set() }
       if (!previous.open.size) return previous
-      const open = new Set(sequence.rows.flatMap(row => row.kind === 'anchor' && row.insertion.group && previous.open.has(row.insertion.group.id)
-        ? [row.insertion.group.id] : []))
+      const open = new Set(sequence.rows.flatMap(row => {
+        const id = row.kind === 'process' ? row.id : row.kind === 'anchor' ? row.insertion.group?.id : undefined
+        return id && previous.open.has(id) ? [id] : []
+      }))
       return open.size === previous.open.size ? previous : { source: sourceKey, open }
     })
   }, [sourceKey, sequence.rows])
@@ -117,6 +145,7 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
     const row = sequence.rows.find(row => row.kind === 'process' && row.records.some(record => conversationPresentationKey(record) === locatedRecordId))
     if (!row || row.kind !== 'process') return
     located.current = key
+    revealIndex(row.id)
     disclose(row.records.map(conversationPresentationKey), true, 'groups')
     disclose([locatedRecordId], true, 'steps')
   }, [locatedRecordId, sourceKey, sequence])
@@ -129,8 +158,6 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
       return groups.size === previous.groups.size && steps.size === previous.steps.size ? previous : { source: sourceKey, groups, steps }
     })
   }, [records, sourceKey])
-  // Metrics belong to exact native records; this is a leaf adaptation, never ordering.
-  const metrics = projectConversationMetrics(records.flatMap(record => record.original.kind === 'native' ? [record.original.item] : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? [record.original.item.item] : []))
   const renderOne = (record: ConversationRecord, wrapBody?: (body: ReactNode) => ReactNode,
     disclosure?: NonNullable<ConversationProcessProps['disclosure']>, showDiagnostic = true, showMetrics = true) => {
     const item = record.original.kind === 'native' ? record.original.item : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? record.original.item.item : undefined
@@ -143,6 +170,22 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   const anchors = new Map(insertions.map(entry => [entry.key, entry]))
   const renderAnchor = (key: string) => <div key={JSON.stringify(['anchor', key])} data-conversation-layout-key={JSON.stringify(['anchor', key])}>{anchors.get(key)?.content}</div>
   const renderBoundary = () => <div key={JSON.stringify([sourceKey, 'boundary'])} data-conversation-layout-key={JSON.stringify(['anchor', 'history-boundary'])}>{recordBoundary?.content}</div>
+  const renderIndexed = (id: string, original: ReactNode) => {
+    const index = indices.get(id)
+    if (!index || index.first !== id) return original
+    const expanded = openIndices.has(index.head)
+    const indexKey = JSON.stringify(['process-index', index.head])
+    return [<div key={indexKey} className="wf-card wf-card--observation" data-conversation-layout-key={indexKey} data-conversation-process-index="">
+      <div className="wf-observation__header">
+        <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-compact="true" aria-expanded={expanded}
+          onClick={() => setIndexOpen(index.groups, !expanded)}>
+          <span className="log-fold__node" aria-hidden="true"><SemanticIcon name="navigation.down" size={8} className="wf-chev log-fold__chevron" /></span>
+          <span className="log-fold__label"><span className="wf-observation__label">执行过程</span>
+            <span className="log-fold__steps">{index.groups.length} 段 · {index.steps} {index.loaded ? '条记录' : '步'}</span></span>
+        </button>
+      </div>
+    </div>, original]
+  }
   return <>{sequence.rows.flatMap<ReactNode>(row => {
     if (row.kind === 'record') return renderOne(row.record)
     if (row.kind === 'anchor') {
@@ -153,34 +196,25 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
       const original = <ConversationOutlineGroup key={key} group={group} openReader={openProcessGroup} active={active} targets={groupTargets} peers={row.insertion.peers} renderAnchor={renderAnchor} renderBoundary={renderBoundary}
         visible={groupVisible?.(group.id) !== false} indexExpanded={index && expanded} revealIndex={index ? revealIndex : undefined}
         renderProcess={renderProcess} renderRecord={renderRecord} isRecordVisible={isRecordVisible} />
-      if (!index || index.first !== group.id) return original
-      const indexKey = JSON.stringify(['process-index', index.head])
-      return [<div key={indexKey} className="wf-card wf-card--observation" data-conversation-layout-key={indexKey} data-conversation-process-index="">
-        <div className="wf-observation__header">
-          <button type="button" className="log-fold wf-head" data-conversation-reading-action="" data-compact="true" aria-expanded={expanded}
-            onClick={() => setIndexOpen(index.groups, !expanded)}>
-            <span className="log-fold__node" aria-hidden="true"><SemanticIcon name="navigation.down" size={10} className="wf-chev log-fold__chevron" /></span>
-            <span className="log-fold__label"><span className="wf-observation__label">执行过程</span>
-              <span className="log-fold__steps">{index.groups.length} 段 · {index.steps} 步</span></span>
-          </button>
-        </div>
-      </div>, original]
+      return renderIndexed(group.id, original)
     }
     if (row.kind === 'boundary') return renderBoundary()
-    const hidden = !row.entries.some(entry => entry.kind !== 'record') && !row.records.some(record => {
-      const item = record.original.kind === 'native' ? record.original.item : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? record.original.item.item : undefined
-      return isRecordVisible?.(record) !== false || item && metrics.has(item.id)
-    })
-    return <div key={row.id} className="conversation-record-process" data-conversation-layout-key={row.id} data-conversation-process-key={row.id}
+    const disclosure = disclosureFor(row.records)
+    const index = renderProcess && indices.get(row.id)
+    const hidden = (!row.entries.some(entry => entry.kind !== 'record') && !row.records.some(recordVisible))
+      || Boolean(index && !openIndices.has(index.head) && !disclosure.expanded && focusedProcess !== row.id)
+    return renderIndexed(row.id, <div key={row.id} className="conversation-record-process" data-conversation-layout-key={row.id} data-conversation-process-key={row.id}
       hidden={hidden} inert={hidden}
+      data-conversation-process-index-member={index ? '' : undefined}
+      onFocusCapture={() => setFocusedProcess(row.id)}
+      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedProcess(null) }}
       data-native-source={nativeSourceKey} data-conversation-process-members={JSON.stringify(processMembers(row.records))}>
       {(() => {
-        const disclosure = disclosureFor(row.records)
         if (!renderProcess) return row.entries.map(entry => entry.kind === 'record' ? renderOne(entry.record, undefined, disclosure)
           : entry.kind === 'boundary' ? renderBoundary() : renderAnchor(entry.insertion.key))
         const observed = row.records.flatMap(record => !conversationProcessPeer(record) && record.source.kind === 'native' && metrics.has(record.rawId) ? [metrics.get(record.rawId)!] : [])
         const summary = observed.length === 1 && row.records.every(record => record.source.kind === 'native') ? observed[0] : undefined
-        return renderProcess({ id: row.id, records: row.records,
+        return renderProcess({ id: row.id, records: row.records, indexMember: Boolean(index),
           ...(isRecordVisible ? { isRecordVisible } : {}),
           renderRecord: (record, wrapBody, stepDisclosure) => renderOne(record, wrapBody, stepDisclosure ?? disclosure, conversationProcessPeer(record), !summary || conversationProcessPeer(record)),
           entries: row.entries.map(entry => {
@@ -191,6 +225,17 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
           }),
           disclosure, ...(summary ? { metrics: summary } : {}) })
       })()}
-    </div>
+    </div>)
   })}</>
+}
+
+function recordNeedsAttention(record: ConversationRecord): boolean {
+  return (record.deferred?.records ?? record.records ?? [record]).some(source => {
+    const original = source.original.kind === 'deferred' ? source.original.item : source.original
+    if (recordedProcessFailure(source) || original.item.turnOutcome?.status === 'interrupted') return true
+    if (original.kind === 'captured') return original.item.status === 'streaming' || original.item.kind === 'permission'
+    const collaboration = 'parts' in original ? original.collaboration : original.item.collaboration
+    return Boolean(original.item.metricsDiagnostic || original.item.turnOutcomeDiagnostic
+      || collaboration?.kind === 'operation' && collaboration.status && collaboration.status !== 'completed')
+  })
 }

@@ -39,6 +39,7 @@
 .mobile-message-tools__actions { display: flex; gap: 20px; padding-block: 8px; }
 .mobile-message-tools__records { max-height: 45dvh; overflow: auto; min-height: 0; }
 .mobile-conversation :is(.wf-observation__header > .wf-head, .wf-observation__actions > button, .wf-tool-row--observation[data-expandable], .wf-agent--observation > .wf-agent__button, .wf-native-process__raw > summary) { min-height: 44px; }
+.mobile-conversation .wf-observation__header > .wf-head[data-compact] { min-width: 44px; }
 .mobile-active-state { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-active-state > svg { width: 5px; height: 5px; flex: none; color: var(--green); }
 .mobile-conversation .conversation-native-thread { border: 0; background: transparent; padding: 0; }
