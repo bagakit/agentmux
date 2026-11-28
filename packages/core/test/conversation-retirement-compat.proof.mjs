@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
-import { register, registerHooks } from 'node:module'
+import { createRequire, register, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const previous = 'ffc4f38c6eede3b4eb02ffad54961b0ab2c38277'
@@ -145,6 +147,21 @@ async function oldDelete(client, store) {
 async function actor(action, source, state, argument) {
   isolate(state)
   const api = await load(source), store = new api.AgentMuxFileAgentSessionStore()
+  if (action === 'old-write-during-order') {
+    const lock = createRequire(new URL('agent-session-store.ts', api.core))('fs-native-extensions')
+    const tryLock = lock.tryLock, attempted = join(state, 'writer-attempted')
+    lock.tryLock = fd => {
+      const acquired = tryLock(fd)
+      if (!existsSync(attempted)) writeFileSync(attempted, acquired ? 'acquired' : 'waited')
+      return acquired
+    }
+    try {
+      writeFileSync(join(state, 'writer-ready'), '')
+      await waitForMarker(join(state, 'begin-write'))
+      const result = await capture(store, session, 'append', 'overlapping-write', 2, 'Old writer during projection')
+      return { pid: process.pid, position: result.position, epoch: result.stream.epoch }
+    } finally { lock.tryLock = tryLock }
+  }
   if (action === 'candidate-write') {
     const { rebuildCapturedOrder } = await import(new URL('captured-history-order.ts', api.core))
     const db = new DatabaseSync(store.path)
@@ -184,6 +201,49 @@ async function runActor(action, path, state, argument = null) {
   const collect = async () => { for await (const part of child.stdout) output.push(part) }
   await Promise.all([exit(child, action), collect()])
   return JSON.parse(Buffer.concat(output).toString())
+}
+
+async function waitForMarker(path) {
+  for (let attempts = 0; attempts < 200 && !existsSync(path); attempts++) await delay(10)
+  assert(existsSync(path), 'the other process must reach its original operation')
+}
+
+async function proveOpeningWriteLock(oldPath, nextPath, state) {
+  await mkdir(state)
+  isolate(state)
+  const old = await load(oldPath), next = await load(nextPath)
+  const original = await seed(new old.AgentMuxFileAgentSessionStore(), session, state, originalRun)
+  const store = new next.AgentMuxFileAgentSessionStore(), client = new next.AgentMuxClient({ store })
+  const ready = join(state, 'writer-ready'), go = join(state, 'begin-write'), attempted = join(state, 'writer-attempted')
+  const writer = runActor('old-write-during-order', oldPath, state)
+  void writer.catch(() => {}) // Keep the failure available until the reader releases its lease.
+  const exec = DatabaseSync.prototype.exec
+  let waited = false
+  try {
+    await waitForMarker(ready)
+    DatabaseSync.prototype.exec = function (sql) {
+      const result = exec.call(this, sql)
+      if (sql === 'BEGIN IMMEDIATE' && !existsSync(go)) {
+        writeFileSync(go, '')
+        const barrier = new Int32Array(new SharedArrayBuffer(4))
+        for (let attempts = 0; attempts < 100 && !existsSync(attempted); attempts++) Atomics.wait(barrier, 0, 0, 5)
+        if (existsSync(attempted)) waited = readFileSync(attempted, 'utf8') === 'waited'
+      }
+      return result
+    }
+    await read(next, client, request)
+    assert(waited, 'the older process must contend on the original writer lease while the opening transaction holds it')
+    const write = await writer
+    assert.notEqual(write.pid, process.pid)
+    assert.equal(write.epoch, original.stream.epoch)
+    assert.equal(write.position.sequence, original.position.sequence + 1)
+    assert(contents(await read(next, client, request)).includes('Old writer during projection'))
+    return { waited, ...write }
+  } finally {
+    DatabaseSync.prototype.exec = exec
+    if (!existsSync(go)) writeFileSync(go, '')
+    await Promise.allSettled([client.dispose(), writer])
+  }
 }
 
 const privateTables = ['captured_streams', 'captured_record_heads', 'captured_record_versions', 'captured_order_witnesses',
@@ -295,6 +355,7 @@ if (process.argv[2] === '--actor') {
     const state = join(root, 'state')
     await mkdir(state)
     result = await proof(oldPath, nextPath, state)
+    result.projectionLock = await proveOpeningWriteLock(oldPath, nextPath, join(root, 'order-lock'))
   } finally { await rm(root, { recursive: true, force: true }) }
   console.log(JSON.stringify({ previousCommit: previous, candidateCommit: candidate, node: process.version,
     ...result, privateProfileRemoved: true }, null, 2))

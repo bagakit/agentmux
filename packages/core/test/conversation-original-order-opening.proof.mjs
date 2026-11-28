@@ -1642,7 +1642,7 @@ async function proveBatchedLegacyOpening() {
       assert(first.coverage.some(source => source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')))
       assert(batches.length > 0, 'the ordinary opening must start preparing its stored order')
       edit = await editAfterFirstSlice
-      for (let i = 0; i < 8 && !db.prepare('SELECT baseline FROM captured_order_cuts').get(); i++) await new Promise(resolve => setImmediate(resolve))
+      for (let i = 0; i < 100 && !db.prepare('SELECT baseline FROM captured_order_cuts').get(); i++) await new Promise(resolve => setTimeout(resolve, 10))
       assert.deepEqual(batches, [64, 128, edit.position.sequence])
     } finally { DatabaseSync.prototype.prepare = prepare }
     assert.equal(db.prepare('SELECT baseline FROM captured_order_cuts').get().baseline, edit.position.sequence)
@@ -1653,7 +1653,7 @@ async function proveBatchedLegacyOpening() {
     const previous = await complete(client, { ...read, cursor: first.window.navigation.older })
     assert.deepEqual(lastSource(previous), lastSource(first), 'the first physical cursor retains its original cut')
     assert.deepEqual(ids(previous), [...ids(first), 'earlier-135', 'earlier-134'])
-    for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve))
+    for (let i = 0; i < 100 && db.prepare('SELECT 1 FROM captured_order_seeds').get(); i++) await new Promise(resolve => setTimeout(resolve, 10))
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM captured_order_seed_members').get().count, 0)
     const nodes = db.prepare('SELECT COUNT(*) AS count FROM captured_order_tree_nodes').get().count
     assert(nodes < edit.position.sequence + 2 * 64, 'obsolete drafts inside each preparation interval must stay in memory')
