@@ -74,7 +74,7 @@ Derive 的单来源菜单、Focus 选区和设置预览共用分组标题、面�
 
 Take over、Fork current conversation、Pass on experience 和自定义派生动作共用 Derived 页。选择 Fork 后从菜单进入该页，正文使用[通用新 Tab／分屏位置控件](session-recovery.md#region-fork-的位置选择)。新建 Session 的 Launcher 与派生页采用同一品牌主题下的两幅横图，前者表达起点，后者用延续或分出的形态表达承接。已有专属晋升图的流程沿用其主题。页首交代动作和来源，提供统一的关闭入口。各流程在选择或审阅去向时展示准确目标，正文承载当前步骤和回执。普通接手布局见[接手的中央 Agent 选择](session-recovery.md#接手的中央-agent-选择)。启动新 Agent 的控件标作 Executor，进入已创建的 Agent 使用会话名称或角色。
 
-终端正文右键先呈现紧凑的 Copy、Paste、Select all、Find 等正文工具，命中的路径、选区提示与输出操作就近可读，下方直接提供对象链接及分屏与布局。Agent actions 在同一浮层进入当前 Agent 菜单，从该层返回后恢复正文动作的焦点与滚动位置。双列正文工具保每格自己的图标与文字，首列图标沿普通菜单项的图标列起排，文字基线、行距与后续菜单一致；不为工具块另设一套左右内边距，也不把双列文字工具强行改成无文字图标行。共享能力不依靠另一个终端菜单覆盖，终端专属工具也不常驻到 More。身份摘要、组名与分隔保持克制，不把正文右键变成第二份 Agent 管理面。实际目标、只读与未知资格及原动作后果沿[行为合同](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
+Agent 终端正文右键在同一个浮层先呈现紧凑的 Copy、Paste、Select all、Find 等正文工具，命中的路径、选区提示与输出操作就近可读。正文工具用双列图标加文字，沿普通项的图标列、文字基线及行距起排。路径操作和 Terminal info 随可用宽度并排或换行，保留文字和各自入口。正文工具与共享 Agent 内容之间用一道分隔，身份、对象链接及每个具名操作各出现一次，分屏与布局仍在 Workface 首层。终端专属工具只随终端正文手势出现。窗口不足时首层在原浮层内滚动，保留名称、反馈与命中区，键盘浏览能带入当前动作。实际目标、只读与未知资格及原动作后果沿[行为合同](../behavior/spaces-and-layout.md#agent-region-关闭与身份入口)。
 
 分屏与排列直接在一级菜单呈现下节的 `New region`、`Layout` 共享两行控件与说明，不再经过 `Split and layout` 子菜单。复制对象链接同样留在一级，用一行紧凑图标动作表达准确的 `Copy Agent Link`、`Copy Region Link`，复用共享行的对齐、命中区、hover／键盘说明和完整可访问名称；它们复制既有 amux 对象链接，不另造 ID 格式或用显示名替代身份。
 
