@@ -316,12 +316,11 @@ function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'
   }
   const previous = hasCompleteUnits(retainedUnits) ? retainedUnits : new Map([...retainedUnits].map(([id, unit]) => [id, { event: unit.event, records: unit.records.map(semanticRecord) }]))
   // A physical page can settle a previously unread event's provisional position.
-  // Keep the accepted chain for every event with an established anchor.
-  const pendingAnchor = (unit: ConversationUnit) => {
-    const anchor = unit.records.find(record => record.id === unit.event.anchorId)
-    return anchor !== undefined && capturedPageRanks.get(anchor) === null
-  }
-  const retainedOrder = extendedCapturedPrefix ? [...retainedUnits.values()].filter(unit => !pendingAnchor(unit)).map(unit => unit.event.id)
+  // The graph ranks an absent canonical anchor by its first original contribution.
+  const orderingRecord = (unit: ConversationUnit) =>
+    unit.records.find(record => record.id === unit.event.anchorId) ?? unit.records[0]!
+  const retainedOrder = extendedCapturedPrefix ? [...retainedUnits.values()]
+    .filter(unit => capturedPageRanks.get(orderingRecord(unit)) !== null).map(unit => unit.event.id)
     : [...retainedUnits.keys()]
   const previousEventOrder = retainedOrder.reverse()
   const timeline = projectConversationStream<ConversationSourceRecord>({ agentSessionId: ref.agentSessionId, reference: ref, records: rows.every(isCompleteConversationRecord) ? rows : rows.map(semanticRecord),
@@ -330,8 +329,11 @@ function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'
   const records = new Map(rows.map(record => [record.id, record]))
   const units = timeline.events.map(event => {
     const retained = retainedUnits.get(event.id)
-    if (retained?.event === event && (!extendedCapturedPrefix || !pendingAnchor(retained) ||
-        capturedPageRanks.get(records.get(event.anchorId)!) === null)) return retained
+    if (retained?.event === event) {
+      if (!extendedCapturedPrefix) return retained
+      const prior = orderingRecord(retained)
+      if (capturedPageRanks.get(prior) !== null || capturedPageRanks.get(records.get(prior.id)!) === null) return retained
+    }
     return { event, records: event.recordIds.map(id => records.get(id)!) }
   })
   if (units.some(unit => measuredBodyBytes(unit) > CONVERSATION_MAX_UNIT_BYTES)) return fail('The original conversation unit exceeds its assembly bound. Its source and cut are retained.', preserveCurrent ? 'AGENT_CONVERSATION_WINDOW_FULL' : 'AGENT_SESSION_HISTORY_BUDGET')
