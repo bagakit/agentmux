@@ -367,3 +367,53 @@ it('the mounted Main Thread accepts a rapid identical edit while a double click 
   expect(questions.map(q => q?.prompt)).toEqual([text, text])
   expect(new Set(questions.map(q => q?.operationId)).size).toBe(2)
 }, 40_000)
+
+it.each(['late receipt', 'reopening', 'receipt before the submit failure'])('Main Thread reconciles an already delivered input after %s', async wake => {
+  const f = await originalMain('idle', true)
+  const { client } = f
+  const receipts: import('@agentmux/core').AgentInputSubmissionReceipt[] = []
+  const detach = client.onEvent(event => {
+    if (event.type === 'agent-input' && event.receipt.status === 'terminal-confirmed' &&
+        event.receipt.key.expectedRun.runId === f.run.runId) receipts.push(event.receipt)
+  }, { observeMessages: false })
+  closes.push(async () => detach())
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockImplementation(input =>
+    f.mainRpc.call('space.mote.dialogue.input.inspect', input))
+  const prompt = 'An already delivered original Main question'
+  let rejectReply!: () => void
+  const pendingReply = new Promise<void>(resolve => { rejectReply = resolve })
+  closes.push(async () => rejectReply())
+  f.threadSubmit.mockImplementationOnce(async input => {
+    await f.mainRpc.call('space.mote.dialogue.input.submit', input)
+    if (wake === 'receipt before the submit failure') await pendingReply
+    throw Error('Lost the reply after the original Main Input')
+  })
+  const operationId = await f.send(prompt)
+  const original = () => useAppStore.getState().agentSteerQueues.primary?.find(row => row.operationId === operationId)
+  if (wake !== 'receipt before the submit failure') await wait(() => expect(original()?.error).toContain('Lost the reply'))
+  await wait(() => expect(receipts).toHaveLength(1))
+  expect(receipts[0]!.key).toEqual(f.inputKey(operationId))
+  const writes = [...f.byteWrites]
+  expect(writes.join('')).toContain(prompt)
+  expect(document.querySelector(`.composer-pending [data-operation-id="${operationId}"]`)).not.toBeNull()
+  if (wake !== 'reopening') await act(async () => {
+    useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-input', receipt: receipts[0]! } })
+  })
+  else {
+    await f.renderVisit(false)
+    await f.renderVisit(true)
+  }
+  await wait(() => expect(original()).toMatchObject({
+    archived: true, text: prompt, inputReceipt: { key: f.inputKey(operationId), status: 'terminal-confirmed' }
+  }))
+  if (wake === 'receipt before the submit failure') {
+    await act(async () => rejectReply())
+    await wait(() => expect(useAppStore.getState().agentSteerInFlight.primary).toBeUndefined())
+  }
+  expect(original()?.error).toBeUndefined()
+  expect(document.querySelector(`.composer-pending [data-operation-id="${operationId}"]`)).toBeNull()
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ target: f.target, thread: true, operationId })
+  expect(f.threadSubmit).toHaveBeenCalledOnce()
+  expect(f.byteWrites).toEqual(writes)
+  expect((await f.native.status(f.run.runId)).pid).toBe(f.run.pid)
+}, 40_000)
