@@ -1,5 +1,6 @@
 import { fixtureDisplayPath as reshapeFixtureDisplayPath, fixtureEpoch as reshapeFixtureEpoch } from './helpers/fixture-values.js'
 import { afterEach, expect, it, vi } from 'vitest'
+import { PROTOCOL_VERSION } from '@ctxmux/sdk'
 import { execFile, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises'
@@ -9,7 +10,7 @@ import { hashAgentCapability, issueAgentCapability } from '../src/agent-capabili
 import type { AgentMuxClientEvent, AgentMuxStoredAgentSession } from '../src/types.js'
 import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
 import { createWorkspaceLayout } from '../src/spatial-layout.js'
-import { runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { build } from 'esbuild'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { metadataTestRuntime } from './helpers/metadata-test-runtime.js'
@@ -82,13 +83,16 @@ it('keeps the original semantic owner and durable metadata readable while offici
   expect(opening.sessions).toMatchObject([{ agentSessionId: original.agentSessionId, nativeHandle: original.nativeHandle, run: original.run }])
   expect(opening.owner.ctxmux).toBeNull()
   expect(opening).not.toHaveProperty('identity')
+  const cliEnv = objectCliEnvironment(root, {
+    AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'), AGENTMUX_AGENT_SESSION_STORE: join(root, 'state', 'sessions.json')
+  })
   const status = await promisify(execFile)(process.execPath,
     [resolve(import.meta.dirname, '../dist/headless-runtime-cli.js'), '--endpoint', `unix:${join(root, 'runtime', 'control.sock')}`, 'status'],
-    { timeout: 2000 })
+    { env: cliEnv, timeout: 2000 })
   expect(JSON.parse(status.stdout).result.owner).toMatchObject({ ...fence, ctxmux: null })
   expect((await rpc.call('space.state', {})).state?.graph.regions).toEqual([{ regionId: 'original-region', tabId: 'original-tab', kind: 'agent',
     agentSessionId: original.agentSessionId, runId: null, execution: { hostId: 'local', cwd: root } }])
-  const space = await runCompiledObjectCli(['--endpoint', `unix:${join(root, 'runtime', 'control.sock')}`, 'space', 'state'], process.env, '', 2000)
+  const space = await runCompiledObjectCli(['--endpoint', `unix:${join(root, 'runtime', 'control.sock')}`, 'space', 'state'], cliEnv, '', 2000)
   expect(space.code, space.stderr).toBe(0)
   expect(JSON.parse(space.stdout).result.state.graph.regions[0]).toMatchObject({ regionId: 'original-region', agentSessionId: original.agentSessionId, runId: null })
   const outcome = await ownerResult
@@ -112,7 +116,7 @@ it('keeps the original semantic owner and durable metadata readable while offici
   children[0]!.stdin!.write('release\n')
   await vi.waitFor(async () => expect((await rpc.call('runtime.owner.identity', {})).owner.ctxmux).not.toBeNull(), { timeout: 10_000 })
   expect((await rpc.call('runtime.owner.identity', {})).owner).toMatchObject(fence)
-  await vi.waitFor(() => expect(client.runtimeIdentity().protocolVersion).toBe(22), { timeout: 10_000 })
+  await vi.waitFor(() => expect(client.runtimeIdentity().protocolVersion).toBe(PROTOCOL_VERSION), { timeout: 10_000 })
   expect(children).toHaveLength(1)
   const run = await client.createTerminal({ createOperationId: 'after-private-native-readiness', workspacePath: root,
     command: process.execPath, args: ['-e', 'process.stdin.setRawMode(true);process.stdout.write("ready");process.stdin.on("data",b=>process.stdout.write(b));setInterval(()=>{},1000)'] })
@@ -254,7 +258,7 @@ require('node:module').syncBuiltinESMExports();process.on('message',message=>{if
   expect(child.exitCode).toBeNull()
   const observedPid = nativePid
   child.send({ privateReleaseNative: true })
-  await vi.waitFor(() => expect(client.runtimeIdentity().protocolVersion).toBe(22), { timeout: 10_000 })
+  await vi.waitFor(() => expect(client.runtimeIdentity().protocolVersion).toBe(PROTOCOL_VERSION), { timeout: 10_000 })
   expect(client.runtimeOwnerIdentity()).toMatchObject({ runtimeId: published.owner.runtimeId, ownerInstanceId: published.owner.ownerInstanceId, processId: child.pid })
   expect(nativePid).toBe(observedPid); expect(child.exitCode).toBeNull()
 }, 30_000)
