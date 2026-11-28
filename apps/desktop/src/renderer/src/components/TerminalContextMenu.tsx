@@ -6,6 +6,7 @@ import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
 import { useRegionMenuObservation, type RegionContextSource } from './RegionContextMenu'
 import { TerminalMenuTools, type TerminalMenuToolProps } from './TerminalMenuTools'
+import { terminalOutputCopyLabels } from '../lib/terminal-buffer-copy'
 import { terminalMenuChords } from '../lib/terminal-menu-chords'
 import { isMacPlatform } from '../lib/host-platform'
 import type { TerminalFileMenuAction } from '../lib/terminal-file-action'
@@ -223,10 +224,10 @@ export function TerminalContextMenu({
               永不 disabled：它们的可用性不取决于有没有选区。紧跟提示之后，因为用户正是在读那句
               「为什么 Copy 是灰的」时需要看见替代动作。 */}
           <ContextMenu.Item className="tab-context-menu__item" onSelect={onCopyViewport}>
-            <ThemeActionCopyIcon size={14} /><span>Copy visible output</span>
+            <ThemeActionCopyIcon size={14} /><span>{terminalOutputCopyLabels.visible}</span>
           </ContextMenu.Item>
           <ContextMenu.Item className="tab-context-menu__item" onSelect={onCopyScrollback}>
-            <ThemeObjectDocumentIcon size={14} /><span>Copy all output</span>
+            <ThemeObjectDocumentIcon size={14} /><span>{terminalOutputCopyLabels.all}</span>
           </ContextMenu.Item>
           <TerminalHistoryBoundaryNote historyBoundary={historyBoundary} observeHistoryBoundary={observeHistoryBoundary} />
           <ContextMenu.Item className="tab-context-menu__item" onSelect={onPaste}>

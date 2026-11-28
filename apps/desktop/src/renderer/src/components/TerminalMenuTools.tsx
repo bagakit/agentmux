@@ -1,6 +1,7 @@
 import * as Menu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ReactNode } from 'react'
+import { terminalOutputCopyLabels } from '../lib/terminal-buffer-copy'
 import { terminalMenuChords } from '../lib/terminal-menu-chords'
 import { isMacPlatform } from '../lib/host-platform'
 import type { TerminalFileMenuAction } from '../lib/terminal-file-action'
@@ -33,8 +34,8 @@ export function TerminalMenuTools(props: TerminalMenuToolProps) {
     { name: 'Find', label: `Find · ${chords.search}`, icon: <Find size={16} />, onSelect: props.onSearch }
   ]
   const output: Action[] = [
-    { name: 'Copy visible output', label: 'Copy visible output', icon: <Copy size={16} />, onSelect: props.onCopyViewport },
-    { name: 'Copy all output', label: 'Copy all output', icon: <Document size={16} />, onSelect: props.onCopyScrollback },
+    { name: terminalOutputCopyLabels.visible, label: terminalOutputCopyLabels.visible, icon: <Copy size={16} />, onSelect: props.onCopyViewport },
+    { name: terminalOutputCopyLabels.all, label: terminalOutputCopyLabels.all, icon: <Document size={16} />, onSelect: props.onCopyScrollback },
     { name: 'Scroll to bottom', label: 'Scroll to bottom', icon: <Bottom size={16} />, onSelect: props.onScrollToBottom },
     { name: 'Clear terminal', label: `Clear terminal · ${chords.clear}`, icon: <Clear size={16} />, onSelect: props.onClear }
   ]
