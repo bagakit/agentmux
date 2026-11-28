@@ -63,7 +63,7 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
     await until('typeof mountOriginalMobile==="function"')
-    await read(`mountOriginalMobile(${JSON.stringify({...mobile,tiered})})`)
+    await read(`mountOriginalMobile(${JSON.stringify({...mobile,tiered,scene})})`)
     await until('!!document.querySelector(".mobile-conversation [contenteditable=true]")&&!!document.querySelector("[data-native-record-id]")','original Surface records and Composer')
     await until('mobileReading.facts().session?.agentSessionId==='+JSON.stringify(mobile.agentSessionId),'original SID')
     const initial=await sample('initial')

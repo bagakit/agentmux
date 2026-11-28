@@ -2,6 +2,11 @@ import { tierGapOriginal, tierGapRecord, tierGapScene, tierOriginal, tierScenes,
 
 export { tierScenes, tierGapScene }
 
+/** Keep the fixture record within the Store mutation bound and exercise the public outline budget. */
+export function tierReadingInput(input, scene) {
+  return scene === tierGapScene && input.processDetails === 'outline' ? { ...input, maxBytes: 64 * 1024 } : input
+}
+
 /** Sample result shape and serialized weight without retaining full tool output in proof artifacts. */
 export function tierReadingReceipt(input, page, started) {
   const responseMs = performance.now() - started

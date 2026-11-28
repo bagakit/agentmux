@@ -16,7 +16,7 @@ import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workben
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { draft, surfacePending, sceneRows, appendRow } from './scene.mjs'
-import { tierScenes, tierGapScene, tierReadingReceipt } from './tiered-reading.mjs'
+import { tierScenes, tierGapScene, tierReadingInput, tierReadingReceipt } from './tiered-reading.mjs'
 import { acceptedEarlierWindow, earlierRequestWindow } from './earlier-frame.mjs'
 import { observeReadingTasks, POST_EARLIER_OBSERVATION_MS } from './task-observation.mjs'
 import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox-messages'
@@ -117,6 +117,7 @@ let firstReadingPresentation: Promise<FirstReadingPresentation> | undefined
 Object.assign(api.conversation, reader)
 for (const method of ['readAgentConversation', 'readConversationChanges'] as const) {
   api.conversation[method] = (async (input: any, options: any) => {
+    input = tierReadingInput(input, setup.scene)
     const started = performance.now()
     const pending = { method, input, started }; pendingCalls.add(pending)
     mark('read-start', { method, input })

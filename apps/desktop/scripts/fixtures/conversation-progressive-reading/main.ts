@@ -145,7 +145,7 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
         if (scene === tierGapScene) {
           await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item: { id: tierGapRecord, agentSessionId: session.id,
             kind: 'tool_call', source: 'native-hook', title: '过程原文', status: 'complete',
-            toolOutput: tierGapOriginal + '\n' + ('x'.repeat(8192) + '\n').repeat(528), createdAt: 500, updatedAt: 500 } })
+            toolInput: tierGapOriginal + '\n' + ('x'.repeat(256) + '\n').repeat(382), createdAt: 500, updatedAt: 500 } })
           const db = new DatabaseSync(storePath)
           try { assert.equal(db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND record_id=?').run(session.id, tierGapRecord).changes, 1) }
           finally { db.close() }

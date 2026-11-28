@@ -6,12 +6,12 @@ import { createBrowserPlatform } from '@mobile/platform/browser'
 import { getDeviceWorkface } from '@mobile/recovery/device-workface'
 import type { MobileConnection } from '@mobile/conversation/use-hosted-conversation'
 import { AgentMuxError } from '../../../../../packages/core/src/errors'
-import { tierReadingReceipt } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
+import { tierReadingInput, tierReadingReceipt } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
 import { mountThemeRuntime } from '@agentmux/client-ui/theme'
 import '@agentmux/client-ui/styles.css'
 import '@mobile/mobile.css'
 
-type Setup = { url: string; token: string; agentSessionId: string; runtimeId: string; tiered?: boolean }
+type Setup = { url: string; token: string; agentSessionId: string; runtimeId: string; tiered?: boolean; scene?: string }
 window.addEventListener('pagehide', mountThemeRuntime(window), { once: true })
 const copies: string[] = []
 const platform = createBrowserPlatform({clipboard:{writeText:async text=>{copies.push(text)}}})
@@ -83,13 +83,13 @@ async function connect() {
   for (const method of ['readAgentConversation', 'readConversationChanges'] as const) {
     const original = client[method]
     Reflect.set(client, method, async (...args: Parameters<typeof original>) => {
-      const started = performance.now(), input = args[0]
+      const started = performance.now(), input = tierReadingInput(args[0], setup.scene)
       const published = method === 'readAgentConversation' && typeof input.cursor === 'string' && input.cursor
         ? conversationReads.findLast(read => read.complete && read.hostId === input.hostId &&
           read.agentSessionId === input.agentSessionId && read.olderCursor === input.cursor) : undefined
       const earlierWindow = published ? { hostId: published.hostId, agentSessionId: published.agentSessionId,
         windowId: published.windowId, revision: published.revision, olderCursor: published.olderCursor } : null
-      const page = await Reflect.apply(original, client, args) as Awaited<ReturnType<typeof original>>
+      const page = await Reflect.apply(original, client, [input, args[1]]) as Awaited<ReturnType<typeof original>>
       conversationReads.push({ method, started, finished: performance.now(), hostId: page.hostId, agentSessionId: page.agentSessionId,
         requestCursor: input.cursor ?? null, earlierWindow,
         ...(setup.tiered ? { tier: tierReadingReceipt(input, page, started) } : {}), olderCursor: page.window.navigation.older ?? null,
