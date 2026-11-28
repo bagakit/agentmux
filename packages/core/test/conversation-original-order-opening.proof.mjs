@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { register, registerHooks } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -273,8 +273,8 @@ async function proveFaultAndRollback() {
       const recovered = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
       assert.deepEqual(ids(recovered), [result.position.id, newest])
       if (fault === 'derived-close') {
-        try { assert((await capture(store, 'following-original-write', 300)).changed) }
-        finally { close.call(projection) }
+        assert((await capture(store, 'following-original-write', 300)).changed)
+        assert(!projection.isOpen, 'the Store owns the original projection cleanup')
       }
       console.log(JSON.stringify({ proof: 'order-maintenance-fault', fault, original: result.position, durableVersions: 1, recovered: true }))
     })
@@ -885,7 +885,278 @@ async function proveUncoveredLegacyOrder() {
   })
 }
 
+const writerOwnerRead = { ...reference, inputProjection: 'committed', limit: 10, maxBytes: 1024 * 1024 }
+const appendWriterRecord = (id, time) => reply(id, time, 'original content for ' + id)
+const capturedIndexCut = (db, epoch) => db.prepare('SELECT indexed_through FROM captured_order_cuts WHERE session_id=? AND epoch=? ORDER BY baseline DESC LIMIT 1')
+  .get(agentSessionId, epoch)?.indexed_through
+
+async function withWriterFixture(run, prepared = true) {
+  await withIsolatedStore(async ({ store, client, db }) => {
+    const baseline = await store.applyTimelineMutation(appendWriterRecord(newest, 100))
+    if (prepared) prepare(db)
+    await run({ path: store.path, store, client, db, baseline })
+  })
+}
+
+function versionCount(db, epoch, recordId) {
+  return db.prepare('SELECT count(*) AS n FROM captured_record_versions WHERE session_id=? AND epoch=? AND record_id=?')
+    .get(agentSessionId, epoch, recordId).n
+}
+
+async function verifyOriginal(store, db, original, item) {
+  const fresh = new AgentMuxFileAgentSessionStore(store.path)
+  const { records } = await fresh.readCapturedHistory(agentSessionId, {
+    epoch: original.stream.epoch, throughSequence: original.position.sequence,
+    recordId: original.position.id, recordRevision: original.position.revision, limit: 1
+  })
+  assert.deepEqual(records, [{
+    item, firstSequence: original.position.firstSequence, sequence: original.position.sequence, revision: original.position.revision
+  }])
+  assert.equal(versionCount(db, original.stream.epoch, original.position.id), 1)
+}
+
+async function sdkPage(client) {
+  const page = await client.readAgentConversation(writerOwnerRead)
+  assert(page.window.complete, 'the isolated original has fewer records than the requested page')
+  const source = page.coverage.find(entry => entry.source.kind === 'captured')
+  const checkpoint = page.window.checkpoint.frontier.cuts.find(entry => entry.kind === 'captured')
+  assert(source && checkpoint, 'the exact captured original must remain visible as a source')
+  return { source, checkpoint, recordIds: page.items.map(({ item }) => item.event.reference.source.recordId) }
+}
+
+async function filesIdentity(path) {
+  return await Promise.all([path, path + '.lock'].map(async file => {
+    const { dev, ino } = await stat(file, { bigint: true })
+    return { dev, ino }
+  }))
+}
+
+async function proveOwnerCleanup() {
+  await withWriterFixture(async ({ path, store, db, baseline }) => {
+    const original = appendWriterRecord('original-ack-before-cleanup-failure', 200)
+    const following = appendWriterRecord('following-original-write', 300)
+    const filesBefore = await filesIdentity(path)
+    const exec = DatabaseSync.prototype.exec
+    const close = DatabaseSync.prototype.close
+    let projection, inject = true, rollbackFaults = 0, closeFaults = 0, nativeCloseReceipts = 0
+    // This statement-level failure leaves the projection's SQLite transaction open.
+    db.exec("CREATE TRIGGER writer_owner_projection_failure BEFORE INSERT ON captured_order_tree_nodes " +
+      "BEGIN SELECT RAISE(ABORT, 'test projection statement failure'); END")
+    DatabaseSync.prototype.exec = function (sql) {
+      if (/^SAVEPOINT (?:advance|rebuild)_captured_order$/.test(sql)) {
+        if (projection && this !== projection) {
+          assert.equal(nativeCloseReceipts, 1, 'never open a second ordering writer while the original handle remains')
+        } else if (!projection) {
+          assert.equal(versionCount(db, baseline.stream.epoch, original.item.id), 1,
+            'an independent connection must see the original COMMIT before projection begins')
+          projection = this
+        }
+      }
+      if (this === projection && inject && /^ROLLBACK\b/.test(sql)) {
+        rollbackFaults++
+        throw Error('test failed projection rollback before native call')
+      }
+      return exec.call(this, sql)
+    }
+    DatabaseSync.prototype.close = function () {
+      if (this === projection && inject) {
+        closeFaults++
+        throw Error('test failed projection close before native call')
+      }
+      const result = close.call(this)
+      if (this === projection) nativeCloseReceipts++
+      return result
+    }
+    try {
+      const received = await store.applyTimelineMutation(original)
+      assert(received.changed)
+      assert.equal(received.stream.sequence, baseline.stream.sequence + 1)
+      assert(rollbackFaults && closeFaults, 'both cleanup calls must really be faulted')
+      assert(projection?.isTransaction, 'hold the exact stranded projection handle through recovery')
+      assert.equal(nativeCloseReceipts, 0)
+      assert.equal(capturedIndexCut(db, baseline.stream.epoch), baseline.stream.sequence)
+      await verifyOriginal(store, db, received, original.item)
+
+      inject = false
+      // Keep the trigger and the handle in place. Only the normal Store write can release it.
+      const repeated = await store.applyTimelineMutation(original)
+      assert(!repeated.changed, 'recovery must not apply an already acknowledged capture again')
+      assert.deepEqual(repeated.position, received.position)
+      assert.deepEqual(repeated.stream, received.stream)
+      assert.equal(nativeCloseReceipts, 1, 'Store must natively close the exact failed handle without fixture cleanup')
+      await verifyOriginal(store, db, received, original.item)
+      db.exec('DROP TRIGGER writer_owner_projection_failure')
+      const next = await store.applyTimelineMutation(following)
+      assert(next.changed)
+      assert.equal(next.stream.sequence, received.stream.sequence + 1)
+      await verifyOriginal(store, db, next, following.item)
+      assert.deepEqual(await filesIdentity(path), filesBefore, 'recovery must use the original SQLite file and flock inode')
+      console.log(JSON.stringify({ proof: 'writer-owned-projection-cleanup', rollbackFaults, closeFaults, nativeCloseReceipts,
+        original: received.position, following: next.position, originalFilesPreserved: true }))
+    } finally {
+      DatabaseSync.prototype.exec = exec
+      DatabaseSync.prototype.close = close
+    }
+  })
+}
+
+async function proveBusyRecovery(replay) {
+  await withWriterFixture(async ({ path, store, client, db, baseline }) => {
+    const original = appendWriterRecord('original-during-real-reader', 200)
+    const following = appendWriterRecord('original-after-real-reader', 300)
+    const filesBefore = await filesIdentity(path)
+    assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'delete',
+      'SQLite rollback journaling is required to exercise a real reader blocking projection commit')
+    const exec = DatabaseSync.prototype.exec
+    let projection, readerLocked = false, nativeBusy
+    DatabaseSync.prototype.exec = function (sql) {
+      if (/^SAVEPOINT (?:advance|rebuild)_captured_order$/.test(sql) && !projection) projection = this
+      if (this === projection && /^RELEASE\b/.test(sql) && !readerLocked) {
+        exec.call(db, 'BEGIN')
+        readerLocked = true
+        assert.equal(versionCount(db, baseline.stream.epoch, original.item.id), 1,
+          'the independent reader must see the original before it prevents projection commit')
+        try { return exec.call(this, sql) }
+        catch (error) { nativeBusy = error; throw error }
+      }
+      return exec.call(this, sql)
+    }
+    let received
+    try {
+      received = await store.applyTimelineMutation(original)
+      assert(received.changed)
+      assert.equal(received.stream.sequence, baseline.stream.sequence + 1)
+      assert(readerLocked && db.isTransaction)
+      assert.equal(nativeBusy?.errcode & 0xff, 5, 'native SQLite, not the harness, must report SQLITE_BUSY at projection commit')
+      assert.equal(capturedIndexCut(db, baseline.stream.epoch), baseline.stream.sequence)
+      await verifyOriginal(store, db, received, original.item)
+      const lagged = await sdkPage(client)
+      assert.equal(lagged.checkpoint.sequence, received.stream.sequence)
+      assert(lagged.source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE'))
+    } finally {
+      DatabaseSync.prototype.exec = exec
+      if (readerLocked && db.isTransaction) exec.call(db, 'ROLLBACK')
+    }
+
+    const recovered = await store.applyTimelineMutation(replay ? original : following)
+    assert.equal(recovered.changed, !replay)
+    if (replay) {
+      assert.deepEqual(recovered.position, received.position)
+      assert.deepEqual(recovered.stream, received.stream)
+    } else {
+      assert.equal(recovered.stream.sequence, received.stream.sequence + 1)
+      await verifyOriginal(store, db, recovered, following.item)
+    }
+    await verifyOriginal(store, db, received, original.item)
+    assert.equal(capturedIndexCut(db, baseline.stream.epoch), recovered.stream.sequence, 'the ordinary original writer must close the real derived gap')
+    const ready = await sdkPage(client)
+    assert.deepEqual(ready.recordIds, [...(replay ? [] : [following.item.id]), original.item.id, newest])
+    assert.equal(ready.checkpoint.epoch, baseline.stream.epoch)
+    assert.equal(ready.checkpoint.sequence, recovered.stream.sequence)
+    assert.deepEqual(ready.source.gaps, [])
+    assert.equal(capturedStream(db, agentSessionId).sequence, recovered.stream.sequence)
+    assert.deepEqual(await filesIdentity(path), filesBefore)
+    console.log(JSON.stringify({ proof: replay ? 'writer-busy-exact-replay' : 'writer-busy-next-capture',
+      sqliteErrcode: nativeBusy.errcode, original: received.position, recoveredThrough: recovered.stream.sequence,
+      originalFilesPreserved: true, originalVersions: 1 }))
+  })
+}
+
+async function proveBodyOnlyCost() {
+  const samples = []
+  for (const prepared of [false, true]) {
+    await withWriterFixture(async ({ store, db, baseline }) => {
+      const source = appendWriterRecord(newest, 100)
+      const update = (content, updatedAt) => ({ ...source, type: 'upsert', item: { ...source.item, content, updatedAt } })
+      // Make the measured operation a steady-state replacement in both fixtures.
+      await store.applyTimelineMutation(update('warm original body', 110))
+      const exec = DatabaseSync.prototype.exec
+      const prepare = DatabaseSync.prototype.prepare
+      const transactions = []
+      const mutations = []
+      let writer
+      const projections = new Set()
+      const ownerOf = connection => connection === writer ? 'original' : projections.has(connection) ? 'ordering' : 'separate-read'
+      DatabaseSync.prototype.exec = function (sql) {
+        if (sql === 'BEGIN IMMEDIATE') writer = this
+        if (/^SAVEPOINT (?:advance|rebuild)_captured_order$/.test(sql)) projections.add(this)
+        const before = this.isTransaction
+        const result = exec.call(this, sql)
+        if (this.isTransaction !== before) transactions.push({
+          owner: ownerOf(this), opened: !before, sql
+        })
+        return result
+      }
+      DatabaseSync.prototype.prepare = function (sql) {
+        const owner = this
+        const statement = prepare.call(owner, sql)
+        if (/^\s*(?:INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+          const run = statement.run.bind(statement)
+          statement.run = (...args) => {
+            const result = run(...args)
+            mutations.push({ owner: ownerOf(owner),
+              table: /\b(?:INTO|UPDATE|FROM)\s+(\w+)/i.exec(sql)?.[1], rows: Number(result.changes) })
+            return result
+          }
+        }
+        return statement
+      }
+      let receipt
+      try { receipt = await store.applyTimelineMutation(update('measured original body', 120)) }
+      finally {
+        DatabaseSync.prototype.exec = exec
+        DatabaseSync.prototype.prepare = prepare
+      }
+      assert(receipt.changed)
+      assert.equal(receipt.position.firstSequence, baseline.position.firstSequence)
+      assert.equal(receipt.position.sequence, baseline.position.sequence + 2)
+      assert.equal(receipt.stream.epoch, baseline.stream.epoch)
+      const closes = transactions.filter(transaction => !transaction.opened)
+      const originalTransactions = closes.filter(transaction => transaction.owner === 'original')
+      const derivedTransactions = closes.filter(transaction => transaction.owner === 'ordering')
+      assert.deepEqual(originalTransactions.map(transaction => transaction.sql), ['COMMIT'])
+      assert(derivedTransactions.length <= Number(prepared), 'body-only update has at most one independent ordering transaction')
+      assert(!mutations.some(change => change.table === 'captured_order_tree_nodes'),
+        'same original order must reuse the immutable root rather than allocating new nodes')
+      assert(mutations.some(change => change.owner === 'original' && change.table === 'captured_record_versions' && change.rows === 1))
+      if (prepared) assert.equal(capturedIndexCut(db, baseline.stream.epoch), receipt.stream.sequence)
+      const originalMutations = mutations.filter(change => change.owner === 'original')
+      samples.push({ prepared, originalTransactions: originalTransactions.length, derivedTransactions: derivedTransactions.length,
+        separateReadTransactions: closes.filter(transaction => transaction.owner === 'separate-read').length,
+        originalMutations, derivedMutations: mutations.filter(change => change.owner === 'ordering') })
+    }, prepared)
+  }
+  assert.deepEqual(samples[0].originalMutations, samples[1].originalMutations,
+    'preparing order must not amplify original SQL work performed in the authoritative transaction')
+  console.log(JSON.stringify({ proof: 'writer-body-only-structural-cost', samples }))
+}
+
+async function proveWriterOwner() {
+  await proveOwnerCleanup()
+  await proveBusyRecovery(true)
+  await proveBusyRecovery(false)
+  await proveBodyOnlyCost()
+  await withWriterFixture(async ({ store, db, baseline }) => {
+    db.exec('BEGIN IMMEDIATE')
+    const count = 70
+    const pending = Array.from({ length: count }, (_, index) => appendWriterRecord('pending-' + index, 200 + index))
+    for (const mutation of pending) commitCapturedMutation(db, mutation)
+    db.exec('COMMIT')
+    const execute = () => store.applyTimelineMutation(pending.at(-1))
+    const first = await execute()
+    const indexed = capturedIndexCut(db, baseline.stream.epoch)
+    assert(!first.changed && indexed > baseline.stream.sequence && indexed < first.position.sequence,
+      'a normal acknowledged replay may advance an oversized suffix without draining it all')
+    const second = await execute()
+    assert.deepEqual(second.position, first.position)
+    assert.equal(capturedIndexCut(db, baseline.stream.epoch), second.position.sequence)
+    assert.equal(versionCount(db, baseline.stream.epoch, second.position.id), 1)
+    console.log(JSON.stringify({ proof: 'writer-bounded-order-recovery', original: baseline.stream.sequence, indexed, recovered: second.position.sequence }))
+  })
+}
+
 const scenarios = new Map([
+  ['writer-owner', proveWriterOwner],
   ['historical-coverage', proveHistoricalReturn],
   ['legacy-unknown-order', proveUncoveredLegacyOrder],
   ['root-integrity', proveUnconfirmedRoots],
