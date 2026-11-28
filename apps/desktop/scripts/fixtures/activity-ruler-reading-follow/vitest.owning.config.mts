@@ -24,6 +24,6 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   const log = process.env.AGENTMUX_RULER_FOLLOW_LOADED
   if (log) appendFileSync(log, JSON.stringify({ path: relative(root, file), bytes: Buffer.byteLength(code), sha256: createHash('sha256').update(code).digest('hex') }) + '\n')
  }}],
- test: { include: ['apps/desktop/test/activity-ruler-reading-follow.integration.test.tsx'], passWithNoTests: false, fileParallelism: false, testTimeout: 15000,
+ test: { include: ['apps/desktop/test/activity-ruler-reading-follow.integration.test.tsx', 'apps/desktop/test/conversation-ruler-place.test.ts'], passWithNoTests: false, fileParallelism: false, testTimeout: 15000,
   globalSetup: [], setupFiles: [], server: { deps: { inline: ['@agentmux/client-ui'] } } }
 })

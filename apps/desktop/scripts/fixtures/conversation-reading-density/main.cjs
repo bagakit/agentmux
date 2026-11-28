@@ -3,6 +3,7 @@ const fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
 const roundtrip = new URL(url).searchParams.has('roundtrip')
+const rulerReturn = new URL(url).searchParams.has('ruler-return')
 const loading = new URL(url).searchParams.has('loading')
 const retry = new URL(url).searchParams.has('retry')
 const receiptGallery = new URL(url).searchParams.has('receipt-gallery')
@@ -79,7 +80,7 @@ app.whenReady().then(async () => {
   }
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
-    await window.loadURL(roundtrip || loading || retry || receiptGallery ? url : new URL('?retry', url).href)
+    await window.loadURL(rulerReturn || roundtrip || loading || retry || receiptGallery ? url : new URL('?retry', url).href)
     await read(() => document.fonts.ready)
     if (receiptGallery) {
       const mark = '#send-receipts .conversation-receipt-mark'
@@ -147,6 +148,12 @@ app.whenReady().then(async () => {
         }
       }
       assert.deepEqual(result.errors, []); result.passed = true
+      return
+    }
+    if (rulerReturn) {
+      result.operations.push(...await require('./ruler-return.cjs')({ window, read, until, settle, frame }))
+      assert.deepEqual(result.errors, [])
+      result.passed = true
       return
     }
     if (roundtrip) {

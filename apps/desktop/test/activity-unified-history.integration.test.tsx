@@ -1662,7 +1662,7 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
   await render(compose()); const before = ids(), oldBody = container.querySelector('[data-native-record-id="record-1193"] .log-turn__body')!, page = await promises[requests.map((request, index) => request.limit === 100 ? index : -1).reduce((last, index) => Math.max(last, index), -1)]!, start = requests.length
   growingEarlierReserve(container.querySelector<HTMLElement>('.activity-feed')!)
   const countText = container.querySelector('.activity-ruler__count')!.textContent
-  expect(countText).toMatch(/^\d+ records$/)
+  expect(countText).toMatch(/^已载入 \d+ 条$/)
   const earlier = container.querySelector<HTMLButtonElement>('.activity-feed__reading button')!, slider = container.querySelector<HTMLElement>('[role="slider"]')!
   expect(container.querySelector('.conversation-ruler__unread-edge')).not.toBeNull()
   const reads = requests.length
@@ -1723,7 +1723,7 @@ createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line)
   expect(ids()).toEqual(['record-352', 'record-353'])
   expect(container.querySelector('.activity-feed__reading')).toBeNull()
   expect(container.querySelector('.activity-feed__reading-status')).toBeNull()
-  expect(container.querySelector('.activity-ruler__count')!.textContent).toBe('2 loaded')
+  expect(container.querySelector('.activity-ruler__count')!.textContent).toBe('已载入 2 条')
   expect(requests).toHaveLength(3) // The Activity and two input-summary consumers each own one current source cut.
  })
  it('keeps a no-record first read visible in the public loading surface without an invented zero-count slider', async () => {

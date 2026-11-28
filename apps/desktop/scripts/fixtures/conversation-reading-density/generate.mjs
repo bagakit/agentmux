@@ -33,7 +33,7 @@ const roundtrip = process.argv.includes('--roundtrip')
 const directory = resolve(process.argv[2]), nativePath = join(directory, 'native.jsonl')
 await mkdir(directory, { recursive: true })
 const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
-await writeFile(nativePath, jsonl(originalRows(directory, roundtrip)))
+await writeFile(nativePath, jsonl(originalRows(directory, roundtrip || process.argv.includes('--ruler-return'))))
 const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite'))
 const session = { kind: 'agent', agentSessionId: sessionId, providerId: source.providerId, executorId: source.providerId, hostId: 'local', workspacePath: directory,
   run: { runId: 'private-unstarted-run' }, retiredRuns: [], hookBindingId: 'private-reading', hookToken: 'private-reading',

@@ -13,7 +13,7 @@ const fixture = import.meta.dirname, root = resolve(fixture, '../../../../..')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { build, loadConfigFromFile } = require('vite'), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-export async function captureReadingDensity(evidence, { loading = false, roundtrip = false, retry = false, receiptGallery = false, clipNestedReceipt = false } = {}) {
+export async function captureReadingDensity(evidence, { loading = false, roundtrip = false, rulerReturn = false, retry = false, receiptGallery = false, clipNestedReceipt = false } = {}) {
   const temporary = await mkdtemp(join(tmpdir(), 'amux-conversation-reading-')), compiled = join(temporary, 'compiled')
   const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', sources: {}, frames: [],
     boundary: 'Actual Desktop ActivityView and MobileConversationSurface using shared ConversationView/CSS in private Electron. Nonempty original frames and changes produced by actual Core/Codex/FileStore reader; transport observations controlled. Host draft is a controlled textarea. No model, live Run, physical phone, installed App, input, delivery or recovery claim.' }
@@ -21,7 +21,7 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
   try {
     await mkdir(evidence, { recursive: true })
     await new Promise((yes, no) => {
-      const child = spawn(process.execPath, [join(fixture, 'generate.mjs'), temporary, ...(roundtrip ? ['--roundtrip'] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+      const child = spawn(process.execPath, [join(fixture, 'generate.mjs'), temporary, ...(roundtrip ? ['--roundtrip'] : rulerReturn ? ['--ruler-return'] : [])], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, AGENTMUX_MESSAGE_QUEUE_PATH: join(temporary, 'messages.sqlite'), AGENTMUX_RUNTIME_DIRECTORY: join(temporary, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(temporary, 'state') } })
       let output = ''; child.stdout.on('data', value => { output += value }); child.stderr.on('data', value => { output += value })
       child.on('error', no); child.on('close', code => code === 0 ? yes() : no(Error('Public sample failed: ' + output)))
@@ -52,7 +52,7 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
     Object.assign(receipt.sources, sample.coreBuildInputs)
     for (const file of ['packages/client-ui/src/components/ConversationView.tsx', 'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/mobile/src/conversation/MobileConversationSurface.tsx']) assert.ok(receipt.sources[file], 'The actual candidate product consumer must be loaded: ' + file)
     await cp(join(temporary, 'reading.json'), join(compiled, 'reading.json')); await cp(join(temporary, 'reading.json'), join(evidence, 'public-reading.json'))
-    for (const name of ['capture.mjs', '../../candidate-package-resolve.mjs', 'generate.mjs', 'main.cjs', 'loading-flow.cjs', 'roundtrip.cjs', 'retry-flow.cjs', 'scene.mjs', 'entry.tsx', 'desktop.tsx', 'index.html', 'preview.css', 'vitest.owning.config.mts']) receipt.sources[relative(root, join(fixture, name))] = hash(await readFile(join(fixture, name)))
+    for (const name of ['capture.mjs', '../../candidate-package-resolve.mjs', 'generate.mjs', 'main.cjs', 'loading-flow.cjs', 'roundtrip.cjs', 'ruler-return.cjs', 'retry-flow.cjs', 'scene.mjs', 'entry.tsx', 'desktop.tsx', 'index.html', 'preview.css', 'vitest.owning.config.mts']) receipt.sources[relative(root, join(fixture, name))] = hash(await readFile(join(fixture, name)))
     const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' }
     server = createServer(async (request, response) => {
       try {
@@ -62,7 +62,7 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
     })
     await new Promise(done => server.listen(0, '127.0.0.1', done))
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-    const scene = receiptGallery ? '?receipt-gallery' : loading ? '?loading' : roundtrip ? '?roundtrip' : retry ? '?retry' : ''
+    const scene = rulerReturn ? '?ruler-return' : receiptGallery ? '?receipt-gallery' : loading ? '?loading' : roundtrip ? '?roundtrip' : retry ? '?retry' : ''
     receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${server.address().port}/${scene}`, temporary, evidence],
       { temporaryRoot: temporary, cwd: root, env, timeoutMs: 60000 })
     assert.equal(receipt.process.exitConfirmed, true); assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.process.timedOut, false)
@@ -85,4 +85,4 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
   assert.equal(receipt.passed, true, receipt.failure?.message)
   return receipt
 }
-if (process.argv[1] === import.meta.filename) await captureReadingDensity(resolve(process.argv[2] ?? join(root, '.local/conversation-duplication/capture')), { loading: process.argv.includes('--loading'), roundtrip: process.argv.includes('--roundtrip'), retry: process.argv.includes('--retry'), receiptGallery: process.argv.includes('--receipt-gallery'), clipNestedReceipt: process.argv.includes('--clip-nested-receipt') })
+if (process.argv[1] === import.meta.filename) await captureReadingDensity(resolve(process.argv[2] ?? join(root, '.local/conversation-duplication/capture')), { loading: process.argv.includes('--loading'), roundtrip: process.argv.includes('--roundtrip'), rulerReturn: process.argv.includes('--ruler-return'), retry: process.argv.includes('--retry'), receiptGallery: process.argv.includes('--receipt-gallery'), clipNestedReceipt: process.argv.includes('--clip-nested-receipt') })
