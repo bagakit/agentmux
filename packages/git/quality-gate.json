@@ -1,12 +1,13 @@
 {
   "checks": {
     "history-cache": "packages/git/test/history-cache.test.ts",
-    "commit-consumer": "packages/git/test/commit.test.ts"
+    "commit-consumer": "packages/git/test/commit.test.ts",
+    "discard-target": "packages/git/test/discard.test.ts"
   },
   "coverage": {
-    "performance": {
-      "gap": "缺少放大无关负载的定向成本断言。"
-    },
+    "performance": [
+      "discard-target"
+    ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
     },
@@ -17,5 +18,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "13886fbf097a544d9fa4509054e4f167c060238a13d784bf5f63513302968175"
+  "revision": "94251f20b53a6978935f8450312bd42fa0b4bfdd6722d46862d4cbcc8720b384"
 }
