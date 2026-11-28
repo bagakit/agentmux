@@ -95,6 +95,17 @@ export async function discardColdRuntimeCopy(directory, expectedSeal) {
   }
 }
 
+function coldDatabaseMetadata(directory) {
+  const db = new DatabaseSync(join(directory, 'state.sqlite3'), { readOnly: true })
+  try {
+    const { user_version: schema } = db.prepare('PRAGMA user_version').get()
+    const metadata = db.prepare('SELECT schema_version, runtime_id FROM runtime_meta WHERE singleton = 1').get()
+    assert(Number.isSafeInteger(schema) && schema > 0 && metadata?.schema_version === schema &&
+      typeof metadata.runtime_id === 'string' && metadata.runtime_id, 'The original Native state identity is unavailable.')
+    return { schema, runtimeId: metadata.runtime_id }
+  } finally { db.close() }
+}
+
 /** Read the Native database's versioned metadata without letting SQLite create
  *  shared-memory files or checkpoint the original database. */
 export async function readColdRuntimeState(directory) {
@@ -114,19 +125,20 @@ export async function readColdRuntimeState(directory) {
       assert(entry.isFile() && BigInt(entry.uid) === owner.root.uid, 'The original Runtime database files are unavailable.')
       await copyFile(input, join(temporary, name), constants.COPYFILE_FICLONE)
     }
-    const db = new DatabaseSync(join(temporary, database), { readOnly: true })
-    try {
-      const { user_version: schema } = db.prepare('PRAGMA user_version').get()
-      const metadata = db.prepare('SELECT schema_version, runtime_id FROM runtime_meta WHERE singleton = 1').get()
-      assert(Number.isSafeInteger(schema) && schema > 0 && metadata?.schema_version === schema &&
-        typeof metadata.runtime_id === 'string' && metadata.runtime_id, 'The original Native state identity is unavailable.')
-      await confirmLease(source, owner)
-      return { directory: source, schema, runtimeId: metadata.runtime_id }
-    } finally { db.close() }
+    const metadata = coldDatabaseMetadata(temporary)
+    await confirmLease(source, owner)
+    return { directory: source, ...metadata }
   } finally {
     await owner.file.close()
     if (temporary) await rm(temporary, { recursive: true })
   }
+}
+
+async function copySealedStore(source, copy, owner, expectedSeal) {
+  await mkdir(copy, { mode: 0o700 })
+  await cp(source, copy, { recursive: true, mode: constants.COPYFILE_FICLONE })
+  assert(await seal(copy) === expectedSeal, 'A Runtime state directory does not match its verified cold conversion seal.')
+  await confirmLease(source, owner)
 }
 
 /** Seal the exact source and create a private copy for the old daemon's recovery checks. */
@@ -135,10 +147,7 @@ export async function copyColdRuntimeState(directory, copy) {
   const owner = await lease(source)
   try {
     const digest = await seal(source)
-    await mkdir(copy, { mode: 0o700 })
-    await cp(source, copy, { recursive: true, mode: constants.COPYFILE_FICLONE })
-    assert(await seal(copy) === digest, 'The private Runtime source copy does not match the original seal.')
-    await confirmLease(source, owner)
+    await copySealedStore(source, copy, owner, digest)
     return digest
   } finally { await owner.file.close() }
 }
@@ -173,7 +182,7 @@ function validateReview(review, old, candidate) {
   }
 }
 
-export async function prepareColdRuntimeConversion(old, candidate, review) {
+export async function prepareColdRuntimeConversion(old, candidate, review, verifyInventory) {
   validateReview(review, old, candidate)
   assert(process.platform === 'darwin', 'The cold Runtime directory exchange requires macOS.')
   assert(await probeSocketLiveness(old.socketPath) === 'dead',
@@ -187,8 +196,17 @@ export async function prepareColdRuntimeConversion(old, candidate, review) {
     plan.owners.push(await lease(source))
     plan.owners.push(await lease(staged))
     assert(!sameFile(plan.owners[0].root, plan.owners[1].root), 'The converted and original state are the same directory.')
-    assert(await seal(source) === review.source.stateSha256 && await seal(staged) === review.target.stateSha256,
-      'A Runtime state directory does not match its verified cold conversion seal.')
+    const temporary = await mkdtemp('/private/tmp/amx-cold-check-')
+    try {
+      const sourceCopy = join(temporary, 'source'), targetCopy = join(temporary, 'target')
+      await copySealedStore(source, sourceCopy, plan.owners[0], review.source.stateSha256)
+      await copySealedStore(staged, targetCopy, plan.owners[1], review.target.stateSha256)
+      const sourceMetadata = coldDatabaseMetadata(sourceCopy), targetMetadata = coldDatabaseMetadata(targetCopy)
+      assert(sourceMetadata.runtimeId === review.conversion.runtime_id && sourceMetadata.schema === review.conversion.source_schema &&
+        targetMetadata.runtimeId === sourceMetadata.runtimeId && targetMetadata.schema === review.conversion.destination_schema,
+      'The cold review does not match the original Runtime database identity and schemas.')
+      plan.originalRuns = await verifyInventory(sourceCopy, targetCopy, temporary)
+    } finally { await rm(temporary, { recursive: true }) }
     const { dev, ino } = plan.owners[1].lock
     plan.targetLock = { device: dev.toString(), inode: ino.toString() }
     return plan

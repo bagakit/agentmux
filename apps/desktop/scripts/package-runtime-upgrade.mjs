@@ -888,7 +888,21 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
       old = await runtimeArtifact(join(currentApp, coreRelative), runtimeEnvironment, reviewedOutgoingArtifact)
     }
     const { prepareColdRuntimeConversion } = await import('./package-cold-runtime-conversion.mjs')
-    return { ...await prepareColdRuntimeConversion(old, candidate, coldConversion), runtimeEnvironment }
+    const plan = await prepareColdRuntimeConversion(old, candidate, coldConversion, async (source, target, temporary) => {
+      const runtimeId = coldConversion.conversion.runtime_id
+      const originalRuns = await inspectColdStore(old, source, temporary, 'old', runtimeId)
+      const convertedRuns = await inspectColdStore(candidate, target, temporary, 'new', runtimeId)
+      fail(JSON.stringify(originalRuns) === JSON.stringify(convertedRuns),
+        'The converted Native Run inventory differs from the original cold Runtime.')
+      const reviewed = new Map(coldConversion.runs.map(run => [run.id, run]))
+      fail(reviewed.size === originalRuns.length && originalRuns.every(run => {
+        const expected = reviewed.get(run.id)
+        return expected && expected.state === run.state && expected.published === run.published &&
+          expected.committed === run.committed && (expected.first === undefined || expected.first === run.first)
+      }), 'The cold review does not account for the complete original Native Run inventory.')
+      return originalRuns
+    })
+    return { ...plan, runtimeEnvironment }
   }
   fail(!old || old.socketPath === candidate.socketPath,
     'Runtime upgrade changes the host socket address. No application was changed.')
@@ -1047,15 +1061,16 @@ export async function confirmColdRuntimeConversion(plan, currentApp) {
       runtime.protocolGeneration === candidate.manifest.product.protocol,
     'The cold startup did not resume the reviewed durable Runtime.')
     const client = new CtxmuxClient({ socketPath: candidate.socketPath, expectedRuntimeIdentity: runtime })
-    for (const expected of review.runs) {
+    for (const expected of plan.originalRuns) {
       const run = await read('converted status', { runId: expected.id }, () => client.status(expected.id))
       fail(run.id === expected.id && run.state.type === expected.state &&
+        run.first_available_byte === expected.first &&
         run.latest_output_bytes === expected.published && run.durable_output_bytes === expected.committed,
       'An original Run or its confirmed output position differs after cold conversion.')
     }
     assertServingOwner(owner, await processOwner(candidate.socketPath, candidate))
     return { runtimeId: runtime.runtimeId, daemonInstanceId: runtime.daemonInstanceId,
-      daemonPid: owner.pid, originalRuns: review.runs.length, previousStateDirectory: plan.staged }
+      daemonPid: owner.pid, originalRuns: plan.originalRuns.length, previousStateDirectory: plan.staged }
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }
 
