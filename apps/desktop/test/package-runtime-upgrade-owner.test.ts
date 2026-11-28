@@ -731,6 +731,38 @@ it('checks persisted state for a dead listener even when both artifacts use the 
   expect(f.wasSignalled()).toBe(false)
 })
 
+async function withDifferentProtocol() {
+  const f = await fixture()
+  const path = join(dirname(dirname(f.binaries[1]!)), 'manifest.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  manifest.product.protocol = 19
+  await writeFile(path, JSON.stringify(manifest))
+  f.versionResponse('ctxmuxd 0.1.0 (protocol 19, handoff opaque-public-declaration)\n')
+  return f
+}
+
+it('rejects a shared handoff name across protocols before automatic or manual live replacement', async () => {
+  const f = await withDifferentProtocol(), receipt = await readFile(f.receiptPath)
+  await expect(f.prepare()).rejects.toMatchObject({ code: 'HANDOFF_FORMAT_MISMATCH' })
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'incompatible' })
+  expect(hooks.exec.mock.calls.some(([command, args]) => command === '/usr/bin/tar' || args.includes('--inspect'))).toBe(false)
+  expect(f.signal).not.toHaveBeenCalled()
+  expect(await readFile(f.receiptPath)).toEqual(receipt)
+})
+
+it('preserves existing cold state across protocols with identical handoff names while permitting first use', async () => {
+  const f = await withDifferentProtocol()
+  hooks.live.mockResolvedValue('dead')
+  await mkdir(f.configured, { recursive: true })
+  await expect(installer.prepareRuntimeUpgrade(f.old, f.candidate)).resolves.toBeNull()
+  const database = join(f.configured, 'state.sqlite3')
+  await writeFile(database, 'retained state')
+  await expect(installer.prepareRuntimeUpgrade(f.old, f.candidate)).rejects.toThrow('state qualification is unavailable')
+  await expect(installer.prepareUiRuntime(f.old, f.candidate, null)).rejects.toThrow('state qualification is unavailable')
+  expect(await readFile(database, 'utf8')).toBe('retained state')
+  expect(f.signal).not.toHaveBeenCalled()
+})
+
 it('refuses unequal public handoff declarations before SDK extraction, signal or application cutover', async () => {
   const f = await fixture(), receipt = await readFile(f.receiptPath)
   f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff source-generation)\n')
