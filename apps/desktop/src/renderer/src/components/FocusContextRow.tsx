@@ -2,7 +2,8 @@ import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control
 import { FocusTakeoverFeedback } from './FocusTakeoverRecipients'
 import { FocusCommunicationFeedback } from './FocusCommunicationFeedback'
 import { focusListActivityKey } from '../lib/focus-list-activity'
-import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { workfaceClickTiming, type WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { FocusContextMenu } from './FocusContextMenu'
@@ -44,7 +45,7 @@ function moveTaskFocus(button: HTMLButtonElement, forward: boolean) {
   next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, interactionAt, createdBy, createdAgents, listCreationMark, menuSelection }: { menuSelection?: ReadonlyMap<string, AgentMuxFocusContextReference> | undefined; createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined }) {
+export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, searchActive = false, searchOptionId, compact = false, list = false, visible = true, pinGroup, pinControl, onUnpin, listCreationPorts, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, interactionAt, createdBy, createdAgents, listCreationMark, menuSelection }: { menuSelection?: ReadonlyMap<string, AgentMuxFocusContextReference> | undefined; createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; searchActive?: boolean; searchOptionId?: string | undefined; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; pinControl?: ReactNode; onUnpin?: ((origin: HTMLElement) => void) | undefined; listCreationPorts?: boolean; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string, click?: WorkfaceClickTiming): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [rename, setRename] = useState<ReturnType<typeof focusAgentRenameDraft>>(null)
   const [goalOpen, setGoalOpen] = useState(false)
@@ -82,7 +83,11 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   }
   const workfaceStatus = context.kind === 'agent' && identity && identity.locations.occurrences.length === 0
     ? agentWorkfaceLocationLabel(identity.locations.status === 'confirmed' ? { state: 'confirmed', count: 0 } : { state: 'unconfirmed' }) : undefined
-  const openSession = () => { hover.close(); onSelect(context.id) }
+  const openSession = (event: MouseEvent<HTMLButtonElement>) => {
+    const click = workfaceClickTiming(event.nativeEvent)
+    hover.close()
+    onSelect(context.id, click)
+  }
   const shortIssue = context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' :
     context.runUnobserved || context.detailKind === 'service' && context.bucket !== 'attention' ? context.stateLabel :
       context.detailKind === 'observation' && !context.recap ? 'Activity unknown' : undefined)

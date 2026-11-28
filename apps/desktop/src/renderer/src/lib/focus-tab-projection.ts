@@ -6,6 +6,7 @@ import type { AgentFocusContext } from './agent-focus'
 import { sameWorkbenchProjectionSelection, type WorkbenchProjection, type WorkbenchProjectionSelection } from './workbench-projection'
 import { mainRegionReference } from './desktop-focus-navigation'
 
+export const FOCUS_WORKBENCH_PRESENTATION_ID = 'focus-workbench'
 
 export type ExecutionFocusPresentation = {
   projection: WorkbenchProjection | null
@@ -31,7 +32,7 @@ export function mainFocusPresentation(
       ? !catalog.bindings.some(binding => binding.zoneId === choice.zoneId)
       : catalog.bindings.some(binding => binding.zoneId === choice.zoneId && binding.spaceId === choice.spaceId))) {
     return { projection: { entity: { kind: 'zone', zoneId: choice.zoneId },
-      presentationId: 'focus-workbench', displayWorkspaceId: choice.workspaceId,
+      presentationId: FOCUS_WORKBENCH_PRESENTATION_ID, displayWorkspaceId: choice.workspaceId,
       catalog, selectionMode: 'occurrence', selection: [], onSelect }, issue: null, references: [] }
   }
   if (catalog && !choice.tabId && !choice.zoneId &&
@@ -50,7 +51,7 @@ export function mainFocusPresentation(
     !references.some(location => sameWorkbenchProjectionSelection(location, reference))) return { projection: null, references,
     issue: 'The selected object has no confirmed Region occurrence. Its original workface and reference are kept; choose an exact existing location.' }
   return { projection: { entity: level === 'region' ? { kind: 'region', regionId: reference.regionId } : { kind: 'tab', tabId: reference.tabId },
-    presentationId: 'focus-workbench', displayWorkspaceId: reference.displayWorkspaceId,
+    presentationId: FOCUS_WORKBENCH_PRESENTATION_ID, displayWorkspaceId: reference.displayWorkspaceId,
     catalog: selectSpatialCatalog(catalog, { displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId }),
     selection: [reference], onSelect },
     // Parent classification cannot withdraw an exact surviving workface. Keep
@@ -91,7 +92,7 @@ export function executionFocusPresentation(
         ? 'This Session has more than one work surface. Choose the exact location to open in Focus.'
         : 'No work surface occurrence is currently confirmed for this Session. Its identity is kept.'
   }
-  return { projection: { entity: level === 'region' ? { kind: 'region', regionId: reference.regionId } : { kind: 'tab', tabId: reference.tabId }, presentationId: 'focus-workbench',
+  return { projection: { entity: level === 'region' ? { kind: 'region', regionId: reference.regionId } : { kind: 'tab', tabId: reference.tabId }, presentationId: FOCUS_WORKBENCH_PRESENTATION_ID,
     displayWorkspaceId: reference.displayWorkspaceId,
     catalog: selectSpatialCatalog(catalog, { displayWorkspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId: reference.tabId }),
     selection: [reference], onSelect },

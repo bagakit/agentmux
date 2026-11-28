@@ -1,3 +1,4 @@
+import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { useRef, type ComponentProps, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -12,7 +13,7 @@ const Pin = semanticIconComponent('action.pin')
 
 export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, cards }: {
   group: FocusAgentPinGroup; name: string; entries: readonly FocusLanePinEntry[]
-  onOpen(context: FocusContext): void; searchRef: RefObject<HTMLInputElement | null>
+  onOpen(context: FocusContext, click?: WorkfaceClickTiming): void; searchRef: RefObject<HTMLInputElement | null>
   cards: Omit<ComponentProps<typeof FocusContextCards>, 'contexts'>
 }) {
   const region = useRef<HTMLElement>(null)

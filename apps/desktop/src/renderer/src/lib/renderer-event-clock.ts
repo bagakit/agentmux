@@ -2,3 +2,9 @@
 export function trustedRendererEventTimestamp(event: Pick<MouseEvent, 'isTrusted' | 'view' | 'timeStamp'>, view: Window): number | null {
   return event.isTrusted && event.view === view ? event.timeStamp : null
 }
+
+export type WorkfaceClickTiming = { start: number; eventTimestamp: number | null }
+
+export function workfaceClickTiming(event: MouseEvent): WorkfaceClickTiming {
+  return { start: performance.now(), eventTimestamp: trustedRendererEventTimestamp(event, window) }
+}

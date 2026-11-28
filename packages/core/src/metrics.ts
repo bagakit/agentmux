@@ -231,11 +231,12 @@ const diagnosticsParser = record({ main: clientPerformanceParser, host: hostReso
 const consumerParser = record({ checks: count, changes: count, commits: count })
 const visibilityParser = record({ visible: consumerParser, hidden: consumerParser })
 const tabSwitchParser = record({ id: count,
+  source: v => { if (!['tab-click', 'focus-card-click'].includes(v as string)) invalid() },
   elapsedMs: number, pendingStage: nullable(v => { if (!['selection', 'placement', 'terminal', 'frame', 'input-gate'].includes(v as string)) invalid() }),
   target: record({ displayWorkspaceId: identity, groupId: identity, tabId: identity, regionId: identity, presentationId: identity }),
   handlerAt: number, eventAtMonoMs: nullable(number), handlerStartMonoMs: number,
   actionEndedMs: nullable(number), actionResult: nullable(v => { if (!['returned', 'threw'].includes(v as string)) invalid() }),
-  selectedSource: nullable(v => { if (!['already-selected-handler', 'layout-effect'].includes(v as string)) invalid() }),
+  selectedSource: nullable(v => { if (!['already-selected-handler', 'layout-effect', 'selection-owner'].includes(v as string)) invalid() }),
   inputDelayMs: nullable(number), selectedMs: nullable(number), placedMs: nullable(number),
   terminalMs: nullable(number), inputReadyMs: nullable(number), frameMs: nullable(number),
   state: v => { if (!['pending', 'observed', 'superseded'].includes(v as string)) invalid() },

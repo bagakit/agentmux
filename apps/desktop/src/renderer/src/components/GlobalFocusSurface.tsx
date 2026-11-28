@@ -1,4 +1,5 @@
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import type { FocusContextAccess } from '../lib/focus-context-access'
@@ -119,11 +120,12 @@ function FocusLocationChoice({ reference, workspaceName, groupIndex, onSelect }:
   </Button>
 }
 
-export function GlobalFocusSurface({ presentation, currentReference = null, directoryIssue = null, viewTargets, regionOnly, onToggleRegion, workspaceOpen, onCloseWorkspace, onSelectContext, onSelectLocation, onOpenWorkface, visible: hostVisible = true }: {
+export function GlobalFocusSurface({ presentation, currentReference = null, directoryIssue = null, viewTargets, regionOnly, onToggleRegion, workspaceOpen, onCloseWorkspace, onSelectContext, onSelectCard, onSelectLocation, onOpenWorkface, visible: hostVisible = true }: {
   visible?: boolean
   workspaceOpen?: boolean
   onCloseWorkspace?: (() => void) | undefined
-  onSelectContext?: ((id: string, reference?: import('../lib/workbench-projection').WorkbenchProjectionSelection) => void) | undefined
+  onSelectContext?: ((id: string, reference?: WorkbenchProjectionSelection) => void) | undefined
+  onSelectCard?: ((id: string, click: WorkfaceClickTiming) => void) | undefined
   onSelectLocation?: import('../lib/workbench-projection').WorkbenchProjection['onSelect'] | undefined
   onOpenWorkface?: FocusWorkfaceOpen | undefined
   presentation?: ExecutionFocusPresentation
@@ -281,7 +283,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const storedFocusExecutionSession = useAppStore((state) => state.focusExecutionSession)
   const executionTargets = useRef({ contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows })
   executionTargets.current = { contexts: sourceFacts.contexts, aliases: sourceFacts.aliases, ordinaryRows }
-  const focusExecutionSession = useCallback((id: string, reference?: WorkbenchProjectionSelection) => {
+  const focusExecutionSession = useCallback((id: string, reference?: WorkbenchProjectionSelection, click?: WorkfaceClickTiming) => {
     dismissProjectLauncher()
     clearReveal()
     const source = executionTargets.current.contexts.find(context => context.id === id)?.access
@@ -295,14 +297,17 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       })
       if (!hasOriginalPosition) { aliases.select(); return }
     }
-    if (onSelectContext) onSelectContext(id, reference)
+    if (click && onSelectCard) onSelectCard(id, click)
+    else if (onSelectContext) onSelectContext(id, reference)
     else storedFocusExecutionSession(id, reference, { placeRunning: !directoryIssue })
-  }, [clearReveal, onSelectContext, storedFocusExecutionSession, directoryIssue, dismissProjectLauncher])
-  const selectTimelineContext = useCallback((context: import('../lib/focus-context').FocusContext) => {
+  }, [clearReveal, onSelectContext, onSelectCard, storedFocusExecutionSession, directoryIssue, dismissProjectLauncher])
+  const selectCardExecutionSession = useCallback((id: string, click?: WorkfaceClickTiming) =>
+    focusExecutionSession(id, undefined, click), [focusExecutionSession])
+  const selectTimelineContext = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
     if (context.access) { dismissProjectLauncher(); clearReveal(); context.access.select(); return }
-    focusExecutionSession(context.id)
+    focusExecutionSession(context.id, undefined, click)
   }, [clearReveal, focusExecutionSession, dismissProjectLauncher])
-  const openPinnedAgent = useCallback((context: import('../lib/focus-context').FocusContext) => {
+  const openPinnedAgent = useCallback((context: FocusContext, click?: WorkfaceClickTiming) => {
     if (!context.access) {
       const state = useAppStore.getState(), original = sessionPresentationById(state.sessions).get(context.id)
       if (!context.control || original?.kind !== 'agent' || original.control.hostId !== context.control.hostId ||
@@ -311,7 +316,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         return
       }
     }
-    selectTimelineContext(context)
+    selectTimelineContext(context, click)
   }, [selectTimelineContext])
   const openPlaceless = useCallback((id: string) => {
     // The original placement owner selects the new occurrence and reports its own refusal;
@@ -932,7 +937,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       identities: contextIdentities, goalLinks, interactionTimes, visits: focusVisits,
       selectedKey, selectedId, activeSearchKey: searchKey, activeSearchId: activeSearchOptionId,
       creation, creationRelatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal,
-      replyLines, pinGroup, onSelect: focusExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
+      replyLines, pinGroup, onSelect: selectCardExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
     }
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
     contexts={sorted} ordinary={ordinary} heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
@@ -956,7 +961,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         </header>
         {!moteCollapsed ? <WorkbenchPresentationContext.Provider value={cardPresentation}><div className="focus-coordination-results__body">
           <FocusContextCards list={list} replyLines={replyLines} contexts={visibleCoordination} topics={moteCardTopics} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={visible && documentActive}
-            selectedId={selectedMoteId} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} goalLinks={goalLinks} identities={contextIdentities} onSelect={openMoteContext} />
+            selectedId={selectedMoteId} activeSearchKey={activeContextKey} activeSearchId={activeSearchOptionId} goalLinks={goalLinks} identities={contextIdentities} onSelect={id => openMoteContext(id)} />
           {hiddenCoordinationCount > 0 ? <div className="focus-coordination-results__footer">
             <button type="button" className="focus-coordination-results__more" data-focus-mote-expand="" onClick={() => setMoteExpanded(true)}>
               Expand remaining {hiddenCoordinationCount}
@@ -1046,7 +1051,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         <WorkbenchPresentationContext.Provider value={cardPresentation}>
           <FocusContextCards list={list} contexts={[revealedContext.context]} viewport={cardViewport} scrollRef={separateRevealRef} visible={visible && documentActive}
             selectedId={null} selectedKey={selectedContextKey} revealRequest={agentReveal} onRevealed={finishReveal}
-            goalLinks={goalLinks} identities={contextIdentities} onSelect={revealedContext.lane === 'execution' ? focusExecutionSession : () => {}} />
+            goalLinks={goalLinks} identities={contextIdentities} onSelect={revealedContext.lane === 'execution' ? selectCardExecutionSession : () => {}} />
         </WorkbenchPresentationContext.Provider>
       </div> : null}
       {!workfaceScan && trimmedQuery ? <div className="focus-search-segments" role="tablist" aria-label="Search result views">

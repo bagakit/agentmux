@@ -83,12 +83,13 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
     }
   }
   return {
-    begin(target: RendererTabSwitchTarget, mode: RendererTabSwitchCost['mode'], eventTimestamp: number | null, start = now()) {
+    begin(target: RendererTabSwitchTarget, mode: RendererTabSwitchCost['mode'], eventTimestamp: number | null, start = now(),
+      source: RendererTabSwitchCost['source'] = 'tab-click') {
       finish('superseded'); cancel()
       const eventAtMonoMs = eventTimestamp !== null && Number.isFinite(eventTimestamp) && eventTimestamp > 0 && eventTimestamp <= start
         ? eventTimestamp : null
       const inputDelayMs = eventAtMonoMs === null ? null : start - eventAtMonoMs
-      const record: RendererTabSwitchCost = { id: ++serial, target: { ...target }, handlerAt: wall(), inputDelayMs,
+      const record: RendererTabSwitchCost = { id: ++serial, source, target: { ...target }, handlerAt: wall(), inputDelayMs,
         eventAtMonoMs, handlerStartMonoMs: start, actionEndedMs: null, actionResult: null, selectedSource: null,
         selectedMs: null, placedMs: null, terminalMs: null, frameMs: null, inputReadyMs: null,
         elapsedMs: 0, pendingStage: 'selection', state: 'pending', mode, terminal: null }

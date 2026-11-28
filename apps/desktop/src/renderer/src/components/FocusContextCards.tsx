@@ -1,4 +1,5 @@
 import type { AgentMuxFocusContextReference } from '@agentmux/core/focus-control'
+import { workfaceClickTiming, type WorkfaceClickTiming } from '../lib/renderer-event-clock'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { Fragment, useCallback, useLayoutEffect, useReducer, useRef, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
@@ -105,7 +106,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   pinPlacement?: {
     entries: readonly FocusLanePinEntry[]
     renderPin(entry: FocusLanePinEntry): ReactNode
-    onOpen(context: FocusContext): void
+    onOpen(context: FocusContext, click?: WorkfaceClickTiming): void
     onUnpin(origin: HTMLElement): void
   }
   layoutReady?: boolean
@@ -116,7 +117,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
   revealRequest?: FocusAgentReveal | null | undefined
   onRevealed?: ((requestId: string) => void) | undefined
   selectedId: string | null; goalLinks: ReadonlyMap<string, FocusGoalLinks>; identities: ReadonlyMap<string, FocusContextIdentity>
-  onSelect(id: string): void
+  onSelect(id: string, click?: WorkfaceClickTiming): void
   topics?: ReadonlyMap<string, FocusTopicHeading> | undefined
   sections?: ReadonlyMap<string, FocusTopicHeading> | undefined
 }) {
@@ -261,7 +262,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const context = 'mode' in item ? item.context : item
     const shortcut = pin?.mode === 'both'
     const primary = !shortcut
-    const select = pinPlacement ? () => pinPlacement.onOpen(context) : onSelect
+    const select = pinPlacement ? (_id: string, click?: WorkfaceClickTiming) => pinPlacement.onOpen(context, click) : onSelect
     const key = contextKey(context)
     const requested = primary && revealRequest?.pending && (context.control?.hostId ?? context.hostId) === revealRequest.hostId && (context.control?.agentSessionId ?? context.id) === revealRequest.agentSessionId &&
       (revealRequest.presentationSessionId === undefined || revealRequest.presentationSessionId === context.id)
@@ -300,7 +301,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
           data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
           onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
-          onClick={() => select(context.id)}
+          onClick={event => select(context.id, workfaceClickTiming(event.nativeEvent))}
           onFocus={event => { reveal(context, event.currentTarget.parentElement as HTMLDivElement) }}
           onContextMenu={event => {
             event.preventDefault(); event.stopPropagation()

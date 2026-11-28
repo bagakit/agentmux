@@ -63,6 +63,7 @@ export type RendererTabSwitchTerminal = {
 }
 export type RendererTabSwitchCost = {
   id: number; target: RendererTabSwitchTarget
+  source: 'tab-click' | 'focus-card-click'
   /** Monotonic elapsed from this handler; freezes when this occurrence ends. */
   elapsedMs: number
   pendingStage: 'selection' | 'placement' | 'terminal' | 'frame' | 'input-gate' | null
@@ -74,7 +75,7 @@ export type RendererTabSwitchCost = {
   /** Synchronous action tail; may follow selected/superseded elapsedMs. Returned includes normal refusal. */
   actionEndedMs: number | null
   actionResult: 'returned' | 'threw' | null
-  selectedSource: 'already-selected-handler' | 'layout-effect' | null
+  selectedSource: 'already-selected-handler' | 'layout-effect' | 'selection-owner' | null
   inputDelayMs: number | null; selectedMs: number | null; placedMs: number | null; terminalMs: number | null
   /** First observed open input gate for this selection, not input response or acknowledgement. */
   inputReadyMs: number | null
