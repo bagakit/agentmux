@@ -1383,9 +1383,11 @@ export class DemandStore {
   }
 
   /** Explicit collection proposes results; it never supplies human acceptance. */
-  async collectDelegationReport(id: string, delegationOperationId: string, input: DemandDelegationCollectionInput, admittedCollector: DemandDelegationCollector, workflowReviewer?: GoalWorkflowReviewer, inboxRuntimeId?: string): Promise<DemandReceipt> {
+  async collectDelegationReport(id: string, delegationOperationId: string, input: DemandDelegationCollectionInput, admittedCollector: DemandDelegationCollector,
+    workflowReviewer?: GoalWorkflowReviewer | 'configuration-unavailable' | 'reviewer-incomplete', inboxRuntimeId?: string): Promise<DemandReceipt> {
     const request = parseDemandDelegationCollectionInput(input), collector = parseDemandDelegationCollector(admittedCollector)
-    const reviewer = workflowReviewer && parseGoalWorkflowReviewer(workflowReviewer)
+    const reviewer = workflowReviewer === undefined || workflowReviewer === 'configuration-unavailable' || workflowReviewer === 'reviewer-incomplete'
+      ? workflowReviewer : parseGoalWorkflowReviewer(workflowReviewer)
     return this.mutate('delegation.collect', snapshot => {
       const demand = findDemand(snapshot, id, this.storePath), entry = this.findDelegation(demand, delegationOperationId)
       if (collector.kind === 'agent' && collector.id !== entry.ownerAgentSessionId && collector.id !== demand.supervisorSessionId)
@@ -1401,10 +1403,14 @@ export class DemandStore {
       }
       entry.collection = { ...request, collector, collectedAt: Date.now(), ...(inboxRuntimeId === undefined ? {} : { inboxRuntimeId }) }
       const delivery = entry.report.delivery
-      if (reviewer && delivery && currentGoalWorkflowDelivery(demand, entry) &&
-          (reviewer.runtimeId !== delivery.authorRuntimeId || reviewer.agentSessionId !== entry.workerAgentSessionId)) {
-        const operationId = 'goal-workflow-review-' + createHash('sha256').update(JSON.stringify([id, entry.operationId, delivery.hash])).digest('hex')
-        entry.collection.workflowReview = { operationId, deliveryHash: delivery.hash, reviewer }
+      if (reviewer && delivery && currentGoalWorkflowDelivery(demand, entry)) {
+        if (typeof reviewer === 'string') entry.collection.workflowReviewIssue = reviewer
+        else if (reviewer.runtimeId === delivery.authorRuntimeId && reviewer.agentSessionId === entry.workerAgentSessionId)
+          entry.collection.workflowReviewIssue = 'reviewer-is-worker'
+        else {
+          const operationId = 'goal-workflow-review-' + createHash('sha256').update(JSON.stringify([id, entry.operationId, delivery.hash])).digest('hex')
+          entry.collection.workflowReview = { operationId, deliveryHash: delivery.hash, reviewer }
+        }
       }
       const alignment = demand.alignment
       if (demand.plan?.nodes.length) {

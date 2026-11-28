@@ -349,10 +349,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
           if (saved.report && !sameGoalDelegationReport(saved.report, report)) throw new AgentMuxError('Collection refers to another original report.', 'CONTROL_REQUEST_CONFLICT')
           if (!saved.report) await this.demands.recoverDelegationReport(input.goalId, saved.operationId, report, authority.actor,
             await this.deliveryScope(saved, reply))
-          const reviewer = saved.planNodeId ? await this.workflowReview?.reviewer().catch(error => {
-            console.warn('Original Goal workflow configuration could not be read. Independent manual review remains available.', error)
-            return undefined
-          }) : undefined
+          const reviewer = saved.planNodeId ? await this.workflowReview?.reviewer().catch(() => 'configuration-unavailable' as const) : undefined
           receipt = await this.demands.collectDelegationReport(input.goalId, saved.operationId, collection, authority.actor, reviewer,
             originalOwner && saved.hostId !== 'local' ? authority.runtimeId : undefined)
         }

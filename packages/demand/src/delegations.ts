@@ -82,7 +82,10 @@ export type DemandDelegationCollection = DemandDelegationCollectionInput & {
   inboxSettledAt?: number
   groundingSubmissionId?: string
   workflowReview?: GoalWorkflowReviewRequest
+  /** Frozen at collection only when an automatic review could not be scheduled. */
+  workflowReviewIssue?: GoalWorkflowReviewIssue
 }
+export type GoalWorkflowReviewIssue = 'configuration-unavailable' | 'reviewer-incomplete' | 'reviewer-is-worker'
 export type GoalWorkflowReviewer = { hostId: string; runtimeId: string; agentSessionId: string }
 export type GoalWorkflowReviewInput = { runId: string; inputEpoch?: string; agentMuxNote: string }
 export type GoalWorkflowReviewRequest = {
@@ -326,15 +329,19 @@ export function parseDemandDelegation(value: unknown): DemandDelegation {
   }
   let collection: DemandDelegationCollection | undefined
   if (data.collection !== undefined) {
-    const optional = ['groundingSubmissionId', 'workflowReview', 'inboxRuntimeId', 'inboxSettledAt']
+    const optional = ['groundingSubmissionId', 'workflowReview', 'workflowReviewIssue', 'inboxRuntimeId', 'inboxSettledAt']
     const item = record(data.collection, 'delegation.collection', ['operationId', 'replyMessageId', 'collector', 'collectedAt', ...optional], optional)
     const workflowReview = item.workflowReview === undefined ? undefined : parseGoalWorkflowReviewRequest(item.workflowReview)
+    const issue = item.workflowReviewIssue
+    if (issue !== undefined && (workflowReview || !intent.planNodeId || !report?.delivery ||
+        (issue !== 'configuration-unavailable' && issue !== 'reviewer-incomplete' && issue !== 'reviewer-is-worker')))
+      throw new Error('Invalid unscheduled workflow review for this delivery')
     collection = { ...parseDemandDelegationCollectionInput({ operationId: item.operationId, replyMessageId: item.replyMessageId }),
       collector: parseDemandDelegationCollector(item.collector), collectedAt: positive(item.collectedAt, 'collection.collectedAt'),
       ...(item.inboxRuntimeId === undefined ? {} : { inboxRuntimeId: identity(item.inboxRuntimeId, 'collection.inboxRuntimeId') }),
       ...(item.inboxSettledAt === undefined ? {} : { inboxSettledAt: positive(item.inboxSettledAt, 'collection.inboxSettledAt') }),
       ...(item.groundingSubmissionId === undefined ? {} : { groundingSubmissionId: identity(item.groundingSubmissionId, 'collection.groundingSubmissionId') }),
-      ...(workflowReview ? { workflowReview } : {}) }
+      ...(workflowReview ? { workflowReview } : {}), ...(issue ? { workflowReviewIssue: issue } : {}) }
     if (!report || collection.replyMessageId !== report.replyMessageId) throw new Error('delegation collection lacks its original report')
     if (collection.inboxSettledAt !== undefined && (intent.hostId === 'local' || !(runtimeIdentity?.ownerRuntimeId ?? collection.inboxRuntimeId) ||
         collection.collector.kind !== 'agent' || collection.collector.id !== intent.ownerAgentSessionId || collection.inboxSettledAt < collection.collectedAt))

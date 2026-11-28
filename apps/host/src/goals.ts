@@ -9,7 +9,7 @@ import { deriveBoundGoalId, formatAmuxObjectLink, formatGoalTicketLink, goalLink
 import { assertNewGoalSourceRelations, goalSourceRpc } from './goal-source-relations.js'
 import { createHostGoalDiscussions } from './goal-discussions.js'
 import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, resolveGoalsPreferences, type GoalsPreferences } from './goals-preferences.js'
-import { readGoalWorkflowPlan, readGoalWorkflowPreferences } from './goal-workflow-settings.js'
+import { readGoalWorkflowBudget, readGoalWorkflowPlan } from './goal-workflow-settings.js'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { dirname, join } from 'node:path'
 import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, type AgentMuxRpcCallContext,
@@ -95,7 +95,7 @@ export function createHostGoals(options: HostAutomationOptions & {
   const releaseAutomationGoal = progress.setGoalOwner(
     { read: id => demands.get(id), subscribe: listener => demands.subscribe((snapshot, _ids, changes) => listener(changes, snapshot.revision, snapshot.demands)),
       workflowGuidance: async loopId => {
-        const { maxConcurrent, maxAttempts } = await readGoalWorkflowPreferences(options.configurationPath)
+        const { maxConcurrent, maxAttempts } = await readGoalWorkflowBudget(options.configurationPath)
         return maxConcurrent || maxAttempts ? renderAmuxProtocol('goal-task', 'workflow-budget', {
           loop: JSON.stringify(loopId), parallel: String(maxConcurrent || 'unlimited'), attempts: String(maxAttempts || 'unlimited')
         }) : ''
@@ -162,7 +162,7 @@ export function createHostGoals(options: HostAutomationOptions & {
     const destination = resolveGoalLoopExecution(loop, observed.session)
     if (destination.state !== 'ready' || destination.destination.runId !== intent.ownerRunId)
       throw new AgentMuxError('This workflow attempt does not name the current Run of the original Goal Supervisor.', 'CONTROL_REQUEST_CONFLICT')
-    return readGoalWorkflowPreferences(options.configurationPath).catch(() => {
+    return readGoalWorkflowBudget(options.configurationPath).catch(() => {
       throw new AgentMuxError('The saved Workflow budget is unconfirmed. Inspect Goals → Workflows before a new automatic dispatch; original work remains available.', 'CONTROL_UNAVAILABLE')
     })
   }

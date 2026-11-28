@@ -97,6 +97,7 @@ function goalCollectionGuidance(result: GoalDelegationResult, input: GoalDelegat
   if (!attempt?.planNodeId || !attempt.report?.delivery || collection?.operationId !== input.collection.operationId) return
   const handoff = { goalId: result.goalId, operationId: attempt.operationId, sourceMessageId: attempt.sourceMessageId,
     replyMessageId: collection.replyMessageId, collectionOperationId: collection.operationId, deliveryHash: attempt.report.delivery.hash,
+    ...(collection.workflowReviewIssue ? { workflowReviewIssue: collection.workflowReviewIssue } : {}),
     worker: { hostId: delegationWorkerHostId(attempt), runtimeId: attempt.report.delivery.authorRuntimeId, agentSessionId: attempt.workerAgentSessionId } }
   return composeOutboundMessage({ amux: renderAmuxProtocol('goal-task', 'collection-result', { handoff: JSON.stringify(handoff) }) })
 }

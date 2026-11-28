@@ -6,7 +6,7 @@ import type { DemandDelegation, GoalWorkflowReviewRequest, GoalWorkflowReviewer 
 import { currentGoalWorkflowDelivery, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { GoalRuntimePort } from './goal-runtime.js'
 import { hostGoalAddress } from './goal-projection.js'
-import { readGoalWorkflowPreferences } from './goal-workflow-settings.js'
+import { readGoalWorkflowTemplate } from './goal-workflow-settings.js'
 import { resolveGoalWorkflowReviewer } from './goals-preferences.js'
 
 type Runtime = Pick<GoalRuntimePort, 'goalHostRuntimeId' | 'agentCreation' | 'readInputEpoch' | 'observeCoreEvents' |
@@ -36,10 +36,11 @@ export class GoalWorkflowReviewOwner {
   constructor(private readonly demands: DemandStore, private readonly runtime: Runtime, private readonly configurationPath: string,
     private readonly planOwner: () => Promise<GoalPlanOwner>, private readonly changed: (goalIds: string[]) => void) {}
 
-  async reviewer(): Promise<GoalWorkflowReviewer | undefined> {
-    const preferences = await readGoalWorkflowPreferences(this.configurationPath)
-    const reviewer = preferences.template === 'off' ? undefined : resolveGoalWorkflowReviewer(preferences)
-    return reviewer ? { hostId: reviewer.hostId, runtimeId: reviewer.runtimeId, agentSessionId: reviewer.sessionId } : undefined
+  async reviewer(): Promise<GoalWorkflowReviewer | 'reviewer-incomplete' | undefined> {
+    const preferences = await readGoalWorkflowTemplate(this.configurationPath)
+    if (preferences.template === 'off' || (preferences.reviewerRuntimeId === '' && preferences.reviewerSessionId === '')) return undefined
+    const reviewer = resolveGoalWorkflowReviewer(preferences)
+    return reviewer ? { hostId: reviewer.hostId, runtimeId: reviewer.runtimeId, agentSessionId: reviewer.sessionId } : 'reviewer-incomplete'
   }
 
   async start(): Promise<void> {
