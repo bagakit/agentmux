@@ -429,6 +429,39 @@ it.each([true, false])('[install-baseline] qualifies the serving Runtime with an
   expect(close).toHaveBeenCalledWith(io.nativePlan)
 })
 
+it.each(['ui-only', 'full', 'rollback'] as const)('[install-activation] marks only the GUI launched by %s', async variant => {
+  const f = await fixture()
+  const { installApplication } = await import('../scripts/package-macos.mjs')
+  const runtime = await import('../scripts/package-runtime-upgrade.mjs')
+  if (variant === 'rollback') {
+    vi.spyOn(runtime, 'inspectInstalledRuntimeImage').mockResolvedValue({ status: 'different' })
+    vi.spyOn(runtime, 'prepareRuntimeUpgrade').mockResolvedValue({ oldSdk: 'private-old' })
+    vi.spyOn(runtime, 'finishRuntimeUpgrade').mockResolvedValue({ status: 'old-confirmed', signalSent: false, error: 'PRIVATE_HANDOFF_REFUSED' })
+    io.after = structuredClone(io.before!)
+    io.after.main.pid = 202
+  }
+  vi.spyOn(Date, 'now').mockImplementation(() => io.tick += 1000)
+  const os = await import('node:child_process')
+  const originalSpawn = os.spawn
+  const opened: string[][] = []
+  vi.spyOn(os, 'spawn').mockImplementation((command, args, options) => {
+    if (command !== '/usr/bin/open') return originalSpawn(command, args, options)
+    opened.push([...args])
+    io.pid = 202
+    const child = new EventEmitter()
+    queueMicrotask(() => child.emit('exit', 0, null))
+    return child as typeof import('node:child_process').ChildProcess
+  })
+  const directory = join(f.home, 'runtime')
+  const result = await installApplication(f.candidate, {
+    intent: variant === 'ui-only' ? variant : 'full', homeDirectory: f.home,
+    runtimeEnvironment: { AGENTMUX_RUNTIME_DIRECTORY: directory },
+    quit: async (_path, admissions) => { io.pid = 0; return { wasRunning: true, pids: [201], admissions } }
+  }).catch(error => error.transaction)
+  expect(result.ui.status).toBe(variant === 'rollback' ? 'restored' : 'committed')
+  expect(opened).toEqual([['--env', `AGENTMUX_RUNTIME_DIRECTORY=${directory}`, '-a', f.app, '--args', '--agentmux-install-activation']])
+})
+
 it('[ui-rollback] leaves the candidate in place if the retained App disappears before recovery', async () => {
   const f = await fixture()
   const launch = vi.fn(async () => {
