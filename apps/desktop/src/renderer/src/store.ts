@@ -10070,7 +10070,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (request.inputPolicy === 'target' && inputOutcome !== 'transferred' && caretIntentNonce !== undefined) {
         get().clearRegionCaretFocus(caretIntentNonce)
       }
-      const partial = navigationState === 'rejected' || navigationState === 'unconfirmed' || (request.target.kind !== 'settings' && observed.presentation.state !== 'main-visible' && observed.presentation.state !== 'window' && observed.presentation.state !== 'floating') ||
+      // A borrowed Region remains visible in Mote, but only a Group request targets the floating surface itself.
+      const partial = navigationState === 'rejected' || navigationState === 'unconfirmed' ||
+        (request.target.kind !== 'settings' && !observed.presentation.moteGroup && observed.presentation.state !== 'main-visible' && observed.presentation.state !== 'window') ||
         inputOutcome === 'unavailable' || inputOutcome === 'unconfirmed' || request.target.kind !== 'settings' && !groupTarget && !save.clientStateWritten
       if (partial && navigationState !== 'rejected') {
         const notice = { step: 'presentation', code: 'DESKTOP_PRESENTATION_PARTIAL',
