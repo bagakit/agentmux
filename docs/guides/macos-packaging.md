@@ -121,6 +121,8 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 ## 失败后从准确阶段续做
 
+如果升级需要冷切换，按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)确认旧 Native Run 停止后再启动候选。出站版本没有可确认的冷停回执时，先通过它公开的 Run Stop 取得原停止回执。健康 Runtime 的常规更新走已验证的原地交接。
+
 只修复失败阶段，复用仍有效的构建、签名候选和暂存副本。时限只约束它准确保护的对象，观察未知不授权停止进程、重放操作或重构未变化的候选。
 
 - **Renderer 构建耗尽 Node 堆时。** Electron Vite 报 `JavaScript heap out of memory` 且主机有足够可用内存时，可仅为这次打包命令设置 `NODE_OPTIONS=--max-old-space-size=12288`（12 GiB），从同一干净提交重试。
