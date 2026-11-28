@@ -54,14 +54,16 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
   }
   for (const version of ['0.162.0', '0.172.1']) {
     const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path }
-    expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
+    expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({
+      plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: version }
+    })
   }
 })
 
-it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0', '0.174.0'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
   const f = await command('codex-cli ' + version)
   const plan = { command: f.path, args: ['--sandbox', 'read-only'], env: {} }
-  expect(await prepareCodexManagedLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan })
+  expect(await prepareCodexManagedLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan, managedLaunchRelease: { state: 'supported', release: version } })
   const prompt = 'Original prompt'
   const prompted = { ...plan, args: [...plan.args, '--', prompt] }
   const prepared = await prepareCodexManagedLaunch(prompted, 'prompted', { kind: 'create', prompt })
@@ -141,7 +143,9 @@ it.runIf(process.platform === 'darwin')('does not strip a misplaced resume promp
   const plan = { command: f.path, args, env: {} }
   expect(await prepareCodexManagedLaunch(plan, 'original-resume-lifecycle', { kind: 'resume', prompt: 'Original resume prompt' })).toEqual({ plan })
   const old = await command('codex-cli 0.162.0'), unsupported = { ...plan, command: old.path, args: ['resume', sid] }
-  expect(await prepareCodexManagedLaunch(unsupported, 'original-resume-lifecycle', { kind: 'resume' })).toEqual({ plan: unsupported })
+  expect(await prepareCodexManagedLaunch(unsupported, 'original-resume-lifecycle', { kind: 'resume' })).toEqual({
+    plan: unsupported, managedLaunchRelease: { state: 'unsupported', release: '0.162.0' }
+  })
   const relative = { ...plan, args: ['-C', 'original-relative-workspace', 'resume', sid] }
   const prepared = await prepareCodexManagedLaunch(relative, 'relative-resume-lifecycle', { kind: 'resume' })
   expect(JSON.parse(prepared.plan.args[1]!).resume.cwd).toBe('original-relative-workspace')

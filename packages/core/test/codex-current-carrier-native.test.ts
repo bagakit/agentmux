@@ -14,6 +14,7 @@ import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { matchesProviderNativeSessionTarget } from '../src/agent-native-locator.js'
 import { spawn } from 'node:child_process'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
+import { consumeConversationWindowPage, projectConversationWindow, type ConversationWindowAssembly } from '../src/conversation.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
@@ -141,7 +142,9 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
       const stored = await store().readMetadata('original')
       if (managedCreate) {
         expect(stored?.nativeActor?.initializationControl).toBe(true)
-        expect(status.session.terminalFrontend).toMatchObject({ state: 'attached', backendState: 'running',
+        expect(status.session.terminalFrontend, JSON.stringify({ frontend: status.session.terminalFrontend,
+          initialInput: stored?.initialInput?.state, inputOutcome: stored?.promptCompletionAdmission?.transport === 'native' ? stored.promptCompletionAdmission.native.outcome : undefined,
+          requestCount: inputs.length })).toMatchObject({ state: 'attached', backendState: 'running',
           initialization: { native: { state: 'confirmed', sessionId: status.session.nativeHandle!.sessionId } } })
         expect(stored?.initialInput).toMatchObject({ delivery: 'post-launch', state: 'native-admitted' })
         expect(inputs.filter(text => text.includes('PRIVATE_QUEUE_INITIAL_ORIGINAL'))).toHaveLength(1)
@@ -231,6 +234,57 @@ function publicInput(h: Awaited<ReturnType<typeof fixture>>, id: string, prompt:
   return input
 }
 
+it.runIf(process.platform === 'darwin')('Codex 0.174 coalesces each real submission with its native message', async () => {
+  const h = await fixture('managed-create', '0.174.0')
+  try {
+    const prompt = 'PRIVATE_QUEUE_EQUAL_MESSAGE 原正文'
+    const adoptedRecords: string[] = []
+    for (const operationId of ['first-equal-send', 'second-equal-send']) {
+      await h.rpc.call('agent.input.submit', publicInput(h, operationId, prompt))
+      const receipt = await h.receipt(operationId, 'admitted')
+      const claim = receipt.admission?.admission
+      expect(claim?.transport).toBe('native')
+      if (claim?.transport !== 'native' || !claim.native.plan.clientCorrelation) throw Error('Expected the original native input correlation')
+      const native = await adopted(h, receipt.key, claim.native.plan.clientCorrelation)
+      adoptedRecords.push(native.conversation?.nativeInput?.userMessageRecordId ?? native.id)
+      await vi.waitFor(async () => expect((await h.client.statusAgent('original')).session.semanticStatus?.state).toBe('done'), { timeout: 10_000 })
+    }
+    const input = { hostId: 'local', agentSessionId: h.session.agentSessionId, limit: 32 }
+    let cursor: string | undefined, pending: ConversationWindowAssembly | undefined
+    for (let chunk = 0; chunk < 16; chunk++) {
+      const page = await h.rpc.call('agent.conversation.inspect', { ...input, ...(cursor ? { cursor } : {}) })
+      const assembled = consumeConversationWindowPage(page, pending)
+      if (assembled.kind !== 'complete') {
+        pending = assembled.pending
+        cursor = page.nextCursor ?? undefined
+        expect(cursor).toBeTruthy()
+        continue
+      }
+      const opening = assembled.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (opening?.continuation) {
+        cursor = opening.continuation; pending = undefined
+        continue
+      }
+      const window = projectConversationWindow(assembled.snapshot)
+      const inputs = window.inputs.filter(message => message.content === prompt)
+      expect(inputs).toHaveLength(2)
+      expect(inputs.map(message => message.records.find(record => record.original.kind === 'native')?.reference?.source.recordId)).toEqual(adoptedRecords)
+      expect(inputs.map(message => ({
+        records: message.records.map(record => record.reference?.source),
+        relations: message.event.relations
+      }))).toEqual(adoptedRecords.map(recordId => ({
+        records: expect.arrayContaining([expect.objectContaining({ kind: 'native', recordId }), expect.objectContaining({ kind: 'captured' })]),
+        relations: expect.arrayContaining([expect.objectContaining({ kind: 'same-event' })])
+      })))
+      const [first, second] = inputs.map(message => window.records.findIndex(record => record.id === message.id))
+      expect(window.records.slice(first! + 1, second!).some(record => record.kind === 'assistant-message')).toBe(true)
+      expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
+      return
+    }
+    throw Error('Expected the bounded public conversation window to complete')
+  } finally { await h.close() }
+})
+
 it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup prompt once and joins the same live thread', async () => {
   const h = await fixture('managed-create')
   try {
@@ -246,8 +300,8 @@ it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup
 
 const selectedImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
 
-it.runIf(process.platform === 'darwin')('sends selected image bytes through an original managed conversation and observes the same saved input', async () => {
-  const h = await fixture('managed-create', '0.172.0', undefined, true)
+it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s sends selected image bytes and observes the same saved input', async version => {
+  const h = await fixture('managed-create', version, undefined, true)
   try {
     if (!h.uploads) throw Error('Expected the original Host file owner')
     const bytes = Buffer.from(selectedImage, 'base64'), prompt = 'PRIVATE_QUEUE_IMAGE @photo'
@@ -308,8 +362,8 @@ it.runIf(process.platform === 'darwin')('steers and queues image bytes on the ex
   } finally { release(); await h.close() }
 })
 
-it.runIf(process.platform === 'darwin')('Codex 0.172 rejoins the original managed native thread after resume', async () => {
-  const h = await fixture('managed-create', '0.172.0')
+it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s rejoins the original managed native thread after resume', async version => {
+  const h = await fixture('managed-create', version)
   try {
     const resumed = await h.resumeOriginal()
     expect(resumed.run.runId).not.toBe(h.initial.run.runId)
