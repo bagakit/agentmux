@@ -140,7 +140,10 @@ it('unsupported, unknown and read-only explain the exact restriction without sid
     await render(value, readonly)
     const fork = document.querySelector<HTMLElement>('[data-current-fork-action]')!
     expect(fork.getAttribute('aria-disabled')).toBe('true')
-    await act(async () => fork.focus())
+    await act(async () => {
+      fork.focus()
+      fork.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    })
     expect(document.querySelector('[aria-label="Action preview"]')?.textContent).toContain(message)
     expect(document.querySelector('.derive-panel__actions')?.textContent).not.toContain(message)
     await click('Fork current conversation…')
@@ -513,4 +516,61 @@ it('an older operation cannot overwrite a later explicitly confirmed Fork intent
   expect(document.body.textContent).toContain('second-child')
   expect(document.body.textContent).toContain('Fork opened')
   expect(execute.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(2)
+})
+
+async function openDeriveMenu(source: CurrentForkSession, hideOfficial = false) {
+  const { api } = await import('../src/renderer/src/lib/api')
+  const run = vi.fn()
+  const actions = [
+    { id: 'copy', base: 'fork' as const, label: 'Try another approach', instruction: 'Explore a second option.' },
+    { id: 'ship', base: 'new-agent' as const, label: 'Summarize', instruction: 'Explain the result.', executorId: 'writer', skipDerivePage: true },
+    { id: 'review', base: 'new-agent' as const, label: 'Review', instruction: 'Review the result.', executorId: 'reviewer' }
+  ]
+  const config = await api.config.get()
+  useAppStore.setState({ sessions: [source], config: { ...config, agentDerivedActions: { actions, hidden: hideOfficial ? ['fork'] : [] } } })
+  function Header() {
+    const fork = useAgentCurrentForkControls({ session: source, linkOrigin: origin, readOnly: false })
+    return <AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
+      executionHost={executionHostProjection(source.control.hostId, source.workspacePath)} regionId={origin.regionId} readOnly={false}
+      onHistory={undefined} nativeSession={source} currentConversationActions={fork.actionAt()} onDerived={run}
+      forkAction={action => fork.actionAt(origin, { id: action.id, label: action.label, instruction: action.instruction })} />
+  }
+  await act(async () => root.render(<Header />))
+  const more = document.querySelector<HTMLButtonElement>('[aria-label^="More actions for Source Agent"]')!
+  await act(async () => { more.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })) })
+  return run
+}
+
+it.each([false, true])('groups only visible unsupported actions in a readable disclosure (hidden official %s)', async hideOfficial => {
+  const run = await openDeriveMenu(session({ capabilities: {} }), hideOfficial)
+  expect(document.querySelector('[data-current-fork-action], [data-derived-action="copy"]')).toBeNull()
+  const disclosure = document.querySelector<HTMLElement>('[data-derive-availability]')!
+  expect(disclosure.textContent).toBe(hideOfficial ? 'Unavailable actions (1)' : 'Unavailable actions (2)')
+  expect(disclosure.closest('.derive-panel__action-row')?.querySelector('button')).toBeNull()
+  await act(async () => { disclosure.focus(); disclosure.click() })
+  const description = document.querySelector('[aria-label="Action description"]')!
+  expect(description.textContent).toContain('Try another approach')
+  expect(description.textContent?.includes('Fork current conversation')).toBe(!hideOfficial)
+  expect(description.textContent).toContain('does not support forking')
+  expect(document.activeElement).toBe(description)
+  await act(async () => { description.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })) })
+  expect(document.activeElement).toBe(disclosure)
+  expect(execute).not.toHaveBeenCalled()
+  expect(run).not.toHaveBeenCalled()
+})
+
+it('keeps uncertain sources visible and distinguishes conditional launch from ordinary review before selection', async () => {
+  const run = await openDeriveMenu(session({ nativeHandle: undefined }))
+  expect(document.querySelector('[data-derive-availability]')).toBeNull()
+  expect(document.querySelector('[data-current-fork-action]')?.getAttribute('aria-disabled')).toBe('true')
+  expect(document.querySelector('[data-derived-action="review"]')?.textContent).toBe('Review…')
+  const launch = document.querySelector<HTMLElement>('[data-derived-action="ship"]')!
+  expect(launch.textContent).toContain('Run if ready')
+  await act(async () => {
+    launch.focus()
+    launch.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  })
+  expect(document.querySelector('[aria-label="Action preview"]')?.textContent).toContain('Starts with writer when all choices are ready')
+  expect(run).not.toHaveBeenCalled()
+  expect(execute).not.toHaveBeenCalled()
 })

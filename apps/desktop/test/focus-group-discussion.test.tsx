@@ -77,6 +77,9 @@ async function click(selector: string) {
   const button = document.querySelector<HTMLElement>(selector); expect(button).not.toBeNull()
   await act(async () => { button!.focus(); button!.click() })
 }
+async function actionKey(element: HTMLElement, key: string) {
+  await act(async () => element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+}
 async function showGroup() {
   await dom.render(<GlobalFocusSurface />)
   expect(document.querySelector('[data-mote-task-action]')).toBeNull()
@@ -100,19 +103,21 @@ it('opens a project preview on demand and returns to the same action without del
   expect(recipient?.querySelector('button[aria-label^="Choose recipient:"]')).toBeTruthy()
   expect(preview()).toBeNull()
   await act(async () => action.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
-  expect(preview()?.textContent).toBe(focusGroupTaskPrompt('analyze', 'mote'))
-  await act(async () => action.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: menu })))
   expect(preview()).toBeNull()
-  await act(async () => {
-    action.focus()
-    action.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-  })
+  const previous = menu.querySelector<HTMLButtonElement>('[data-mote-task-action-id="organize"]')!
+  await act(async () => previous.focus())
+  await actionKey(previous, 'ArrowDown')
+  expect(document.activeElement).toBe(action)
+  await actionKey(action, 'ArrowRight')
   expect(document.activeElement).toBe(preview())
+  expect(preview()?.textContent).toBe(focusGroupTaskPrompt('analyze', 'mote'))
   await click('[data-prompt-preview="analyze"] .mote-task-prompt__caption')
   expect(menu.querySelector('.derive-panel__preview textarea')).toBe(document.activeElement)
   expect(menu.querySelector('[data-prompt-preview]')).toBeNull()
   await act(async () => [...menu.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back')!.click())
   expect(document.activeElement).toBe(action)
+  expect(preview()).toBeNull()
+  await actionKey(action, 'ArrowRight')
   expect(preview()?.textContent).toBe(focusGroupTaskPrompt('analyze', 'mote'))
   expect(useAppStore.getState().agentSteerQueues).toEqual({})
 })
@@ -163,15 +168,17 @@ it('routes checked cards to the full cross-project Derive selection and keeps th
 it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exact group reference to the logical Main', async action => {
   const before = useAppStore.getState(), stop = vi.spyOn(before, 'closeTab'), launch = vi.spyOn(before, 'launchAgent')
   await showGroup()
-  const button = document.querySelector(`[data-mote-task-action-id="${action.id}"]`)!
+  const button = document.querySelector<HTMLElement>(`[data-mote-task-action-id="${action.id}"]`)!
   const labels = { organize: '找出可合并或收尾的任务', analyze: '分析问题原因，给出改进建议', learn: '把可复用的做法写成草稿' }
   expect(button.textContent).toBe(labels[action.id])
-  await act(async () => button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  await act(async () => button.focus())
+  await actionKey(button, 'ArrowRight')
   const preview = await vi.waitFor(() => {
     const content = document.querySelector(`[data-prompt-preview="${action.id}"] .mote-task-prompt__body`)
     expect(content?.closest('.derive-panel__preview')).toBeTruthy()
     return content!.textContent
   })
+  await actionKey(document.activeElement as HTMLElement, 'ArrowLeft')
   await click(`[data-mote-task-action-id="${action.id}"]`)
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)
@@ -222,9 +229,11 @@ it('uses only checked sources in the opened project and delivers one applicable 
   await click('[data-focus-presentation-session="second"] .focus-derive-selection input')
   await click('[aria-label="Project preferences · Project"]')
   expect(document.querySelector('[data-mote-task-action-id="custom:single"]')).toBeNull()
-  const compare = document.querySelector('[data-mote-task-action-id="custom:compare"]')!
-  await act(async () => compare.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  const compare = document.querySelector<HTMLElement>('[data-mote-task-action-id="custom:compare"]')!
+  await act(async () => compare.focus())
+  await actionKey(compare, 'ArrowRight')
   await vi.waitFor(() => expect(document.querySelector('[data-prompt-preview="custom:compare"] .mote-task-prompt__body')?.textContent).toBe(multiPrompt))
+  await actionKey(document.activeElement as HTMLElement, 'ArrowLeft')
   await click('[data-mote-task-action-id="custom:compare"]')
   const queue = useAppStore.getState().agentSteerQueues['main-ui']
   expect(queue).toHaveLength(1)

@@ -99,6 +99,9 @@ function launched(id: string, operationId: string, hostId = 'local', executorId 
 function launchBoundary() {
   return vi.spyOn(api.sessions, 'launchAgent').mockImplementation(async input => launched(input.agentSessionId!, input.createOperationId!))
 }
+async function menuKey(item: HTMLElement, key: string) {
+  await act(async () => item.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+}
 async function mountPicker(onClose = vi.fn()) {
   function Host() {
     const [open, setOpen] = useState(true)
@@ -195,6 +198,7 @@ it.each(['original', 'different Host', 'different canonical Session'] as const)(
   const menu = document.querySelector<HTMLElement>('.focus-context-menu')!
   const item = menu.querySelector<HTMLElement>('[data-derived-action="focus-review"]')!
   await act(async () => item.focus())
+  await menuKey(item, 'ArrowRight')
   await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Edit instruction')!.click())
   const editor = menu.querySelector<HTMLTextAreaElement>('[aria-label="Instruction for this run"]')!
   await act(async () => {
@@ -202,6 +206,7 @@ it.each(['original', 'different Host', 'different canonical Session'] as const)(
     editor.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Use edits')!.click())
+  await menuKey(menu.querySelector<HTMLElement>('[aria-label="Full instruction"]')!, 'ArrowLeft')
   await act(async () => item.click())
   expect(useAppStore.getState().regionDerivedActionRequest).toMatchObject({
     tabId: 'source-tab', regionId: 'source-region', sessionId: original.id, control: original.control,
@@ -410,7 +415,8 @@ it('the Region opens a custom action from its menu in place and preselects its d
   const action = { id: 'review', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review the changes.', executorId: 'fixture' }
   const edited = '  Review my changed instruction.\n\nLeave the draft in this workface.  '
   // Two Agents on the same Host; the action's default must lead, not the configuration order.
-  useAppStore.setState(state => ({ config: { ...state.config!, executors: { first: { ...state.config!.executors.fixture!, label: 'First' }, ...state.config!.executors },
+  useAppStore.setState(state => ({ sessions: [{ ...original, capabilities: { ...original.capabilities, providerFork: { current: true } } }],
+    config: { ...state.config!, executors: { first: { ...state.config!.executors.fixture!, label: 'First' }, ...state.config!.executors },
     agentDerivedActions: { actions: [action] } } }))
   await act(async () => root.render(<SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false} linkOrigin={source.origin} />))
   const trigger = document.querySelector<HTMLButtonElement>('.agent-region-header__more')!
@@ -418,12 +424,12 @@ it('the Region opens a custom action from its menu in place and preselects its d
   await act(async () => { await vi.waitFor(() => expect(document.querySelector('.agent-region-menu [data-derived-action="review"]')).not.toBeNull()) })
   const item = document.querySelector<HTMLElement>('.agent-region-menu [data-derived-action="review"]')!
   await act(async () => item.focus())
+  await menuKey(item, 'ArrowRight')
   const menu = item.closest('.agent-region-menu')!
   const reading = menu.querySelector<HTMLElement>('[aria-label="Full instruction"]')!
   expect(reading.textContent).toBe(action.instruction)
-  await act(async () => item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(reading)
-  await act(async () => reading.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })))
+  await menuKey(reading, 'Tab')
   const edit = [...menu.querySelectorAll('button')].find(button => button.textContent === 'Edit instruction')!
   expect(document.activeElement).toBe(edit)
   await act(async () => edit.click())
@@ -449,6 +455,7 @@ it('the Region opens a custom action from its menu in place and preselects its d
   expect(menu.querySelector('[aria-label="Full instruction"]')?.textContent).toBe(edited)
   expect(launch).not.toHaveBeenCalled()
   expect(useAppStore.getState().config?.agentDerivedActions?.actions).toEqual([changedFork])
+  await menuKey(menu.querySelector<HTMLElement>('[aria-label="Full instruction"]')!, 'ArrowLeft')
   await act(async () => menu.querySelector<HTMLElement>('[data-derived-action="review"]')!.click())
   const surface = document.querySelector<HTMLElement>('.session-takeover[data-derived-action="review"]')!
   expect(surface).not.toBeNull(); expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -473,7 +480,8 @@ it('the Region opens a custom action from its menu in place and preselects its d
     expect(current?.textContent).toBe('Try a fork instead…')
     return current!
   })
-  await act(async () => forkItem.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })))
+  await act(async () => forkItem.focus())
+  await menuKey(forkItem, 'ArrowRight')
   expect(document.querySelector('.agent-region-menu [aria-label="Full instruction"]')?.textContent).toBe(changedFork.instruction)
 })
 
@@ -498,6 +506,7 @@ it.each(['Run', 'canonical Session'] as const)('More keeps the source from previ
   }
   const reviewed = await openMore()
   await act(async () => reviewed.focus())
+  await menuKey(reviewed, 'ArrowRight')
   expect(document.querySelector('.agent-region-menu [aria-label="Full instruction"]')?.textContent).toBe(action.instruction)
   const menu = document.querySelector<HTMLElement>('.agent-region-menu')!
   const button = (label: string) => [...menu.querySelectorAll('button')].find(item => item.textContent === label)
@@ -526,7 +535,9 @@ it.each(['Run', 'canonical Session'] as const)('More keeps the source from previ
   expect(menu.querySelector('[data-derived-action="review"]')).toBeNull()
   expect(menu.querySelector('[aria-label="Session lifecycle"]')).not.toBeNull()
   expect(launch).not.toHaveBeenCalled()
-  await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await menuKey(menu.querySelector<HTMLElement>('[aria-label="Full instruction"]')!, 'Escape')
+  expect(document.querySelector('.agent-region-menu')).toBe(menu)
+  await menuKey(menu, 'Escape')
   await vi.waitFor(() => expect(document.querySelector('.agent-region-menu')).toBeNull())
   const current = await openMore()
   await act(async () => current.click())

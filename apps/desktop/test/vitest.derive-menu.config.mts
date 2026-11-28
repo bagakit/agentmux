@@ -2,8 +2,13 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const mutations = {
-  'preview-by-default': ["(sampleId === undefined ? undefined : entries.find", "(sampleId === undefined ? entries[0] : entries.find"],
+  'preview-by-default': ["entries.find(entry => entry.id === sampleId) ?? entries[0] : undefined)", "entries.find(entry => entry.id === sampleId) ?? entries[0] : entries[0])"],
   'preview-stays-after-hover': ["if (event.pointerType === 'mouse') leave('pointer')", "void event"],
+  'preview-never-flips-left': ["if (rect.left >= PREVIEW_EDGE + PREVIEW_MIN_WIDTH) return 'left'", "void rect.left"],
+  'preview-on-compact-hover': ["const canPreviewPassively = isSample || side !== null", "const canPreviewPassively = true"],
+  'preview-escape-dismisses-menu': ["(event.key === 'ArrowLeft' || event.key === 'Escape')", "(event.key === 'ArrowLeft')"],
+  'preview-shifts-on-wide-focus': ["back={compact && !lockedPreviewId ? returnToAction : undefined}", "back={!isSample && !lockedPreviewId && (compact || selection?.via === 'reading') ? returnToAction : undefined}"],
+  'show-unsupported-derivation': ['if (!fork?.unsupported || !fork.reason) return fork?.control', 'if (!fork?.unsupported || !fork.reason || fork.unsupported) return fork?.control'],
   'ignore-direct-launch': ["!source.derived?.skipDerivePage || source.coreRequest", "true || source.coreRequest"]
 } as const
 const mutation = process.env.AGENTMUX_DERIVE_MENU_MUTANT as keyof typeof mutations | undefined
@@ -17,16 +22,17 @@ export default defineConfig({
     name: 'derive-menu-source-mutation',
     enforce: 'pre',
     transform(code, id) {
-      const component = mutation === 'ignore-direct-launch' ? 'SessionTakeoverSurface' : 'DerivePanel'
+      const component = mutation === 'ignore-direct-launch' ? 'SessionTakeoverSurface' :
+        mutation === 'show-unsupported-derivation' ? 'AgentMenuContent' : 'DerivePanel'
       if (!mutation || !id.endsWith(`/src/renderer/src/components/${component}.tsx`)) return
       const [before, after] = mutations[mutation]
-      if (code.split(before).length !== 2) throw new Error('Expected one Derive preview source anchor')
+      if (code.split(before).length !== 2) throw new Error(`Expected one ${component} mutation source anchor`)
       applied = true
       process.stderr.write(`MUTATION_APPLIED=${mutation}\n`)
       return { code: code.replace(before, after), map: null }
     },
     buildEnd() {
-      if (mutation && !applied) throw new Error('Derive preview mutation was not loaded')
+      if (mutation && !applied) throw new Error('Derive menu mutation was not loaded')
     }
   }],
   test: {
