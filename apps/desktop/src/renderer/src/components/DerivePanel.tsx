@@ -26,7 +26,7 @@ export function DerivePanel({ entries, footer, notice, lockedPreviewId, sampleId
   const preview = useRef<HTMLDivElement>(null)
   const reading = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLElement>(null)
-  const active = entries.find(entry => entry.id === (lockedPreviewId ?? (notice ? undefined : selection?.id))) ??
+  const active = entries.find(entry => entry.id === (lockedPreviewId ?? selection?.id)) ??
     (sampleId === undefined ? undefined : entries.find(entry => entry.id === sampleId) ?? entries[0])
   const livePreviewId = sampleId === undefined ? active?.id : undefined
 
@@ -91,7 +91,7 @@ export function DerivePanel({ entries, footer, notice, lockedPreviewId, sampleId
     <div ref={columns} className="derive-panel__columns" onPointerLeave={event => {
       if (event.pointerType === 'mouse') leave('pointer')
     }} onBlur={event => {
-      if (!event.currentTarget.contains(event.relatedTarget)) leave('focus')
+      if (!notice && !event.currentTarget.contains(event.relatedTarget)) leave('focus')
     }}>
       <div className="derive-panel__actions">
         {notice ?? entries.map(entry => {
