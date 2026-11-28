@@ -8,6 +8,10 @@ examples:
   template: envelope
   parameters:
     items: '<msg a2a id="MID" from="SID" />'
+- label: Human message header
+  template: envelope
+  parameters:
+    items: '<msg h2a id="MID" />'
 ---
 
 # AMUX message

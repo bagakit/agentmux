@@ -1060,6 +1060,13 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "parameters": {
         "items": "<msg a2a id=\"MID\" from=\"SID\" />"
       }
+    },
+    {
+      "label": "Human message header",
+      "template": "envelope",
+      "parameters": {
+        "items": "<msg h2a id=\"MID\" />"
+      }
     }
   ],
   "agent-learning": [
