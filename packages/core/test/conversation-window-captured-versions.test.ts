@@ -192,12 +192,15 @@ it('preserves captured provenance and a signed retry when a row after the latest
     expect(retry.window.checkpoint.frontier.cuts).toContainEqual(cut)
     expect(opening).toHaveBeenCalledTimes(1)
 
-    // If the latest row cannot be read, this request has no captured opening proof.
+    // A damaged latest body does not erase the separately confirmed capture cut.
     expect(update.run('{', f.ref.agentSessionId, latest).changes).toBe(1)
-    const unknown = await f.inspect()
-    expect(unknown.scope.sources.find(value => value.kind === 'captured')).toEqual({ kind: 'captured' })
-    expect(unknown.window.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toBeUndefined()
-    expect(f.items(unknown).map(item => item.id)).toEqual(['original-native'])
+    const latestUnavailable = await f.inspect()
+    expect(latestUnavailable.scope.sources).toContainEqual(source)
+    expect(latestUnavailable.window.checkpoint.frontier.cuts).toContainEqual(cut)
+    expect(latestUnavailable.coverage.find(coverage => coverage.source.kind === 'captured')).toMatchObject({
+      source, current: 'unavailable', gaps: [{ code: 'AGENT_SESSION_STORE_UNAVAILABLE', continuation: expect.any(String) }]
+    })
+    expect(f.items(latestUnavailable).map(item => item.id)).toEqual(['original-native'])
     expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
   } finally { db.close() }
 })
@@ -223,7 +226,7 @@ it('opens the same captured cut when the first native page fails and keeps froze
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
-it('ready Captured uses one opening read for the cut and originals and leaves the preserved-file witness to the Unix reader', async () => {
+it('bounds Captured opening reads during preparation and uses one read after the original order is ready', async () => {
   const f = await publicCapturedOpening(), id = f.ref.agentSessionId
   const legacy = await writeCapturedLegacyFixture(f.store.path, capturedStorageRecords(1, 12, id))
   await f.write('first-confirmed', 1)
@@ -253,9 +256,16 @@ it('ready Captured uses one opening read for the cut and originals and leaves th
   const accepted = await f.inspect(), source = { kind: 'captured', epoch: stream.epoch }
   expect(f.items(accepted).map(item => item.id)).toEqual(expect.arrayContaining(['original-native', 'first-confirmed', 'second-confirmed', legacy.target.id]))
   expect(accepted.window.checkpoint.frontier.cuts).toContainEqual({ ...source, sequence: stream.sequence })
-  expect(accepted.coverage.find(coverage => coverage.source.kind === 'captured')).toMatchObject({
+  const capturedCoverage = accepted.coverage.find(coverage => coverage.source.kind === 'captured')
+  expect(capturedCoverage).toMatchObject({
     source, gaps: [{ code: 'CAPTURED_ORIGINAL_CHANGED_AFTER_HANDOVER' }]
   })
-  expect.soft(physical, 'the actual ready opening must take the physical cut and originals in one committed SQLite read').toEqual([{ databases: 1, witnesses: 1 }])
+  const reopened = await f.inspect()
+  expect(f.items(reopened).map(item => item.id)).toEqual(f.items(accepted).map(item => item.id))
+  expect(reopened.window.checkpoint.frontier).toEqual(accepted.window.checkpoint.frontier)
+  expect(reopened.coverage.find(coverage => coverage.source.kind === 'captured')).toEqual(capturedCoverage)
+  expect.soft(physical, 'preparation reads its current cut and the prepared page; a ready opening reads the cut and originals together').toEqual([
+    { databases: 2, witnesses: 2 }, { databases: 1, witnesses: 1 }
+  ])
   expect.soft(writeObservations, 'a ready Captured write must not inspect the independently preserved original file').toBe(0)
 })
