@@ -76,19 +76,27 @@ function ReadingCopy({ text, label, identity }: { text: string; label: string; i
   </span>
 }
 
+function heldReadingContent(context: FocusContext) {
+  const recap = context.recap
+  const activity = !recap && !context.detailIsRecap && context.detailKind !== 'service' && context.detailKind !== 'observation'
+    ? context.detail : undefined
+  return { recap, activity }
+}
+
 const HeldReading = memo(function HeldReading({ request, enabled, available, follow = false }: { request: PreviewRequest; enabled: boolean; available: boolean; follow?: boolean }) {
   const context = request.context
-  const reply = context.recap, copyReply = request.pinned && reply && reply.source !== 'Last prompt'
+  const { recap, activity } = heldReadingContent(context)
+  const copyReply = request.pinned && recap && recap.source !== 'Last prompt'
   return <>
-    {!context.recap && request.contentChanged ? <small className="agent-information-reader__change">Card content changed · Reading kept</small> : null}
-    {context.recap ? <section className="focus-context-hover__recap">
-      <small title={`${context.recap.source} · ${context.recap.origin}`}>
-        {context.recap.source === 'Last reply observation' ? COLLECTED_REPLY_TITLE : context.recap.source === 'Last assistant message' ? 'Latest reply' : context.recap.source === 'Saved conversation excerpt' ? 'Saved excerpt' : 'Latest input'}
-        {request.contentChanged ? <span>Card content changed · Reading kept</span> : (context.recap.reading?.truncated ?? true) ? <span>Excerpt</span> : null}
-        {copyReply ? <ReadingCopy text={reply.reading?.text ?? reply.text} label={reply.source === 'Saved conversation excerpt' ? 'Copy saved excerpt' : reply.reading?.truncated === false ? 'Copy current reply' : 'Copy reply excerpt'} identity={JSON.stringify([context.runId, request.sourceKey])} /> : null}
+    {!recap && request.contentChanged ? <small className="agent-information-reader__change">Card content changed · Reading kept</small> : null}
+    {recap ? <section className="focus-context-hover__recap">
+      <small title={`${recap.source} · ${recap.origin}`}>
+        {recap.source === 'Last reply observation' ? COLLECTED_REPLY_TITLE : recap.source === 'Last assistant message' ? 'Latest reply' : recap.source === 'Saved conversation excerpt' ? 'Saved excerpt' : 'Latest input'}
+        {request.contentChanged ? <span>Card content changed · Reading kept</span> : (recap.reading?.truncated ?? true) ? <span>Excerpt</span> : null}
+        {copyReply ? <ReadingCopy text={recap.reading?.text ?? recap.text} label={recap.source === 'Saved conversation excerpt' ? 'Copy saved excerpt' : recap.reading?.truncated === false ? 'Copy current reply' : 'Copy reply excerpt'} identity={JSON.stringify([context.runId, request.sourceKey])} /> : null}
       </small>
-      <ReadingBody reading={context.recap.reading ?? { text: context.recap.text, truncated: true }} active={enabled} localImages={!context.access} />
-    </section> : !context.detailIsRecap && context.detailKind !== 'service' && context.detailKind !== 'observation' ? <p className="focus-context-hover__activity">{context.detail}</p> : null}
+      <ReadingBody reading={recap.reading ?? { text: recap.text, truncated: true }} active={enabled} localImages={!context.access} />
+    </section> : activity !== undefined ? <p className="focus-context-hover__activity">{activity}</p> : null}
     {context.kind === 'agent' ? <AgentInputRecap request={request} enabled={enabled} available={available} follow={follow} /> : null}
   </>
 })
@@ -205,11 +213,13 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   const [readingRequest, setReadingRequest] = useState(request)
   const currentReading = request.bookmark ? readingRequest : request
   const displayedReading = useMemo(() => request.bookmark ? { ...currentReading, pinned: true, bookmark: request.bookmark } : currentReading, [currentReading, request.bookmark])
-  const recapText = context.recap?.reading?.text ?? context.recap?.text
-  const detail = !context.detailIsRecap ? context.detail : undefined
+  const { recap, activity } = heldReadingContent(context)
+  const previousContent = heldReadingContent(readingRequest.context)
+  const recapText = recap?.reading?.text ?? recap?.text
+  const recapSource = recap?.source
   const changedReading = Boolean(request.bookmark && (request.session || context.access) && (readingRequest.context.runId !== context.runId || readingRequest.sourceKey !== request.sourceKey ||
-    (readingRequest.context.recap?.reading?.text ?? readingRequest.context.recap?.text) !== recapText ||
-    readingRequest.context.recap?.source !== context.recap?.source || detail !== undefined && readingRequest.context.detail !== detail))
+    (previousContent.recap?.reading?.text ?? previousContent.recap?.text) !== recapText ||
+    previousContent.recap?.source !== recapSource || previousContent.activity !== activity))
   const [readingProtected, setReadingProtected] = useState(false)
   const tracksReadingProtection = visible && Boolean(request.bookmark)
   const readingAwayFromTop = useRef(false)
@@ -237,7 +247,7 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   const replacementReady = tracksReadingProtection && changedReading && Boolean(session)
   useLayoutEffect(() => {
     if (replacementReady) considerReplacement()
-  }, [replacementReady, context.runId, request.sourceKey, recapText, context.recap?.source, detail, document, tab, readingProtected])
+  }, [replacementReady, context.runId, request.sourceKey, recapText, recapSource, activity, document, tab, readingProtected])
   useEffect(() => {
     if (!tracksReadingProtection) return
     const changed = () => setReadingProtected(readingAwayFromTop.current || hasReadingContentProtection())
