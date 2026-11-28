@@ -5,7 +5,7 @@ import { AgentMuxError } from './errors.js';
 import { CONVERSATION_DEFAULT_READ_BYTES } from './conversation-changes.js'
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { capturedOrderCut, decodeCapturedRetirement, encodeCapturedRetirement, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
+import { CAPTURE_ORDER_UNAVAILABLE, canRetireCapturedVersion, capturedOrderCut, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -56,8 +56,10 @@ export type CapturedProcessRepair = (epoch: string, version: CapturedProcessVers
 
 // Only the original ordered read supplies these times, including for a retired body.
 export const capturedOrderTimes = Symbol('capturedOrderTimes')
+export const capturedOrderPending = Symbol('capturedOrderPending')
 export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'> & {
   [capturedOrderTimes]?: ReadonlyMap<number, number | null>
+  [capturedOrderPending]?: true
   records: ConversationVersion[]
 }
 
@@ -66,8 +68,7 @@ const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers 
   record_id TEXT NOT NULL, revision TEXT NOT NULL, header_json TEXT NOT NULL, header_revision TEXT NOT NULL,
   PRIMARY KEY(session_id,epoch,sequence))`
 
-type ProcessVersion = { sequence: number; revision: string; item: AgentTimelineItem; retired?: number }
-export type CapturedMaintenance = CapturedOrderMaintenance & { version: ProcessVersion }
+export type CapturedMaintenance = CapturedOrderMaintenance & { retired?: number }
 
 function putProcessHeader(db: DatabaseSync, id: string, epoch: string, sequence: number, recordId: string,
   revision: string, header: CapturedConversationProcessHeader, summaryRevision: string) {
@@ -92,9 +93,9 @@ export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch
   db.exec('COMMIT')
 }
 
-export function maintainCapturedProcessHeader({ id, stream, version }: CapturedMaintenance,
+export function maintainCapturedProcessHeader({ id, stream, version, retired }: CapturedMaintenance,
   withProjection: (write: (projection: DatabaseSync) => void) => void): void {
-  const { sequence, revision, item, retired } = version
+  const { sequence, revision, item } = version
   try {
     const eligible = canReadCapturedProcessHeader(item)
     if (!eligible && retired === undefined) return
@@ -139,8 +140,7 @@ function accepted(db: DatabaseSync, id: string): StreamRow {
 function decode(row: Record<string, unknown>): AgentCapturedTimelineRecord {
   const header = { firstSequence: Number(row.first_sequence), sequence: Number(row.sequence), revision: String(row.revision) };
   const body = row.item_json;
-  if (body instanceof Uint8Array) decodeCapturedRetirement(body, header.firstSequence);
-  return body === 'null' || body === null || body instanceof Uint8Array ? { ...header, item: null, recordId: String(row.record_id) }
+  return body === 'null' || body === null ? { ...header, item: null, recordId: String(row.record_id) }
     : { ...header, item: normalizeAgentTimelineItem(JSON.parse(String(body))) };
 }
 function decodeHead(row: Record<string, unknown>) {
@@ -184,7 +184,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const changed = next !== items;
   const header = { epoch: stream.epoch, sequence: stream.sequence, revision: stream.revision, origin: stream.origin, gaps: JSON.parse(stream.gaps_json) };
   if (!changed) {
-    afterCommit?.({ id, stream, version: { sequence: head!.sequence, revision: head!.revision, item: head!.item } })
+    afterCommit?.({ id, stream, version: head! })
     return { agentSessionId: id, revision: stream.revision, changed: false, mutation, stream: header,
       position: { id: recordId, firstSequence: head!.firstSequence, sequence: head!.sequence, revision: head!.revision } };
   }
@@ -214,10 +214,11 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const itemJson = encodeCapturedDirectoryItem(db, id, stream.epoch, item);
   // Free eligible overflow pages before allocating the replacement. The original
   // write transaction rolls the retirement back if the replacement cannot commit.
-  const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter
+  const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter &&
+    canRetireCapturedVersion(db, id, stream, head)
   if (retire) {
-    db.prepare('UPDATE captured_record_versions SET item_json=? WHERE session_id=? AND epoch=? AND sequence=?')
-      .run(encodeCapturedRetirement(head.item, head.firstSequence), id, stream.epoch, head.sequence);
+    db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
+      .run(id, stream.epoch, head.sequence);
   }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, itemJson);
@@ -225,10 +226,11 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
-  afterCommit?.({ id, stream, change: { first: head?.firstSequence ?? sequence, item, previous },
-    version: { sequence, revision: itemRevision, item, ...(retire && canReadCapturedProcessHeader(head.item) ? { retired: head.sequence } : {}) } })
+  const firstSequence = head?.firstSequence ?? sequence
+  afterCommit?.({ id, stream, version: { sequence, revision: itemRevision, firstSequence, item }, change: { previous },
+    ...(retire && canReadCapturedProcessHeader(head.item) ? { retired: head.sequence } : {}) })
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
-    position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
+    position: { id: recordId, firstSequence, sequence, revision: itemRevision } };
 }
 export function readCapturedInputProjection(db: DatabaseSync, id: string, after = '') {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='captured_input_projection'").get()) return { cut: null, pending: [], next: null }
@@ -299,7 +301,7 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     // A current non-process kind belongs to this version only at the exact latest sequence.
     // For any other version, inspect the SQLite record header before requesting original JSON.
     const selected = `v.sequence,v.record_id,v.revision,h.first_sequence,octet_length(v.item_json) AS body_bytes,
-      CASE WHEN typeof(v.item_json)='blob' OR octet_length(v.item_json)<=4
+      CASE WHEN octet_length(v.item_json)<=4
         OR (h.latest_sequence=v.sequence AND h.kind NOT IN ('tool_call','lifecycle')) THEN v.item_json END AS item_json`
     try {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get())
@@ -368,12 +370,19 @@ export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stre
 export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred',
   maxBytes = CONVERSATION_DEFAULT_READ_BYTES, repair?: CapturedProcessRepair): CapturedHistoryOpening {
   const original = accepted(db, id);
+  let orderPending = false;
   try {
-    if (capturedOrderCut(db, id, original)) {
+    const index = capturedOrderCut(db, id, original)
+    orderPending = index !== undefined && index.indexed_through < original.sequence
+    if (index && !orderPending) {
       const read = processDetails === 'deferred' ? readCapturedProcessPage : readCapturedPage
       return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }, maxBytes, repair) };
     }
-  } catch (error) { return { stream: capturedStreamMetadata(db, id), error, ordered: true }; }
+  } catch (error) {
+    if (!(error instanceof AgentMuxError) || error.code !== CAPTURE_ORDER_UNAVAILABLE)
+      return { stream: capturedStreamMetadata(db, id), error, ordered: true };
+    orderPending = true;
+  }
   const { cut, rows, limit, epoch } = selectCapturedPage(db, id, { limit: requestedLimit }, processDetails);
   const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch, maxBytes, repair) : decode;
   // Preserve the original narrow probe's proof. Only later rows can fail after it.
@@ -381,7 +390,8 @@ export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit
   const stream = capturedStreamMetadata(db, id, cut);
   try {
     const records = first ? [first, ...rows.slice(1, limit).map(read)] : [];
-    return { page: capturedPage(id, stream, records, rows.length > limit, false) };
+    const page = capturedPage(id, stream, records, rows.length > limit, false);
+    return { page: orderPending ? { ...page, [capturedOrderPending]: true } : page };
   } catch (error) {
     return { stream, error };
   }

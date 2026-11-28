@@ -1,5 +1,5 @@
-import { Buffer } from 'node:buffer'
 import type { DatabaseSync } from 'node:sqlite'
+import { configureSessionDatabase } from './agent-session-database.js'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
 import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderMember, type CapturedOrderRoot } from './captured-order-tree.js'
@@ -10,26 +10,44 @@ export type CapturedOrderPosition = readonly (readonly [lane: string, position: 
 type Capture = { epoch: string; sequence: number }
 type IndexCut = { baseline: number; indexed_through: number }
 type OrderFact = { lane: string; position: number; recordedAt: number | null }
-const retiredOrderTag = 'amux-captured-order-v1'
+type Version = { sequence: number; revision: string; firstSequence: number; item: AgentTimelineItem }
+export const CAPTURE_ORDER_UNAVAILABLE = 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE'
 const orderingSchema = `
  CREATE TABLE IF NOT EXISTS captured_order_cuts (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, baseline INTEGER NOT NULL, indexed_through INTEGER NOT NULL,
-  PRIMARY KEY(session_id,epoch,baseline));
+  PRIMARY KEY(session_id,epoch,baseline),
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS captured_order_roots (
   session_id TEXT NOT NULL, epoch TEXT NOT NULL, through_sequence INTEGER NOT NULL, root_id INTEGER,
-  PRIMARY KEY(session_id,epoch,through_sequence));
+  PRIMARY KEY(session_id,epoch,through_sequence),
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS captured_order_witnesses (
+  session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
+  record_id TEXT NOT NULL, revision TEXT NOT NULL, lane TEXT NOT NULL, position INTEGER NOT NULL, recorded_at REAL,
+  PRIMARY KEY(session_id,epoch,sequence),
+  FOREIGN KEY(session_id,epoch,sequence) REFERENCES captured_record_versions(session_id,epoch,sequence) ON DELETE CASCADE
+ ) WITHOUT ROWID;
  ${capturedOrderTreeSchema}`
 
 function failure(cause?: unknown) {
   return new AgentMuxError('The original captured ordering index is unconfirmed. Retain the accepted page and retry after the index is rebuilt.',
-    'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE', cause === undefined ? undefined : String(cause))
+    CAPTURE_ORDER_UNAVAILABLE, cause === undefined ? undefined : String(cause))
 }
 
 export function capturedOrderCut(db: DatabaseSync, id: string, stream: Capture): IndexCut | undefined {
   try {
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_cuts'").get()) return
-    return db.prepare(`SELECT baseline,indexed_through FROM captured_order_cuts
-      WHERE session_id=? AND epoch=? ORDER BY baseline DESC LIMIT 1`).get(id, stream.epoch) as IndexCut | undefined
+    const tables = db.prepare(`SELECT name FROM sqlite_schema WHERE type='table'
+      AND name IN ('captured_order_cuts','captured_order_roots')`).all()
+    const cut = tables.some(table => table.name === 'captured_order_cuts')
+      ? db.prepare(`SELECT baseline,indexed_through FROM captured_order_cuts
+        WHERE session_id=? AND epoch=? ORDER BY baseline DESC LIMIT 1`).get(id, stream.epoch) as IndexCut | undefined
+      : undefined
+    if (cut && (!Number.isSafeInteger(cut.baseline) || !Number.isSafeInteger(cut.indexed_through) ||
+      cut.baseline < 0 || cut.indexed_through < cut.baseline)) throw failure()
+    // A published root distinguishes lost coverage from a stream that has never been prepared.
+    if (!cut && tables.some(table => table.name === 'captured_order_roots') &&
+      db.prepare('SELECT 1 FROM captured_order_roots WHERE session_id=? AND epoch=? LIMIT 1').get(id, stream.epoch)) throw failure()
+    return cut
   } catch (cause) { throw failure(cause) }
 }
 
@@ -39,32 +57,50 @@ function orderOf(item: Pick<AgentTimelineItem, 'inputOrigin' | 'createdAt'>, fir
     recordedAt: conversationOrderTime(item.createdAt) ?? null }
 }
 
-/** The original version's body replacement retains only its ordering evidence. */
-export function encodeCapturedRetirement(item: AgentTimelineItem, first: number): Buffer {
-  const { lane, position, recordedAt } = orderOf(item, first)
-  return Buffer.from(JSON.stringify([retiredOrderTag, lane, position, recordedAt]))
+function readWitness(db: DatabaseSync, id: string, epoch: string, row: Record<string, unknown>, first: number): OrderFact | undefined {
+  const witness = db.prepare(`SELECT lane,position,recorded_at FROM captured_order_witnesses
+    WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=?`)
+    .get(id, epoch, Number(row.sequence), String(row.record_id), String(row.revision))
+  if (!witness) return
+  const { lane, position, recorded_at: recordedAt } = witness
+  if (typeof lane !== 'string' || typeof position !== 'number' || !Number.isSafeInteger(position) || position < 1 ||
+      (lane === '' && position !== first) ||
+      (recordedAt !== null && (typeof recordedAt !== 'number' || conversationOrderTime(recordedAt) === undefined))) return
+  return { lane, position, recordedAt }
 }
 
-export function decodeCapturedRetirement(value: Uint8Array, first: number): OrderFact {
-  let fields: unknown
-  try { fields = JSON.parse(Buffer.from(value).toString('utf8')) }
-  catch { throw new AgentMuxError('The original captured retirement marker is invalid.', 'INVALID_AGENT_TIMELINE') }
-  if (Array.isArray(fields) && fields.length === 4) {
-    const [tag, lane, position, recordedAt] = fields
-    if (tag === retiredOrderTag && typeof lane === 'string' && Number.isSafeInteger(position) && position > 0 &&
-        (lane !== '' || position === first) &&
-        (recordedAt === null || typeof recordedAt === 'number' && conversationOrderTime(recordedAt) !== undefined))
-      return { lane, position, recordedAt }
+function witnessWriter(db: DatabaseSync) {
+  const insert = db.prepare(`INSERT INTO captured_order_witnesses
+    SELECT session_id,epoch,sequence,record_id,revision,?,?,? FROM captured_record_versions
+    WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=?
+    ON CONFLICT(session_id,epoch,sequence) DO UPDATE
+      SET record_id=excluded.record_id,revision=excluded.revision,lane=excluded.lane,
+        position=excluded.position,recorded_at=excluded.recorded_at`)
+  return (id: string, epoch: string, sequence: number, recordId: string, revision: string, order: OrderFact) => {
+    insert.run(order.lane, order.position, order.recordedAt, id, epoch, sequence, recordId, revision)
   }
-  throw new AgentMuxError('The original captured retirement marker is invalid.', 'INVALID_AGENT_TIMELINE')
 }
 
-function orderOfVersion(row: Record<string, unknown>, id: string, first: number): OrderFact | undefined {
-  if (row.item_json === 'null') return
-  if (row.item_json instanceof Uint8Array) {
-    try { return decodeCapturedRetirement(row.item_json, first) }
-    catch (cause) { throw failure(cause) }
+function hasCurrentWitness(db: DatabaseSync, id: string, epoch: string, version: Version): boolean {
+  const witness = readWitness(db, id, epoch,
+    { sequence: version.sequence, record_id: version.item.id, revision: version.revision }, version.firstSequence)
+  const original = orderOf(version.item, version.firstSequence)
+  return witness?.lane === original.lane && witness.position === original.position && witness.recordedAt === original.recordedAt
+}
+
+/** A prepared stream needs an already durable ordering fact before replacing its original body. */
+export function canRetireCapturedVersion(db: DatabaseSync, id: string, stream: Capture, version: Version): boolean {
+  try {
+    return !capturedOrderCut(db, id, stream) || hasCurrentWitness(db, id, stream.epoch, version)
+  } catch (cause) {
+    // The next original mutation remains available if the optional index cannot be read.
+    if (!db.isTransaction) throw cause
+    return false
   }
+}
+
+function orderOfVersion(db: DatabaseSync, row: Record<string, unknown>, id: string, epoch: string, first: number): OrderFact | undefined {
+  if (row.item_json === 'null') return readWitness(db, id, epoch, row, first)
   const item = JSON.parse(String(row.item_json)) as AgentTimelineItem | null
   if (!item || item.id !== row.record_id || item.agentSessionId !== id) throw failure()
   return orderOf(item, first)
@@ -112,16 +148,18 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
     WHERE v.session_id=? AND v.epoch=?`).get(id, stream.epoch)
   if (source?.count !== stream.sequence || stream.sequence > 0 &&
     (source.first !== 1 || source.last !== stream.sequence || source.orphan !== 0)) throw failure()
-  const heads = db.prepare(`SELECT h.first_sequence,h.record_id,v.item_json
+  const heads = db.prepare(`SELECT h.first_sequence,h.record_id,v.sequence,v.revision,v.item_json
     FROM captured_record_heads h LEFT JOIN captured_record_versions v
       ON v.session_id=h.session_id AND v.epoch=h.epoch AND v.record_id=h.record_id AND v.sequence=h.latest_sequence
     WHERE h.session_id=? AND h.epoch=?`).iterate(id, stream.epoch)
   const members: CapturedOrderMember[] = []
+  const remember = witnessWriter(db)
   for (const head of heads) {
     const first = head.first_sequence
     if (typeof first !== 'number' || !Number.isSafeInteger(first) || first <= 0 || first > stream.sequence) throw failure()
-    const order = orderOfVersion(head, id, first)
+    const order = orderOfVersion(db, head, id, stream.epoch, first)
     if (!order) throw failure()
+    remember(id, stream.epoch, Number(head.sequence), String(head.record_id), String(head.revision), order)
     members.push(member(String(head.record_id), first, order))
   }
   if (!members.length && stream.sequence > 0) throw failure()
@@ -133,12 +171,12 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
 // Replay only the original versions between the last confirmed root and this operation's cut.
 function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, existing: IndexCut,
   tree: CapturedOrderTree, root: CapturedOrderRoot): boolean {
-  const missing = db.prepare(`SELECT v.sequence,v.record_id,v.item_json,h.first_sequence
+  const missing = db.prepare(`SELECT v.sequence,v.revision,v.record_id,v.item_json,h.first_sequence
     FROM captured_record_versions v LEFT JOIN captured_record_heads h
       ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
     WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
     .iterate(id, stream.epoch, existing.indexed_through, stream.sequence)
-  const priorVersion = db.prepare(`SELECT record_id,item_json FROM captured_record_versions
+  const priorVersion = db.prepare(`SELECT sequence,revision,record_id,item_json FROM captured_record_versions
     WHERE session_id=? AND epoch=? AND record_id=? AND sequence<? ORDER BY sequence DESC LIMIT 1`)
   let confirmed = existing.indexed_through
   let unknownOrder = false
@@ -147,10 +185,10 @@ function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, exi
     if (version.sequence !== sequence) throw failure()
     const first = version.first_sequence, recordId = String(version.record_id)
     if (typeof first !== 'number' || !Number.isSafeInteger(first) || first <= 0 || first > sequence) throw failure()
-    const order = orderOfVersion(version, id, first)
+    const order = orderOfVersion(db, version, id, stream.epoch, first)
     const prior = first === sequence ? undefined : priorVersion.get(id, stream.epoch, recordId, sequence)
     if (first !== sequence && !prior) throw failure()
-    const previous = prior && orderOfVersion(prior, id, first)
+    const previous = prior && orderOfVersion(db, prior, id, stream.epoch, first)
     if (!order || (prior && !previous)) { unknownOrder = true; break }
     const next = changeMember(tree, root, recordId, first, order, previous)
     publishRoot(db, id, stream.epoch, sequence, next)
@@ -165,6 +203,7 @@ function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, exi
 /** Restore exact covered history from the original versions. A legacy body without
  * ordering evidence leaves an uncovered interval; a current head seed cannot fill it. */
 export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
+  configureSessionDatabase(db)
   db.exec('SAVEPOINT rebuild_captured_order')
   try {
     const stream = db.prepare("SELECT epoch,sequence FROM captured_streams WHERE session_id=? AND state='ready'").get(id) as Capture | undefined
@@ -195,7 +234,8 @@ export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
 export type CapturedOrderMaintenance = {
   id: string
   stream: Capture
-  change?: { first: number; item: AgentTimelineItem; previous: AgentTimelineItem | undefined }
+  version: Version
+  change?: { previous: AgentTimelineItem | undefined }
 }
 
 // A hot append can advance by one known delta. A missed append joins the same original
@@ -203,26 +243,33 @@ export type CapturedOrderMaintenance = {
 const MAX_ORDER_CATCH_UP = 64
 
 /** The original writer calls this under its lock, after the captured write is durable. */
-export function advanceCapturedOrder(db: DatabaseSync, { id, stream, change }: CapturedOrderMaintenance,
+export function advanceCapturedOrder(db: DatabaseSync, { id, stream, version, change }: CapturedOrderMaintenance,
   withProjection: (write: (projection: DatabaseSync) => void) => void): void {
   const through = stream.sequence + (change ? 1 : 0)
   try {
     const cut = capturedOrderCut(db, id, stream)
-    if (!cut || cut.indexed_through === through) return
+    if (!cut) return
     if (cut.indexed_through > through) throw failure()
+    if (cut.indexed_through === through && hasCurrentWitness(db, id, stream.epoch, version)) return
     let unknownOrder = false
     withProjection(projection => {
+      configureSessionDatabase(projection)
       projection.exec('SAVEPOINT advance_captured_order')
-      const tree = new CapturedOrderTree(projection, id, stream.epoch)
-      const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
-      if (change && cut.indexed_through === stream.sequence) {
-        const { first, item, previous } = change
-        const updated = changeMember(tree, root, item.id, first, orderOf(item, first), previous && orderOf(previous, first))
-        publishRoot(projection, id, stream.epoch, through, updated)
-        advanceCoverage(projection, id, stream.epoch, cut, through)
-      } else {
-        const sequence = Math.min(through, cut.indexed_through + MAX_ORDER_CATCH_UP)
-        unknownOrder = catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence }, cut, tree, root)
+      const { sequence, item, revision, firstSequence } = version
+      const fact = orderOf(item, firstSequence)
+      witnessWriter(projection)(id, stream.epoch, sequence, item.id, revision, fact)
+      if (cut.indexed_through < through) {
+        const tree = new CapturedOrderTree(projection, id, stream.epoch)
+        const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
+        if (change && cut.indexed_through === stream.sequence) {
+          const { previous } = change
+          const updated = changeMember(tree, root, item.id, firstSequence, fact, previous && orderOf(previous, firstSequence))
+          publishRoot(projection, id, stream.epoch, through, updated)
+          advanceCoverage(projection, id, stream.epoch, cut, through)
+        } else {
+          const sequence = Math.min(through, cut.indexed_through + MAX_ORDER_CATCH_UP)
+          unknownOrder = catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence }, cut, tree, root)
+        }
       }
       projection.exec('RELEASE advance_captured_order')
     })
@@ -230,7 +277,7 @@ export function advanceCapturedOrder(db: DatabaseSync, { id, stream, change }: C
   } catch (cause) {
     const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
     process.emitWarning(`Captured ordering maintenance failed for ${id} at ${stream.epoch}/${through}: ${detail}`,
-      { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+      { code: CAPTURE_ORDER_UNAVAILABLE })
   }
 }
 

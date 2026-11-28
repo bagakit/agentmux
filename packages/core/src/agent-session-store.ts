@@ -3582,7 +3582,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       const window = sessionUsageWindow(id, stream.epoch, stream.sequence, input.cursor)
       const limit = input.limit ?? 100
       // The original (session_id,epoch,sequence) key bounds both the visit and returned rows.
-      const rows = db.prepare(`SELECT sequence, CASE WHEN typeof(item_json)='blob' OR item_json='null' THEN 0 ELSE octet_length(item_json) END AS logicalBytes
+      const rows = db.prepare(`SELECT sequence, CASE WHEN item_json='null' THEN 0 ELSE octet_length(item_json) END AS logicalBytes
         FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence>? AND sequence<=?
         ORDER BY sequence LIMIT ?`).all(id, window.epoch, window.afterSequence, window.throughSequence, limit + 1)
         .map(row => ({ sequence: Number(row.sequence), logicalBytes: Number(row.logicalBytes) }))

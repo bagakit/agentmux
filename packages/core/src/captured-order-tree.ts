@@ -4,7 +4,8 @@ export const capturedOrderTreeSchema = `
  CREATE TABLE IF NOT EXISTS captured_order_tree_nodes (
   node_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, epoch TEXT NOT NULL,
   lane TEXT NOT NULL, position INTEGER NOT NULL, first_sequence INTEGER NOT NULL,
-  record_id TEXT NOT NULL, recorded_at REAL, left_id INTEGER, right_id INTEGER, height INTEGER NOT NULL);
+  record_id TEXT NOT NULL, recorded_at REAL, left_id INTEGER, right_id INTEGER, height INTEGER NOT NULL,
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE);
  CREATE INDEX IF NOT EXISTS captured_order_tree_session ON captured_order_tree_nodes(session_id,node_id);`
 
 export type CapturedOrderRoot = number | null

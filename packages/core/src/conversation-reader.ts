@@ -5,8 +5,8 @@ import { conversationProcessWitness, deferConversationProcessRecord, isCompleteC
 import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
-import { capturedBodyGaps, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
-import type { CapturedOrderPosition } from './captured-history-order.js'
+import { capturedBodyGaps, capturedOrderPending, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
+import { CAPTURE_ORDER_UNAVAILABLE, type CapturedOrderPosition } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, withinConversationGapBudget, conversationInputAdoptionEdges,
   type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
@@ -247,6 +247,17 @@ const nativeSource = (port: ConversationReaderPort): ConversationSourceRef => {
 }
 function initialCoverage(source: ConversationSourceRef): ConversationSourceCoverage {
   return { source, origin: 'unknown', readExtent: { through: 'unread' }, earlier: 'unknown-before', current: 'partial', gaps: [] }
+}
+const capturedOrderingGap = { code: CAPTURE_ORDER_UNAVAILABLE,
+  message: 'The captured history remains readable in first-capture order. Its indexed original ordering is unconfirmed at this cut.' }
+function withCapturedOrderingGap(source: ConversationSourceCoverage, bodyGap: ConversationSourceCoverage['gaps'][number] | undefined): ConversationSourceCoverage {
+  if (source.source.kind !== 'captured' || source.current === 'unavailable' || source.current === 'unsupported' ||
+      source.gaps.some(gap => same(gap, capturedOrderingGap))) return source
+  const gaps = [...source.gaps]
+  // Preserve the final slot reserved for the aggregate body gap.
+  const bodySlot = bodyGap !== undefined && same(gaps.at(-1), bodyGap) ? 1 : 0
+  gaps.splice(gaps.length - bodySlot, 0, capturedOrderingGap)
+  return { ...source, current: 'partial', gaps: withinConversationGapBudget('captured', gaps) ? gaps : source.gaps }
 }
 function unavailable(source: ConversationSourceRef, error: unknown, from?: string): ConversationSourceCoverage {
   const code = error instanceof AgentMuxError ? error.code : 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE'
@@ -532,11 +543,12 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
         delete after.capturedOrderBefore
       }
       const current = initialCoverage(captured)
-      coverage[coverage.findIndex(value => value.source.kind === 'captured')] = current
       if (after.unavailable) after.unavailable = after.unavailable.filter(value => value.source.kind !== 'captured')
       current.origin = page.stream.origin; current.gaps = [...processReadGaps(ref, page, state.inputProjection), ...page.stream.gaps]
       current.earlier = page.more ? 'more' : page.stream.origin === 'beginning' ? 'complete' : 'unknown-before'
       current.readExtent = { through: String(page.stream.sequence) }
+      coverage[coverage.findIndex(value => value.source.kind === 'captured')] = capturedOpening && page[capturedOrderPending]
+        ? withCapturedOrderingGap(current, capturedBodyGap) : current
       if (capturedBodyGap) retiredCaptured = { through: page.stream.sequence, positions: page.records.flatMap((record, index) => {
         if (!('item' in record) || record.item !== null) return []
         const rank = ranks?.[index], candidates = rank && candidateRecords?.()
@@ -1587,6 +1599,9 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const capturedBodyGap = loaded.batch.capturedBodyGap ?? view.capturedBodyGap
       if (capturedBodyGap && !loaded.batch.capturedBodyGap) loaded.batch.coverage = loaded.batch.coverage.map(source => source.source.kind === 'captured' && !source.gaps.some(gap => same(gap, capturedBodyGap))
         ? { ...source, current: source.current === 'complete-through-cut' ? 'partial' : source.current, gaps: [...source.gaps, capturedBodyGap] } : source)
+      if (view.accepted?.frame.batch.coverage.some(source => source.source.kind === 'captured' &&
+          source.gaps.some(gap => same(gap, capturedOrderingGap))))
+        loaded.batch.coverage = loaded.batch.coverage.map(source => withCapturedOrderingGap(source, capturedBodyGap))
       if (relativeView && state.viewRevision === view.revision && !loaded.rows.length && !loaded.supplementalUpdates?.length && !loaded.batch.more &&
           !loaded.batch.capturedBodyGap && !loaded.batch.nativeRecoveryRange && same(loaded.batch.end, state.checkpoint)) {
         const prior = view.accepted
@@ -1949,7 +1964,8 @@ export async function readAgentConversation(input: ConversationTimelineReadInput
       // A missing captured version is a local hole in this frozen read, not
       // evidence that another original record on an older page is unavailable.
       const gap = source?.gaps.find(gap => !(source.source.kind === 'captured' &&
-        (gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' && gap.record === undefined && gap.continuation === undefined ||
+        ((gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' || gap.code === CAPTURE_ORDER_UNAVAILABLE) &&
+          gap.record === undefined && gap.continuation === undefined ||
           gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record && gap.continuation && conversationRecordId(gap.record) !== target)))
       if (gap || source?.current === 'unavailable' || source?.current === 'unsupported') return fail(gap?.message ?? 'The original record source is unavailable. The displayed window is retained.', gap?.code ?? 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE')
       const after = view.history.at(-1)?.after
