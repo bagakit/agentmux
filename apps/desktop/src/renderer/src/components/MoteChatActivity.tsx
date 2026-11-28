@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { MoteChatDiagnosis, MoteChatDiagnosisIntake, MoteChatTarget } from '@agentmux/core/mote-chat'
 import type { MoteConnectionRef } from '@agentmux/core/mote-preferences'
+import { sameConnectionApplication } from '@agentmux/core/connections'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -11,6 +12,14 @@ import { ConnectorIdentityField } from './ConnectorEntityIdentity'
 
 const RefreshIcon = semanticIconComponent('action.refresh')
 const ChatIcon = semanticIconComponent('object.conversation')
+const isMemberRefusal = (row: MoteChatDiagnosisIntake) => row.state === 'refused' && row.code === 'INGRESS_ACTOR_NOT_AUTHORIZED' && row.preparation === 'not-admitted'
+
+function matchingRefusalSources(summary: MoteChatDiagnosis, details: MoteChatDiagnosis) {
+  const original = summary.configuration?.connection, observed = details.configuration?.connection
+  if (!original || !observed || summary.targetKey !== details.targetKey || summary.configuration?.revision !== details.configuration?.revision ||
+    original.connectionId !== observed.connectionId || !sameConnectionApplication(original.application, observed.application)) return []
+  return details.incoming?.rows ?? []
+}
 
 /** These labels explain the original bounded diagnosis; they never grant or retry an input. */
 function intakeLabel(row: MoteChatDiagnosisIntake): { title: string; detail: string } {
@@ -84,19 +93,35 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
 }) {
   const group = conversationKind === 'group', kind = group ? 'group' : 'private'
   const [report, setReport] = useState<MoteChatDiagnosis | null>(null), [reading, setReading] = useState(false), [issue, setIssue] = useState('')
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [sourceRead, setSourceRead] = useState<{ summary: MoteChatDiagnosis; rows: readonly MoteChatDiagnosisIntake[] } | null>(null)
   const lifetime = useRef(0)
   const read = useCallback(async () => {
     const epoch = ++lifetime.current
     setReading(true); setIssue('')
     try {
-      const result = await api.moteChat.call('space.mote.chat.diagnose', { target, ...(conversationKind ? { conversationKind, includeSource: true as const } : {}) }, hostingTarget)
+      const result = await api.moteChat.call('space.mote.chat.diagnose', { target, ...(conversationKind ? { conversationKind } : {}) }, hostingTarget)
       if (lifetime.current === epoch) setReport(result)
     } catch (error) { if (lifetime.current === epoch) setIssue(presentError(error)) }
     finally { if (lifetime.current === epoch) setReading(false) }
   }, [target, hostingTarget, conversationKind])
   useEffect(() => { if (active) void read(); return () => { lifetime.current++ } }, [active, revision, read])
   const rows = report?.incoming?.rows ?? [], latest = rows[0], status = latest ? intakeLabel(latest) : null
-  const accessConnection = rows.some(row => row.source) ? report?.configuration?.connection : null
+  const hasRefusal = group && rows.some(isMemberRefusal)
+  const accessConnection = hasRefusal ? report?.configuration?.connection : null
+  useEffect(() => {
+    if (!active || !detailsOpen || !hasRefusal || !report || reading) return
+    let current = true
+    void api.moteChat.call('space.mote.chat.diagnose', { target, conversationKind: 'group', includeSource: true }, hostingTarget)
+      .then(
+        details => { if (current) setSourceRead({ summary: report, rows: matchingRefusalSources(report, details) }) },
+        () => { if (current) setSourceRead({ summary: report, rows: [] }) }
+      )
+    return () => { current = false }
+  }, [active, detailsOpen, hasRefusal, report, reading, target, hostingTarget])
+  const detailRows = detailsOpen && sourceRead?.summary === report ? sourceRead.rows : null
+  const sourceFor = (row: MoteChatDiagnosisIntake) => isMemberRefusal(row)
+    ? detailRows?.find(detail => detail.key === row.key)?.source : undefined
   const unrouted = report?.unroutedGroupMessages
   const channelOff = report?.configuration?.revision === revision && report?.configuration?.enabled === false && !!report.configuration.connection
   const linkSuggested = awaitingAccount && latest?.code === 'MOTE_CHAT_QUOTA_EXHAUSTED'
@@ -109,9 +134,13 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
       : !unrouted?.count && !channelOff ? <p role="status">{reading ? 'Checking recent messages…' : !report ? 'Recent messages could not be checked.' : report.incoming ? `No ${kind} messages in the current reading window.` : report.configuration?.connection ? 'Recent message records are unavailable.' : 'Choose a bot and save to start receiving messages.'}</p> : null}
     {account}
     {issue ? <p className="mote-details__issue" role="status">{report ? 'Previously read status is kept. ' : ''}{issue}</p> : null}
-    {report ? <details><summary>Message details{reading ? ' · refreshing' : ''}</summary>
+    {report ? <details onToggle={event => {
+      const open = event.currentTarget.open
+      setDetailsOpen(open)
+      if (!open) setSourceRead(null)
+    }}><summary>Message details{reading ? ' · refreshing' : ''}</summary>
       {rows.length ? <ol className={group ? 'mote-chat-activity__group-rows' : undefined}>{rows.map((row, index) => {
-        const view = intakeLabel(row), source = row.source
+        const view = intakeLabel(row), source = sourceFor(row)
         return <li key={row.key}>
           <strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong>
           {row.reply ? <p>{replyLabel(row.reply)}</p> : null}
@@ -127,6 +156,9 @@ export function MoteChatActivity({ target, hostingTarget, active, revision, conv
           </details> : null}
         </li>
       })}</ol> : null}
+      {hasRefusal && detailRows === null ? <p role="status">Reading sender and message IDs…</p> : null}
+      {hasRefusal && detailRows !== null && rows.some(row => isMemberRefusal(row) && !sourceFor(row))
+        ? <p role="status">Some sender and message IDs are unavailable. Refresh group activity to check again.</p> : null}
       {accessConnection && onReviewMemberAccess ? <Button type="button" onClick={() => onReviewMemberAccess(accessConnection)}>Review bot member access</Button> : null}
       {group && report.publications.length ? <ul aria-label="Group publication activity">{report.publications.flatMap(source => (source.effects ?? []).filter(effect => effect.kind === 'conversation').map((effect, index) => <li key={`${source.generationKey}:${index}`}>{groupPublicationLabel(effect)}</li>))}</ul> : null}
       {report.readiness.state === 'unavailable' ? <p>New conversation preparation is unavailable{report.readiness.code ? <code> · {report.readiness.code}</code> : '.'}</p> : null}
