@@ -12,7 +12,6 @@ import { settingsCatalog, settingsModules } from './components/settings/settings
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import { useShallow } from 'zustand/react/shallow'
 import { BrandIcon } from './components/BrandIcon'
 import { useAgentAttentionNotifications } from './hooks/useAgentAttentionNotifications'
 import { useSidebarResize } from './hooks/useSidebarResize'
@@ -71,7 +70,7 @@ import { FullPageLoadingSurface } from './components/FullPageLoadingSurface'
 import { beginRendererStartup } from './lib/startup-progress'
 import { StartupLoadingSurface } from './components/StartupLoadingSurface'
 import { surveySelectReference, surveyResolvedZoneSelection, surveyInitialZoneSelection } from './lib/survey-workface'
-import { spatialCatalog } from './lib/space-agent-control'
+import { createSpatialSessionSelector, spatialCatalog } from './lib/space-agent-control'
 import { scratchTopicsForWorkspace } from './lib/scratch-topic-snapshots'
 import { resolveWorkbenchZone, workbenchProjectionMatches, sameWorkbenchProjectionSelection, projectWorkbenchProjection, workbenchProjectionSlotId, workbenchRegionProjectionSlotId, type WorkbenchProjection, type WorkbenchProjectionSelection } from './lib/workbench-projection'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -311,17 +310,10 @@ function DesktopApp() {
   const surveyBindings = useAppStore(state => state.spaceZoneBindings)
   const surveyTopicSnapshots = useAppStore(state => state.scratchTopicSnapshots)
   const spatialDirectoryVisible = observeSurvey || observeRecall || focusSurfaceVisible || moteFloating.open || Boolean(moteFloating.preview)
-  const surveySessionIds = useMemo(() => spatialDirectoryVisible ? [...new Set(Object.values(tabs).flatMap(tab =>
-    Object.values(tab.regions).flatMap(surface => isSessionSurface(surface) ? [surface.sessionId] : [])))] : [], [spatialDirectoryVisible, tabs])
-  // The spatial directory reads execution identity, never status/output clocks.
-  const surveySessions = useAppStore(useShallow(state => {
-    if (surveySessionIds.length === 0) return []
-    const byId = sessionPresentationById(state.sessions)
-    return surveySessionIds.flatMap(id => {
-      const session = byId.get(id)
-      return [id, session?.control.kind === 'agent' ? session.control.agentSessionId : null, session?.control.run.runId ?? null, session?.hostId ?? null, session?.workspacePath ?? null]
-    })
-  }))
+  const surveyCategories = useAppStore(state => spatialDirectoryVisible ? state.topicCategories : null)
+  const surveyGroups = useAppStore(state => spatialDirectoryVisible ? state.projectGroups : null)
+  const selectSpatialSessions = useMemo(() => createSpatialSessionSelector(spatialDirectoryVisible ? tabs : null), [spatialDirectoryVisible, tabs])
+  const surveySessions = useAppStore(selectSpatialSessions)
   const topicsWorkspace = config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID)
   const surveyTopics = scratchTopicsForWorkspace(surveyTopicSnapshots, topicsWorkspace)
   const retainedSurveyCatalog = useRef<AgentMuxSpaceCatalog | null>(null)
@@ -335,7 +327,7 @@ function DesktopApp() {
       // Directory validation is a presentation failure, never a reason to stop a healthy Session.
       return { catalog: retainedSurveyCatalog.current, issue: `The work surface directory could not be confirmed: ${error instanceof Error ? error.message : String(error)}` }
     }
-  }, [spatialDirectoryVisible, config, tabs, layouts, surveyBindings, surveySessions, surveyTopics])
+  }, [spatialDirectoryVisible, config, tabs, layouts, surveyBindings, surveyCategories, surveyGroups, surveySessions, surveyTopics])
   const surveyCatalog = spatialDirectory.catalog
   const selectMoteReference = useCallback<WorkbenchProjection['onSelect']>(reference => {
     const state = useAppStore.getState(), current = readPmoTeamsTopicFloatingState(), tab = state.tabs[reference.tabId]

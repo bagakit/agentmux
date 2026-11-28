@@ -19,7 +19,7 @@ import { addWorkbenchRegion, assertRegionInvariant, createWorkbenchTab, removeWo
 import { resolveSpatialCommit } from './control-spatial-commit'
 import { isSessionSurface } from './workbench-surface-kinds'
 import { topicContentZoneId } from '@agentmux/host/topic-categories'
-import { agentSessionPresentationIndex } from './session-presentation'
+import { agentSessionPresentationIndex, sessionPresentationById, sessionPresentationReplacementOwner } from './session-presentation'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { desktopAgentExecutionFromSpatial, desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
@@ -89,13 +89,50 @@ function readSpatialSources(state: Pick<SpatialReadFacts, 'config' | 'tabs' | 's
     Object.values(state.tabs).flatMap(tab => tab.space && !tab.source ? [{ workspaceId: tab.workspaceId, space: tab.space }] : []), state.topicCategories, categorySeeds)
 }
 
+/** Compare only the execution facts read by spatialCatalog and desktopAgentExecutionFromSpatial. */
+function sameSpatialSessions(ids: ReadonlySet<string>, previous: SessionSnapshot[], sessions: SessionSnapshot[]): boolean {
+  const owner = sessionPresentationReplacementOwner(previous, sessions)
+  if (owner !== undefined && !ids.has(owner)) return true
+  const before = sessionPresentationById(previous), after = sessionPresentationById(sessions)
+  for (const id of owner === undefined ? ids : [owner]) {
+    const left = before.get(id), right = after.get(id)
+    if (left === right) continue
+    if (!left || !right || left.hostId !== right.hostId || left.workspacePath !== right.workspacePath ||
+      left.control.run.runId !== right.control.run.runId || left.kind !== right.kind ||
+      left.kind === 'agent' && right.kind === 'agent' && (left.control.agentSessionId !== right.control.agentSessionId ||
+        left.control.hostId !== right.control.hostId)) return false
+  }
+  return true
+}
+
+/** One directory subscriber. Interleaved React reads of the same immutable array get the same token. */
+export function createSpatialSessionSelector(tabs: WorkbenchNavigationTabs | null) {
+  const ids = new Set<string>()
+  if (tabs) for (const tab of Object.values(tabs)) for (const id of regionIds(tab.layout.root)) {
+    const surface = tab.regions[id]
+    if (surface && isSessionSurface(surface)) ids.add(surface.sessionId)
+  }
+  const tokens = new WeakMap<SessionSnapshot[], object>()
+  let last: WeakRef<SessionSnapshot[]> | undefined
+  return ({ sessions }: Pick<SpatialReadFacts, 'sessions'>) => {
+    if (!ids.size) return
+    const known = tokens.get(sessions)
+    if (known) return known
+    const previous = last?.deref()
+    const token = previous && sameSpatialSessions(ids, previous, sessions) ? tokens.get(previous)! : {}
+    tokens.set(sessions, token)
+    last = new WeakRef(sessions)
+    return token
+  }
+}
+
 /** Keep the original source directory when projecting a single known Tab. */
 export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[],
   { categorySeeds, onlyTabId }: { categorySeeds?: ReadonlyMap<string, string | null>; onlyTabId?: string | undefined } = {}): AgentMuxSpaceCatalog {
   const sources = readSpatialSources(state, topics, categorySeeds)
   const catalog: AgentMuxSpaceCatalog = { ...sources, ...(state.projectGroups ? { projectGroups: state.projectGroups } : {}), tabs: [], regions: [], locations: [] }
   const zonesById = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
-  const sessions = new Map(state.sessions.map(session => [session.id, session]))
+  const sessions = sessionPresentationById(state.sessions)
   const originalRegions = new Map<string, AgentMuxSpatialGraph['regions'][number]>()
   for (const region of state.originalSpatialGraph?.regions ?? []) {
     if (onlyTabId === undefined || region.tabId === onlyTabId) originalRegions.set(JSON.stringify([region.tabId, region.regionId]), region)
