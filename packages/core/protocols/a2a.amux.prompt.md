@@ -9,12 +9,9 @@ examples:
   parameters:
     items: '<msg a2a id="MID" from="SID" />'
 - label: Human message
-  template: direct
+  template: human
   parameters:
-    header: |-
-      <amux>
-      <msg h2a id="MID" />
-      </amux>
+    mid: 'MID'
     body: 'Original human message.'
 ---
 
@@ -37,7 +34,9 @@ examples:
 ## human
 
 ~~~text
-<msg h2a id="{{mid}}" />
+<amux><msg h2a id="{{mid}}">
+{{body}}
+</msg></amux>
 ~~~
 
 ## reminder

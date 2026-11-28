@@ -62,7 +62,7 @@ function renderMessageFrame(nodes: readonly string[], reminder?: string, body?: 
 }
 
 export function renderHumanMessage(id: string, body: string): string {
-  return renderMessageFrame([renderAmuxProtocol('a2a', 'human', { mid: encodeAmuxAttribute(id) })], undefined, body)
+  return renderAmuxProtocol('a2a', 'human', { mid: encodeAmuxAttribute(id), body })
 }
 
 type AgentMuxMessageReading = {
@@ -210,7 +210,7 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
   let headline: string | undefined
   let start = 0, previousEnd = 0
   while (text.startsWith(opening, start)) {
-    const message = parseMessageFrame(text.slice(start))
+    const message = parseAgentMuxMessageFrame(text.slice(start))
     if (message) return declaredContexts.length ? { ...message, declaredContexts } : message
     const closing = text.indexOf('</amux>', start + opening.length)
     if (closing < 0) return null
@@ -308,7 +308,17 @@ function parseReminder(raw: string): AgentMuxMessageReading['reminder'] | null {
   } catch { return null }
 }
 
-function parseMessageFrame(text: string): AgentMuxMessagePrefix | null {
+/** Read a whole message frame without interpreting declarations in its body. */
+export function parseAgentMuxMessageFrame(text: string): AgentMuxMessagePrefix | null {
+  const humanOpening = /^<amux><msg h2a id="([^"\r\n]+)">\n/u.exec(text)
+  if (humanOpening) {
+    const closing = '\n</msg></amux>'
+    const bodyEnd = text.length - closing.length
+    if (bodyEnd < humanOpening[0].length || !text.endsWith(closing)) return null
+    const id = decodeMessageAttribute(humanOpening[1]!)
+    return id ? { kind: 'content', sourceLabel: '', declaredAgentSessionId: null,
+      declaredHumanMessageId: id, body: text.slice(humanOpening[0].length, bodyEnd) } : null
+  }
   const opening = '<amux>\n', closing = '\n</amux>'
   if (!text.startsWith(opening + '<msg ')) return null
   const boundary = text.indexOf(closing, opening.length)

@@ -222,7 +222,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "a2a": {
     "envelope": "<amux>\n{{items}}\n</amux>",
     "agent": "<msg a2a id=\"{{mid}}\" from=\"{{sender}}\" />",
-    "human": "<msg h2a id=\"{{mid}}\" />",
+    "human": "<amux><msg h2a id=\"{{mid}}\">\n{{body}}\n</msg></amux>",
     "reminder": "<reminder>{{text}}</reminder>",
     "direct": "{{header}}\n\n{{body}}"
   },
@@ -482,7 +482,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "sender"
     ],
     "human": [
-      "mid"
+      "mid",
+      "body"
     ],
     "reminder": [
       "text"
@@ -1064,9 +1065,9 @@ export const AMUX_PROTOCOL_EXAMPLES = {
     },
     {
       "label": "Human message",
-      "template": "direct",
+      "template": "human",
       "parameters": {
-        "header": "<amux>\n<msg h2a id=\"MID\" />\n</amux>",
+        "mid": "MID",
         "body": "Original human message."
       }
     }

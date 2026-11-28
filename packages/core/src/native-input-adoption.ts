@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { inputImageMatches } from './agent-input-resource.js'
 import { fileUploadRevision } from './public-rpc-files.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
-import { parseAgentMuxMessagePrefix } from './agent-message-render.js'
+import { parseAgentMuxMessageFrame, parseAgentMuxMessagePrefix } from './agent-message-render.js'
 import { readAmuxTriggerNote } from './amux-protocol-definition.js'
 import type { ConversationRef } from './conversation.js'
 import type { ConversationNativeInputImage } from './conversation-stream.js'
@@ -39,7 +39,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
   const original = item.conversation ? { ...item, conversation } : item
   const text = item.kind === 'user-message' && item.contentParts[0]?.kind === 'text' ? item.contentParts[0].text : undefined
-  const frame = readTextClaim && text?.startsWith('<amux>\n<msg ') ? parseAgentMuxMessagePrefix(text) : undefined
+  const frame = readTextClaim && text !== undefined ? parseAgentMuxMessageFrame(text) : undefined
   const messageId = frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : undefined
   if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim && frame?.kind === 'content') {
     let claim: AgentPromptSubmissionRecord | null
