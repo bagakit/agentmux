@@ -30,6 +30,7 @@ const platform = () => createBrowserPlatform({ clipboard: { writeText: vi.fn().m
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 const disposers: Array<() => Promise<void>> = []
 afterEach(async () => {
+  vi.unstubAllGlobals()
   for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove() }
   for (const dispose of disposers.splice(0)) await dispose()
   vi.unstubAllEnvs()
@@ -317,36 +318,73 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(view.element.textContent).toContain('对话已变化，没有发送中断')
   })
 
-  it('submits the posture declaration displayed before a Host changes its description', async () => {
+  it('submits the displayed posture declaration and recovers its refusal after a device cleanup fault', async () => {
     const f = fixture(), current = f.sessions.get('session-original')!
     f.sessions.set(current.agentSessionId, { ...current, providerId: 'grok' })
     const declared = new AgentProviderRegistry().get('grok').catalog.postureControl!
     const changed = { ...declared, modes: declared.modes.map(mode => ({ ...mode, description: 'The original mode changed' })) }
     const freshDigest = postureControlDigest(changed)
     const inspect = f.inspectAgentPosture.getMockImplementation()!
+    let refusal: PostureReceipt | undefined
     f.inspectAgentPosture.mockImplementation(async input => {
+      if (refusal && input.operationId === refusal.operationId) {
+        return { kind: 'operation', agentSessionId: current.agentSessionId, operationId: refusal.operationId, operation: refusal }
+      }
       const result = await inspect(input)
       return result.kind === 'declaration' ? { ...result, control: changed, controlDigest: freshDigest } : result
     })
     const apply = f.setAgentPosture.getMockImplementation()!
+    const storage = localStorage
+    let blockPublication = false
     f.setAgentPosture.mockImplementation(async input => {
-      if (input.expectedControlDigest !== freshDigest) throw new AgentMuxError('The Provider posture declaration changed.', 'STALE_POSTURE_CONTROL')
+      if (input.expectedControlDigest !== freshDigest) {
+        const issue = 'The Provider posture declaration changed.'
+        refusal = { ...await apply(input), outcome: 'not-applied', acknowledgement: null, issue }
+        blockPublication = true
+        throw new AgentMuxError(issue, 'STALE_POSTURE_CONTROL')
+      }
       return apply(input)
     })
     const view = await originalSurface(f, current.agentSessionId)
     await paste(view.element, 'Original draft remains')
-    await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
-    await click(document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!)
+    vi.stubGlobal('localStorage', new Proxy(storage, {
+      get(target, key) {
+        if (key === 'setItem') return (name: string, value: string) => {
+          if (blockPublication && name === DEVICE_WORKFACE_KEY) throw new Error('设备视图暂不可发布')
+          storage.setItem(name, value)
+        }
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    }))
+    const choose = async () => {
+      await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
+      const item = await waitForElement(document, '.mobile-posture-menu__item')
+      const label = item.textContent
+      await click(item)
+      return label
+    }
+    await choose()
     expect(f.setAgentPosture).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       expectedControlDigest: postureControlDigest(declared),
       target: expect.objectContaining({ agentSessionId: current.agentSessionId, expectedRun: current.run })
     }))
     expect(view.element.textContent).toContain('原 Provider 的权限选项已更新')
+    expect(view.element.textContent).toContain('本机查询记录清理尚未确认')
     expect(editor(view.element).textContent).toBe('Original draft remains')
-    await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
-    const currentMode = document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!
-    expect(currentMode.textContent).toContain('The original mode changed')
-    await click(currentMode)
+    blockPublication = false
+    vi.unstubAllGlobals()
+    await act(async () => {
+      const reopened = new DeviceWorkfaceStore(() => localStorage)
+      await vi.waitFor(() => expect(reopened.snapshot().record.postureIntents).toEqual([]))
+    })
+    expect(await choose()).toContain('The original mode changed')
+    expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({
+      hostId: 'local', agentSessionId: current.agentSessionId, operationId: refusal!.operationId
+    })
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
+    expect(view.element.textContent).toContain('未应用')
+    await choose()
     expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
     expect(f.setAgentPosture).toHaveBeenLastCalledWith(expect.objectContaining({ expectedControlDigest: freshDigest }))
     expect(f.submit).not.toHaveBeenCalled()
