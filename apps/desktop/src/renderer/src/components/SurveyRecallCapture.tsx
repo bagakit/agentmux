@@ -4,6 +4,7 @@ import { useWorkbenchDocument } from '../lib/workbench-document'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useIconFeedback } from '../lib/use-icon-feedback'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
+import { requestRecallView } from '../lib/recall-view-navigation'
 import { ComposerTextarea } from '@agentmux/client-ui/input'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { DEFAULT_NOTEBOOK_ID } from '@agentmux/core/notebook-catalog'
@@ -68,7 +69,9 @@ export function SurveyRecallCapture({ target, onClose }: { target: CaptureTarget
       if (!page) throw new Error('The saved page is not confirmed in its Notebook. Your file and capture receipt are kept; check this same page again.')
       const state = useAppStore.getState()
       if (current.current !== captured || !sameKnowledgeSelections(before, state) || fileNavigationSelection(state) !== navigation) return
-      state.setRecallNotebook(page.notebookId, page.noteId); void presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument })
+      state.setRecallNotebook(page.notebookId, page.noteId)
+      requestRecallView({ kind: 'note', noteId: page.noteId })
+      void presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument })
       if (await openNotebookPage(page)) onClose()
     } catch (cause) { setError(presentError(cause)) }
     finally { setBusy(false) }

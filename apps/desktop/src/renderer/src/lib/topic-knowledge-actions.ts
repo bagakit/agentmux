@@ -1,4 +1,5 @@
 import { presentKnowledgeSurface } from './knowledge-surface-navigation'
+import { requestRecallView } from './recall-view-navigation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-format'
 import { scratchWorkspaceFilePath, scratchTopicLogicalPath, scratchTopicPhysicalPath, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -47,8 +48,7 @@ export async function openKnowledgeSource(source: TopicKnowledgeSource, sourceDo
     if (!library.notebooks[source.notebookId]) throw new Error('The original notebook is not confirmed. Its source reference is kept.')
     const current = useAppStore.getState()
     if (current.mainSurface !== state.mainSurface || current.recallNotebookId !== state.recallNotebookId || current.recallNoteId !== state.recallNoteId || current.recallZoneSelection !== state.recallZoneSelection || current.workbenchSpaceSelection !== state.workbenchSpaceSelection) return
-    useAppStore.getState().setRecallZoneSelection(null)
-    useAppStore.getState().setRecallNotebook(source.notebookId)
+    requestRecallView({ kind: 'directory', notebookId: source.notebookId })
     await presentKnowledgeSurface('recall', current.setMainSurface, { inputPolicy: 'target', ...(sourceDocument ? { sourceDocument } : {}) })
     return
   }

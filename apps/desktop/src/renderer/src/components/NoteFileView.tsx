@@ -13,6 +13,7 @@ import { readNoteDocument, serializeNoteDocument, type NoteBlockTarget } from '@
 import { parseNoteFile, type NoteKnowledge, type NoteSource } from '../lib/note-knowledge'
 import { desktopElementVisible } from '../lib/desktop-presentation'
 import { NotebookPageDetails } from './NotebookPageDetails'
+import { requestRecallView } from '../lib/recall-view-navigation'
 import { noteSavedEditors } from './NoteParticipants'
 import type { NotebookPage, NoteResource } from '@agentmux/core/notebook-catalog'
 import { sameNoteResource, useNotebookLibrary } from '../lib/notebook-library'
@@ -152,6 +153,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
       if (onOpenPage) { await onOpenPage(page, blockId, signal); return }
       const state = useAppStore.getState()
       state.setRecallNotebook(page.notebookId, page.noteId)
+      requestRecallView({ kind: 'note', noteId: page.noteId })
       void presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument })
       await openNotebookPage(page, presentation.projection?.onSelect, presentation.reference,
         blockId ? { noteId: page.noteId, blockId } : undefined, signal ? { signal } : undefined)

@@ -7,6 +7,7 @@ import { copyTextToClipboard } from './clipboard-copy'
 import { sameNoteResource, useNotebookLibrary } from './notebook-library'
 import { openNotebookFile, resolveNotebookPageWorkface } from './recall-notebooks'
 import { presentKnowledgeSurface } from './knowledge-surface-navigation'
+import { requestRecallView } from './recall-view-navigation'
 import { useAppStore } from '../store'
 
 async function readRecallLinkTarget(target: AmuxRecallLinkTarget, signal?: AbortSignal) {
@@ -39,6 +40,7 @@ export async function openLocatedRecallLink(target: ScopedAmuxRecallLinkTarget, 
   signal?.throwIfAborted()
   const state = useAppStore.getState()
   state.setRecallNotebook(page.notebookId, page.noteId)
+  requestRecallView({ kind: 'note', noteId: page.noteId })
   await presentKnowledgeSurface('recall', state.setMainSurface)
   const block = target.blockId === undefined ? undefined : { noteId: target.noteId, blockId: target.blockId }
   if (!await openNotebookFile(page, undefined, undefined, block, undefined, signal))

@@ -124,8 +124,9 @@ export function RecallLocationReview() {
     } catch (error) { setIssue(presentError(error)) }
     finally { setBusy(false) }
   }
-  return <details className="survey-relation-notice recall-file-review">
-    <summary>Review files across Recall</summary>
+  const needsAttention = Boolean(issue || review?.identities.coverage === 'partial' || review?.identities.conflicts.length || rows.some(row => !outcomes[row.location.noteId]))
+  return <details className="recall-file-review">
+    <summary>Review files across Recall{needsAttention ? <span className="recall-file-review-attention" role="status">Needs attention</span> : null}</summary>
     <div className="recall-location-actions">
       {rows.length ? <Button variant="primary" disabled={busy || !selection.some(id => !outcomes[id])}
         onClick={() => void confirmChecked()}>Update selected locations</Button> : null}

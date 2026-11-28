@@ -52,10 +52,11 @@ export function confirmNoteHistoryTarget(params: FileReadParams, noteId: string,
 }
 
 /** Map a known Note through an existing directory. An admitted operation keeps its exact Zone. */
-export function noteResourceReadParams(state: SpatialWorkbench, topics: readonly ScratchTopicSnapshot[], resource: import('@agentmux/core/notebook-catalog').NoteResource, position?: { zoneId: string; exact?: boolean }): FileReadParams {
+export function noteResourceReadParams(state: SpatialWorkbench, topics: readonly ScratchTopicSnapshot[], resource: import('@agentmux/core/notebook-catalog').NoteResource, position?: { zoneId: string; exact?: boolean }, observedCatalog?: ReturnType<typeof spatialCatalog>): FileReadParams {
   const workspace = state.config?.workspaces.find(item => item.id === resource.workspaceId)
   if (!workspace || workspace.hostId !== resource.hostId || workspace.path !== resource.workspacePath) throw Error('The original shared file Workspace changed. Its draft is kept.')
-  const catalog = spatialCatalog(state, topics), candidates: FileReadParams[] = []
+  const candidates: FileReadParams[] = []
+  const catalog = observedCatalog ?? spatialCatalog(state, topics)
   for (const zone of catalog.zones) {
     if (zone.workspaceId !== resource.workspaceId || position?.exact && zone.zoneId !== position.zoneId) continue
     try {

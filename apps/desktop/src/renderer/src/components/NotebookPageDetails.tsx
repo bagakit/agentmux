@@ -1,5 +1,6 @@
 import { copyRecallLink } from '../lib/recall-object-links'
 import { presentKnowledgeSurface, sameKnowledgeSelections } from '../lib/knowledge-surface-navigation'
+import { requestRecallView } from '../lib/recall-view-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TextInput } from '@agentmux/client-ui/input'
 import * as Menu from './DropdownMenu'
@@ -128,7 +129,10 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
   }
   const panelHeading = (title: string) => <div className="notebook-page-panel-heading"><h3>{title}</h3><button type="button" className="note-text-button" aria-label={`Close ${title.toLowerCase()}`} onClick={closePanel}>Close</button></div>
   return <header className="notebook-page-heading" aria-label="Page details">
-    <div className="notebook-page-topline"><button className="notebook-breadcrumb" title={book?.name ?? page.notebookId} onClick={() => { const state = useAppStore.getState(); state.setRecallNotebook(page.notebookId); state.setRecallZoneSelection(null); void presentKnowledgeSurface('recall', state.setMainSurface, { inputPolicy: 'target', sourceDocument }) }}><span>{book?.name ?? page.notebookId}</span><ThemeNavigationDisclosureIcon size={12} /></button>
+    <div className="notebook-page-topline"><button className="notebook-breadcrumb" title={book?.name ?? page.notebookId} onClick={() => {
+      requestRecallView({ kind: 'directory', notebookId: page.notebookId })
+      void presentKnowledgeSurface('recall', useAppStore.getState().setMainSurface, { inputPolicy: 'target', sourceDocument })
+    }}><span>{book?.name ?? page.notebookId}</span><ThemeNavigationDisclosureIcon size={12} /></button>
     <div className="notebook-page-actions">
       <Menu.Root modal={false} open={visible && menuOpen} onOpenChange={setMenuOpen}><Menu.Trigger asChild><button ref={optionsTrigger} type="button" className="note-text-button" aria-label="Page options" title="Page options"><ThemeActionMoreIcon size={15} /></button></Menu.Trigger>
         <Menu.Portal><Menu.Content className="tab-context-menu" align="end" sideOffset={4} collisionPadding={8} onCloseAutoFocus={event => { if (!visible) event.preventDefault() }}>
