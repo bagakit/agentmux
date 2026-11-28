@@ -16,7 +16,7 @@ const workfaces=process.argv[4]==='--workfaces', workfaceMutation=process.env.AG
 assert.ok(!workfaces || !workfaceMutation || workfaceMutation==='first-region-only', 'Known Focus workface mutation')
 const creationRelations=process.argv[4]==='--creation-relations', creationMutation=process.env.AGENTMUX_FOCUS_CREATION_MUTATION
 const cardRelations=process.argv[4]==='--card-relations', cardRelationMutation=process.env.AGENTMUX_FOCUS_CARD_RELATION_MUTATION
-assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse', 'dense-gutters', 'restore-middle-rail'].includes(cardRelationMutation), 'Known Focus card relation mutation')
+assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse', 'dense-gutters', 'restore-middle-rail', 'short-arrow-approach'].includes(cardRelationMutation), 'Known Focus card relation mutation')
 const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.env.AGENTMUX_FOCUS_RECENCY_MUTATION
 assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
 const addressing=process.argv[4]==='--addressing'
@@ -117,10 +117,14 @@ try{
       assert.equal(source.split(anchor).length, 2, 'One actual Cards route calculation entry')
       let code = source.replace(anchor, 'window.__focusRouteCalls = (window.__focusRouteCalls ?? 0) + 1\n  ' + anchor)
       transformations.push({path:relative(root,path),fixture:'route-count',sourceSHA256:hash(source),loadedSHA256:hash(code)})
-      if (cardRelationMutation === 'restore-middle-rail') {
-        const original = '...rails.filter(rail => !gaps.some(([low, high]) => rail >= low && rail <= high))'
-        assert.equal(code.split(original).length, 2, 'One measured gutter rail filter')
-        const mutated = code.replace(original, '...rails')
+      const mutations = {
+        'restore-middle-rail': ['...rails.filter(rail => !gaps.some(([low, high]) => rail >= low && rail <= high))', '...rails'],
+        'short-arrow-approach': ['join: arrowed ? outward(port, FOCUS_RELATION_ARROW_LENGTH) : port.tip', 'join: arrowed ? outward(port, 1) : port.tip'],
+      }
+      if (Object.hasOwn(mutations, cardRelationMutation)) {
+        const [original, replacement] = mutations[cardRelationMutation]
+        assert.equal(code.split(original).length, 2, 'One Focus route mutation site')
+        const mutated = code.replace(original, replacement)
         transformations.push({path:relative(root,path),mutation:cardRelationMutation,sourceSHA256:hash(code),loadedSHA256:hash(mutated)})
         code = mutated
       }

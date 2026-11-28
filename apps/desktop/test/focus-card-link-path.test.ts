@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { FocusCardLinkChannels } from '../src/renderer/src/lib/focus-card-link-channels'
-import { focusCardLink, FocusCardLinkObstacles } from '../src/renderer/src/lib/focus-card-link-path'
+import { FOCUS_RELATION_ARROW_LENGTH, focusCardLink, FocusCardLinkObstacles } from '../src/renderer/src/lib/focus-card-link-path'
 
 const focusCardLinkPath = (...args: Parameters<typeof focusCardLink>) => focusCardLink(...args)?.path ?? null
 
@@ -82,18 +82,20 @@ it('keeps the painted route and bounds reads of unrelated card geometry', () => 
   expect(farLeftReads).toBe(unrelated.length * 4)
 })
 
-it('shares the exact painted endpoint and tangent for both solid message arrivals', () => {
+it.each(['forward', 'both'] as const)('aligns the full painted arrow with its solid message approach (%s)', message => {
   const route = focusCardLink(creator, child, view, view, [], [],
-    { ...ringAnchors, radius: 3.5 }, 'both')!
-  const main = route.path.split(' ')
-  const [end, start] = route.terminals.slice(2).split(' M ').map(segment => segment.split(' '))
-  expect(end?.slice(0, 2)).toEqual(main.slice(-2))
-  expect(start?.slice(0, 2)).toEqual(main.slice(1, 3))
-  const angle = (dx: number, dy: number) => Math.atan2(dy, dx)
-  expect(angle(Number(end![1]) - Number(end![4]), Number(end![0]) - Number(end![3])))
-    .toBeCloseTo(angle(Number(main.at(-1)) - Number(main.at(-3)), Number(main.at(-2)) - Number(main.at(-4))), 7)
-  expect(angle(Number(start![4]) - Number(start![1]), Number(start![3]) - Number(start![0])))
-    .toBeCloseTo(angle(Number(main[5]) - Number(main[2]), Number(main[4]) - Number(main[1])), 7)
+    { ...ringAnchors, radius: 3.5 }, message)!
+  const terminals = route.terminals.slice(2).split(' M ')
+  expect(terminals).toHaveLength(message === 'both' ? 2 : 1)
+  for (const [index, terminal] of terminals.entries()) {
+    const tip = route.samples.at(index ? 0 : -1)!, join = route.samples.at(index ? 1 : -2)!
+    const badge = index ? ringAnchors.outgoing : ringAnchors.incoming
+    expect(Math.hypot(tip.x - badge.x, tip.y - badge.y)).toBeCloseTo(3.5)
+    expect(Math.hypot(join.x - tip.x, join.y - tip.y)).toBeCloseTo(FOCUS_RELATION_ARROW_LENGTH)
+    const [x, y, , firstX, firstY] = terminal.split(' ').map(Number)
+    expect({x, y}).toEqual(tip)
+    expect(Math.atan2(firstY! - y!, firstX! - x!)).toBeCloseTo(Math.atan2(join.y - tip.y, join.x - tip.x), 7)
+  }
 })
 
 it('spreads six relations between alternate slots and around a crowded card corridor', () => {

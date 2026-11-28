@@ -44,11 +44,33 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
         (near.x - tip.x) * (along.x - origin.x) + (near.y - tip.y) * (along.y - origin.y) > .24
     })
     const marker = document.getElementById(path.getAttribute('marker-end').slice(5, -1))
+    const markerWidth = marker.markerWidth.baseVal.value
+    const length = path.getTotalLength()
+    const svgBox = path.ownerSVGElement.getBoundingClientRect()
+    const placements = [...document.querySelectorAll('[data-focus-card-key]')]
+    const approach = spanData.map((_, index) => {
+      const point = offset => path.getPointAtLength(index ? offset : length - offset)
+      const tip = point(0), near = point(.5)
+      const heading = Math.atan2(near.y - tip.y, near.x - tip.x)
+      const offset = Math.max(...Array.from({length:markerWidth}, (_, sample) => {
+        const center = point(sample + 1)
+        return Math.abs((center.x - tip.x) * Math.sin(heading) - (center.y - tip.y) * Math.cos(heading))
+      }))
+      const half = marker.markerHeight.baseVal.value / 2
+      const tailX = tip.x + markerWidth * Math.cos(heading), tailY = tip.y + markerWidth * Math.sin(heading)
+      const dx = Math.abs(half * Math.sin(heading)), dy = Math.abs(half * Math.cos(heading))
+      const state = placements.find(card => card.dataset.focusCardKey === (index ? path.dataset.focusMessageFrom : path.dataset.focusMessageTo))
+        ?.querySelector('.focus-state-mark svg')?.getBoundingClientRect()
+      const clearsState = Boolean(state && (state.right <= svgBox.x + Math.min(tip.x, tailX - dx) ||
+        state.left >= svgBox.x + Math.max(tip.x, tailX + dx) || state.bottom <= svgBox.y + Math.min(tip.y, tailY - dy) ||
+        state.top >= svgBox.y + Math.max(tip.y, tailY + dy)))
+      return {offset, clearsState}
+    })
     return {
       from: JSON.parse(path.dataset.focusMessageFrom)[1], to: JSON.parse(path.dataset.focusMessageTo)[1],
       reverse: path.hasAttribute('marker-start'), forward: path.hasAttribute('marker-end'), dash: style.strokeDasharray,
       continuous: terminal && getComputedStyle(terminal).strokeDasharray === 'none', sameDirection,
-      markerWidth: marker.markerWidth.baseVal.value,
+      markerWidth, approach,
       label: edge.getAttribute('aria-label'), creation: !!document.querySelector('[data-focus-creation-from]'),
     }
   })()`)
@@ -86,6 +108,9 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
     assert.ok(edge.continuous, 'Paint a solid terminal over the dashed relationship')
     assert.deepEqual(edge.sameDirection, edge.reverse ? [true, true] : [true], 'The painted terminals share both the tip and direction of their original arrow')
     assert.ok(edge.markerWidth >= 7 && edge.markerWidth <= 10, 'Arrow uses a readable but compact native size')
+    assert.ok(edge.approach.every(({offset}) => offset < .2),
+      `The painted route stays in the direction of the whole arrow: ${JSON.stringify(edge.approach)}`)
+    assert.ok(edge.approach.every(({clearsState}) => clearsState), 'Arrow paint clears the status glyphs on both original cards')
   }
   const measureInteraction = extra => read(`(async () => {
     const board = document.querySelector('.focus-project-lanes__rows')
@@ -186,6 +211,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   expectGutters(wideGutters)
   assert.ok(wideGutters.row && wideGutters.column, 'Wide Cards exercise real neighboring rows and columns')
   const normalCost = await measureInteraction(0), extraCost = await measureInteraction(240)
+  result.relationCost = [normalCost, extraCost]
   assert.equal(extraCost.measuredOffscreen, 0, 'Scrolling and pointer hit tests do not measure offscreen text')
   assert.equal(extraCost.visiblePaths, normalCost.visiblePaths)
   assert.equal(normalCost.routes, 0, 'A short scroll translates intact routes when their original geometry is unchanged')
@@ -193,7 +219,6 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   assert.deepEqual([extraCost.exactHits, extraCost.routes], [normalCost.exactHits, normalCost.routes],
     'The same visible interaction does no extra exact hit tests or routing with unrelated scene growth')
   assert.ok(normalCost.samePath && extraCost.samePath)
-  result.relationCost = [normalCost, extraCost]
   result.horizontalLanes = await read(`(() => {
     const source = document.querySelector(${JSON.stringify(card('working'))}).closest('[data-focus-card-key]').getBoundingClientRect()
     const below = document.querySelector(${JSON.stringify(card('rollout'))}).closest('[data-focus-card-key]').getBoundingClientRect()
@@ -265,7 +290,8 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await click(card('coverage'))
   await until('selection change reverses the message edge scope', async () => (await inspectMessage())?.from === 'coverage')
-  expectDirectionalInk(await inspectMessage())
+  const narrowEdge = await inspectMessage()
+  expectDirectionalInk(narrowEdge)
   const narrowGutters = await gutters()
   expectGutters(narrowGutters)
   assert.ok(narrowGutters.row && narrowGutters.column, 'Narrow Cards exercise real neighboring rows and columns')
@@ -277,7 +303,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   assert.ok(second.paneWidth < first.paneWidth && second.paneWidth <= 440, 'The actual split Focus pane has room for the Ticket preview at narrow density')
   await capture('focus-tickets-keyboard-narrow-light.png', 'Keyboard opens the second Agent’s one Ticket and the same full DAG in the narrow pane')
   assert.deepEqual(await read('window.taskLayoutProof.topology()'), before)
-  result.relations = { counts, edge, first, second, reads: await read('window.cardRelationsProof.reads()'),
+  result.relations = { counts, edge, narrowEdge, first, second, reads: await read('window.cardRelationsProof.reads()'),
     coordinatorReads: await read('window.cardRelationsProof.coordinatorReads()'), preservedTopologyAndDrafts: true }
   result.passed = true
 }
