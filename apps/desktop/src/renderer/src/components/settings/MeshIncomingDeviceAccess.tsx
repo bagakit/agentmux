@@ -1,24 +1,28 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import { ConfirmationDialog } from '../ConfirmationDialog'
 
-export type MeshDeviceAccessCandidate = NonNullable<NonNullable<MeshNetworkInspection['network']>['deviceAccessCandidates']>[number]
+type MeshDeviceAccessCandidate = NonNullable<NonNullable<MeshNetworkInspection['network']>['deviceAccessCandidates']>[number]
+export type MeshDeviceAccessChange = { kind: 'approve' | 'revoke'; device: MeshDeviceAccessCandidate }
 
 type Props = {
   settings: MeshNetworkSettings
   snapshot: MeshNetworkInspection | undefined
   deviceLabel: string
   busy: boolean
+  revokedKey: string | undefined
+  pendingRevocationKey: string | undefined
   inspect: (signal: AbortSignal) => Promise<MeshNetworkInspection>
-  approve: (candidate: MeshDeviceAccessCandidate) => Promise<'reread' | void>
+  onChange: (change: MeshDeviceAccessChange) => Promise<'reread' | void>
 }
 
-export function MeshDeviceApprovals({ settings, snapshot, deviceLabel, busy, inspect, approve }: Props) {
+export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy, revokedKey, pendingRevocationKey, inspect, onChange }: Props) {
+  const keyLabel = useId()
   const [observation, setObservation] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState('')
   const [refresh, setRefresh] = useState(0)
-  const [selected, setSelected] = useState<MeshDeviceAccessCandidate>()
+  const [selected, setSelected] = useState<MeshDeviceAccessChange>()
   const { networkId, group, endpointAccess } = settings.configuration
   const authority = group?.authorityPublicKey
   useEffect(() => {
@@ -46,22 +50,30 @@ export function MeshDeviceApprovals({ settings, snapshot, deviceLabel, busy, ins
   const approved = new Set(endpointAccess.allowedClientKeys)
   const observed = snapshot && (!observation || snapshot.observedAt > observation.observedAt) ? snapshot : observation
   const endpoint = observed?.endpoint.state
+  const adopted = observed?.activeRevision === settings.revision && observed.apply.state === 'active'
+  const adopting = observed?.desiredRevision === settings.revision && observed.apply.state === 'starting'
   function status(candidate: MeshDeviceAccessCandidate) {
-    if (!approved.has(candidate.clientPublicKey)) return 'Approval required'
-    if (observed?.activeRevision === settings.revision && observed.apply.state === 'active') return 'Allowed · active'
-    if (observed?.desiredRevision === settings.revision && observed.apply.state === 'starting') return 'Allowed · applying'
+    const { clientPublicKey } = candidate
+    if (clientPublicKey === pendingRevocationKey) return 'Checking revocation…'
+    if (!approved.has(clientPublicKey)) {
+      if (clientPublicKey !== revokedKey) return 'Approval required'
+      return adopted ? 'Access revoked' : adopting ? 'Revocation saved · applying' : 'Revocation saved · adoption unconfirmed'
+    }
+    if (adopted) return 'Allowed · active'
+    if (adopting) return 'Allowed · applying'
     return 'Allowed · adoption unconfirmed'
   }
-  async function confirm(candidate: MeshDeviceAccessCandidate) {
+  async function confirm(change: MeshDeviceAccessChange) {
     setSelected(undefined)
-    if (await approve(candidate) === 'reread') {
+    if (await onChange(change) === 'reread') {
       setObservation(undefined)
-      setIssue('Verify the current device before approving.')
+      setIssue(change.kind === 'revoke' ? 'Verify the original device and access key before revoking.' : 'Verify the current device before approving.')
     }
   }
+  const revoking = selected?.kind === 'revoke'
   return <div className="mesh-device-approvals">
     <header>
-      <div><h4>Devices on {networkId}</h4><p className="field-hint">Approve devices that may open this Core’s work. The other direction needs a separate approval.</p></div>
+      <div><h4>Devices on {networkId}</h4><p className="field-hint">Manage which devices can open this Core’s work.</p></div>
       <Button type="button" disabled={checking || busy} onClick={() => setRefresh(value => value + 1)}>Read devices again</Button>
     </header>
     {checking ? <p role="status">Reading verified devices…</p> : issue ?
@@ -72,10 +84,12 @@ export function MeshDeviceApprovals({ settings, snapshot, deviceLabel, busy, ins
     {candidates.length ? <ul aria-label="Verified devices" className="mesh-device-approval-list">{candidates.map(candidate => {
       const name = candidate.displayName || 'Unnamed device'
       const isAllowed = approved.has(candidate.clientPublicKey)
+      const fingerprintId = `${keyLabel}-${candidate.peerId}`
       return <li key={candidate.peerId}>
         <div><strong>{name}</strong><span className="mesh-device-approval-status">{status(candidate)}</span></div>
-        <span className="mesh-device-approval-key">Access fingerprint <code>{candidate.keyFingerprint.slice(0, 12)}…{candidate.keyFingerprint.slice(-8)}</code></span>
-        {!isAllowed ? <Button type="button" disabled={busy} onClick={() => setSelected(candidate)}>Review access for {name}</Button> : null}
+        <span id={fingerprintId} className="mesh-device-approval-key">Access fingerprint <code>{candidate.keyFingerprint.slice(0, 12)}…{candidate.keyFingerprint.slice(-8)}</code></span>
+        {!isAllowed ? <Button type="button" aria-describedby={fingerprintId} disabled={busy} onClick={() => setSelected({ kind: 'approve', device: candidate })}>Review access for {name}</Button>
+          : <Button type="button" aria-describedby={fingerprintId} disabled={busy} onClick={() => setSelected({ kind: 'revoke', device: candidate })}>Revoke access for {name}</Button>}
         <details>
           <summary>Technical details</summary>
           <dl className="mesh-peer-preview">
@@ -87,13 +101,14 @@ export function MeshDeviceApprovals({ settings, snapshot, deviceLabel, busy, ins
         </details>
       </li>
     })}</ul> : null}
-    {selected ? <ConfirmationDialog open title="Allow this device to access this Core?"
-      subject={<>{selected.displayName || 'Unnamed device'} → {deviceLabel}
-        <span className="mesh-device-approval-fingerprint">Mesh {selected.networkId}</span>
-        <span className="mesh-device-approval-fingerprint">Access fingerprint<code>{selected.keyFingerprint}</code></span></>}
-      description="This allows that device to open this Core’s work. Access in the other direction requires its own approval."
-      confirmLabel="Allow access" intent="neutral"
-      confirmDisabled={busy || approved.has(selected.clientPublicKey)}
+    {selected ? <ConfirmationDialog open title={revoking ? 'Revoke this device’s access to this Core?' : 'Allow this device to access this Core?'}
+      subject={<>{selected.device.displayName || 'Unnamed device'} → {deviceLabel}
+        <span className="mesh-device-approval-fingerprint">Mesh {selected.device.networkId}</span>
+        <span className="mesh-device-approval-fingerprint">Access fingerprint<code>{selected.device.keyFingerprint}</code></span></>}
+      description={revoking ? 'This device loses access to this Core’s work. Any access this Core has to that device remains in effect.'
+        : 'This allows that device to open this Core’s work. Access in the other direction requires its own approval.'}
+      confirmLabel={revoking ? 'Revoke access' : 'Allow access'} intent={revoking ? 'danger' : 'neutral'}
+      confirmDisabled={busy || approved.has(selected.device.clientPublicKey) !== revoking}
       onCancel={() => setSelected(undefined)} onConfirm={() => void confirm(selected)} /> : null}
   </div>
 }

@@ -1,6 +1,7 @@
 import { meshPeerCode, decodeMeshPeerCode, type MeshPeerCode } from '@agentmux/core/mesh-peer-code'
 export { meshPeerCode } from '@agentmux/core/mesh-peer-code'
 import type { MeshDeviceApproval, MeshNetworkConfiguration, MeshNetworkSettings } from '@agentmux/core/mesh-network'
+import { configValuesEqual } from '../../../shared/config-edit'
 
 /** Authored form strings can be incomplete; only the original Core validates saved policy. */
 export type MeshForm = {
@@ -9,7 +10,7 @@ export type MeshForm = {
 }
 export type MeshSettingsDraft = {
   baseline: MeshNetworkSettings; form: MeshForm; linkInput?: string; pairingInput?: string
-  pending?: { operationId: string; expectedRevision: string; submitted: MeshNetworkConfiguration; submittedForm: MeshForm; phase: 'in-flight' | 'unknown'; gatewayCode?: string; peerApproval?: string; deviceApproval?: MeshDeviceApproval } | undefined
+  pending?: { operationId: string; expectedRevision: string; submitted: MeshNetworkConfiguration; submittedForm: MeshForm; phase: 'in-flight' | 'unknown'; gatewayCode?: string; peerApproval?: string; deviceApproval?: MeshDeviceApproval; deviceRevocationKey?: string } | undefined
 }
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
 const unreadable = (): never => { throw new Error('The original Mesh edit cannot be read. Its saved bytes and existing work are retained.') }
@@ -35,10 +36,36 @@ export function meshDraftForRuntime(value: unknown, runtimeId: string, domain?: 
       typeof draft.pending.expectedRevision !== 'string' || !record(draft.pending.submitted) || !readableForm(draft.pending.submittedForm) || !['in-flight', 'unknown'].includes(draft.pending.phase as string) ||
       draft.pending.gatewayCode !== undefined && typeof draft.pending.gatewayCode !== 'string' ||
       draft.pending.peerApproval !== undefined && typeof draft.pending.peerApproval !== 'string' ||
-      draft.pending.deviceApproval !== undefined && !readableDeviceApproval(draft.pending.deviceApproval))) return unreadable()
+      draft.pending.deviceApproval !== undefined && !readableDeviceApproval(draft.pending.deviceApproval) ||
+      draft.pending.deviceRevocationKey !== undefined && (typeof draft.pending.deviceRevocationKey !== 'string' || !draft.pending.deviceRevocationKey))) return unreadable()
   try { if (!readableForm(meshForm(draft.baseline.configuration as MeshNetworkConfiguration))) return unreadable() } catch { return unreadable() }
   return draft as unknown as MeshSettingsDraft
 }
+
+export function removeMeshDeviceKeyFromDraft(form: MeshForm, key: string): MeshForm {
+  return { ...form, clientKeys: form.clientKeys.split(/\r?\n/u).filter(line => line !== key).join('\n') }
+}
+export const retainMeshDraft = (edit: MeshSettingsDraft): MeshSettingsDraft | undefined => edit.pending || edit.linkInput || edit.pairingInput || !configValuesEqual(edit.form, meshForm(edit.baseline.configuration, edit.baseline.identity?.peerId)) ? edit : undefined
+
+export function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSettings) {
+  const form = meshForm(confirmed.configuration, confirmed.identity?.peerId)
+  const pending = edit.pending!
+  const originalForm = meshForm(edit.baseline.configuration, edit.baseline.identity?.peerId)
+  const deviceAccessChange = Boolean(pending.deviceApproval || pending.deviceRevocationKey)
+  if (deviceAccessChange && edit.baseline.revision === pending.expectedRevision && edit.form.clientKeys === originalForm.clientKeys &&
+      configValuesEqual(pending.submitted, confirmed.configuration))
+    return retainMeshDraft({ ...edit, pending: undefined, baseline: confirmed, form: { ...edit.form, clientKeys: form.clientKeys } })
+  if (pending.gatewayCode || pending.peerApproval || deviceAccessChange) {
+    const edited = !configValuesEqual(edit.form, originalForm)
+    const authoredForm = pending.deviceRevocationKey ? removeMeshDeviceKeyFromDraft(edit.form, pending.deviceRevocationKey) : edit.form
+    const updated = { ...edit, pending: undefined, baseline: edited ? edit.baseline : confirmed, form: edited ? authoredForm : form }
+    if (pending.peerApproval && updated.pairingInput?.trim() === pending.peerApproval) delete updated.pairingInput
+    return retainMeshDraft(updated)
+  }
+  const later = !configValuesEqual(edit.form, pending.submittedForm) || confirmed.operation && confirmed.operation.revision !== confirmed.revision
+  return retainMeshDraft({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
+}
+
 export function restoredMeshDrafts(value: unknown): unknown {
   if (!record(value)) return value
   let result: Record<string, unknown> | undefined

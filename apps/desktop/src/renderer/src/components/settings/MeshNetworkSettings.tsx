@@ -8,10 +8,10 @@ import type { MeshDeviceApproval, MeshNetworkInspection, MeshNetworkSettings, Me
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench, useAppStore, updateMeshSettingsDraft } from '../../store'
 import { configValuesEqual } from '../../../../shared/config-edit'
-import { meshConfiguration, meshDraftForRuntime, meshForm, meshPeerCode, meshPeerFormPatch, type MeshForm, type MeshSettingsDraft } from '../../lib/mesh-settings-draft'
+import { confirmMeshDraft, meshConfiguration, meshDraftForRuntime, meshForm, meshPeerCode, meshPeerFormPatch, removeMeshDeviceKeyFromDraft, retainMeshDraft, type MeshForm, type MeshSettingsDraft } from '../../lib/mesh-settings-draft'
 import { SettingsSaveBar } from './SettingsSaveBar'
 import { MeshAccessLinks } from './MeshAccessLinks'
-import { MeshDeviceApprovals, type MeshDeviceAccessCandidate } from './MeshDeviceApprovals'
+import { MeshIncomingDeviceAccess, type MeshDeviceAccessChange } from './MeshIncomingDeviceAccess'
 import { MeshOperatorTarget } from './MeshOperatorTarget'
 import { MeshPeerPairing } from './MeshPeerPairing'
 import { MeshGroupControls } from './MeshGroupControls'
@@ -21,28 +21,9 @@ import { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
 import './mesh-settings.css'
 
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
-const retained = (edit: MeshSettingsDraft): MeshSettingsDraft | undefined => edit.pending || edit.linkInput || edit.pairingInput || !configValuesEqual(edit.form, meshForm(edit.baseline.configuration, edit.baseline.identity?.peerId)) ? edit : undefined
-
-function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSettings) {
-  const form = meshForm(confirmed.configuration, confirmed.identity?.peerId)
-  const pending = edit.pending!
-  const originalForm = meshForm(edit.baseline.configuration, edit.baseline.identity?.peerId)
-  if (pending.deviceApproval && edit.baseline.revision === pending.expectedRevision && edit.form.clientKeys === originalForm.clientKeys &&
-      configValuesEqual(pending.submitted, confirmed.configuration))
-    return retained({ ...edit, pending: undefined, baseline: confirmed, form: { ...edit.form, clientKeys: form.clientKeys } })
-  if (pending.gatewayCode || pending.peerApproval || pending.deviceApproval) {
-    const hadAdvancedEdits = !configValuesEqual(edit.form, originalForm)
-    const updated = { ...edit, pending: undefined, baseline: hadAdvancedEdits ? edit.baseline : confirmed, form: hadAdvancedEdits ? edit.form : form }
-    if (pending.peerApproval && updated.pairingInput?.trim() === pending.peerApproval) delete updated.pairingInput
-    return retained(updated)
-  }
-  const later = !configValuesEqual(edit.form, pending.submittedForm) || confirmed.operation && confirmed.operation.revision !== confirmed.revision
-  return retained({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
-}
-
 type EditorProps = { active: boolean; recoveryInNode?: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; addNetwork?: boolean; onAccess?: () => void; onManage?: (domain?: string) => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; onStorageRecovery?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
 type JoinEntry = { domain: string; kind: 'gateway' | 'group'; input: string }
-type GuidedMeshSave = { form: MeshForm; gatewayCode?: string; peerApproval?: string } | { device: MeshDeviceAccessCandidate }
+type GuidedMeshSave = { form: MeshForm; gatewayCode?: string; peerApproval?: string } | { access: MeshDeviceAccessChange }
 
 function parseJoinEntry(input: string): JoinEntry {
   const value = input.trim()
@@ -111,6 +92,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   const linkSection = useRef<HTMLDivElement>(null)
   const approvalSection = useRef<HTMLDetailsElement>(null)
   const [approvalOpen, setApprovalOpen] = useState(false)
+  const [revokedKey, setRevokedKey] = useState<string>()
   const [saving, setSaving] = useState(false), [reading, setReading] = useState(false), [newer, setNewer] = useState<MeshNetworkSettings>()
   const savingRequest = useRef(false)
   const [copyFeedback, setCopyFeedback] = useState('')
@@ -205,14 +187,15 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       const scope = draftDomain.current
       const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, result.owner.runtimeId, scope)
       if (operationId && held?.pending?.operationId === operationId) {
-        if (result.operation?.status === 'confirmed' && result.operation.expectedRevision === held.pending.expectedRevision) {
+        if (result.operation?.operationId === operationId && result.operation.status === 'confirmed' && result.operation.expectedRevision === held.pending.expectedRevision) {
           await updateMeshSettingsDraft(result.owner.runtimeId, value => {
             if (value?.pending?.operationId !== operationId) return value
             return confirmMeshDraft(value, result)
           }, true, scope)
           const remaining = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, result.owner.runtimeId, scope)
           if (!join && (result.operation.revision !== result.revision || remaining && remaining.baseline.revision !== result.revision)) setNewer(result)
-          setNotice(held.pending.deviceApproval ? 'Original device approval saved.' : 'Original Mesh save confirmed')
+          if (held.pending.deviceRevocationKey) setRevokedKey(held.pending.deviceRevocationKey)
+          setNotice(held.pending.deviceRevocationKey ? 'Original device revocation saved.' : held.pending.deviceApproval ? 'Original device approval saved.' : 'Original Mesh save confirmed')
         } else setIssue(result.operation === null ? 'The original save is not recorded. Your draft and operation are retained; inspect the original Core before another save.' : 'The original save remains unconfirmed. Its input and operation are retained.')
       } else if (held?.pending) {
         void inspect(held.pending.operationId)
@@ -241,13 +224,15 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   function change(patch: Partial<MeshForm>, pairingInput?: string) {
     if (!saved || !form) return
     setNotice('')
-    void updateMeshSettingsDraft(saved.owner.runtimeId, value => retained({ ...value, baseline: value?.baseline ?? saved,
+    void updateMeshSettingsDraft(saved.owner.runtimeId, value => retainMeshDraft({ ...value, baseline: value?.baseline ?? saved,
       form: { ...(value?.form ?? form), ...patch }, ...(pairingInput !== undefined ? { pairingInput } : {}), ...(value?.pending ? { pending: value.pending } : {}) }), false, draftDomain.current).catch(cause => setIssue(message(cause)))
   }
   async function save(connection?: GuidedMeshSave) {
     const baseline = connection ? settings : saved
     if (!baseline || !settings || !form || savingRequest.current || pending || (!connection && newer) || editIssue) return
-    const device = connection && 'device' in connection ? connection.device : undefined
+    const access = connection && 'access' in connection ? connection.access : undefined
+    const device = access?.device
+    const revoking = access?.kind === 'revoke'
     const guided = connection && 'form' in connection ? connection : undefined
     const scope = draftDomain.current
     let sent = false, savingDraft = false, operationId = ''
@@ -263,19 +248,30 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       if (device) {
         if (!configValuesEqual(latest.owner, settings.owner) || latest.configuration.networkId !== device.networkId ||
             latest.configuration.group?.authorityPublicKey !== device.authorityPublicKey || latest.configuration.role === 'disabled')
-          throw new Error('The original signed Mesh changed. Read devices again before approving.')
+          throw new Error('The original signed Mesh changed.')
         const { authorityPublicKey, peerId, epoch, revision, runtimeId, keyFingerprint, clientPublicKey } = device
-        deviceApproval = { authorityPublicKey, peerId, epoch, revision, runtimeId, keyFingerprint }
-        if (configuration.endpointAccess.allowedClientKeys.includes(clientPublicKey)) {
+        const { allowedClientKeys } = configuration.endpointAccess
+        const alreadyInRequestedState = allowedClientKeys.includes(clientPublicKey) === !revoking
+        if (alreadyInRequestedState) {
+          if (revoking) {
+            savingDraft = true
+            await updateMeshSettingsDraft(latest.owner.runtimeId, value => value && retainMeshDraft({ ...value,
+              form: removeMeshDeviceKeyFromDraft(value.form, clientPublicKey) }), true, scope)
+            savingDraft = false
+            if (latest.operation?.status !== 'unknown') setRevokedKey(clientPublicKey)
+          }
           current.current = latest
           setSettings(latest)
           const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, latest.owner.runtimeId, scope)
           setNewer(held && held.baseline.revision !== latest.revision ? latest : undefined)
-          setNotice('This device’s access key is already allowed.')
+          setNotice(revoking ? 'This device’s access key is absent from the current settings.' : 'This device’s access key is already allowed.')
           if (visible.current) void inspectNetwork()
           return
         }
-        configuration = { ...configuration, endpointAccess: { allowedClientKeys: [...configuration.endpointAccess.allowedClientKeys, clientPublicKey] } }
+        // An existing grant is addressed by its saved key. A new grant also needs a current signed device claim.
+        if (!revoking) deviceApproval = { authorityPublicKey, peerId, epoch, revision, runtimeId, keyFingerprint }
+        configuration = { ...configuration, endpointAccess: { allowedClientKeys: revoking
+          ? allowedClientKeys.filter(key => key !== clientPublicKey) : [...allowedClientKeys, clientPublicKey] } }
         submittedForm = meshForm(configuration, latest.identity?.peerId)
       } else configuration = meshConfiguration(submittedForm, latest.configuration, settings.identity ?? undefined)
       const runtimeId = latest.owner.runtimeId
@@ -286,13 +282,13 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
         return { ...value, baseline: value?.baseline ?? latest, form: value?.form ?? (device ? meshForm(latest.configuration, latest.identity?.peerId) : form),
           pending: { operationId, expectedRevision: latest.revision, submitted: configuration, submittedForm, phase: 'in-flight',
             ...(guided?.gatewayCode ? { gatewayCode: guided.gatewayCode } : {}), ...(guided?.peerApproval ? { peerApproval: guided.peerApproval } : {}),
-            ...(deviceApproval ? { deviceApproval } : {}) } }
+            ...(deviceApproval ? { deviceApproval } : {}), ...(revoking && device ? { deviceRevocationKey: device.clientPublicKey } : {}) } }
       }, true, scope)
       savingDraft = false
       sent = true
       const result = await api.mesh.call('settings.mesh.configure', { ...destination, expectedRevision: latest.revision, operationId, configuration, ...(deviceApproval ? { deviceApproval } : {}) },
         { expectedOwner: settings.owner, ...(separateRuntimeId ? { separateRuntimeId } : {}) })
-      if (result.settings.owner.runtimeId !== runtimeId) throw new Error('Mesh save returned another Runtime. The original request is retained.')
+      if (!configValuesEqual(result.settings.owner, latest.owner)) throw new Error('Mesh save returned another Core. The original request is retained.')
       if (result.diskDurability !== 'confirmed') throw new Error('The original Mesh disk acknowledgement is unknown. Inspect this save before trying again.')
       savingDraft = true
       await updateMeshSettingsDraft(runtimeId, value => {
@@ -301,7 +297,8 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       }, true, scope)
       savingDraft = false
       current.current = result.settings; setSettings(result.settings)
-      setNotice(device ? 'Device approval saved.' : 'Mesh settings saved')
+      if (revoking && device) setRevokedKey(device.clientPublicKey)
+      setNotice(revoking ? 'Device revocation saved.' : device ? 'Device approval saved.' : 'Mesh settings saved')
       const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, runtimeId, scope)
       setNewer(!join && held && held.baseline.revision !== result.settings.revision ? result.settings : undefined)
       if (visible.current) void inspectNetwork()
@@ -312,12 +309,13 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       if (operationId) await updateMeshSettingsDraft(baseline.owner.runtimeId, value => {
         if (value?.pending?.operationId !== operationId) return value
         if (!notApplied) return { ...value, pending: { ...value.pending, phase: 'unknown' } }
-        return retained({ ...value, pending: undefined })
+        return retainMeshDraft({ ...value, pending: undefined })
       }, true, scope).catch(() => {})
-      setIssue(device && notApplied ? `${message(cause)} Read devices again before approving.` : message(cause))
+      const readDevicesAgain = revoking ? 'Read devices again before revoking access.' : 'Read devices again before approving.'
+      setIssue(device && notApplied ? `${message(cause)} ${readDevicesAgain}` : message(cause))
       if (visible.current && connection && (!notApplied || failure?.code === 'MESH_REVISION_CHANGED')) {
         const read = await inspect(notApplied ? undefined : operationId)
-        if (notApplied && read) setNotice(device ? 'Settings refreshed. Read devices again before approving.' :
+        if (notApplied && read) setNotice(device ? `Settings refreshed. ${readDevicesAgain}` :
           guided?.peerApproval ? 'Settings refreshed. Confirm the device to approve it.' : 'Settings refreshed. Confirm the selected gateway to connect.')
       }
       if (device && notApplied) return 'reread' as const
@@ -325,7 +323,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   }
   async function resolveDraft(keep: boolean) {
     if (!newer) return
-    await updateMeshSettingsDraft(newer.owner.runtimeId, value => value ? retained({ ...value, baseline: newer, form: keep ? value.form : meshForm(newer.configuration, newer.identity?.peerId) }) : undefined, true, draftDomain.current)
+    await updateMeshSettingsDraft(newer.owner.runtimeId, value => value ? retainMeshDraft({ ...value, baseline: newer, form: keep ? value.form : meshForm(newer.configuration, newer.identity?.peerId) }) : undefined, true, draftDomain.current)
     setSettings(newer); setNewer(undefined); setIssue('')
   }
   function approvePeer(code: string, peer: MeshPeerCode) {
@@ -441,11 +439,12 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
           <label className="mesh-form-field"><span>Trusted peer codes</span><Textarea aria-label="Mesh peer codes" value={form.peers} onChange={event => change({ peers: event.target.value })} rows={3} /></label>
         </details>
         {form.role === 'gateway' ? <div className="mesh-gateway-fields"><header><h4>Gateway address</h4><p className="field-hint">Use an address the other devices can reach, such as an internal IP or hostname.</p></header><label className="mesh-toggle"><Switch aria-label="Own Mesh listener" checked={form.listen} onChange={event => change({ listen: event.target.checked })} /><span>Listen on a dedicated address</span></label>{form.listen ? <div className="mesh-form-grid"><label><span>Listen address</span><TextInput aria-label="Mesh listen address" value={form.host} onChange={event => change({ host: event.target.value })} /></label><label><span>Port</span><TextInput aria-label="Mesh listen port" value={form.port} inputMode="numeric" onChange={event => change({ port: event.target.value })} /></label></div> : <p className="field-hint">Enable a dedicated listener, or use this Core’s existing HTTP listener.</p>}<label className="mesh-form-field"><span>Address to share with other devices</span><Textarea aria-label="Mesh published origins" value={form.ingress} onChange={event => change({ ingress: event.target.value })} rows={2} placeholder="http://your-gateway:8444" /></label><p className="field-hint">Other devices use this address to connect.</p><button className="small-button" onClick={() => change({ role: 'participant' })}>Stop providing a gateway</button><p className="field-hint">Saving this change removes the listener and shared addresses. Outbound connections remain available.</p></div> : null}
-        <details ref={approvalSection} className="mesh-advanced mesh-device-access" data-settings-field="mesh-device-approval" onToggle={event => setApprovalOpen(event.currentTarget.open)}><summary>Allow devices to access this Core{settings?.configuration.endpointAccess.allowedClientKeys.length ? ' · configured' : ''}</summary>
+        <details ref={approvalSection} className="mesh-advanced mesh-device-access" data-settings-field="mesh-device-approval" onToggle={event => setApprovalOpen(event.currentTarget.open)}><summary>Device access to this Core</summary>
           <p className="field-hint">Joining a network connects peers. Access to this Core is granted separately.</p>
           {active && approvalOpen && settings?.configuration.group && settings.configuration.role !== 'disabled' ?
-            <MeshDeviceApprovals key={JSON.stringify(settings.owner)} settings={settings} snapshot={snapshot} deviceLabel={deviceLabel}
-              busy={saving || Boolean(pending) || Boolean(editIssue)} inspect={inspectDeviceApprovals} approve={device => save({ device })} /> : null}
+            <MeshIncomingDeviceAccess key={JSON.stringify(settings.owner)} settings={settings} snapshot={snapshot} deviceLabel={deviceLabel}
+              revokedKey={revokedKey} pendingRevocationKey={pending?.deviceRevocationKey}
+              busy={saving || Boolean(pending) || Boolean(editIssue)} inspect={inspectDeviceApprovals} onChange={access => save({ access })} /> : null}
           <details className="mesh-advanced"><summary>Manual access keys</summary>
             <label className="mesh-form-field"><span>Allowed device public keys</span><Textarea aria-label="Mesh device public keys" value={form.clientKeys} onChange={event => change({ clientKeys: event.target.value })} rows={3} placeholder="One public key per line" /></label>
             <p className="field-hint">Add or remove a public key on its own line, then save Mesh settings to apply the edit. A device can copy its key from its access link.</p>
@@ -463,7 +462,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId} domain={domain}
         configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh} /> : null}
     {settings && form && saved ? <div ref={linkSection} className="mesh-settings-share"><MeshAccessLinks active={active} target={target} separateRuntimeId={separateRuntimeId} domain={domain} deviceLabel={deviceLabel} snapshot={snapshot} offerText={originalOffer} copy={copy}
-      onInput={text => { void updateMeshSettingsDraft(saved.owner.runtimeId, value => retained({ ...value, baseline: value?.baseline ?? saved,
+      onInput={text => { void updateMeshSettingsDraft(saved.owner.runtimeId, value => retainMeshDraft({ ...value, baseline: value?.baseline ?? saved,
         form: value?.form ?? form, linkInput: text }), false, draftDomain.current).catch(cause => setIssue(message(cause))) }} /></div> : null}
     {copyFeedback ? <p role="status" className="mesh-copy-feedback">{copyFeedback}</p> : null}
   </div>
