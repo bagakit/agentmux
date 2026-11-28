@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { threadRecoveryFixture } from '../../../packages/core/test/helpers/mote-thread-recovery'
 import { act, type ReactNode } from 'react'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { createRoot } from 'react-dom/client'
@@ -194,6 +195,35 @@ it('sends an ordinary Main Thread through the mounted Desktop composer and prese
   expect(f.byteWrites.join('')).toContain(prompt)
   expect((await f.native.status(f.run.runId)).pid).toBe(f.run.pid)
 }, 30_000)
+
+it.each([false, true])('Thread recovery in the desktop queue sends only an explicitly selected rejected question and consumes carriage (other body %s)', async wrongBody => {
+  const f = await originalMain('idle', true)
+  const text = 'Saved original Thread question', operationId = 'held-thread-recovery'
+  const moteMain = { target: f.target, expectedRoleRevision: f.snapshot.roleRevision! }
+  const { rejected, carried } = threadRecoveryFixture({ operationId, identity: f.snapshot.identity!,
+    reference: f.snapshot.current!, roleRevision: f.snapshot.roleRevision! }, { runId: f.run.runId }, wrongBody ? 'Changed' : text)
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectInput').mockResolvedValue(rejected)
+  f.threadSubmit.mockResolvedValue(carried)
+  await act(async () => {
+    useAppStore.setState({ agentSteerQueues: { primary: [{ operationId, mainThread: true, text, promptCondition: null,
+      status: 'deferred', awaitingExplicitSend: true, inputIntakeStarted: true, moteMain }] } })
+    await useAppStore.getState().flushAgentSteerQueue('primary')
+  })
+  expect(f.threadSubmit).not.toHaveBeenCalled()
+  await act(async () => { await useAppStore.getState().sendQueuedAgentSteer('primary', operationId) })
+  expect(inspect).toHaveBeenCalledWith({ target: f.target, operationId, thread: true })
+  expect(f.threadSubmit).toHaveBeenCalledExactlyOnceWith({ target: f.target, thread: { operationId, prompt: text }, retryRecovery: true })
+  const row = useAppStore.getState().agentSteerQueues.primary?.find(entry => entry.operationId === operationId)
+  if (wrongBody) {
+    expect(row?.archived).not.toBe(true)
+    expect(row?.text).toBe(text)
+  } else {
+    expect(row).toMatchObject({ archived: true, resumeInputReceipt: { state: 'launch-carried' } })
+    expect(await useAppStore.getState().sendQueuedAgentSteer('primary', operationId)).toBe('submitted')
+    expect(f.threadSubmit).toHaveBeenCalledTimes(1)
+  }
+  expect(f.byteWrites).toEqual([])
+})
 
 it('upgrades proven unsent legacy Main input on explicit Send and keeps an older attempted input exactly where it was', async () => {
   const f = await originalMain('idle', true)

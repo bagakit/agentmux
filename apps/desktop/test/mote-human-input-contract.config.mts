@@ -28,6 +28,7 @@ const store = 'apps/desktop/src/renderer/src/store.ts'
 const workface = 'apps/desktop/src/renderer/src/components/MoteWorkface.tsx'
 const actor = "{ expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }"
 const mutations: Record<string, [string, string, string]> = {
+  'thread-ignore-carriage': [store, 'const carried = moteThreadLaunchReceipt(result!, entry.operationId, entry.text)', 'const carried = undefined'],
   'restore-native-only-main': [store, actor, actor.replace("kind: 'manual-actor'", "kind: options?.moteMain ? 'session-conversation' : 'manual-actor'")],
   'upgrade-started-main': [store, 'entry.directInputBinding || entry.inputIntakeStarted || entry.inputIntakeStopped', 'entry.directInputBinding || entry.inputIntakeStopped'],
   'thread-same-text-guard': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'if (!operationId && lastSubmitBySession.isDuplicate(ownerKey, value)) return', 'if (lastSubmitBySession.isDuplicate(ownerKey, value)) return'],

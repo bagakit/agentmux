@@ -167,7 +167,8 @@
     "review-submission": "apps/desktop/test/git-commit-workbench.test.tsx",
     "review-resource": "apps/desktop/test/git-project-identity-ipc.test.ts",
     "review-cli": "apps/desktop/test/git-public-control.test.ts",
-    "survey-agent-input": "apps/desktop/test/mote-discussion-threads.test.tsx"
+    "survey-agent-input": "apps/desktop/test/mote-discussion-threads.test.tsx",
+    "mote-thread-recovery": "apps/desktop/test/mote-human-input-contract.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -387,5 +388,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "75157372502d72e18b7d6e7cd4b397c9a6fc4eedf46e18cf42786166c8d43310"
+  "revision": "2e3a2e1b9e3ff29923bdce8c810f3747b85a4fe7f0581a7e8bd85a472f622c8e"
 }
