@@ -15,8 +15,12 @@ export type RelayKeyPairOptions = {
 }
 
 /** Native clients on this Mac share the original device credential. */
+export function nativeRelayClientKeyPairPath(): string {
+  return join(homedir(), '.agentmux', 'relay-client-keypair.json')
+}
+
 export function loadNativeRelayClientKeyPair(options?: RelayKeyPairOptions): Promise<KeyPair> {
-  return loadOrCreateRelayKeyPair(join(homedir(), '.agentmux', 'relay-client-keypair.json'), options)
+  return loadOrCreateRelayKeyPair(nativeRelayClientKeyPairPath(), options)
 }
 /** Existing identity bytes are never regenerated after a read/validation failure. */
 export async function loadOrCreateRelayKeyPair(path: string, options: RelayKeyPairOptions = {}): Promise<KeyPair> {

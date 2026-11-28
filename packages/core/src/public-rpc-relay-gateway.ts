@@ -18,6 +18,7 @@ import { MeshNetworkState } from './mesh-network-state.js'
 import type { MeshNetworkIdentity } from './mesh-network-identity.js'
 import { parseMeshNetworkResult, type MeshNetworkConfiguration, type MeshNetworkInspection, type MeshNetworkMethod, type MeshNetworkParams, type MeshNetworkPort, type MeshNetworkResults, type MeshOwner, type MeshApplyObservation, type MeshEndpointObservation, type MeshNetworkSummary, defaultMeshNetworkConfiguration } from './mesh-network.js'
 import { explainMeshApplyIssue, explainMeshDialFailure, unobservedMeshDial } from './mesh-connection-guidance.js'
+import type { NodePublishingPort } from './node-publishing.js'
 
 export type AgentMuxMeshEndpointSource = (signal?: AbortSignal) => Promise<{ serverId: string; keyPair: KeyPair; authorize: AgentMuxRelayDeviceAuthorization }>
 
@@ -76,7 +77,7 @@ function configuration(value: unknown): AgentMuxRelayGatewayConfiguration {
 
 export type MeshGatewayState = { directory: string; owner: MeshOwner; write?: typeof import('./durable-write.js').durableWriteFile }
 export type MeshGatewayEndpoint = { source: AgentMuxMeshEndpointSource; server: Pick<AgentMuxControlServer, 'openAuthenticatedFrames'> }
-export type MeshGatewayProfile = () => Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>
+export type MeshGatewayProfile = NonNullable<NodePublishingPort['meshProfile']>
 
 /** One Mesh domain and its gateway, publishers, admission and listener lifetime. */
 export class CoreRelayGateway implements MeshNetworkPort {
@@ -113,7 +114,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
   private allowedDeviceKeys = new Set<string>()
   private readonly endpointReaders = new Set<{ publicKey: string; controller: AbortController }>()
   private application: Promise<void> = Promise.resolve()
-  constructor(private readonly source: AgentMuxRelayGatewaySource | undefined, private readonly meshState?: MeshGatewayState & { domain?: string; identity?: MeshNetworkIdentity; prepare?: () => Promise<void> }, private readonly localEndpoint?: MeshGatewayEndpoint, private readonly nodeProfile?: MeshGatewayProfile) {
+  constructor(private readonly source: AgentMuxRelayGatewaySource | undefined, private readonly meshState?: MeshGatewayState & { domain?: string; identity?: MeshNetworkIdentity; prepare?: () => Promise<void> }, private readonly localEndpoint?: MeshGatewayEndpoint, private readonly nodeProfile?: MeshGatewayProfile, private readonly nativeAccessKey?: () => Promise<string | null>) {
     this.state = { state: source === undefined ? 'disabled' : 'starting' }
     this.endpointObservation = { state: localEndpoint ? 'unavailable' : 'not-provided', ...(localEndpoint ? { issue: { code: 'MESH_ENDPOINT_DISABLED', message: 'Enable this original Host endpoint through explicit Mesh settings and allowed device keys.' } } : {}) }
     if (meshState) this.groups = new MeshGroupStore(meshState.directory, meshState.owner.runtimeId)
@@ -296,7 +297,11 @@ export class CoreRelayGateway implements MeshNetworkPort {
     const offer = parseConnectionOffer({ v: 2, serverId: value.serverId, daemonPublicKeyB64: exportPublicKey(value.keyPair.publicKey), relay })
     const domain = this.activeConfiguration!.networkId
     this.endpointPublisher = startAgentMuxRpcRelayPublisher({ meshDomain: domain, server: this.localEndpoint!.server, serverId: value.serverId, keyPair: value.keyPair, relay, publisherToken: this.endpointToken,
-      onState: state => { if (this.shutdown.signal.aborted) return; this.endpointObservation = state === 'connected' ? { state: 'available', offer } : { state: state === 'starting' ? 'starting' : 'unavailable', ...(state === 'disconnected' ? { issue: { code: 'MESH_ENDPOINT_DISCONNECTED', message: 'This original Host endpoint publisher is disconnected; Sessions remain retained.' } } : {}) } },
+      onState: state => {
+        if (this.shutdown.signal.aborted) return
+        this.endpointObservation = state === 'connected' ? { state: 'available', offer } : { state: state === 'starting' ? 'starting' : 'unavailable', ...(state === 'disconnected' ? { issue: { code: 'MESH_ENDPOINT_DISCONNECTED', message: 'This original Host endpoint publisher is disconnected; Sessions remain retained.' } } : {}) }
+        this.runtime?.refreshDeviceAccessIdentity()
+      },
       authorize: async (publicKey, metadata) => {
         if (!this.allowedDeviceKeys.has(publicKey)) throw new AgentMuxError('This device key is not admitted by this original Host Mesh endpoint.', 'CONTROL_PERMISSION_DENIED')
         const authorization = await value.authorize(publicKey, metadata)
@@ -375,11 +380,17 @@ export class CoreRelayGateway implements MeshNetworkPort {
       })
     }).catch(() => {})
   }
-  refreshNodeProfile(): void { this.runtime?.refreshNodeProfile() }
+  refreshNodeProfile(): void {
+    this.runtime?.refreshNodeProfile()
+    this.refreshDeviceAccessIdentity()
+  }
+  refreshDeviceAccessIdentity(): void {
+    this.runtime?.refreshDeviceAccessIdentity()
+  }
 
-  private inspection(peerId?: string, domain = this.activeConfiguration?.networkId): MeshNetworkInspection {
+  private inspection(peerId?: string, domain = this.activeConfiguration?.networkId, deviceAccess?: true): MeshNetworkInspection {
     if (!this.meshState) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
-    const network = this.runtime?.inspectMesh() ?? null
+    const network = this.runtime?.inspectMesh(deviceAccess ? { deviceAccess } : undefined) ?? null
     const members = this.runtime?.groupDirectory()?.members ?? this.activeConfiguration?.members ?? []
     const configuredOrigins = this.activeConfiguration?.role === 'disabled' ? 0 : members.length
     const pins = new Set(members.map(member => member.peerId))
@@ -412,6 +423,16 @@ export class CoreRelayGateway implements MeshNetworkPort {
     admission: () => this.admission(),
     publisherEndpoint: (serverId: string) => this.endpointValue?.serverId === serverId && this.meshState ?
       { runtimeId: this.meshState.owner.runtimeId, daemonPublicKeyB64: exportPublicKey(this.endpointValue.keyPair.publicKey) } : undefined,
+    deviceAccessIdentity: async () => {
+      if (!this.meshState || !this.groupAuthority(this.activeConfiguration) || this.endpointObservation.state !== 'available') return null
+      const endpoint = this.endpointObservation, runtimeId = this.meshState.owner.runtimeId
+      const [clientPublicKey, node] = await Promise.all([
+        this.nativeAccessKey?.(),
+        this.nodeProfile?.({ nameOnly: true }).catch(() => null)
+      ])
+      if (!clientPublicKey || this.endpointObservation !== endpoint) return null
+      return { runtimeId, displayName: node?.runtimeId === runtimeId ? node.displayName : '', clientPublicKey }
+    },
   }
 
   private admission(): MeshAdmissionDestination | undefined {
@@ -620,8 +641,8 @@ export class CoreRelayGateway implements MeshNetworkPort {
       const saved = (result as MeshNetworkResults['settings.mesh.configure']).settings
       if (saved.operation?.status === 'unknown') { this.desiredRevision = saved.revision; this.desiredConfiguration = saved.configuration; this.applyState = { state: 'unavailable', issue: { code: 'MESH_SAVE_UNCONFIRMED', message: 'The original Mesh save has an unknown disk acknowledgement. Inspect its operation; no new network configuration was applied.' } } }
     } else if (method === 'mesh.inspect') {
-      const { peerId, domain } = input as MeshNetworkParams['mesh.inspect']
-      result = this.inspection(peerId, domain)
+      const { peerId, domain, deviceAccess } = input as MeshNetworkParams['mesh.inspect']
+      result = this.inspection(peerId, domain, deviceAccess)
     }
     else {
       const { offer: original, ingress: requested } = input as MeshNetworkParams['mesh.link']

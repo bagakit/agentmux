@@ -216,7 +216,7 @@ export type NodePublishingResults = {
 };
 export type NodePublishingPort = {
     call<M extends NodePublishingMethod>(method: M, input: NodePublishingParams[M], signal?: AbortSignal, meshDomain?: string): Promise<NodePublishingResults[M]>;
-    meshProfile?(): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>;
+    meshProfile?(options?: { nameOnly?: true }): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>;
 };
 export function isNodePublishingMethod(value: unknown): value is NodePublishingMethod { return typeof value === 'string' && Object.hasOwn(NODE_PUBLISHING_METHODS, value); }
 const failure = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code); };

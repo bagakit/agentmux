@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdir, open, readFile, readdir } from 'node:fs/promises'
+import { unwatchFile, watchFile } from 'node:fs'
+import { exportPublicKey } from '@agentmux/relay/e2ee'
 import { join } from 'node:path'
 import { durableWriteFile } from './durable-write.js'
 import { AgentMuxError } from './errors.js'
@@ -8,6 +10,7 @@ import { meshConfigurationNotApplied, parseMeshNetworkResult, type MeshNetworkMe
   type MeshNetworkPort, type MeshNetworkResults, type MeshNetworkSummary, type MeshSelected } from './mesh-network.js'
 import { CoreRelayGateway, type AgentMuxRelayGatewaySource, type MeshGatewayEndpoint, type MeshGatewayProfile, type MeshGatewayState } from './public-rpc-relay-gateway.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
+import { loadNativeRelayClientKeyPair, nativeRelayClientKeyPairPath } from './rpc-relay-keypair.js'
 
 const schema = 'agentmux.mesh-domain.v1'
 const markerName = 'domain.json'
@@ -29,6 +32,7 @@ export class CoreMeshNetworks implements MeshNetworkPort {
   private readonly unresolved = new Set<string>()
   private readonly registrations = new Set<Promise<void>>()
   private scanning = false
+  private releaseNativeAccessObservation: (() => void) | undefined
 
   constructor(source: AgentMuxRelayGatewaySource | undefined, private readonly state?: MeshGatewayState,
     endpoint?: MeshGatewayEndpoint, private readonly nodeProfile?: MeshGatewayProfile) {
@@ -37,7 +41,7 @@ export class CoreMeshNetworks implements MeshNetworkPort {
       let shared: ReturnType<MeshGatewayEndpoint['source']> | undefined
       this.endpoint = { server: endpoint.server, source: () => shared ??= endpoint.source(this.shutdown.signal).catch(error => { shared = undefined; throw error }) }
     }
-    this.original = new CoreRelayGateway(source, state && { ...state, identity: this.identity! }, this.endpoint, this.nodeProfile)
+    this.original = new CoreRelayGateway(source, state && { ...state, identity: this.identity! }, this.endpoint, this.nodeProfile, this.nativeAccessKey)
   }
 
   start(shared?: Parameters<CoreRelayGateway['start']>[0]): void {
@@ -59,6 +63,24 @@ export class CoreMeshNetworks implements MeshNetworkPort {
     for (const gateway of this.domains.values()) gateway.refreshNodeProfile()
   }
 
+  private readonly nativeAccessKey = async (): Promise<string | null> => {
+    const signal = this.shutdown.signal
+    if (signal.aborted) return null
+    if (!this.releaseNativeAccessObservation) {
+      const file = nativeRelayClientKeyPairPath()
+      const refresh = () => {
+        this.original.refreshDeviceAccessIdentity()
+        for (const gateway of this.domains.values()) gateway.refreshDeviceAccessIdentity()
+      }
+      // Only the original key is watched. A file created or atomically replaced
+      // by another local client is observed even if it was absent initially.
+      watchFile(file, { persistent: false }, refresh)
+      this.releaseNativeAccessObservation = () => unwatchFile(file, refresh)
+    }
+    const keyPair = await loadNativeRelayClientKeyPair({ createIfMissing: false, signal }).catch(() => null)
+    return keyPair && exportPublicKey(keyPair.publicKey)
+  }
+
   private get directory() { return join(this.state!.directory, 'mesh-domains') }
 
   private create(domain: string, recovery = false): CoreRelayGateway {
@@ -66,7 +88,7 @@ export class CoreMeshNetworks implements MeshNetworkPort {
     let registration: Promise<void> | undefined
     const prepare = () => registration ??= this.register(domain, directory).catch(error => { registration = undefined; throw error })
     return new CoreRelayGateway(undefined, { ...this.state!, directory, domain, identity: this.identity!, ...(recovery ? {} : { prepare }) },
-      this.endpoint, this.nodeProfile)
+      this.endpoint, this.nodeProfile, this.nativeAccessKey)
   }
 
   private async readRecord(directory: string, name: string): Promise<string | undefined> {
@@ -243,6 +265,7 @@ export class CoreMeshNetworks implements MeshNetworkPort {
 
   async stop(): Promise<void> {
     this.shutdown.abort()
+    this.releaseNativeAccessObservation?.()
     this.activate()
     await Promise.all([this.original.stop(), ...[...this.domains.values()].map(gateway => gateway.stop())])
     await Promise.allSettled([...this.registrations, this.identity?.drainMutations()])

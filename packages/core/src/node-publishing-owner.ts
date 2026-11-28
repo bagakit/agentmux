@@ -60,10 +60,11 @@ export class NodePublishingOwner implements NodePublishingPort {
         return { runtimeId: this.options.runtimeId, ownerInstanceId: this.options.ownerInstanceId, alias,
             ...(displayName === undefined ? {} : { displayName }) };
     }
-    async meshProfile(): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null> {
-        const original = await this.state();
+    async meshProfile(options?: { nameOnly?: true }): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null> {
+        const original = await this.state(options?.nameOnly === true);
         const runtimeId = this.options.runtimeId;
         if (!original.policy.shareMeshProfile) return { runtimeId, displayName: '', location: null };
+        if (options?.nameOnly) return { runtimeId, displayName: original.policy.displayName ?? '', location: null };
         const published = await this.locations.read(runtimeId, original.policy.mapLocation);
         if ((await this.state()).revision !== original.revision) return null;
         const location = published && {

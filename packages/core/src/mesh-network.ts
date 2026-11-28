@@ -47,7 +47,7 @@ export type MeshNetworkParams = MeshGroupParams & {
   'settings.mesh.inspect': MeshSelected & { operationId?: string; observationOnly?: true }
   'settings.mesh.configure': MeshSelected & { expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration }
   'mesh.networks': { target?: MeshOwnerTarget }
-  'mesh.inspect': MeshSelected & { peerId?: string }
+  'mesh.inspect': MeshSelected & { peerId?: string; deviceAccess?: true }
   'mesh.link': MeshSelected & { offer: ConnectionOffer; ingress?: ConnectionOffer['relay'] }
 }
 export type MeshNetworkResults = MeshGroupResults & {
@@ -114,7 +114,7 @@ export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfig
 export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, value: unknown): MeshNetworkParams[M] {
   const groupFields = ['target', 'domain', 'operationId', 'peerId', 'expectedRevision', 'configuration', 'invitation', 'validUntil', 'networkId', 'runtimeId', 'serverId', 'daemonPublicKeyB64']
   const p = rpcRecord(value, isMeshGroupMethod(method) ? groupFields : ['target', ...(method === 'mesh.networks' ? [] : ['domain']),
-    ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : method === 'mesh.inspect' ? ['peerId'] : [])])
+    ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : method === 'mesh.inspect' ? ['peerId', 'deviceAccess'] : [])])
   let target: MeshOwnerTarget | undefined
   if (p.target !== undefined) {
     const route = rpcRecord(p.target, ['hostId', 'expectedRuntimeId', 'expectedOwnerInstanceId'])
@@ -135,10 +135,10 @@ export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, v
       ...(p.observationOnly === true ? { observationOnly: true } : {}) } as MeshNetworkParams[M]
   }
   if (method === 'mesh.link') return { ...selected, offer: parseConnectionOffer(p.offer), ...(p.ingress === undefined ? {} : { ingress: parseRelayMeshEndpoint(p.ingress) }) } as MeshNetworkParams[M]
-  if (p.peerId !== undefined) {
-    const peerId = rpcString(p.peerId, 'Selected outbound Mesh peer')
-    if (!/^[0-9a-f]{64}$/u.test(peerId)) invalid()
-    return { ...selected, peerId } as MeshNetworkParams[M]
+  if (method === 'mesh.inspect') {
+    const peerId = p.peerId === undefined ? undefined : rpcString(p.peerId, 'Selected outbound Mesh peer')
+    if (peerId !== undefined && !/^[0-9a-f]{64}$/u.test(peerId) || p.deviceAccess !== undefined && p.deviceAccess !== true) invalid()
+    return { ...selected, ...(peerId ? { peerId } : {}), ...(p.deviceAccess ? { deviceAccess: true } : {}) } as MeshNetworkParams[M]
   }
   return selected as MeshNetworkParams[M]
 }

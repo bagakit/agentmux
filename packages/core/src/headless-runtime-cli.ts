@@ -2,9 +2,8 @@ import { AgentMuxError } from './errors.js'
 import { agentMuxRpcEndpoint, connectAgentMuxRpc } from './public-rpc-client.js'
 import { forwardAgentMuxRpcStdio } from './agentmux-rpc-stdio.js'
 import { startHeadlessAgentMux } from './headless-runtime.js'
-import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
-import { loadOrCreateRelayKeyPair } from './rpc-relay-keypair.js'
+import { isAbsolute } from 'node:path'
+import { loadOrCreateRelayKeyPair, nativeRelayClientKeyPairPath } from './rpc-relay-keypair.js'
 import { exportPublicKey } from '@agentmux/relay/e2ee'
 import { startAgentMuxStorageRecovery } from './storage-recovery-maintenance.js'
 
@@ -20,7 +19,7 @@ async function main(args: string[]): Promise<void> {
   }
   if (operation === 'relay-key') {
     if (endpoint || tail.length && (tail.length !== 2 || tail[0] !== '--file' || !tail[1] || !isAbsolute(tail[1]))) throw new AgentMuxError('Relay key uses only an optional absolute --file path.', 'INVALID_CLI_ARGUMENT')
-    const path = tail[1] ?? join(homedir(), '.agentmux', 'relay-client-keypair.json')
+    const path = tail[1] ?? nativeRelayClientKeyPairPath()
     const key = await loadOrCreateRelayKeyPair(path).catch(() => { throw new AgentMuxError('The original Relay client identity is unconfirmed. Preserve its key file and inspect storage before trying again.', 'CONTROL_UNAVAILABLE') })
     process.stdout.write(JSON.stringify({ operation, path, publicKeyB64: exportPublicKey(key.publicKey) }) + '\n'); return
   }
