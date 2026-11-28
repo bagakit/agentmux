@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createRequire } from 'node:module'
-import { act } from 'react'
+import { act, useMemo } from 'react'
 import type { Editor } from '@tiptap/core'
 import { conversationRevision } from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
@@ -11,6 +11,7 @@ import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import type { DesktopQuestionReplyAttempt } from '../src/renderer/src/lib/conversation-question-intent'
 import { api } from '../src/renderer/src/lib/api'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { useObservedAppStore } from '../src/renderer/src/lib/use-observed-app-store'
 import { useAppStore } from '../src/renderer/src/store'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -28,6 +29,12 @@ const other = composerSession('other-agent')
 const show = (visible: boolean, revision = 0) => dom.render(<div data-parent-revision={revision}>
   <SessionPane sessionId={session.id} surfaceKind="agent" visible={visible} linkOrigin={origin} interactiveResize={false} />
 </div>)
+
+function TimelineRevision({ id }: { id: string }) {
+  const scope = useMemo(() => ({ sessionIds: [id], navigation: false, timeline: true }), [id])
+  const revision = useObservedAppStore('composer', true, scope, state => state.timelines[id]?.revision)
+  return <span data-session-timeline={id}>{revision}</span>
+}
 
 function coreSnapshot() {
   return { kind: 'agent' as const, agentSessionId: session.id, hostId: session.hostId,
@@ -93,6 +100,31 @@ it.each(['unchanged', 'advancing'] as const)('the mounted hidden pane and compos
   expect(dom.container.textContent).toContain('Plan weekend trip')
   await act(async () => capture(11, 12))
   expect(terminal.dataset.activeAt).toBe('12')
+})
+
+it.each([1, 64])('routes one captured Timeline update past %i unrelated mounted subscribers', async count => {
+  let unrelatedReads = 0
+  useAppStore.setState({ timelines: new Proxy({}, {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && key.startsWith('unrelated-')) unrelatedReads++
+      return Reflect.get(target, key, receiver)
+    }
+  }) })
+  await dom.render(<>
+    <TimelineRevision id={session.id} />
+    {Array.from({ length: count }, (_, index) => <TimelineRevision key={index} id={`unrelated-${index}`} />)}
+  </>)
+  const original = dom.container.querySelector(`[data-session-timeline="${session.id}"]`)
+  unrelatedReads = 0
+  await act(async () => capture(1, session.updatedAt))
+  expect(original?.textContent).toBe('1')
+  expect(unrelatedReads).toBe(0)
+
+  // A full authority update has no exact patch and must still notify the affected readers.
+  const timeline = useAppStore.getState().timelines[session.id]!
+  await act(async () => useAppStore.setState({ timelines: { 'unrelated-0': { ...timeline, agentSessionId: 'unrelated-0' } } }))
+  expect(original?.textContent).toBe('')
+  expect(dom.container.querySelector('[data-session-timeline="unrelated-0"]')?.textContent).toBe('1')
 })
 
 it('keeps the original hidden workface through full Core snapshots whose only change is freshness', async () => {

@@ -7,7 +7,9 @@ const inverses = {
   'status-clock': ['/components/AgentSessionComposer.tsx', 'processState, state: status.state,',
     'processState, state: status.state, observedAt: status.observedAt,'],
   'snapshot-field-identities': ['/lib/session-state.ts', 'else projected[key] = previous[key]', 'else continue'],
-  'snapshot-activity-clock': ['/lib/session-presentation.ts', " || key === 'agentSessionUpdatedAt'", '']
+  'snapshot-activity-clock': ['/lib/session-presentation.ts', " || key === 'agentSessionUpdatedAt'", ''],
+  'timeline-slot-routing': ['/lib/use-observed-app-store.ts', "key === 'timelines' ? changedTimelineIds(previous.timelines, current.timelines) : undefined",
+    'undefined']
 } as const
 const inverse = process.env.AGENTMUX_COMPOSER_PRESENTATION_INVERSE as keyof typeof inverses | undefined
 if (inverse && !inverses[inverse]) throw new Error(`Unknown Composer presentation inverse ${inverse}`)
