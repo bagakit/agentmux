@@ -63,6 +63,8 @@ export function selectedMutationLocation(input: SourceFilesInput, locator: Sourc
 }
 
 /** The existing UserState owns custody; every effect uses the original typed Source port. */
+export type DeleteEntryKind = 'file' | 'directory' | 'symlink'
+
 export function createSourceFilesWorkbench(ports: {
   api: SourceFilesApi
   get(): SourceFilesInputs
@@ -369,12 +371,20 @@ export function createSourceFilesWorkbench(ports: {
         expected: { root: source.observation.root, parent: source.observation.parent, entry: source.observation.entry }, destination: { ...destination.query, expectedResource: destination.resource,
           expectedAbsent: true, expected: { root: destination.observation.root, parent: destination.observation.parent } } }) })
     },
-    async delete(workspaceId: string, path: string, objectDirectory?: string | null) {
-      const input = await location(workspaceId, path, objectDirectory), observed = await stat(input, path, true)
-      await dispatch(input, { action: 'delete', request: parseFileDeleteParams({ ...observed.query, operationId: mintObjectId(), expectedResource: observed.resource,
-        expected: { root: observed.observation.root, parent: observed.observation.parent, entry: observed.observation.entry },
-        ...(observed.observation.entry.kind === 'directory' ? { recursive: true } : {}),
-        ...(observed.observation.revision?.status === 'observed' ? { expectedRevision: observed.observation.revision.revision } : {}) }) })
+    // Capture consent against one stat. The native owner checks this same witness at commit.
+    async prepareDelete(workspaceId: string, path: string, kind: DeleteEntryKind, objectDirectory?: string | null) {
+      const input = await location(workspaceId, path, objectDirectory)
+      const { query, resource, observation } = await stat(input, path, kind === 'file')
+      const { root, parent, entry, revision } = observation
+      if (entry.kind !== kind) throw new Error('The selected entry changed. Refresh Files and select the current item.')
+      if (kind === 'file' && revision?.status !== 'observed') throw new Error('Could not verify the file contents. Check the file and try again.')
+      const request = parseFileDeleteParams({ ...query, operationId: mintObjectId(), expectedResource: resource,
+        expected: { root, parent, entry }, ...(kind === 'directory' ? { recursive: true } : {}),
+        ...(revision?.status === 'observed' ? { expectedRevision: revision.revision } : {}) })
+      return async () => {
+        if (!input.current()) throw new Error('The original Files location changed. Select the item again.')
+        await dispatch(input, { action: 'delete', request })
+      }
     },
     async inspect(operationId: string) {
       const pending = ports.get().pending[operationId]

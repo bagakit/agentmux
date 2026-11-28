@@ -438,7 +438,7 @@ export function FileExplorer({
   }
   const createPath = useAppStore((state) => state.createPath)
   const renamePath = useAppStore((state) => state.renamePath)
-  const deletePath = useAppStore((state) => state.deletePath)
+  const prepareDeletePath = useAppStore((state) => state.prepareDeletePath)
   const launchTerminal = useAppStore((state) => state.launchTerminal)
   const reportError = useAppStore((state) => state.reportError)
   const displayPath = usePathDisplay()
@@ -488,8 +488,12 @@ export function FileExplorer({
   useEffect(() => { if (!active) fileRevealRef.current?.abort() }, [active])
   const editContextRef = useRef({ workspaceId, workspacePath, rootPath })
   editContextRef.current = { workspaceId, workspacePath, rootPath }
-  const [deleteRequest, setDeleteRequest] = useState<{ node: TreeNode; workspaceId: string; rootPath: string; sourceNamespace: string } | null>(null)
-  const [deleting, setDeleting] = useState(false)
+  type DeleteRequest = { node: TreeNode; workspaceId: string; rootPath: string; sourceNamespace: string } & (
+    | { stage: 'checking' | 'deleting' }
+    | { stage: 'ready'; commit: () => Promise<void> }
+    | { stage: 'error'; message: string }
+  )
+  const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null)
   const [relinking, setRelinking] = useState(false)
   const [activeDrag, setActiveDrag] = useState<FileExplorerDragData | null>(null)
   const dragVisibilityRef = useRef<{ showHidden: boolean; showIgnored: boolean; query: string } | null>(null)
@@ -979,19 +983,33 @@ export function FileExplorer({
     }
   }
 
+  async function reviewDelete(node: TreeNode): Promise<void> {
+    if (!workspaceId) return
+    const request: DeleteRequest = { node, workspaceId, rootPath, sourceNamespace: tree.namespace, stage: 'checking' }
+    setDeleteRequest(request)
+    try {
+      tree.assertCurrent()
+      const kind = node.isSymlink ? 'symlink' : node.isDirectory ? 'directory' : 'file'
+      const commit = await prepareDeletePath(node.path, kind, workspaceId, objectDirectory)
+      setDeleteRequest(current => current === request ? { ...request, stage: 'ready', commit } : current)
+    } catch (error) {
+      setDeleteRequest(current => current === request ? { ...request, stage: 'error', message: presentError(error) } : current)
+    }
+  }
+
   async function confirmDelete(): Promise<void> {
     const request = deleteRequest
-    if (!request || deleting || request.workspaceId !== workspaceId || request.rootPath !== rootPath) return
-    const node = request.node
-    setDeleting(true)
+    if (request?.stage !== 'ready' || request.workspaceId !== workspaceId || request.rootPath !== rootPath) return
+    const pending = { ...request, stage: 'deleting' as const }
+    setDeleteRequest(pending)
     try {
       tree.assertCurrent()
       if (request.sourceNamespace !== tree.namespace) throw new Error('The original Files Source changed. No replacement file was deleted.')
-      await deletePath(node.path, request.workspaceId, objectDirectory)
-      await tree.refreshDir(workspacePathParent(node.path))
-      setDeleteRequest(current => current === request ? null : current)
-    } finally {
-      setDeleting(false)
+      await request.commit()
+      setDeleteRequest(current => current === pending ? null : current)
+      await tree.refreshDir(workspacePathParent(request.node.path))
+    } catch (error) {
+      setDeleteRequest(current => current === pending ? { ...request, stage: 'error', message: presentError(error) } : current)
     }
   }
 
@@ -1058,7 +1076,7 @@ export function FileExplorer({
       if (workspaceId && canRename(workspaceId, actionNode)) beginRename(actionNode)
     } else if (FILE_EXPLORER_DELETE_KEY.matches(event) && actionNode) {
       event.preventDefault()
-      if (workspaceId) setDeleteRequest({ node: actionNode, workspaceId, rootPath, sourceNamespace: tree.namespace })
+      void reviewDelete(actionNode)
     }
   }
 
@@ -1216,7 +1234,7 @@ export function FileExplorer({
             }}
             onToggle={() => toggle(node)}
             onRename={() => beginRename(node)}
-            onDelete={() => setDeleteRequest({ node, workspaceId, rootPath, sourceNamespace: tree.namespace })}
+            onDelete={() => void reviewDelete(node)}
             canOpenTerminal={fileHostId === 'local'}
             canMove={canRename(workspaceId, node)}
             dropDisabled={isMoveDropDisabled(fileExplorerDropDirectory(node))}
@@ -1257,19 +1275,17 @@ export function FileExplorer({
       </DndContext>
       <ConfirmationDialog
         open={deleteRequest !== null}
-        title={`Delete ${deleteRequest?.node.isDirectory ? 'folder' : 'file'}?`}
-        description={
-          workspace?.hostId === 'local'
-            ? 'AgentMux will permanently remove this path. This cannot be undone.'
-            : 'AgentMux will permanently remove this path from the remote host. This cannot be undone.'
-        }
+        title={`Delete ${deleteRequest?.node.isSymlink ? 'symbolic link' : deleteRequest?.node.isDirectory ? 'folder' : 'file'}?`}
+        description={deleteRequest?.stage === 'checking' ? 'Checking the selected item…'
+          : deleteRequest?.stage === 'error' ? deleteRequest.message
+          : `Permanently remove ${deleteRequest?.node.isSymlink ? 'this link only' : deleteRequest?.node.isDirectory ? 'this folder and all its contents' : 'this file'}${workspace?.hostId === 'local' ? '' : ' from the remote host'}. This cannot be undone.`}
         {...(deleteRequest ? { subject: deleteRequest.node.path } : {})}
-        confirmLabel="Delete"
-        busy={deleting}
-        onCancel={() => {
-          if (!deleting) setDeleteRequest(null)
-        }}
-        onConfirm={() => void confirmDelete()}
+        confirmLabel={deleteRequest?.stage === 'error' ? 'Check again' : 'Delete'}
+        intent={deleteRequest?.stage === 'error' ? 'neutral' : 'danger'}
+        confirmDisabled={deleteRequest?.stage === 'checking'}
+        busy={deleteRequest?.stage === 'deleting'}
+        onCancel={() => setDeleteRequest(null)}
+        onConfirm={() => deleteRequest?.stage === 'error' ? void reviewDelete(deleteRequest.node) : void confirmDelete()}
       />
     </section>
   )

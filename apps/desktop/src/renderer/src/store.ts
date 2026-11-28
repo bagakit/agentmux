@@ -17,7 +17,7 @@ import type { GoalRelationAccess } from '@agentmux/core/control'
 import type { WorkbenchWindowDocument } from '../../shared/workbench-windows'
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { noteHistoryCoreTarget, readNoteFileHistory } from './lib/note-history-source'
-import { createSourceFilesWorkbench, emptySourceFilesInputs, mutationQuery, sameFilesRuntime, selectedMutationLocation, type FileMutationLocation, sourceFilesWorkspaceMatches, type SourceFilesInputs } from './lib/source-files-workbench'
+import { createSourceFilesWorkbench, emptySourceFilesInputs, mutationQuery, sameFilesRuntime, selectedMutationLocation, type DeleteEntryKind, type FileMutationLocation, sourceFilesWorkspaceMatches, type SourceFilesInputs } from './lib/source-files-workbench'
 import { captureFileEffect, applyFileEffect } from './lib/file-mutation-projection'
 import type { FileWorkbenchState } from './lib/file-workbench-state'
 import { fileSourceDisplayWorkspaceId, fileSourceWorkspace, fileSourceWorkspaceId, fileViewSourcePointer, mainFileReaderMatches, moveFileViewSourcePointer, projectFileSourceWorkspaces, restoreFileSourceDocuments } from './lib/file-source-workspace'
@@ -2004,7 +2004,7 @@ export type AppState = GitReadingActions & {
   revealCreatedNote(launcherId: string, projection?: WorkbenchProjection): Promise<NoteCreationReceipt | undefined>
   retryCreatedNote(launcherId: string, projection?: WorkbenchProjection): Promise<NoteCreationReceipt | undefined>
   renamePath(path: string, nextPath: string, workspaceId?: string, objectDirectory?: string | null): Promise<void>
-  deletePath(path: string, workspaceId?: string, objectDirectory?: string | null): Promise<void>
+  prepareDeletePath(path: string, kind: DeleteEntryKind, workspaceId?: string, objectDirectory?: string | null): Promise<() => Promise<void>>
   updateDocument(tabId: string, content: string, regionId?: string): void
   updateNoteDocument(tabId: string, content: string, editorBeforeContent: string, regionId?: string): void
   observeNoteFile(target: NoteFileTarget, occurrence: string, load?: boolean): () => void
@@ -7466,7 +7466,7 @@ function originalTopicFilesAddress(workspaceId: string, directory: string) {
   return topic ? { workspace, zoneId: topicFilesTarget(workspace, topic).zoneId } : undefined
 }
 
-function withOriginalFileMutation(workspaceId: string, path: string, objectDirectory: string | null | undefined, mutate: () => Promise<void>) {
+function withOriginalFileMutation(workspaceId: string, path: string, objectDirectory: string | null | undefined, mutate: () => Promise<void>): Promise<void> {
   const before = useAppStore.getState(), selection = before.sourceFilesInputs.selections[workspaceId]
   const workspace = before.config?.workspaces.find(item => item.id === workspaceId)
   const scope = !objectDirectory && selection?.locator ? fileSourceWorkspaceId(workspaceId, { target: selection.target, resource: selection.locator.resource }) : undefined
@@ -13340,10 +13340,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!workspaceId) throw new Error('Select a workspace first')
     await withOriginalFileMutation(workspaceId, path, objectDirectory, () => sourceFilesWorkbenchOwner().move(workspaceId, path, nextPath, objectDirectory))
   },
-  async deletePath(path, requestedWorkspaceId, objectDirectory) {
+  async prepareDeletePath(path, kind, requestedWorkspaceId, objectDirectory): Promise<() => Promise<void>> {
     const workspaceId = requestedWorkspaceId ?? get().activeWorkspaceId
     if (!workspaceId) throw new Error('Select a workspace first')
-    await withOriginalFileMutation(workspaceId, path, objectDirectory, () => sourceFilesWorkbenchOwner().delete(workspaceId, path, objectDirectory))
+    const commit = await sourceFilesWorkbenchOwner().prepareDelete(workspaceId, path, kind, objectDirectory)
+    return () => withOriginalFileMutation(workspaceId, path, objectDirectory, commit)
   },
   async adoptNoteCurrentDocument(tabId, regionId) {
     const state = get(), surface = fileSurface(state.tabs[tabId], regionId)
