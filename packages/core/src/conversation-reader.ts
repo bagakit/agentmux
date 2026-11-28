@@ -1049,15 +1049,15 @@ function retainedHistoryPage(latest: Snapshot, position: HistoryPosition, curren
     ? native && row.order.pageWitness === native.witness
     : captured && row.order.kind === 'captured-stream' && row.order.firstSequence >= captured.first && row.order.firstSequence <= captured.last
   const count = (native?.count ?? 0) + (captured?.count ?? 0)
+  if (!count) return
   let rows = latest.rows.filter(belongs)
   if (rows.length < count) rows = [...new Map([...rows, ...current.filter(belongs)].map(row => [row.id, row])).values()]
   if (rows.length !== count) return
   const coverage = latest.batch.coverage.filter(source => !only || source.source.kind === only)
-  if (coverage.some(source => source.current === 'unavailable')) return
   // The pinned frame proves the records and cut. Its read extent may describe
   // a different page and must not be reported for this adjacent replay.
   return { rows, batch: { index: 0, offset: 0, after: position.after, end: latest.checkpoint, more: position.more,
-    coverage: coverage.map(source => ({ ...source, readExtent: { through: 'accepted-records' } })) } }
+    coverage: coverage.map(source => source.current === 'unavailable' ? source : { ...source, readExtent: { through: 'accepted-records' } }) } }
 }
 /** Original accepted page adjacency, never timestamps or opaque-cursor ordering. */
 function historyNavigation(rows: readonly ConversationReadRecord[], history: readonly HistoryPosition[], coverage: readonly ConversationSourceCoverage[] = [], attempt?: Cursor) {
