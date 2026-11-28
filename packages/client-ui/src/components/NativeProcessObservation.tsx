@@ -133,7 +133,7 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
       if (entry.kind === 'anchor') return <div key={JSON.stringify(['anchor', entry.key])}>{entry.content}</div>
       const record = entry.record, key = conversationPresentationKey(record)
       const visible = isRecordVisible?.(record) !== false
-      if (conversationProcessPeer(record)) return <div key={key} hidden={!visible} inert={!visible}>{renderRecord(record)}</div>
+      if (conversationProcessPeer(record)) return <div key={key} data-conversation-process-peer="" hidden={!visible} inert={!visible}>{renderRecord(record)}</div>
       if (!expanded && !readOnce) return null
       const item = record.original.kind === 'native' ? record.original.item : undefined
       const members = grouped.get(key), common = members && shared.get(members)

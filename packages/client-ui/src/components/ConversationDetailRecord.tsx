@@ -43,7 +43,10 @@ export function protectedConversationDetailRecords(reader: HTMLElement | null, r
     if (recordKeys.has(key) && (!range || conversationRangeIntersects(node, range))) protectedKeys.add(key)
   }
   const protectAncestors = (element: Element | null) => {
-    for (let node = element?.closest<HTMLElement>(recordSelector); node && node !== reader && reader.contains(node);
+    // An interleaved reply keeps its own detail level even inside a collapsed
+    // group's original reading slot. Focusing it must not insert that header.
+    const group = element?.closest('[data-conversation-process-peer]')?.closest('[data-conversation-process-group]')
+    for (let node = element?.closest<HTMLElement>(recordSelector); node && node !== reader && node !== group && reader.contains(node);
       node = node.parentElement?.closest<HTMLElement>(recordSelector)) protect(node)
   }
   protectAncestors(selection.focused)
