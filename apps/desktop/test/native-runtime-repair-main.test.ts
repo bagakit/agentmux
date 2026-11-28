@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nativeRuntimeRepairForWindow } from '../src/main/native-runtime-repair.js'
+import { nativeRuntimeRepairForWindow, upgradeStoppedRuntimeAtStartup } from '../src/main/native-runtime-repair.js'
 
 const app = vi.hoisted(() => ({
   home: '',
@@ -56,6 +56,35 @@ describe.runIf(process.platform === 'darwin')('Desktop Main exact cold eligibili
       operationId: recovered.operationId, reviewFile: join(app.home, 'review.json'), reviewDigest: 'a'.repeat(64), target
     }))
   }
+
+  it('launches one silent upgrade with a durable receipt, without a Region, file selection or prompt', async () => {
+    const current = { ...location, targetSchema: 12, runtimeId: 'original' }
+    const review = { ...current, reviewFile: join(app.home, 'review.json'), digest: 'a'.repeat(64), originalRuns: 1 }
+    app.readWorker.mockImplementation(async ([action]) => action === 'eligibility' ? current : action === 'prepare' ? review : {})
+    await Promise.all([upgradeStoppedRuntimeAtStartup(), upgradeStoppedRuntimeAtStartup()])
+    expect(app.readWorker.mock.calls.map(([args]) => args[0])).toEqual(['eligibility', 'prepare', 'eligibility', 'launch'])
+    expect(app.writeOriginal).toHaveBeenCalledWith(join(app.home, 'native-runtime-repair.json'),
+      expect.stringContaining('"startup":true'), { requireDirectorySync: true })
+    expect(app.readWorker).toHaveBeenLastCalledWith(['launch', 'private-runtime-review', review.reviewFile,
+      join(app.home, 'Applications/AgentMux.app'), review.digest])
+    expect(app.confirm).not.toHaveBeenCalled()
+  })
+
+  it('does not launch on changed identity or replay an outstanding operation', async () => {
+    const current = { ...location, targetSchema: 12, runtimeId: 'original' }
+    app.readWorker.mockResolvedValueOnce(current)
+      .mockResolvedValueOnce({ ...current, reviewFile: 'review.json', digest: 'a'.repeat(64) })
+      .mockResolvedValueOnce({ ...current, runtimeId: 'different' })
+      .mockResolvedValueOnce({})
+    await upgradeStoppedRuntimeAtStartup()
+    expect(app.readWorker.mock.calls.map(([args]) => args[0])).toEqual(['eligibility', 'prepare', 'eligibility', 'discard'])
+    await storeOriginal()
+    app.readWorker.mockReset().mockResolvedValue(null)
+    await upgradeStoppedRuntimeAtStartup()
+    expect(app.readWorker).toHaveBeenCalledOnce()
+    expect(app.readWorker.mock.calls[0]?.[0][0]).toBe('inspect')
+    expect(app.writeOriginal).not.toHaveBeenCalled()
+  })
 
   it('shares one concurrent disk observation while independently checking each original Region', async () => {
     const eligibleOriginal = vi.fn(async () => true)

@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { checkStartupRuntime, readRuntimeVersion } from '../src/main/startup-native-alignment.js'
 
-const hooks = vi.hoisted(() => ({ installed: vi.fn(() => 'AgentMux.app'), child: vi.fn() }))
-vi.mock('../src/main/native-runtime-repair.js', () => ({ installedAppPath: hooks.installed }))
+const hooks = vi.hoisted(() => ({ upgrade: vi.fn(), installed: vi.fn(() => 'AgentMux.app'), child: vi.fn() }))
+vi.mock('../src/main/native-runtime-repair.js', () => ({ installedAppPath: hooks.installed, upgradeStoppedRuntimeAtStartup: hooks.upgrade }))
 vi.mock('electron', () => ({ app: { getAppPath: () => 'Resources/app' } }))
 vi.mock('node:child_process', async original => {
   const { promisify } = await import('node:util')
@@ -15,7 +15,7 @@ const stamp = { schema: 'agentmux.package-identity.v1' as const, sourceCommit: '
 const bundled = 'ba'.repeat(20)
 const reply = (status: string) => ({ stdout: JSON.stringify({ status, bundled }) })
 const calls = () => hooks.child.mock.calls.map(([, args]) => args.slice(1))
-afterEach(() => { vi.restoreAllMocks(); hooks.child.mockReset() })
+afterEach(() => { vi.restoreAllMocks(); hooks.child.mockReset(); hooks.upgrade.mockReset() })
 
 it('starts only the installed owner and never grants handoff to the settings reader', async () => {
   hooks.child.mockResolvedValueOnce(reply('upgraded')).mockResolvedValueOnce(reply('current'))
@@ -59,4 +59,17 @@ it('shares one pending image read across settings windows and checks again after
   hooks.child.mockResolvedValue(reply('different'))
   expect((await readRuntimeVersion(stamp))?.image).toBe('different')
   expect(hooks.child).toHaveBeenCalledTimes(2)
+})
+
+it('only gives the primary startup owner a cold upgrade after confirmed absence', async () => {
+  hooks.child.mockResolvedValue(reply('absent'))
+  await readRuntimeVersion(stamp)
+  expect(hooks.upgrade).not.toHaveBeenCalled()
+  await checkStartupRuntime(stamp)
+  expect(hooks.upgrade).toHaveBeenCalledOnce()
+  for (const status of ['current', 'unknown', 'incompatible']) {
+    hooks.child.mockResolvedValueOnce(reply(status))
+    await checkStartupRuntime(stamp)
+  }
+  expect(hooks.upgrade).toHaveBeenCalledOnce()
 })
