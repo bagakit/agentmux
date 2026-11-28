@@ -103,13 +103,20 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
     }
   })
   return {
-    reset() {
+    async clockBracket() {
       if (error) throw error
+      const start = performance.now()
+      const point = await contents.executeJavaScript('({ now: performance.now(), origin: performance.timeOrigin })')
+      const end = performance.now()
+      // Chromium reports a reduced-precision clock. Include one millisecond
+      // of uncertainty before comparing its observation to Main.
+      return { origin: point.origin, lower: start - point.now - 1, upper: end - point.now + 1 }
     },
     async type({ key, expected, bits, box }) {
       if (error) throw error
       if (active) throw new Error('Previous key still pending')
-      const result = { rawMs: null, frameMs: null, throughByte: null, framesObserved: 0 }
+      const dispatchAtMainMs = performance.now()
+      const result = { dispatchAtMainMs, rawMs: null, frameMs: null, throughByte: null, framesObserved: 0 }
       return await new Promise((resolve, reject) => {
         const finish = () => {
           clearTimeout(timer)
@@ -118,7 +125,7 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
           else resolve(result)
         }
         active = { expected: Buffer.from(expected), raw: Buffer.alloc(0), bits, box, result,
-          started: performance.now(),
+          started: dispatchAtMainMs,
           complete() { if (error || result.rawMs !== null && result.frameMs !== null) finish() } }
         const timer = setTimeout(finish, 700)
         contents.sendInputEvent({ type: 'char', keyCode: key })

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -10,12 +10,13 @@ import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { macosHostServiceRegistration } from '../../host/dist/macos-service.js'
 import { stopProbeProcesses } from './probe-process.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
+import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
-import { connectCdp } from './fixtures/settings-cli/desktop.mjs'
+import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { findVisibleTerminal, installFrameProbe, installParseProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
 
-const [application, output] = process.argv.slice(2)
-assert.ok(application && output, 'Usage: node verify-terminal-product-response.mjs APP_BUNDLE RECEIPT_JSON')
+const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(2)
+assert.ok(application && output, 'Usage: node verify-terminal-product-response.mjs APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
 const payload = await realpath(join(application, 'Contents/Resources/app'))
 const exec = promisify(execFile)
 const hashFile = async file => createHash('sha256').update(await readFile(file)).digest('hex')
@@ -51,12 +52,12 @@ const receipt = {
   schema: 'agentmux.desktop-terminal-product-response.v1',
   runs: [],
   clocks: { latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and passive compositor callback',
-    parser: 'Renderer performance.now; per-key parser observation, not clock-aligned with Main',
+    parser: 'Renderer monotonic clock; lower and upper Main offsets observed around its sample window',
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
   passed: false,
 }
-const connections = new Set()
-let desktop, main, renderer, control, stderr = '', phase = 'prepare'
+const children = new Set(), connections = new Set()
+let desktop, main, renderer, control, chat, phase = 'prepare'
 const electronApp = `process.getBuiltinModule('module').createRequire(${JSON.stringify(join(payload, 'package.json'))})('electron').app`
 const desktopExited = () => desktop.exitCode !== null || desktop.signalCode !== null
 
@@ -127,7 +128,7 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   if (background) assert.equal(await view(background.regionId), null, 'Expected a hidden background PTY View')
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
-  await main.evaluate('probe.reset()', false)
+  const clockBefore = await main.evaluate('probe.clockBracket()')
   await renderer.evaluate('productResponseWindow.start()')
   const readBusy = async () => {
     const { metrics } = await renderer.call('Performance.getMetrics')
@@ -148,6 +149,18 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   const parsed = await renderer.evaluate(`productParseProbe.read(${JSON.stringify(keys)})`)
   measurement.samples.forEach((sample, index) => { sample.parsedAtRendererMs = parsed[index] })
   measurement.parsedCount = parsed.filter(Number.isFinite).length
+  const clockAfter = await main.evaluate('probe.clockBracket()')
+  if (clockBefore.origin === clockAfter.origin && clockBefore.lower <= clockAfter.upper && clockAfter.lower <= clockBefore.upper) {
+    const lower = Math.min(clockBefore.lower, clockAfter.lower)
+    const upper = Math.max(clockBefore.upper, clockAfter.upper)
+    measurement.rendererClock = { before: clockBefore, after: clockAfter }
+    for (const sample of measurement.samples) {
+      if (Number.isFinite(sample.parsedAtRendererMs) && Number.isFinite(sample.dispatchAtMainMs)) {
+        const parsedSinceDispatch = sample.parsedAtRendererMs - sample.dispatchAtMainMs
+        sample.parseMsBound = [parsedSinceDispatch + lower, parsedSinceDispatch + upper]
+      }
+    }
+  }
   measurement.renderer.taskDurationMs = (busyAfter - busyBefore) * 1000
   const after = await sdk.status(foreground.runId)
   assert.deepEqual([after.id, after.pid, after.state.type], [before.id, before.pid, 'running'])
@@ -183,10 +196,18 @@ try {
   assert.ok(receipt.identity.desktop.sourceCommit && receipt.identity.runtimeArtifact.commit)
   const historyHome = join(env.HOME, 'probe-codex')
   const nativeSessionId = await seedProviderHistory(historyHome, workspace)
+  if (codexExecutable) {
+    const executable = await realpath(codexExecutable), chatHome = join(env.HOME, 'probe-chat')
+    chat = await startChatFixture(executable, chatHome)
+    receipt.chatExecutableSha256 = await hashFile(executable)
+    await mkdir(chatHome)
+    await writeFile(join(chatHome, 'config.toml'), `[projects.${JSON.stringify(workspace)}]\ntrust_level = "trusted"\n`)
+  }
   await writeFile(join(userData, 'agentmux.config.json'), JSON.stringify({
     version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private local' }], executors: {
       'probe-history': { label: 'Private history', providerId: 'codex', command: process.execPath,
         args: [], env: { CODEX_HOME: historyHome }, injectAgentMuxGuide: false },
+      ...(chat && { 'probe-chat': chat.executor }),
     },
     workspaces: [{ id: 'probe-space', name: 'Terminal response', hostId: 'local', path: workspace, kind: 'folder' }],
     appearance: { terminalTheme: 'graphite' }, notifications: { mode: 'off' },
@@ -194,40 +215,53 @@ try {
   }))
   const executable = await realpath(join(application, 'Contents/MacOS/AgentMux'))
   phase = 'open-private-desktop'
-  let spawnError
-  desktop = spawn(executable, ['--inspect=0', '--remote-debugging-port=0', '--user-data-dir=' + userData], {
-    cwd: payload, env, detached: true, stdio: ['ignore', 'ignore', 'pipe'],
+  const launch = desktopFixture({
+    desktopRoot: payload, root, privateHome: env.HOME, environment: env, children, connections,
+    waitFor: (label, observe) => waitFor(label, observe, 25000), packagedApplication: resolve(application),
+    inheritEnvironment: false,
   })
-  desktop.on('error', error => { spawnError = error })
-  desktop.stderr.on('data', bytes => { stderr = (stderr + bytes).slice(-12000) })
-  main = await connectCdp(await waitFor('Main inspector', () => {
-    if (spawnError) throw spawnError
-    return /Debugger listening on (ws:\/\/\S+)/.exec(stderr)?.[1]
-  }), connections)
-  assert.equal(await main.evaluate(`${electronApp}.getPath('userData')`, false), userData)
-  await main.evaluate(`${electronApp}.setPath('home', ${JSON.stringify(env.HOME)})`, false)
-  const devtools = new URL(await waitFor('Chromium DevTools', () => /DevTools listening on (ws:\/\/\S+)/.exec(stderr)?.[1]))
-  const page = await waitFor('the packaged Renderer', async () =>
-    (await (await fetch(`http://${devtools.host}/json/list`, { signal: AbortSignal.timeout(3000) })).json()).find(item => item.type === 'page' && item.url.startsWith('file:')))
-  renderer = await connectCdp(page.webSocketDebuggerUrl, connections)
+  const probe = await launch('product')
+  desktop = probe.child
+  main = probe.main
+  renderer = probe.cdp
   await renderer.call('Performance.enable')
-  await renderer.call('Emulation.setFocusEmulationEnabled', { enabled: true })
-  await waitFor('isolated IPC bridge', () => renderer.evaluate('Boolean(window.agentmux && document.querySelector(".window-status-bar"))'))
-  assert.equal(await renderer.evaluate('(async () => (await window.agentmux.sessions.snapshot()).localHome)()'), env.HOME)
+  const { ready } = probe
+  assert.equal(ready.packaged, true)
+  assert.equal(await realpath(ready.executable), executable)
+  assert.equal(await main.evaluate(`${electronApp}.getPath('userData')`, false), userData)
   const endpoint = join(runtime, 'control.sock.desktop')
   await waitFor('private Core socket', () => access(endpoint).then(() => true, () => false))
   control = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: endpoint } })
-  const ready = await waitFor('the original Desktop readiness receipt', async () => {
-    try { return await jsonFile(env.AGENTMUX_DESKTOP_READY_FILE) }
-    catch (error) { if (error.code === 'ENOENT') return null; throw error }
-  }, 25000)
-  assert.equal(ready.packaged, true)
-  assert.equal(await realpath(ready.executable), executable)
   await click('.project-rail-row[data-workspace-id="probe-space"]')
 
   phase = 'open-real-ptys'
   const fixture = join(import.meta.dirname, 'fixtures/terminal-product-response/pty.mjs')
   const command = mode => 'stty -echo -icanon -opost min 1 time 0 && exec ' + encode([process.execPath, fixture, mode])
+  let chatOpened
+  if (chat) {
+    phase = 'open-private-chat'
+    const zone = await waitFor('original isolated space zone', async () =>
+      (await renderer.evaluate('window.agentmux.spatial.read()'))?.graph.zones.find(item => item.workspaceId === 'probe-space'))
+    chatOpened = await control.call('agent.open', {
+      operationId: randomUUID(), destination: { zoneId: zone.zoneId, newTab: true }, focus: true,
+      content: { kind: 'new-agent', executorId: 'probe-chat', executionWorkspaceId: 'probe-space', prompt: chat.prompt },
+    })
+    assert.equal(chatOpened.outcome, 'opened', JSON.stringify(chatOpened))
+    await waitFor('mounted original chat Composer', () => renderer.evaluate(
+      `Boolean(document.querySelector('[data-workbench-region-id="${chatOpened.to.regionId}"] .composer'))`))
+    const chatRegion = `[data-workbench-region-id="${chatOpened.to.regionId}"]`
+    const mode = await waitFor('original Agent presentation mode', () => renderer.evaluate(
+      `document.querySelector(${JSON.stringify(chatRegion + ' .agent-surface')})?.dataset.agentSurfaceMode`))
+    if (mode === 'terminal') await click(chatRegion + ' button[aria-label="Show Activity"]')
+    await waitFor('original conversation pane', () => renderer.evaluate(
+      `document.querySelector(${JSON.stringify(chatRegion + ' .agent-surface')})?.dataset.agentSurfaceMode === 'activity'`))
+    await waitFor('real Codex accepted the loopback request', () => chat.observed.requests === 1, 30000)
+    const session = await waitFor('the streamed chat original Run', () => renderer.evaluate(
+      `window.agentmux.sessions.snapshot().then(snapshot => snapshot.sessions.find(session => session.control?.agentSessionId === ${JSON.stringify(chatOpened.agent.agentSessionId)} && session.processState === 'running'))`))
+    receipt.chat = { sessionId: chatOpened.agent.agentSessionId, tabId: chatOpened.to.tabId, regionId: chatOpened.to.regionId,
+      runId: session.control.run.runId, observed: chat.observed }
+  }
+  phase = 'open-real-ptys'
   const background = await openTerminal(command('background'))
   const foreground = await openTerminal(command('foreground'))
   const sdk = new CtxmuxClient({ socketPath })
@@ -277,10 +311,30 @@ try {
   try {
     await input.input(Buffer.from('1'))
     await waitFor('live background PTY output', async () => (await sdk.status(background.runId)).latest_output_bytes > 4096)
-    await runCase('background-pty', 'ABCDEFGHIJKLMNOPQRST', foreground, sdk, background)
+    const chatBefore = chat && await sdk.status(receipt.chat.runId)
+    if (chat) chat.release()
+    await runCase(chat ? 'background-pty-and-chat' : 'background-pty', 'ABCDEFGHIJKLMNOPQRST', foreground, sdk, background)
+    if (chat) {
+      assert.ok(chat.observed.deltasWritten > 1, 'No streamed chat data during the input window')
+      const chatAfter = await sdk.status(receipt.chat.runId)
+      assert.deepEqual([chatAfter.id, chatAfter.pid], [chatBefore.id, chatBefore.pid])
+      receipt.chat.deltasDuringInput = chat.observed.deltasWritten
+      receipt.chat.nativeOutputBytesDuringInput = chatAfter.latest_output_bytes - chatBefore.latest_output_bytes
+    }
   } finally {
     await input.input(Buffer.from('0'))
     input.close()
+  }
+  if (chat) {
+    await waitFor('original loopback chat settled', () => chat.observed.completed)
+    phase = 'verify-private-chat'
+    await click(`button.workbench-tab[data-workbench-tab-id="${chatOpened.to.tabId}"]`)
+    await waitFor('last exact streamed marker readable through product', () => renderer.evaluate(
+      `document.querySelector('[data-workbench-region-id="${chatOpened.to.regionId}"]')?.innerText.includes('Background conversation record 99.')`))
+    receipt.chat.lastRecordReadable = true
+    await click(`button.workbench-tab[data-workbench-tab-id="${foreground.tabId}"]`)
+    await waitFor('the same foreground Terminal after chat', () => view(foreground.regionId))
+    await click(`[data-workbench-region-id="${foreground.regionId}"] .xterm-screen`)
   }
   phase = 'background-public-history'
   const history = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } })
@@ -313,14 +367,24 @@ try {
   assert.equal(receipt.historyFailure, undefined)
   receipt.passed = true
 } catch (error) {
-  receipt.failure = { phase, error: error.stack, stderr }
+  const stderr = await readFile(join(root, 'product-desktop.stderr.txt'), 'utf8').catch(error =>
+    error.code === 'ENOENT' ? '' : String(error))
+  receipt.failure = { phase, error: error.stack, stderr: stderr.slice(-12000) }
+  if (phase === 'verify-private-chat' && receipt.chat) {
+    receipt.chat.presentation = await renderer.evaluate(`(() => {
+      const region = document.querySelector(${JSON.stringify('[data-workbench-tab-id="' + receipt.chat.tabId + '"]:not(button)')})
+      return { mode: region?.querySelector('.agent-surface')?.dataset.agentSurfaceMode, text: region?.innerText.slice(-1200) }
+    })()`).catch(error => ({ error: error.message }))
+  }
 } finally {
+  await chat?.close()
   await control?.dispose()
   if (main) {
     await main.evaluate('globalThis.probe?.dispose()', false).catch(() => {})
     await main.evaluate(`${electronApp}.quit()`, false).catch(() => {})
   }
   for (const connection of connections) connection.close()
+  desktop ??= children.values().next().value
   try {
     if (desktop?.pid) {
       for (let index = 0; index < 40 && !desktopExited(); index++) await delay(100)

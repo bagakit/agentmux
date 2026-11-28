@@ -76,7 +76,7 @@ export async function preparePrivateNotesIsolation({ root, privateHome, environm
   return { locator, directory: notes.directory }
 }
 
-export function desktopFixture({ desktopRoot, root, privateHome, environment, children, connections, waitFor, packagedApplication, unpackedExecutable, beforeRuntimePrepare }) {
+export function desktopFixture({ desktopRoot, root, privateHome, environment, children, connections, waitFor, packagedApplication, unpackedExecutable, beforeRuntimePrepare, inheritEnvironment = true }) {
   const require = createRequire(join(desktopRoot, 'package.json'))
   return async function launch(label, seed, { expectRuntimeUnavailable } = {}) {
     await preparePrivateNotesIsolation({ root, privateHome, environment })
@@ -94,7 +94,7 @@ export function desktopFixture({ desktopRoot, root, privateHome, environment, ch
     const args = ['--inspect-brk=0', ...(packagedApplication ? [] : [join(desktopRoot, 'out/main/index.js')]), '--remote-debugging-port=0', `--user-data-dir=${environment.AGENTMUX_DESKTOP_USER_DATA}`]
     const child = spawn(executable, args, {
       cwd: desktopRoot, detached: true, stdio: ['ignore', 'ignore', 'pipe'],
-      env: { ...process.env, ...environment, AGENTMUX_DESKTOP_READY_FILE: readyFile,
+      env: { ...(inheritEnvironment ? process.env : {}), ...environment, AGENTMUX_DESKTOP_READY_FILE: readyFile,
         ...(seed ? { AGENTMUX_DESKTOP_RECOVERY_SEED: JSON.stringify(seed), AGENTMUX_DESKTOP_RECOVERY_REPORT: report,
           AGENTMUX_DESKTOP_EXIT_AFTER_READY: '1' } : {}) }
     })
