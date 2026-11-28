@@ -14,6 +14,7 @@ import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { capturedStorageRecords, writeCapturedLegacyFixture } from './helpers/captured-history-fixture.js'
 import { savedQuestionJsonl, savedQuestionSource } from './helpers/codex-saved-question.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 
 const closes: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -76,8 +77,11 @@ async function conversationFixture(prepare?: (f: Awaited<ReturnType<typeof fixtu
     }
     throw new Error('The small Captured fixture did not complete its original frame.')
   }
-  const inspect = (view?: string, onPage?: () => void) => complete(cursor => rpc.call('agent.conversation.inspect',
-    { ...input, ...(view ? { view } : {}), ...(cursor ? { cursor } : {}) }), onPage)
+  const inspect = (view?: string, onPage?: () => void) => complete(cursor => {
+    const request = { ...input, ...(view ? { view } : {}) }
+    return cursor ? rpc.call('agent.conversation.inspect', { ...request, cursor })
+      : settledConversationOpening(params => rpc.call('agent.conversation.inspect', params), request)
+  }, onPage)
   const original = await inspect()
   const cut = { kind: 'captured' as const, epoch: f.page!.stream.epoch, sequence: f.page!.stream.sequence }
   const items = (snapshot: typeof original) => projectConversationWindow(snapshot).captured.items

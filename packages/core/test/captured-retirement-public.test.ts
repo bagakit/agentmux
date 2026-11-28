@@ -7,6 +7,7 @@ import{renderToStaticMarkup}from'react-dom/server'
 import{ConversationCoverage}from'../../client-ui/src/components/ConversationCoverage.js'
 import{questionReplyOwner}from'./helpers/question-reply-owner.js'
 import{savedQuestionJsonl}from'./helpers/codex-saved-question.js'
+import{settledConversationOpening}from'./helpers/settled-conversation-opening.js'
 import{recordedQuestionAnswerFacts,projectConversationQuestions}from'../src/conversation-questions.js'
 import{rpcOwnerFixture}from'./helpers/public-rpc-owner.js'
 import{hostedTestClient}from'./helpers/hosted-runtime-port.js'
@@ -127,7 +128,8 @@ it('a captured body gap preserves independently read native answer evidence and 
  const ref={hostId:'local',agentSessionId:f.input.agentSessionId}
  const tool=(content:string):AgentTimelineItem=>({id:'independent-captured',agentSessionId:ref.agentSessionId,kind:'tool_call',source:'native-hook',status:'streaming',title:'Original process',content,createdAt:1,updatedAt:1})
  await f.store.applyTimelineMutation({type:'upsert',agentSessionId:ref.agentSessionId,item:tool('first captured')})
- const opened=await complete(input=>f.client.readAgentConversation(input),ref)
+ const readOpening=(input:ConversationTimelineReadInput)=>f.client.readAgentConversation(input)
+ const opened=await complete(input=>input.cursor?readOpening(input):settledConversationOpening(readOpening,input),ref)
  const q2='independent-question-Q2',answer='Independent recorded answer'
  await appendFile(join(f.root,'native.jsonl'),savedQuestionJsonl([{type:'response_item',payload:{type:'message',id:'independent-answer-record',role:'user',content:[{type:'input_text',text:'<send_user_message_question_reply>\n'+JSON.stringify([{questionItemId:q2,question:'Independent question',answer}])+'\n</send_user_message_question_reply>'}]}}]))
  await f.store.applyTimelineMutation({type:'upsert',agentSessionId:ref.agentSessionId,item:tool('second captured')})
@@ -152,7 +154,10 @@ it('captured gaps and an unknown original question delivery retain its claim wit
  const f=await questionReplyOwner({outcome:'unknown'});cleanup.push(f.close)
  const ref={hostId:'local',agentSessionId:f.input.agentSessionId}
  const write=(content:string)=>f.store.applyTimelineMutation({type:'upsert',agentSessionId:ref.agentSessionId,item:{id:'unavailable-captured',agentSessionId:ref.agentSessionId,kind:'tool_call',source:'native-hook',status:'streaming',title:'Original process',content,createdAt:1,updatedAt:1}})
- await write('first');const opening=await f.client.readAgentConversation(ref);await write('second');await write('third')
+ await write('first')
+ const readOpening=(input:ConversationTimelineReadInput)=>f.client.readAgentConversation(input)
+ const opening=await complete(input=>input.cursor?readOpening(input):settledConversationOpening(readOpening,input),ref)
+ await write('second');await write('third')
  const input={...ref,checkpoint:opening.window.checkpoint,view:opening.window.view!},changed=await f.client.readConversationChanges(input)
  expect(changed.coverage.find(row=>row.source.kind==='captured')?.gaps).toContainEqual(expect.objectContaining({code:'AGENT_CONVERSATION_VERSION_UNAVAILABLE'}))
  const native=changed.coverage.find(row=>row.source.kind==='native')!
