@@ -107,7 +107,7 @@ import {
   type WorkbenchRegionLayoutNode
 } from '@agentmux/layout'
 import type { SessionSnapshot } from '../../../shared/contracts'
-import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
+import { workbenchTabDisplayName, workbenchTabDisplayTitle } from '../lib/workbench-tab-presentation'
 import { useNoteFileName } from '../lib/note-source-name'
 import { FileNameText } from './FileNameText'
 import {
@@ -245,7 +245,7 @@ function SortableWorkbenchTab({
   // NOT `session.label` — that is only the chain's lowest tier (Provider·Workspace), overridden by a user
   // rename, a single Agent's own name, or the multi-Agent family name.
   const noteName = useTabNoteName(tab)
-  const displayName = workbenchTabDisplayName(tab, sessions, agentNames, timelines, sessionNameMetadata, noteName)
+  const { name: displayName, agent: titleAgent } = workbenchTabDisplayTitle(tab, sessions, agentNames, timelines, sessionNameMetadata, noteName)
   const copyableAgentSessionId = copyableAgentSessionIdForTab(tab)
   const source = useAppStore(state => surface.kind === 'file' ? fileViewReadSource(state, tab.id, surface) : undefined)
   const location = surface.kind === 'file' ? fileViewActionLocation(surface, source) : undefined
@@ -458,7 +458,7 @@ function SortableWorkbenchTab({
               }}
             />
           ) : (
-            <span className="workbench-tab__label">
+            <span className="workbench-tab__label" data-agent-title-source={titleAgent && (titleAgent.nameSource ?? '')}>
               {surface.kind === 'file' && displayName === surface.path.split('/').at(-1)
                 ? <FileNameText name={displayName} /> : displayName}
             </span>

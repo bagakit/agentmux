@@ -71,7 +71,8 @@ export function AgentContextContent({ context, metadata, identity, title, detail
     {presentation === 'row' ? avatar : null}
     <span className="focus-context__copy">
       {topic ? <FocusTopicLabel topic={topic} /> : null}
-      <span className="focus-context__identity">{presentation === 'card' ? avatar : null}{title ?? <strong title={scanCard ? context.name : undefined}>{context.name}</strong>}
+      <span className="focus-context__identity">{presentation === 'card' ? avatar : null}{title ?? <strong title={scanCard ? context.name : undefined}
+        data-agent-title-source={scanCard && context.kind === 'agent' ? context.nameSource ?? '' : undefined}>{context.name}</strong>}
         {scanCard ? <span className="focus-context__scan-meta">{metadata}</span> : <>{mode}{metadata}<FocusContextStatus context={context} presentation={presentation} opacity={disclosure ? status : undefined} /></>}</span>
       {device}
       {detailAction ? <span className="focus-context__rename-service">{body}{detailAction}</span> : body}

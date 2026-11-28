@@ -74,6 +74,7 @@
 @import './focus-workspace-stage.css';
 @import './collaboration.css';
 @import './focus.css';
+@import './agent-title.css';
 @import './agent-operation-feedback.css';
 @import './agent-input-recap.css';
 @import './agent-bookmarks.css';

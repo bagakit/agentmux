@@ -1,0 +1,24 @@
+:is(.global-focus-main .focus-context--list, .workspace-agent-list .focus-context):not(.is-selected, :hover, :focus-within)
+  :is([data-agent-title-source="fallback"], [data-agent-title-source="prompt"]) {
+  color: var(--text-2);
+}
+
+.workbench-tab:not(.workbench-tab--active, :hover, :focus-within) [data-agent-title-source] {
+  color: var(--text-2);
+}
+
+.workbench-tab:not(.workbench-tab--active, :hover, :focus-within)
+  :is([data-agent-title-source="fallback"], [data-agent-title-source="prompt"]) {
+  color: var(--text-3);
+}
+
+.workbench-tab:focus-within [data-agent-title-source] {
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.global-focus-main .focus-context--list, .workspace-agent-list .focus-context, .workbench-tab)
+    [data-agent-title-source] {
+    transition: color 120ms ease-out;
+  }
+}

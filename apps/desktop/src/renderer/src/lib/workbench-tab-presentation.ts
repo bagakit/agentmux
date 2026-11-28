@@ -2,7 +2,7 @@ import type { AgentTimelineSnapshot } from '@agentmux/core'
 import { builtInAgentProviderLabel } from '@agentmux/core/provider-id'
 import type { AgentSessionNameMetadata, SessionSnapshot } from '../../../shared/contracts'
 import { assertUnreachableSurface } from './workbench-surface-kinds'
-import { tabDisplayName, titleWorkbenchSurface, type AgentNameFacts, type WorkbenchTab } from './workbench-tabs'
+import { tabDisplayTitle, titleWorkbenchSurface, type AgentNameFacts, type WorkbenchTab } from './workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 
 function tabSurfaceFallback(tab: WorkbenchTab, sessions: readonly SessionSnapshot[], metadata: Readonly<Record<string, AgentSessionNameMetadata>>, noteName?: string): string {
@@ -56,17 +56,21 @@ export function workbenchAgentFactsFor(
   }
 }
 
-export function workbenchTabDisplayName(
+export function workbenchTabDisplayTitle(
   tab: WorkbenchTab,
   sessions: readonly SessionSnapshot[],
   agentNames: Readonly<Record<string, string>>,
   timelines: Readonly<Record<string, AgentTimelineSnapshot>>,
   metadata: Readonly<Record<string, AgentSessionNameMetadata>> = {},
   noteName?: string
-): string {
-  return tabDisplayName({
+) {
+  return tabDisplayTitle({
     tab,
     fallback: tabSurfaceFallback(tab, sessions, metadata, noteName),
     agentFactsFor: workbenchAgentFactsFor(sessions, agentNames, timelines, metadata)
   })
+}
+
+export function workbenchTabDisplayName(...args: Parameters<typeof workbenchTabDisplayTitle>): string {
+  return workbenchTabDisplayTitle(...args).name
 }

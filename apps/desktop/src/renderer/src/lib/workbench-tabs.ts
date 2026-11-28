@@ -28,7 +28,7 @@ import {
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
 import {
-  resolveAgentName, firstPromptFromTimeline,
+  resolveAgentPresentationName, firstPromptFromTimeline,
   resolveTabName,
   type TabAgentMember
 } from '@agentmux/client-ui/display-name'
@@ -537,16 +537,27 @@ export type AgentNameFacts = {
 
 /**
  * 一个 Agent 的最终显示名。所有展示 Agent 名的地方都调它，经《显示名与身份》那条唯一优先级链求值，
- * 不各自拼一份。返回纯字符串即可满足展示；需要断言是哪一档胜出的调用方直接用 `resolveAgentName`。
+ * 不各自拼一份。
  */
 export function agentDisplayName(facts: AgentNameFacts): string {
-  return resolveAgentName({
+  return agentDisplayTitle(facts).name
+}
+
+function agentDisplayTitle(facts: AgentNameFacts) {
+  return resolveAgentPresentationName({
     userName: facts.userName,
     launchName: facts.launchName,
     firstPrompt: facts.firstPrompt,
     promptTitle: facts.promptTitle,
     fallback: facts.fallbackLabel.trim() || facts.providerLabel
-  }).name
+  })
+}
+
+type TabTitleInput = {
+  tab: WorkbenchNavigationTab
+  fallback: string
+  /** Read the observed Agent facts for each original Region. */
+  agentFactsFor(sessionId: string): AgentNameFacts | null
 }
 
 /**
@@ -560,24 +571,25 @@ export function agentDisplayName(facts: AgentNameFacts): string {
  * 关键：家族名与"对齐单 Agent"都**不读** `tab.titleRegionId`——它遍历 `tab.regions` 里全部 agent
  * 表面，故换 title region 不改变 Tab 名（这正是合同要求的"不随 title region 变化而跳变"）。
  */
-export function tabDisplayName(input: {
-  tab: WorkbenchNavigationTab
-  fallback: string
-  /** 把一个 agent 表面的 sessionId 解析成它的显示名事实。取不到（如 session 尚未 attach）返回 null 跳过。 */
-  agentFactsFor(sessionId: string): AgentNameFacts | null
-}): string {
-  const agents: TabAgentMember[] = []
+export function tabDisplayTitle(input: TabTitleInput) {
+  const agents: (TabAgentMember & ReturnType<typeof agentDisplayTitle>)[] = []
   for (const surface of workbenchSurfaces(input.tab)) {
     if (surface.kind !== 'agent') continue
     const facts = input.agentFactsFor(surface.sessionId)
     if (!facts) continue
-    agents.push({ name: agentDisplayName(facts), providerLabel: facts.providerLabel })
+    agents.push({ ...agentDisplayTitle(facts), providerLabel: facts.providerLabel })
   }
-  return resolveTabName({
+  const resolved = resolveTabName({
     userName: input.tab.name,
     agents,
     fallback: input.fallback
-  }).name
+  })
+  const agent = resolved.source === 'derived' && agents.length === 1 ? agents[0] : undefined
+  return { name: resolved.name, agent }
+}
+
+export function tabDisplayName(input: TabTitleInput): string {
+  return tabDisplayTitle(input).name
 }
 
 export function removeTabsFromLayouts(

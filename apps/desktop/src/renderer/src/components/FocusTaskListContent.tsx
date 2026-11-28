@@ -64,7 +64,7 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   const excerpt = recap ? <MarkdownExcerpt content={launcherRecapExcerpt(recap)} /> : summary
   return <>
     <FocusListLine identity={identity ?? <AgentContextAvatar context={context} placeholder={placeholder} />} mark={mark}
-      title={title ?? context.name} trailing={metadata}
+      title={title ?? context.name} agentTitleSource={title == null && context.kind === 'agent' ? context.nameSource ?? '' : undefined} trailing={metadata}
       supporting={<>
         {device}
         {inlineStatus ? <span className={`focus-task-list__summary${inlineRecovery ? ' focus-task-list__summary--recovery' : ''}`} title={context.detail}>{context.stateLabel}</span>
