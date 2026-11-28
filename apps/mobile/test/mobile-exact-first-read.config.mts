@@ -12,6 +12,13 @@ const mutant = process.env.MOBILE_EXACT_MUTANT
 const variants: Record<string, { file: string; before: string; after: string; test: string }> = {
   'wait-whole-directory': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'waitForReady: false', after: 'waitForReady: true', test: '^actual main reads' },
   'ignore-saved-mobile-standby': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'if (reopenSavedWorkface) {', after: 'if (false) {', test: '^a paired mobile cold open' },
+  'ignore-mobile-active-reader': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'const result = await value.recheckRelayReader?.()', after: 'const result = undefined', test: '^the paired mobile foreground' },
+  'stop-at-first-mobile-standby': { file: 'packages/core/src/relay-hosted-routes.ts',
+    before: 'firstWorkfaceRelay(eligible, concurrent, lifetime', after: 'firstWorkfaceRelay(concurrent === 1 ? eligible.slice(0, 1) : eligible, concurrent, lifetime',
+    test: '^the paired mobile foreground' },
+  'keep-mobile-standby-after-proof': { file: 'packages/core/src/relay-hosted-routes.ts',
+    before: "owner.availability === 'connected' && ownsReader()) active.abort()", after: "owner.availability === 'connected' && ownsReader()) void active",
+    test: '^the paired mobile healthy original reader' },
   'directory-closes-conversation': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: '        release = value.onEvent(event => {',
     after: "        release = value.onEvent(event => {\n          if (event.type === 'session-observation-state' && event.observation.state === 'unavailable') { observation = { state: 'disconnected', message: 'Directory failed' }; publish(); return }", test: '^actual main reads' },
   'focus-misses-empty-ready': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', before: "if (event.type === 'session-observation-state') {", after: "if (event.type === 'session-observation-state') return\n      if (false) {", test: '^the original Focus' },
@@ -31,7 +38,7 @@ const aliases = (owning.resolve!.alias as Array<{ find: RegExp; replacement: str
 const owners = new Set(['apps/mobile/src/main.tsx', 'apps/mobile/src/connection/MobileConnectionRoot.tsx', 'apps/mobile/src/MobileApp.tsx',
   'apps/mobile/src/conversation/use-hosted-conversation.ts', 'apps/mobile/src/conversation/MobileConversationSurface.tsx',
   'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', 'apps/mobile/src/conversation/use-mobile-agent-references.ts',
-  'packages/core/src/hosted-client.ts', 'packages/core/src/relay-hosted.ts', 'apps/mobile/test/mobile-exact-first-read.test.tsx'])
+  'packages/core/src/hosted-client.ts', 'packages/core/src/relay-hosted.ts', 'packages/core/src/relay-hosted-routes.ts', 'apps/mobile/test/mobile-exact-first-read.test.tsx'])
 export default { ...base, root: resolve(root, 'apps/mobile'), resolve: { ...base.resolve, alias: [...aliases,
   ...base.resolve!.alias as Array<{ find: RegExp; replacement: string }>],
   conditions: ['browser', 'module', 'import'], dedupe: ['react', 'react-dom'] },

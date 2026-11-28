@@ -192,6 +192,159 @@ it('the mobile cold entry keeps the authenticated client when saving the origina
   } finally { await unmount() }
 })
 
+function relayRoutes(primary: ConnectionOffer['relay'], denied: Set<string>) {
+  const attempts: string[] = [], sockets = new Map<string, WebSocket>(), Socket = WebSocket
+  vi.stubGlobal('WebSocket', class extends Socket {
+    constructor(address: string) {
+      const url = new URL(address)
+      const carrier = url.host
+      attempts.push(carrier)
+      if (denied.has(url.host)) url.pathname = '/private-missing-route'
+      url.host = primary.endpoint
+      super(url)
+      sockets.set(carrier, this)
+    }
+  })
+  return { attempts, sockets }
+}
+
+it('the paired mobile foreground resumes its original consumer past a refusing standby with the same Run and byte cursor', async () => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const refusing = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
+  const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.3:') }
+  const { attempts } = relayRoutes(offer.relay, new Set([refusing.endpoint]))
+  const draft: [string, string] = [JSON.stringify(['draft', 'caller']), 'Original foreground draft']
+  const workface = getDeviceWorkface()
+  await workface.replaceBackup({ ...emptyDeviceWorkface(), selectedSessionId: 'caller',
+    conversation: { version: 1, drafts: [draft], attempts: [], responses: [] } })
+  const originalRecord = workface.recordIdentity()
+  const snapshot = (runId: string) => ({ run: f.run(runId), replay: [], gap: null, terminal: { type: 'not-requested' as const }, resizeRevision: 7 })
+  vi.mocked(f.inner.kernel.attach as (runId: string) => Promise<ReturnType<typeof snapshot>>)
+    .mockImplementation(async runId => snapshot(runId))
+  vi.spyOn(Reflect.get(f.host.client, 'kernel'), 'replay').mockImplementation(async (runId: unknown) => snapshot(String(runId)))
+  const unmount = await mountConnection({ ...offer, alternateRelays: [refusing, alternate] })
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    await wait(() => expect(document.querySelector('[contenteditable="true"]')?.textContent).toBe(draft[1]))
+    const client = ports.clients[0]!
+    const original = f.requests.find(request => request.frame.method === 'runtime.events')!
+    const opening = await client.reattachAgent('caller', 0, 'raw')
+    expect(opening.attachment.run.latestOutputBytes).toBe(3)
+    const originalAttachment = f.requests.find(request => request.frame.method === 'runtime.attachment-watch')!.connection
+    const nativeEvents: unknown[] = [], restoredCursors: number[] = []
+    const unlisten = client.onEvent(event => {
+      if (event.type === 'terminal-output') nativeEvents.push(event.evidence.outputByteRange)
+      if (event.type === 'terminal-snapshot') restoredCursors.push(event.afterByte)
+    })
+    const lostWrite = held()
+    f.reply(async (frame, connection, send) => {
+      const request = f.requests.find(request => request.connection === connection && frame.id === request.frame.id)
+      // Drop an admitted input's acknowledgement and leave the original event
+      // socket open while suppressing its downlink.
+      if (Reflect.get(request?.frame.params?.invocation ?? {}, 'method') === 'writeAgent') { lostWrite.resolve(); return }
+      if (connection !== original.connection && connection !== originalAttachment) await send(frame)
+    })
+    const pending = client.writeAgent({ agentSessionId: 'caller', expectedRun: { runId: 'run-caller' }, data: 'private-x', source: 'user' })
+      .then(() => 'confirmed', () => 'unknown')
+    await lostWrite.promise
+    const editor = document.querySelector('[contenteditable="true"]')
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await wait(() => expect(f.requests.filter(request => request.frame.method === 'runtime.events'),
+      'The original mobile consumer must open a new event reader on the standby').toHaveLength(2))
+    await wait(() => expect(f.requests.filter(request => request.frame.method === 'runtime.attachment-watch').at(-1)?.frame.params?.afterByte).toBe(3))
+    await wait(() => expect(restoredCursors).toEqual([3]))
+    Reflect.get(f.host.client, 'acceptKernelEvent').call(f.host.client,
+      { type: 'data', runId: 'run-caller', startByte: 3, endByte: 4, data: 'z', dataBytes: Uint8Array.of(122) })
+    await wait(() => expect(nativeEvents).toEqual([{ startByte: 3, endByte: 4 }]))
+    expect(attempts.filter(address => address !== offer.relay.endpoint)[0]).toBe(refusing.endpoint)
+    expect(attempts).toContain(alternate.endpoint)
+    expect(f.requests.filter(request => request.frame.method === 'runtime.events').map(request => request.frame.params?.consumerId))
+      .toEqual([original.frame.params?.consumerId, original.frame.params?.consumerId])
+    expect(ports.clients).toEqual([client])
+    expect((await client.readAgentSession('caller'))?.run.runId).toBe('run-caller')
+    expect(workface.recordIdentity()).toBe(originalRecord)
+    expect(document.querySelector('[contenteditable="true"]')).toBe(editor)
+    expect(editor?.textContent).toBe(draft[1])
+    expect(f.rawInput.mock.calls.map(call => call[1])).toEqual(['private-x'])
+    unlisten()
+    await act(async () => { await client.dispose() })
+    expect(await pending).toBe('unknown')
+  } finally { await unmount() }
+})
+
+it('the paired mobile healthy reader gets a fresh same-stream check after one lost proof', async () => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
+  const { attempts } = relayRoutes(offer.relay, new Set([alternate.endpoint]))
+  const unmount = await mountConnection({ ...offer, alternateRelays: [alternate] })
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    const client = ports.clients[0]!, recheck = vi.spyOn(client, 'recheckRelayReader')
+    const original = f.requests.find(request => request.frame.method === 'runtime.events')!.connection
+    let late: (() => Promise<void>) | undefined, dropping = true
+    f.reply(async (frame, connection, send) => {
+      if (dropping && connection === original) {
+        if (!late && f.requests.some(request => request.connection === connection && request.frame.id === frame.id &&
+          request.frame.method === 'runtime.owner.identity')) late = async () => { await send(frame) }
+        return
+      }
+      await send(frame)
+    })
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await expect(recheck.mock.results[0]!.value).resolves.toBe('unconfirmed')
+    const firstStandby = attempts.filter(address => address === alternate.endpoint).length
+    expect(firstStandby).toBeGreaterThan(0)
+    dropping = false
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    await expect(recheck.mock.results[1]!.value).resolves.toBe('retained')
+    expect(attempts.filter(address => address === alternate.endpoint)).toHaveLength(firstStandby)
+    await late!()
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await expect(recheck.mock.results[2]!.value).resolves.toBe('retained')
+    expect(f.requests.filter(request => request.frame.method === 'runtime.events')).toHaveLength(1)
+    const proofs = f.requests.filter(request => request.connection === original && request.frame.method === 'runtime.owner.identity')
+    expect(new Set(proofs.map(request => request.frame.id)).size).toBe(3)
+    expect(client.sessionObservation().state).toBe('ready')
+    expect(ports.clients).toEqual([client])
+  } finally { await unmount() }
+})
+
+it('the paired mobile healthy original reader cancels the standby when its response arrives', async () => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
+  const { attempts, sockets } = relayRoutes(offer.relay, new Set())
+  const unmount = await mountConnection({ ...offer, alternateRelays: [alternate] })
+  const originalReply = held(), standbyEntered = held(), standbyReply = held()
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    const client = ports.clients[0]!, recheck = vi.spyOn(client, 'recheckRelayReader')
+    const original = f.requests.find(request => request.frame.method === 'runtime.events')!.connection
+    f.reply(async (frame, connection, send) => {
+      const request = f.requests.find(request => request.connection === connection && request.frame.id === frame.id)
+      if (connection === original) {
+        if (request?.frame.method !== 'runtime.owner.identity') return
+        await originalReply.promise
+      } else if (request?.frame.method === 'runtime.bootstrap') {
+        standbyEntered.resolve()
+        await standbyReply.promise
+      }
+      await send(frame)
+    })
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await standbyEntered.promise
+    expect(attempts).toContain(alternate.endpoint)
+    const standbySocket = sockets.get(alternate.endpoint)!
+    originalReply.resolve()
+    await expect(recheck.mock.results[0]!.value, 'Current reader proof must cancel the standby').resolves.toBe('retained')
+    await wait(() => expect(standbySocket.readyState).toBe(WebSocket.CLOSED))
+    expect(f.requests.filter(request => request.frame.method === 'runtime.events')).toHaveLength(1)
+    expect(client.sessionObservation().state).toBe('ready')
+  } finally { originalReply.resolve(); standbyReply.resolve(); await unmount() }
+})
+
 it('actual main reads its original conversation and editable draft before the complete Host directory', async () => {
   const f = await actualRelayOwner(), entered = held(), release = held()
   f.cleanup(async () => { await act(async () => { for (const root of ports.roots.splice(0)) root.unmount() }) })
@@ -298,7 +451,7 @@ it('the original Focus and Composer distinguish a pending directory from a confi
     // Finish the independent Space projection and its subscription effects
     // before releasing metadata. Its later render must not mask a missed ready.
     await wait(() => expect(presentations).toBe(1))
-    await wait(() => expect(element.querySelector('.mobile-focus-facet')?.textContent).toContain('正在读取会话'))
+    await wait(() => expect(element.querySelector('.mobile-focus-facet')?.textContent).toContain('正在读取已有会话'))
     await wait(() => expect(element.querySelector('[contenteditable="true"]')).not.toBeNull())
     await paste(element, '@')
     await wait(() => expect(document.querySelector('.composer__suggestion-feedback')?.textContent).toContain('引用目录'))
@@ -308,7 +461,7 @@ it('the original Focus and Composer distinguish a pending directory from a confi
     await wait(() => expect(document.querySelector('.composer__suggestion-feedback')).toBeNull())
     expect(seen).toContain('session-observation-state'); expect(seen).not.toContain('agent-session')
     expect(client.sessionObservationScope()).toBeNull(); expect(client.agentSessions()).toEqual([])
-    expect(element.querySelector('.mobile-focus-facet')?.textContent).not.toContain('正在读取会话')
+    expect(element.querySelector('.mobile-focus-facet')?.textContent).not.toContain('正在读取已有会话')
     omitPresentation = false
     const refresh = element.querySelector<HTMLButtonElement>('button[aria-label="刷新空间目录"]')!
     await act(async () => refresh.click())
