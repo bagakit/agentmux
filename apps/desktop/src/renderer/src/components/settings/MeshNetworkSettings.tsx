@@ -160,6 +160,10 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     const timer = setInterval(() => { if (document.visibilityState !== 'hidden') void inspectNetwork(controller.signal) }, 3000)
     return () => { clearInterval(timer); controller.abort() }
   }, [active, settings?.owner.runtimeId, settings?.owner.ownerInstanceId, inspectNetwork])
+  const signedRevisionToRead = join && settings && network?.membership && snapshot?.desiredRevision !== settings.revision ? snapshot?.desiredRevision : undefined
+  useEffect(() => {
+    if (active && signedRevisionToRead) void inspect()
+  }, [active, signedRevisionToRead])
 
   function change(patch: Partial<MeshForm>, pairingInput?: string) {
     if (!saved || !form) return
@@ -255,19 +259,23 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   const pendingAction = pending ? <div className="mesh-pending"><button className="small-button" disabled={saving || reading} onClick={() => void inspect(pending.operationId)}>Inspect original save</button><code>{pending.operationId}</code></div> : null
   const diagnoseStorage = storageIssue && issue && onStorageRecovery ? <Button type="button" onClick={onStorageRecovery}>Open Diagnostics &amp; recovery</Button> : null
 
-  if (join) return <>
-    {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group) ?
-      <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId}
-        configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh} joinOnly /> : null}
-    <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
-    issue={issue} draftIssue={editIssue} notice={notice} reading={reading} saving={saving} pending={pending}
-    onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onInspectPeerDial={inspectPeerDial} onCopy={copy} copyFeedback={copyFeedback}
-    onAccess={onAccess} onManage={onManage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
-    identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
-    preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}
-    onOriginalIdentity={() => setAuthoredWorkbench({ meshGatewayRuntimeId: null })} />
-    {diagnoseStorage}
-  </>
+  if (join) {
+    const useOriginalIdentity = () => setAuthoredWorkbench({ meshGatewayRuntimeId: null })
+    const manual = <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
+      issue={issue} draftIssue={editIssue} notice={notice} reading={reading} saving={saving} pending={pending}
+      onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onInspectPeerDial={inspectPeerDial} onCopy={copy} copyFeedback={copyFeedback}
+      onAccess={onAccess} onManage={onManage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
+      identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
+      preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}
+      onOriginalIdentity={useOriginalIdentity} />
+    return <>
+      {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group || network?.membership) ?
+        <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId}
+          configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh}
+          joinView={{ active, snapshot, networkIssue, manual, onNetwork: onDone, onDevices: onAccess, onOriginalIdentity: useOriginalIdentity }} /> : manual}
+      {diagnoseStorage}
+    </>
+  }
 
   return <div className="mesh-network-settings" data-mesh-settings data-settings-field="mesh-configuration"
     data-settings-editor-state={active && !settings && !issue && !identityRecovery.notice && (operatorRequest?.field === 'mesh-link' || operatorRequest?.field === 'mesh-device-approval') ? 'loading' : undefined}>
