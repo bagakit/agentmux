@@ -46,7 +46,9 @@
     "workflow-collection-cli": "apps/host/test/goal-workflow-review.test.ts",
     "a2a-native-reconnect": "packages/core/test/codex-durable-queue-native.test.ts",
     "goal-loop-receipt": "apps/desktop/test/goal-plan-continuation-product.test.ts",
-    "browser-export-identity": "packages/core/test/browser-capture-cli.test.ts"
+    "browser-export-identity": "packages/core/test/browser-capture-cli.test.ts",
+    "ticket-peer-identity": "packages/core/test/goal-plan-proof.test.ts",
+    "ticket-source-reads": "apps/host/test/goal-ticket-discovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -71,7 +73,8 @@
       "conversation-background-admission",
       "a2a-idle-retry",
       "a2a-pending-receipt",
-      "browser-export-identity"
+      "browser-export-identity",
+      "ticket-source-reads"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -117,5 +120,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "7458a0a4cc240489746fd26baefb7b835890f9773de4f41c5579c72d428617e7"
+  "revision": "8676da65029f6c05d9b8daca8668c8518139a8d9eb360699d7f9f3aa557e48f2"
 }

@@ -12,14 +12,16 @@
     "workflow-admission": "apps/host/test/goal-workflow-budget.test.ts",
     "topic-path-lookup": "apps/desktop/test/retained-consumer-notifications.test.tsx",
     "goal-loop-cost": "apps/host/test/goal-plan-progress.test.ts",
-    "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts"
+    "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
+    "ticket-discovery": "apps/host/test/goal-ticket-discovery.test.ts"
   },
   "coverage": {
     "performance": [
       "exact-takeover-recipient-observation",
       "goal-read-cost",
       "topic-path-lookup",
-      "goal-loop-cost"
+      "goal-loop-cost",
+      "ticket-discovery"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -31,5 +33,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "1efaba116d4cae397c36bbf169e917437a83cab0d73190a98a252b173e91fe7c"
+  "revision": "cb105409e4a3d6920810955988e49200eb2aa098b7cdd56062cb102efc4a0487"
 }

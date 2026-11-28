@@ -142,7 +142,8 @@
     "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx",
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
     "recall-settings": "apps/desktop/test/settings-recall.test.tsx",
-    "recall-survey-capture": "apps/desktop/test/survey-exploration-icon-feedback.test.tsx"
+    "recall-survey-capture": "apps/desktop/test/survey-exploration-icon-feedback.test.tsx",
+    "ticket-sources": "apps/desktop/test/goal-ticket-discovery.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -210,7 +211,8 @@
       "run-service-membership",
       "terminal-viewport-cost",
       "terminal-live-queue",
-      "recall-survey-capture"
+      "recall-survey-capture",
+      "ticket-sources"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -319,7 +321,8 @@
       "terminal-live-queue",
       "recall-settings",
       "recall-survey-capture",
-      "recall-saved-search"
+      "recall-saved-search",
+      "ticket-sources"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -334,5 +337,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "99b60b6685b1b7e4ed980ba3ed75bb25fea2f981a9a9514a7d6a9a250e0f8935"
+  "revision": "fb2e86b1f1746c381854ea06aab4d86e792c910ba5b19eb6fd6e0b9cf107eafd"
 }
