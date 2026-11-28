@@ -82,6 +82,26 @@ it('observes only the current confirmed Main source as the same shared Mote edit
     expect(desktopInputPreserved(before, after)).toBe(false)
     expect(desktopInputPreserved(after, captureDesktopInput(useAppStore.getState().tabs))).toBe(true)
 
+    // A shared editor already has an exact address, even with many other open Tabs.
+    function readsFor(extraTabs: number) {
+      const reads: PropertyKey[] = []
+      const tabs: Record<string, typeof defaultTab> = {}
+      for (let index = 0; index < extraTabs; index++) {
+        const id = 'unrelated-' + index
+        tabs[id] = { ...defaultTab, id }
+      }
+      tabs[defaultTab.id] = defaultTab
+      const observed = captureDesktopInput(new Proxy(tabs, {
+        ownKeys: target => { reads.push('enumerate'); return Reflect.ownKeys(target) },
+        get: (target, key) => { reads.push(key); return Reflect.get(target, key) }
+      }))
+      expect(observed.fact).toMatchObject(confirmedOwner)
+      return reads
+    }
+    const directReads = readsFor(0)
+    expect(new Set(directReads)).toEqual(new Set([defaultTab.id]))
+    expect(readsFor(1024)).toEqual(directReads)
+
     await act(async () => useAppStore.setState(state => ({ tabs: { ...state.tabs, [defaultTab.id]: split } })))
     await publishRoleFile('unavailable-role-file', unavailableRole)
     expect(await inspectInput('composer-while-role-refresh-pending')).toMatchObject(confirmedOwner)
