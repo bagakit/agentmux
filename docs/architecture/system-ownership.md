@@ -83,7 +83,11 @@ AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/READ
 - **安排保存**由原 Host 的 SQLite Store 提交当前变更的安排或相关一批安排。单次特例与原操作回执在同一事务保存，按原操作身份独立读取。替换格式时沿原逻辑路径持有唯一写资格，成果库继续单独保存。Core 负责复用重复计算，Renderer 只投影可见范围。准备、原输入确认和产品结果有各自的持久 owner。 [Host Store](../../apps/host/src/continuous-progress-loop-store.ts)
 - **安排读取**由 Host 复核原读取范围，通过 Core 调度器的范围索引沿保存顺序续页，只物化本页记录。Desktop 持有当前可见窗口的历史摘要，并按已变更的安排更新时间格。 [Host 安排读取](../../apps/host/src/continuous-progress-loop-manager.ts) · [日历历史摘要](../../apps/desktop/src/renderer/src/lib/mote-calendar-receipts.ts)
 
-用户可依赖的目标和投递语义见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
+产品目标身份与执行凭据分属两条关系。Core 负责确认一个持久 Agent 与其当前接收 Session 的归属；Host 的安排保存 Agent 目标和授权，并在准备本轮时读取这段关系。Core 的派发与历史回执继续使用准确的 Session、Run 和输入键。具体约束见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
+
+**当前实现差距。** 普通安排的 `ContinuousProgressTarget` 仍携带 `hostId`、`agentSessionId`、`providerId` 和 `workspacePath`。Host 以 Host 与 Session 索引普通安排，内部 Thread 由安排 ID 和发生项定位，再从保存的 Thread generation 选择 Session。现有续接可以让尚未派发的输入沿同一原生 Session 的后继 Run 继续。Core 的独立 Agent 身份及跨 Session 的当前归属尚未接入此路径。`agent.open` 的 Takeover 跟进已支持关闭准确原 Run，派生 Agent 的 Automation 转移尚未实现。 [目标类型](../../packages/core/src/continuous-progress-scheduler.ts) · [Host 目标索引](../../apps/host/src/continuous-progress-loop-manager.ts) · [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) · [Takeover 跟进](../../packages/core/src/public-rpc-service.ts)
+
+实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
 
 ## Goal 工作流
 

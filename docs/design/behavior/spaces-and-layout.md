@@ -85,6 +85,7 @@ Outpost／分端只改变执行位置，不改变项目归属、Space 导航、�
 | **Tab Group** | 显示 Workspace 中的一组 Tab，持有 Tab 顺序、当前 Tab 与最近选择；各 Group 在显示 Workspace 内按分割树排列。它只组织 Tab 的展示，不是空间层级，不决定 Tab 的 Zone 归属；同一 Tab 可以在多个 Group 中各有一个展示绑定（occurrence）。 | Core 同一持久空间图中所属显示 Workspace 的布局。 |
 | **Tab** | Zone 中的一张完整工作面，拥有持久身份、分割布局与多个 Region。首张 Tab 不以另一张 Tab 为存在前提。 | Core 的同一持久空间图保存身份、布局、选择与全部展示绑定；Topic 来源身份仍由原目录 owner 提供。 |
 | **Region** | Tab 布局的一块精确 leaf 位置，承载 Agent/Terminal、文件、Browser 或启动面。它是空间位置，不是 Session 身份。 | Core 的同一持久空间图；移动、分割和关闭绑定明确 Region，Client 呈现与内容 owner 消费原位置。 |
+| **Agent** | 可承接工作和 Automation 的持久身份。同一 Agent 可以先后使用多个 AgentSession，Session 或 Run 换代时沿权威归属确认同一身份。Derive 创建独立的 Agent。名称、头像、Executor、Thread 和展示位置只描述或关联 Agent。 | AgentMux Core 负责持久 Agent 身份及其 Session 归属。Automation 的归属见[目标与单次投递](conversation-input.md#automation-目标与单次投递)。 |
 | **AgentSession** | Core 持有的 Agent 语义会话，包含 Provider/Executor、原生会话身份、执行目录与恢复事实。它可以在多个 Region 展示；空间归属不能改写其执行事实。 | AgentMux Core 的公开 API。 |
 | **Run** | ctxmux 持有的一次真实执行及其进程、PTY、ordered bytes、Replay 与 Attachment 事实。Session 与当前 Run 的绑定不把两个身份合并。 | ctxmux；client 只消费公开事实。 |
 
