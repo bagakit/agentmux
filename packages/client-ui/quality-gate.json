@@ -40,6 +40,7 @@
   },
   "coverage": {
     "performance": [
+      "visible-conversation-latest",
       "detail-projection-cost",
       "reading-activation-cost",
       "original-attachment-reader",

@@ -171,6 +171,7 @@
   },
   "coverage": {
     "performance": [
+      "visible-conversation-latest",
       "local-render-work",
       "mote-settings-disclosure",
       "mote-profile-cost",
