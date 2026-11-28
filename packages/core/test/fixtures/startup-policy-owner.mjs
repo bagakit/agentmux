@@ -28,6 +28,16 @@ const provider = { ...base, probeCapabilities: async (...args) => {
   return await base.probeCapabilities(...args)
 } }
 const store = new AgentMuxFileAgentSessionStore(process.env.AGENTMUX_AGENT_SESSION_STORE)
+const readContinuity = store.readMetadataForContinuity.bind(store)
+store.readMetadataForContinuity = async (session, operation) => {
+  const original = await readContinuity(session, operation)
+  const hold = join(state, 'archive-race-hold')
+  if (operation === 'legacy-startup' && original.session?.continuityOperations?.[operation] && existsSync(hold)) {
+    writeFileSync(join(state, 'archive-race-entered'), operation)
+    while (existsSync(hold)) await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  return original
+}
 const readLifecycle = store.readLifecycleReservation.bind(store)
 let gateGeneration, gateReads = 0
 store.readLifecycleReservation = async (...args) => {

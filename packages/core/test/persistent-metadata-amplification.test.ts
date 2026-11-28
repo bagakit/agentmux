@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
+import { AgentMuxAgentSessionRegistry } from '../src/agent-session-registry.js'
 import { normalizeAgentContinuityPolicy, type AgentMuxContinuityOperation } from '../src/agent-session-recovery/continuity-contract.js'
 import type { AgentMuxStoredAgentSession } from '../src/types.js'
 
@@ -143,5 +144,28 @@ it('keeps an acknowledged original write and the legacy receipts when the archiv
     expect(committed).toMatchObject({ run, updatedAt: now + 1, continuityOperations: oldOperations })
     await reopened.compareAndSwapMetadata(committed, { ...committed, updatedAt: now + 2 })
     expect(await reopened.readStartupObservationHistory(sessionId)).toEqual(oldOperations)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('publishes the exact committed hot Session to a long-lived Registry across consecutive writes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-startup-history-registry-'))
+  try {
+    const p = join(root, 'sessions.json'), store = new AgentMuxFileAgentSessionStore(p)
+    const registry = new AgentMuxAgentSessionRegistry(store)
+    const initial = seed(root)
+    await registry.put(initial)
+    const replacement = paused('new-current-observation')
+    const first = await registry.update(sessionId, run, current => ({ ...current, updatedAt: now + 1,
+      continuity: replacement, continuityOperations: { ...current.continuityOperations, [replacement.operationId]: replacement } }))
+    expect(Object.keys(first.continuityOperations!)).toEqual([replacement.operationId])
+    expect(first).toEqual(await store.readMetadata(sessionId))
+    const second = await registry.update(sessionId, run, current => ({ ...current, updatedAt: now + 2 }))
+    expect(second.updatedAt).toBe(now + 2)
+    expect(await registry.confirmDurability(sessionId, run)).toEqual(second)
+    expect((await store.readMetadataForContinuity(sessionId, initial.continuity!.operationId)).archivedObservation).toEqual(initial.continuity)
+    const independent = new AgentMuxFileAgentSessionStore(p)
+    await independent.compareAndSwapMetadata(second, { ...second, updatedAt: now + 3 })
+    await expect(registry.update(sessionId, run, current => ({ ...current, updatedAt: now + 4 })))
+      .rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
   } finally { await rm(root, { recursive: true, force: true }) }
 })

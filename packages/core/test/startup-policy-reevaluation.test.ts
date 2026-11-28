@@ -5,6 +5,9 @@ import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js';
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { normalizeAgentContinuityPolicy } from '../src/agent-session-recovery/continuity-contract.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { AgentMuxRpcService } from '../src/public-rpc-service.js'
+import { AgentMuxSpatialStateStore } from '../src/spatial-state.js'
+import { AgentMuxError } from '../src/errors.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { frontendRecoveryFixture } from './helpers/frontend-recovery-fixture.js'
@@ -91,7 +94,7 @@ async function legacyHost(state: 'working' | 'done' = 'working') {
   await scope.restart(); sdk = await scope.client()
   await executedOwner(scope.ownerProcess.pid, 'fresh-startup')
   closes.push(async () => {
-    for (const name of ['probe-hold', 'lifecycle-hold', 'lifecycle-unavailable']) await rm(join(durable, name), { force: true })
+    for (const name of ['probe-hold', 'lifecycle-hold', 'lifecycle-unavailable', 'archive-race-hold']) await rm(join(durable, name), { force: true })
     const owner = await scope.client(), current = await owner.statusAgent(original.agentSessionId)
     if (current.run.state === 'running') await owner.stopAgent(original.agentSessionId, current.session.run)
   })
@@ -116,6 +119,26 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
     const inspection = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: f.original.agentSessionId } })
     expect(inspection.session.continuityOperations!['legacy-startup']).toEqual(f.journal)
   } finally { await rpc.dispose() }
+  const target = { kind: 'agent-session' as const, agentSessionId: f.original.agentSessionId }
+  const spatialState = new AgentMuxSpatialStateStore(join(f.scope.root, 'private-spatial.json'))
+  const missingRun = Object.assign(Object.create(f.sdk), { statusAgent: async () => {
+    throw new AgentMuxError('Private original Run missing', 'STALE_AGENT_SESSION_BINDING')
+  } }) as typeof f.sdk
+  const missingHistory = Object.assign(Object.create(f.sdk), { readAgentSession: async (id: string, options?: { includeArchivedStartupObservations: true }) => {
+    if (options) throw new AgentMuxError('Private archive unreadable', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
+    return await f.sdk.readAgentSession(id)
+  } }) as typeof f.sdk
+  const statusUnavailable = new AgentMuxRpcService({ spatialState, coreClients: () => [{ hostId: 'local', client: missingRun }] })
+  const historyUnavailable = new AgentMuxRpcService({ spatialState, coreClients: () => [{ hostId: 'local', client: missingHistory }] })
+  try {
+    const off = await statusUnavailable.call('agent.inspect', { target })
+    expect(off.status).toBeNull()
+    expect(off.session.continuityOperations!['legacy-startup']).toEqual(f.journal)
+    expect(off.unavailable).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'STALE_AGENT_SESSION_BINDING' })]))
+    const readable = await historyUnavailable.call('agent.inspect', { target })
+    expect(readable.status?.run).toMatchObject({ runId: stored.run.runId, state: 'running' })
+    expect(readable.unavailable).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'AGENT_SESSION_STORE_READ_UNCONFIRMED' })]))
+  } finally { await statusUnavailable.dispose(); await historyUnavailable.dispose() }
   expect(stored.continuityOperations!['fresh-startup']).toMatchObject({ kind: 'resumed', previousRun: f.original.run,
     newRun: stored.run, supervision: { attemptCount: 1, attemptLimit: 1 }, recoveryInputs: { reminder: '', continuation: '' } })
   await until(() => rows(f.launches), value => value.length === 2, 'one candidate resume')
@@ -129,6 +152,29 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
     originalSession: f.original.agentSessionId, nativeSessionId: stored.nativeHandle?.sessionId,
     originalRun: f.original.run.runId, resumedRun: stored.run.runId, preservedLegacyJournal: true,
     originalPromptCount: 1, actualNativeLaunches: 2, originalContextInputAcknowledged: true }) + '\n')
+}, 40_000)
+
+it('keeps the exact startup observation when a second writer archives it during the request', async () => {
+  const f = await legacyHost(), hold = join(f.durable, 'archive-race-hold')
+  await writeFile(hold, '')
+  const request = { ...f.request, operationId: 'legacy-startup' }
+  const replay = f.sdk.ensureAgentContinuity(request)
+  try {
+    await until(() => readFile(join(f.durable, 'archive-race-entered'), 'utf8').catch(() => ''), Boolean, 'the exact original observation read')
+    const before = (await f.store.readMetadata(f.original.agentSessionId))!
+    const nextId = 'concurrent-startup-observation'
+    const newer = { ...f.journal, operationId: nextId, observedAt: before.updatedAt + 1,
+      supervision: { ...f.journal.supervision!, activeAttemptOperationId: nextId } }
+    await f.store.compareAndSwapMetadata(before, { ...before, updatedAt: before.updatedAt + 1, continuity: newer,
+      continuityOperations: { ...before.continuityOperations, [nextId]: newer } })
+  } finally { await rm(hold, { force: true }) }
+  expect(await replay).toMatchObject({ kind: 'pending', continuity: f.journal })
+  await expect(f.sdk.ensureAgentContinuity({ ...request, inputEpoch: 'reshaped-input-cut' }))
+    .rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  await expect(f.sdk.ensureAgentContinuity({ ...request, args: ['different-frozen-argument'] }))
+    .rejects.toMatchObject({ code: 'AGENT_CONTINUITY_EXECUTOR_CONFLICT' })
+  expect((await f.store.readMetadata(f.original.agentSessionId))!.continuity?.operationId).toBe('concurrent-startup-observation')
+  expect(await rows(f.launches)).toHaveLength(1)
 }, 40_000)
 
 it.each(['manual', 'expired'] as const)('a fresh startup retains the current %s policy boundary without launching', async boundary => {
