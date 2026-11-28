@@ -22,6 +22,9 @@ const changes = {
   'replace-renamed-slot': [slot, 'key={generation}', 'key={id}'],
   'keep-unmoved-reading': [reading, 'if (snapshot === captured && !captured.moved && !captured.retiring) clear()', 'void captured'],
   'cancel-parked-scroll-from-toolbar': [reading, 'if (event.composedPath().includes(host) || !snapshot.scrolls?.length)', 'if (true)'],
+  'clear-before-selection-restore': [reading,
+    'if (saved && !unchanged) selection.setBaseAndExtent(saved.anchor, saved.anchorOffset, saved.focus, saved.focusOffset)',
+    'if (saved && !unchanged) { selection.removeAllRanges(); selection.setBaseAndExtent(saved.anchor, saved.anchorOffset, saved.focus, saved.focusOffset) }'],
   'delay-adoption-until-paint': [stable, 'if (crossDocument) reading.restoreAdoption(presentedActive, presentedVisible)', 'void crossDocument']
 } as const
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')

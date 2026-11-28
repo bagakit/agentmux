@@ -169,9 +169,10 @@ it.each([['slot', 1], ['slot', 48], ['branch', 48]] as const)('reads only the wo
     const readers = slots.map(slot => slot.querySelector<HTMLElement>('[data-workbench-reading-scroll]')!)
     const original = readers[0]!, editor = original.querySelector<HTMLElement>('p')!, text = editor.firstChild!
     editor.focus()
-    const selection = document.getSelection()!, range = document.createRange()
-    range.setStart(text, 2); range.setEnd(text, 9)
-    selection.removeAllRanges(); selection.addRange(range)
+    const selection = document.getSelection()!
+    selection.setBaseAndExtent(text, 9, text, 2)
+    const restoreSelection = vi.spyOn(selection, 'setBaseAndExtent')
+    const clearSelection = vi.spyOn(selection, 'removeAllRanges')
     original.scrollTop = 127; original.scrollLeft = 9
     const reads = readers.map(reader => vi.spyOn(reader, 'scrollTop', 'get'))
     await act(async () => root.render(tree(1, 1)))
@@ -205,6 +206,10 @@ it.each([['slot', 1], ['slot', 48], ['branch', 48]] as const)('reads only the wo
     expect(replacement.querySelector('p')).toBe(editor)
     expect(reads.slice(1).map(read => read.mock.calls.length)).toEqual(readers.slice(1).map(() => 0))
     expect([original.scrollTop, original.scrollLeft]).toEqual([127, 9])
+    expect(clearSelection).toHaveBeenCalledTimes(1) // The physical reset in the fixture.
+    expect(restoreSelection).toHaveBeenCalledExactlyOnceWith(text, 9, text, 2)
+    expect(selection.anchorOffset).toBe(9)
+    expect(selection.focusOffset).toBe(2)
     expect(selection.getRangeAt(0).startContainer).toBe(text)
     expect(selection.getRangeAt(0).startOffset).toBe(2)
     expect(selection.getRangeAt(0).endOffset).toBe(9)
@@ -347,8 +352,8 @@ it.each([false, true])('restores parked original reading when adoption crosses d
       </StableWorkbenchView>)))
     const editor = container.querySelector('p')!, reader = editor.parentElement!, host = reader.parentElement!, text = editor.firstChild!
     editor.focus(); reader.scrollTop = 120; reader.scrollLeft = 9
-    const sourceSelection = document.getSelection()!, range = document.createRange()
-    range.setStart(text, 2); range.setEnd(text, 8); sourceSelection.removeAllRanges(); sourceSelection.addRange(range)
+    const sourceSelection = document.getSelection()!
+    sourceSelection.setBaseAndExtent(text, 8, text, 2)
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true), read = vi.spyOn(document, 'getSelection')
     const top = vi.spyOn(reader, 'scrollTop', 'get'), left = vi.spyOn(reader, 'scrollLeft', 'get')
     const adopt = child.adoptNode.bind(child)
@@ -375,6 +380,7 @@ it.each([false, true])('restores parked original reading when adoption crosses d
     const restored = adoptedSelection.getRangeAt(0)
     expect(restored.startContainer).toBe(text); expect(restored.startOffset).toBe(2)
     expect(restored.endContainer).toBe(text); expect(restored.endOffset).toBe(8)
+    expect(adoptedSelection.anchorOffset).toBe(8); expect(adoptedSelection.focusOffset).toBe(2)
     expect(child.activeElement).toBe(editor)
   } finally { for (const spy of spies) spy.mockRestore(); await act(async () => root.unmount()); releaseChild(); container.remove(); frame.remove(); vi.unstubAllGlobals() }
 })
