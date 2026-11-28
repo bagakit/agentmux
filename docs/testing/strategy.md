@@ -320,6 +320,8 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ### 分级过程阅读的测量口径
 
+过程缩略索引的故障验证沿私有 SQLite、公开 inspect 和实际消费逐层核对。只撤掉目标版本的窄头，分别观察预算内补提、超预算缺口、一次补建后再次打开、同屏正常正文，以及打开精确旧原文期间更晚版本到达。SQLite 记录实际取得与解码的字节和冷连接页未命中。用 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --tiered-reading --scene=tier-gap` 验证 Desktop 与 Hosted Mobile 的同一原文入口、独立子窗、关闭后的焦点、原正文、原 Session 与草稿。原写丢失、串版、原位正文不可读或隐藏步骤随正常首窗搬运属于交付阻断。同一动作的偶发时延波动先按一致条件复测，轻微视觉差异走常规评审。
+
 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --tiered-reading` 在真实 Electron Desktop 与 Hosted Mobile 的隔离工作面，比较同时放大步骤数和载荷的两组输入。覆盖折叠、首批步骤、单步原版本及重开的 Session 和草稿。折叠组的节点和编码字节按组观测，同屏可见消息与独立来源完成顺序造成的整窗变化另记。定位原因时一次只放大一个成本因素，例如步骤数、单步载荷或切点后的无关记录。来源侧分别记录 SQLite 查询及页缓存计数、Provider SDK 原文件读取调用／返回字节和原版本。整组响应、首帧、后续分片、源字节和实际 DOM 是不同观察点。历史对照见[分级读取案例](../casestudy/conversation-tiered-reading.md)。
 
 | 指标 | 起点与终点 |

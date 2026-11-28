@@ -108,7 +108,9 @@ captured 历史由 Session Store 持有，当前或近期窗口只是查询，�
 
 已有的 captured JSONL 只接管一次（[captured-history-import.ts](../../packages/core/src/captured-history-import.ts) 的 `importCapturedFile`）：沿 writer、事务、source generation 与 durability 边界进行，保留全部完整记录与原文件（`archiveCapturedOriginal` 按内容摘要归档），确认同一个 source witness，之后只有一个活跃的事实 owner，没有双写或 fallback reader。确认结果不确定时，按原事务对账。末尾不完整的记录保留字节与诊断，之前完整的历史照常保留。
 
-过程窄索引与 captured 正文同事务提交，以 Session、epoch、记录身份和写入版本关联。命中可独立解释的步骤时，SQLite 读取该版本的窄头，不把 `item_json` 搬出查询或交给正文解析器。需要完整语义的记录依旧由原版本正文给出。该读窗的过程分组只在 Core 内从当前有界成员得出，折叠后的网络与 DOM 成本按组增长；当前源端挑选和核心投影仍与该页成员数有关。原生历史由 Provider 持有，复用受同一文件见证限定的原始读取范围；未索引冷源首次仍必须读取确定成员与版本所需的原始字节。
+captured 正文由原写事务确认。过程窄索引由同一 Store 在原写确认后维护，以 Session、epoch、序号、记录身份和 revision 关联。索引写失败留可观察记录，原写回执照常交付。命中可独立解释的步骤时，SQLite 只读取该版本的窄头。缺头时先查正文长度，在当前选页预算内定点读取，能生成窄头时在读事务结束后核对原版本再补写。需要完整语义的记录依旧由其原版本正文给出。超预算的记录使用[精确版本续位](../specs/conversation-protocol.md#process-outline-and-group-pages)，原窗口仍可读。
+
+过程分组只在 Core 内从当前有界成员得出。折叠后的网络与 DOM 成本按组增长，源端挑选和 Core 投影仍与该页成员数有关。原生历史由 Provider 持有，复用受同一文件见证限定的读取范围，未索引冷源首次仍须读取确定成员与版本所需的原始字节。
 
 分级前后的实测及适用范围见[对话过程分级读取案例](../casestudy/conversation-tiered-reading.md)，耗时、可靠性和变更验收归[测试策略](../testing/strategy.md#对话阅读的验证与性能测量)。
 
