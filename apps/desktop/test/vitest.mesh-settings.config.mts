@@ -9,12 +9,13 @@ const mutant = process.env.AGENTMUX_MESH_UI_MUTANT
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = 'mote-avatar'
 const edits: Record<string, [string, string, string]> = {
+  'join-rereads-observed-topology': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'if (active && signedRevisionToRead) void inspect(undefined, { settingsOnly: true })', 'if (active && signedRevisionToRead) void inspect()'],
   'join-ignores-signed-group': ['renderer/src/components/settings/MeshGroupControls.tsx', 'if (joinView && (signed || !sameOwner || issue))', 'if (false)'],
   'foreign-observation': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'const snapshot = networkSnapshot && (!settings || networkSnapshot.owner.runtimeId === settings.owner.runtimeId && networkSnapshot.owner.ownerInstanceId === settings.owner.ownerInstanceId) ? networkSnapshot : undefined', 'const snapshot = networkSnapshot'],
   'save-on-entry': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "api.mesh.call('settings.mesh.configure', { ...destination, expectedRevision:", "api.mesh.call('settings.mesh.configure', { expectedRevision:"],
   'join-drops-listener': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "role: form.role === 'gateway' ? 'gateway' : 'participant'", "role: 'participant'"],
   'overwrite-listener': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "onClick={() => change({ role: 'gateway' })}", "onClick={() => change({ role: 'gateway', listen: true })}"],
-  'lost-independent-read': ['renderer/src/components/settings/MeshNetworkSettings.tsx', '    // Network observation and editable settings are independent capabilities.\n    void inspectNetwork(controller.signal)', ''],
+  'lost-independent-read': ['renderer/src/components/settings/MeshNetworkSettings.tsx', '    // Network observation and editable settings are independent capabilities.\n    if (!settingsOnly) void inspectNetwork(controller.signal)', ''],
   'invented-empty-network': ['renderer/src/components/settings/MeshNetworkSettings.tsx', '{hasTopology ? <MeshNetworkMap', '{true ? <MeshNetworkMap'],
   'lost-fence': ['main/mesh-network-ipc.ts', '...(original ? { runtimeFence: original } : {})', ''],
   'lost-draft': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'form: later ? edit.form : form', 'form'],
@@ -45,6 +46,7 @@ const edits: Record<string, [string, string, string]> = {
 }
 if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
 const targetedIncludes: Record<string, string[]> = {
+  'join-rereads-observed-topology': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-ignores-signed-group': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-skips-save': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-false-connected': ['apps/desktop/test/mesh-settings.test.tsx'],

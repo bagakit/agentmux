@@ -89,7 +89,6 @@ it.each(['another identity', 'an older revision', 'another network'] as const)('
   expect(dom.container.querySelector('.mesh-group-journey')?.textContent).toContain('The current Mesh connection is unconfirmed')
   expect(dom.container.querySelector(guidedInput)).toBeNull()
   const disconnected = signedObservation(false)
-  disconnected.network!.peers.push({ peerId: 'outside-directory', state: 'connected', connectionId: 'foreign-link', rttMs: null })
   call.mockImplementation(async method => (method === 'mesh.inspect' ? disconnected : method === 'mesh.group.inspect' ? signedGroup : signedSettings) as never)
   await clickMeshGroupAction('Refresh group status')
   await settled(() => dom.container.querySelector('.mesh-group-journey')?.textContent?.includes('No authenticated group neighbors are connected.') ?? false)
@@ -142,18 +141,40 @@ it('shows withdrawn status over an older signed directory and observed link', as
   expect(dom.container.querySelector('.mesh-group-journey')?.textContent).not.toContain('Connected to Mesh group')
 })
 
-it('refreshes the original settings when a new signed revision appears while setup is open', async () => {
+it('uses the applied directory when a saved signed directory still includes this Mac', async () => {
+  const latest = signedObservation(false)
+  latest.network!.membership!.members = [otherMember.peerId]
+  vi.spyOn(api.mesh, 'call').mockImplementation(async method => (method === 'mesh.inspect' ? latest : method === 'mesh.group.inspect' ? signedGroup : signedSettings) as never)
+  await dom.render(<Editor active join />)
+  await settled(() => dom.container.querySelector('.mesh-group-journey')?.textContent?.includes('This device is absent from the current signed directory.') ?? false)
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).not.toContain('Mesh group membership confirmed')
+})
+
+it('refreshes settings once without rereading the newly observed signed topology', async () => {
   const applicant = { ...settings, identity: memberIdentity, revision: 'old-settings', configuration: { ...configuration, role: 'disabled' as const } }
-  const readSettings = vi.fn().mockReturnValueOnce(applicant).mockReturnValue(signedSettings)
+  let current: MeshNetworkSettings = applicant
+  const readSettings = vi.fn(() => current)
   const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
-    if (method === 'mesh.inspect') return signedObservation(true) as never
-    if (method === 'mesh.group.inspect') return signedGroup as never
+    if (method === 'mesh.inspect') return (current === applicant ? observation(applicant) : signedObservation(true)) as never
+    if (method === 'mesh.group.inspect') return (current === applicant ? {
+      owner: applicant.owner, identity: applicant.identity, group: null,
+      localJoin: { operationId: 'original-admission', networkId: 'signed-farm', status: 'pending' }
+    } : signedGroup) as never
     return readSettings() as never
   })
-  await dom.render(<Editor active join />)
-  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Connected to Mesh group')
-  expect(readSettings).toHaveBeenCalledTimes(2)
-  expect(call.mock.calls.some(([method]) => method === 'settings.mesh.configure' || method === 'mesh.group.join')).toBe(false)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    await dom.render(<Editor active join />)
+    await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Waiting for group approval')
+    const observedNetwork = () => call.mock.calls.filter(([method]) => method === 'mesh.inspect').length
+    const before = observedNetwork()
+    current = signedSettings
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Connected to Mesh group')
+    expect(readSettings).toHaveBeenCalledTimes(2)
+    expect(observedNetwork() - before).toBe(1)
+    expect(call.mock.calls.some(([method]) => method === 'settings.mesh.configure' || method === 'mesh.group.join')).toBe(false)
+  } finally { vi.useRealTimers() }
 })
 
 it('connects from the latest saved Mesh settings and retains a conflicting advanced draft', async () => {
