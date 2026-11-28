@@ -6,7 +6,43 @@ import { join, resolve } from 'node:path'
 
 // Bind to this actual tree, never invocation cwd or the old Feature evidence workspace.
 const root = resolve(import.meta.dirname, '../../..')
-const spec = {"owners": ["apps/desktop/src/renderer/src/components/TerminalView.tsx", "packages/client-ui/src/terminal/live-output.ts"], "tests": ["apps/desktop/test/terminal-work-bounds.test.ts"], "regressions": ["apps/desktop/test/terminal-live-output.test.ts", "apps/desktop/test/terminal-shortcuts.test.ts", "apps/desktop/test/terminal-replay.test.ts"], "count": 4, "mutants": [["live-first-chunk-bound-removed", "packages/client-ui/src/terminal/live-output.ts", "if (node.bytes > remaining) {", "if (false) {"], ["live-byte-cursor-corrupt", "packages/client-ui/src/terminal/live-output.ts", "const endByte = item.startByte + remaining", "const endByte = item.startByte + remaining + 1"], ["continuation-geometry-yield-removed", "apps/desktop/src/renderer/src/components/TerminalView.tsx", "if (++geometrySteps >= 16) {", "if (++geometrySteps >= Infinity) {"], ["live-geometry-yield-removed", "apps/desktop/src/renderer/src/components/TerminalView.tsx", "if (++geometrySteps >= 16 && liveOutputQueue.length > 0) {", "if (++geometrySteps >= Infinity && liveOutputQueue.length > 0) {"], ["replay-aggregation-removed", "apps/desktop/src/renderer/src/components/TerminalView.tsx", "while (bytes < TERMINAL_REPLAY_BATCH_BYTES) {", "while (false) {"], ["replay-gap-barrier-removed", "apps/desktop/src/renderer/src/components/TerminalView.tsx", "if (!next || next.type !== 'data' || next.startByte !== batch.at(-1)!.endByte) break", "if (!next || next.type !== 'data') break"], ["continuation-disposal-removed", "apps/desktop/src/renderer/src/components/TerminalView.tsx", "const step = steps[index]!\n          if (disposed) return false", "const step = steps[index]!"]], "callers": [["apps/desktop/src/renderer/src/components/TerminalView.tsx", "liveOutputQueue.take()", 1], ["apps/desktop/src/renderer/src/components/TerminalView.tsx", "await hydrateTerminalReplay(batch, data => writeOutput(data, 'history'))", 1], ["apps/desktop/src/renderer/src/components/TerminalView.tsx", "await applyContinuation(", 2], ["apps/desktop/src/renderer/src/components/SessionPane.tsx", "<TerminalView", 1]], "slice": "work-bounds"}
+const terminalView = 'apps/desktop/src/renderer/src/components/TerminalView.tsx'
+const liveOutput = 'packages/client-ui/src/terminal/live-output.ts'
+const replay = 'packages/client-ui/src/terminal/replay.ts'
+const spec = {
+  owners: [terminalView, liveOutput, replay],
+  tests: ['apps/desktop/test/terminal-work-bounds.test.ts'],
+  regressions: [
+    'apps/desktop/test/terminal-live-output.test.ts',
+    'apps/desktop/test/terminal-shortcuts.test.ts',
+    'apps/desktop/test/terminal-replay.test.ts'
+  ],
+  count: 4,
+  mutants: [
+    ['live-first-chunk-bound-removed', liveOutput, 'if (node.bytes > remaining) {', 'if (false) {'],
+    ['live-byte-cursor-corrupt', liveOutput, 'const endByte = item.startByte + remaining', 'const endByte = item.startByte + remaining + 1'],
+    ['continuation-geometry-yield-removed', terminalView,
+      'if (++geometrySteps >= TERMINAL_REPLAY_RESIZES_PER_TASK) {', 'if (++geometrySteps >= Infinity) {'],
+    ['live-geometry-yield-removed', terminalView,
+      'if (++geometrySteps >= TERMINAL_REPLAY_RESIZES_PER_TASK && liveOutputQueue.length > 0) {',
+      'if (++geometrySteps >= Infinity && liveOutputQueue.length > 0) {'],
+    ['replay-aggregation-removed', replay,
+      'bytes + step.dataBytes.byteLength > TERMINAL_REPLAY_BATCH_BYTES', 'true'],
+    ['replay-gap-barrier-removed', replay,
+      ' || step.startByte !== chunks.at(-1)!.endByte', ''],
+    ['continuation-disposal-removed', terminalView,
+      'const step = steps[index]!\n          if (disposed) return false', 'const step = steps[index]!']
+  ],
+  callers: [
+    [terminalView, 'liveOutputQueue.take()', 1],
+    [terminalView, 'batchTerminalReplay(terminalContinuationSteps(snapshot))', 1],
+    [terminalView, "await hydrateTerminalReplay(step.chunks, data => writeOutput(data, 'history'))", 1],
+    [terminalView, 'await applyContinuation(', 2],
+    ['apps/mobile/src/terminal/reader.ts', 'batchTerminalReplay(terminalContinuationSteps(snapshot))', 1],
+    ['apps/desktop/src/renderer/src/components/SessionPane.tsx', '<TerminalView', 1]
+  ],
+  slice: 'work-bounds'
+}
 const hash = value => createHash('sha256').update(value).digest('hex')
 const owners = new Map(spec.owners.map(path => [path, readFileSync(join(root, path), 'utf8')]))
 const evidence = join(root, '.local/state/terminal-owner-cost', spec.slice, String(globalThis.crypto.randomUUID()))
@@ -23,7 +59,7 @@ function command(label, args) {
 function run(name, replacement, tests, exactCount) {
  const sources = Object.fromEntries([...owners].map(([path, source]) => [join(root, path), replacement?.path === path ? replacement.text : source]))
  const report = join(evidence, name + '.json'), loadedPath = join(evidence, name + '.loaded.json'), configPath = join(evidence, name + '.config.mts')
- const terminal = join(root, 'apps/desktop/src/renderer/src/components/TerminalView.tsx')
+ const terminal = join(root, terminalView)
  const astSource = sources[terminal]
  const config = `import { mergeConfig } from 'vitest/config'
 import { writeFileSync } from 'node:fs'
@@ -52,7 +88,7 @@ export default config
  else { assert.notEqual(child.status, 0); assert.ok(failed.length > 0 && failed.every(test => test.failureMessages.some(message => message.includes('AssertionError'))), 'Only actual behavioral Assertion RED qualifies') }
  const loaded = JSON.parse(readFileSync(loadedPath, 'utf8'))
  // TerminalView is exercised from exact AST instead of a full React/native Terminal mount.
- assert.equal(hash(astSource), hash(replacement?.path === 'apps/desktop/src/renderer/src/components/TerminalView.tsx' ? replacement.text : owners.get('apps/desktop/src/renderer/src/components/TerminalView.tsx')))
+ assert.equal(hash(astSource), hash(replacement?.path === terminalView ? replacement.text : owners.get(terminalView)))
  for (const [path, text] of Object.entries(sources)) if (path !== terminal) assert.equal(loaded[path], hash(text), 'Actual module input consumed: ' + path)
  receipt.runs.push({ name, status: child.status, assertions: assertions.length, failed: failed.map(test => test.fullName), loadedSHA256: loaded, executedTerminalASTSHA256: hash(astSource), configSHA256: hash(config) })
  console.log(JSON.stringify({ slice: spec.slice, name, assertions: assertions.length, failed: failed.length }))
@@ -65,7 +101,7 @@ try {
  }
  command('core-build', ['--filter', '@agentmux/core...', 'build'])
  command('client-ui-build', ['--filter', '@agentmux/client-ui', 'build'])
- command('desktop-types', ['--filter', '@agentmux/desktop', 'typecheck'])
+ command('desktop-types', ['--filter', '@agentmux/desktop', 'exec', 'tsc', '--noEmit', '-p', 'tsconfig.json'])
  const testTypes = join(evidence, 'test-types.json')
  writeFileSync(testTypes, JSON.stringify({ extends: join(root, 'apps/desktop/tsconfig.test.json'), compilerOptions: { types: ['node'] },
    files: [join(root, 'apps/desktop/node_modules/vite/client.d.ts'), join(root, 'apps/desktop/src/renderer/src/global.d.ts')],

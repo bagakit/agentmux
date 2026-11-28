@@ -3,6 +3,7 @@ import { fixturePath } from '../../../test/fixture-values.mjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMuxClientEvent, AgentMuxRunAttachment } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
+import { yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { createMobileTerminalReader, type MobileTerminalCanvas, type MobileTerminalReading } from '../src/terminal/reader'
 import { deferred, session } from './conversation-fixture'
 
@@ -46,6 +47,49 @@ afterEach(() => vi.useRealTimers())
 const settle = () => vi.advanceTimersByTimeAsync(20)
 
 describe('original Run passive mobile reader', () => {
+  it('coalesces fragmented replay on each side of the original resize', async () => {
+    const attachment = snapshot(encode('a'.repeat(50) + 'b'.repeat(50)), {
+      checkpoint: 0, restore: 'R', resizes: [{ throughByte: 50, resizeRevision: 1, size: { cols: 61, rows: 19 } }]
+    })
+    const chunk = attachment.replay[0]!
+    attachment.replay = Array.from(chunk.dataBytes, (_, index) => ({
+      ...chunk, startByte: index, endByte: index + 1, dataBytes: chunk.dataBytes.subarray(index, index + 1)
+    }))
+    const h = harness(attachment)
+    const writes: Array<[number, string]> = []
+    const write = h.canvas.write
+    vi.spyOn(h.canvas, 'write').mockImplementation((data, done) => {
+      writes.push([h.canvas.cols, new TextDecoder().decode(data)])
+      write(data, done)
+    })
+    h.reader.setVisible(true)
+    await settle()
+    await vi.waitFor(() => expect(h.reader.facts().cursor).toBe(100))
+    expect(writes).toEqual([[80, 'R'], [80, 'a'.repeat(50)], [61, 'b'.repeat(50)]])
+    expect(h.reports.at(-1)?.notice).toBeNull()
+    await h.reader.dispose()
+  })
+
+  it('lets a host task run before applying the last resize in a snapshot', async () => {
+    const resizes = Array.from({ length: 40 }, (_, index) => ({
+      throughByte: 0, resizeRevision: index + 1, size: { cols: 90 + index, rows: 24 }
+    }))
+    const h = harness(snapshot(new Uint8Array(), { checkpoint: 0, resizes }))
+    const resize = h.canvas.resize
+    let countAtOpportunity = 0
+    vi.spyOn(h.canvas, 'resize').mockImplementation((cols, rows) => {
+      resize(cols, rows)
+      if (cols === 90) void yieldTerminalWork().then(() => { countAtOpportunity = h.sizes.length })
+    })
+    h.reader.setVisible(true)
+    await settle()
+    await vi.waitFor(() => expect(h.reader.facts().resizeRevision).toBe(40))
+    await vi.waitFor(() => expect(countAtOpportunity).toBeGreaterThan(1))
+    expect(countAtOpportunity).toBeLessThan(41)
+    expect(h.sizes.map(([cols]) => cols)).toEqual([80, ...resizes.map(event => event.size.cols)])
+    await h.reader.dispose()
+  })
+
   it('keeps initial and confirmed healthy reading notice-free, including the normal alternate-buffer history boundary', async () => {
     const h = harness(snapshot(new Uint8Array(), { checkpoint: 0 }))
     expect(h.reports.at(-1)).toMatchObject({ phase: 'pending', notice: null })

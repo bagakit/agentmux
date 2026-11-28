@@ -6,7 +6,7 @@ import type { AgentMuxRunAttachment } from '@agentmux/core'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite } from '../../../packages/client-ui/src/terminal/live-output'
-import { hydrateTerminalReplay, restoreTerminalCheckpoint, yieldTerminalWork, TERMINAL_REPLAY_BATCH_BYTES } from '../../../packages/client-ui/src/terminal/replay'
+import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, restoreTerminalCheckpoint, yieldTerminalWork } from '../../../packages/client-ui/src/terminal/replay'
 
 declare const __AGENTMUX_TERMINAL_VIEW_SOURCE__: string | undefined
 const source = typeof __AGENTMUX_TERMINAL_VIEW_SOURCE__ === 'string' ? __AGENTMUX_TERMINAL_VIEW_SOURCE__ : readFileSync(resolve('apps/desktop/src/renderer/src/components/TerminalView.tsx'), 'utf8')
@@ -37,7 +37,7 @@ function owner(onYield?: (count: number) => void) {
   }
   const bindings = {
     incidents: null, // Diagnostics are outside this parser/work-order fixture.
-    terminalCheckpointHistoryPolicy, terminalContinuationSteps, TERMINAL_REPLAY_BATCH_BYTES, composeTerminalLiveOutputWrite,
+    terminalCheckpointHistoryPolicy, terminalContinuationSteps, TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, composeTerminalLiveOutputWrite,
     applyTerminalCheckpoint, terminalGridMatches, unicodeMatches: true,
     hydrateTerminalReplay: (chunks: Parameters<typeof hydrateTerminalReplay>[0], write: Parameters<typeof hydrateTerminalReplay>[1]) => hydrateTerminalReplay(chunks, write, yieldWork),
     restoreTerminalCheckpoint: (bytes: Uint8Array, write: Parameters<typeof hydrateTerminalReplay>[1]) => restoreTerminalCheckpoint(bytes, write, yieldWork),
