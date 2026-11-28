@@ -13,7 +13,7 @@ import { ConversationSendReceipt, ConversationSubmissionFacts, ConversationSubmi
 import { useClientUiPlatform } from '../platform.js'
 import { conversationSendReceiptState, resolveConversationShowSendReceipts } from '../lib/conversation-send-receipts.js'
 import { conversationInputTextBoundary } from '../lib/conversation-input-source.js'
-import { ConversationReplyObservationPosition } from './ConversationReplyObservationRows.js'
+import { ConversationReplyObservationDisclosure } from './ConversationReplyObservationRows.js'
 export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detailsOnlyMetadata' | 'sourceLabelsInDetails' | 'showInputSource' | 'nativeResourceRecord' | 'readHistoryResource'> & {
   expandedContent: boolean
   inputReadPending: boolean
@@ -76,7 +76,8 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
 }
 
 function ReplyObservation({ item, active, reveal, children, sources, sourceLabelsInDetails }: { item: AgentTimelineItem; active: boolean; reveal: boolean; children: ReactNode; sources?: import('../lib/conversation-sources.js').ConversationSources | undefined; sourceLabelsInDetails?: boolean | undefined }) {
-  const position = useContext(ConversationReplyObservationPosition)
+  const disclosure = useContext(ConversationReplyObservationDisclosure)
+  const position = disclosure?.position
   const [choice, setChoice] = useState<boolean>()
   const [readOnce, setReadOnce] = useState(false)
   const [, selectionChanged] = useState(0)
@@ -105,7 +106,15 @@ function ReplyObservation({ item, active, reveal, children, sources, sourceLabel
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })}>
     <div className="conversation-reply-observation__controls">
       <button type="button" className="conversation-reply-observation__toggle" aria-expanded={expanded} aria-controls={bodyId}
-        aria-label={position ? `${expanded ? '收起' : '展开'}第 ${position} 条快照` : expanded ? '收起采集内容' : '展开采集内容'} onClick={() => { setChoice(!expanded); if (!expanded) setReadOnce(true) }}>
+        aria-label={position ? `${expanded ? '收起' : '展开'}第 ${position} 条快照` : expanded ? '收起采集内容' : '展开采集内容'}
+        onClick={event => {
+          const open = !expanded
+          setChoice(open)
+          if (open) setReadOnce(true)
+          if (open || event.currentTarget.ownerDocument.activeElement !== event.currentTarget) {
+            disclosure?.onOriginalToggle(open)
+          }
+        }} onBlur={() => { if (!expanded) disclosure?.onOriginalToggle(false) }}>
         <span className="conversation-reply-observation__node"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></span>
         {position ? <span>原记录 {position}</span>
           : <ConversationSourceLabels sources={sourceLabelsInDetails && sources?.main ? { ...sources.main, labels: [] } : sources?.main} observation={sources?.collectedReply ?? COLLECTED_REPLY_TITLE} />}

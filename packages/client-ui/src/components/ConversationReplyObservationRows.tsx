@@ -4,7 +4,10 @@ import type { ConversationRecord } from '../lib/conversation-records.js'
 import { COLLECTED_REPLY_TITLE } from '../lib/conversation-sources.js'
 import { SemanticIcon } from '../theme/icons.js'
 
-export const ConversationReplyObservationPosition = createContext<number | undefined>(undefined)
+export const ConversationReplyObservationDisclosure = createContext<{
+  position: number | undefined
+  onOriginalToggle(open: boolean): void
+} | undefined>(undefined)
 
 type SnapshotGroup = { members: readonly string[]; head: string; expanded: boolean }
 type SnapshotPosition = { group: SnapshotGroup; position: number }
@@ -78,9 +81,15 @@ export function ConversationReplyObservationRows<T>({ entries, recordFor, render
     if (key === undefined) return renderEntry(entry)
     const position = groups.get(key), group = position?.group
     const expanded = group?.expanded ?? true
+    const onOriginalOpen = () => setOpen([key], true)
     const original = <div key={key} id={originalId(key)} hidden={!expanded} inert={!expanded}
-      data-conversation-snapshot-original={group ? '' : undefined} onFocusCapture={() => setOpen([key], true)}>
-      <ConversationReplyObservationPosition.Provider value={position?.position}>{renderEntry(entry)}</ConversationReplyObservationPosition.Provider>
+      data-conversation-snapshot-original={group ? '' : undefined} onFocusCapture={onOriginalOpen}>
+      <ConversationReplyObservationDisclosure.Provider value={{
+        position: position?.position,
+        onOriginalToggle: open => { if (open || !group) setOpen([key], open) }
+      }}>
+        {renderEntry(entry)}
+      </ConversationReplyObservationDisclosure.Provider>
     </div>
     if (!group || group.members[0] !== key) return original
     return [<div key={`${group.head}:reply-observations`} className="conversation-reply-observation">
