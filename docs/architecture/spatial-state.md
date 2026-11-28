@@ -55,6 +55,8 @@ DOM 内容的寿命由窗口内 [`WorkbenchRegionOwners`](../../apps/desktop/src
 
 Topic 创建和新讨论 Tab 使用 [`originalTopicAddress`](../../apps/desktop/src/shared/space-addresses.ts) 写入原内容身份，Category 地址只用于导航。还原时，同一 Core Zone 资源中已确认的内容身份优先于客户端 Tab 描述，分类移动不改写它。带首句的创建先提交原 Launcher 工作面，再由 Host 注册该 Topic，避免客户端自己的待保存布局与注册争用同一图的 revision；失败仍保留原 Launcher 和草稿。
 
+Desktop 从同一 Core 图投影 Zone 的实际绑定，并共享该图已观察的 Space 范围。已观察 Space 的缺边表示确认未绑定，范围之外的缺边表示未知。未提交的显式绑定编辑优先参与目录派生。已观察范围只用于内存中的投影。分类导航沿实际绑定选用原分类顺序，存取协议和拓扑 owner 沿上述同一 Core 图。
+
 ### 创建即确认位置与后台保存的停滞
 
 Launcher 内创建的 Agent 由 Main 在 Core 创建回执确认后，经 [`AgentMuxSpatialStateStore.attachLauncherAgent`](../../packages/core/src/spatial-state.ts) 在同一把锁内把原 Launcher Region 改为该 Agent 的 Region，执行目录取创建出的 Session 实际所在目录，不等 Renderer 后台补存。它自行读取当前 revision，已挂好的相同 Region 不产生新 revision。Goal 讨论 Launcher 的位置由 Host 经 `commitOwnedResource` 的 `agentRegion` 与讨论绑定一起提交；两条路径共用同一条 Region 准入规则：只接受空 Launcher，或同一 Session 且 Run 与执行位置未定或相同的 Region，较新的 Run 不会被较早的创建回执改回。原 Region 已变化时只报告位置问题，不影响已创建的 Agent 与 Run。
