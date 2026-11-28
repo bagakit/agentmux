@@ -49,6 +49,8 @@ app.whenReady().then(async () => {
       window.setContentSize(390, 700)
       await read(() => window.contextPreview.theme('light'))
     }
+    await open('[data-native-record-id="short-answer"] details.md-details > summary')
+    await until(() => Boolean(document.querySelector('[data-native-record-id="short-answer"] details.md-details[open]')))
     await open('.composer__context')
     await until(() => Boolean(document.querySelector('.context-loaded-prose__toggle')))
     assert.equal(await read(() => document.querySelectorAll('.context-loaded-prose__row').length), 0)
@@ -70,6 +72,7 @@ app.whenReady().then(async () => {
       await read(() => document.querySelector('.context-loaded-prose__results').getAnimations()[0].finish())
     }
     await until(() => document.querySelectorAll('.context-loaded-prose__row').length === 3)
+    assert.match(await read(() => document.querySelector('.context-loaded-prose__row').textContent), /Ready for review\. Both archived labels/)
     assert.equal(await read(() => {
       const card = document.querySelector('.composer__context-card').getBoundingClientRect()
       return card.left >= 0 && card.right <= innerWidth + 1 && card.top >= 0 && card.bottom <= innerHeight + 1
@@ -80,8 +83,8 @@ app.whenReady().then(async () => {
       await settle()
       await frame('narrow-loaded-dark.png')
     }
-    await read(() => [...document.querySelectorAll('.context-loaded-prose__row')].find(row => row.textContent.includes('finished report')).click())
-    await until(() => Boolean(document.activeElement.closest('[data-native-record-id="reply-one"]')))
+    await open('.context-loaded-prose__row')
+    await until(() => Boolean(document.activeElement.closest('[data-native-record-id="short-answer"]')))
     await frame(motion === 'reduce' ? 'narrow-reduced-located.png' : 'narrow-located.png')
     assert.equal(await read(() => window.contextPreview.reads.length), before)
     assert.deepEqual(await read(() => window.contextPreview.controls), [])

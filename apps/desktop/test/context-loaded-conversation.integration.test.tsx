@@ -21,6 +21,7 @@ const captureReply = 'The second review confirmed that the archived records stil
 const systemThought = 'PRIVATE PROCESS REASONING '.repeat(45)
 const toolOutput = 'PRIVATE TOOL PAYLOAD '.repeat(40)
 const hidden = 'HIDDEN MESSAGE BODY '.repeat(24)
+const audit = 'Both archived labels match the source catalog. All four changed records kept their identifiers, and the import produced no duplicate rows. We restored the backup in a separate folder and verified that the original reports still open. The handoff includes the comparison table, the restore command and a list of the four edited records.'
 const draft = 'Unsaved and separate from the record view.'
 const origin = { workspaceId: 'workspace', tabGroupId: 'group', tabId: 'tab', regionId: 'region' }
 const dom = composerDOM()
@@ -93,7 +94,7 @@ beforeEach(async () => {
       ? captureReply
       : repeated)]),
     entry('hidden-record', 'assistant', [text(hidden)]),
-    entry('short-answer', 'assistant', [text('Ready for review.')])
+    entry('short-answer', 'assistant', [text(`**Ready for review.**\n\n<details>\n<summary>Check archived labels</summary>\n\n${audit}\n\n</details>`)])
   ]), { agentSessionId, nativeSessionId })
   closes.push(fixture.close)
   const bridge = await desktopConversationReadBridge(fixture, closes)
@@ -132,7 +133,9 @@ it('opens the original Context detail without examining prose and ranks only ren
   expect(hiddenRow).toBeTruthy()
   hiddenRow.hidden = true
   const embedded = document.createElement('details')
-  embedded.textContent = 'HIDDEN DISCLOSURE '.repeat(60)
+  embedded.className = 'conversation-protocol-disclosure'
+  embedded.open = true
+  embedded.textContent = 'PROTOCOL DISCLOSURE '.repeat(60)
   row('reply-one').querySelector('.log-turn__text')!.append(embedded)
   const inspect = vi.spyOn(document, 'createTreeWalker')
   const baseline = operationCounts()
@@ -151,7 +154,41 @@ it('opens the original Context detail without examining prose and ranks only ren
     ? captureReply.length
     : repeated.length)
   expect(card().textContent).toContain('Model contents unknown.')
-  for (const content of ['PRIVATE PROCESS', 'PRIVATE TOOL', 'HIDDEN MESSAGE', 'HIDDEN DISCLOSURE', draft]) expect(card().textContent).not.toContain(content)
+  for (const content of ['PRIVATE PROCESS', 'PRIVATE TOOL', 'HIDDEN MESSAGE', 'PROTOCOL DISCLOSURE', draft]) expect(card().textContent).not.toContain(content)
+  expect(operationCounts()).toEqual(baseline)
+})
+
+it('counts the same disclosed Markdown paragraph in loaded Find and Context, without the summary control', async () => {
+  await mount()
+  row('hidden-record').hidden = true
+  const answer = row('short-answer')
+  const details = answer.querySelector<HTMLDetailsElement>('details.md-details')!
+  expect(details.open).toBe(false)
+  const baseline = operationCounts()
+  await dom.click('.reading-find__trigger')
+  const field = dom.container.querySelector<HTMLInputElement>('.reading-find__field input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'archived labels')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const count = () => dom.container.querySelector('.reading-find__count')?.textContent
+  expect(count()).toBe('0 / 0')
+  await act(async () => { details.open = true })
+  await vi.waitFor(() => expect(count()).toBe('1 / 1'))
+  await toggleCard('open')
+  await dom.click(disclosure)
+  const readable = 'Ready for review. ' + audit
+  expect(results()[0]?.textContent).toContain(readable.slice(0, 80))
+  expect(results()[0]?.textContent).toContain(`${readable.length} chars`)
+  await act(async () => results()[0]!.click())
+  expect(document.activeElement).toBe(answer)
+  await act(async () => { details.open = false })
+  await vi.waitFor(() => expect(count()).toBe('0 / 0'))
+  await toggleCard('open')
+  await dom.click(disclosure)
+  expect(results()).toHaveLength(3)
+  expect(card().textContent).not.toContain('archived labels')
+  expect(dom.draft()).toBe(draft)
   expect(operationCounts()).toEqual(baseline)
 })
 

@@ -10,7 +10,8 @@ const candidateModules = new Map<string, string>()
 const mutations = {
   disclosure: ['AgentSessionComposer.tsx', "conversation={session?.kind === 'agent' ? session.control : undefined}", 'conversation={undefined}'],
   identity: ['ActivityView.tsx', 'locateLoadedRecord(entry.sourceKey, current, true, entry.reference)', 'locateLoadedRecord(conversationMessageSourceKey(sessionId, { ...entry.reference.source, recordId: "reply-one" })!, current)'],
-  privacy: ['loaded-conversation-prose.tsx', 'if (element.matches(excluded))', 'if (false)']
+  privacy: ['loaded-conversation-prose.tsx', 'if (excludesReadingText(element) || element.matches(excluded))', 'if (false)'],
+  disclosureBody: ['loaded-conversation-prose.tsx', 'details:not(.md-details)', 'details']
 } as const
 
 export default defineConfig({
