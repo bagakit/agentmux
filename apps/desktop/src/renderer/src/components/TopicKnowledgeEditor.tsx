@@ -2,7 +2,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { parseTopicResult, type KnowledgeTopic, type TopicKnowledge, type TopicKnowledgeSource, type TopicKnowledgeResource, type TopicKnowledgeWrite } from '@agentmux/core/control'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -13,9 +13,9 @@ import { refreshTopicSpatial } from '../lib/topic-knowledge-actions'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 
-export type KnowledgeEditTarget = { topicId: string; expectedResource: TopicKnowledgeResource | null; topicLabel?: string;
-  entry?: TopicKnowledge; title?: string; sources?: TopicKnowledgeSource[] }
-type BoundKnowledgeWrite = TopicKnowledgeWrite & { expectedResource: TopicKnowledgeResource }
+import { knowledgeDraftSession } from '../lib/knowledge-draft-session'
+import { knowledgeDraftKey, type KnowledgeDraft, type KnowledgeFields, type KnowledgeEditTarget, type BoundKnowledgeWrite } from '../../../shared/topic-knowledge-draft'
+export type { KnowledgeEditTarget } from '../../../shared/topic-knowledge-draft'
 
 function resourceOfTopic(topic: KnowledgeTopic, workspace: WorkspaceRecord | undefined): TopicKnowledgeResource | null {
   if (!workspace || topic.workspaceId !== workspace.id || topic.hostId !== workspace.hostId || topic.readError) return null
@@ -48,82 +48,96 @@ function sameKnowledgeContents(left: TopicKnowledgeWrite | TopicKnowledge, right
     })
 }
 
-/** Target and original revision are captured at opening; save never follows later navigation. */
-export function TopicKnowledgeEditor({ target, presented = true, onClose, onSaved }: {
-  target: KnowledgeEditTarget | null; presented?: boolean; onClose(): void; onSaved(entry: TopicKnowledge): void
-}) {
-  const [title, setTitle] = useState(''), [content, setContent] = useState(''), [scope, setScope] = useState('')
-  const [form, setForm] = useState<TopicKnowledge['form']>('derived'), [certainty, setCertainty] = useState<TopicKnowledge['certainty']>('proposal')
-  const [busy, setBusy] = useState<'saving' | 'checking' | null>(null)
+type EditorProps = { presented?: boolean; onClose(): void; onSaved(entry: TopicKnowledge, noteIds?: string[]): void }
+
+/** A view can leave or remount while the original immutable submission stays with its local row. */
+export function TopicKnowledgeEditor({ target, ...props }: EditorProps & { target: KnowledgeEditTarget | null }) {
+  return target ? <KnowledgeEditor key={knowledgeDraftKey(target)} initial={target} {...props} /> : null
+}
+function KnowledgeEditor({ initial, presented = true, onClose, onSaved }: EditorProps & { initial: KnowledgeEditTarget }) {
+  const [session] = useState(() => knowledgeDraftSession(knowledgeDraftKey(initial), api.ui))
+  const [fresh] = useState<KnowledgeDraft>(() => ({ target: initial, fields: initialKnowledgeFields(initial), entryId: initial.entry?.entryId ?? mintObjectId() }))
+  const { draft: retained, issue, busy } = useSyncExternalStore(session.subscribe, session.get)
+  useEffect(() => { void session.load() }, [session])
+  const draft = retained ?? fresh
+  const { target, fields, submission, confirmed, entryId } = draft
+  const { title, content, scope, form, certainty } = fields
   const [error, setError] = useState<string | null>(null)
   const [status, setStatus] = useState<string | null>(null)
-  const [submission, setSubmission] = useState<BoundKnowledgeWrite | null>(null)
-  const [confirmed, setConfirmed] = useState<TopicKnowledge | null>(null)
   const [checkedMatch, setCheckedMatch] = useState<TopicKnowledge | null>(null)
   const [retryAllowed, setRetryAllowed] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
-  const input = useRef<HTMLInputElement>(null), entryId = useRef('')
+  const input = useRef<HTMLInputElement>(null)
   const openingFocus = useRef<{ target: KnowledgeEditTarget; element: HTMLElement | null } | null>(null)
   const editorFocus = useRef<HTMLElement>(null)
-  const operation = useRef(false)
   const visible = useRef(presented)
   useLayoutEffect(() => { visible.current = presented }, [presented])
-  const originalEntry = confirmed ?? target?.entry
-  const sources = originalEntry?.sources ?? target?.sources ?? []
-  const original = initialKnowledgeFields(target && originalEntry ? { ...target, entry: originalEntry } : target)
+  const originalEntry = confirmed ?? target.entry
+  const sources = originalEntry?.sources ?? target.sources ?? []
+  const original = initialKnowledgeFields(originalEntry ? { ...target, entry: originalEntry } : target)
   const dirty = title !== original.title || content !== original.content || scope !== original.scope ||
     form !== original.form || certainty !== original.certainty
 
-  useEffect(() => {
-    const initial = initialKnowledgeFields(target)
-    entryId.current = target?.entry?.entryId ?? mintObjectId()
-    setTitle(initial.title); setContent(initial.content); setScope(initial.scope)
-    setForm(initial.form); setCertainty(initial.certainty)
-    setError(null); setStatus(null); setSubmission(null); setConfirmed(null); setCheckedMatch(null); setRetryAllowed(false); setConfirmDiscard(false)
-  }, [target])
-
+  function current() { return session.get().draft ?? fresh }
+  function update(patch: Partial<KnowledgeFields>) {
+    const latest = current()
+    session.edit({ ...latest, fields: { ...latest.fields, ...patch } })
+  }
+  async function discard() {
+    if (!session.begin('saving')) return
+    try {
+      if (await session.clear()) onClose()
+    } catch (cause) { setError(presentError(cause)) }
+    finally { session.end() }
+  }
   function requestClose() {
-    if (operation.current) return
+    if (session.get().busy) return
     if (dirty || submission) setConfirmDiscard(true)
-    else onClose()
+    else void discard()
   }
 
   function draftWrite(topicId: string, expectedResource: TopicKnowledgeResource): BoundKnowledgeWrite {
-    return { topicId, expectedResource, entryId: entryId.current, title: title.trim(), content, form, certainty, sources,
+    return { topicId, expectedResource, entryId, title: title.trim(), content, form, certainty, sources,
       ...(scope.trim() ? { scope: scope.trim() } : {}), expectedRevision: originalEntry?.revision ?? null }
   }
 
-  function finish(entry: TopicKnowledge) {
-    onSaved(entry)
-    onClose()
+  async function finish(entry: TopicKnowledge, submittedFields: KnowledgeFields) {
+    if (current().fields === submittedFields && await session.clear()) {
+      onSaved(entry, target.capture?.noteIds)
+      onClose()
+      return
+    }
+    session.edit({ ...current(), confirmed: entry, submission: null })
+    setCheckedMatch(null)
+    setStatus('The saved entry is now the base. Your newer edits are still here.')
+    await session.checkpoint()
   }
 
   async function save() {
-    if (!target?.expectedResource || operation.current || submission && !retryAllowed || !title.trim()) return
+    if (!target.expectedResource || submission && !retryAllowed || !title.trim() || !session.begin('saving')) return
+    setError(null); setStatus(null); setCheckedMatch(null); setRetryAllowed(false)
     const write = draftWrite(target.topicId, target.expectedResource)
-    operation.current = true
-    setBusy('saving'); setError(null); setStatus(null); setSubmission(null); setCheckedMatch(null); setRetryAllowed(false)
+    let sent = false
     try {
+      session.edit({ ...current(), submission: write })
+      await session.checkpoint()
+      sent = true
       const result = parseTopicResult('topic.knowledge.write', await api.topics.call('topic.knowledge.write', write), write)
-      finish(result.entry)
+      await finish(result.entry, fields)
     } catch (cause) {
       const code = (cause as { code?: unknown } | null)?.code
-      if (typeof code === 'string' && rejectedBeforeWrite.has(code)) {
+      if (!sent || typeof code === 'string' && rejectedBeforeWrite.has(code)) {
+        session.edit({ ...current(), submission: null })
         setError(presentError(cause) + ' Your draft is kept here.')
       } else {
-        setSubmission(write)
         setError('Save outcome is unknown. Check the saved entry for this draft. ' + presentError(cause))
       }
-    } finally {
-      operation.current = false
-      setBusy(null)
-    }
+    } finally { session.end() }
   }
 
   async function checkSaved() {
-    if (!submission || operation.current) return
-    operation.current = true
-    setBusy('checking'); setError(null); setStatus(null); setCheckedMatch(null); setRetryAllowed(false)
+    if (!submission || !session.begin('checking')) return
+    setError(null); setStatus(null); setCheckedMatch(null); setRetryAllowed(false)
     try {
       const { topicId, entryId, expectedRevision, expectedResource } = submission
       const read = { topicId, entryId, expectedResource }
@@ -139,21 +153,21 @@ export function TopicKnowledgeEditor({ target, presented = true, onClose, onSave
       }
     } catch (cause) {
       setError('The original save is still unconfirmed. ' + presentError(cause))
-    } finally {
-      operation.current = false
-      setBusy(null)
-    }
+    } finally { session.end() }
   }
-  function useSavedEntry() {
-    if (!submission || !checkedMatch || operation.current) return
-    if (sameKnowledgeContents(draftWrite(submission.topicId, submission.expectedResource), submission)) {
-      finish(checkedMatch)
-      return
-    }
-    setConfirmed(checkedMatch)
-    setSubmission(null)
-    setCheckedMatch(null)
-    setStatus('The saved entry is now the base. Your newer edits are still here.')
+  async function useSavedEntry() {
+    if (!submission || !checkedMatch || !session.begin('saving')) return
+    try {
+      const same = sameKnowledgeContents(draftWrite(submission.topicId, submission.expectedResource), submission)
+      if (same) await finish(checkedMatch, fields)
+      else {
+        session.edit({ ...current(), confirmed: checkedMatch, submission: null })
+        setCheckedMatch(null)
+        setStatus('The saved entry is now the base. Your newer edits are still here.')
+        await session.checkpoint()
+      }
+    } catch (cause) { setError(presentError(cause)) }
+    finally { session.end() }
   }
 
   return <><Dialog.Root recoveryCloseDisabled={Boolean(busy)} open={Boolean(target) && presented} onOpenChange={open => { if (!open) requestClose() }}>
@@ -184,15 +198,17 @@ export function TopicKnowledgeEditor({ target, presented = true, onClose, onSave
         <Dialog.Title className="confirmation-dialog__title">{originalEntry ? 'Edit knowledge note' : 'Create knowledge note'}</Dialog.Title>
         <Dialog.Description className="confirmation-dialog__description">{target?.topicLabel ? `In ${target.topicLabel}. ` : ''}{sources.length ? 'Keep the source references and add what you learned.' : 'Write what future discussions should be able to find.'}</Dialog.Description>
         <form onSubmit={event => { event.preventDefault(); void save() }}>
-          <label>Title<TextInput ref={input} value={title} maxLength={120} disabled={Boolean(busy)} onChange={event => setTitle(event.target.value)} /></label>
-          <label>Knowledge<ComposerTextarea syntax="markdown" value={content} rows={9} disabled={Boolean(busy)} placeholder="What should future discussions be able to find?" onValueChange={setContent} /></label>
-          <div className="topic-dialog__row"><label>Form<select value={form} disabled={Boolean(busy)} onChange={event => setForm(event.target.value as TopicKnowledge['form'])}><option value="derived">Written knowledge</option>{sources.length ? <option value="reference">Source reference</option> : null}</select></label>
-            <label>Status<select value={certainty} disabled={Boolean(busy)} onChange={event => setCertainty(event.target.value as TopicKnowledge['certainty'])}><option value="proposal">Proposal</option><option value="inference">Inference</option><option value="fact">Fact</option><option value="decision">Decision</option></select></label></div>
-          <label>Applies to<TextInput value={scope} disabled={Boolean(busy)} placeholder="Optional context or limits" onChange={event => setScope(event.target.value)} /></label>
+          <label>Title<TextInput ref={input} value={title} maxLength={120} onChange={event => update({ title: event.target.value })} /></label>
+          <label>Knowledge<ComposerTextarea syntax="markdown" value={content} rows={9} placeholder="What should future discussions be able to find?" onValueChange={content => update({ content })} /></label>
+          <div className="topic-dialog__row"><label>Form<select value={form} onChange={event => update({ form: event.target.value as TopicKnowledge['form'] })}><option value="derived">Written knowledge</option>{sources.length ? <option value="reference">Source reference</option> : null}</select></label>
+            <label>Status<select value={certainty} onChange={event => update({ certainty: event.target.value as TopicKnowledge['certainty'] })}><option value="proposal">Proposal</option><option value="inference">Inference</option><option value="fact">Fact</option><option value="decision">Decision</option></select></label></div>
+          <label>Applies to<TextInput value={scope} placeholder="Optional context or limits" onChange={event => update({ scope: event.target.value })} /></label>
           {sources.length ? <details className="topic-knowledge-sources"><summary>{sources.length} original source{sources.length === 1 ? '' : 's'}</summary>{sources.map((source, index) => <p key={index}>{knowledgeSourceLabel(source)}</p>)}</details> : null}
           {target && !target.expectedResource ? <p role="status" className="surface-inline-error">
             The original Topic location is unconfirmed. You can still edit or copy this draft. Open the original Topic to save to it.
           </p> : null}
+          {issue ? <div role="status" className="surface-inline-error">{issue} <Button type="button" onClick={() => void session.retry().catch(() => {})}>Retry local draft</Button></div> : null}
+          {submission && !busy && !error && !status ? <p role="status">The earlier save is unconfirmed. Check the saved entry before submitting again.</p> : null}
           {error ? <p role="alert" className="surface-inline-error">{error}</p> : null}
           {status ? <p role="status" className="confirmation-dialog__description">{status}</p> : null}
           <footer>
@@ -212,7 +228,7 @@ export function TopicKnowledgeEditor({ target, presented = true, onClose, onSave
       description={submission ? 'Discard this local draft. The earlier save may already have taken effect.'
         : originalEntry ? 'The saved note will stay as it is.' : 'The unsaved note will be cleared.'}
       cancelLabel="Keep editing" returnFocusRef={editorFocus} confirmLabel="Discard draft" onCancel={() => setConfirmDiscard(false)}
-      onConfirm={() => { setConfirmDiscard(false); onClose() }} /> : null}
+      onConfirm={() => { setConfirmDiscard(false); void discard() }} /> : null}
   </>
 }
 export function knowledgeSourceLabel(source: TopicKnowledgeSource): string {

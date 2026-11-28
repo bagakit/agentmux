@@ -47,6 +47,7 @@ import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOp
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
 import type { AgentSessionRecordDeleteInput } from '@agentmux/core/agent-session-record'
 import { readingProjection, sameReadingPosition, type FileViewReadingBinding, type FileViewReadingProjection, type FileViewReadings } from './lib/file-view-reading'
+import { checkpointKnowledgeDrafts } from './lib/knowledge-draft-session'
 import { checkpointSideQuestionDrafts } from './lib/side-question-draft'
 import { checkpointAttentionQuestionDrafts } from './lib/attention-question-draft'
 import { encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, type FileViewReadingOwner } from '../../shared/workbench-user-state'
@@ -17178,7 +17179,7 @@ export async function checkpointFileViewReading(): Promise<void> {
 
 /** Capture current workfaces and await native spatial/user-document writers. */
 export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'): Promise<void> {
-  const questionDrafts = Promise.all([checkpointSideQuestionDrafts(), checkpointAttentionQuestionDrafts()])
+  const questionDrafts = Promise.all([checkpointSideQuestionDrafts(), checkpointAttentionQuestionDrafts(), checkpointKnowledgeDrafts()])
     .then(() => null, error => error as unknown)
   // No writes have been admitted during cold hydration. Quitting must preserve that durable record,
   // without qualifying an empty loading projection as an original workbench.

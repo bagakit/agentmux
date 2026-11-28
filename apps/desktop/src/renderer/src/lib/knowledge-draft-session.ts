@@ -1,0 +1,124 @@
+import { createBatchedPersistentStorage } from './persisted-ui-writer.js'
+import type { KnowledgeDraft, SavedKnowledgeDraft } from '../../../shared/topic-knowledge-draft'
+import type { AgentMuxPreloadApi } from '../../../shared/contracts'
+
+type Port = Pick<AgentMuxPreloadApi['ui'], 'readKnowledgeDraft' | 'writeKnowledgeDraft'>
+type Value = KnowledgeDraft | null
+type Snapshot = { draft: Value; issue: string | null; busy: 'saving' | 'checking' | null }
+const sessions = new Map<string, KnowledgeDraftSession>()
+const dirty = new Set<KnowledgeDraftSession>()
+
+/** Only mounted or unresolved rows stay live. The original native row owns recovery across processes. */
+export function knowledgeDraftSession(key: string, port: Port) {
+  return sessions.get(key) ?? new KnowledgeDraftSession(key, port)
+}
+
+export class KnowledgeDraftSession {
+  private state: Snapshot = { draft: null, issue: null, busy: null }
+  private listeners = new Set<() => void>()
+  private saved: SavedKnowledgeDraft | null | undefined
+  private attempted: SavedKnowledgeDraft | null | undefined
+  private loading?: Promise<void> | undefined
+  private batch = createBatchedPersistentStorage<Value>({
+    getItem: () => null,
+    removeItem: () => this.persist(null),
+    writeProjection: (_, value) => this.persist(value.state)
+  }, undefined, cause => this.fail(cause))
+
+  constructor(readonly key: string, private readonly port: Port) {}
+
+  get = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    sessions.set(this.key, this)
+    return () => { this.listeners.delete(listener); this.release() }
+  }
+
+  private release() {
+    if (!this.listeners.size && !dirty.has(this) && !this.state.busy && sessions.get(this.key) === this) sessions.delete(this.key)
+  }
+
+  private publish(patch: Partial<Snapshot>) {
+    this.state = { ...this.state, ...patch }
+    for (const listener of this.listeners) listener()
+  }
+
+  private fail(error: unknown) {
+    this.publish({ issue: 'Local draft not confirmed. ' + (error instanceof Error ? error.message : String(error)) })
+  }
+
+  async load(): Promise<void> {
+    if (this.loading) return this.loading
+    if (this.saved !== undefined) return
+    this.loading = this.port.readKnowledgeDraft(this.key).then(saved => {
+      // A late first read can hydrate a pristine editor only.
+      if (saved && dirty.has(this)) throw new Error('Another saved draft is here. Copy your edits before reopening it.')
+      this.saved = saved
+      this.publish({ issue: null, ...(!dirty.has(this) && saved ? { draft: saved.draft } : {}) })
+    }).catch(cause => this.fail(cause)).finally(() => { this.loading = undefined })
+    return this.loading
+  }
+
+  begin(busy: NonNullable<Snapshot['busy']>) {
+    if (this.state.busy) return false
+    this.publish({ busy })
+    return true
+  }
+
+  end() { this.publish({ busy: null }); this.release() }
+
+  edit(draft: KnowledgeDraft) {
+    this.publish({ draft })
+    dirty.add(this)
+    this.batch.storage.setItem(this.key, { state: draft })
+  }
+
+  private async persist(draft: Value) {
+    await this.load()
+    if (this.saved === undefined) throw new Error(this.state.issue ?? 'The original draft is not yet readable.')
+    if (this.attempted !== undefined) {
+      const observed = await this.port.readKnowledgeDraft(this.key)
+      if ((observed?.revision ?? null) === (this.attempted?.revision ?? null)) this.saved = observed
+      else if (observed?.revision !== this.saved?.revision) throw new Error('This draft changed in another view. Its saved text is retained.')
+      this.attempted = undefined
+    }
+    if (JSON.stringify(this.saved?.draft ?? null) !== JSON.stringify(draft)) {
+      const value = draft ? { revision: crypto.randomUUID(), draft } : null
+      this.attempted = value
+      const revision = await this.port.writeKnowledgeDraft(this.key, this.saved?.revision ?? null, value)
+      if (this.attempted !== value || revision !== (value?.revision ?? null)) throw new Error('The original draft write is unconfirmed.')
+      this.saved = value
+      this.attempted = undefined
+    }
+    if (this.state.draft === draft) dirty.delete(this)
+    if (this.state.issue) this.publish({ issue: null })
+    this.release()
+  }
+
+  async retry() {
+    if (!dirty.has(this)) return this.load()
+    try { await this.batch.flush() } catch (error) { this.fail(error); throw error }
+  }
+
+  async checkpoint() {
+    await this.batch.checkpoint(this.key, { state: this.state.draft })
+  }
+
+  /** Delete only after durable confirmation. Text typed during deletion remains a pending replacement. */
+  async clear() {
+    const current = this.state.draft
+    if (!current && !dirty.has(this)) return true
+    await this.batch.checkpoint(this.key, { state: null })
+    if (this.state.draft !== current) return false
+    dirty.delete(this)
+    this.publish({ draft: null, issue: null })
+    this.release()
+    return true
+  }
+}
+
+export async function checkpointKnowledgeDrafts() {
+  const results = await Promise.allSettled([...dirty].map(session => session.retry()))
+  const failed = results.find(result => result.status === 'rejected')
+  if (failed) throw failed.reason
+}
