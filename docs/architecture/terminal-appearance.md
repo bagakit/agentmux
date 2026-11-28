@@ -45,7 +45,7 @@ Codex 可能在 Renderer 尚未附着时就发出 OSC 10/11 查询。如果在 C
 
 ### Agent：Main 缓冲，Session ready 后再回复
 
-`RuntimeController.publish`（`runtime-controller.ts`）用 Core 已解码的实时文本识别完整或跨块的查询。只有重连快照中超出已发布游标的原始尾段需要流式解码。普通输出没有 OSC 起始、也无需保留或清理分片时，扫描直接返回。分片保存在对应 Host 和 Run 的 `terminalColorQueryRemainders` 中。
+`RuntimeController.publish`（`runtime-controller.ts`）用 Core 已解码的实时文本识别完整或跨块的查询。只有重连快照中超出已发布游标的原始尾段需要流式解码。普通输出没有 OSC 起始、也无需保留或清理分片时，扫描直接返回。分片在 `terminalColorQueryRemainders` 中仅保留原 Host、Run、未完成文本和字节末端。实时帧与重连尾段都用原字节起点核对末端，只将连续字节送入同一次查询解析。行为见[当前网格与终端协议回复](../design/behavior/terminal-reading.md#当前网格与终端协议回复)。
 
 - 该 Run 还没有 ready 的 Agent Session（`readyAgentColorQueryRuns` 无记录）时，回复暂存进 `pendingAgentColorQueryReplies`，上限 4 KiB。
 - Core 发布 `agent-session` 事件后，该 Run 标记为 ready，暂存的回复经 `replyToAgentColorQuery` 写回。写回调用 `RuntimeController.write(…, 'terminal-protocol')`，与按键、粘贴共用 Host 在途 owner，不另开连接准备（见 [Terminal 运行时《输入顺序与等待成本》](terminal-runtime.md#12-输入顺序与等待成本)）。
@@ -69,7 +69,7 @@ Main 已在无 Renderer 时回复 live 查询；xterm 消费 replay 里的旧查
 | Graphite 工作面或 cursor accent 偏离稳定纯黑 | `apps/desktop/test/terminal-theme.test.ts` | Graphite `background === cursorAccent === '#000000'`；`black === '#1d1f21'` 且与工作面不同 |
 | palette 残缺导致 TUI 无法分层 | `apps/desktop/test/terminal-theme.test.ts` | 每个 catalog palette 恰好 23 个键，`extendedAnsi` 恰好 240 项 |
 | OSC 抢答争用输入 cursor，或 Session 未 ready 即回复 | `apps/desktop/test/runtime-controller.test.ts` | ready 前 `writeAgent` 未调用；ready 后写回共享 Graphite 前景／背景色 |
-| 跨 chunk 的 OSC 查询被漏答或重复回答 | `apps/desktop/test/terminal-osc-color-query.test.ts` | 分片查询保留 `remainder`，合并后只回答一次 |
+| 分片查询漏答、重复答或跨缺口误答 | `apps/desktop/test/runtime-controller.test.ts`、`apps/desktop/test/terminal-osc-color-query.test.ts` | 连续分片只回答一次。实时和重连缺口后的完整新查询仍能应答 |
 | replay 中的旧查询被再次注入当前进程 | `terminal-capability-replies.ts` 的 `!isReplaying()` 门控；`terminal-osc-color-query.test.ts` | 回放期不回复；malformed 与改色查询被忽略 |
 | OSC 回复格式漂移 | `terminal-osc-color-query.test.ts` | 16 位 `rgb:RRRR/GGGG/BBBB` 形式 |
 
