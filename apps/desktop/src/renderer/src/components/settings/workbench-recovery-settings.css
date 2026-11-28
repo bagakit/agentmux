@@ -1,0 +1,35 @@
+.workbench-recovery-settings { display: grid; gap: 18px; }
+.workbench-recovery-header {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(84px, 30%);
+  align-items: center;
+  overflow: hidden;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid color-mix(in srgb, var(--green) 25%, var(--line-soft));
+  border-radius: 14px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--green) 8%, var(--surface-1)), var(--surface-2));
+  color: var(--text-1);
+}
+.workbench-recovery-header h3 { margin: 10px 0 6px; font-size: clamp(19px, 2.4vw, 28px); line-height: 1.15; }
+.workbench-recovery-header p { margin: 0 0 14px; max-inline-size: 44ch; color: var(--text-2); }
+.workbench-recovery-header img { justify-self: end; display: block; inline-size: 100%; max-inline-size: 220px; block-size: auto; border-radius: 12px; }
+.workbench-recovery-device { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.workbench-recovery-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.workbench-recovery-points ul { list-style: none; margin: 0; padding: 0; }
+.workbench-recovery-points li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
+.workbench-recovery-points li + li { border-top: 1px solid var(--line-soft); }
+.workbench-recovery-points li > div { display: grid; gap: 2px; }
+.workbench-recovery-points li span { font-size: 0.88em; }
+.workbench-recovery-operation > p, .workbench-recovery-points > p { margin: 8px 0; }
+.workbench-recovery-issue { margin: 0; overflow-wrap: anywhere; }
+.workbench-recovery-details { border-top: 1px solid var(--line-soft); padding: 10px 0; font-size: var(--fs-body); }
+.workbench-recovery-details summary { cursor: pointer; font-weight: 600; }
+.workbench-recovery-details dl { display: grid; gap: 6px; }
+.workbench-recovery-details dl > div { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.workbench-recovery-details dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .workbench-recovery-header { grid-template-columns: minmax(0, 1fr); }
+  .workbench-recovery-header img { display: none; }
+}

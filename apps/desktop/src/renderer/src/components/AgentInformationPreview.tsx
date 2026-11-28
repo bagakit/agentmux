@@ -12,10 +12,12 @@ import { AgentInformationReader } from './AgentInformationReader'
 import { useAppStore } from '../store'
 import { resolveFocusPreviewTrigger } from '../../../shared/focus-preferences'
 import { useAgentPreviewIntent } from '../lib/use-agent-preview-intent'
+import { SettingsNavigation } from './SettingsNavigation'
 import { PointerRestGateContext } from '../lib/pointer-rest-gate'
 
 /** Mounted once by App, outside transient, filtered and retained surface trees. */
 export function AgentInformationPreviewHost() {
+  const settings = useContext(SettingsNavigation)
   useWorkbenchWindowRevision()
   const observedDocuments = useRef<readonly Document[]>([])
   const nextDocuments = [...new Set([document, ...workbenchDocuments()])]
@@ -43,7 +45,9 @@ export function AgentInformationPreviewHost() {
   useLayoutEffect(() => () => {
     agentInformationPreview.detach()
   }, [])
-  return <>{requests.map(request => <AgentInformationReader key={request.id} request={request} />)}{bookmarks.persistenceIssue ? <div className="agent-bookmarks-issue" role="status">{bookmarks.persistenceIssue.message}<button type="button" onClick={() => void agentBookmarks.retry()}>Retry bookmarks</button></div> : null}</>
+  return <>{requests.map(request => <AgentInformationReader key={request.id} request={request} />)}{bookmarks.persistenceIssue ? <div className="agent-bookmarks-issue" role="status">{bookmarks.persistenceIssue.message}
+    {settings ? <button type="button" onClick={() => settings.open('diagnostics-recovery')}>Open Diagnostics &amp; recovery</button> : null}
+    <button type="button" onClick={() => void agentBookmarks.retry()}>Retry bookmarks</button></div> : null}</>
 }
 
 /** Each surface retains its own primary action; only a bounded reading intent is shared. */

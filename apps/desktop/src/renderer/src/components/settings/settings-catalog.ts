@@ -34,6 +34,7 @@ export const SETTINGS_GROUPS = [
 export type SettingsPaneProps = {
   config: AppConfig
   onClose: () => void
+  onReturnToEdit?: (() => void) | undefined
   active: boolean
   onNavigate(section: SettingsPageId, field?: string, hostId?: string): void
   onSubpageChange?: ((field: string | undefined) => void) | undefined

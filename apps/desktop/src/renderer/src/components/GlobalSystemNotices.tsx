@@ -130,6 +130,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const sending = useAppStore((state) => state.agentSteerInFlight)
   const workbenchSaveWarning = useAppStore(state => state.workbenchSaveWarning)
   const retryWorkbenchSave = useAppStore(state => state.retryWorkbenchSave)
+  const workbenchSaveWarningOwner = useAppStore(state => state.workbenchSaveWarningOwner)
   const recoveryNotice = useStorageRecoveryNotice()
   const nameSaveUnconfirmed = useAppStore(state => state.nameSaveUnconfirmed)
   const confirmNameSave = useAppStore(state => state.confirmNameSave)
@@ -256,7 +257,9 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
       mode: 'Your current layout and drafts remain visible. Agent input was not disabled by this save request.',
       restore: `${workbenchSaveWarning} Restore storage access, then retry saving before quitting or updating.`
     }
-  }, action: { label: 'Retry saving', run: () => { void retryWorkbenchSave() } } }] : []
+  }, action: settings && workbenchSaveWarningOwner === 'local-storage'
+    ? { label: 'Open Diagnostics & recovery', run: () => settings.open('diagnostics-recovery') }
+    : { label: 'Retry saving', run: () => { void retryWorkbenchSave() } } }] : []
   if (nameSaveUnconfirmed) storage.push({ id: `name-save:${nameSaveUnconfirmed.operationId}`, notice: {
     kind: 'indeterminate', notice: { step: 'Name applied · disk confirmation unknown',
       mode: 'The applied name and your running Agent remain available.',

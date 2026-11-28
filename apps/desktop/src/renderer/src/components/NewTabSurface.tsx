@@ -690,7 +690,8 @@ export function NewTabSurface({
         restore: confirmedEmptyExecutors ? 'Add an Agent in Settings, then Launch agent here with the preserved request.' : 'Launch agent here to retry preparation for this same Topic, then send the preserved request.'
       } }} /> : null}
       {persistenceIssue ? <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: !originalInputReady ? 'Saved Launcher input is unconfirmed' : 'Launcher preferences could not be saved', mode: persistenceIssue, restore: !originalInputReady ? 'Retry reading the saved input. Current edits remain here.' : 'Restore local storage access, then change a section or edit the draft to retry saving.' } }}
-        actions={!originalInputReady ? <Button type="button" onClick={() => { void initializeLauncherState().catch(() => {}) }}>Retry saved input</Button> : undefined} /> : null}
+        actions={<>{settings ? <Button type="button" onClick={() => settings.open('diagnostics-recovery')}>Open Diagnostics &amp; recovery</Button> : null}
+          {!originalInputReady ? <Button type="button" onClick={() => { void initializeLauncherState().catch(() => {}) }}>Retry saved input</Button> : null}</>} /> : null}
 
       {sections.agents !== 'hidden' ? <div className="launcher-agents-head">
         {sections.agents === 'collapsed' ? <button type="button" className="launcher-agent-entry" aria-label="Expand Agents" onClick={() => setSection('agents', 'expanded')}>

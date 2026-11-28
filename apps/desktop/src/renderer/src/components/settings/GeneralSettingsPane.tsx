@@ -9,14 +9,14 @@ import type { CrashLogRevealResult } from '../../../../shared/contracts'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { SettingsRuntimeVersions } from './SettingsRuntimeVersions'
-import { RecoveryRetentionSettings } from './RecoveryRetentionSettings'
 import './general-settings.css'
 
 export type GeneralSettingsValues = { copyPathsAsAbsolute: boolean }
 
-export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSave, onOpenRecovery, onOpenHosts }: {
+export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSave, onOpenRecovery, onOpenDiagnostics, onOpenHosts }: {
   active?: boolean
   onOpenRecovery?: () => void
+  onOpenDiagnostics?: () => void
   onOpenHosts?: () => void
   copyPathsAsAbsolute: boolean | undefined
   onSave: (value: GeneralSettingsValues, expected: GeneralSettingsValues) => Promise<void>
@@ -66,7 +66,9 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
         <dl>
           <div>
             <dt data-settings-field="local-data"><SemanticIcon name="object.folder" size={16} aria-hidden="true" />Local data</dt>
-            <dd>Workspace configuration is saved on this Mac.</dd>
+            <dd>Workspace configuration is saved on this Mac.
+              {onOpenDiagnostics && <Button type="button" onClick={onOpenDiagnostics}>Open Diagnostics &amp; recovery</Button>}
+            </dd>
           </div>
           <div>
             <dt data-settings-field="session-recovery"><SemanticIcon name="object.session-recovery" size={16} aria-hidden="true" />Session recovery</dt>
@@ -81,7 +83,6 @@ export function GeneralSettingsPane({ active = false, copyPathsAsAbsolute, onSav
             </dd>
           </div>
         </dl>
-        <RecoveryRetentionSettings active={active} />
       </section>
       <SettingsRuntimeVersions active={active} />
       <div className="settings-diagnostics" data-settings-field="crash-log">

@@ -9,6 +9,7 @@ import { browserProfilesSettingsModule } from './modules/browser-profiles'
 import { capsuleSettingsModule } from './modules/capsule'
 import { browserAgentControlSettingsModule } from './modules/browser-agent-control'
 import { generalSettingsModule } from './modules/general'
+import { diagnosticsRecoverySettingsModule } from './modules/diagnostics-recovery'
 import { keyboardShortcutsSettingsModule } from './modules/keyboard-shortcuts'
 import { agentsSettingsModule } from './modules/agents'
 import { promptsSettingsModule } from './modules/prompts'
@@ -48,6 +49,7 @@ export const settingsModules = [
   capsuleSettingsModule,
   browserAgentControlSettingsModule,
   generalSettingsModule,
+  diagnosticsRecoverySettingsModule,
   keyboardShortcutsSettingsModule,
   messageToolSettingsModule,
   a2aSettingsModule,

@@ -86,6 +86,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const restoreResultFocus = useRef(false)
   const [showResults, setShowResults] = useState(false)
   const [destination, setDestination] = useState<{ section: SettingsPageId; target?: string; route: object; request: SettingsNavigationRequest } | null>(null)
+  const recoveryOrigin = useRef<SettingsNavigationRequest | null>(null)
   const laterEditorFocus = useRef<typeof destination>(null)
   const [targetIssue, setTargetIssue] = useState('')
   const searching = query.trim().length > 0
@@ -151,6 +152,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   }
 
   function chooseSection(section: SettingsPageId, target?: string, fromSidebar = false, hostId?: string, revealTarget = false): void {
+    if (section !== 'diagnostics-recovery' || fromSidebar) recoveryOrigin.current = null
     const field = target ?? (section === 'hosts' ? 'mesh-paths' : section === 'agents' ? 'executors' : undefined)
     const request = normalizeSettingsNavigationRequest({ section, field, hostId }, config?.hosts ?? [])
     setActive(request.section)
@@ -177,6 +179,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   }
 
   useLayoutEffect(() => {
+    recoveryOrigin.current = null
     searchOrigin.current = null
     searchResultOrigin.current = null
     restoreResultFocus.current = false
@@ -330,11 +333,18 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     const paneVisible = visible && active === pane && !(searching && showResults)
     const paneNavigationRequest = destination?.route === route && destination.section === pane ? destination.request
       : normalizedNavigationRequest?.section === pane ? normalizedNavigationRequest : undefined
+    const origin = pane === 'diagnostics-recovery' ? recoveryOrigin.current : null
     return <div key={pane} className="settings-content__scroll" data-settings-pane={pane} hidden={!paneVisible} inert={!paneVisible}>
       {paneVisible && searching ? <div className="settings-search-return"><Button type="button" onClick={returnToSearchResults}>Search results</Button><span>“{query}”</span>{targetIssue ? <span role="status">{targetIssue}</span> : null}</div>
         : paneVisible && targetIssue ? <p className="settings-target-issue" role="status" data-settings-target-issue>{targetIssue}</p> : null}
       <SettingsDetailHeadingContext.Provider value={paneVisible ? reportDetail : undefined}>
-        <Pane config={config} onClose={onClose} onNavigate={(section, field, hostId) => chooseSection(section, field, false, hostId)} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
+        <Pane config={config} onClose={onClose} onReturnToEdit={origin ? () => chooseSection(origin.section, origin.field, false, origin.hostId) : undefined}
+          onNavigate={(section, field, hostId) => {
+            if (section === 'diagnostics-recovery' && pane !== section) recoveryOrigin.current = {
+              ...paneNavigationRequest, section: pane, field: field ?? paneNavigationRequest?.field,
+            }
+            chooseSection(section, section === 'diagnostics-recovery' ? undefined : field, false, hostId)
+          }} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
       </SettingsDetailHeadingContext.Provider>
     </div>
   }

@@ -35,7 +35,7 @@ function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSetting
   return retained({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
 }
 
-type EditorProps = { active: boolean; recoveryInNode?: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
+type EditorProps = { active: boolean; recoveryInNode?: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; onStorageRecovery?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
 
 export function MeshNetworkSettings(props: EditorProps) {
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId) ?? undefined
@@ -56,9 +56,10 @@ export function MeshNetworkSettings(props: EditorProps) {
   }</MeshOperatorTarget>
 }
 
-function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
+function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, onStorageRecovery, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
   const [settings, setSettings] = useState<MeshNetworkSettings>(), [networkSnapshot, setSnapshot] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState(''), [networkIssue, setNetworkIssue] = useState(''), [notice, setNotice] = useState('')
+  const [storageIssue, setStorageIssue] = useState(false)
   const linkSection = useRef<HTMLDivElement>(null)
   const approvalSection = useRef<HTMLDetailsElement>(null)
   const [saving, setSaving] = useState(false), [reading, setReading] = useState(false), [newer, setNewer] = useState<MeshNetworkSettings>()
@@ -169,31 +170,37 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   async function save(connection?: { form: MeshForm; gatewayCode?: string; peerApproval?: string }) {
     const baseline = connection ? settings : saved
     if (!baseline || !form || saving || pending || (!connection && newer) || editIssue) return
-    let sent = false, operationId = ''
+    let sent = false, savingDraft = false, operationId = ''
+    setStorageIssue(false)
     setIssue(''); setNotice(''); setSaving(true); reader.current?.abort(); ++readEpoch.current
     try {
       const submittedForm = connection?.form ?? form
       const configuration = meshConfiguration(submittedForm, baseline.configuration, settings?.identity ?? undefined), runtimeId = baseline.owner.runtimeId
       operationId = mintObjectId()
+      savingDraft = true
       await updateMeshSettingsDraft(runtimeId, value => {
         if (value?.pending) throw new Error('A Mesh save is already being checked. Continue with that save first.')
         return { ...value, baseline: value?.baseline ?? baseline, form: value?.form ?? form,
           pending: { operationId, expectedRevision: baseline.revision, submitted: configuration, submittedForm, phase: 'in-flight',
             ...(connection?.gatewayCode ? { gatewayCode: connection.gatewayCode } : {}), ...(connection?.peerApproval ? { peerApproval: connection.peerApproval } : {}) } }
       }, true)
+      savingDraft = false
       sent = true
       const result = await api.mesh.call('settings.mesh.configure', { ...destination, expectedRevision: baseline.revision, operationId, configuration }, { expectedOwner: settings!.owner, ...(separateRuntimeId ? { separateRuntimeId } : {}) })
       if (result.settings.owner.runtimeId !== runtimeId) throw new Error('Mesh save returned another Runtime. The original request is retained.')
       if (result.diskDurability !== 'confirmed') throw new Error('The original Mesh disk acknowledgement is unknown. Inspect this save before trying again.')
+      savingDraft = true
       await updateMeshSettingsDraft(runtimeId, value => {
         if (value?.pending?.operationId !== operationId) return value
         return confirmMeshDraft(value, result.settings)
       }, true)
+      savingDraft = false
       current.current = result.settings; setSettings(result.settings); setNotice('Mesh settings saved')
       const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, runtimeId)
       setNewer(!join && held && held.baseline.revision !== result.settings.revision ? result.settings : undefined)
       if (visible.current) void inspectNetwork()
     } catch (cause) {
+      if (savingDraft) setStorageIssue(true)
       const failure = cause as { code?: string; controlFailure?: { disposition?: string } }
       const notApplied = !sent || failure?.controlFailure?.disposition === 'not_applied'
       if (operationId) await updateMeshSettingsDraft(baseline.owner.runtimeId, value => {
@@ -246,6 +253,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   }, [active, operatorRequest, Boolean(settings)])
   const conflict = newer ? <div className="mesh-conflict" role="alert"><span>The saved version changed. Your edit is retained.</span><button className="small-button" onClick={() => void resolveDraft(false)}>Use saved</button><button className="small-button" onClick={() => void resolveDraft(true)}>Keep my draft</button></div> : null
   const pendingAction = pending ? <div className="mesh-pending"><button className="small-button" disabled={saving || reading} onClick={() => void inspect(pending.operationId)}>Inspect original save</button><code>{pending.operationId}</code></div> : null
+  const diagnoseStorage = storageIssue && issue && onStorageRecovery ? <Button type="button" onClick={onStorageRecovery}>Open Diagnostics &amp; recovery</Button> : null
 
   if (join) return <>
     {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group) ?
@@ -258,6 +266,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
     preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}
     onOriginalIdentity={() => setAuthoredWorkbench({ meshGatewayRuntimeId: null })} />
+    {diagnoseStorage}
   </>
 
   return <div className="mesh-network-settings" data-mesh-settings data-settings-field="mesh-configuration"
@@ -313,6 +322,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       </section>}
       {conflict}
       <SettingsSaveBar save={{ state: issue || editIssue ? 'error' : saving ? 'saving' : notice ? 'saved' : 'idle', error: issue || editIssue, saving }} dirty={dirty || Boolean(pending)} label="Save Mesh settings" scopeLabel="Mesh" onSave={() => void save()} blocked={pending ? 'Inspect the original save first' : newer ? 'Review the current saved version' : editIssue || undefined} />
+      {diagnoseStorage}
       {!pending?.peerApproval ? pendingAction : null}
       {notice ? <p role="status" className="mesh-network-notice">{notice}</p> : null}
     </> : null}

@@ -92,6 +92,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     </section> : null}
     <div hidden={!showJoin} inert={!showJoin} className="cluster-panel">
       {showJoin || visited.has('mesh-join') ? <MeshNetworkSettings join active={active && showJoin}
+        onStorageRecovery={() => onNavigate('diagnostics-recovery', 'mesh-join')}
         onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')} onManage={() => onNavigate('network-node', gatewaySettingsField(separateRuntimeId))} /> : null}
     </div>
     {showShare ? <section className="cluster-panel cluster-task-content" data-settings-field="mesh-share">

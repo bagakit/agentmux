@@ -86,6 +86,7 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
           publishing: <NetworkNodeSettingsPane {...props} active={active && shown} navigationRequest={request} />,
           'mesh-configuration': <div data-settings-field={request?.field?.startsWith(separateGatewayPrefix) ? request.field : 'mesh-separate-gateway'}>
             <MeshNetworkSettings active={active && shown} operatorRequest={request} recoveryInNode
+              onStorageRecovery={() => onNavigate('diagnostics-recovery', nodeTab(request?.field) === 'mesh-configuration' ? request?.field : 'mesh-configuration')}
               onSelectDevice={(hostId, separateRuntimeId) => onNavigate('network-node', gatewaySettingsField(separateRuntimeId), hostId)}
               onConnections={() => onNavigate('network-node', 'mesh-devices')}
               onJoin={() => onNavigate('remote-execution', 'mesh-join')}
