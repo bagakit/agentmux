@@ -6,6 +6,7 @@ import { NativeSelect, SearchInput } from '@agentmux/client-ui/input'
 import type { HostConfig } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
+import { matchesProvider } from './provider-search'
 import { ProviderObservations, useProviderObservations, type ProviderObservationSnapshot } from './ProviderObservations'
 
 type Fact = {
@@ -135,7 +136,7 @@ export function ProviderComparisonPane({ hosts, active, destination, onExecutors
   const selectedOnly = selection.only && selectedCount > 0
   const needle = query.trim().toLowerCase()
   const visibleEntries = entries.filter(entry => (!selectedOnly || selection.ids.has(entry.id)) &&
-    [entry.label, entry.id, entry.executable].some(value => value.toLowerCase().includes(needle)))
+    matchesProvider(entry, needle))
   const maintenanceControl = active && host ? maintenance?.(host) : null
 
   function toggleSelection(id: string, checkbox: HTMLInputElement) {

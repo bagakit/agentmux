@@ -104,7 +104,10 @@
 .settings-provider-catalog { flex: none; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line-soft); }
 .settings-provider-catalog__header { display: flex; align-items: center; gap: var(--sp-4); min-height: 24px; }
 .settings-provider-catalog__header strong { font-size: var(--fs-body); font-weight: 550; }
-.settings-provider-catalog__header > span { flex: 1; color: var(--text-3); font-size: var(--fs-meta); }
+.settings-provider-catalog__header > .ui-search-field { flex: 0 1 250px; min-width: 0; margin-left: auto; }
+.settings-provider-catalog__header input { font-size: var(--fs-body); }
+.settings-provider-catalog[data-filtering] .settings-resource-row__text small { display: block; }
+.settings-provider-catalog .settings-resource-library__list:empty { flex: none; padding: 0; }
 .settings-provider-metadata { color: var(--text-3); font-size: var(--fs-meta); }
 .settings-provider-metadata > summary { display: flex; align-items: center; gap: var(--sp-4); width: fit-content; cursor: pointer; }
 .settings-provider-metadata > summary::before { content: '›'; }

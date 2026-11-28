@@ -49,9 +49,10 @@ export function SettingsResourceLibrary({ label, items: projection, selectedId, 
   }, [layout, items])
   const scrollable = layout === 'horizontal' && (overflow.previous || overflow.next)
   const scrollPage = (direction: number) => list.current?.scrollBy({ left: direction * list.current.clientWidth * .75, behavior: 'instant' })
-  useEffect(() => setFocusedId(selectedId), [selectedId])
+  const filteringRow = layout === 'horizontal' && !!query.trim()
+  useEffect(() => setFocusedId(selectedId), [selectedId, filteringRow])
   useEffect(() => {
-    if (layout !== 'horizontal') return
+    if (layout !== 'horizontal' || filteringRow) return
     const reveal = () => {
       const row = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-resource-row]') ?? [])]
         .find((element) => element.dataset.resourceRow === selectedId)
@@ -61,7 +62,7 @@ export function SettingsResourceLibrary({ label, items: projection, selectedId, 
     const observer = new ResizeObserver(reveal)
     observer.observe(list.current!)
     return () => observer.disconnect()
-  }, [layout, selectedId])
+  }, [layout, selectedId, filteringRow])
   useEffect(() => {
     if (!focusRequest) return
     const row = [...(list.current?.querySelectorAll<HTMLButtonElement>('[data-resource-row]') ?? [])]

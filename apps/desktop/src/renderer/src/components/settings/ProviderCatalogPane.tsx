@@ -1,3 +1,6 @@
+import { useRef, useState } from 'react'
+import { SearchInput } from '@agentmux/client-ui/input'
+import { matchesProvider } from './provider-search'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import { AgentProviderIcon, agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
@@ -16,22 +19,54 @@ export function ProviderCatalogPane({ entries, read, executorCounts, selectedId,
   onSelect: (id: string | null) => void
   onRefresh: () => void
 }) {
-  const provider = entries.find(entry => entry.id === selectedId)
-  const ids = [...new Set([...entries.map(entry => entry.id), ...Object.keys(executorCounts)])]
+  const [query, setQuery] = useState('')
+  const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const needle = query.trim().toLowerCase()
+  const catalog = new Map(entries.map(entry => [entry.id, entry]))
+  const provider = selectedId === null ? undefined : catalog.get(selectedId)
+  const ids = new Set([...catalog.keys(), ...Object.keys(executorCounts)])
+  const visible = [...ids].map(id => catalog.get(id) ?? { id, label: agentProviderLabel(id), executable: '' })
+    .filter(entry => !needle || matchesProvider(entry, needle))
   const loading = read.state === 'loading'
-  return <section className="settings-provider-catalog" aria-label="Provider catalog">
+  function select(id: string) {
+    const next = id === 'providers:all' ? null : id.slice('provider:'.length)
+    if (query) {
+      setQuery('')
+      setFocusRequest({ id })
+    }
+    if (!query || next !== selectedId) onSelect(next)
+  }
+  return <section className="settings-provider-catalog" aria-label="Provider catalog" data-filtering={needle ? true : undefined} onKeyDown={event => {
+    if (event.key === 'Escape' && query) {
+      event.preventDefault()
+      event.stopPropagation()
+      setQuery('')
+      search.current?.focus()
+    }
+  }}>
     <header className="settings-provider-catalog__header">
       <strong>Provider</strong>
-      <span>Filter your saved executors.</span>
+      <SearchInput ref={search} aria-label="Filter providers" placeholder="Name or command" clearLabel="Clear provider filter"
+        value={query} onValueChange={setQuery} onKeyDown={event => {
+          if (!needle || (event.key !== 'ArrowDown' && event.key !== 'Enter')) return
+          event.preventDefault()
+          const first = visible[0]
+          if (!first) return
+          const id = `provider:${first.id}`
+          if (event.key === 'Enter' && visible.length === 1) select(id)
+          else setFocusRequest({ id })
+        }} />
       <button type="button" className="icon-button" disabled={loading} aria-label={read.state === 'error' ? 'Retry providers' : 'Refresh providers'} title={read.state === 'error' ? 'Retry providers' : 'Refresh providers'} onClick={onRefresh}>
         {loading ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionRefreshIcon size={13} />}
       </button>
     </header>
     <SettingsResourceLibrary label="Providers" layout="horizontal" selectedId={selectedId === null ? 'providers:all' : `provider:${selectedId}`}
-      onSelect={id => onSelect(id === 'providers:all' ? null : id.slice('provider:'.length))} focusRequest={null}
+      onSelect={select} focusRequest={focusRequest} query={query}
       items={[
-        { id: 'providers:all', name: 'All providers', detail: 'All global executor templates', mark: <ThemeObjectAgentIcon size={16} />, status: <span>{Object.values(executorCounts).reduce((sum, count) => sum + count, 0)}</span> },
-        ...ids.map(id => ({ id: `provider:${id}`, name: entries.find(entry => entry.id === id)?.label ?? agentProviderLabel(id), detail: id,
+        ...(!needle ? [{ id: 'providers:all', name: 'All providers', detail: 'All global executor templates', mark: <ThemeObjectAgentIcon size={16} />, status: <span>{Object.values(executorCounts).reduce((sum, count) => sum + count, 0)}</span> }] : []),
+        ...visible.map(({ id, label, executable }) => ({ id: `provider:${id}`, name: label,
+          detail: executable && executable !== id ? `${id} · ${executable}` : id,
           mark: <AgentProviderIcon providerId={id} size={18} />, status: <span>{executorCounts[id] ?? 0}</span> }))
       ]} />
     {read.state === 'error' ? <div className="settings-provider-catalog__notice" role="alert"><strong>Provider lookup failed</strong><p>{read.error}</p><small>Your saved executors and drafts are unchanged.{entries.length ? ' The last received providers remain available.' : ' Retry to load provider choices.'}</small></div> : null}
