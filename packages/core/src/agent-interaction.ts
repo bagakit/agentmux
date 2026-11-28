@@ -211,6 +211,11 @@ function serializedInput(value: unknown): string | undefined {
   return Buffer.byteLength(text) <= MAX_TEXT_BYTES ? text : undefined
 }
 
+export function normalizePermissionToolDescription(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 240 || /[\p{Cc}\u2028-\u202e\u2066-\u2069]/u.test(value)) return undefined
+  return value.trim() || undefined
+}
+
 function parseQuestion(value: unknown, index: number): AgentMuxQuestion | null {
   const source = record(value)
   if (!source || source.multiSelect === true) return null
@@ -286,6 +291,8 @@ export function normalizeTerminalInteraction(
   // Only the exact Provider's normalized lifecycle may establish a permission request.
   if (lifecycleEvent === 'permission-request') {
     const toolInput = serializedInput(toolFields.toolInput)
+    const toolDescription = toolInput === undefined ? undefined : normalizePermissionToolDescription(toolFields.permissionDescription)
+    const toolInputShape = toolDescription && toolDescription === toolFields.permissionDescription ? toolFields.permissionInputShape : undefined
     const nativeToolCallId = toolFields.reportedToolCallId ?? resolvedToolCallId
     return {
       kind: 'permission',
@@ -305,6 +312,8 @@ export function normalizeTerminalInteraction(
       })),
       ...(toolName ? { toolName } : {}),
       ...(toolInput !== undefined ? { toolInput } : {}),
+      ...(toolDescription === undefined ? {} : { toolDescription }),
+      ...(toolInputShape === undefined ? {} : { toolInputShape }),
       evidence: {
         source: 'native-hook',
         observedAt,

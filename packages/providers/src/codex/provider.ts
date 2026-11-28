@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path'
 import { CODEX_LAUNCH_OPTIONS } from './launch-options.js'
 import { CODEX_USAGE_CAPABILITY } from './usage.js'
 import type { createCodexLaunchHooks } from './launch-hooks.js'
-import type { ProviderHookServices } from '../hook-services.js'
+import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
 
 type CodexToolInvocation = { nativeSessionId: string; nativeToolCallId: string; nativeTurnId?: string;
   nativeTranscriptPath?: string; toolName: string; toolInput: string; ambiguous?: true }
@@ -25,7 +25,7 @@ export function codexProvider({ buildPromptInputPayload, formatHookToolOutput, h
   }
 ) {
   function codexToolFields(eventName: string, payload: Readonly<Record<string, unknown>>) {
-    if (eventName === 'PermissionRequest') return hookToolFields(payload.tool_name, payload.tool_input)
+    if (eventName === 'PermissionRequest') return bashPermissionFields(hookToolFields(payload.tool_name, payload.tool_input))
     if (eventName !== 'PreToolUse' && eventName !== 'PostToolUse') return {}
     return hookToolFields(payload.tool_name, payload.tool_input, payload.tool_use_id)
   }

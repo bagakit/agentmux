@@ -1,13 +1,28 @@
 import { dequal } from 'dequal'
 import type { AgentMuxAgentInteractionInput } from "./client-contract.js";
-import type { AgentMuxInteractionOperationReceipt, AgentMuxInteractionRequest, AgentMuxPendingInteraction } from './types.js'
+import type { AgentMuxInteractionOperationReceipt, AgentMuxInteractionRequest, AgentMuxPendingInteraction, AgentMuxPermissionRequest } from './types.js'
 
-/** Mutable dispatch observations never change the original request's semantic identity. */
+/** Show the original command directly only if both confirmed fields exactly account for the original input. */
+export function agentPermissionDisplayCommand(request: AgentMuxPermissionRequest): string | undefined {
+  if (request.toolInputShape !== 'command-and-description' || !request.toolInput || !request.toolDescription) return undefined
+  try {
+    const original: unknown = JSON.parse(request.toolInput)
+    if (original && typeof original === 'object' && 'command' in original && typeof original.command === 'string' &&
+        original.command.trim() && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u.test(original.command) &&
+        'description' in original && original.description === request.toolDescription && Object.keys(original).length === 2 &&
+        JSON.stringify(original) === request.toolInput) return original.command
+  } catch { /* The exact original input remains readable without the display shape. */ }
+  return undefined
+}
+
+/** Dispatch observations and optional display text cannot change the original reply target. */
 export function agentInteractionRequestTarget(request: AgentMuxInteractionRequest): AgentMuxInteractionRequest {
   const { responseUnavailableReason: _reason, ...target } = request
-  if (target.kind !== 'permission' || !target.permissionHook) return target
-  const { response: _response, closed: _closed, nativeTurnEnded: _ended, ...hook } = target.permissionHook
-  return { ...target, permissionHook: hook }
+  if (target.kind !== 'permission') return target
+  const { toolDescription: _description, toolInputShape: _shape, ...permission } = target
+  if (!permission.permissionHook) return permission
+  const { response: _response, closed: _closed, nativeTurnEnded: _ended, ...hook } = permission.permissionHook
+  return { ...permission, permissionHook: hook }
 }
 
 /** Compare the original semantic request, independently of mutable dispatch observations. */

@@ -1777,6 +1777,10 @@ export type AgentMuxPermissionRequest = {
   options: AgentMuxPermissionOption[]
   toolName?: string
   toolInput?: string
+  /** Read-only text from the original tool's permission request, excluded from answer matching. */
+  toolDescription?: string
+  /** Provider-declared reading shape for the original Tool input, excluded from answer matching. */
+  toolInputShape?: 'command-and-description'
   evidence: AgentMuxEvidence
 }
 

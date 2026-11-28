@@ -1,4 +1,4 @@
-import type { ProviderHookServices } from '../hook-services.js'
+import { bashPermissionFields, type ProviderHookServices } from '../hook-services.js'
 import { CLAUDE_LAUNCH_OPTIONS } from './launch-options.js'
 import { CLAUDE_USAGE_CAPABILITY } from './usage.js'
 import {
@@ -50,7 +50,8 @@ export function claudeProvider({
       if (eventName === CLAUDE_ASKED_TOOL_END_EVENT) return hookToolFields(payload.tool_name, undefined, payload.tool_use_id)
       if (!['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest'].includes(eventName)) return {}
       // Our native plugin attaches the asked call's own ID to classic PermissionRequest.
-      return hookToolFields(payload.tool_name, payload.tool_input, payload.tool_use_id)
+      const fields = hookToolFields(payload.tool_name, payload.tool_input, payload.tool_use_id)
+      return eventName === 'PermissionRequest' ? bashPermissionFields(fields) : fields
     },
     toolOutcome(eventName: string, payload: Payload) {
       const failed = eventName === 'PostToolUseFailure'

@@ -19,6 +19,13 @@
 .agent-interaction__summary .agent-interaction__status { margin: var(--sp-1) 0 0; }
 .agent-interaction__body { padding: var(--sp-3) var(--sp-2) var(--sp-2); }
 .agent-interaction__tool { margin: 0; color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.agent-interaction__tool-description { display: grid; gap: var(--sp-1); color: var(--text); font-size: var(--fs-body); line-height: 1.45; overflow-wrap: anywhere; }
+.agent-interaction__tool-description > p { margin: 0; }
+.agent-interaction__parameters { margin-top: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); }
+.agent-interaction__parameters > summary { width: fit-content; padding-block: var(--sp-2); cursor: pointer; }
+.agent-interaction__parameters > summary:hover { color: var(--text); }
+.agent-interaction__parameters > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm); }
+.agent-interaction__parameters > pre { margin-top: var(--sp-1); }
 .agent-interaction[data-completed="true"] { padding-block: var(--sp-3); background: var(--surface-1); box-shadow: var(--hl); }
 .agent-interaction[data-completed="true"] .agent-interaction__summary { align-items: center; }
 .agent-interaction[data-completed="true"] .agent-interaction__summary > svg { color: var(--green-text); margin: 0; }

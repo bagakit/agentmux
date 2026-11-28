@@ -47,6 +47,9 @@ export type AgentNativeHookToolFields = {
   toolName?: string
   toolInput?: unknown
   reportedToolCallId?: string
+  /** Readable description carried on this Provider's original permission event. */
+  permissionDescription?: unknown
+  permissionInputShape?: 'command-and-description'
 }
 
 /** Provider protocol facts for the one existing per-Run child roster. Pre-veto callbacks are not ends. */

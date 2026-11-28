@@ -101,6 +101,7 @@
 .mobile-app .mobile-conversation__interaction .agent-interaction__heading strong { font-size: var(--fs-lead); font-weight: 650; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__heading span { font-size: var(--fs-meta); }
 .mobile-app .mobile-conversation__interaction .agent-interaction pre { max-height: 120px; border-radius: var(--mobile-radius); background: var(--mobile-page); font-size: var(--fs-meta); }
+.mobile-app .mobile-conversation__interaction .agent-interaction__parameters > summary { min-block-size: 44px; align-content: center; }
 .mobile-app .mobile-conversation__interaction .agent-interaction__options { gap: var(--sp-3); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__options button { min-height: 48px; padding: 10px 14px; border-radius: var(--mobile-radius); font-size: var(--fs-body); }
 .mobile-app .mobile-conversation__interaction .agent-interaction__actions button { min-height: 44px; border-radius: var(--mobile-radius); }

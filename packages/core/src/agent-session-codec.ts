@@ -7,7 +7,8 @@ import { parseAgentMuxCreationOrigin } from './agent-creation-admission.js'
 import { parseCreationResolution } from './agent-creation-resolution.js'
 import { parseAgentForkSource } from './agent-fork.js'
 import { isAgentHookLifecycleEvent, canonicalHookLifecycleEvent } from './agent-hook-event.js'
-import { normalizeAgentInteractionResponse } from './agent-interaction.js'
+import { normalizeAgentInteractionResponse, normalizePermissionToolDescription } from './agent-interaction.js'
+import { agentPermissionDisplayCommand } from './agent-interaction-state.js'
 import { normalizeNativeSessionId, normalizeNativeTranscriptPath } from './agent-native-locator.js'
 import { validateAgentPromptInputKey, agentPromptInputId, optionalInputEpoch } from './agent-prompt-condition.js'
 import { normalizeAgentContinuityOperation } from './agent-session-recovery/continuity-contract.js'
@@ -379,6 +380,9 @@ export function normalizeAgentInteractionRequest(value: unknown): AgentMuxIntera
         codecEncoder.encode(toolInput).byteLength > MAX_PATH_BYTES || toolInput.includes('\0'))) {
       throw new AgentMuxError('pendingInteraction.request.toolInput is invalid.', 'INVALID_AGENT_SESSION_STORE')
     }
+    const toolDescription = base.evidence.source === 'native-hook' && toolInput !== undefined
+      ? normalizePermissionToolDescription(source.toolDescription) : undefined
+    const toolInputShape = source.toolInputShape === 'command-and-description' ? source.toolInputShape : undefined
     const request: Extract<AgentMuxInteractionRequest, { kind: 'permission' }> = {
       kind: 'permission',
       ...base,
@@ -386,10 +390,13 @@ export function normalizeAgentInteractionRequest(value: unknown): AgentMuxIntera
       options,
       ...(toolName ? { toolName } : {}),
       ...(toolInput !== undefined ? { toolInput } : {}),
+      ...(toolDescription === undefined ? {} : { toolDescription }),
+      ...(toolInputShape === undefined ? {} : { toolInputShape }),
       ...(source.nativeToolCallId === undefined ? {} : {
         nativeToolCallId: string(source.nativeToolCallId, 'pendingInteraction.request.nativeToolCallId')
       })
     }
+    if (toolInputShape && agentPermissionDisplayCommand(request) === undefined) delete request.toolInputShape
     if (source.responseUnavailableReason !== undefined) request.responseUnavailableReason = text(source.responseUnavailableReason, 'pendingInteraction.request.responseUnavailableReason')
     if (source.permissionHook !== undefined) {
       const hook = record(source.permissionHook, 'pendingInteraction.request.permissionHook')

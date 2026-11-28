@@ -1,7 +1,7 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { SemanticIcon } from '../theme/icons.js'
 import { useLayoutEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
-import { agentInteractionOperationReceiptMatches, agentInteractionRequestsMatch } from '@agentmux/core/agent-interaction-state'
+import { agentInteractionOperationReceiptMatches, agentInteractionRequestsMatch, agentPermissionDisplayCommand } from '@agentmux/core/agent-interaction-state'
 import type {
   AgentMuxAgentInteractionInput,
   AgentMuxInteractionRequest,
@@ -24,6 +24,7 @@ const defaultLabels = {
   saved: 'Answer saved · Dispatch not confirmed', awaiting: 'Answer sent · Waiting for confirmation',
   pending: 'Confirmation pending', unavailable: 'Answer unavailable · Check this Session', needed: 'Needs your answer',
   inspect: 'Check original response', details: 'Details', tool: 'Tool', terminal: 'Open terminal',
+  toolDescription: 'From the tool request', originalToolParameters: 'Original parameters',
   retry: 'Choose an option to retry.', cancel: 'Cancel', question: 'Agent question',
   permission: 'Agent permission request', native: 'Agent interaction needs native confirmation'
 }
@@ -204,6 +205,13 @@ export function AgentInteractionCard({
     </div> : null}
   </>
 
+  const toolDescription = request.kind === 'permission' && request.toolDescription ? (
+    <div className="agent-interaction__tool-description">
+      <p className="agent-interaction__tool">{request.toolName ? `${request.toolName} · ` : ''}{labels.toolDescription}</p>
+      <p>{request.toolDescription}</p>
+    </div>
+  ) : null
+
   if (reason && !completed) return (
     <section ref={surfaceRef} className="agent-interaction agent-interaction--native" aria-label={labels.native} data-request-id={request.id}>
       <div className="agent-interaction__native-heading">
@@ -219,7 +227,8 @@ export function AgentInteractionCard({
           <p>{reason}</p>
           {sourceNotice ? <p>{sourceNotice}</p> : null}
           {request.kind === 'permission' ? <>
-            {request.toolName ? <p>{labels.tool}: {request.toolName}</p> : null}
+            {!toolDescription && request.toolName ? <p>{labels.tool}: {request.toolName}</p> : null}
+            {toolDescription}
             {request.toolInput ? <pre>{request.toolInput}</pre> : null}
           </> : request.questions.map(question => (
             <div key={question.id}>
@@ -259,9 +268,11 @@ export function AgentInteractionCard({
     // 分档由取值层算：两个以上肯定答复时它们升进竖排编号列，与 CLI 自己的提示列同形；
     // 否则塌回紧凑动作行。判据与「答的是什么」同住一处，不在这里重算。
     const { choices, allows, rejects, scoped, dismiss } = permissionPlan(request)
+    const command = agentPermissionDisplayCommand(request)
     return card(<>
-        {request.toolName ? <p className="agent-interaction__tool">{labels.tool}: {request.toolName}</p> : null}
-        {request.toolInput ? <pre>{request.toolInput}</pre> : null}
+        {!toolDescription && request.toolName ? <p className="agent-interaction__tool">{labels.tool}: {request.toolName}</p> : null}
+        {toolDescription}
+        {command ? <pre>{command}</pre> : request.toolInput ? <pre>{request.toolInput}</pre> : null}
         {scoped ? (
           <div className="agent-interaction__grants">
             {allows.map(({ option, response }) => (
@@ -308,6 +319,10 @@ export function AgentInteractionCard({
             </button>
           ))}
         </div>
+        {command ? <details className="agent-interaction__parameters">
+          <summary>{labels.originalToolParameters}</summary>
+          <pre>{request.toolInput}</pre>
+        </details> : null}
     </>)
   }
 
