@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, mkdir, open } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxError } from './errors.js'
 
 const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
 
 export async function acquireMeshPeerOwner(networkId: string, authorityPublicKey: string, peerId: string, issuerRuntimeId?: string) {
-  const uid = process.getuid?.()
-  const folder = join('/tmp', 'agentmux-mesh-peer-' + uid)
+  const { uid, homedir } = userInfo()
+  const folder = join(homedir, '.agentmux', 'mesh-peer-owners')
   await mkdir(folder, { recursive: true, mode: 0o700 })
   const info = await lstat(folder)
   if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o077) !== 0)
