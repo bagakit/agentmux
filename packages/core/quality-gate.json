@@ -10,13 +10,15 @@
     "mote-diagnosis-codec": "packages/core/test/mote-chat-diagnosis.test.ts",
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
     "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts",
-    "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts"
+    "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts",
+    "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts"
   },
   "coverage": {
     "performance": [
       "bounded-reading",
       "wire-budget",
-      "input-image-io"
+      "input-image-io",
+      "input-entity-adoption"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -29,5 +31,5 @@
       "reader-release"
     ]
   },
-  "revision": "8f9f3386f4a08daa5bfa531dacf5728f2d5842b06e36b64096a5fe92016ea662"
+  "revision": "33919189469b519851d74fedf63cdb135052d2b0248a2effc34bd4df6bb7e8d9"
 }
