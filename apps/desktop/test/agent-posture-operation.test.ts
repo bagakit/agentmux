@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, AgentProviderRegistry } from '@agentmux/core'
-import { postureChoice, type PostureReceipt, type PostureSet } from '@agentmux/core/agent-posture'
+import { postureChoice, postureControlDigest, type PostureReceipt, type PostureSet } from '@agentmux/core/agent-posture'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -30,7 +30,7 @@ function mountHostRoute(hostId: string, forwardRpc: (method: string, params: unk
   return { bridge, decoy }
 }
 
-it('reads only the original Desktop posture operation after its apply receipt is lost and the workface is rehydrated', async () => {
+it('reads only the original Desktop posture operation after its apply receipt is lost and the workface is rehydrated with a refreshed catalog', async () => {
   const session = composerSession('original-posture-session')
   const control = { ...session.control, hostId: 'original-host-route' }
   const target = {
@@ -41,6 +41,11 @@ it('reads only the original Desktop posture operation after its apply receipt is
     { id: 'baseline', label: 'Baseline' }, { id: 'selected', label: 'Selected' }
   ] }
   const choice = postureChoice(session.providerId, declaration, 'selected')
+  const refreshed = { ...declaration, modes: [{ id: 'baseline', label: 'Updated baseline' }, declaration.modes[1]!] }
+  const sameMode = postureChoice(session.providerId, refreshed, 'selected')
+  const otherMode = postureChoice(session.providerId, refreshed, 'baseline')
+  expect(sameMode.expectedControlDigest).not.toBe(choice.expectedControlDigest)
+  let advertised = declaration
   const tab = createWorkbenchTab('original-posture-tab', {
     kind: 'agent', phase: 'attached', workspaceId: 'workspace', regionId: 'original-posture-region', sessionId: session.id
   })
@@ -54,19 +59,21 @@ it('reads only the original Desktop posture operation after its apply receipt is
   const forwardRpc = vi.fn(async (method: string, params: unknown, _context: unknown) => {
     if (method === 'agent.posture.set') {
       const request = params as PostureSet
-      dispatched.resolve({
+      const receipt: PostureReceipt = {
         action: 'agent-posture', operationId: request.operationId, target: request.target,
         controlId: request.controlId, modeId: request.modeId, actor: { kind: 'user', id: 'private-user' },
         phase: 'settled', outcome: 'applied', diskDurability: 'confirmed', nativeOperationId: 'one-native-write',
         runtime: { runtimeId: target.runtimeId, instanceId: 'runtime-instance', buildIdentity: 'fixture-build', protocolVersion: 1 },
         acknowledgement: { runId: control.run.runId, appliedByteRange: { startByte: 0, endByte: 1 }, acceptedThroughByte: 1 }
-      })
+      }
+      if (request.modeId === otherMode.modeId) return receipt
+      dispatched.resolve(receipt)
       await loseReply.promise
       throw new Error('Original apply reply lost')
     }
     if (method === 'agent.posture.inspect') {
       if (!(params as { operationId?: unknown }).operationId) return {
-        kind: 'declaration', target, control: declaration, controlDigest: choice.expectedControlDigest, currentMode: { status: 'unknown' }
+        kind: 'declaration', target, control: advertised, controlDigest: postureControlDigest(advertised), currentMode: { status: 'unknown' }
       }
       const receipt = await dispatched.promise
       operationReads++
@@ -89,15 +96,24 @@ it('reads only the original Desktop posture operation after its apply receipt is
   expect(saved).toMatchObject({ agentComposerDrafts: drafts, postureOperationIds: expect.any(Object) })
   const rehydrated = useAppStore.persist.getOptions().merge!(structuredClone(saved), { ...initial, sessions, tabs: { [tab.id]: tab } })
   useAppStore.setState(rehydrated, true)
-  await expect(selectMode()).rejects.toThrow('receipt is still unconfirmed')
-  await expect(selectMode()).rejects.toThrow('different mode receipt')
-  await expect(selectMode()).resolves.toBeUndefined()
+  advertised = refreshed
+  const recheck = () => useAppStore.getState().setPosture(control, sameMode)
+  const doubleClick = await Promise.allSettled([recheck(), recheck()])
+  expect(bridge.mock.calls).toEqual([[control, choice, delivered.operationId, 'apply'], [control, sameMode, delivered.operationId, 'inspect']])
+  expect(doubleClick).toEqual(Array.from({ length: 2 }, () => ({ status: 'rejected', reason: expect.objectContaining({ message: expect.stringContaining('receipt is still unconfirmed') }) })))
+
+  await expect(useAppStore.getState().setPosture(control, otherMode)).resolves.toBeUndefined()
+  const otherOperationId = bridge.mock.calls[2]![2]
+  expect(otherOperationId).not.toBe(delivered.operationId)
+  await expect(recheck()).rejects.toThrow('different mode receipt')
+  await expect(recheck()).resolves.toBeUndefined()
 
   expect(bridge.mock.calls).toEqual([
     [control, choice, delivered.operationId, 'apply'],
-    [control, choice, delivered.operationId, 'inspect'],
-    [control, choice, delivered.operationId, 'inspect'],
-    [control, choice, delivered.operationId, 'inspect']
+    [control, sameMode, delivered.operationId, 'inspect'],
+    [control, otherMode, otherOperationId, 'apply'],
+    [control, sameMode, delivered.operationId, 'inspect'],
+    [control, sameMode, delivered.operationId, 'inspect']
   ])
   const localRoute = { hostId: 'local', agentSessionId: control.agentSessionId }
   const transport = { transport: 'unix' }
@@ -107,6 +123,9 @@ it('reads only the original Desktop posture operation after its apply receipt is
     ['agent.posture.set', { target, operationId: delivered.operationId,
       controlId: choice.controlId, modeId: choice.modeId, expectedControlDigest: choice.expectedControlDigest }, transport, undefined],
     ['agent.posture.inspect', exactInspection, transport, undefined],
+    ['agent.posture.inspect', { ...localRoute, expectedRun: control.run }, transport, undefined],
+    ['agent.posture.set', { target, operationId: otherOperationId,
+      controlId: otherMode.controlId, modeId: otherMode.modeId, expectedControlDigest: otherMode.expectedControlDigest }, transport, undefined],
     ['agent.posture.inspect', exactInspection, transport, undefined],
     ['agent.posture.inspect', exactInspection, transport, undefined]
   ])
