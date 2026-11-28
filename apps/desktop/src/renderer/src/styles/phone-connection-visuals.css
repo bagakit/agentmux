@@ -18,6 +18,13 @@
   background: linear-gradient(160deg, var(--green), var(--green-2)); color: var(--surface-0);
   box-shadow: 0 0 0 4px #ffffff, var(--elev-1);
 }
+.phone-link-card[data-state='previous'] .phone-link-card__frame {
+  background: var(--surface-0); border-color: var(--line); box-shadow: var(--elev-1);
+}
+.phone-link-card[data-state='previous'] .phone-link-card__network { flex-wrap: wrap; justify-content: center; }
+.phone-link-card[data-state='previous'] .phone-link-card__network strong {
+  color: var(--amber-text); background: var(--amber-bg); border-radius: 5px; padding: 2px 6px;
+}
 /* A retained owner-issued code stays scannable while its observation refreshes. */
 .phone-link-card[data-state='updating'] .phone-link-card__network { color: var(--text-3); }
 .phone-link-card__network { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; color: var(--text-2); font-size: var(--fs-meta); }

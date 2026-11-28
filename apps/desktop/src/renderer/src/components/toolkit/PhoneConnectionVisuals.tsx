@@ -28,24 +28,25 @@ const networkName = (candidate: LinkCandidate) => candidate.label ?? candidate.i
  * The QR code as the hero of the phone connection: a branded frame with the App mark in the middle and
  * a short reveal when the link changes. The code always encodes the exact owner-issued URL.
  */
-export function PhoneConnectionCard({ url, network, state }: { url: string; network: LinkCandidate | null; state?: 'current' | 'saved' | 'updating' | undefined }) {
+export function PhoneConnectionCard({ url, network, state }: { url: string; network: LinkCandidate | null; state?: 'current' | 'saved' | 'previous' | 'updating' | undefined }) {
   return <figure className="phone-link-card" data-state={state ?? 'current'}>
     <div className="phone-link-card__frame" key={url}>
       <ConnectionLinkCode url={url} />
       <span className="phone-link-card__mark" aria-hidden="true"><BrandIcon size={22} /></span>
     </div>
     <figcaption className="phone-link-card__network">
+      {state === 'previous' && <strong>Previous code</strong>}
       {network ? <><NetworkIcon candidate={network} /><span>{networkName(network)}</span><code>{network.address}</code></> : <code>{new URL(url).host}</code>}
     </figcaption>
   </figure>
 }
 
 /**
- * A segmented choice of this Mac's local-network addresses. Hidden with one address; the Host's
+ * A segmented choice of this Mac's local-network addresses. A single replacement remains selectable. The Host's
  * preferred one carries a Recommended mark. Choosing only changes which address the next link uses.
  */
 export function NetworkChoice({ candidates, value, disabled, onChoose }: { candidates: readonly LinkCandidate[]; value: string | null; disabled?: boolean | undefined; onChoose(address: string): void }) {
-  if (candidates.length < 2) return null
+  if (!candidates.length || candidates.length === 1 && value === candidates[0]!.address) return null
   return <div className="phone-network-choice" role="radiogroup" aria-label="Connection network">
     {candidates.map(candidate => {
       const selected = candidate.address === value

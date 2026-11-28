@@ -22,11 +22,13 @@ type DeviceList = AgentMuxRpcResult<'device.ls'>
 
 export function DeviceManagementSettings({ active }: { active: boolean }) {
   const [list, setList] = useState<DeviceList | null>(null), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false)
-  const [url, setUrl] = useState(''), [readIssue, setReadIssue] = useState('')
+  const [displayed, setDisplayed] = useState<{ url: string; address: string; observedAt: number } | null>(null)
+  const [linkIssue, setLinkIssue] = useState(''), [readIssue, setReadIssue] = useState('')
+  const url = displayed?.url, shown = displayed?.address ?? null
   // The Mac's local-network addresses from the last link read; the chosen one stays until changed.
   const [candidates, setCandidates] = useState<AgentMuxRpcResult<'device.link'>['candidates']>([])
   // `chosen` is the person's explicit pick; `shown` is the address the current link actually uses.
-  const [chosen, setChosen] = useState<string | null>(null), [shown, setShown] = useState<string | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
   const [linkAction, setLinkAction] = useState<'scan' | 'copy' | null>(null)
   const [copyFeedback, setCopyFeedback] = useState<{ deviceId: string; text: string } | null>(null)
   const [refreshing, setRefreshing] = useState(false), [observedAt, setObservedAt] = useState<number | null>(null)
@@ -47,33 +49,38 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
   }, [active])
   // Only an address the person picked is requested again; the Host's own preferred address is never
   // pinned, so a network change that removes it does not make every later refresh fail.
-  const link = async (action: 'scan' | 'copy', picked = chosen) => {
+  const link = async (action: 'scan' | 'copy', request = chosen) => {
     if (pending.current) return
     pending.current = true; setBusy(true); setLinkAction(action); setNotice('')
     const epoch = generation.current
     try {
-      let connectionUrl: string
-      const request = picked && (!candidates.length || candidates.some(candidate => candidate.address === picked)) ? picked : null
-      // A pick can leave this Mac with a network change. Electron IPC keeps only an error's message, so a
-      // failed pick is followed by one read of the default link, which also brings the current candidates;
-      // a pick that is no longer among them is then dropped. Any other failure still reaches the notice below.
+      setChosen(request)
       let result: Awaited<ReturnType<typeof api.deviceManagement.link>>
       try { result = await api.deviceManagement.link(request ? { address: request } : {}) }
       catch (error) {
+        if (epoch !== generation.current) return
         if (!request) throw error
-        result = await api.deviceManagement.link({})
-        if (result.candidates.some(candidate => candidate.address === request)) throw error
+        // IPC may strip error codes. A fresh candidate list can explain the failure,
+        // but its default link does not answer a request for the selected address.
+        const { candidates: current } = await api.deviceManagement.link({})
+        if (epoch !== generation.current) return
+        setCandidates(current)
+        if (current.some(candidate => candidate.address === request)) throw error
+        setLinkIssue(`${request} is no longer available. ${current.length ? 'Choose another network or refresh when it returns.' : 'Reconnect to the network and refresh.'}`)
+        return
       }
       if (epoch !== generation.current) return
-      connectionUrl = result.url; setCandidates(result.candidates)
-      setChosen(request && result.candidates.some(candidate => candidate.address === request) ? request : null)
-      setShown(new URL(result.pageUrl).hostname)
-      if (epoch !== generation.current) return
-      setUrl(connectionUrl)
+      const connectionUrl = result.url, address = new URL(result.pageUrl).hostname
+      setCandidates(result.candidates)
+      if (request && address !== request) {
+        setLinkIssue(`Could not confirm ${request}. Choose a network or refresh to try again.`)
+        return
+      }
+      setDisplayed({ url: connectionUrl, address, observedAt: Date.now() }); setLinkIssue('')
       if (action === 'scan') { setNotice('Scan this code with your phone camera to connect.'); return }
       try { await api.ui.writeClipboardText(connectionUrl); if (epoch === generation.current) setNotice('Link copied. Open it on your phone to connect.') }
       catch { if (epoch === generation.current) setNotice('Could not copy the link. Scan the code or select the full link below.') }
-    } catch (error) { if (epoch === generation.current) setNotice(`Could not read the connection link. Try again. ${presentError(error)}`) }
+    } catch (error) { if (epoch === generation.current) setLinkIssue(`Could not read the connection link. Try again. ${presentError(error)}`) }
     finally { pending.current = false; setBusy(false); setLinkAction(null) }
   }
   const revoke = async (deviceId: string) => {
@@ -98,14 +105,16 @@ export function DeviceManagementSettings({ active }: { active: boolean }) {
       </header>
       <div className="phone-connect-hero__body">
         <div className="phone-connect-hero__code">
-          {url ? <PhoneConnectionCard url={url} network={candidates.find(candidate => candidate.address === shown) ?? null} state={busy ? 'updating' : 'current'} />
+          {url ? <PhoneConnectionCard url={url} network={candidates.find(candidate => candidate.address === shown) ?? null} state={linkIssue ? 'previous' : linkAction ? 'updating' : 'current'} />
             : <button type="button" className="phone-connect-hero__reveal" data-device-action="scan" disabled={busy} onClick={() => { void link('scan') }}>
               {linkAction === 'scan' ? <ThemeStatusLoadingIcon size={28} animation="spin" /> : <ThemeObjectConnectionCodeIcon size={32} strokeWidth={1.4} />}
               <strong>{linkAction === 'scan' ? 'Getting code…' : 'Show connection code'}</strong></button>}
         </div>
         <div className="phone-connect-hero__side">
-          {!devices.length ? <PhoneConnectionSteps /> : <p className="phone-connect-hero__ready">Scan with any phone to add it. {devices.filter(device => device.online === true).length} of {devices.length} online now.</p>}
-          <NetworkChoice candidates={candidates} value={shown} disabled={busy} onChoose={address => { void link('scan', address) }} />
+          {linkIssue ? <p className="device-management__feedback phone-connect-hero__ready" role="status">{linkIssue}
+            {displayed && <> Last checked at {new Date(displayed.observedAt).toLocaleTimeString()}.</>}</p>
+            : !devices.length ? <PhoneConnectionSteps /> : <p className="phone-connect-hero__ready">Scan with any phone to add it. {devices.filter(device => device.online === true).length} of {devices.length} online now.</p>}
+          <NetworkChoice candidates={candidates} value={linkIssue ? null : shown} disabled={busy} onChoose={address => { void link('scan', address) }} />
           {candidates.length > 1 ? <p className="phone-connect-hero__hint">Pick the network your phone is on.</p> : null}
           <div className="settings-pane-toolbar device-management__actions">
             {url ? <Button type="button" variant="primary" data-device-action="scan" disabled={busy} onClick={() => { void link('scan') }}>{linkAction === 'scan' ? <ThemeStatusLoadingIcon size={16} animation="spin" /> : <ThemeActionRefreshIcon size={16} />}{linkAction === 'scan' ? 'Getting code…' : 'Refresh code'}</Button> : null}
