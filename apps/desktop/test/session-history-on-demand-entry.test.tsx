@@ -194,6 +194,49 @@ it('holds no original bodies from an unopened live source and reads its exact sa
   expect(useAppStore.getState().agentComposerDrafts[id]).toBe(DRAFT)
 })
 
+it('keeps the original history gap readable on reopen without retaining its late reply after Review closes', async () => {
+  const h = await coldHistory()
+  const { id, control } = h.original
+  const origin = { workspaceId: h.workspace.id, tabGroupId: 'original-review-group' }
+  const render = (visible: boolean) => act(async () => h.root.render(<SessionResultReview sessionId={id}
+    origin={origin} surfaceAnchor="--originalReview" visible={visible} />))
+  await render(true)
+  await h.button('Review')
+  await h.wait(() => expect(h.element.querySelector(`[title="${URL}"]`)).not.toBeNull())
+
+  const updatedUrl = 'https://after-original-gap.example.test/'
+  await h.store.applyTimelineMutation({ type: 'update', agentSessionId: id, itemId: 'saved-result',
+    updatedAt: NOW + 1, content: 'Original update omitted by the transport' })
+  const commit = await h.store.applyTimelineMutation({ type: 'update', agentSessionId: id, itemId: 'saved-result',
+    updatedAt: NOW + 2, content: `Original updated result ${updatedUrl}` })
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.timeline>>>()
+  h.calls.timeline.mockReturnValueOnce(pending.promise)
+  const saved = await h.store.loadTimeline(id)
+  try {
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: control.hostId, event: {
+      type: 'agent-timeline', agentSessionId: id, sourceHostId: control.hostId, revision: commit.revision,
+      stream: commit.stream, position: commit.position, mutation: commit.mutation,
+      evidence: { source: 'native-hook', observedAt: NOW + 2, run: control.run }
+    } }))
+    expect(h.calls.timeline.mock.calls).toEqual([[control], [control]])
+    await render(false)
+    const closed = useAppStore.getState().timelines[id]
+    expect(closed?.bodyAvailable).toBe(false)
+    await act(async () => pending.resolve(saved))
+    expect(useAppStore.getState().timelines[id], 'a display gap must not retain late bodies after the last reader closes').toBe(closed)
+
+    await render(true)
+    await h.button('Review')
+    await h.wait(() => expect(h.element.querySelector(`[title="${updatedUrl}"]`)).not.toBeNull())
+    expect(h.calls.timeline.mock.calls).toEqual([[control], [control], [control]])
+    expect(useAppStore.getState().sessions[0]?.control).toBe(control)
+    expect(useAppStore.getState().agentComposerDrafts[id]).toBe(DRAFT)
+    expect(useAppStore.getState().timelines[h.other.id]).toBeUndefined()
+  } finally {
+    pending.resolve(saved)
+  }
+})
+
 it('a visible original restore stage reads one bounded captured recap when its native excerpt is unavailable', async () => {
   const h = await coldHistory()
   const readCaptured = vi.spyOn(api.sessions, 'readHistory')

@@ -364,7 +364,7 @@ it.each(['original-runtime', undefined])('retains the higher revision when its s
   expect(history()).toBe(cached)
 })
 
-it.each(['success', 'failure'] as const)('lets an actual Runtime gap reconcile on the trailing read after observation %s', async outcome => {
+it.each(['success', 'failure'] as const)('lets an actual Runtime gap reconcile after the reader closes and the first observation ends in %s', async outcome => {
   const original = session(), { agentSessionId, hostId, run } = original.control
   const queue = [
     { operationId: 'captured', runId: run.runId, text: 'Captured intent', status: 'queued' as const },
@@ -376,6 +376,8 @@ it.each(['success', 'failure'] as const)('lets an actual Runtime gap reconcile o
   const timeline = vi.spyOn(api.sessions, 'timeline').mockResolvedValue(retained)
     .mockReturnValueOnce(first.promise).mockReturnValueOnce(trailing.promise)
   useAppStore.setState({ sessions: [original], agentSteerQueues: { [presentationId]: queue }, flushAgentSteerQueue })
+  const close = state().observeTimeline(presentationId, original.control)
+  consumers.push(close)
   const observation = observe()
   const gapItem: AgentTimelineItem = { ...retained.items[0]!, id: 'missing-captured-page' }
   state().applyEvent({ type: 'core', hostId, event: { type: 'agent-timeline', agentSessionId, sourceHostId: hostId,
@@ -383,6 +385,7 @@ it.each(['success', 'failure'] as const)('lets an actual Runtime gap reconcile o
 
   try {
     expect(timeline).toHaveBeenCalledTimes(1)
+    close()
     if (outcome === 'success') first.resolve(retained)
     else first.reject(new Error('Current Run history is temporarily unavailable'))
     await vi.waitFor(() => expect(timeline).toHaveBeenCalledTimes(2))
@@ -395,6 +398,7 @@ it.each(['success', 'failure'] as const)('lets an actual Runtime gap reconcile o
     await observation
     expect(state().agentSteerQueues[presentationId]).toEqual(queue.slice(1))
     expect(flushAgentSteerQueue).toHaveBeenCalledExactlyOnceWith(presentationId)
+    expect(state().sessions[0]?.control).toBe(original.control)
   } finally {
     first.resolve(retained)
     trailing.resolve(retained)

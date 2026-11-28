@@ -311,6 +311,37 @@ it('coalesces a reconnect with an exact in-flight observation and still checks t
   expect(useAppStore.getState().timelines[original.id]).toEqual(newer)
 })
 
+it.each(['reader', 'explicit refresh'] as const)('skips the reconnect follow-up when the in-flight history loses its last reader after a $0 starts it', async initialRead => {
+  const original = agent('observed-before-close', 'local', 'exact-session-before-close')
+  const { histories, reconciled } = harness([original])
+  const pending = deferred<AgentTimelineSnapshot>()
+  const earlier = timeline(original.control, 'The original in-flight history')
+  const newer = { ...timeline(original.control, 'The exact saved history after reconnect'), revision: 2 }
+  const history = vi.spyOn(api.sessions, 'timeline').mockReturnValueOnce(pending.promise).mockResolvedValue(newer)
+  if (initialRead === 'explicit refresh') void useAppStore.getState().resyncTimeline(original.id, { observationOnly: true })
+  const close = useAppStore.getState().observeTimeline(original.id, original.control)
+  consumers.push(close)
+  const observation = useAppStore.getState().resyncTimeline(original.id, { observationOnly: true })
+
+  restore(original.hostId)
+  try {
+    await vi.waitFor(() => expect(reconciled).toHaveBeenCalledOnce())
+    expect(histories).not.toHaveBeenCalled()
+    close()
+    pending.resolve(earlier)
+    await observation
+    expect(history, 'reconnect must not re-read after the last reader closes').toHaveBeenCalledExactlyOnceWith(original.control)
+    expect(useAppStore.getState().timelines[original.id]).toEqual(initialRead === 'reader' ? undefined : earlier)
+
+    observe(original)
+    await vi.waitFor(() => expect(useAppStore.getState().timelines[original.id]).toEqual(newer))
+    expect(history.mock.calls).toEqual([[original.control], [original.control]])
+  } finally {
+    pending.resolve(newer)
+    await observation
+  }
+})
+
 it('uses one exact read when the same cut has a reconnect and a timeline gap', async () => {
   const original = agent('buffered-original')
   const { histories } = harness([original])
