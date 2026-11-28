@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { compactReferenceId } from '@agentmux/client-ui/display-name'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { matchesGoalPlanReviewInput, parseGoalPlanReviewInput, type GoalPlanReview, type GoalPlanReviewInput } from '@agentmux/demand/goal-plan'
-import { delegationWorkerHostId, type DemandDelegation } from '@agentmux/demand/delegations'
+import { delegationWorkerHostId, type DemandDelegation, type GoalWorkflowReviewIssue } from '@agentmux/demand/delegations'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { DemandProjection } from '../lib/global-demand-board'
 import { api } from '../lib/api'
@@ -11,6 +11,7 @@ import { useGoalAgentName } from '../lib/goal-discussion-recipient'
 import type { GoalPlanNodeView } from './GoalPlanGraph'
 import { GoalEvidence } from './GoalEvidence'
 import { GoalPlanThread } from './GoalPlanThread'
+import { SettingsNavigation } from './SettingsNavigation'
 import type { GoalPlanReviewDraft as RetainedGoalPlanReviewDraft } from '../lib/goal-edit-drafts'
 
 /** UI draft only. The original Goal owner alone stores and derives review facts. */
@@ -40,6 +41,21 @@ function PreviousAttemptAuthor({ attempt }: { attempt: DemandDelegation }) {
   return <h4>{name ?? `Agent · ${compactReferenceId(attempt.workerAgentSessionId)}`}</h4>
 }
 
+const reviewIssueReasons: Record<GoalWorkflowReviewIssue, string> = {
+  'configuration-unavailable': 'Workflow settings were unavailable.',
+  'reviewer-incomplete': 'The reviewer’s identity was incomplete.',
+  'reviewer-is-worker': 'The selected reviewer submitted this report.'
+}
+
+function ManualReviewNotice({ issue }: { issue: GoalWorkflowReviewIssue }) {
+  const navigation = useContext(SettingsNavigation)
+  return <div className="goal-delivery__manual" data-goal-workflow-review={issue}>
+    <p role="status"><strong>Report saved · Automatic review not scheduled</strong>
+      {reviewIssueReasons[issue]} Record an independent review below.</p>
+    {navigation ? <Button onClick={() => navigation.open('goals', undefined, 'goal-workflow-reviewer')}>Set reviewer for future reports</Button> : null}
+  </div>
+}
+
 /** Human review reaches the existing public owner; no command is executed here. */
 export function GoalPlanDelivery({ demand, item, historical, author, context, draft, onDraft, previousDrafts, onReadGoal, onConfirmed }: { demand: DemandProjection; item: GoalPlanNodeView; historical: boolean; author: ReactNode; context: ReactNode;
   draft?: GoalPlanReviewDraft | undefined; onDraft(value: GoalPlanReviewDraft): void; previousDrafts: Readonly<Record<string, GoalPlanReviewDraft>>; onReadGoal(): void; onConfirmed(request: NonNullable<GoalPlanReviewDraft['request']>): void }) {
@@ -53,7 +69,8 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
     if (recorded && request) onConfirmed(request)
   }, [recorded, request, onConfirmed])
   if (!delegation || !report) return null
-  const workflowReview = !historical && item.state === 'review' && delegation.collection?.workflowReview
+  const collection = !historical && item.state === 'review' ? delegation.collection : undefined
+  const workflowReview = collection?.workflowReview
     ? demand.delegationObservations?.find(observation => observation.operationId === delegation.operationId)?.workflowReview : undefined
   const previous = historical ? [] : (demand.delegations ?? []).filter(attempt => attempt.planNodeId === item.node.id && attempt.operationId !== delegation.operationId)
   async function submit(verdict?: GoalPlanReviewInput['verdict']) {
@@ -104,6 +121,7 @@ export function GoalPlanDelivery({ demand, item, historical, author, context, dr
     </div> : null}
     {acknowledged ? <p ref={receipt} tabIndex={-1} role="status" className="goal-delivery__receipt">Review saved · {recorded?.verdict === 'pass' ? 'Node passed' : 'Changes requested'}. Goal acceptance remains separate.</p> : null}
     {!historical && item.state === 'review' || request ? <div className="goal-delivery__review" aria-label="Independent node review">
+      {collection?.workflowReviewIssue && !request ? <ManualReviewNotice issue={collection.workflowReviewIssue} /> : null}
       {workflowReview ? <p className={workflowReview.state === 'confirmed' ? 'goals-caption' : 'goals-service'} role="status"
         data-goal-workflow-review={workflowReview.state}>{workflowReview.reason}</p> : null}
       {!acknowledged && request ? <div className="goals-service" role="status">

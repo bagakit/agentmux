@@ -40,7 +40,8 @@ export function goalDelegationRows(goal: Pick<DemandRecord, 'delegations' | 'del
       if (ticketState === 'unknown') return { ...original, state: 'unknown', next: 'Ticket state unconfirmed', replyMessageId: delegation.collection.replyMessageId }
       const accepted = goal.grounding?.acceptedAt != null && goal.grounding.submissionId === delegation.collection.groundingSubmissionId
       const review = observation?.workflowReview?.state
-      const next = review === 'confirmed' ? 'Collected · Awaiting independent verdict'
+      const next = ticketState === 'review' && delegation.collection.workflowReviewIssue ? 'Collected · Manual review needed'
+        : review === 'confirmed' ? 'Collected · Awaiting independent verdict'
         : review === 'prepared' ? 'Collected · Reviewer input pending' : review === 'unknown' ? 'Collected · Reviewer input unconfirmed'
           : delegation.planNodeId ? 'Collected · Independent review needed' : 'Collected · Awaiting your review'
       return { ...original, state: accepted ? 'accepted' : 'collected', next: accepted ? 'Result accepted' : next,
