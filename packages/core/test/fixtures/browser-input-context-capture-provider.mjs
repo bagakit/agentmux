@@ -78,16 +78,32 @@ export async function runBrowserInputContextCaptureProvider({ api, apiEntry, roo
     assert.equal(record.admission.intent.prompt, expectedWire, 'original Core froze the exact captured Provider wire')
     await wait(() => output.join('').replace(/\r\n/gu, '\n').includes('codex-submit:' + expectedWire.replace(/\r\n/gu, '\n') + ':accepted'), 'actual controlled CLI accepted the original captured Provider payload')
     await wait(() => core.agentSession(session.agentSessionId).terminalPromptReadiness?.readyThroughByte !== undefined, 'Provider is ready after the captured input')
+    const humanOperation = 'original-browser-human-input'
+    const humanReference = await freeze({ agentSessionId: session.agentSessionId, originRun: session.run, operationId: humanOperation, prompt })
+    const humanReceipt = await sdk.submitAgentPrompt({ agentSessionId: session.agentSessionId, expectedRun: session.run, operationId: humanOperation,
+      prompt, inputContextCapture: humanReference, authorHuman: true, admissionIntent: { kind: 'manual-actor' }, execution: 'immediate' })
+    const human = await wait(async () => {
+      const record = await core.inspectAgentPromptSubmission(humanReceipt.key)
+      return record?.admission ? record.admission.intent : null
+    }, 'original human claim with a frozen Browser scene')
+    const humanWire = api.parseAgentMuxMessagePrefix(human.prompt)
+    assert.equal(humanWire?.declaredHumanMessageId, humanOperation, 'Managed Browser input carries the human message ID')
+    assert.deepEqual(api.nativeInputCorrelationKey(humanWire.inputReference), humanReceipt.key, 'Browser input refers to the original claim')
+    assert.equal(humanWire.body, api.composeAgentPrompt(prompt, undefined, human.message.inputContext).text, 'Identity preserves the frozen context and authored body')
+    assert.equal(human.message.authorHuman, true)
+    assert.equal(human.message.userContent, prompt)
+    await wait(() => output.join('').replace(/\r\n/gu, '\n').includes('codex-submit:' + human.prompt.replace(/\r\n/gu, '\n') + ':accepted'), 'terminal accepted the exact identified Browser wire')
     const accepted = (await core.statusAgent(session.agentSessionId)).run.acceptedInputBytes
     assert.ok(accepted > 0, 'real ctxmux accepted the original Provider input bytes')
     const result = { key: receipt.key, actualProvider: 'shipped CodexProvider', runtime: 'real ctxmux PTY',
       upstream: 'repository controlled fake-codex-cli.mjs subprocess; no upstream service/model',
       reference, inputContext: context, intentDigest: captured.record.intentDigest, acceptedInputBytes: accepted,
-      originalWire: record.admission.intent.prompt, sourceFrozen: true, authorUnattributed: true }
+      originalWire: record.admission.intent.prompt, sourceFrozen: true, authorUnattributed: true,
+      human: { key: humanReceipt.key, messageId: humanWire.declaredHumanMessageId, terminalAccepted: true } }
     // End every current reader before the new Node process opens the exact same Store and Runtime.
     // Main is offline for this check; its absence cannot rewrite the original producer metadata.
     const expectedPath = join(root, 'capture-provider-original.json')
-    await writeFile(expectedPath, JSON.stringify({ key: receipt.key, source: message, wire: expectedWire, acceptedInputBytes: accepted }))
+    await writeFile(expectedPath, JSON.stringify({ key: receipt.key, source: message, wire: expectedWire, human: { key: humanReceipt.key, wire: human.prompt }, acceptedInputBytes: accepted }))
     await sdk.dispose(); sdk = undefined
     await rpc.dispose(); rpc = undefined
     await hostServer.stop(); hostServer = undefined
@@ -105,6 +121,8 @@ export async function runBrowserInputContextCaptureProvider({ api, apiEntry, roo
         const record=await core.inspectAgentPromptSubmission(key);
         assert.deepEqual(record.admission.intent.message,expected.source,'new Node reads the exact original capture proof/context/source');
         assert.equal(record.admission.intent.prompt,expected.wire,'new Node reads the exact frozen Provider wire');
+        const human=await core.inspectAgentPromptSubmission(expected.human.key);
+        assert.equal(human.admission.intent.prompt,expected.human.wire,'new Node reads the same identified Browser wire');
         const mailbox=await core.readAgentInputMailbox({agentSessionId:key.agentSessionId});
         const original=mailbox.items.find(item=>item.kind==='item'&&item.item.kind==='controlled'&&item.item.intent.key.submissionId===key.submissionId);
         assert.ok(original,'new Node finds the original controlled input');

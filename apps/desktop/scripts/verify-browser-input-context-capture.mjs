@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { spawn, execFileSync } from 'node:child_process'
 import { createRequire, isBuiltin } from 'node:module'
-import { mkdir, mkdtemp, readFile, writeFile, readdir, stat, symlink, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, writeFile, readdir, stat, symlink, rm } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fixturePath } from './lib/fixture-values.mjs'
 
@@ -51,7 +51,10 @@ const nativeMutants = [
   { id: 'public-capture-owner', file: 'packages/core/src/public-rpc-service.ts',
     from: 'await this.ports.inputContextCaptures.read(reference, context.signal ? { signal: context.signal } : undefined)', to: "{ reference, record: null, diskDurability: 'unconfirmed' }", expected: 'actual public Main owner returned the original capture' },
   { id: 'hosted-reader-port', file: 'packages/core/src/hosted-runtime-service.ts',
-    from: "...(this.inputContextCaptureReader ? { captureReader: this.inputContextCaptureReader } : {}),", to: '/* private mutation: omit the installed Host reader */', expected: 'actual Hosted reader reaches original capture' }
+    from: "...(this.inputContextCaptureReader ? { captureReader: this.inputContextCaptureReader } : {}),", to: '/* private mutation: omit the installed Host reader */', expected: 'actual Hosted reader reaches original capture' },
+  { id: 'skip-identity-with-saved-context', file: 'packages/core/src/client.ts',
+    from: "const identifiedHumanText = !retainWire && producer === 'prompt'", to: "const identifiedHumanText = !retainWire && !waitingSource?.promptWire && producer === 'prompt'",
+    expected: 'Managed Browser input carries the human message ID' }
 ]
 for (const mutant of [...unitMutants, ...nativeMutants]) {
   const file = join(root, mutant.file); await bind(file)
@@ -106,6 +109,14 @@ async function cleanupDaemon(directory) {
 async function native(label, mutation) {
   const directory = await mkdtemp(fixturePath('tmp/amx-bcap-')), packageRoot = join(directory, 'package'), dist = join(packageRoot, 'dist')
   await mkdir(dist, { recursive: true })
+  const terminalBundle = 'packages/terminal-semantics/dist/xterm-headless.cjs'
+  await bind(join(root, terminalBundle))
+  await copyFile(join(root, terminalBundle), join(dist, 'xterm-headless.cjs'))
+  if (process.platform === 'darwin') {
+    const helper = 'native-socket-peer-darwin'
+    await bind(join(root, 'packages/core/dist', helper))
+    await copyFile(join(root, 'packages/core/dist', helper), join(dist, helper))
+  }
   for (const name of ['bin', 'vendor', 'package.json', 'node_modules']) await symlink(join(root, 'packages/core', name), join(packageRoot, name))
   await writeFile(join(directory, 'preload.cjs'), `const {contextBridge,ipcRenderer}=require('electron');contextBridge.exposeInMainWorld('captureProof',{capture:id=>ipcRenderer.invoke('browser:captureInputContext',id),freeze:input=>ipcRenderer.invoke('browser:freezeInputContext',input)});`)
   await writeFile(join(directory, 'bootstrap.cjs'), `const {app}=require('electron'),fs=require('node:fs'),path=require('node:path');const root=${JSON.stringify(directory)};

@@ -13,6 +13,8 @@ import * as coreApi from '../../../../../packages/core/src/index'
 import { AgentMuxControlServer } from '../../../../../packages/core/src/public-rpc-server'
 import { AgentMuxHostedRuntimeService } from '../../../../../packages/core/src/hosted-runtime-service'
 import { composeAgentPrompt } from '../../../../../packages/core/src/agent-outbound-message'
+import { parseAgentMuxMessagePrefix } from '../../../../../packages/core/src/agent-message-render'
+import { nativeInputCorrelationKey } from '../../../../../packages/core/src/native-input-correlation'
 import { createDesktopInputContextCaptureReader } from '../../../../host/src/input-context-capture-reader'
 
 app.on('window-all-closed', () => {})
@@ -66,12 +68,13 @@ async function run() {
     const owner = browsers.nativeOwner('original-browser')!
     await owner.view.webContents.executeJavaScript("document.body.insertAdjacentHTML('beforeend','<button>Continue proof</button>')")
     await program
+    browsers.takeControl('original-browser')
     await browsers.navigate('original-browser', nextUrl)
     await observe(() => browsers.inputContext('original-browser', 'local')?.page.url === nextUrl, 'the native Browser navigation')
     assert.equal(browsers.inputContext('original-browser', 'local')?.page.url, nextUrl)
     receipt.scene = scene
     receipt.provider = await runBrowserInputContextCaptureProvider({ api: { ...coreApi, AgentMuxControlServer, AgentMuxHostedRuntimeService,
-      composeAgentPrompt, createDesktopInputContextCaptureReader }, root: directory, sourceRoot, node,
+      composeAgentPrompt, parseAgentMuxMessagePrefix, nativeInputCorrelationKey, createDesktopInputContextCaptureReader }, root: directory, sourceRoot, node,
       apiEntry: join(directory, 'package/dist/api.mjs'), captures,
       freeze: async (intent: any) => {
         const input = { scene: scene.reference,
