@@ -5,14 +5,15 @@ import { ctxmuxOwnerReceiptPath } from '../../../packages/core/src/runtime-paths
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
-import { appendFileSync, fstatSync, readSync } from 'node:fs'
+import { appendFileSync, fstatSync, readSync, writeFileSync } from 'node:fs'
 import { copyFile, cp, link, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { parseDesktopClientObservationForInstall } from '../src/shared/client-observation.ts'
 
 const hooks = vi.hoisted(() => ({ exec: vi.fn(), spawn: vi.fn(), live: vi.fn(), closeFailure: undefined as Error | undefined,
-  openDrift: false }))
+  openDrift: false, gui: null as { pid: number; observation: unknown } | null }))
 vi.mock('node:child_process', () => {
   const execFile = Object.assign(() => {}, { [Symbol.for('nodejs.util.promisify.custom')]: (...args: unknown[]) => {
     const pending = hooks.exec(...args)
@@ -23,10 +24,16 @@ vi.mock('node:child_process', () => {
 vi.mock('../../../packages/core/src/socket-liveness.ts', () => ({ probeSocketLiveness: hooks.live }))
 // The install transaction must not discover or stop a user's GUI or semantic Host.
 vi.mock('../scripts/package-process-scope.mjs', async original => ({ ...await original<typeof import('../scripts/package-process-scope.mjs')>(),
-  observeApplicationProcesses: async () => ({ serving: [], admissions: [], processes: [] }) }))
+  observeApplicationProcesses: async ({ executable }: { executable: string }) => {
+    const pid = hooks.gui?.pid
+    if (!pid) return { serving: [], admissions: [], processes: [] }
+    const processIdentity = { pid, uid: process.getuid!(), ppid: 1, birth: `private-gui-${pid}`, command: executable }
+    const identity = { classification: 'gui', source: 'private-kernel-observation' }
+    return { serving: [pid], admissions: [{ ...processIdentity, ...identity, initial: identity }], processes: [processIdentity] }
+  } }))
 vi.mock('../scripts/package-semantic-host.mjs', () => ({ prepareSemanticHostReload: async () => null,
-  stopSemanticHostForInstall: async () => { throw new Error('The original preflight must fail before service stop') },
-  confirmSemanticHostReload: async () => { throw new Error('The original preflight must fail before service reload') } }))
+  stopSemanticHostForInstall: async () => { if (!hooks.gui) throw new Error('The original preflight must fail before service stop') },
+  confirmSemanticHostReload: async () => { if (!hooks.gui) throw new Error('The original preflight must fail before service reload') } }))
 
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -56,6 +63,7 @@ afterEach(async () => {
   hooks.exec.mockReset(); hooks.spawn.mockReset(); hooks.live.mockReset()
   hooks.closeFailure = undefined
   hooks.openDrift = false
+  hooks.gui = null
 })
 
 async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declarationDelayMs = 0) {
@@ -91,6 +99,7 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
     schema: 'agentmux.ctxmux-owner.v1', daemonInstanceId: 'previous-incarnation', stateDirectory: configured }), { mode: 0o600 })
   const pid = process.pid, uid = process.getuid!(), birth = ("" + (pid) + " " + (uid) + (" " + _hygiene_fixturePsBirth(23751753000)))
   const run = { id: 'original-run', pid: 12345, backend: 'pty', acceptedInputBytes: 2, outputBytes: 50 }
+  let running = [run], statusSdk: string | undefined
   let signalled = false, mapped = binaries[0]!, currentLock = lock
   let mappedName: string | undefined
   let extraLock = false, wrongInode = false, changeBirth = false, mappingReads = 0
@@ -157,8 +166,15 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
         return { stdout }
       }
       if (executable === process.execPath) {
+        if (args[1] === '--inspect-ui' && hooks.gui?.pid) return { stdout: JSON.stringify(hooks.gui.observation) }
+        if (args[1] === '--status' && statusSdk) {
+          const loader = pathToFileURL(join(import.meta.dirname, '../scripts/fixtures/install-terminal-continuity/source-loader.mjs')).href
+          return realExec(executable, [args[0]!, args[1], statusSdk, ...args.slice(3)], {
+            ...options, env: { ...options?.env, NODE_OPTIONS: `${options?.env?.NODE_OPTIONS ?? ''} --experimental-transform-types --import=${loader}` }
+          })
+        }
         if (args.includes('--status')) return { stdout: JSON.stringify([{ ...run, state: { type: 'running' } }]) }
-        return { stdout: JSON.stringify({ protocol: 18, runtime, running: [run] }) }
+        return { stdout: JSON.stringify({ protocol: 18, runtime, running }) }
       }
       throw new Error(`Unexpected owning fixture command: ${executable}`)
     })()
@@ -224,8 +240,29 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
   const signal = vi.spyOn(process, 'kill').mockImplementation((target, name) => {
     expect(target).toBe(pid); expect(name).toBe('SIGHUP'); signalled = true; mapped = binaries[1]!; mappedName = undefined; return true
   })
-  return { root, old, candidate, configured, state, lock, receiptPath, candidateReceiptPath, legacyReceiptPath, binaries, signal,
+  return { root, old, candidate, configured, state, lock, receiptPath, candidateReceiptPath, legacyReceiptPath, binaries, signal, runtime, run,
     async prepare(installed = old, options = {}) { const plan = await installer.prepareRuntimeUpgrade(installed, candidate, options); plans.push(plan); return plan },
+    async exerciseExactNativeReader(originalRuns: Array<typeof run>) {
+      running = originalRuns
+      const fixtureData = join(root, 'status.json'), sdk = join(root, 'status.mjs')
+      await writeFile(sdk, `import { readFileSync } from 'node:fs';
+        export class CtxmuxProtocolError extends Error {}
+        export class CtxmuxClient {
+          constructor({ socketPath, expectedRuntimeIdentity }) {
+            if (socketPath !== ${JSON.stringify(socket)} || JSON.stringify(expectedRuntimeIdentity) !== ${JSON.stringify(JSON.stringify(runtime))})
+              throw new Error('Unexpected status target or Native identity')
+          }
+          async status(id) {
+            const rows = JSON.parse(readFileSync(${JSON.stringify(fixtureData)}, 'utf8'));
+            if (!(id in rows)) throw Object.assign(new CtxmuxProtocolError('Run does not exist'), { code: 'run_not_found' });
+            if (rows[id] === 'unavailable') throw Object.assign(new Error('Private observation failed'), { code: 'run_not_found' });
+            const { acceptedInputBytes, outputBytes, ...row } = rows[id];
+            return { state: { type: 'running' }, ...row, applied_input_bytes: acceptedInputBytes, latest_output_bytes: outputBytes };
+          }
+        }`)
+      statusSdk = sdk
+      return (rows: Record<string, typeof run | 'unavailable'>) => writeFileSync(fixtureData, JSON.stringify(rows))
+    },
     unlinkServingMapping() { mappedName = join(root, 'unlinked', 'bin', 'ctxmuxd') },
     setServingPath(path: string) { mapped = path },
     multipleLocks() { extraLock = true }, badImageInode() { wrongInode = true },
@@ -431,6 +468,156 @@ it('records only the confirmed actual post-exec image and serving state, retaini
   expect(receipt.runtimeId).toBe('persistent-runtime'); expect(receipt.daemonInstanceId).toBe('same-instance')
   expect((await lstat(f.candidateReceiptPath)).mode & 0o777).toBe(0o600)
 })
+
+function originalWorkbench(runtime: Awaited<ReturnType<typeof fixture>>['runtime'], runId: string) {
+  return { schema: 'agentmux.desktop-client-observation.v1', main: { pid: 201, package: null,
+    renderer: { kind: 'bundled', id: 'a'.repeat(64), identity: { shell: 'private-shell', ctxmux: 'private-native' } },
+    runtimes: [{ hostId: 'local', identity: { hostId: 'local', instanceId: runtime.daemonInstanceId, buildIdentity: runtime.buildId,
+      protocolVersion: runtime.protocolGeneration, processId: null } }] },
+  workbench: { loading: false, startupProgress: { step: 'layout' }, activeWorkspaceId: 'workspace', mainSurface: 'workbench',
+    focus: { executionSessionId: 'original-session', pmoSessionId: null }, desktop: null, layouts: {},
+    tabs: [{ id: 'tab', workspaceId: 'workspace', titleRegionId: 'agent',
+      layout: { root: { type: 'leaf', regionId: 'agent' }, activeRegionId: 'agent' },
+      regions: [{ kind: 'agent', regionId: 'agent', workspaceId: 'workspace', sessionId: 'original-session', phase: 'attached',
+        processState: 'running', control: { kind: 'agent', hostId: 'local', agentSessionId: 'original-session', run: { runId } } }] }] } }
+}
+
+it('[handoff-continuity] records an unbound Run absent before the signal and reattaches the exact surviving Run', async () => {
+  const f = await fixture(), departed = { ...f.run, id: 'departed-run', pid: 12346 }
+  const setStatus = await f.exerciseExactNativeReader([departed, f.run])
+  const plan = await f.prepare(), before = originalWorkbench(f.runtime, f.run.id)
+  const kept = { ...f.run, acceptedInputBytes: 9, outputBytes: 72 }
+  setStatus({ [kept.id]: kept })
+  const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, before)
+  expect(outcome).toMatchObject({ status: 'upgraded', originalRuns: 1,
+    unconfirmedBeforeHandoff: [{ runId: departed.id, reason: 'run_not_found' }] })
+  expect(f.signal.mock.calls).toEqual([[process.pid, 'SIGHUP']])
+  expect(plan.before.running).toEqual([departed, f.run])
+  const activated = await installer.confirmUiRuntime(plan)
+  expect(activated.originalRuns).toEqual([expect.objectContaining({ id: kept.id, pid: kept.pid,
+    acceptedInputBytes: kept.acceptedInputBytes, outputBytes: kept.outputBytes })])
+  expect(() => installer.assertUiRuntimeObservation(before, activated, before)).not.toThrow()
+  setStatus({ [f.run.id]: f.run })
+  await expect(installer.confirmUiRuntime(plan)).rejects.toThrow('byte cursors moved backwards')
+}, 30_000)
+
+it('[handoff-continuity] carries the original workbench through real installer cutover without losing the Native observation gap', async () => {
+  const f = await fixture(), departed = { ...f.run, id: 'departed-run', pid: 12346 }
+  const setStatus = await f.exerciseExactNativeReader([departed, f.run])
+  setStatus({ [departed.id]: departed, [f.run.id]: f.run })
+  const stage = join(f.root, '.AgentMux.install-12345.app'), review = join(f.root, 'runtime-review.md')
+  await writeFile(review, 'Private same-Runtime fixture review')
+  const observation = originalWorkbench(f.runtime, f.run.id), currentBinary = f.binaries[0]!
+  const designation = { schema: 'agentmux.package-identity.v1', sourceTree: 'b'.repeat(40), appVersion: '0.1.0',
+    platform: process.platform, arch: process.arch }
+  const oldPackage = { ...designation, sourceCommit: 'a'.repeat(40) }, newPackage = { ...designation, sourceCommit: 'c'.repeat(40) }
+  for (const [app, identity] of [[f.old, oldPackage], [f.candidate, newPackage]] as const) {
+    for (const [relative, body] of Object.entries({ 'Contents/Resources/app/package-identity.json': JSON.stringify(identity),
+      'Contents/MacOS/AgentMux': 'Private image never executed', 'Contents/_CodeSignature/CodeResources': 'Private signed seal',
+      'Contents/Resources/app/out/renderer/release.json': JSON.stringify({ identity: observation.main.renderer.identity }) })) {
+      const target = join(app, relative); await mkdir(dirname(target), { recursive: true }); await writeFile(target, body)
+    }
+  }
+  await cp(f.candidate, stage, { recursive: true })
+  f.binaries[1] = stage + f.binaries[1]!.slice(f.candidate.length)
+  const retained = join(f.root, 'retained', 'ctxmuxd'); await mkdir(dirname(retained)); await link(currentBinary, retained)
+  f.setServingPath(retained)
+  const digest = 'e'.repeat(64), savePath = join(f.root, 'user-state.json')
+  const previous = parseDesktopClientObservationForInstall({ ...observation, main: { ...observation.main, package: oldPackage,
+    storage: { userState: { path: savePath, availability: 'present', contentDigest: digest, sizeBytes: 1,
+      diskDurability: 'confirmed', confirmedAt: 1, lastFailure: null, lastConfirmedWrite: { path: savePath, contentDigest: digest,
+        sizeBytes: 1, diskDurability: 'confirmed', confirmedAt: 1 } }, spatialRevision: 1 } },
+  workbench: { ...observation.workbench, persistence: { userStatePending: false, userStateContentDigest: digest,
+    spatial: { revision: 1, aligned: true } }, survey: { pageReferences: [], collectedZoneIds: [],
+    organization: { ungrouped: [], groups: [] }, selection: { zoneId: 'zone-a', selection: [], active: null } } } })
+  const current = { ...previous, main: { ...previous.main, pid: 202, package: newPackage } }
+  hooks.gui = { pid: previous.main.pid, observation: previous }
+  const onSignal = f.signal.getMockImplementation()!
+  f.signal.mockImplementation((...args) => { const sent = onSignal(...args); f.setServingPath(currentBinary); return sent })
+  const { installApplication } = await import('../scripts/package-macos.mjs')
+  const result = await installApplication(f.candidate, { intent: 'full', homeDirectory: f.root, installationPath: f.old,
+    reviewedRuntime: { path: review }, preparedApplicationPath: stage,
+    quit: async (_path: string, admissions: unknown[]) => {
+      hooks.gui!.pid = 0
+      setStatus({ [f.run.id]: f.run })
+      return { wasRunning: true, pids: [previous.main.pid], admissions }
+    },
+    launch: async () => {
+      expect(f.signal.mock.calls).toEqual([[process.pid, 'SIGHUP']])
+      hooks.gui = { pid: current.main.pid, observation: current }
+      return [current.main.pid]
+    } })
+  expect(result.ui).toMatchObject({ status: 'committed', observation: current })
+  expect(result.native).toMatchObject({ status: 'committed', handoff: { daemonPid: process.pid,
+    runtimeId: f.runtime.runtimeId, daemonInstanceId: f.runtime.daemonInstanceId, originalRuns: 1,
+    unconfirmedBeforeHandoff: [{ runId: departed.id, reason: 'run_not_found' }] } })
+}, 30_000)
+
+it.each(['bound', 'missing workbench', 'different Runtime', 'running without control', 'raw Terminal without control', 'untyped error'] as const)(
+  '[handoff-continuity] refuses to signal on %s with missing exact Run evidence', async variant => {
+    const f = await fixture(), departed = { ...f.run, id: 'departed-run', pid: 12346 }
+    const setStatus = await f.exerciseExactNativeReader([departed, f.run]), plan = await f.prepare()
+    const observed = variant === 'missing workbench' ? null : originalWorkbench(
+      variant === 'different Runtime' ? { ...f.runtime, daemonInstanceId: 'different-instance' } : f.runtime,
+      variant === 'bound' ? departed.id : f.run.id)
+    const region = observed?.workbench.tabs[0]?.regions[0]
+    if (variant === 'running without control') Object.assign(region!, { control: null })
+    if (variant === 'raw Terminal without control') Object.assign(region!, { kind: 'terminal', sessionId: departed.id,
+      control: null, processState: null })
+    setStatus({ [f.run.id]: f.run, ...(variant === 'untyped error' ? { [departed.id]: 'unavailable' as const } : {}) })
+    const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, observed)
+    expect(outcome).toMatchObject({ status: 'unknown', signalSent: false, unconfirmedBeforeHandoff: [] })
+    expect(outcome.error).toContain(variant === 'untyped error' ? 'Private observation failed' : departed.id)
+    expect(f.signal).not.toHaveBeenCalled()
+  }, 30_000
+)
+
+it('[handoff-continuity] checks every original Run once per phase across bounded status requests', async () => {
+  const f = await fixture(), running = Array.from({ length: 129 }, (_, index) => ({ ...f.run,
+    id: `run-${index}`, pid: f.run.pid + index }))
+  const setStatus = await f.exerciseExactNativeReader(running), plan = await f.prepare()
+  setStatus(Object.fromEntries(running.map(row => [row.id, row])))
+  const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, originalWorkbench(f.runtime, running[0]!.id))
+  expect(outcome).toMatchObject({ status: 'upgraded', originalRuns: running.length, unconfirmedBeforeHandoff: [] })
+  const reads = hooks.exec.mock.calls.filter(([command]) => command === process.execPath).map(([, args]) => args as string[])
+  expect(reads.filter(args => args[1] === '--inspect')).toHaveLength(1)
+  const batches = reads.filter(args => args[1] === '--status').map(args => JSON.parse(args[4]!))
+  expect(batches.map(batch => batch.length)).toEqual([128, 1, 128, 1])
+  const ids = running.map(row => row.id)
+  expect(batches.flat()).toEqual([...ids, ...ids])
+}, 30_000)
+
+it('[handoff-continuity] keeps a pre-signal observation gap distinct from a verified old service', async () => {
+  const f = await fixture(), departed = { ...f.run, id: 'departed-run', pid: 12346 }
+  const setStatus = await f.exerciseExactNativeReader([departed, f.run]), plan = await f.prepare()
+  setStatus({ [f.run.id]: f.run })
+  f.versionFailure(new Error('Private canonical candidate declaration failed'))
+  const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, originalWorkbench(f.runtime, f.run.id))
+  expect(outcome).toMatchObject({ status: 'old-confirmed', signalSent: false, error: 'Private canonical candidate declaration failed',
+    unconfirmedBeforeHandoff: [{ runId: departed.id, reason: 'run_not_found' }] })
+  expect(f.signal).not.toHaveBeenCalled()
+  const confirmed = await installer.confirmUiRuntime({ ...plan, newSdk: plan.oldSdk })
+  expect(confirmed.originalRuns.map(({ id }) => id)).toEqual([f.run.id])
+}, 30_000)
+
+it('[handoff-continuity] never relabels a Run lost after the signal as an earlier absence', async () => {
+  const f = await fixture(), unbound = { ...f.run, id: 'unbound-run', pid: 12346 }
+  const setStatus = await f.exerciseExactNativeReader([unbound, f.run]), plan = await f.prepare()
+  setStatus({ [unbound.id]: unbound, [f.run.id]: f.run })
+  const onSignal = f.signal.getMockImplementation()!
+  f.signal.mockImplementation((...args) => {
+    const sent = onSignal(...args)
+    setStatus({ [f.run.id]: f.run })
+    return sent
+  })
+  let clock = _reshape_fixtureEpoch(0, 0, 0); vi.spyOn(Date, 'now').mockImplementation(() => clock += 16000)
+  const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, originalWorkbench(f.runtime, f.run.id))
+  expect(outcome).toMatchObject({ status: 'unknown', signalSent: true, unconfirmedBeforeHandoff: [] })
+  expect(outcome.error).toContain(unbound.id)
+  expect(f.signal).toHaveBeenCalledOnce()
+  await expect(readFile(f.candidateReceiptPath)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 30_000)
+
 it('keeps a signalled handoff unknown while the original file still serves', async () => {
   const f = await fixture()
   await copyFile(f.binaries[0]!, f.binaries[1]!)
