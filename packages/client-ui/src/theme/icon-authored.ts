@@ -75,6 +75,18 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "once", animation: "feedback", description: "独立的一拍短促放大后归位。", trigger: "持续查看同一开启安排时，原安排的新一轮输入确认投递。" }
     }
   },
+  "derive-scales": {
+    shapes: [
+      ["path", {
+        d: "M2.2 14.8 7 7.4 18.3 2.2 12.5 9.4 4.4 15.1 13.6 10.7 22.5 8.6 17.4 14.1 5.8 16.9 15.2 16.1 22.3 18.4 14.1 21.4 6.8 19.5Z",
+        fill: "currentColor", stroke: "none"
+      }]
+    ],
+    design: {
+      rest: "Three faceted scales open from one root, echoing the jade dragon on the Derived banner.",
+      motion: { kind: "still", animation: "none", description: "The three tips share a still silhouette.", trigger: "The Derive group or its settings entry is shown." }
+    }
+  },
   "workflow-route": {
     shapes: [["rect", {"x":"3","y":"4","width":"6","height":"6","rx":"1.5"}], ["rect", {"x":"15","y":"14","width":"6","height":"6","rx":"1.5"}], ["path", {"d":"M9 7h6a3 3 0 0 1 3 3v4"}]],
     design: {

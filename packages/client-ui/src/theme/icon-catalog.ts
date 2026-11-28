@@ -25,7 +25,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'action.take-over': { label: 'Take over the work', glyph: 'handoff-agent' },
   'action.pass-on-experience': { label: 'Pass on experience', glyph: 'idea-bulb' },
   'action.derived-action': { label: 'Custom derived action', glyph: 'sparkles' },
-  'object.derived-actions': { label: 'Derived actions', glyph: 'workflow' },
+  'object.derived-actions': { label: 'Derived actions', glyph: 'derive-scales' },
   'object.relationships': { label: 'Note relationships', glyph: 'topology-nodes' },
   'object.subagent': { label: 'Native Subagent report', glyph: 'subagent-report' },
   'object.collaboration': { label: 'Recorded Agent collaboration', glyph: 'message-history' },
