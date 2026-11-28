@@ -626,10 +626,12 @@
   block-size: 6px;
 }
 .focus-context__group-change {
-  inline-size: 5px;
-  block-size: 5px;
-  border-radius: 50%;
-  background: var(--blue);
+  box-sizing: border-box;
+  inline-size: 6px;
+  block-size: 6px;
+  border: 1px solid var(--blue);
+  border-radius: 1px;
+  rotate: 45deg;
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -637,7 +639,7 @@
   @keyframes focus-group-change-in { from { opacity: .25; transform: scale(.5); } }
 }
 @media (forced-colors: active) {
-  .focus-context__group-change { background: Highlight; forced-color-adjust: none; }
+  .focus-context__group-change { border-color: Highlight; forced-color-adjust: none; }
 }
 .focus-context-card[data-focus-heat='recent'] { background: color-mix(in srgb, var(--text-3) 7%, transparent); border-radius: var(--radius-sm); }
 .focus-context-card[data-focus-heat='warm'] { background: color-mix(in srgb, var(--text-3) 4%, transparent); border-radius: var(--radius-sm); }
