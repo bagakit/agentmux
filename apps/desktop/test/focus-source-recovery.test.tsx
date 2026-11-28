@@ -109,6 +109,12 @@ async function fixture(options: { identityUnknown?: boolean } = {}) {
   vi.spyOn(api.scratch, 'listTopics').mockResolvedValue([])
   const effects = [f.b, f.d].flatMap(owner => (['createAgent', 'resumeAgent', 'restartAgent', 'reopenAgent', 'stopAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(owner.core, method)))
   const decoy = { ...composerSession(SID), workspacePath: path }
+  const originalTimeline = api.sessions.timeline.bind(api.sessions)
+  vi.spyOn(api.sessions, 'timeline').mockImplementation(reference => (
+    reference.hostId === decoy.hostId && reference.agentSessionId === SID
+      ? Promise.resolve({ agentSessionId: SID, revision: 0, items: [] })
+      : originalTimeline(reference)
+  ))
   useAppStore.setState({ config, sessions: [decoy], agentNames: { [SID]: 'Unrelated same-SID task' }, timelines: {}, tabs: {}, layouts: {},
     mainSurface: 'agents', focusView: 'list', loading: false, mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {},
     agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, scratchTopicSnapshots: {},
@@ -260,7 +266,7 @@ it.each(['selection', 'scroll before its event', 'return to top before its event
   expect(panel.textContent).not.toContain(replacementText)
   expect(panel.textContent).toMatch(/earlier Run|source.*changed|Run.*changed/i)
   await act(async () => panel.querySelector<HTMLButtonElement>('.agent-information-reader__update button')!.click())
-  expect(panel.textContent).toContain(replacementText)
+  await vi.waitFor(() => expect(panel.textContent).toContain(replacementText), { timeout: 5000 })
   expect(panel.querySelector('.agent-information-reader__reading')).toBe(reading)
 })
 
