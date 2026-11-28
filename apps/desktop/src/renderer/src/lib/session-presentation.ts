@@ -15,7 +15,26 @@ import type { SessionViewMode } from './session-state'
 type AgentSessionSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
 type AgentPresentationPositions = ReadonlyMap<string, readonly number[]>
 const agentPresentationPositions = new WeakMap<readonly SessionSnapshot[], AgentPresentationPositions>()
-type SessionPresentationIndex = { byId: ReadonlyMap<string, SessionSnapshot>; duplicates: ReadonlySet<string>; takeovers: readonly AgentSessionSnapshot[] }
+type SessionPresentationPositions = { byId: ReadonlyMap<string, number>; duplicates: ReadonlySet<string>; takeovers: readonly number[] }
+class SessionPresentationIndex {
+  private takeoverRows: readonly AgentSessionSnapshot[] | undefined
+
+  constructor(private readonly sessions: readonly SessionSnapshot[], readonly positions: SessionPresentationPositions) {}
+
+  get size(): number { return this.positions.byId.size }
+  has(id: string): boolean { return this.positions.byId.has(id) }
+  get(id: string): SessionSnapshot | undefined {
+    const position = this.positions.byId.get(id)
+    return position === undefined ? undefined : this.sessions[position]
+  }
+  *values(): IterableIterator<SessionSnapshot> {
+    for (const position of this.positions.byId.values()) yield this.sessions[position]!
+  }
+
+  get takeovers(): readonly AgentSessionSnapshot[] {
+    return this.takeoverRows ??= this.positions.takeovers.map(position => this.sessions[position] as AgentSessionSnapshot)
+  }
+}
 const sessionIndexes = new WeakMap<readonly SessionSnapshot[], SessionPresentationIndex>()
 const sessionReplacements = new WeakMap<readonly SessionSnapshot[], { before: WeakRef<readonly SessionSnapshot[]>; id: string }>()
 type SessionPaths = {
@@ -38,29 +57,29 @@ export function sessionProviderCatalogEntry(state: {
 function sessionPresentations(sessions: readonly SessionSnapshot[]): SessionPresentationIndex {
   let index = sessionIndexes.get(sessions)
   if (!index) {
-    const byId = new Map<string, SessionSnapshot>(), takeovers: AgentSessionSnapshot[] = []
+    const byId = new Map<string, number>(), takeovers: number[] = []
     const duplicates = new Set<string>()
-    for (const session of sessions) {
+    for (const [position, session] of sessions.entries()) {
       const id = session.id
       if (byId.has(id)) duplicates.add(id)
-      byId.set(id, session)
-      if (session.kind === 'agent' && session.creation?.takeover) takeovers.push(session)
+      byId.set(id, position)
+      if (isTakeoverPresentation(session)) takeovers.push(position)
     }
-    index = { byId, duplicates, takeovers }
+    index = new SessionPresentationIndex(sessions, { byId, duplicates, takeovers })
     sessionIndexes.set(sessions, index)
   }
   return index
 }
 
 /** Shared lookup over the immutable Store projection; references remain owned by the Store. */
-export function sessionPresentationById(sessions: readonly SessionSnapshot[]): ReadonlyMap<string, SessionSnapshot> {
-  return sessionPresentations(sessions).byId
+export function sessionPresentationById(sessions: readonly SessionSnapshot[]): Pick<SessionPresentationIndex, 'size' | 'has' | 'get' | 'values'> {
+  return sessionPresentations(sessions)
 }
 
 /** Null marks a conflicting presentation. Undefined leaves the saved/history route available. */
 export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], id: string): SessionSnapshot | null | undefined {
-  const { byId, duplicates } = sessionPresentations(sessions)
-  return duplicates.has(id) ? null : byId.get(id)
+  const index = sessionPresentations(sessions)
+  return index.positions.duplicates.has(id) ? null : index.get(id)
 }
 
 /** Captured activity and repeated Core facts can advance clocks without changing a workface. */
@@ -92,6 +111,10 @@ export function createSessionWorkfaceSelector(sessionId: string, visible: boolea
     }
     return presented
   }
+}
+
+function isTakeoverPresentation(session: SessionSnapshot): boolean {
+  return session.kind === 'agent' && Boolean(session.creation?.takeover)
 }
 
 export function sessionTakeoverPresentations(sessions: readonly SessionSnapshot[]): readonly AgentSessionSnapshot[] {
@@ -139,6 +162,11 @@ export function replaceSessionPresentation(sessions: SessionSnapshot[], current:
   const updated = sessions.slice()
   updated[sessions.indexOf(current)] = next
   if (current.id !== next.id) return updated
+  const positions = sessionIndexes.get(sessions)?.positions
+  if (positions && isTakeoverPresentation(current) === isTakeoverPresentation(next)) {
+    // Bind existing positions to the new array. Earlier readers keep their own snapshot.
+    sessionIndexes.set(updated, new SessionPresentationIndex(updated, positions))
+  }
   sessionReplacements.set(updated, { before: new WeakRef(sessions), id: next.id })
   return presentedAgentId(current) === presentedAgentId(next) ? retainAgentPresentationPositions(sessions, updated) : updated
 }
