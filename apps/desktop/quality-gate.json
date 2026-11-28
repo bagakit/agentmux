@@ -120,7 +120,8 @@
     "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts",
     "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
     "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx",
-    "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx"
+    "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx",
+    "candidate-declaration-reads": "apps/desktop/scripts/verify-candidate-package-resolve.mjs"
   },
   "coverage": {
     "performance": [
@@ -174,7 +175,8 @@
       "map-reader-continuity",
       "terminal-copy-scope",
       "borrowed-region-focus",
-      "recall-rosters"
+      "recall-rosters",
+      "candidate-declaration-reads"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -281,5 +283,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "79c74b40506aa919c8bcdc580319f5e6fb321ea6a57a8219405205c76682bbfd"
+  "revision": "853267dbaa06673f0d6e7277fac8272f1434f517c7c9bde296ac91dd9a2d3163"
 }
