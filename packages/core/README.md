@@ -22,8 +22,8 @@
 
 | 能力 | SDK 入口 | `amux` 模块 |
 | --- | --- | --- |
-| 创建 Agent、发送 Prompt、结构化回答、中断与恢复 | 根入口 `connectLocalAgentMux` 返回的 Client（`createAgentWithDelivery`、`submitAgentPrompt`、`respondAgentInteraction`）、`./agent-session-recovery`、`./prompt-condition`、`./agent-interaction-state` | [`agent`](guides/modules/agent.md) |
-| 终端与 Run | `connectLocalAgentMuxRuntime`、`./runtime`、`./terminal-continuation` | [`terminal`](guides/modules/terminal.md)、[`runtime`](guides/modules/runtime.md) |
+| 创建 Agent、发送 Prompt、结构化回答、中断与恢复 | `./runtime-client` 的 `connectLocalAgentMux` 返回的 Client（`createAgentWithDelivery`、`submitAgentPrompt`、`respondAgentInteraction`）、`./agent-session-recovery`、`./prompt-condition`、`./agent-interaction-state` | [`agent`](guides/modules/agent.md) |
+| 终端与 Run | `./runtime-client` 的 `connectLocalAgentMuxRuntime`、`./runtime`、`./terminal-continuation` | [`terminal`](guides/modules/terminal.md)、[`runtime`](guides/modules/runtime.md) |
 | 原生对话、历史与资源 | `./conversation`、`./session-history-content`、`./timeline` | `agent history`、`agent conversation` |
 | Agent 间消息与收件 | `./agent-outbound-message`、`./agent-message-render`、`./agent-input-mailbox` | [`message`](guides/modules/message.md) |
 | 空间图、布局与导航 | `./spatial-state`、`./spatial-graph`、`./spatial-layout`、`./control` | [`space`](guides/modules/space.md)、[`app`](guides/modules/app.md) |
@@ -41,6 +41,8 @@
 | 配置与调用者身份 | — | [`settings`](guides/modules/settings.md)、[`whoami`](guides/modules/whoami.md)、[`name`](guides/modules/name.md)、[`skill`](guides/modules/skill.md) |
 
 系统用法的正文在 [guides](guides/README.md)，`amux --skill` 与 `amux MODULE --skill` 输出同源内容。修改指南后运行 `pnpm --filter @agentmux/core generate:guides`，再用 `pnpm --filter @agentmux/core check:guides` 核对生成结果；正文、共享片段和代码事实的维护边界见该目录说明。
+
+只生成对象 ID 时，使用 `@agentmux/core/object-id`。从 `@agentmux/core/runtime-client` 投影 SSH 端点时，只读调用继续使用同一目标合同，调用本地或 SSH 连接方法时才加载对应实现。
 
 ## 分层与术语
 
@@ -65,7 +67,8 @@ Core 需要 Node 24+，包本身不限制操作系统，portable API 可以单�
 ## Terminal 调用
 
 ```ts
-import { connectLocalAgentMuxRuntime, mintObjectId } from '@agentmux/core'
+import { connectLocalAgentMuxRuntime } from '@agentmux/core/runtime-client'
+import { mintObjectId } from '@agentmux/core/object-id'
 
 const client = await connectLocalAgentMuxRuntime()
 const run = await client.createTerminal({ workspacePath: process.cwd() })
@@ -104,7 +107,9 @@ Run 的身份就是 `{ runId }`，关闭 Client 不会停止 Run。
 ```ts
 import { open, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
-import { connectLocalAgentMux, mintObjectId, type AgentMuxAgentCreateInput } from '@agentmux/core'
+import type { AgentMuxAgentCreateInput } from '@agentmux/core'
+import { connectLocalAgentMux } from '@agentmux/core/runtime-client'
+import { mintObjectId } from '@agentmux/core/object-id'
 
 const [action, path] = process.argv.slice(2)
 const runtimeDirectory = process.env.AGENTMUX_RUNTIME_DIRECTORY ?? ''
