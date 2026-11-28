@@ -348,7 +348,7 @@ export function ActivityView({
   useLayoutEffect(() => {
     if (!traceAnchorPending.current || !feedEl) return
     traceAnchorPending.current = false
-    if (anchorRef.current) restoreConversationAnchor(feedEl, anchorRef.current)
+    if (anchorRef.current) anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current)
     markProgrammaticReadingScroll(feedEl)
     syncTailPosition()
   }, [traceDisclosure.expandedTraces, feedEl])
@@ -480,10 +480,7 @@ export function ActivityView({
     const reopening = positionedFrame.current?.phase === 'awaiting-layout'
     if (!feedEl || !acceptObservedLayout()) return
     const resized = cause === 'resize'
-    if (anchorRef.current) {
-      const placed = restoreConversationAnchor(feedEl, anchorRef.current)
-      if (resized) anchorRef.current = placed
-    }
+    if (anchorRef.current) anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current, cause)
     if (anchorRef.current || reopening || resized) markProgrammaticReadingScroll(feedEl)
     if (reopening || resized) {
       physicalScrollRef.current = null
@@ -1095,7 +1092,7 @@ export function ActivityView({
       phase: awaitingLayout ? 'awaiting-layout' : 'positioned' }
     if (awaitingLayout) return
     if (anchorRef.current) {
-      restoreConversationAnchor(feedEl, anchorRef.current)
+      anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current)
       markProgrammaticReadingScroll(feedEl)
     } else if (frameChanged || previous?.phase === 'parked') {
       if (!followRef.current.following) markProgrammaticReadingScroll(feedEl)
@@ -1261,7 +1258,7 @@ export function ActivityView({
         const anchor = feedEl && captureReadingAnchor(feedEl)
         return () => {
           if (!feedEl || !anchor) return
-          anchorRef.current = restoreConversationAnchor(feedEl, anchor)
+          anchorRef.current = restoreConversationAnchor(feedEl, anchor, 'resize')
           markProgrammaticReadingScroll(feedEl)
         }
       }}><ReadingFind
@@ -1287,8 +1284,8 @@ export function ActivityView({
       <MoteActivityConversation sessionId={sessionId} executionHostId={executionHostId} enabled={moteConversation} visible={readingEnabled && documentVisible}
         records={conversationRecords} {...(describeSpeaker ? { describeSpeaker } : {})} sourceRevision={JSON.stringify([activitySemantic, originalConversationRecords.filter(record => record.source.kind === 'captured').at(-1)?.id])}
         geometry={{ viewport: () => feedEl, content: () => logRef.current, following: () => false, pinToBottom: () => pinToBottom() !== null,
-          captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
-          restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}
+          captureAnchor: () => { if (feedEl) anchorRef.current = captureLayoutAnchor(feedEl) },
+          restoreAnchor: () => { if (feedEl && anchorRef.current) { anchorRef.current = restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } } }}
         renderCurrent={unlocated ? insertions => <>
           {renderCurrent([])}
           {insertions.length ? <section aria-label="未定位的原工作事件">

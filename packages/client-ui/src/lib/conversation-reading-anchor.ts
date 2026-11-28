@@ -3,8 +3,9 @@ import { conversationSelectedRange } from './use-conversation-reading-selection.
 
 export { conversationSelectedRange }
 
-type ReadingAnchor = { kind: 'record' | 'segment' | 'layout'; id: string; offset: number }
-  | { kind: 'group'; id: string; offset: number; member?: string }
+export type ReadingOffset = { offset: number; placedOffset?: number }
+type ReadingAnchor = ReadingOffset & ({ kind: 'record' | 'segment' | 'layout'; id: string }
+  | { kind: 'group'; id: string; member?: string })
 
 function processMembers(group: HTMLElement): readonly ConversationProcessMember[] {
   return JSON.parse(group.dataset.conversationProcessMembers ?? '[]')
@@ -38,9 +39,9 @@ export function selectedConversationReadingNode(root: HTMLElement, selector: str
 }
 // A prepended placeholder can now be the first visible row. Its own top
 // will not move when its body expands, but the reader's original row will.
-export function readingAnchorInPlace(node: HTMLElement, bounds: DOMRect, offset: number): boolean {
+export function readingAnchorInPlace(node: HTMLElement, bounds: DOMRect, anchor: ReadingOffset): boolean {
   const rect = node.getBoundingClientRect()
-  return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.top - bounds.top === offset
+  return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.top - bounds.top === (anchor.placedOffset ?? anchor.offset)
 }
 
 export function conversationReadingAnchor(viewport: HTMLElement, observedScope?: HTMLElement | null, nativeOnly = false,
@@ -54,7 +55,7 @@ export function conversationReadingAnchor(viewport: HTMLElement, observedScope?:
   if (selectedAnchor) return selectedAnchor
   if (retained) {
     const row = anchorNode(observedScope ?? viewport, retained)
-    if (row && readingAnchorInPlace(row, bounds, retained.offset)) return retained
+    if (row && readingAnchorInPlace(row, bounds, retained)) return retained
   }
   if (visibleShells) {
     // The host already observes these shells for its visible reading band. Reuse
@@ -97,20 +98,35 @@ function anchorNode(viewport: HTMLElement, anchor: ReadingAnchor, regroup = fals
     : viewport.querySelector<HTMLElement>(`[data-native-record-id='${id}']`)
 }
 
-export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): ReadingAnchor {
-  const row = anchorNode(viewport, anchor, true)
-  if (!row) return anchor
+// Keep the target through successive layout changes. The actual landing can
+// differ by a fraction of a pixel and must not be mistaken for user input.
+export function restoreReadingOffset<T extends ReadingOffset>(viewport: HTMLElement, row: HTMLElement, anchor: T,
+  cause?: 'resize'): T {
   const bounds = viewport.getBoundingClientRect(), rect = row.getBoundingClientRect()
   if (bounds.height <= 0 || rect.height <= 0) return anchor
-  const current = viewport.scrollTop
-  const target = current + rect.top - bounds.top - anchor.offset
-  // Native scrolling clamps an unreachable offset to the nearest edge of the content.
-  if (target === current) return anchor
-  viewport.scrollTop = target
-  const remaining = target - viewport.scrollTop
-  return Math.abs(remaining) <= 1 ? anchor : { ...anchor, offset: anchor.offset + remaining }
+  const delta = rect.top - bounds.top - anchor.offset
+  if (delta) {
+    const target = viewport.scrollTop + delta
+    viewport.scrollTop = target
+    const residual = target - viewport.scrollTop
+    if (residual) {
+      const placedOffset = row.getBoundingClientRect().top - bounds.top
+      if (cause === 'resize' && Math.abs(residual) > 1) return { ...anchor, offset: placedOffset, placedOffset: undefined }
+      return placedOffset === anchor.placedOffset ? anchor : { ...anchor, placedOffset }
+    }
+  }
+  return anchor.placedOffset === undefined ? anchor : { ...anchor, placedOffset: undefined }
 }
 
+export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor, cause?: 'resize'): ReadingAnchor {
+  const row = anchorNode(viewport, anchor, true)
+  if (!row) return anchor
+  if (anchor.kind === 'group') {
+    const id = row.closest<HTMLElement>('.wf-card--observation')?.dataset.observationId
+    if (id && id !== anchor.id) anchor = { ...anchor, id }
+  }
+  return restoreReadingOffset(viewport, row, anchor, cause)
+}
 
 function foldedAnchor(viewport: HTMLElement, escapedId: string, member?: string): HTMLElement | null {
   const original = viewport.querySelector<HTMLElement>(`[data-observation-id='${escapedId}']`)?.querySelector<HTMLElement>(collapsedHead)

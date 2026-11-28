@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type RefObject } from 'react'
 import { useClientUiOwnerDocument } from '../overlay-host.js'
 import { observeVisibleWork } from './use-visible-work.js'
 import { markProgrammaticReadingScroll } from './reading-scroll.js'
-import { readingAnchorInPlace, selectedConversationReadingNode } from './conversation-reading-anchor.js'
+import { readingAnchorInPlace, restoreReadingOffset, selectedConversationReadingNode, type ReadingOffset } from './conversation-reading-anchor.js'
 
 /** The host owns follow intent. Layout changes apply its current choice. */
 export type ConversationReadingGeometry = {
@@ -19,7 +19,7 @@ export type ConversationReadingGeometry = {
   onLayout?(cause: 'resize' | undefined, pinned: boolean): void
 }
 type Body = { node: HTMLElement; primaryMessageBody: boolean; mount(): void }
-type Anchor = { node: HTMLElement; viewport: HTMLElement; offset: number }
+type Anchor = ReadingOffset & { node: HTMLElement; viewport: HTMLElement }
 
 export function conversationScrollParent(root: HTMLElement | null): HTMLElement | null {
   for (let node = root?.parentElement; node; node = node.parentElement) {
@@ -154,7 +154,7 @@ export class ConversationBodyWork {
     }
     const retained = this.anchor
     if (retained?.viewport === viewport && this.root?.contains(retained.node) &&
-      readingAnchorInPlace(retained.node, bounds, retained.offset)) return true
+      readingAnchorInPlace(retained.node, bounds, retained)) return true
     let first: Anchor | null = null
     for (const shell of candidates) {
       if (!this.shells.has(shell)) continue
@@ -176,9 +176,10 @@ export class ConversationBodyWork {
     if (this.geometry?.following()) pinned = this.geometry.pinToBottom() !== false
     else if (preserveAnchor && this.geometry?.restoreAnchor) this.geometry.restoreAnchor(cause)
     else if (preserveAnchor && this.anchor?.node.isConnected && this.root?.contains(this.anchor.node)) {
-      const { node, viewport, offset } = this.anchor
-      const delta = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset
-      if (delta) { viewport.scrollTop += delta; markProgrammaticReadingScroll(viewport) }
+      const { node, viewport } = this.anchor
+      const before = viewport.scrollTop
+      this.anchor = restoreReadingOffset(viewport, node, this.anchor)
+      if (viewport.scrollTop !== before) markProgrammaticReadingScroll(viewport)
     }
     this.geometry?.onLayout?.(cause, pinned)
   }

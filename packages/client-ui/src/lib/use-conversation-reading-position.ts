@@ -37,15 +37,15 @@ export function useConversationReadingPosition(identity: string, active: boolean
     if (!node || !range) return false
     try { return range.intersectsNode(node) } catch { return false }
   }, [])
-  const capture = useCallback(() => { if (viewport.current) anchor.current = conversationReadingAnchor(viewport.current, content.current) }, [])
+  const capture = useCallback((retained?: ConversationReadingPosition['anchor']) => {
+    if (viewport.current) anchor.current = conversationReadingAnchor(viewport.current, content.current, false, undefined, retained)
+  }, [])
   const restore = useCallback((cause?: 'resize') => {
     const node = viewport.current
     if (node && anchor.current) {
-      const placed = restoreConversationAnchor(node, anchor.current)
-      if (cause === 'resize' && placed !== anchor.current) {
-        anchor.current = placed
-        save()
-      }
+      const previous = anchor.current
+      anchor.current = restoreConversationAnchor(node, previous, cause)
+      if (anchor.current.offset !== previous.offset || anchor.current.id !== previous.id) save()
       markProgrammaticReadingScroll(node)
     }
     syncPosition()
@@ -65,7 +65,7 @@ export function useConversationReadingPosition(identity: string, active: boolean
     anchor.current = null; state.current = { ...state.current, following: true }; pin(); save(); return true
   }, [pin, save])
   const readingGeometry = useMemo<ConversationReadingGeometry>(() => ({ viewport: () => viewport.current, content: () => content.current,
-    following: () => state.current.following && !selected(), pinToBottom: pin, captureAnchor: capture, restoreAnchor: restore,
+    following: () => state.current.following && !selected(), pinToBottom: pin, captureAnchor: () => capture(anchor.current), restoreAnchor: restore,
     onLayout: cause => {
       if (cause === 'resize' && viewport.current) {
         physical.current = rawGeometry(); state.current = { ...state.current, lastScrollTop: viewport.current.scrollTop }
