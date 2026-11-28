@@ -209,6 +209,13 @@ function relayRoutes(primary: ConnectionOffer['relay'], denied: Set<string>) {
   return { attempts, sockets }
 }
 
+function serveTerminalCut(f: Awaited<ReturnType<typeof actualRelayOwner>>) {
+  const snapshot = (runId: string) => ({ run: f.run(runId), replay: [], gap: null, terminal: { type: 'not-requested' as const }, resizeRevision: 7 })
+  vi.mocked(f.inner.kernel.attach as (runId: string) => Promise<ReturnType<typeof snapshot>>)
+    .mockImplementation(async runId => snapshot(runId))
+  vi.spyOn(Reflect.get(f.host.client, 'kernel'), 'replay').mockImplementation(async (runId: unknown) => snapshot(String(runId)))
+}
+
 it.each(['immediate', 'delayed'] as const)('the paired mobile foreground resumes its original consumer and byte cursor with %s old-reader release', async releaseMode => {
   const f = await actualRelayOwner(), { keyPair, offer } = f.options
   ports.pair = keyPair
@@ -220,10 +227,7 @@ it.each(['immediate', 'delayed'] as const)('the paired mobile foreground resumes
   await workface.replaceBackup({ ...emptyDeviceWorkface(), selectedSessionId: 'caller',
     conversation: { version: 1, drafts: [draft], attempts: [], responses: [] } })
   const originalRecord = workface.recordIdentity()
-  const snapshot = (runId: string) => ({ run: f.run(runId), replay: [], gap: null, terminal: { type: 'not-requested' as const }, resizeRevision: 7 })
-  vi.mocked(f.inner.kernel.attach as (runId: string) => Promise<ReturnType<typeof snapshot>>)
-    .mockImplementation(async runId => snapshot(runId))
-  vi.spyOn(Reflect.get(f.host.client, 'kernel'), 'replay').mockImplementation(async (runId: unknown) => snapshot(String(runId)))
+  serveTerminalCut(f)
   const unmount = await mountConnection({ ...offer, alternateRelays: [refusing, alternate] })
   try {
     await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
@@ -289,6 +293,64 @@ it.each(['immediate', 'delayed'] as const)('the paired mobile foreground resumes
     await act(async () => { await client.dispose() })
     expect(await pending).toBe('unknown')
   } finally { await unmount() }
+})
+
+it('the paired mobile renews both output readers across a second directory interruption', async () => {
+  const sessionIds = ['caller', 'peer']
+  const f = await actualRelayOwner({ sessionIds }), { offer, keyPair } = f.options
+  ports.pair = keyPair
+  const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.3:') }
+  relayRoutes(offer.relay, new Set())
+  serveTerminalCut(f)
+  const unmount = await mountConnection({ ...offer, alternateRelays: [alternate] })
+  const release = held()
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    const client = ports.clients[0]!
+    for (const id of sessionIds) expect((await client.reattachAgent(id, 0, 'raw')).attachment.run.latestOutputBytes).toBe(3)
+    const old = new Set(f.requests.filter(({ frame }) =>
+      frame.method === 'runtime.events' || frame.method === 'runtime.attachment-watch').map(row => row.connection))
+    const snapshots: unknown[] = [], outputs: unknown[] = []
+    client.onEvent(event => {
+      if (event.type === 'terminal-snapshot') snapshots.push([event.run.runId, event.afterByte])
+      if (event.type === 'terminal-output') outputs.push([event.run.runId, event.evidence.outputByteRange])
+    })
+    let firstAttachmentPending = false, cutDirectory: (() => Promise<void>) | undefined
+    f.reply(async (frame, connection, send) => {
+      if (old.has(connection)) return
+      const request = f.requests.find(row => row.connection === connection && row.frame.id === frame.id)
+      if (!firstAttachmentPending && request?.frame.method === 'runtime.attachment-watch') {
+        firstAttachmentPending = true
+        await release.promise
+      }
+      if (frame.method === 'system.subscription.event' && frame.params?.method === 'runtime.events') {
+        const params = frame.params
+        cutDirectory = async () => { await send({ ...frame, params: { ...params, sequence: Number(params.sequence) + 1,
+          event: { type: 'error', error: { code: 'CONTROL_UNAVAILABLE', message: 'Directory interrupted' } } } }) }
+      }
+      await send(frame)
+    })
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await wait(() => expect(firstAttachmentPending).toBe(true))
+    expect(client.sessionObservation().state).toBe('ready')
+    expect(cutDirectory).toBeTypeOf('function')
+    const eventReads = () => f.requests.filter(({ frame }) => frame.method === 'runtime.events').length
+    const before = eventReads()
+    await cutDirectory!()
+    await wait(() => {
+      expect(eventReads()).toBeGreaterThan(before)
+      expect(client.sessionObservation().state).toBe('ready')
+    })
+    release.resolve()
+    await wait(() => expect(snapshots, 'Both original Run cursors must resume after directory readmission').toHaveLength(2))
+    expect(snapshots).toEqual(expect.arrayContaining(sessionIds.map(id => ['run-' + id, 3])))
+    for (const id of sessionIds) {
+      Reflect.get(f.host.client, 'acceptKernelEvent').call(f.host.client, { type: 'data', runId: 'run-' + id,
+        startByte: 3, endByte: 4, data: 'z', dataBytes: Uint8Array.of(122) })
+    }
+    await wait(() => expect(outputs).toHaveLength(2))
+    expect(outputs).toEqual(expect.arrayContaining(sessionIds.map(id => ['run-' + id, { startByte: 3, endByte: 4 }])))
+  } finally { release.resolve(); await unmount() }
 })
 
 it.each([1, 32])('the paired mobile healthy check stays on one original reader with %i Sessions', async count => {
