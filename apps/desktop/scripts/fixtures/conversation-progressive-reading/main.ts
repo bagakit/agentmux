@@ -24,7 +24,8 @@ import { beginAnchorSample } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
 import { integrityCaptured, updateIntegrityCaptured, exerciseIntegrity } from './integrity.mjs'
-import { directionEdge, exerciseDirectionalInput } from './directional-input.mjs'
+import { continueReading } from './directional-reading.mjs'
+import { adjacentOriginalReply, directionEdge, exerciseDirectionalInput } from './directional-input.mjs'
 
 const [html, privateRoot, phase, preload, evidence, nodeExecutable, scene, mobileExercise, mobilePreload, proofMode] = process.argv.slice(2)
 app.on('window-all-closed', () => {})
@@ -87,6 +88,7 @@ const calls: { operation: string; elapsedMs: number }[] = [], copies: string[] =
 const mobileToken = randomUUID(), ownerInstanceId = randomUUID(), authenticated: string[] = []
 const result: Record<string, any> = { passed: false, phase, scene, pid: process.pid, samples: [],
   boundary: 'Actual private Electron App/Store/SessionPane/Activity; production preload/read IPC/JSON-RPC/Core. A repository CLI owns a real Run and native record; transcript body is controlled Provider-format input. Native DOM Range is set by the fixture. No vendor-model, physical-device, installation or aesthetic claim.' }
+const stage = (step: string) => process.stderr.write(`Reading fixture waiting for ${step} at ${Math.round(performance.now())}ms\n`)
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const until = async <T>(read: () => T | Promise<T>, description: string, budget = 20000): Promise<T> => {
   const deadline = performance.now() + budget
@@ -119,7 +121,9 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
       }
       case 'seed': {
         assert.equal(phase, 'seed'); assert.equal(args[0], scene)
+        stage('isolated Run launch')
         const { session } = await runtime.launchAgent({ hostId: 'local', executorId: 'codex', workspacePath: config.workspaces[0]!.path }, config)
+        stage('native handle')
         const stored = await until(async () => { const value = await store.readMetadata(session.id); return value?.nativeHandle?.kind === 'provider' && value.nativeHandle.transcriptPath ? value : null }, 'original native handle')
         if (terminalNeighbor) privateTerminal = await startTerminalNeighbor({ runtime, config, privateRoot, nodeExecutable })
         const value = { sessionId: session.id, runId: session.control.run.runId, nativeSessionId: stored.nativeHandle!.sessionId,
@@ -131,6 +135,7 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
         result.preparationInput = { original: value, nativeHandle: stored.nativeHandle, lastTurn }
         // The original writer finishes its startup boundary before history is appended.
         // This receipt orders fixture input; it does not assert readiness or completion.
+        if (lastTurn) stage('startup writer receipt')
         const startupReceipt = !lastTurn ? null : await until(async () => {
           const current = await store.readMetadata(session.id), receipt = current?.hookReceipt
           return current?.run.runId === value.runId && current.providerId === 'codex' &&
@@ -140,6 +145,7 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
             receipt.agentSessionId === session.id && receipt.providerId === 'codex' && receipt.run.runId === value.runId &&
             receipt.subject?.kind === 'main' && receipt.subject.nativeSessionId === value.nativeSessionId ? receipt : null
         }, 'original native startup writer receipt')
+        stage('original records append')
         await append(seeded)
         if (scene === 'surfaces') await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item: surfaceCaptured(session.id) })
         if (scene === tierGapScene) {
@@ -155,6 +161,7 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
         if (lastTurn) {
           assert.ok(Number.isSafeInteger(lastTurn.ordinal) && typeof lastTurn.payload.turn_id === 'string')
           const turnId = lastTurn.payload.turn_id
+          stage('last native turn and activity commit')
           const prepared = await until(async () => {
             const current = await store.readMetadata(session.id), commit = current?.activityCommit
             const scope = current?.nativeTurnEnds, end = scope?.turns[turnId]
@@ -180,6 +187,7 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
         }
         if (scene === 'integrity') for (const item of integrityCaptured(session.id))
           await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item })
+        stage('first App records')
         return value
       }
       case 'attach': return await runtime.attachSession(event.sender.id, args[0], args[1] ?? 0, config)
@@ -377,6 +385,7 @@ app.whenReady().then(async () => {
       webPreferences: { contextIsolation: true, sandbox: true, backgroundThrottling: false, preload } })
     runtime.attach(win.webContents)
     win.webContents.on('console-message', (_event, level, message) => { if (level >= 2) process.stderr.write(`Renderer: ${message}\n`) })
+    stage(phase === 'restore' ? 'restored App records' : 'Renderer setup')
     await win.loadFile(html)
     win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Performance.enable', { timeDomain: 'timeTicks' })
@@ -385,6 +394,7 @@ app.whenReady().then(async () => {
     await until(() => read('window.readingProof?.inspect().rows.length > 0 && readingProof.reads.length > 0'),
       'original App records after durable input preparation', phase === 'seed' ? 140000 : 20000)
     if (proofMode === 'direction-input') {
+      stage('pending caption and original body')
       result.firstReadingPresentation = await read('readingProof.firstReadingPresentation()')
       assert.deepEqual(result.firstReadingPresentation, { pending: true, visible: true },
         'The original first reading frame exposes its pending caption before the read completes')
@@ -448,6 +458,24 @@ app.whenReady().then(async () => {
       // separate, fixed period to expose work deferred until after Earlier.
       result.phaseObservation = await read(
         `readingProof.observeAfterEarlier(${JSON.stringify(older.at)},${result.readingMetrics.frames.length},${JSON.stringify(older.windowId)})`)
+      // Continue only after the original measurements and fixed opportunity
+      // have closed. Additional layout and task costs have separate endpoints.
+      const before = earlier.original.filter((id: string) => id.startsWith(scene + '-answer-'))
+      const after = await read(`[...document.querySelectorAll('[data-workbench-region-id="reading-region"] .activity-feed [data-native-record-id]')].map(row => row.dataset.nativeRecordId)`)
+      const adjacent = adjacentOriginalReply(scene, 'older', before, after)
+      const passages = sceneRows(scene).find(row => row.payload?.id === adjacent)!.payload.content[0].text.split('\n\n')
+      const start = await taskMetrics()
+      const next = await continueReading({ read, ready,
+        native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) },
+      adjacent, passages, 'older')
+      assert.equal(next.readable.windowId, older.windowId)
+      assert.equal(next.readable.cut, older.cut)
+      assert.ok(next.readable.revision >= older.revision)
+      const frozen = result.readingMetrics.frames.length + result.phaseObservation.frameEnds.length
+      const observation = await read(`readingProof.observeAfterEarlier(${next.readable.at},${frozen},${JSON.stringify(older.windowId)})`)
+      const end = await taskMetrics()
+      result.nextScreen = { before, ...next, observation, counters: { before: start.values, after: end.values },
+        reads: await read(`readingProof.reads.slice(${result.reads.length})`) }
       result.passed = true
       return
     }
@@ -485,7 +513,7 @@ app.whenReady().then(async () => {
       const exercise = scene === tierGapScene ? exerciseProcessGap : exerciseTieredReading
       result.tiered = await exercise({ read, ready, shot, scene, click: selector => click('document.querySelector(' + JSON.stringify(selector) + ')'),
         feed: '.activity-feed', reads: 'readingProof.reads' })
-    } else if (proofMode === 'direction-input') result.directionInput = await exerciseDirectionalInput({ read, ready, shot, scene, phase,
+    } else if (proofMode === 'direction-input') result.directionInput = await exerciseDirectionalInput({ read, ready, shot, scene, phase, append,
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
     else if (scene === 'surfaces') result.surfaces = await exerciseSurfaces({ read, click, shot, until, copies,
       resize: async (width: number) => { win.setContentSize(width, win.getContentSize()[1]); await ready(`innerWidth === ${width}`) } })
@@ -623,6 +651,7 @@ app.whenReady().then(async () => {
       await shot('failure').catch(() => {})
     }
   } finally {
+    stage('evidence and private process cleanup')
     if (win && !win.isDestroyed()) {
       result.events = await read('readingProof.events').catch(() => [])
       result.inputHistoryReads = await read('readingProof.inputHistoryReads').catch(() => [])

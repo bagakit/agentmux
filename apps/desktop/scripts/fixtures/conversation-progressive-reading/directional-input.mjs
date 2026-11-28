@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { CONVERSATION_MAX_WINDOW_RECORDS } from '@agentmux/core/conversation'
+import { sceneRows, appendRow } from './scene.mjs'
+import { continueReading, passageExpression, visiblePassage } from './directional-reading.mjs'
 import { originalCursorForms } from './earlier-frame.mjs'
 
 // Evaluated in the fixture Renderer against its original transport ledger.
@@ -32,6 +34,10 @@ export function adjacentOriginalReply(scene, direction, before, after) {
   const next = direction === 'older' ? Math.min(...turns) - 1 : Math.max(...turns) + 1
   const expected = prefix + next
   assert.ok(after.includes(expected), `The ${direction} page must include the adjacent original ${expected}`)
+  const replies = after.filter(id => id.startsWith(prefix))
+  const first = Number(replies[0].slice(prefix.length))
+  assert.ok(replies.every((id, index) => id === prefix + (first + index)),
+    'The exposed original answers must be consecutive in their source order')
   return expected
 }
 
@@ -54,20 +60,34 @@ export async function withDirectionWitness(dispatch, observed, finish) {
   return { gesture, witness }
 }
 
-export async function exerciseDirectionalInput({ read, ready, shot, scene, phase, native }) {
+export async function exerciseDirectionalInput({ read, ready, shot, scene, phase, native, append }) {
   const head = `${scene}-answer-96`
-  const original = await ready(`(() => {
+  // Keep the previous tail in the restart viewport alongside the new record.
+  const appended = appendRow(scene, 'direction')
+  appended.payload.content[0].text = '返程后原会话继续跟随新增正文。'
+  const bodies = new Map([...sceneRows(scene), appended].filter(row => row.payload?.content)
+    .map(row => [row.payload.id, row.payload.content[0].text.split('\n\n')]))
+  const inspect = id => passageExpression(id, bodies.get(id))
+  const currentBody = id => ready(`(() => {
     const settled = readingProof.directionState();
-    const head = readingProof.nativeReadingWitness(${JSON.stringify(head)}, true);
-    return settled && head?.windowId === settled.id && head.revision === settled.revision && head;
-  })()`)
+    const { readable, tail } = ${inspect(id)};
+    return settled && readable?.windowId === settled.id && readable.revision === settled.revision && tail <= 1 && readable;
+  })()`, `The current original ${id} is visible at the reading tail`)
+  const original = await currentBody(head)
   await shot('original-readable')
-  if (phase === 'restore') return { restored: original }
+  if (phase === 'restore') return { restored: original, followed: await currentBody(appended.payload.id) }
+
+  const advance = (id, direction, goal) =>
+    continueReading({ read, ready, native }, id, bodies.get(id), direction, goal)
 
   const agentSessionId = await read('readingProof.ids.sessionId')
   const state = () => ready('readingProof.directionState()')
   const demand = async (direction, kind) => {
-    const idle = await state()
+    const start = await state()
+    const approach = direction === 'newer' ? await advance(head, direction, 'newer-edge') : undefined
+    const idle = approach ? await state() : start
+    assert.equal(idle.id, start.id)
+    assert.equal(idle.revision, start.revision, 'Approaching the historical tail preserves the accepted window')
     const eventType = kind === 'keyboard' ? 'keydown' : kind === 'touch' ? 'touchmove' : 'wheel'
     const { before, point } = await ready(`(async () => {
       const positioned = readingProof.directionState();
@@ -75,7 +95,9 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
       if (!positioned || !feed) return null;
       const geometry = ${directionEdge};
       const direction = ${JSON.stringify(direction)};
-      const point = readingProof.prepareDirection(direction, ${kind === 'keyboard'});
+      const bounds = feed.getBoundingClientRect();
+      const point = direction === 'newer' ? { x: bounds.left + bounds.width * .44, startY: bounds.top + bounds.height * .5,
+        top: feed.scrollTop } : readingProof.prepareDirection(direction, ${kind === 'keyboard'});
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const before = readingProof.directionState();
       const edge = geometry(feed, direction);
@@ -83,6 +105,7 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
         !edge?.near || Math.abs(edge.top - point.top) > 1 ||
         (${kind === 'keyboard'} && !feed.contains(document.activeElement))) return null;
 
+      if (${kind === 'keyboard'}) readingProof.holdEarlier();
       const listener = new AbortController();
       const original = readingProof.consumer();
       let gesture = null, actualEdge = null, acceptedAt = null;
@@ -131,6 +154,27 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
     }, () => ready('readingProof.directionGesture()'), () => read('readingProof.endDirectionWitness()'))
     assert.ok(witness.actualEdge?.near && (kind !== 'keyboard' || witness.actualEdge.focused),
       `The trusted ${kind} must reach the actual ${direction} edge and original keyboard focus: ${JSON.stringify(witness.actualEdge)}`)
+    let anchor
+    if (kind === 'keyboard') {
+      await ready('readingProof.heldEarlier()', 'The original PageUp response is held before committing')
+      const first = before.originals[0]
+      anchor = await ready(`(async () => {
+        const feed = document.querySelector('[data-workbench-region-id="reading-region"] .activity-feed');
+        if (feed.scrollTop > 1) return null;
+        const row = feed.querySelector('[data-native-record-id="${first}"]');
+        const body = row?.querySelector('.log-turn__body');
+        const found = body && (${visiblePassage})(feed, body, ${JSON.stringify(bodies.get(first))});
+        if (!found) return null;
+        const { range, passage } = found, node = range.startContainer;
+        readingProof.finishAnchor = () => {
+          delete readingProof.finishAnchor;
+          return { top: range.getBoundingClientRect().top, sameNode: node.isConnected && range.startContainer === node,
+            text: range.toString().trim() };
+        };
+        readingProof.releaseEarlier();
+        return { recordId: ${JSON.stringify(first)}, before: passage };
+      })()`, 'Visible original anchor before releasing PageUp')
+    }
     const expected = { hostId: 'local', agentSessionId, direction, readIndex: before.readIndex, id: before.id,
       revision: before.revision, cursors: originalCursorForms(cursor) }
     const page = await ready(`(${directionalPageReceipt})(readingProof.reads, ${JSON.stringify(expected)}, ${JSON.stringify(gesture)}, ${JSON.stringify(witness.acceptedAt)})`)
@@ -138,12 +182,18 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
       return value?.id === ${JSON.stringify(before.id)} && value.revision >= ${page.revision} && value;
     })()`)
     const adjacent = adjacentOriginalReply(scene, direction, before.originals, after.originals)
-    const readable = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(adjacent)}, false)`)
+    if (anchor) {
+      anchor.after = await read('readingProof.finishAnchor()')
+      assert.ok(anchor.after.sameNode && anchor.after.text === anchor.before.text &&
+        Math.abs(anchor.after.top - anchor.before.rect.top) <= 2, `Preloading preserves the original text anchor: ${JSON.stringify(anchor)}`)
+    }
+    const { prepared, readable, wheels } = await advance(adjacent, direction)
     assert.equal(readable.windowId, before.id, 'The adjacent original body must be readable in the same view')
     assert.equal(readable.cut, original.cut, 'The adjacent reply must belong to the original native cut')
     assert.ok(readable.revision >= page.revision, 'The exposed original is from the accepted direction page or its continuation')
     assert.ok(after.count <= CONVERSATION_MAX_WINDOW_RECORDS, 'The accepted window remains bounded during both directions')
-    return { gesture, edge: witness.actualEdge, request: page, readable, after }
+    return { gesture, edge: witness.actualEdge, request: page, anchor, approach, before: before.originals,
+      prepared, wheels, readable, after: await state() }
   }
 
   const keyboard = await demand('older', 'keyboard')
@@ -153,24 +203,26 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
   try { touch = await demand('older', 'touch') }
   finally { await native('Emulation.setTouchEmulationEnabled', { enabled: false }) }
   await shot('touch-earlier')
-  if (scene !== 'dense') return { original, keyboard, touch }
 
   const older = [], newer = []
   let current = touch.after
-  while (current.originals.includes(head) && older.length < 24) {
+  while (scene === 'dense' && current.originals.includes(head) && older.length < 24) {
     const advanced = await demand('older', 'wheel')
     current = advanced.after
     older.push(advanced)
   }
-  assert.ok(!current.originals.includes(head) && current.navigation.newer, 'Real earlier navigation evicts the original current tail and publishes its return cursor')
-  assert.equal(current.count, CONVERSATION_MAX_WINDOW_RECORDS)
+  if (scene === 'dense') {
+    assert.ok(!current.originals.includes(head) && current.navigation.newer, 'Real earlier navigation evicts the original current tail and publishes its return cursor')
+    assert.equal(current.count, CONVERSATION_MAX_WINDOW_RECORDS)
+  }
   const evicted = current
   while (current.navigation.newer && newer.length < 24) {
     const advanced = await demand('newer', 'wheel')
     current = advanced.after
     newer.push(advanced)
   }
-  const restored = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(head)}, false)`)
+  const returned = await advance(head, 'newer', 'tail')
+  const restored = await currentBody(head)
   assert.equal(restored.windowId, original.windowId)
   assert.equal(restored.cut, original.cut, 'Returning through adjacent newer pages preserves the original native cut')
   assert.equal(current.navigation.newer, null)
@@ -178,5 +230,10 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
   assert.deepEqual(positions, Array.from({ length: positions.length }, (_, offset) => positions[0] + offset))
   assert.equal(positions.at(-1), 96)
   await shot('bounded-return')
-  return { original, keyboard, touch, older, evicted, newer, restored }
+  const written = await append([appended])
+  const followed = await currentBody(appended.payload.id)
+  assert.notEqual(followed.cut, original.cut, 'Physical return follows the next native append without clicking Latest')
+  assert.equal(followed.windowId, original.windowId)
+  await shot('followed')
+  return { original, keyboard, touch, older, ...(scene === 'dense' ? { evicted } : {}), newer, returned, restored, written, followed }
 }
