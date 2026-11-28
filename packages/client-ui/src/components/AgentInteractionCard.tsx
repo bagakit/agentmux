@@ -30,6 +30,7 @@ const defaultLabels = {
 }
 const defaultRecoveryLabels = {
   retryAnswers: 'Use “Send answers” to retry.',
+  unanswered: 'Unanswered', goToQuestion: (number: number) => `Go to question ${number}`,
   receiptUnconfirmed: 'Response receipt association is unconfirmed. Check the original operation before retrying.',
   inspectionUnavailable: 'Original-operation inspection is unavailable here. Delivery remains unconfirmed.',
   writeAlongsideOptions: 'Or write an answer', writeAnswer: 'Your answer', sendAnswers: 'Send answers', decline: 'Decline'
@@ -374,20 +375,24 @@ function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRe
   onAnswer(answer: AgentMuxQuestionAnswer): void
   onRespond(response: AgentMuxInteractionResponse): Promise<void>
 }) {
-  const complete = request.questions.every(question => {
+  const formId = useId()
+  const multiple = request.questions.length > 1
+  const fields = request.questions.map((question, index) => {
     const answer = answers.get(question.id)
-    return answer?.optionId !== undefined || typeof answer?.text === 'string' &&
+    const answered = answer?.optionId !== undefined || typeof answer?.text === 'string' &&
       (question.options.length === 0 || Boolean(answer.text.trim()))
+    return { question, answer, answered, number: index + 1, id: `${formId}-${index}` }
   })
+  const unanswered = fields.filter(field => !field.answered)
+  const complete = unanswered.length === 0
   return <form onSubmit={event => {
     event.preventDefault()
     if (!disabled && complete) void onRespond({ kind: 'question', requestId: request.id, outcome: 'answered',
       answers: request.questions.map(question => answers.get(question.id)!) })
   }}>
-    {request.questions.map(question => {
-      const answer = answers.get(question.id)
-      return <fieldset className="agent-question__field" key={question.id} disabled={disabled}>
-        <legend>{question.prompt}</legend>
+    {fields.map(({ question, answer, number, id }) => (
+      <fieldset className="agent-question__field" key={question.id} id={id} disabled={disabled}>
+        <legend>{multiple && <span className="agent-question__number">{number}. </span>}{question.prompt}</legend>
         {question.options.length ? <AgentQuestionChoices options={question.options} selectedId={answer?.optionId ?? null}
           disabled={disabled} onChoose={optionId => onAnswer({ questionId: question.id, optionId })} /> : null}
         {question.acceptsText && <label className="agent-question__custom">
@@ -397,7 +402,17 @@ function NativeQuestionForm({ request, disabled, labels, answers, onAnswer, onRe
             onChange={event => onAnswer({ questionId: question.id, text: event.target.value })} />
         </label>}
       </fieldset>
-    })}
+    ))}
+    {multiple && !disabled && !complete && <div className="agent-question__unanswered">
+      {labels.unanswered ?? defaultRecoveryLabels.unanswered}
+      {unanswered.map(({ question, number, id }) => <button type="button" key={question.id} aria-controls={id}
+        aria-label={`${(labels.goToQuestion ?? defaultRecoveryLabels.goToQuestion)(number)} · ${question.prompt}`}
+        onClick={event => {
+          const field = event.currentTarget.ownerDocument.getElementById(id)
+          field?.querySelector<HTMLElement>('button, textarea')?.focus({ preventScroll: true })
+          field?.scrollIntoView({ block: 'start', inline: 'nearest' })
+        }}>{number}</button>)}
+    </div>}
     <div className="agent-interaction__actions">
       <button type="button" className="agent-interaction__dismiss" disabled={disabled}
         onClick={() => void onRespond({ kind: 'question', requestId: request.id, outcome: 'cancelled' })}>{labels.cancel}</button>
