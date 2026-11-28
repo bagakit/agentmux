@@ -12,6 +12,7 @@ export class SystemPageIngress<Request extends { operation: string; requestId: s
   private active = new Map<AbortController, Request>()
   private issues: string[] = []
 
+  hasPendingPage(): boolean { return this.pending.length > 0 }
   protected issue(message: string): void { this.issues.push(message); this.drain() }
   protected enqueue(request: Request): void { this.pending.push(request); this.drain() }
   ready(execute: SystemPageExecutor<Request>, report: (message: string) => void): void { this.execute = execute; this.report = report; this.drain() }

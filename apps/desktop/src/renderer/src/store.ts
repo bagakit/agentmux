@@ -8798,6 +8798,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Keep observing and saving through the original Core spatial owner. A failed first
       // read retains the original preference projection until Core can confirm its document.
       observeOwnedSpatial()
+      let finishSpatialNames: (() => Promise<void>) | undefined
       // An absent Core graph leaves Desktop's legacy layout as a possible
       // source. An unread document cannot confirm that the shell is its seed.
       if (ownedSpatial && coreSpatialPersistence === ownedSpatial && (!persistWarning || ownedSpatial.current)) {
@@ -8811,10 +8812,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             spatial.stage(capture())
             await spatial.flush()
           }
-          const acknowledged = await api.spatial.retainLabels(retainedDisplayNames)
-          spatial.acceptNames(acknowledged)
-          applyNameAcknowledgement(acknowledged)
-          set({}) // Rewrite UI preferences after the Core ACK, removing the old entity snapshot.
+          finishSpatialNames = async () => {
+            try {
+              const acknowledged = await api.spatial.retainLabels(retainedDisplayNames)
+              if (!observing || coreSpatialPersistence !== spatial) return
+              spatial.acceptNames(acknowledged)
+              applyNameAcknowledgement(acknowledged)
+              set({}) // Rewrite UI preferences after the Core ACK, removing the old entity snapshot.
+            } catch (error) {
+              if (observing && coreSpatialPersistence === spatial) get().reportWorkbenchSaveFailure(error)
+            }
+          }
         } catch(error) {get().reportWorkbenchSaveFailure(error)}
       }
       void handoffOriginalGoalDiscussions().catch(() => { /* The original handoff owner already reported its retained source. */ })
@@ -8848,7 +8856,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // canonical membership read after the shell is visible so stale Terminal Regions get a real
       // cleanup boundary even when Runtime emits no event for a PTY that disappeared with the app.
       // Agent recovery candidates remain protected by the same reducer used for event-driven resync.
+      // Incoming links need the restored layout. The independent label handoff can finish while they open.
       void api.ui.spatialLinksReady().catch(error => get().reportError(new Error('Spatial link startup is unconfirmed. Your workface is kept; retry its exact link. ' + presentError(error))))
+      await finishSpatialNames?.()
       return () => {
         disposeRuntimeSubscriptions()
         disposeOwnedSpatial()

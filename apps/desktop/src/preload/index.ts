@@ -570,6 +570,7 @@ const api: AgentMuxPreloadApi = {
     recordStartupFailure: input => ipcRenderer.invoke('ui:recordStartupFailure', input),
     inspectDefaultBrowser: () => ipcRenderer.invoke('ui:inspectDefaultBrowser'),
     openDefaultBrowserSettings: () => ipcRenderer.invoke('ui:openDefaultBrowserSettings'),
+    hasPendingSurveyPage: () => ipcRenderer.invoke('ui:hasPendingSurveyPage'),
     spatialLinksReady: () => ipcRenderer.invoke('ui:spatialLinksReady'),
     openObjectLink: (url, source) => ipcRenderer.invoke('ui:openObjectLink', url, source),
     onEnvironmentWarning(listener) {

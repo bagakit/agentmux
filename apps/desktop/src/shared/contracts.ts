@@ -2142,6 +2142,7 @@ export type AgentMuxDesktopApi = {
     recordStartupFailure(input: import('./workbench-startup-failure').WorkbenchRendererStartupFailure): Promise<boolean>
     inspectDefaultBrowser(): Promise<import('@agentmux/core').BrowserDefaultInspection>
     openDefaultBrowserSettings(): Promise<import('@agentmux/core').BrowserDefaultSettingsRequest>
+    hasPendingSurveyPage?(): Promise<boolean>
     spatialLinksReady(): Promise<void>
     /** Submit an internal object-link intent; later navigation issues use onSpatialLinkIssue. */
     openObjectLink(url: string, source?: import('./object-link-source').ObjectLinkSource): Promise<void>

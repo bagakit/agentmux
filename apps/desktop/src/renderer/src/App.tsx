@@ -290,7 +290,16 @@ function DesktopApp() {
   const goalsVisible = mainSurface === 'board' && !settingsOpen
   const focusEntry = useDeferredSurface('focus', !loading && focusSurfaceVisible, loadFocus)
   const recallEntry = useDeferredSurface('recall', !loading && recallVisible, loadRecall)
-  const surveyEntry = useDeferredSurface('survey', !loading && surveyVisible, loadSurvey)
+  const [surveyRequestedAtStartup, setSurveyRequestedAtStartup] = useState(false)
+  useEffect(() => {
+    let mounted = true
+    // A waiting system page can fetch Survey code while the original layout restores.
+    void api.ui.hasPendingSurveyPage?.().then(pending => {
+      if (mounted && pending) setSurveyRequestedAtStartup(true)
+    }).catch(() => { /* Survey still loads on demand when it is shown. */ })
+    return () => { mounted = false }
+  }, [])
+  const surveyEntry = useDeferredSurface('survey', surveyRequestedAtStartup || !loading && surveyVisible, loadSurvey)
   const goalsEntry = useDeferredSurface('goals', !loading && goalsVisible, loadGoals)
   const FocusSurface = focusEntry?.status === 'loaded' ? focusEntry.Component : null
   const RecallSurface = recallEntry?.status === 'loaded' ? recallEntry.Component : null

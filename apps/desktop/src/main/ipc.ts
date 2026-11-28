@@ -1912,6 +1912,7 @@ export async function registerIpc(args: {
     openDesktopObjectLink(args.spatialLinks, browsers, rawUrl, source))
   handleWithEvent('ui:inspectDefaultBrowser', event => { return inspectDefaultBrowser() })
   handleWithEvent('ui:openDefaultBrowserSettings', event => { return openDefaultBrowserSettings() })
+  handleWithEvent('ui:hasPendingSurveyPage', () => Boolean(args.webLinks?.hasPendingPage() || args.webFiles?.hasPendingPage()))
   handleWithEvent('ui:spatialLinksReady', event => {
     args.spatialLinks?.ready((request, signal) => executeControl(request, undefined, signal), message => contents.send('ui:spatialLinkIssue', message),
       async (capsuleId, operationId, signal, placement) => await args.runtime.callOriginalCore('local', 'capsule.open', {
