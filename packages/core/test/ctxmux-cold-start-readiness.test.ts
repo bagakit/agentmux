@@ -8,7 +8,7 @@ import type { Readable } from 'node:stream'
 import { createServer, createConnection, type Socket } from 'node:net'
 import { CtxmuxClient, createOperationKey, defineRun } from '@ctxmux/sdk'
 
-const boundary = vi.hoisted(() => ({ spawn: vi.fn(), artifactMissing: false, receiptDenied: false, receiptWrites: 0, holdReceipt: null as (() => Promise<void>) | null }))
+const boundary = vi.hoisted(() => ({ spawn: vi.fn(), artifactMissing: false, receiptDirectory: '', receiptDenied: false, receiptWrites: 0, holdReceipt: null as (() => Promise<void>) | null }))
 vi.mock('node:child_process', async original => ({ ...await original<typeof import('node:child_process')>(), spawn: boundary.spawn }))
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
@@ -20,10 +20,11 @@ vi.mock('node:fs/promises', async original => {
       return await Reflect.apply(actual.readFile, actual, args)
     },
     rename: async (...args: Parameters<typeof actual.rename>) => {
-      if (String(args[1]).includes('/owner-') && String(args[1]).endsWith('.json')) {
+      if (boundary.receiptDirectory && String(args[1]).startsWith(join(boundary.receiptDirectory, 'owner-')) && String(args[1]).endsWith('.json')) {
         boundary.receiptWrites++
+        const denied = boundary.receiptDenied
         await boundary.holdReceipt?.()
-        if (boundary.receiptDenied) throw Object.assign(new Error('owner receipt temporarily unavailable'), { code: 'EACCES' })
+        if (denied) throw Object.assign(new Error('owner receipt temporarily unavailable'), { code: 'EACCES' })
       }
       return await Reflect.apply(actual.rename, actual, args)
     }
@@ -37,6 +38,7 @@ import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 
 const cleanup: (() => Promise<void>)[] = []
 afterEach(async () => {
+  boundary.receiptDirectory = ''
   boundary.artifactMissing = false; boundary.receiptDenied = false; boundary.receiptWrites = 0; boundary.holdReceipt = null
   for (const close of cleanup.splice(0).reverse()) await close()
   vi.restoreAllMocks(); vi.unstubAllEnvs(); boundary.spawn.mockReset()
@@ -44,7 +46,8 @@ afterEach(async () => {
 
 async function fixture() {
   const directory = await mkdtemp(join(tmpdir(), 'amx-sdk-ready-'))
-  cleanup.push(() => rm(directory, { recursive: true, force: true }))
+  boundary.receiptDirectory = directory
+  cleanup.push(() => rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }))
   vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', directory)
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(directory, 'state'))
   const wrapper = join(directory, 'launch.sh')
@@ -290,13 +293,15 @@ describe('SDK owns the original durable activation', () => {
     cleanup.push(async () => other.disconnect())
     let release!: () => void
     const held = new Promise<void>(resolve => { release = resolve })
+    cleanup.push(async () => release())
     boundary.holdReceipt = () => held; boundary.receiptDenied = true
     h.adapter.onError(errors)
     const first = h.adapter.connect(); await h.launch(); await first
     await other.connect()
     expect(h.adapter.isConnected()).toBe(true); expect(other.isConnected()).toBe(true)
     expect(h.adapter.runtimeOwnership).toBe('unverified')
-    expect(boundary.receiptWrites).toBe(1)
+    // The compatible listener may be available before the asynchronous receipt reaches rename.
+    await vi.waitFor(() => expect(boundary.receiptWrites).toBe(1), { timeout: 5_000 })
     boundary.holdReceipt = null; release()
     await vi.waitFor(() => expect(errors).toHaveBeenCalled())
     boundary.receiptDenied = false
