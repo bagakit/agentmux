@@ -116,16 +116,20 @@ async function rowAffordances() {
   assert.equal(send.opacity, '1', 'The resting pending footer remains fully visible')
   assert.equal(send.pointerEvents, 'auto'); assert.equal(send.visible, 'visible')
   assert.equal(send.enabled, true); assert.equal(send.hit, true, 'Send remains hit-testable without hover or dispatch')
-  const plain = `${visiblePanel}.querySelector('.composer-mailbox__record:not(:has(.composer-mailbox__record-actions, .composer-mailbox__record-status)):has(time)')`
-  await waitFor(visible(plain))
-  await evaluate(`${plain}.scrollIntoView({block:'nearest'})`)
-  const point = await evaluate(`(()=>{const r=${plain}.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  const journalPlain = `${visiblePanel}.querySelector('[data-input-mailbox-kind="submission"] .composer-mailbox__record:has(.composer-mailbox__record-actions):not(:has(.composer-mailbox__record-status)):has(time)')`
+  await waitFor(visible(journalPlain))
+  await evaluate(`${journalPlain}.scrollIntoView({block:'nearest'})`)
+  const restingMeta = await evaluate(`(()=>{const row=${journalPlain},n=row.querySelector('.composer-mailbox__metadata'),time=n.querySelector('time'),footer=row.querySelector('.composer-mailbox__record-footer');return{visibility:getComputedStyle(n).visibility,opacity:getComputedStyle(n).opacity,text:time.textContent,footerOpacity:getComputedStyle(footer).opacity}})()`)
+  assert.ok(restingMeta.text); assert.equal(restingMeta.visibility, 'visible'); assert.equal(restingMeta.opacity, '1'); assert.equal(restingMeta.footerOpacity, '0', 'Resting journal row hides secondary icon actions and shows time')
+  const point = await evaluate(`(()=>{const r=${journalPlain}.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   await painted()
-  const metadata = await evaluate(`(()=>{const row=${plain},n=row.querySelector('.composer-mailbox__metadata'),time=n.querySelector('time'),r=time.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{hovered:row.matches(':hover'),visibility:getComputedStyle(n).visibility,opacity:getComputedStyle(n).opacity,text:time.textContent,hit:time===hit||time.contains(hit)}})()`)
-  assert.equal(metadata.hovered, true, 'The plain record receives a real pointer hover')
-  assert.ok(metadata.text); assert.equal(metadata.visibility, 'visible'); assert.equal(metadata.opacity, '1')
-  assert.equal(metadata.hit, true, 'A row without actions keeps its visible time while hovered')
+  const metadata = await evaluate(`(()=>{const row=${journalPlain},n=row.querySelector('.composer-mailbox__metadata'),footer=row.querySelector('.composer-mailbox__record-footer'),preview=row.querySelector('.composer-mailbox__preview');const fr=footer.getBoundingClientRect(),pr=preview.getBoundingClientRect();return{hovered:row.matches(':hover'),visibility:getComputedStyle(n).visibility,footerOpacity:getComputedStyle(footer).opacity,overlapsPreview:fr.bottom>pr.top+1&&fr.top<pr.bottom&&fr.left<pr.right&&fr.right>pr.left,actions:[...footer.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return{label:b.getAttribute('aria-label'),hit:b===hit||b.contains(hit),enabled:!b.disabled}})}})()`)
+  assert.equal(metadata.hovered, true, 'The journal record receives a real pointer hover')
+  assert.equal(metadata.visibility, 'hidden', 'Hovering a journal row with actions swaps out its timestamp cleanly')
+  assert.equal(metadata.footerOpacity, '1', 'Hovering reveals one-click journal actions')
+  assert.equal(metadata.overlapsPreview, false, 'Top-right floating journal actions never cover preview text')
+  assert.ok(metadata.actions.length >= 2 && metadata.actions.every(action => action.enabled && action.hit), 'Journal Copy and Insert actions are enabled and hit-testable on hover')
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
   await evaluate(`${panel}.querySelector('.composer-mailbox__content').scrollTop=0`)
   await painted()
@@ -535,12 +539,78 @@ async function resumedNotification(width, theme, original, before) {
   result.scenes.push({ width, theme, mid, operationId: operation, explicitNotification: true, observationOnlyRefresh: true,
     historicalRun: message.message.envelope.recipientRunId, inputRun, reloadedIdentity, nullIsNotRefusal: true, visibleFailureReason: true, originalSurfacePreserved: true })
 }
+async function inputsRedesignScene(width, theme, original, before, geometry) {
+  result.stage.action = 'inputs-redesign-list'
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  await painted()
+  await frame(width, theme, 'inputs-list')
+
+  result.stage.action = 'inputs-redesign-hover'
+  const launchRow = `${visiblePanel}.querySelector('[data-input-mailbox-kind="submission"] .composer-mailbox__record')`
+  await waitFor(visible(launchRow))
+  await evaluate(`${launchRow}.scrollIntoView({block:'nearest'})`)
+  const hoverPt = await evaluate(`(()=>{const r=${launchRow}.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hoverPt })
+  await painted()
+  const hoverCheck = await evaluate(`(()=>{const row=${launchRow},footer=row.querySelector('.composer-mailbox__record-footer'),preview=row.querySelector('.composer-mailbox__preview'),head=row.querySelector('.composer-mailbox__row-head');const fr=footer.getBoundingClientRect(),pr=preview.getBoundingClientRect(),hr=head.getBoundingClientRect();return{opacity:getComputedStyle(footer).opacity,fr:{top:fr.top,bottom:fr.bottom,height:fr.height},pr:{top:pr.top,bottom:pr.bottom},hr:{top:hr.top,bottom:hr.bottom},overlapsPreview:fr.bottom>pr.top+1&&fr.top<pr.bottom&&fr.left<pr.right&&fr.right>pr.left,actions:[...footer.querySelectorAll('button')].map(b=>b.getAttribute('aria-label'))}})()`)
+  assert.equal(hoverCheck.opacity, '1'); assert.equal(hoverCheck.overlapsPreview, false, JSON.stringify(hoverCheck))
+  assert.ok(hoverCheck.actions.includes('复制全文') && hoverCheck.actions.includes('填入草稿'))
+  await frame(width, theme, 'inputs-hover')
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  await painted()
+
+  result.stage.action = 'inputs-redesign-confirmed-detail'
+  const confirmedRow = `([...${visiblePanel}.querySelectorAll('[data-input-mailbox-key] button[data-record-key]')].find(n=>n.textContent.includes('先检查 MessageTool')))`
+  await click(confirmedRow)
+  await waitFor(`${visiblePanel}.querySelector('.composer-mailbox__detail .message-delivery-disclosure[data-kind="terminal-confirmed"]')`)
+  const confirmedChecks = await evaluate(`(()=>{const d=${visiblePanel}.querySelector('.composer-mailbox__detail');return{localBars:d.querySelectorAll('.composer-mailbox__local-bar').length,summaries:[...d.querySelectorAll('summary')].map(s=>s.textContent.trim()),badges:[...d.querySelectorAll('.input-history__original-badge')].map(b=>b.textContent.trim()),headerActions:[...d.querySelectorAll('.log-turn__actions button')].map(b=>b.getAttribute('aria-label')),scrollOverflow:${panel}.scrollWidth>${panel}.clientWidth+1}})()`)
+  assert.equal(confirmedChecks.localBars, 0, 'Confirmed-archived local item leaves no redundant local bar')
+  assert.equal(confirmedChecks.summaries.includes('此设备的保留操作'), false, 'Legacy local retained disclosure is removed')
+  assert.equal(confirmedChecks.scrollOverflow, false, 'Confirmed detail has no horizontal overflow')
+  assert.ok(confirmedChecks.badges.includes('正文一致') && confirmedChecks.badges.includes('正文不同'), 'Source records show exact match badges')
+  await frame(width, theme, 'detail-confirmed')
+
+  result.stage.action = 'inputs-redesign-delivery-open'
+  await click(`${visiblePanel}.querySelector('.composer-mailbox__detail > .message-delivery-disclosure > summary')`)
+  await waitFor(`${visiblePanel}.querySelector('.message-delivery-failure__details > summary')`)
+  await click(`${visiblePanel}.querySelector('.message-delivery-failure__details > summary')`)
+  await waitFor(`${visiblePanel}.querySelector('[aria-label="诊断摘要"]')?.textContent.length > 0`)
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  await painted()
+  await frame(width, theme, 'detail-delivery-open')
+  await click(`${visiblePanel}.querySelector('.composer-mailbox__detail > .message-delivery-disclosure > summary')`)
+
+  result.stage.action = 'inputs-redesign-source-open'
+  const diffSource = `([...${visiblePanel}.querySelectorAll('.input-history__original[data-compact="true"]')].find(n=>n.querySelector('.input-history__original-badge')?.getAttribute('data-match')==='different'))`
+  await click(`${diffSource}.querySelector(':scope > summary')`)
+  await waitFor(`${diffSource}.querySelector('.input-history__original-toolbar')`)
+  const sourceChecks = await evaluate(`(()=>{const s=${diffSource};return{nestedDelivery:s.querySelectorAll('.message-delivery-disclosure').length,embedded:Boolean(s.querySelector('[data-embedded-source="true"]')),toolbar:[...s.querySelectorAll('.input-history__original-toolbar button')].map(b=>b.getAttribute('aria-label'))}})()`)
+  assert.equal(sourceChecks.nestedDelivery, 0, 'Linked source suppresses duplicate confirmed delivery disclosure')
+  assert.equal(sourceChecks.embedded, true, 'Linked source uses quiet embedded presentation')
+  assert.ok(sourceChecks.toolbar.includes('复制正文') && sourceChecks.toolbar.includes('填入草稿'))
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })
+  await painted()
+  await frame(width, theme, 'detail-source-open')
+
+  result.stage.action = 'inputs-redesign-pending-local'
+  await click(`${panel}.querySelector('.composer-mailbox__back button')`)
+  const pendingRow = `([...${visiblePanel}.querySelectorAll('[data-input-mailbox-key] button[data-record-key]')].find(n=>n.textContent.includes('Orbit ·')))`
+  await click(pendingRow)
+  await waitFor(`${visiblePanel}.querySelector('.composer-mailbox__local-bar')`)
+  await frame(width, theme, 'detail-local-pending')
+
+  await key('Escape', 'Escape', 27)
+  await waitFor(`!${panel}.matches(':popover-open')`)
+  await originalSurfacePreserved(original, before)
+  result.scenes.push({ width, theme, geometry, hoverCheck, confirmedChecks, sourceChecks, originalSurfacePreserved: true })
+}
 async function scenario(width, theme, short = false) {
   result.stage = { width, theme, short, action: 'seed' }
   await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: width * 2 + 1, height: short ? 540 : 800, deviceScaleFactor: 1, mobile: false })
   const original = await evaluate(`messageWorkspace.seed(${JSON.stringify(theme)},${JSON.stringify(theme + '-' + width + (short ? '-short' : ''))},${mode === 'empty-states' || mode === 'empty-mutation'})`)
   if (mode === 'automation') await evaluate('messageWorkspace.automation()')
   if (mode === 'progress-actions') await evaluate('messageWorkspace.progressActions()')
+  if (mode === 'inputs-redesign') await evaluate('messageWorkspace.inputsRedesign()')
   await waitFor(`${surface}?.querySelector('.xterm') && ${editor}?.textContent.includes('尚未发送')`)
   await painted()
   await evaluate(`window.workspaceEditor=${editor}`)
@@ -553,6 +623,12 @@ async function scenario(width, theme, short = false) {
   if (mode === 'notification-recovery') { await notificationRecovery(width, theme, original, before); return }
   if (mode === 'manual-notify') { await manualNotification(width, theme, original, before); return }
   await choose('Inputs')
+  if (mode === 'inputs-redesign') {
+    await waitFor(`${visiblePanel}.querySelectorAll('[data-input-mailbox-key]').length===3`)
+    const geometry = await layout({ search: true })
+    await inputsRedesignScene(width, theme, original, before, geometry)
+    return
+  }
   await waitFor(`${visiblePanel}.querySelectorAll('button[data-record-key]').length===5`)
   const geometry = await layout({ search: true })
   if (mode === 'empty-states' || mode === 'empty-mutation') {
@@ -584,13 +660,17 @@ async function scenario(width, theme, short = false) {
     result.short = { geometry, coarseInputs, coarseAgents }
     await key('Escape', 'Escape', 27); return
   }
-  if (width === 380 && theme === 'dark') {
+  if (width === 380 || width === 320) {
     await click(buttons('编辑这条待发消息'))
     const queuedEditor = `${panel}.querySelector('textarea[aria-label="编辑待发消息"]')`
     await replace(queuedEditor, '保留在编辑器中的候选文本；取消不会改动原消息。')
     await frame(width, theme, 'queue-edit')
     await click(buttons('取消'))
     assert.deepEqual((await evaluate('messageWorkspace.facts()')).queues, before.facts.queues)
+    await frame(width, theme, 'queue-detail')
+    if (await evaluate(visible(`${panel}.querySelector('.composer-mailbox__back button')`))) {
+      await click(`${panel}.querySelector('.composer-mailbox__back button')`)
+    }
   }
 
   result.stage.action = 'search'
@@ -695,6 +775,7 @@ app.whenReady().then(async () => {
     else if (mode === 'manual-notify' || mode === 'notification-recovery' || mode === 'notification-resumed') { for (const [width, theme] of [[380,'dark'],[320,'dark'],[640,'light']]) await scenario(width, theme, mode === 'notification-recovery' && width === 320) }
     else if (mode === 'empty-mutation') await scenario(320, 'dark')
     else if (mode === 'empty-states') for (const theme of ['dark', 'light']) for (const width of [320, 380, 440]) await scenario(width, theme)
+    else if (mode === 'inputs-redesign') for (const [width, theme] of [[380, 'dark'], [320, 'dark'], [380, 'light'], [320, 'light']]) await scenario(width, theme)
     else if (mode === 'density') await scenario(320, 'dark', true)
     else if (mode === 'interaction-states') await scenario(380, 'dark')
     else {

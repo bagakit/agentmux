@@ -248,8 +248,10 @@ it('keeps unsent editing and the original draft while the actual Composer consum
   const detail = dom.container.querySelector('.composer-mailbox__detail')!
   expect(detail.textContent?.split('Exact local original input')).toHaveLength(2)
   expect(detail.querySelectorAll('.message-delivery-disclosure')).toHaveLength(1)
-  const retained = [...detail.querySelectorAll('summary')].find(summary => summary.textContent === '此设备的保留操作')!
-  expect(retained.parentElement?.textContent).not.toContain('Exact local original input')
+  expect([...detail.querySelectorAll('summary')].map(summary => summary.textContent)).not.toContain('此设备的保留操作')
+  const retained = detail.querySelector<HTMLElement>('[data-local-retained-actions]')!
+  expect(retained).not.toBeNull()
+  expect(retained.textContent).not.toContain('Exact local original input')
   expect(detail.querySelector('.message-delivery-failure')).toBeNull()
   await dom.click('.composer-mailbox__back button')
   const old=dom.draft(session.id)
@@ -449,6 +451,8 @@ it.each(['mobile', 'desktop'] as const)('keeps the original receipt beside the c
   if (surface === 'mobile') {
     expect(row().textContent).toContain('此前已读 · 已停止等待')
     expect(row().querySelector('[data-input-read-failure="admission"]')).not.toBeNull()
+    const technical = row().querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+    await toggleJournalDisclosure(technical, true)
     const diagnostic = row().querySelector('[aria-label="诊断摘要"]')!
     expect(diagnostic.textContent).toContain(`本次接纳读取（等待代次 ${original.ref.waitGeneration + 1}）`)
     expect(diagnostic.textContent).not.toContain('再次发送')

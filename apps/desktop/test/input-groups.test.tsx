@@ -37,7 +37,7 @@ async function scene(withJournal = true, linked = true) {
   if (withJournal) await queue.recordInputSubmission(key, 1)
   await desktopConversationReadBridge(f, closes)
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(f.root, 'conversation.sock') } }); closes.push(() => rpc.dispose())
-  const history = vi.spyOn(api.sessions, 'readHistory').mockImplementation((scope, input) => rpc.call('agent.history', { ...scope, ...input }))
+  const history = vi.spyOn(api.sessions, 'readHistory').mockImplementation((scope, input) => rpc.call('agent.history', { hostId: scope.hostId, agentSessionId: scope.agentSessionId, ...input }))
   const mailbox = vi.spyOn(api.sessions, 'inputMailbox').mockImplementation(async (scope, input) => {
     const { limit, cursor, maxBytes } = input ?? {}
     const { hostId, ...page } = await rpc.call('agent.input.ls', { hostId: scope.hostId, agentSessionId: scope.agentSessionId,
@@ -112,7 +112,7 @@ it('without a journal one confirmed primary retains both originals, and equal te
   const { sourceRecord: _boundary, ...unqualified } = raw
   expect(mailboxInputMessages([{ ...group, primary: unqualified }])[0]!.reference).toBeNull()
   await wait(() => expect(rows(f.panel)).toHaveLength(1))
-  expect(rows(f.panel)[0]!.textContent).toContain('You')
+  await wait(() => expect(rows(f.panel)[0]!.textContent).toContain('You'))
   await click(rows(f.panel)[0]!.querySelector<HTMLElement>('[data-record-key]')!)
   expect(f.panel.querySelectorAll('.input-history__original')).toHaveLength(1)
   await expand(f.panel.querySelector('.input-history__original')!)

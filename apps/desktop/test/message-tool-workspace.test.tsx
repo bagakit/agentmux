@@ -232,8 +232,9 @@ it('keeps journal detail selected while editing its original local pending item'
     directInputControl: session.control, directInputBinding: { expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' } } }] } })
   await open(); await click(rows().find(row => row.textContent?.includes('Mercury · 核对')))
   const detailKey = panel().querySelector<HTMLElement>('.composer-mailbox__detail[data-record-key]')!.dataset.recordKey
-  const local = [...panel().querySelectorAll<HTMLDetailsElement>('details')].find(node => node.querySelector('summary')?.textContent === '此设备的保留操作')!
-  await act(async () => { local.open = true; local.dispatchEvent(new Event('toggle')) })
+  expect([...panel().querySelectorAll('summary')].map(node => node.textContent)).not.toContain('此设备的保留操作')
+  const local = panel().querySelector<HTMLElement>('[data-local-retained-actions]')!
+  expect(local).not.toBeNull()
   await click(local.querySelector('[aria-label="编辑这条待发消息"]'))
   const editor = panel().querySelector<HTMLTextAreaElement>('[aria-label="编辑待发消息"]')!
   expect(editor).not.toBeNull()
@@ -1027,4 +1028,117 @@ it('keeps each operation earlier-receipt boundary when another notification refr
   expect(api.sessions.messageEvents).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.id }, expect.objectContaining({ beforeSequence: 60, throughSequence: 100, incarnation: 'notification-journal' }))
   expect(firstRecord.textContent).toContain('not applied')
   expect(notify).toHaveBeenCalledTimes(2)
+})
+
+it('provides icon+tooltip one-click copy and insert-to-MessageTool on Inputs journal rows and detail header without sending', async () => {
+  await open()
+  const journalRow = [...panel().querySelectorAll<HTMLElement>('[data-input-mailbox-key]')]
+    .find(node => node.textContent?.includes('Mercury · 核对'))!
+  expect(journalRow).toBeTruthy()
+  const copyButton = journalRow.querySelector<HTMLButtonElement>('[aria-label="复制全文"]')!
+  const fillButton = journalRow.querySelector<HTMLButtonElement>('[aria-label="填入草稿"]')!
+  expect(copyButton).toBeTruthy(); expect(copyButton.textContent).toBe(''); expect(copyButton.title).toContain('复制')
+  expect(fillButton).toBeTruthy(); expect(fillButton.textContent).toBe(''); expect(fillButton.title).toContain('插入到 Message Tool')
+  await click(copyButton)
+  expect(api.ui.writeClipboardText).toHaveBeenLastCalledWith(journalWire)
+  await click(fillButton)
+  expect(dom.draft()).toContain('Keep my draft')
+  expect(dom.draft()).toContain(journalBody)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  await click(journalRow.querySelector('[data-record-key]'))
+  const detail = panel().querySelector<HTMLElement>('.composer-mailbox__detail')!
+  expect(detail.querySelectorAll('[aria-label="Copy message"]')).toHaveLength(1)
+  expect(detail.querySelectorAll('[aria-label="填入草稿"]')).toHaveLength(1)
+  expect(detail.querySelectorAll('[aria-label="Message details"]')).toHaveLength(1)
+  expect(detail.querySelector('[data-local-retained-actions]')).toBeNull()
+  expect([...detail.querySelectorAll('summary')].map(node => node.textContent)).not.toContain('此设备的保留操作')
+  await click(detail.querySelector('[aria-label="填入草稿"]'))
+  expect(dom.draft().split(journalBody).length).toBe(3)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it('hides empty confirmed-archived local controls, shows source match badges and deduplicates confirmed delivery receipts inside linked sources', async () => {
+  const key = { kind: 'prompt' as const, agentSessionId: session.id, expectedRun: session.control.run, submissionId: 'journal-confirmed' }
+  const ref = { key, waitGeneration: 1 }
+  const receipt = {
+    key, ref, persistence: 'confirmed' as const, status: 'terminal-confirmed' as const,
+    observation: 'closed' as const,
+    control: { ref, state: 'dispatch-authorized' as const, gateId: 'gate-1', at: fixtureEpoch(0, 0, 5000) },
+    admission: { agentSessionId: session.id, run: session.control.run, admission: {
+      inputKey: key, inputDispatch: { ref, gateId: 'gate-1' },
+      submissionId: key.submissionId, operationId: key.submissionId, startByte: 0, endByte: new TextEncoder().encode(journalBody).byteLength, acknowledged: true,
+      intent: { run: session.control.run, ownerInstanceId: 'owner-1', prompt: journalBody, execution: 'immediate' as const,
+        admissionIntent: { kind: 'manual-actor' as const, expectedRun: session.control.run },
+        plan: { kind: 'single-phase' as const, data: journalBody }, message: { userContent: journalBody, authorHuman: true } } } }
+  }
+  vi.mocked(api.sessions.inputMailbox).mockResolvedValue({
+    agentSessionId: session.id, queueId: 'workspace-inputs', cut: { incarnation: 'confirmed-cut', throughSequence: 1 },
+    budgetBytes: 128 * 1024, nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' },
+    items: [{ kind: 'item', item: { kind: 'controlled', sequence: 1, recordedAt: fixtureEpoch(0, 0, 5000),
+      intent: { key, admissionIntent: { kind: 'manual-actor', expectedRun: session.control.run }, execution: 'immediate',
+        source: { kind: 'prompt', prompt: journalBody, authorHuman: true } }, receipt } }]
+  })
+  vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    const sameRecord = input.source === 'captured'
+    const content = sameRecord ? journalBody : nativeBody
+    return {
+      hostId: reference.hostId, sourceHostId: reference.hostId, agentSessionId: reference.agentSessionId, source: input.source, revision: 'confirmed-read',
+      availability: 'available', order: 'newest-first', items: [], nextCursor: null, budgetBytes: 128 * 1024, kind: 'user-message',
+      userMessages: [{ id: `${input.source}:linked`, rawId: sameRecord ? key.submissionId : 'native-linked', agentSessionId: reference.agentSessionId,
+        content, contentParts: [{ kind: 'text', text: content }], author: { kind: 'human' }, recordedAt: fixtureEpoch(0, 0, 5000),
+        deliveryStatus: 'complete', publicContent: 'confirmed' as const, inputRef: key, inputSubmission: { status: 'terminal-confirmed', receipt },
+        ...(sameRecord ? { conversation: { sameEvent: { hostId: reference.hostId, agentSessionId: reference.agentSessionId,
+          source: { kind: 'native' as const, providerId: 'codex', nativeSessionId: 'workspace-native', recordId: 'native-linked' } } } } : {}),
+        source: sameRecord ? { kind: 'captured', submissionId: key.submissionId, channel: 'message-tool' }
+          : { kind: 'native', providerId: 'codex', nativeSessionId: 'workspace-native', recordId: 'native-linked' },
+        sourceRecord: { record: { hostId: reference.hostId, agentSessionId: reference.agentSessionId,
+          source: sameRecord ? { kind: 'captured', recordId: key.submissionId }
+            : { kind: 'native', providerId: 'codex', nativeSessionId: 'workspace-native', recordId: 'native-linked' } }, revision: 'rev-1' } }],
+      scan: { examined: 1, complete: true }
+    }
+  })
+  useAppStore.setState({ agentSteerQueues: { [session.id]: [{ operationId: key.submissionId, runId: session.control.run.runId,
+    text: journalBody, status: 'deferred', promptCondition: null, enqueuedAt: fixtureEpoch(0, 0, 5000), archived: true, confirmed: true,
+    directInputControl: session.control, directInputBinding: { expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' } },
+    inputReceipt: receipt }] } })
+  await open()
+  const row = panel().querySelector<HTMLElement>('[data-input-mailbox-key]')!
+  await click(row.querySelector('[data-record-key]'))
+  const detail = panel().querySelector<HTMLElement>('.composer-mailbox__detail')!
+  expect([...detail.querySelectorAll('summary')].map(node => node.textContent)).not.toContain('此设备的保留操作')
+  expect(detail.querySelector('.composer-mailbox__local-bar')).toBeNull()
+  const topDisclosure = detail.querySelector<HTMLDetailsElement>(':scope > .message-delivery-disclosure')!
+  expect(topDisclosure).not.toBeNull()
+  expect(topDisclosure.dataset.kind).toBe('terminal-confirmed')
+  const originals = [...detail.querySelectorAll<HTMLDetailsElement>('.input-history__original[data-compact="true"]')]
+  expect(originals).toHaveLength(2)
+  const capturedOriginal = originals.find(node => node.querySelector('.input-history__original-badge')?.getAttribute('data-match') === 'same')!
+  const nativeOriginal = originals.find(node => node.querySelector('.input-history__original-badge')?.getAttribute('data-match') === 'different')!
+  expect(capturedOriginal.querySelector('.input-history__original-badge')?.textContent).toBe('正文一致')
+  expect(nativeOriginal.querySelector('.input-history__original-badge')?.textContent).toBe('正文不同')
+  await act(async () => { capturedOriginal.open = true; capturedOriginal.dispatchEvent(new Event('toggle')) }); await flush()
+  expect(capturedOriginal.querySelector('.input-history__original-toolbar [aria-label="复制正文"]')?.textContent).toBe('')
+  expect(capturedOriginal.querySelector('.input-history__original-toolbar [aria-label="填入草稿"]')?.textContent).toBe('')
+  expect(capturedOriginal.querySelector('[data-embedded-source="true"]')).not.toBeNull()
+  expect(capturedOriginal.querySelector('.message-delivery-disclosure')).toBeNull()
+  await click(capturedOriginal.querySelector('[aria-label="复制正文"]'))
+  expect(api.ui.writeClipboardText).toHaveBeenLastCalledWith(journalBody)
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+it('supports icon+tooltip copy and insert on local editing recall entries without sending', async () => {
+  useAppStore.setState({ agentComposerHistory: { [session.id]: ['Saved local draft recall'] } })
+  await open()
+  const local = panel().querySelector<HTMLDetailsElement>('.input-history__local')!
+  expect(local).not.toBeNull()
+  await act(async () => { local.open = true; local.dispatchEvent(new Event('toggle')) }); await flush()
+  const copy = local.querySelector<HTMLButtonElement>('[aria-label="复制全文"]')!
+  const fill = local.querySelector<HTMLButtonElement>('[aria-label="填入草稿"]')!
+  expect(copy.textContent).toBe(''); expect(fill.textContent).toBe('')
+  await click(copy)
+  expect(api.ui.writeClipboardText).toHaveBeenLastCalledWith('Saved local draft recall')
+  await click(fill)
+  expect(dom.draft()).toContain('Keep my draft')
+  expect(dom.draft()).toContain('Saved local draft recall')
+  expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })

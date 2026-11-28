@@ -46,6 +46,7 @@ const readDispatches = api.sessions.dispatches
 let emptyViews = false
 let automationScene = false
 let progressActionsScene = false
+let inputsRedesign = false
 let pendingProgressAction: { held: import('@agentmux/core').ContinuousProgressLoop; resolve(loop: import('@agentmux/core').ContinuousProgressLoop): void; reject(error: Error): void } | undefined
 let automationUpdated: import('@agentmux/core').ContinuousProgressLoop | undefined
 const originalProgressList = api.continuousProgress.list
@@ -74,10 +75,77 @@ api.sessions.dispatches = async (reference, query) => {
 }
 api.sessions.inputMailbox = async (reference, query) => {
   calls.push({ action: 'journal', reference, query })
+  if (inputsRedesign && original.kind === 'agent') {
+    const run = original.control.run
+    const confirmedText = '先检查 MessageTool 里已发消息的折叠层级，再给列表补齐一键复制和插入草稿图标按钮。\n不要丢掉原回执与未知状态边界。'
+    const pendingText = 'Orbit · 这条消息在本地队列中仍有可编辑项，点开详情后应直接呈现精简的本机操作栏。'
+    const launchText = 'Aurora · 启动时携带的输入记录，状态栏静默，悬停列表行时右上角浮现复制与插入图标。'
+    const confirmedKey = { kind: 'prompt' as const, agentSessionId: reference.agentSessionId, expectedRun: run, submissionId: 'redesign-confirmed' }
+    const confirmedRef = { key: confirmedKey, waitGeneration: 1 }
+    const confirmedReceipt = {
+      key: confirmedKey, ref: confirmedRef, persistence: 'confirmed' as const, status: 'terminal-confirmed' as const, observation: 'closed' as const,
+      control: { ref: confirmedRef, state: 'dispatch-authorized' as const, gateId: 'redesign-gate', at: fixtureEpoch(0, 0, 6000) },
+      admission: { agentSessionId: reference.agentSessionId, run, admission: {
+        inputKey: confirmedKey, inputDispatch: { ref: confirmedRef, gateId: 'redesign-gate' },
+        submissionId: confirmedKey.submissionId, operationId: confirmedKey.submissionId, startByte: 0,
+        endByte: new TextEncoder().encode(confirmedText).byteLength, acknowledged: true,
+        intent: { run, ownerInstanceId: 'redesign-owner', prompt: confirmedText, execution: 'immediate' as const,
+          admissionIntent: { kind: 'manual-actor' as const, expectedRun: run },
+          plan: { kind: 'single-phase' as const, data: confirmedText }, message: { userContent: confirmedText, authorHuman: true } } } }
+    }
+    const pendingKey = { kind: 'prompt' as const, agentSessionId: reference.agentSessionId, expectedRun: run, submissionId: 'redesign-pending' }
+    const launchKey = { kind: 'prompt' as const, agentSessionId: reference.agentSessionId, expectedRun: run, submissionId: 'redesign-launch' }
+    return {
+      agentSessionId: reference.agentSessionId, queueId: 'redesign-inputs', cut: { incarnation: 'redesign-cut', throughSequence: 3 },
+      budgetBytes: 128 * 1024, nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' },
+      items: [
+        { kind: 'item', item: { kind: 'controlled', sequence: 3, recordedAt: fixtureEpoch(0, 0, 6000),
+          intent: { key: confirmedKey, admissionIntent: { kind: 'manual-actor', expectedRun: run }, execution: 'immediate',
+            source: { kind: 'prompt', prompt: confirmedText, authorHuman: true, sourceChannel: 'message-tool' } },
+          receipt: confirmedReceipt } },
+        { kind: 'item', item: { kind: 'controlled', sequence: 2, recordedAt: fixtureEpoch(0, 0, 4000),
+          intent: { key: pendingKey, admissionIntent: { kind: 'manual-actor', expectedRun: run }, execution: 'immediate',
+            source: { kind: 'prompt', prompt: pendingText, authorHuman: true, sourceChannel: 'message-tool' } },
+          receipt: null, failure: { name: 'Error', code: 'OBSERVATION_UNKNOWN', message: 'The original receipt remains unconfirmed.' } } },
+        { kind: 'item', item: { kind: 'submission', sequence: 1, recordedAt: fixtureEpoch(0, 0, 2000), key: launchKey,
+          record: { agentSessionId: reference.agentSessionId, run, launch: {
+            input: { submissionId: launchKey.submissionId, prompt: launchText, authorHuman: true }, prompt: launchText,
+            message: { userContent: launchText, authorHuman: true }, digest: 'redesign-launch-digest', delivery: 'launch',
+            lifecycleOperationId: 'redesign-launch-op', state: 'launch-carried', key: launchKey,
+            receipt: { kind: 'runtime-launch', operationId: 'redesign-launch-op', run, observedAt: fixtureEpoch(0, 0, 2000) } } } } }
+      ]
+    }
+  }
   return visualInputPage(reference.agentSessionId, original.control.run)
 }
 api.sessions.readHistory = async (reference, query) => {
   calls.push({ action: 'history', reference, query })
+  if (inputsRedesign && original.kind === 'agent') {
+    const run = original.control.run
+    const confirmedText = '先检查 MessageTool 里已发消息的折叠层级，再给列表补齐一键复制和插入草稿图标按钮。\n不要丢掉原回执与未知状态边界。'
+    const nativeText = 'Native transcript context\n' + confirmedText
+    const confirmedKey = { kind: 'prompt' as const, agentSessionId: reference.agentSessionId, expectedRun: run, submissionId: 'redesign-confirmed' }
+    const sameRecord = query.source === 'captured'
+    const content = sameRecord ? confirmedText : nativeText
+    return {
+      hostId: reference.hostId, sourceHostId: reference.hostId, agentSessionId: reference.agentSessionId, source: query.source,
+      revision: 'redesign-read', availability: 'available', order: 'newest-first', items: [], nextCursor: null,
+      budgetBytes: 128 * 1024, kind: 'user-message', scan: { examined: 1, complete: true },
+      userMessages: !query.query || content.includes(query.query) ? [{
+        id: `${query.source}:redesign-confirmed`, rawId: sameRecord ? confirmedKey.submissionId : 'native-redesign-confirmed',
+        agentSessionId: reference.agentSessionId, content, contentParts: [{ kind: 'text', text: content }],
+        author: { kind: 'human' }, recordedAt: fixtureEpoch(0, 0, 6000), deliveryStatus: 'complete',
+        publicContent: 'confirmed', inputRef: confirmedKey,
+        ...(sameRecord ? { conversation: { sameEvent: { hostId: reference.hostId, agentSessionId: reference.agentSessionId,
+          source: { kind: 'native' as const, providerId: 'codex', nativeSessionId: 'workspace-native', recordId: 'native-redesign-confirmed' } } } } : {}),
+        source: sameRecord ? { kind: 'captured', submissionId: confirmedKey.submissionId, channel: 'message-tool' }
+          : { kind: 'native', providerId: 'codex', nativeSessionId: 'workspace-native', recordId: 'native-redesign-confirmed' },
+        sourceRecord: { record: { hostId: reference.hostId, agentSessionId: reference.agentSessionId,
+          source: sameRecord ? { kind: 'captured', recordId: confirmedKey.submissionId }
+            : { kind: 'native', providerId: 'codex', nativeSessionId: 'workspace-native', recordId: 'native-redesign-confirmed' } }, revision: 'redesign-rev-1' }
+      }] : []
+    }
+  }
   return historyPage(reference.hostId, reference.agentSessionId, query.source, query.query)
 }
 api.sessions.historyPage = async control => ({ agentSessionId: control.agentSessionId,
@@ -111,6 +179,7 @@ Object.assign(window, { messageWorkspace: {
     if (pendingProgressAction) throw new Error('Settle the original private progress action before changing scenes.')
     automationScene = false
     progressActionsScene = false
+    inputsRedesign = false
     automationUpdated = undefined
     emptyViews = empty
     base.appearance(theme)
@@ -136,6 +205,35 @@ Object.assign(window, { messageWorkspace: {
   },
   automation() { automationScene = true; base.progress('paused', true) },
   progressActions() { automationScene = true; progressActionsScene = true; base.progress('paused') },
+  inputsRedesign() {
+    inputsRedesign = true
+    if (original.kind !== 'agent') return
+    const run = original.control.run
+    const confirmedText = '先检查 MessageTool 里已发消息的折叠层级，再给列表补齐一键复制和插入草稿图标按钮。\n不要丢掉原回执与未知状态边界。'
+    const pendingText = 'Orbit · 这条消息在本地队列中仍有可编辑项，点开详情后应直接呈现精简的本机操作栏。'
+    const confirmedKey = { kind: 'prompt' as const, agentSessionId: original.control.agentSessionId, expectedRun: run, submissionId: 'redesign-confirmed' }
+    const confirmedRef = { key: confirmedKey, waitGeneration: 1 }
+    flushSync(() => useAppStore.setState({
+      agentComposerHistory: { [original.id]: ['上次临时记下的待查清单：核对列表 hover 浮层是否会遮挡摘要。'] },
+      agentSteerQueues: { [original.id]: [
+        { operationId: 'redesign-confirmed', runId: run.runId, text: confirmedText, status: 'deferred', promptCondition: null,
+          enqueuedAt: fixtureEpoch(0, 0, 6000), archived: true, confirmed: true,
+          directInputControl: original.control, directInputBinding: { expectedRun: run, admissionIntent: { kind: 'manual-actor' } },
+          inputReceipt: { key: confirmedKey, ref: confirmedRef, persistence: 'confirmed', status: 'terminal-confirmed', observation: 'closed',
+            control: { ref: confirmedRef, state: 'dispatch-authorized', gateId: 'redesign-gate', at: fixtureEpoch(0, 0, 6000) },
+            admission: { agentSessionId: original.control.agentSessionId, run, admission: {
+              inputKey: confirmedKey, inputDispatch: { ref: confirmedRef, gateId: 'redesign-gate' },
+              submissionId: confirmedKey.submissionId, operationId: confirmedKey.submissionId, startByte: 0,
+              endByte: new TextEncoder().encode(confirmedText).byteLength, acknowledged: true,
+              intent: { run, ownerInstanceId: 'redesign-owner', prompt: confirmedText, execution: 'immediate',
+                admissionIntent: { kind: 'manual-actor', expectedRun: run },
+                plan: { kind: 'single-phase', data: confirmedText }, message: { userContent: confirmedText, authorHuman: true } } } } } },
+        { operationId: 'redesign-pending', runId: run.runId, text: pendingText, status: 'queued', promptCondition: null,
+          enqueuedAt: fixtureEpoch(0, 0, 4000), awaitingExplicitSend: true,
+          directInputControl: original.control, directInputBinding: { expectedRun: run, admissionIntent: { kind: 'manual-actor' } } }
+      ] }
+    }))
+  },
   settleProgressAction(outcome: 'skipped' | 'failure') {
     const pending = pendingProgressAction
     if (!pending) throw new Error('There is no original private progress action to settle.')

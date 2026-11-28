@@ -81,5 +81,21 @@ export const mutations = [
     before: ': !source.error ? <p className="continuous-progress-control__help">Reading arrangements…</p> : null}',
     after: ': <p className="continuous-progress-control__help">Reading arrangements…</p>}' },
   { name: 'filtered-queue-neighbors-lost', file: 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
-    before: 'queued={pending} query={query}', after: 'queued={pending.filter(entry => !query || entry.text.includes(query))} query={query}' }
+    before: 'queued={pending} query={query}', after: 'queued={pending.filter(entry => !query || entry.text.includes(query))} query={query}' },
+  { name: 'journal-row-copy-disconnected', file: 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
+    testName: 'one-click copy and insert-to-MessageTool on Inputs journal rows',
+    before: 'const listActions = listCopy || fillAction || revealAction ? <>{listCopy}{fillAction}{revealAction}</> : undefined',
+    after: 'const listActions = fillAction || revealAction ? <>{fillAction}{revealAction}</> : undefined' },
+  { name: 'journal-row-fill-disconnected', file: 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
+    testName: 'one-click copy and insert-to-MessageTool on Inputs journal rows',
+    before: 'const listActions = listCopy || fillAction || revealAction ? <>{listCopy}{fillAction}{revealAction}</> : undefined',
+    after: 'const listActions = listCopy || revealAction ? <>{listCopy}{revealAction}</> : undefined' },
+  { name: 'duplicate-source-delivery-restored', file: 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
+    testName: 'hides empty confirmed-archived local controls, shows source match badges and deduplicates confirmed delivery receipts inside linked sources',
+    before: 'const suppressDelivery = Boolean(options?.suppressDuplicateReceipt && !inputFailure)',
+    after: 'const suppressDelivery = false' },
+  { name: 'confirmed-archived-local-bar-restored', file: 'apps/desktop/src/renderer/src/components/ComposerOutbox.tsx',
+    testName: 'hides empty confirmed-archived local controls, shows source match badges and deduplicates confirmed delivery receipts inside linked sources',
+    before: 'const showRetainedArchive = Boolean(onArchive) && (!retainedActionsOnly || !(entry.archived && confirmed))',
+    after: 'const showRetainedArchive = Boolean(onArchive)' }
 ]
