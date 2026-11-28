@@ -1,3 +1,4 @@
+import { menuRendererSources } from './lib/menu-renderer-sources.mjs'
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -31,12 +32,8 @@ const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
 const mailboxRadiusOwning=process.argv.includes('--mailbox-radius-owning')
-const previewSourceAliases=(agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning) ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
-  const manifest=JSON.parse(await readFile(join(repository,directory,'package.json'),'utf8'))
-  return Object.entries(manifest.exports).map(([key,target])=>({
-    find:name+(key==='.'?'':key.slice(1)), replacement:join(repository,directory,target.import.replace('./dist/','./src/').replace(/\.js$/,'.ts'))
-  })).sort((a,b)=>b.find.length-a.find.length)
-}))).flat() : []
+const previewSourceAliases=(agentMenuOwning||readingOwning||mailboxLayoutOwning||mailboxRadiusOwning||composerToolbarOwning)
+  ? await menuRendererSources(repository) : []
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
 assert.ok(!mailboxRadiusOwning||visualOnly,'Mailbox corners use only the private visual fixture')
 assert.ok(!composerToolbarOwning||visualOnly,'Composer toolbar uses only the private visual fixture')

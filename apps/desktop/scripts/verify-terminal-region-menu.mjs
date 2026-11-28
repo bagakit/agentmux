@@ -1,3 +1,4 @@
+import { menuRendererSources } from './lib/menu-renderer-sources.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -11,6 +12,7 @@ const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop
 const require = createRequire(import.meta.url), fixture = join(desktop, 'scripts/fixtures/terminal-region-menu')
 const temporaryRoot = await mkdtemp(fixturePath('tmp/amx-terminal-menu-'))
 const evidence = join(repository, '.tmp/terminal-region-menu', 'attempt-' + globalThis.crypto.randomUUID())
+const previewSourceAliases = await menuRendererSources(repository)
 const splitOnly = process.argv.includes('--split-only')
 const layoutStore = 'apps/desktop/src/renderer/src/store.ts'
 const hash = data => createHash('sha256').update(data).digest('hex')
@@ -30,7 +32,7 @@ async function renderer(label, mutation = null) {
   `)
   const loadedSourceInputs = {}, importedStyleInputs = {}, sourceMutations = []
   await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' },
-    resolve: { alias: [{ find: /^@xterm\/xterm$/, replacement: wrapper }] },
+    resolve: { alias: [{ find: /^@xterm\/xterm$/, replacement: wrapper }, ...previewSourceAliases] },
     plugins: [{ name: 'terminal-menu-consumer-inputs', enforce: 'pre', transform(source, id) {
       if ((id.startsWith(join(desktop, 'src') + '/') || id.startsWith(join(repository, 'packages/client-ui/src') + '/') || id.startsWith(fixture + '/')) && !id.includes('?')) loadedSourceInputs[id.slice(repository.length + 1)] = hash(source)
       if (mutation === 'split' && id === join(repository, layoutStore)) {
@@ -57,7 +59,7 @@ async function renderer(label, mutation = null) {
     }, async generateBundle() {
       for (const file of this.getWatchFiles()) if (file.endsWith('.css') && (file.startsWith(join(desktop, 'src') + '/') || file.startsWith(join(repository, 'packages/client-ui/src') + '/'))) importedStyleInputs[file.slice(repository.length + 1)] = hash(await readFile(file))
     } }], define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, esbuild: { jsx: 'automatic' },
-    build: { outDir, emptyOutDir: true, commonjsOptions: { include: [/node_modules/, /xterm-locked-925/] } } })
+    build: { outDir, emptyOutDir: true, minify: false, cssMinify: false, commonjsOptions: { include: [/node_modules/, /xterm-locked-925/] } } })
   assert.equal(sourceMutations.length, mutation ? 1 : 0)
   for (const owner of owners) assert.equal((owner.endsWith('.css') ? importedStyleInputs : loadedSourceInputs)[owner], result.sourceBefore[owner], 'Actual compiled owner: ' + owner)
   const compiledFiles = {}
