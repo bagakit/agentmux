@@ -6,6 +6,7 @@ import base from './vitest.mote-context.config.mts'
 import { radixOverlayAliases } from '../../../packages/client-ui/scripts/radix-overlay-aliases'
 const root = resolve(import.meta.dirname, '../../..')
 const variants: Record<string, [string, string, string]> = {
+  'inherit-parked-main': ['apps/desktop/src/renderer/src/components/StableWorkbenchView.tsx', 'isolated={!inheritWorkspaceMote}', "isolated={surface === 'mote'}"],
   'floating-keeps-switcher': ['apps/desktop/src/renderer/src/components/MoteWorkface.tsx', "presentation={floating ? 'attention' : 'navigation'}", 'presentation="navigation"'],
   'member-input-becomes-main': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'const moteMain = !memberInput && moteDialogue?.target', 'const moteMain = moteDialogue?.target'],
   'known-main-generic-fallback': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', "if (logicalMain && !moteMain)", "if (false && !moteMain)"],

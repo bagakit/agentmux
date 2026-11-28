@@ -15,13 +15,15 @@ const files = [
   'packages/client-ui/src/components/MoteConversationThreads.tsx',
   'packages/client-ui/src/styles/mote-conversation.css',
   'apps/desktop/test/mote-discussion-threads.config.mts', 'apps/desktop/test/mote-discussion-threads.test.tsx', 'apps/desktop/test/mote-threads-source.test.tsx',
+  'apps/desktop/test/mote-team-cooperation.test.tsx', 'apps/desktop/src/renderer/src/lib/mote-presentation-context.tsx',
   'apps/desktop/scripts/verify-mote-discussion-navigation.mjs',
 ]
 const hashes = async () => Object.fromEntries(await Promise.all(files.map(async file => [file, createHash('sha256').update(await readFile(join(root, file))).digest('hex')])) )
 const source = await hashes(), runs = []
 const priorPath = process.env.AGENTMUX_MOTE_NAV_REUSE
 const prior = priorPath ? JSON.parse(await readFile(resolve(root, priorPath), 'utf8')) : null
-const variants = ['member-input-becomes-main', 'known-main-generic-fallback', 'member-conversation-hidden', 'same-location-keeps-member-intent', 'publisher-drops-input-intent', 'drop-main-dom-retention', 'drop-main-pagination', 'chrome-needs-live-agent', 'threads-wrong-source-pair']
+const expectedCases = 33
+const variants = ['inherit-parked-main', 'member-input-becomes-main', 'known-main-generic-fallback', 'member-conversation-hidden', 'same-location-keeps-member-intent', 'publisher-drops-input-intent', 'drop-main-dom-retention', 'drop-main-pagination', 'chrome-needs-live-agent', 'threads-wrong-source-pair']
 async function run(name, mutation) {
   const report = join(directory, name + '.json'), trace = join(directory, name + '.loaded.jsonl')
   let output = ''
@@ -34,14 +36,18 @@ async function run(name, mutation) {
   })
   await writeFile(join(directory, name + '.log'), output)
   const value = JSON.parse(await readFile(report, 'utf8'))
-  assert.equal(value.numTotalTests, 11, 'All eleven current consumer cases must be collected')
+  assert.equal(value.numTotalTests, expectedCases, 'All current consumer cases must be collected')
   assert.equal(value.numPendingTests, 0)
   const loaded = mutation ? (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line)) : []
   const failed = value.testResults.flatMap(suite => suite.assertionResults).filter(test => test.status === 'failed')
   if (mutation) {
     assert.ok(loaded.length > 0 && loaded.every(item => item.name === mutation && item.original !== item.changed && source[item.file] === item.original), 'The exact current production source mutant must be loaded')
+    if (mutation === 'inherit-parked-main') {
+      assert.equal(failed.filter(test => test.fullName.includes('Survey Browser follow-up')).length, 2, 'Both independent recipients must catch the old routing')
+      assert.ok(failed.some(test => test.fullName.includes('independent Region views')), 'Region consumers must observe the leak')
+    }
     assert.ok(status !== 0 && failed.some(test => test.failureMessages.some(message => message.includes('AssertionError'))), 'A bearing consumer assertion must turn RED')
-  } else assert.ok(status === 0 && value.numPassedTests === 11, 'All baseline/restored consumer cases must pass')
+  } else assert.ok(status === 0 && value.numPassedTests === expectedCases, 'All baseline/restored consumer cases must pass')
   runs.push({ name, status, total: value.numTotalTests, passed: value.numPassedTests, failed: value.numFailedTests, failedCases: failed.map(test => test.fullName), loaded })
   process.stdout.write(name + ': ' + value.numPassedTests + '/' + value.numTotalTests + (mutation ? ' bearing RED' : ' GREEN') + '\n')
 }
@@ -51,7 +57,7 @@ for (const mutation of variants) {
   const unchangedTests = files.filter(file => file.startsWith('apps/desktop/test/')).every(file => source[file] === prior?.source[file])
   if (old && unchangedTests && old.loaded.length && old.loaded.every(item => source[item.file] === item.original)) {
     const report = JSON.parse(await readFile(join(resolve(root, priorPath), '..', mutation + '.json'), 'utf8'))
-    assert.ok(report.numTotalTests === 11 && report.numFailedTests > 0)
+    assert.ok(report.numTotalTests === expectedCases && report.numFailedTests > 0)
     runs.push({ ...old, reusedFrom: resolve(root, priorPath) })
     process.stdout.write(mutation + ': exact unchanged loaded target and consumer evidence reused\n')
   } else await run(mutation, mutation)

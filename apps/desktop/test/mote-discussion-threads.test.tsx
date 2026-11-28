@@ -1,8 +1,13 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
-import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
+import { act, memo, useContext } from 'react'
+import { StableWorkbenchView } from '../src/renderer/src/components/StableWorkbenchView'
+import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
+import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
+import { useMoteDialogueView } from '../src/renderer/src/lib/mote-dialogue-view'
+import { afterEach, beforeEach, beforeAll, expect, it, vi, type MockInstance } from 'vitest'
 import { createMoteApp, moteClick, selectMoteThreadCategory, motePointer, moteType, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
-import { defaultAgent, defaultTab, neighborAgent, neighborTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { defaultAgent, defaultTab, executionAgent, neighborAgent, neighborTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
+import { addWorkbenchRegion, createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
@@ -30,6 +35,13 @@ const mainEditor = () => mainComposer().querySelector<HTMLElement>('[aria-label=
 const mainDraftKey = moteEntryDraftKey({ workspace: scratchWorkspace, topic: moteTopics[0]!,
  rootPath: scratchTopicLogicalPath(scratchWorkspace, moteTopics[0]!)! })
 let formerDrafts: ReturnType<typeof useLauncherState.getState>['drafts']
+// Main Thread dispatch requires an acknowledged workbench checkpoint. Initialize the
+// preview writer once before the App fixture replaces startup with its seeded state.
+beforeAll(async () => {
+ const original = useAppStore.getState()
+ try { (await original.initialize())?.() }
+ finally { useAppStore.setState(original, true); localStorage.clear() }
+})
 beforeEach(() => {
  failRead = false; typedUnconfirmed = false; currentMain = main; links = []; next = null; sourceUnconfirmed = false; app = createMoteApp()
  formerDrafts = useLauncherState.getState().drafts
@@ -48,6 +60,14 @@ afterEach(async () => {
  finally { useLauncherState.setState({ drafts: formerDrafts }) }
 })
 async function open() { await app.mount(); await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id })); await settleMoteApp(); await vi.waitFor(() => expect(visibleBody()?.querySelector('[data-activity-session="' + defaultAgent.id + '"]')).not.toBeNull()) }
+function observeDirectSubmission() {
+ vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
+ vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+ return vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (target, _body, id) => {
+  if (target.kind !== 'agent') throw Error('Expected direct Agent control')
+  return promptCarrierWaiting(target.agentSessionId, target.run.runId, id)
+ })
+}
 async function openMemberWorkspace() {
  await selectMoteThreadCategory(app.panel(), 'members')
  const row = app.panel().querySelector<HTMLElement>('[data-mote-member="' + neighborAgent.id + '"]')!
@@ -273,11 +293,11 @@ it('the group tab opens only this Mote’s exact member Thread without replacing
 })
 it('quick jump follows exact active actors and original events, never other Hosts or all historical tasks', async () => {
  links = [originalWork('old-main-work', 1), originalWork('another-associated-work', 2), originalWork('wrong-host-work', 3, 'other-host')]
- await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === neighborAgent.id && session.kind === 'agent' ? { ...session, pendingInteraction: undefined, status: { state: 'working', source: 'native-hook', observedAt: Date.now() } } : session) })))
+ await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === neighborAgent.id && session.kind === 'agent' ? { ...session, status: { state: 'working', source: 'native-hook', observedAt: Date.now() } } : session) })))
  const dispatch = vi.spyOn(api.sessions, 'dispatch').mockImplementation(async (target, messageId) => ({ hostId: target.hostId,
   source: { envelope: { body: 'Original associated work', messageId } }, dispatch: { events: [] }, replies: [], identityDiagnostics: [] } as any))
  await open(); const body = visibleBody()
- await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === neighborAgent.id && session.kind === 'agent' ? { ...session, pendingInteraction: undefined, status: { state: 'working', source: 'native-hook', observedAt: Date.now() } } : session) })))
+ await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === neighborAgent.id && session.kind === 'agent' ? { ...session, status: { state: 'working', source: 'native-hook', observedAt: Date.now() } } : session) })))
  await vi.waitFor(() => expect(button(app.panel(), '工作中的成员')).toBeDefined())
  const jump = button(app.panel(), '工作中的成员')
  expect(jump.textContent).toContain('1')
@@ -329,11 +349,76 @@ it('unknown role refresh retains the exact readable Main and Composer DOM', asyn
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
 })
 
+it('independent Region views never subscribe their readers to surrounding Main role updates', async () => {
+ const reads = vi.fn()
+ const Reader = memo(({ id }: { id: string }) => {
+  const workface = useContext(MoteWorkfaceContext), dialogue = useMoteDialogueView()
+  reads(id, workface?.topic.id, dialogue?.page?.main.current?.sessionId)
+  return null
+ })
+ const surfaces = ['space', 'survey', 'recall', 'focus'] as const
+ await app.mount(<MoteWorkface workspaceId={scratchWorkspace.id} topicId={moteTopics[0]!.id} reference={main} recoverOnOpen={false}>
+  {surfaces.map(id => <div key={id} id={'projection-' + id}>
+   <StableWorkbenchView kind="region" homeId={'projection-' + id} targetId={null} retainedRegionId={null} surface={id} active>
+    <Reader id={id} />
+   </StableWorkbenchView>
+  </div>)}
+ </MoteWorkface>)
+ await vi.waitFor(() => expect(reads).toHaveBeenCalledWith('space', moteTopics[0]!.id, defaultAgent.id))
+ for (const id of ['survey', 'recall', 'focus']) expect(reads).toHaveBeenCalledWith(id, undefined, undefined)
+ reads.mockClear()
+ currentMain = { ...main, sessionId: neighborAgent.id, tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId }
+ await act(async () => useAppStore.setState(state => ({ scratchTopicSnapshots: Object.fromEntries(Object.entries(state.scratchTopicSnapshots).map(([id, value]) => [id, { ...value,
+  topics: value.topics?.map(topic => topic.id === moteTopics[0]!.id ? { ...topic, quickMode: { status: 'saved', version: 'changed', defaults: { conversation: currentMain } } } : topic) ?? null }])) })))
+ await vi.waitFor(() => expect(reads).toHaveBeenCalledWith('space', moteTopics[0]!.id, neighborAgent.id))
+ expect(new Set(reads.mock.calls.map(([id]) => id))).toEqual(new Set(['space']))
+})
+
+it.each([executionAgent, defaultAgent])('Survey Browser follow-up targets $id independently of a parked Main', async agent => {
+ const enqueue = vi.fn<ReturnType<typeof useAppStore.getState>['enqueueAgentSteer']>(() => true)
+ const browser: BrowserWorkbenchSurface = { kind: 'browser', id: 'survey-page', regionId: 'page-region', browserId: 'survey-page',
+  workspaceId: scratchWorkspace.id, mode: 'normal', profileId: 'default', navigationId: 'navigation', title: 'Page', url: 'https://example.invalid/',
+  loading: false, driving: false, canGoBack: false, canGoForward: false, viewport: 'responsive', error: null, appLinkPrompt: null,
+  agent: { hostId: agent.control.hostId, agentSessionId: agent.control.agentSessionId } }
+ const tab = addWorkbenchRegion(createWorkbenchTab('survey-tab', browser, 'Page'), browser.regionId, 'right',
+  { kind: 'agent', phase: 'attached', workspaceId: 'project', regionId: 'side-agent', sessionId: agent.id })
+ const reference = { displayWorkspaceId: scratchWorkspace.id, groupId: main.groupId, tabId: tab.id, regionId: 'side-agent' }
+ useAppStore.setState(state => ({ send: actualSend, enqueueAgentSteer: enqueue, tabs: { ...state.tabs, [tab.id]: tab },
+  layouts: { ...state.layouts, [scratchWorkspace.id]: createWorkspaceLayout(main.groupId, [defaultTab.id, tab.id]) } }))
+ const submit = observeDirectSubmission()
+ const thread = vi.spyOn(api.moteDialogue, 'submitInput').mockRejectedValue(Error('No logical Main input in Survey'))
+ await app.mount()
+ await vi.waitFor(() => expect(reading).toHaveBeenCalled())
+ await act(async () => useAppStore.setState({ mainSurface: 'survey', surveyToolsOpen: false,
+  surveyZoneSelection: { kind: 'page', regionId: browser.regionId, browserId: browser.browserId, presentation: { kind: 'tab', ...reference } } }))
+ await settleMoteApp()
+ const surface = await vi.waitFor(() => {
+  const pane = document.querySelector<HTMLElement>('[data-workbench-region-id="side-agent"] .agent-surface')
+  expect(pane?.querySelector('[aria-label="Message Agent"]')).toBeTruthy()
+  return pane!
+ })
+ const editor = surface.querySelector<HTMLElement>('[aria-label="Message Agent"]')!
+ await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(current => current.id === agent.id
+  ? { ...agent, status: { ...agent.status, state: 'working' as const, observedAt: Date.now() } } : current) })))
+ await moteType(editor, '排队检查原网页')
+ await act(async () => { editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })) })
+ expect(surface.textContent).not.toContain('主 Agent 已更换')
+ expect(enqueue).toHaveBeenCalledOnce()
+ expect(enqueue.mock.calls[0]!.slice(0, 2)).toEqual([agent.id, '排队检查原网页'])
+ expect(enqueue.mock.calls[0]![6]?.moteMain).toBeUndefined()
+ expect(submit).not.toHaveBeenCalled()
+ await moteType(editor, '继续看刚才的网页')
+ await moteClick(button(surface, 'Send'))
+ await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+ expect(submit.mock.calls[0]![0]).toMatchObject(agent.control)
+ expect(submit.mock.calls[0]![4]?.moteMain).toBeUndefined()
+ expect(thread).not.toHaveBeenCalled()
+ expect(useLauncherState.getState().drafts[mainDraftKey]?.prompt).toBeFalsy()
+})
+
 it('explicit worker input remains generic after that worker becomes Main in the real App', async () => {
  useAppStore.setState({ send: actualSend })
- vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
- vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
- const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _body, id) => promptCarrierWaiting(control.agentSessionId, control.run.runId, id))
+ const submit = observeDirectSubmission()
  await open(); await selectMoteThreadCategory(app.panel(), 'work')
  await openMemberWorkspace()
  currentMain = { ...main, sessionId: neighborAgent.id, tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId }
@@ -344,7 +429,7 @@ it('explicit worker input remains generic after that worker becomes Main in the 
  await moteType(surface.querySelector<HTMLElement>('[aria-label="Message Agent"]')!, '继续原成员工作')
  await moteClick(button(surface, 'Send'))
  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
- expect(submit.mock.calls[0]![0].agentSessionId).toBe(neighborAgent.id)
+ expect(submit.mock.calls[0]![0]).toMatchObject(neighborAgent.control)
  expect(submit.mock.calls[0]![4]?.moteMain).toBeUndefined()
 })
 
@@ -358,10 +443,9 @@ it('explicitly reopening the same Mote returns from a worker to Main through one
  expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })
 it('known Main B cannot silently downgrade a newly authored logical Main input to old A', async () => {
+ const thread = vi.spyOn(api.moteDialogue, 'submitInput').mockRejectedValue(Error('Old Main'))
  useAppStore.setState({ send: actualSend })
- vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
- vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
- const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _body, id) => promptCarrierWaiting(control.agentSessionId, control.run.runId, id))
+ const submit = observeDirectSubmission()
  await open()
  await moteType(mainEditor(), '原主对话的新问题，保留原稿')
  currentMain = { ...main, sessionId: neighborAgent.id, tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId }
@@ -370,6 +454,7 @@ it('known Main B cannot silently downgrade a newly authored logical Main input t
  await vi.waitFor(async () => expect((await reading.mock.results.at(-1)!.value).main.current).toEqual(currentMain))
  await moteClick(button(mainComposer(), 'Send'))
  expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled()
  expect(useLauncherState.getState().drafts[mainDraftKey]?.prompt).toContain('原主对话的新问题，保留原稿')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
  expect(document.body.textContent).toContain('主 Agent 已更换')
@@ -385,6 +470,7 @@ it('a missing Session observation does not bring back the IDE tabbar or remove o
  expect(app.stop).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled()
 })
 it('typed unconfirmed Main source never silently sends a new logical Main input as generic A', async () => {
+ const thread = vi.spyOn(api.moteDialogue, 'submitInput').mockRejectedValue(Error('Unconfirmed Main'))
  useAppStore.setState({ send: actualSend })
  const submit = vi.spyOn(api.sessions, 'submitPrompt')
  await open()
@@ -396,6 +482,7 @@ it('typed unconfirmed Main source never silently sends a new logical Main input 
  expect(visibleBody()).toBe(body)
  await moteClick(button(mainComposer(), 'Send'))
  expect(submit).not.toHaveBeenCalled()
+ expect(thread).not.toHaveBeenCalled()
  expect(useLauncherState.getState().drafts[mainDraftKey]?.prompt).toContain('主角色暂未确认时保留原稿')
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
  expect(app.panel().textContent).toContain('原文件读取暂不可用')
@@ -404,10 +491,10 @@ it('typed unconfirmed Main source never silently sends a new logical Main input 
  expect(app.stop).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled()
 })
 it('explicit Discussion restores Main input intent when the already selected member becomes Main', async () => {
- useAppStore.setState({ send: actualSend })
- vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
- vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
- const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, _body, id) => promptCarrierWaiting(control.agentSessionId, control.run.runId, id))
+ const send = vi.fn(actualSend)
+ useAppStore.setState({ send })
+ const thread = vi.spyOn(api.moteDialogue, 'submitInput').mockRejectedValue(Error('Controlled Main receipt boundary'))
+ const submit = observeDirectSubmission()
  await open(); await selectMoteThreadCategory(app.panel(), 'work')
  await openMemberWorkspace()
  currentMain = { ...main, sessionId: neighborAgent.id, tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId }
@@ -419,9 +506,12 @@ it('explicit Discussion restores Main input intent when the already selected mem
  expect(visibleBody()?.querySelector('[data-activity-session="' + neighborAgent.id + '"]')).not.toBeNull()
  await moteType(mainEditor(), '明确回到现在的主对话')
  await moteClick(button(mainComposer(), 'Send'))
- await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
- expect(submit.mock.calls[0]![0].agentSessionId).toBe(neighborAgent.id)
- expect(submit.mock.calls[0]![4]?.moteMain).toEqual({ target: expect.any(Object), expectedRoleRevision: 'role-' + neighborAgent.id })
+ await vi.waitFor(() => expect(thread).toHaveBeenCalledOnce())
+ expect(send).toHaveBeenCalledOnce()
+ expect(send.mock.calls[0]![0]).toBe(neighborAgent.id)
+ expect(send.mock.calls[0]![5]?.moteMain).toEqual({ target: thread.mock.calls[0]![0].target, expectedRoleRevision: 'role-' + neighborAgent.id })
+ expect(thread.mock.calls[0]![0]).toMatchObject({ thread: { prompt: '明确回到现在的主对话' } })
+ expect(submit).not.toHaveBeenCalled()
 })
 
 it('a new Main startup card must not describe the retained old conversation', async () => {
@@ -435,7 +525,7 @@ it('a new Main startup card must not describe the retained old conversation', as
     topics: value.topics === null ? null : value.topics.map(topic => topic.id === moteTopics[0]!.id ? { ...topic, quickMode: { status: 'saved', version: 'confirmed-role-B', defaults: { conversation: currentMain } } } : topic) }])) })))
   await vi.waitFor(() => expect(document.body.textContent).toContain('主 Agent 已更换'))
   await settleMoteApp()
-  expect(readPmoTeamsTopicFloatingState().reference?.tabId).toBe(defaultTab.id)
+  expect(readPmoTeamsTopicFloatingState()?.reference?.tabId).toBe(defaultTab.id)
   expect(visibleBody()?.querySelector('[data-activity-session="' + defaultAgent.id + '"]')).not.toBeNull()
   expect(visibleBody()?.querySelector('[data-activity-session="' + defaultAgent.id + '"]')?.closest('.agent-surface')?.getAttribute('aria-hidden')).not.toBe('true')
   const readingRoot = visibleBody()!.closest<HTMLElement>('[data-mote-workface]')!
