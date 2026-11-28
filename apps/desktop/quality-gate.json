@@ -29,6 +29,8 @@
     "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
     "focus-resume-cards-and-list-capture": "apps/desktop/scripts/capture-focus-disconnected-recovery.mjs",
     "fork-derived-page": "apps/desktop/test/current-agent-fork-ui.test.tsx",
+    "focus-fork-receipt": "apps/desktop/test/agent-operation-feedback.test.tsx",
+    "focus-fork-hover-capture": "apps/desktop/scripts/fixtures/focus-source-unification/fork-feedback.cjs",
     "fork-derived-capture": "apps/desktop/scripts/capture-focus-context-recap-menu.mjs",
     "agent-menu-object-sections": "apps/desktop/test/agent-menu-product.test.tsx",
     "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
@@ -57,6 +59,7 @@
     "performance": [
       "local-render-work",
       "focus-consumer-cost",
+      "focus-fork-receipt",
       "focus-ticket-reading",
       "focus-message-reading",
       "focus-relation-routing-cost",
@@ -100,6 +103,7 @@
       "conversation-opening-context",
       "visible-conversation-latest",
       "fork-derived-page",
+      "focus-fork-hover-capture",
       "fork-derived-capture",
       "agent-menu-object-sections",
       "agent-menu-section-navigation",
@@ -127,5 +131,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "737f807feb2166cddc7b4c0a21d75acb7c9ce1306918cb80228f5e37c137b199"
+  "revision": "b8b629846d9cb6ee3c8d8e72668b7c945f78655fc0ce7e75e093d3c6dcf6d150"
 }

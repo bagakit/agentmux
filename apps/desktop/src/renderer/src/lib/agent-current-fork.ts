@@ -5,6 +5,8 @@ import type { SessionSnapshot } from '../../../shared/contracts'
 import type { SpatialRequestBinding } from '../../../shared/space-addresses'
 import { OPEN_DESTINATIONS, type OpenDestination, type OpenHttpLinkOrigin } from './open-destination'
 import type { AgentNewTabDestination } from './agent-new-tab-destination'
+import type { AgentOperationSubject } from './agent-operation'
+import { agentSessionPresentationIndex } from './session-presentation'
 
 export type CurrentForkSession = Extract<SessionSnapshot, { kind: 'agent' }>
 export type CurrentForkReview = {
@@ -25,6 +27,25 @@ function forkSourceKey(host: string, source: AgentMuxAgentForkSource) {
 }
 
 const forkOperationIndexes = new WeakMap<AgentMuxSpatialGraph, Map<string, string>>()
+
+/** Scope the already-observed Core creation fact to its exact fork source and request. */
+export function observedForkChild(sessions: readonly SessionSnapshot[], subject: AgentOperationSubject, operationId: string,
+  binding: SpatialRequestBinding | undefined, graph: AgentMuxSpatialGraph | null) {
+  let childId = binding?.requestId === operationId && binding.operation === 'agent.open' &&
+    binding.forkSource?.agentSessionId === subject.agentSessionId && binding.executionHostId === subject.hostId
+    ? binding.agentSessionId : undefined
+  if (!childId && graph) try {
+    const record = spatialAgentOpenDocument(graph).requests[operationId]
+    if (record && 'forkSource' in record && record.forkSource?.agentSessionId === subject.agentSessionId &&
+      record.requestId === operationId && record.execution.hostId === subject.hostId) childId = record.agentSessionId
+  } catch { /* An unavailable admission cannot confirm a creation. */ }
+  if (!childId || !subject.agentSessionId || childId === subject.agentSessionId) return null
+  const matches = (agentSessionPresentationIndex(sessions).get(childId) ?? []).filter(child =>
+    child.control.hostId === subject.hostId && child.control.agentSessionId === childId &&
+    child.forkedFrom?.agentSessionId === subject.agentSessionId && child.creation?.createOperationId === operationId &&
+    child.creation.persistence !== 'unconfirmed' && !child.creation.failure)
+  return matches.length === 1 ? matches[0]! : null
+}
 
 export function retainedCoreForkOperation(session: CurrentForkSession | null, graph: AgentMuxSpatialGraph | null): string | null {
   if (!graph || session?.nativeHandle?.kind !== 'provider') return null

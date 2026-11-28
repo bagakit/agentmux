@@ -39,7 +39,7 @@ export function retainTakeoverRequest(operation: Extract<AgentOperationFeedback,
   return retained
 }
 
-export function updateAgentOperation(operation: AgentOperationFeedback, patch: Partial<Pick<AgentOperationFeedback, 'phase' | 'message' | 'canContinue' | 'report' | 'creationFailure'>>) {
+export function updateAgentOperation(operation: AgentOperationFeedback, patch: Partial<Pick<AgentOperationFeedback, 'phase' | 'message' | 'canContinue' | 'report' | 'creationFailure'>> & { confirmedForkChildId?: string }) {
   const key = agentOperationKey(operation)
   useAppStore.setState(state => {
     const held = state.agentOperations[key]
@@ -60,9 +60,23 @@ export function dismissAgentOperation(operation: AgentOperationFeedback) {
       return { agentOperations: { ...state.agentOperations, [key]: { ...held, cancellation } } }
     }
     if (held?.phase !== 'succeeded' || isRetainedTakeoverRecord(held) || held.kind === 'takeover' && held.cancellation) return state
+    // Keep the confirmed result for this Desktop lifetime so another visible
+    // occurrence cannot recreate an unresolved badge from the original intent.
+    if (held.kind === 'fork') return held.feedbackDismissed ? state : {
+      agentOperations: { ...state.agentOperations, [key]: { ...held, feedbackDismissed: true } }
+    }
     const { [key]: _finished, ...agentOperations } = state.agentOperations
     return { agentOperations }
   })
+}
+
+/** One read for a visible retained Fork, shared by its card and Region. */
+export function checkRetainedFork(operation: AgentOperationFeedback) {
+  const key = agentOperationKey(operation)
+  const state = useAppStore.getState(), held = state.agentOperations[key]
+  if (held?.kind !== 'fork' || held.receiptRead !== 'needed') return
+  useAppStore.setState({ agentOperations: { ...state.agentOperations, [key]: { ...held, receiptRead: 'attempted' } } })
+  void inspectAgentOperation(held)
 }
 
 export function dismissTakeoverCardFeedback(operation: AgentOperationFeedback) {
@@ -194,7 +208,18 @@ export function continueSessionRestart(operation: RestartOperation) {
 }
 
 /** Check reads the exact original owner; it never sends Stop or creates an Agent. */
-export async function inspectAgentOperation(operation: AgentOperationFeedback) {
+export function inspectAgentOperation(operation: AgentOperationFeedback) {
+  if (operation.kind !== 'fork') return readAgentOperation(operation)
+  const key = agentOperationKey(operation), inFlight = forkReceiptReads.get(key)
+  if (inFlight) return inFlight
+  const read = readAgentOperation(operation).finally(() => forkReceiptReads.delete(key))
+  forkReceiptReads.set(key, read)
+  return read
+}
+
+const forkReceiptReads = new Map<string, Promise<void>>()
+
+async function readAgentOperation(operation: AgentOperationFeedback) {
   const key = agentOperationKey(operation), started = useAppStore.getState().agentOperations[key]
   if (!started) return
   const stillCurrent = () => useAppStore.getState().agentOperations[key] === started
@@ -243,15 +268,38 @@ export async function inspectAgentOperation(operation: AgentOperationFeedback) {
     const result = await useAppStore.getState().executeControl({ schemaVersion: 5,
       requestId: `operation-inspect:${mintObjectId()}`, operation: 'space.inspect', target: { requestId: operation.operationId } })
     if (!stillCurrent()) return
-    if (result.operation === 'space.inspect' && result.request?.report) settleAgentCreation(operation, result.request.report)
-    else updateAgentOperation(operation, { phase: 'unconfirmed', message: '原创建结果尚未确认；检查不会重新创建 Agent。' })
+    if (result.operation !== 'space.inspect' || result.request && result.request.requestId !== operation.operationId)
+      throw new Error('返回结果不属于原创建请求，请核对原操作。')
+    const report = result.request?.report
+    if (report) {
+      settleAgentCreation(operation, report)
+      if (report.agent || report.outcome === 'retired' || operation.kind !== 'fork') return
+    }
+    if (operation.kind === 'fork') {
+      // An older request may only have a creation receipt at the Agent's original owner.
+      const hostId = operation.subject.hostId
+      const observed = useAppStore.getState().agentOperations[key]
+      if (observed?.kind !== 'fork' || observed.confirmedForkChildId || observed.phase === 'succeeded' || observed.phase === 'retired') return
+      const childId = await api.sessions.resolveCreationSessionId(hostId, operation.operationId)
+      const child = await api.sessions.creation(hostId, childId)
+      if (useAppStore.getState().agentOperations[key] !== observed) return
+      if (child.kind === 'agent' && child.hostId === hostId && child.agentSessionId === childId && childId !== operation.subject.agentSessionId &&
+        child.forkedFrom?.agentSessionId === operation.subject.agentSessionId && child.creation?.createOperationId === operation.operationId &&
+        child.creation.persistence !== 'unconfirmed' && !child.creation.failure) {
+        updateAgentOperation(operation, { phase: 'partial', confirmedForkChildId: childId,
+          message: '原创建回执已确认。原空间操作结果仍待核对。' })
+        return
+      }
+    }
+    if (!report && stillCurrent()) updateAgentOperation(operation, { phase: 'unconfirmed', message: '原操作尚未确认；检查不会重新创建 Agent。' })
   } catch (error) {
     if (stillCurrent() && takeoverCreationNotApplied(started)) {
       useAppStore.getState().reportError(error instanceof Error ? error : new Error(String(error)))
       return
     }
     if (stillCurrent()) updateAgentOperation(operation, {
-      ...(started.phase === 'succeeded' || started.phase === 'retired' ? {} : { phase: 'unconfirmed' as const }), message: presentError(error)
+      ...(started.phase === 'succeeded' || started.phase === 'retired' || started.kind === 'fork' && started.confirmedForkChildId
+        ? {} : { phase: 'unconfirmed' as const }), message: presentError(error)
     })
   }
 }

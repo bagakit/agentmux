@@ -63,6 +63,7 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     const current = useAppStore.getState()
     const operationId = coreOperationId ?? retainedCurrentForkOperation(session, current.spatialRequests ?? {})
     const operation: AgentOperationFeedback | null = operationId && session ? { kind: 'fork', operationId, phase: 'unconfirmed', startedAt: Date.now(),
+      admittedReference: true, receiptRead: 'needed',
       subject: { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId, regionId: linkOrigin.regionId } } : null
     return { ...emptyState(), operationId, operation, notice: operationId ? 'Earlier fork operation retained. Check its receipt without repeating creation.' : null }
   }

@@ -40,6 +40,11 @@
 .agent-operation-feedback__actions button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
 .agent-operation-feedback--compact { position: relative; align-items: center; padding: 0; pointer-events: auto; }
 .agent-operation-feedback--compact button.agent-operation-feedback__label { padding: var(--sp-1); border: 0; background: transparent; box-shadow: none; font: inherit; }
+.agent-operation-feedback--focus-fork { flex: none; flex-wrap: nowrap; gap: 2px; }
+.agent-operation-feedback--focus-fork button.agent-operation-feedback__label { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; }
+.agent-operation-feedback--focus-fork button:is(:hover, [aria-expanded='true']) { background: var(--wash-2); }
+.agent-operation-feedback--focus-fork button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.agent-operation-feedback--focus-fork .agent-operation-feedback__label > [role='status'] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
 /* The Region name can ellipsize. Keep its adjacent short operation status within the reading-safe glyph band. */
 .agent-region-header > .agent-operation-feedback--compact:has(> .agent-operation-feedback__item:is([data-kind='stop'], [data-kind='restart'], [data-kind='fork'])) {
   flex: none;
@@ -74,6 +79,9 @@
 .agent-operation-feedback__popover-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); background: var(--surface-1); }
 .agent-operation-feedback__popover-title { margin: 0; font: inherit; font-weight: 600; }
 .agent-operation-feedback__popover-header .icon-button { flex: none; width: 24px; height: 24px; }
+.agent-operation-feedback__popover[data-focus-fork-detail] { width: 312px; border-radius: var(--radius-lg); box-shadow: var(--elev-2); }
+.agent-operation-feedback__popover[data-focus-fork-detail] .agent-operation-feedback__detail { padding: 0; }
+.agent-operation-feedback__popover[data-focus-fork-detail] .agent-operation-feedback__summary { margin-block: 0 var(--sp-3); }
 .focus-communication-feedback { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) var(--sp-3); color: var(--text-2); font-size: var(--fs-micro); line-height: 1.4; }
 .focus-communication-feedback__mark { display: inline-grid; place-items: center; flex: none; width: 14px; height: 14px; color: var(--green-text); animation: focus-list-communication-arrive var(--dur-enter) var(--ease-enter) both; animation-delay: var(--activity-delay); animation-play-state: paused; }
 .focus-communication-feedback[data-direction='received'] { --activity-offset: 4px; }

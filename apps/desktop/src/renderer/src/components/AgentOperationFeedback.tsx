@@ -4,9 +4,10 @@ import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
-import { useAppStore } from '../store'
+import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
-import { agentOperationKey, continueSessionRestart, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
+import { agentOperationKey, checkRetainedFork, continueSessionRestart, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
+import { observedForkChild } from '../lib/agent-current-fork'
 import { stopSessionInBackground } from '../lib/session-stop-background'
 import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
@@ -81,17 +82,25 @@ function label(operation: Operation) {
 }
 
 /** Both the real card and Region header read these exact original references. */
-type FeedbackProps = { subject: AgentOperationSubject; compact?: boolean | 'region'; onCardDismiss?: (() => void) | undefined }
+type FeedbackProps = { subject: AgentOperationSubject; compact?: boolean | 'region' | 'focus-fork'; onCardDismiss?: (() => void) | undefined }
 
 export function AgentOperationFeedback({ subject, compact = false, onCardDismiss }: FeedbackProps) {
   const originals = useAgentOperations(subject)
+  return <OperationFeedback originals={originals} compact={compact} onCardDismiss={onCardDismiss} />
+}
+
+export function OperationFeedback({ originals, compact = false, excludeFork = false, onOpen, onCardDismiss }: Omit<FeedbackProps, 'subject'> & {
+  originals: readonly Operation[]; excludeFork?: boolean; onOpen?: () => void
+}) {
   const operations = useMemo(() => originals.filter(operation =>
+    (compact === 'focus-fork' ? operation.kind === 'fork' : !excludeFork || operation.kind !== 'fork') &&
+    (operation.kind !== 'fork' || operation.phase !== 'succeeded' || !operation.feedbackDismissed) &&
     !isRetainedTakeoverRecord(operation) &&
     (compact || operation.kind !== 'takeover' || !operation.cardFeedbackDismissed || !canDismissTakeoverCardFeedback(operation)) &&
-    (operation.kind !== 'takeover' || !isDurableTakeoverCancellation(operation.cancellation?.result) || operation.cancellation?.settlingFeedback)), [originals, compact])
+    (operation.kind !== 'takeover' || !isDurableTakeoverCancellation(operation.cancellation?.result) || operation.cancellation?.settlingFeedback)), [originals, compact, excludeFork])
   const active = useWorkbenchPresentationActive()
   if (!operations.length) return null
-  return <AgentOperationFeedbackBody operations={operations} compact={compact} active={active} onCardDismiss={onCardDismiss} />
+  return <AgentOperationFeedbackBody operations={operations} compact={compact} active={active} onOpen={onOpen} onCardDismiss={onCardDismiss} />
 }
 
 export function SourceCloseFeedback({ active, placement }: { active: boolean; placement: 'focus-toolbar' | 'status-bar' }) {
@@ -102,20 +111,20 @@ export function SourceCloseFeedback({ active, placement }: { active: boolean; pl
   </div>
 }
 
-type Presentation = { compact: NonNullable<FeedbackProps['compact']>; active: boolean; onCardDismiss: FeedbackProps['onCardDismiss'] }
-function AgentOperationFeedbackBody({ operations, compact, active, onCardDismiss }: Presentation & { operations: Operation[] }) {
+type Presentation = { compact: NonNullable<FeedbackProps['compact']>; active: boolean; onCardDismiss: FeedbackProps['onCardDismiss']; onOpen?: (() => void) | undefined }
+function AgentOperationFeedbackBody({ operations, compact, active, onOpen, onCardDismiss }: Presentation & { operations: Operation[] }) {
   const { ref, visible } = useVisibleWork<HTMLDivElement>(active)
   const decoration = useMemo(() => operations.find(operation => operation.phase === 'pending' && operation.kind === 'stop') ??
     operations.find(operation => operation.phase === 'pending') ?? operations.at(-1)!, [operations])
   const phase = (decoration.startedAt % 3200) / -1000
-  return <div ref={ref} className={`agent-operation-feedback${compact ? ' agent-operation-feedback--compact' : ''}`}
+  return <div ref={ref} className={`agent-operation-feedback${compact ? ' agent-operation-feedback--compact' : ''}${compact === 'focus-fork' ? ' agent-operation-feedback--focus-fork' : ''}`}
     data-kind={decoration.kind} data-phase={feedbackPhase(decoration)} data-motion-active={visible && feedbackPhase(decoration) === 'pending'}
     style={{ '--operation-phase': `${phase}s` } as CSSProperties} onClick={event => event.stopPropagation()}>
-    {operations.map(operation => <OperationFeedbackItem key={agentOperationKey(operation)} operation={operation} compact={compact} active={active} visible={visible} onCardDismiss={onCardDismiss} />)}
+    {operations.map(operation => <OperationFeedbackItem key={agentOperationKey(operation)} operation={operation} compact={compact} active={active} visible={visible} onOpen={onOpen} onCardDismiss={onCardDismiss} />)}
   </div>
 }
 
-function OperationFeedbackItem({ operation, compact, active, visible, onCardDismiss }: Presentation & { operation: Operation; visible: boolean }) {
+function OperationFeedbackItem({ operation, compact, active, visible, onOpen, onCardDismiss }: Presentation & { operation: Operation; visible: boolean }) {
   const [open, setOpen] = useState(false)
   const [checking, setChecking] = useState(false)
   const [continuing, setContinuing] = useState(false)
@@ -128,14 +137,18 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   const regionStatus = compact === 'region' && operation.kind !== 'takeover'
   const cancellation = operation.kind === 'takeover' ? operation.cancellation : undefined
   const created = cancellation?.result?.outcome === 'created'
-  const phase = feedbackPhase(operation)
+  const projectedChildId = useAppStore(state => operation.kind === 'fork' && operation.phase !== 'retired' ?
+    observedForkChild(state.sessions, operation.subject, operation.operationId, state.spatialRequests?.[operation.operationId], currentCoreSpatialGraph())?.control.agentSessionId : undefined)
   const takeover = operation.kind === 'takeover' ? operation : null
   const request = takeover?.takeoverSource.coreRequest
   const report = takeover?.report
   const forkReport = operation.kind === 'fork' && operation.report?.requestId === operation.operationId ? operation.report : null
   const forkAgent = forkReport?.agent
-  const forkFound = forkAgent?.createOperationId === operation.operationId && forkAgent.runId !== null &&
-    !forkAgent.retirement && forkReport?.outcome !== 'retired'
+  const forkChildId = (forkAgent?.createOperationId === operation.operationId && forkAgent.runId !== null &&
+    !forkAgent.retirement && forkReport?.outcome !== 'retired') ? forkAgent.agentSessionId
+    : operation.kind === 'fork' && operation.phase !== 'retired' ? operation.confirmedForkChildId ?? projectedChildId : undefined
+  const phase = forkChildId && operation.phase === 'unconfirmed' ? 'partial' : feedbackPhase(operation)
+  const focusFork = compact === 'focus-fork'
   const recordedCreation = report?.requestId === operation.operationId && (report.outcome === 'opened' || report.outcome === 'partial' || report.outcome === 'retired')
     ? report.agent : null
   const recordedRetirement = report?.requestId === operation.operationId && report.outcome === 'retired'
@@ -150,6 +163,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     ? '未能确认原工作区。' : '未能准备取消请求。'
   const showSaveGap = cancellation?.result?.outcome !== 'unconfirmed' && cancellation?.result?.diskDurability === 'unconfirmed'
   function changeOpen(next: boolean) {
+    if (next) { onOpen?.(); checkRetainedFork(operation) }
     trackFeedback(readers, key, reader.current, next)
     setOpen(next)
     if (!next) dismissDecoration(operation)
@@ -163,10 +177,13 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   }, [key, settlementVisible])
   // Offscreen completion needs no decorative wait; open readers and unresolved references remain.
   useEffect(() => { if (!visible) dismissOffscreenDecoration(operation) }, [operation, visible])
+  useEffect(() => { if (visible) checkRetainedFork(operation) }, [operation, visible])
   const statusText = cancellation?.pending ? label(operation) : preparingCancel ? '正在提交取消'
-    : checking ? '正在检查' : continuing ? '正在继续接手' : cancelPreparationIssue ? '取消未提交' : label(operation)
+    : checking ? '正在检查' : continuing ? '正在继续接手' : cancelPreparationIssue ? '取消未提交'
+    : forkChildId && phase === 'partial' ? 'Fork 已创建 · 原操作待核对'
+    : focusFork && operation.kind === 'fork' && operation.admittedReference && phase === 'unconfirmed' ? 'Fork 回执待核对' : label(operation)
   const busy = preparingCancel || checking || continuing || phase === 'pending'
-  const status = <><SemanticIcon name={busy ? 'status.loading' : created || phase === 'succeeded' || phase === 'cancelled' ? 'action.confirm' : phase === 'failed' ? 'status.failed' : 'status.unknown'}
+  const status = <><SemanticIcon name={busy ? 'status.loading' : focusFork ? 'action.fork-conversation' : created || phase === 'succeeded' || phase === 'cancelled' ? 'action.confirm' : phase === 'failed' ? 'status.failed' : 'status.unknown'}
     size={12} {...(visible && busy ? { animation: 'spin' as const } : {})} aria-hidden="true" /><span role="status" data-text={statusText}>{statusText}</span>{operation.kind === 'source-close' ? <span className="agent-operation-feedback__subject">{operation.close.name}</span> : null}</>
   const onAnimationEnd = (event: { animationName: string }) => {
     if (event.animationName === 'agent-operation-settle') dismissDecoration(operation)
@@ -211,11 +228,14 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       : clubPreparation ? phase === 'partial' ? '接手尚未提交。可从原 Agent 的 Promotion 继续这次晋升。'
         : '可检查原 Mote，或从原 Agent 的 Promotion 继续这次晋升。'
       : hasRequest ? '取消会撤销尚未执行的接手步骤，原会话和草稿会保留。' : '旧记录缺少完整请求，只能检查结果。'}</p>
-      : forkFound || operation.message ? <p>{forkFound && '已找到新 Agent。'}{operation.message}</p> : null}
+      : operation.kind === 'fork' ? <p className="agent-operation-feedback__summary">{forkChildId
+        ? phase === 'succeeded' ? '子 Agent 的创建和放置已确认。' : '原放置回执仍待核对。'
+        : operation.message ?? '等待原 Fork 回执。可核对同一次操作。'}</p>
+      : operation.message ? <p>{operation.message}</p> : null}
     {cancelPreparationIssue ? <p className="agent-operation-feedback__action-note" role="status">{cancelPreparationIssue.message}</p> : null}
     {showSaveGap ? <p className="agent-operation-feedback__save-notice">取消结果已核对，原保存回执待确认。</p> : null}
     <div className="agent-operation-feedback__actions">
-      {takeover ? compact || retainedOnly ? quickActions : null : <Button disabled={checking} aria-busy={checking} onClick={check}><CheckIcon size={12} />核对原操作</Button>}
+      {takeover ? compact || retainedOnly ? quickActions : null : <Button data-operation-action="check" disabled={checking} aria-busy={checking} onClick={check}><CheckIcon size={12} />核对原操作</Button>}
       {operation.kind === 'stop' && operation.canContinue && operation.phase !== 'succeeded' ? <Button onClick={() => {
         void stopSessionInBackground({ control: operation.control, operationId: operation.operationId }, { continueOriginal: true })
       }}><StopIcon size={12} />继续同次停止</Button> : null}
@@ -239,6 +259,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     </div>
     <NoticeDetails className="agent-operation-feedback__technical" summary="技术信息">
       {operation.kind === 'takeover' && operation.message ? <p>原接手反馈：{operation.message}</p> : null}
+      {operation.kind === 'fork' && forkChildId && operation.message ? <p>{operation.message}</p> : null}
       <div className="agent-operation-feedback__reference"><code>{operation.operationId}</code><ContentCopyButton text={operation.operationId} identity={key} label="复制原操作编号" actionLabel="复制" /></div>
       {close && closeTarget && closeTarget.kind !== 'unplaced-tab' ? <>
         <p>原主机 {close.destination.hostId} · Runtime {close.destination.reference.runtimeId}</p>
@@ -247,7 +268,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       </> : null}
       {operation.kind === 'stop' || operation.kind === 'restart' ? <p>原 Run：{operation.control.run.runId}</p> : null}
       {operation.callerOperationIds?.length ? <p>原请求：{operation.callerOperationIds.join(' · ')}</p> : null}
-      {operation.report?.agent ? <p>Agent {operation.report.agent.agentSessionId}</p> : null}
+      {operation.report?.agent || forkChildId ? <p>Agent {operation.report?.agent?.agentSessionId ?? forkChildId}</p> : null}
       {cancellation ? <>
         <div className="agent-operation-feedback__reference"><code>{cancellation.input.operationId}</code><ContentCopyButton text={cancellation.input.operationId} identity={key} label="复制取消操作编号" actionLabel="复制" /></div>
         {cancellation.issue ? <p>取消检查：{cancellation.issue}</p> : null}
@@ -266,7 +287,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
         <div className="agent-operation-feedback__quick-actions">
           {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail}
+            statusText={statusText} focusFork={focusFork} regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail}
             retainedOnly={retainedOnly} clubPreparation={clubPreparation} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
           {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label={dismissLabel} title={dismissLabel}
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}
@@ -280,15 +301,27 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   </>
 }
 
-function CompactOperationDetail({ operation, active, open, onOpenChange, status, regionStatus, align, iconOnly, retainedOnly, clubPreparation, onAnimationEnd, children }: {
+function CompactOperationDetail({ operation, active, open, onOpenChange, status, statusText, focusFork, regionStatus, align, iconOnly, retainedOnly, clubPreparation, onAnimationEnd, children }: {
   operation: Operation; active: boolean; open: boolean; onOpenChange(open: boolean): void; status: ReactNode;
-  regionStatus: string | undefined;
+  statusText: string; focusFork: boolean; regionStatus: string | undefined;
   align: 'start' | 'end'; iconOnly: boolean; retainedOnly: boolean; clubPreparation: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [content, setContent] = useState<HTMLDivElement | null>(null)
   const surface = useRef<HTMLDivElement | null>(null)
   const focusOnPlace = useRef(false)
+  const hoverReading = useRef(false)
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const cancelHover = useCallback(() => clearTimeout(hoverTimer.current), [])
+  useEffect(() => cancelHover, [active, cancelHover])
+  function scheduleHover(opening: boolean) {
+    cancelHover()
+    hoverTimer.current = setTimeout(() => {
+      hoverReading.current = true
+      focusOnPlace.current = false
+      onOpenChange(opening)
+    }, opening ? 240 : 200)
+  }
   const attach = useCallback((node: HTMLDivElement | null) => { if (node) surface.current = node; setContent(node) }, [])
   useLayoutEffect(() => { if (!active && open) onOpenChange(false) }, [active, open, onOpenChange])
   useLayoutEffect(() => {
@@ -312,11 +345,28 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
     return () => { current = false; release() }
   }, [open, active, anchor, content, align])
   const retainedLabel = clubPreparation ? '查看晋升进度' : '查看原接手记录'
-  return <Dialog.Root modal={false} open={open && active} onOpenChange={next => { focusOnPlace.current = next; onOpenChange(next) }}>
+  return <Dialog.Root modal={false} open={open && active} onOpenChange={next => {
+    cancelHover()
+    if (next) hoverReading.current = false
+    focusOnPlace.current = next
+    onOpenChange(next)
+  }}>
       <Dialog.Trigger asChild><button ref={setAnchor} type="button" data-operation-action="details"
         data-region-operation={regionStatus !== undefined ? '' : undefined}
         className={retainedOnly ? 'agent-button' : iconOnly ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}
-        aria-label={retainedOnly ? retainedLabel : `${label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看操作详情`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
+        onPointerEnter={focusFork ? event => {
+          if (event.pointerType !== 'mouse' || !active) return
+          if (open) cancelHover(); else scheduleHover(true)
+        } : undefined}
+        onPointerLeave={focusFork ? () => { cancelHover(); if (open && hoverReading.current) scheduleHover(false) } : undefined}
+        onClick={focusFork ? event => {
+          cancelHover()
+          if (!open || !hoverReading.current) return
+          event.preventDefault()
+          hoverReading.current = false
+          content?.focus({ preventScroll: true })
+        } : undefined}
+        aria-label={retainedOnly ? retainedLabel : `${focusFork ? statusText : label(operation)}${operation.kind === 'source-close' ? '，' + operation.close.name : ''}，查看操作详情`} title={operation.kind === 'source-close' ? operation.close.name : regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
         {regionStatus !== undefined ? <SemanticIcon name={operation.kind === 'stop' ? 'action.stop' : operation.kind === 'restart' ? 'action.restart-session' : 'action.fork-conversation'}
           size={12} className="agent-operation-feedback__region-glyph" /> : null}
         {retainedOnly ? retainedLabel : iconOnly ? <MoreIcon size={14} /> : status}
@@ -325,14 +375,19 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
       </button></Dialog.Trigger>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Content ref={attach} className="agent-operation-feedback__popover" data-kind={operation.kind} data-phase={feedbackPhase(operation)}
+          data-focus-fork-detail={focusFork || undefined}
           style={{ visibility: 'hidden' }} aria-describedby={undefined} tabIndex={-1}
+          onPointerEnter={focusFork ? cancelHover : undefined}
+          onPointerLeave={focusFork ? () => { if (hoverReading.current) scheduleHover(false) } : undefined}
+          onFocusCapture={focusFork ? () => { cancelHover(); hoverReading.current = false } : undefined}
           onOpenAutoFocus={event => event.preventDefault()}
           onCloseAutoFocus={event => {
+            if (focusFork && hoverReading.current) { event.preventDefault(); return }
             const owner = anchor?.ownerDocument ?? surface.current?.ownerDocument, focused = owner?.activeElement
             if (focused && focused !== owner?.body && focused !== anchor && !surface.current?.contains(focused)) event.preventDefault()
           }}>
           <div className="agent-operation-feedback__popover-header">
-            <Dialog.Title className="agent-operation-feedback__popover-title">{regionStatus ?? (retainedOnly ? clubPreparation ? '晋升进度' : '原接手记录' : `${titles[operation.kind]}操作详情`)}</Dialog.Title>
+            <Dialog.Title className="agent-operation-feedback__popover-title">{focusFork ? statusText : regionStatus ?? (retainedOnly ? clubPreparation ? '晋升进度' : '原接手记录' : `${titles[operation.kind]}操作详情`)}</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="关闭操作详情"><CloseIcon size={14} /></Dialog.Close>
           </div>
           {retainedOnly && <p className="agent-operation-feedback__summary">{status}</p>}

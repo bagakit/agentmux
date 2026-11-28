@@ -8,7 +8,6 @@ import { sessionWorkbenchLocationChoices, workbenchSelectionCatalog } from '../l
 import { focusTakeoverRecipients, focusTakeoverRuntime, type FocusTakeoverRecipient } from '../lib/focus-takeover-recipients'
 import { createFirstPromptSelector, sessionPresentationById } from '../lib/session-presentation'
 import { agentDisplayName } from '../lib/workbench-tabs'
-import { AgentOperationFeedback } from './AgentOperationFeedback'
 import { executorAvatarAppearance, ResolvedAgentAvatar } from './AgentAvatar'
 import * as Menu from './HoverDropdownMenu'
 import '@agentmux/client-ui/styles/avatar-group.css'
@@ -89,7 +88,7 @@ function RecipientGroup({ recipients, onOpen }: { recipients: readonly FocusTake
 }
 
 /** The same Focus card can show a known outcome and another original request still in flight. */
-export function FocusTakeoverFeedback({ context, active, onOpen, onCardDismiss }: { context: FocusContext; active: boolean; onOpen(): void; onCardDismiss?(): void }) {
+export function FocusTakeoverFeedback({ context, active, onOpen }: { context: FocusContext; active: boolean; onOpen(): void }) {
   const recipients = useAppStore(state => {
     if (!active) return NONE
     const regions = agentRegionLocationBindings()
@@ -100,8 +99,5 @@ export function FocusTakeoverFeedback({ context, active, onOpen, onCardDismiss }
     const agentSessionId = context.access?.identity.agentSessionId ?? context.control?.agentSessionId
     return runtimeId && agentSessionId ? focusTakeoverRecipients(state.sessions, regions, { runtimeId, agentSessionId }) : NONE
   })
-  return <>
-    {recipients.length ? <RecipientGroup recipients={recipients} onOpen={onOpen} /> : null}
-    {!context.access && context.control ? <AgentOperationFeedback subject={context.control} onCardDismiss={onCardDismiss} /> : null}
-  </>
+  return recipients.length ? <RecipientGroup recipients={recipients} onOpen={onOpen} /> : null
 }

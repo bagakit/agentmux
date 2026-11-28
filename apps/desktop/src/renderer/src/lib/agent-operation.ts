@@ -30,7 +30,7 @@ export type AgentOperationFeedback = OperationBase & (
   | { kind: 'source-close'; close: { destination: SourceWorkbenchCloseDestination; member: SourceWorkbenchCloseMember;
     onlyMember?: true; prepared: SpaceClosePrepare; apply: SpaceCloseApply; name: string; sourceName?: string } }
   | { kind: 'takeover'; takeoverSource: TakeoverSource; cancellation?: TakeoverCancellation; cardFeedbackDismissed?: true }
-  | { kind: 'fork' }
+  | { kind: 'fork'; admittedReference?: true; receiptRead?: 'needed' | 'attempted'; feedbackDismissed?: true; confirmedForkChildId?: string }
 )
 export type AgentOperationReferences = Record<string, AgentOperationFeedback>
 export function takeoverCreationNotApplied(operation: AgentOperationFeedback | undefined): boolean {
@@ -89,7 +89,8 @@ export function persistedAgentOperations(operations: AgentOperationReferences): 
   let projection = retained.get(operations)
   if (!projection) {
     projection = Object.fromEntries(Object.entries(operations)
-      .filter(([, operation]) => operation.phase !== 'succeeded' || isRetainedTakeoverRecord(operation) || operation.kind === 'takeover' && operation.cancellation)
+      .filter(([, operation]) => !(operation.kind === 'fork' && operation.admittedReference) &&
+        (operation.phase !== 'succeeded' || isRetainedTakeoverRecord(operation) || operation.kind === 'takeover' && operation.cancellation))
       .map(([key, operation]) => [key, operation.kind === 'takeover' && operation.cancellation?.settlingFeedback
         ? { ...operation, cancellation: withoutCancellationFeedback(operation.cancellation) } : operation]))
     retained.set(operations, projection)
@@ -100,6 +101,8 @@ export function persistedAgentOperations(operations: AgentOperationReferences): 
 /** A restored reference proves an earlier intent, not a still-running operation. */
 export function restoredAgentOperations(operations: AgentOperationReferences | undefined): AgentOperationReferences {
   return Object.fromEntries(Object.entries(operations ?? {}).map(([key, operation]) => {
+    if (operation.kind === 'fork') return [key, { ...operation, receiptRead: 'needed' as const,
+      phase: operation.phase === 'pending' ? 'unconfirmed' : operation.phase }]
     if (operation.kind === 'source-close' && (operation.phase === 'failed' || operation.phase === 'partial'))
       return [key, { ...operation, canContinue: false }]
     if (operation.kind === 'takeover' && operation.cancellation) {

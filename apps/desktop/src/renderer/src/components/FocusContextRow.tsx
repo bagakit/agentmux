@@ -24,6 +24,8 @@ import { agentWorkfaceLocationLabel } from '../lib/desktop-focus-navigation'
 import { FocusExecutionDevice, useFocusExecutionDevice } from './FocusExecutionDevice'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { FocusZoneFooter } from './FocusZoneFooter'
+import { OperationFeedback } from './AgentOperationFeedback'
+import { useAgentOperations } from '../lib/use-agent-operations'
 import { focusRecoveryLabel } from '@agentmux/client-ui/agent-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 
@@ -50,6 +52,7 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   const [menuOpen, setMenuOpen] = useState(false)
   const [rename, setRename] = useState<ReturnType<typeof focusAgentRenameDraft>>(null)
   const [goalOpen, setGoalOpen] = useState(false)
+  const operations = useAgentOperations(!compact && context.kind === 'agent' && !context.access ? context.control ?? null : null)
   const device = useFocusExecutionDevice(context)
   const deviceLabel = device && <FocusExecutionDevice device={device} />
   const active = useWorkbenchPresentationActive()
@@ -119,13 +122,16 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   </FocusAgentNameEdit> : context.kind === 'agent' ? <FocusContextMenu selection={menuSelection} open={active && menuOpen} context={context} onOpenChange={setMenuOpen} onRestoreFocus={hover.suppressRestoredFocus} onRename={beginRename} pinGroup={pinGroup} onUnpin={onUnpin ? () => { if (hover.anchor.current) onUnpin(hover.anchor.current) } : undefined}>{card}</FocusContextMenu> : card
   if (compact) return main
   const goal = goalLinks ? <FocusGoalLinks links={goalLinks} onOpenChange={goalDisclosure} /> : null
+  const fork = operations.length ? <OperationFeedback originals={operations} compact="focus-fork" onOpen={hover.close} /> : null
   return <div className="focus-context-card">
     {main}
-    {!list ? <FocusZoneFooter zone={topic} card status={status}
+    {!list ? <FocusZoneFooter zone={topic} card status={<>{status}{fork}</>}
       metadata={<>{deviceLabel}{rename ? age : null}{context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}</>}
       actions={goal || pinControl || createdBy || createdAgents ? <>{goal}{pinControl}<FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></> : null} /> : null}
+    {list ? fork : null}
     {context.kind === 'agent' ? <FocusCommunicationFeedback subject={focusListActivityKey(context)} /> : null}
-    {context.kind === 'agent' && (context.access || context.control) ? <FocusTakeoverFeedback context={context} active={active} onOpen={hover.close} onCardDismiss={() => {
+    {context.kind === 'agent' && (context.access || context.control) ? <FocusTakeoverFeedback context={context} active={active} onOpen={hover.close} /> : null}
+    {operations.length ? <OperationFeedback originals={operations} excludeFork onCardDismiss={() => {
       hover.suppressRestoredFocus()
       hover.anchor.current?.focus({ preventScroll: true })
     }} /> : null}

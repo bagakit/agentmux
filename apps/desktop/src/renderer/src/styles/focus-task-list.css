@@ -53,6 +53,18 @@
   inset-inline-end: 6px;
   top: 8px;
 }
+.focus-context-card:has(> .agent-operation-feedback--focus-fork) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.focus-context-card:has(> .agent-operation-feedback--focus-fork) > * { grid-column: 1 / -1; }
+.focus-context-card:has(> .agent-operation-feedback--focus-fork) > .focus-context--list {
+  grid-column: 1; grid-row: 1; padding-inline-end: var(--sp-2);
+}
+.focus-context-card > .agent-operation-feedback--focus-fork { grid-column: 2; grid-row: 1; align-self: start; margin: 6px 2px 0; }
+.focus-context-card:has(> .agent-operation-feedback--focus-fork) > .focus-goal__trigger {
+  position: static; grid-column: 3; grid-row: 1; align-self: start; margin: 6px 6px 0 2px;
+}
 .focus-task-list__line {
   display: grid;
   grid-template-columns: minmax(18px, max-content) 14px minmax(0, 1fr) max-content;
