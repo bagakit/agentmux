@@ -80,7 +80,7 @@ test('both editions must expose readable commands and actual navigation to every
   assert.deepEqual(problems(), [])
   docs['README.md'] = '```md\n' + docs['README.md'] + '\n```\n\n![image](' + manifest + ')\n<!-- `amux` -->'
   assert.deepEqual(problems(), ['README.zh-CN.md', 'packages/core/README.md', 'docs/README.md', manifest]
-    .map(target => 'README.md: missing link to ' + target).concat('README.md: missing inline command amux'))
+    .map(target => 'README.md: expected link to file ' + target).concat('README.md: missing inline command amux'))
 })
 
 function repository(t) {
@@ -125,6 +125,24 @@ test('the repository command uses current Git inputs, never an ignored build or 
     assert.ok(invalid.stderr.includes(target + ' (missing file)'), invalid.stderr)
   }
   assert.doesNotMatch(invalid.stderr, /ignored\.md/)
+})
+
+test('a directory link works for browsing but cannot stand in for a required README file target', t => {
+  const { cwd, put, run } = repository(t)
+  const manifest = 'packages/core/vendor/ctxmux/example/manifest.json'
+  put('browse.md', '[platform files](packages/core/vendor/ctxmux/example/)')
+  rmSync(join(cwd, manifest))
+  put(manifest + '/other.json', '{}')
+  const replaced = run()
+  assert.equal(replaced.status, 1, replaced.stdout)
+  assert.deepEqual(replaced.stderr.trim().split('\n'), [
+    'README.md: expected link to file ' + manifest,
+    'README.zh-CN.md: expected link to file ' + manifest
+  ])
+  rmSync(join(cwd, manifest), { recursive: true })
+  put(manifest, '{}')
+  const restored = run()
+  assert.equal(restored.status, 0, restored.stderr)
 })
 
 test('sparse documents use the current index without hiding worktree edits or resurrecting deletions', t => {

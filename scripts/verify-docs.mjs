@@ -15,7 +15,7 @@ export function checkEntryPoints(pages, platforms, executables) {
       ...platforms.map(platform => 'packages/core/vendor/ctxmux/' + platform + '/manifest.json')
     ]
     for (const target of required) {
-      if (!page.destinations.has(target)) errors.push(file + ': missing link to ' + target)
+      if (!page.destinations.has(target)) errors.push(file + ': expected link to file ' + target)
     }
     for (const name of executables) {
       if (!page.code.has(name)) errors.push(file + ': missing inline command ' + name)
@@ -53,7 +53,8 @@ function verifyRepository() {
   const { files: index, skipped } = readIndex()
   const files = new Set(index.keys())
   for (const file of nul(git(['ls-files', '--others', '--exclude-standard', '-z']))) files.add(file)
-  for (const deleted of nul(git(['ls-files', '--deleted', '-z']))) files.delete(deleted)
+  // ls-files --deleted misses a tracked file replaced by a directory.
+  for (const deleted of nul(git(['diff', '--no-renames', '--diff-filter=D', '--name-only', '-z', '--']))) files.delete(deleted)
   const corePath = 'packages/core/package.json'
   const contractPath = 'packages/core/src/ctxmux-artifact-contract.json'
   const sparse = readSparseInputs(skipped, [corePath, contractPath])
