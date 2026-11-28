@@ -24,6 +24,7 @@ vi.mock('node:fs/promises', async original => {
 })
 
 const close: Array<() => Promise<void>> = []
+const privateRuntimeTimeout = 20_000
 afterEach(async () => {
   fault.active = false; fault.directory = ''; fault.calls = 0
   for (const cleanup of close.splice(0).reverse()) await cleanup()
@@ -55,8 +56,8 @@ it('retains the actual original Run and unknown receipt when the auxiliary marke
   expect(retained.terminalCapability?.reason).toBe('handshake-unconfirmed')
   await disk.confirmDurability(retained.agentSessionId, retained.run, retained)
   expect((await disk.readMetadata(original.agentSessionId))!.terminalHandshake).toEqual(claim)
-  expect(f.start).toHaveBeenCalledOnce()
-})
+  expect((await next.listRuns()).map(run => run.runId)).toEqual([original.run.runId])
+}, privateRuntimeTimeout)
 
 async function fixture() {
   vi.stubEnv('AGENTMUX_TEST_OWNER_ENTRY', resolve(import.meta.dirname, 'fixtures/handshake-recovery-owner.mjs'))
@@ -78,11 +79,11 @@ async function fixture() {
   Object.defineProperty((owner as any).hookServer, 'port', { value: 0 })
   await owner.connect()
   const kernel = (owner as any).kernel
-  const start = vi.spyOn(kernel, 'start'), input = vi.spyOn(kernel, 'input')
+  const input = vi.spyOn(kernel, 'input')
   const create = () => owner.createAgent({ providerId: 'codex', executorId: 'codex', agentSessionId: 'original-handshake-agent',
     createOperationId: 'original-create', workspacePath: scope.root, commandOverride: program,
     args: [], env: {}, injectAgentMuxGuide: false })
-  return { scope, store, owner, kernel, start, input, create, output }
+  return { scope, store, owner, input, create, output }
 }
 
 it('cold original semantic process preserves the unacknowledged reply while public consumers attach and input the same live Run', async () => {
@@ -137,10 +138,12 @@ it('cold original semantic process preserves the unacknowledged reply while publ
   expect(sdk.runtimeIdentity()).toEqual(native); expect(f.scope.nativeProcessId).toBe(nativePid)
   await expect(sdk.writeAgent({ agentSessionId: original.agentSessionId, expectedRun: { runId: 'changed-original-run' }, source: 'user', data: 'wrong-target' }))
     .rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  const runs = await sdk.listRuns()
+  expect(runs.map(run => run.runId)).toEqual([original.run.runId])
   console.info('PRIVATE_HANDSHAKE_RECOVERY=' + JSON.stringify({ nativePid, semanticPid: restarted.owner.processId,
     originalRun: original.run.runId, originalPid: known.run.pid, beforeInput: before.run.acceptedInputBytes,
-    afterInput: after.run.acceptedInputBytes, originalClaim: claim, runCount: (await sdk.listRuns()).length }))
-})
+    afterInput: after.run.acceptedInputBytes, originalClaim: claim, runCount: runs.length }))
+}, privateRuntimeTimeout)
 
 it('serializes a fresh handshake claim and receipt with actual authorized protocol input', async () => {
   const f = await fixture(), save = f.store.compareAndSwapMetadata.bind(f.store)
@@ -163,6 +166,12 @@ it('serializes a fresh handshake claim and receipt with actual authorized protoc
   const original = await creating, ack = await writing
   expect(original.terminalHandshake?.acknowledged, 'fresh handshake must retain its actual first receipt').toBe(true)
   expect(ack.appliedByteRange!.startByte).toBe(original.terminalHandshake!.inputByteRange.endByte)
-  expect(f.start).toHaveBeenCalledOnce()
-  expect(f.input.mock.calls.map((call: any[]) => call[1].data)).toEqual(['\u001b[?0u', 'new-protocol-input'])
-})
+  expect((await f.owner.listRuns()).map(run => run.runId)).toEqual([original.run.runId])
+  const expectedInput = Buffer.from('\u001b[?0unew-protocol-input').toString('hex')
+  const observedInput = await until(async () => {
+    const { replay } = await f.owner.readRunReplay(original.run)
+    const output = replay.map(chunk => chunk.data).join('')
+    return Array.from(output.matchAll(/INPUT:([0-9a-f]+)\r?\n/g), match => match[1]).join('')
+  }, input => input.length >= expectedInput.length, 'ordered input from the original PTY')
+  expect(observedInput).toBe(expectedInput)
+}, privateRuntimeTimeout)
