@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
+import { draft, sceneRows } from './fixtures/conversation-progressive-reading/scene.mjs'
 import { POST_READABLE_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
 const scenes = ['dense', 'longbody']
 const fixtureDirectory = 'apps/desktop/scripts/fixtures/conversation-progressive-reading/'
 const requiredFixtureInputs = [
-  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs', 'earlier-frame.mjs', 'task-observation.mjs', 'bootstrap.mjs']
+  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs', 'directional-reading.mjs', 'earlier-frame.mjs', 'task-observation.mjs', 'bootstrap.mjs']
     .map(file => fixtureDirectory + file),
   ...['verify-conversation-progressive-reading.mjs', 'candidate-package-resolve.mjs', 'probe-process.mjs', 'package-smoke-context.mjs']
     .map(file => 'apps/desktop/scripts/' + file),
@@ -118,6 +118,51 @@ function verifyCandidate(receipt) {
   assert.ok(receipt.loaded.some(module => module.path.endsWith('/ActivityView.tsx') && module.loadedSHA256 === module.fileSHA256))
 }
 
+function checkAdjacentPassage(scene, rows, before, readable, direction) {
+  const prefix = scene + '-answer-'
+  const first = Number(before[0]?.slice(prefix.length))
+  assert.ok(before.length && Number.isSafeInteger(first) && before.every((id, i) => id === prefix + (first + i)))
+  const expected = prefix + (direction === 'older' ? first - 1 : first + before.length)
+  assert.equal(readable.recordId, expected, 'The continued gesture must expose the exact adjacent original')
+  const body = rows.find(row => row.payload?.id === expected)?.payload.content[0].text
+  assert.ok(readable.text && body?.split('\n\n').includes(readable.text), 'The visible text must be from the adjacent original')
+  const { rect, viewport } = readable
+  assert.ok(rect.bottom > rect.top && rect.right > rect.left && rect.top >= viewport.top && rect.bottom <= viewport.bottom &&
+    rect.left >= viewport.left && rect.right <= viewport.right, 'The original text range must be inside the viewport')
+}
+
+export function verifyDirectionReadings(scene, seed, reopened) {
+  const { original, keyboard, touch, older, newer, returned, restored, followed } = seed.directionInput
+  const rows = sceneRows(scene)
+  assert.equal(keyboard.gesture.type, 'keydown')
+  assert.equal(touch.gesture.type, 'touchmove')
+  const { before, after } = keyboard.anchor
+  assert.ok(after.sameNode && before.text === after.text && Math.abs(before.rect.top - after.top) <= 2)
+  if (scene === 'dense') assert.ok(older.length && newer.length && newer[0].approach.wheels.length,
+    'The dense read must slide the window and physically approach its return cursor')
+  for (const step of [keyboard, touch, ...older, ...newer]) {
+    assert.ok(step.gesture.detail.trusted && step.edge.near && step.request.completedAt <= step.readable.at)
+    assert.equal(step.readable.windowId, original.windowId)
+    assert.equal(step.readable.cut, original.cut)
+    assert.ok(step.readable.revision >= step.request.revision)
+    checkAdjacentPassage(scene, rows, step.before, step.readable, newer.includes(step) ? 'newer' : 'older')
+  }
+  const wheels = [...newer.flatMap(step => [...step.approach.wheels, ...step.wheels]), ...returned.wheels]
+  assert.ok(wheels.length && wheels.every(({ at, deltaY }) => deltaY > 0 && seed.events.some(event =>
+    event.type === 'wheel' && event.at === at && event.detail.trusted && event.detail.deltaY === deltaY)),
+  'The original reader must receive the forward wheels')
+  assert.ok(returned.tail <= 1)
+  assert.equal(restored.recordId, scene + '-answer-96')
+  assert.equal(restored.cut, original.cut)
+  assert.equal(restored.windowId, original.windowId)
+  assert.equal(followed.windowId, original.windowId)
+  assert.equal(followed.recordId, scene + '-direction-appended-answer')
+  assert.notEqual(followed.cut, original.cut)
+  assert.ok(followed.text && followed.at > restored.at)
+  assert.equal(reopened.directionInput.restored.recordId, restored.recordId)
+  for (const key of ['recordId', 'cut', 'text']) assert.equal(reopened.directionInput.followed[key], followed[key])
+}
+
 export function verifyConversationRestart(receipt, candidate) {
   verifyCandidate(receipt)
   fixtureInputs(receipt)
@@ -128,6 +173,7 @@ export function verifyConversationRestart(receipt, candidate) {
   return scenes.map(scene => {
     const [seed, restored] = receipt.phases.filter(phase => phase.scene === scene).map(phase => phase.actual)
     assert.ok(seed.passed && restored.passed && seed.reads.length && restored.reads.length)
+    verifyDirectionReadings(scene, seed, restored)
     assert.notEqual(seed.pid, restored.pid)
     assert.deepEqual(restored.ids, seed.ids)
     assert.equal(seed.finalState.drafts?.[seed.ids.sessionId], draft)
@@ -138,6 +184,42 @@ export function verifyConversationRestart(receipt, candidate) {
     assert.ok(Number.isSafeInteger(seed.runs[0].pid) && seed.runs[0].pid > 0)
     return { scene, ...seed.ids, desktopProcesses: [seed.pid, restored.pid], runs: seed.runs }
   })
+}
+
+// The fixed post-preparation sample is already frozen when the reader
+// continues. Keep this additional observation separate from its counters.
+export function nextScreenCosts(scene, { continuity, phaseObservation, nextScreen, events, reads, taskMetrics }) {
+  assert.ok(nextScreen && phaseObservation, 'Expected the adjacent visible screen after the preparation sample')
+  const { before, startedAt, wheels, readable, observation, counters } = nextScreen
+  checkAdjacentPassage(scene, sceneRows(scene), before, readable, 'older')
+  assert.equal(readable.windowId, continuity.older.windowId)
+  assert.equal(readable.cut, continuity.older.cut)
+  assert.ok(readable.revision >= continuity.older.revision)
+  const complete = [...reads, ...nextScreen.reads].find(read => read.window.complete && read.window.id === readable.windowId &&
+    read.window.revision === readable.revision)
+  assert.ok(complete && complete.ended <= readable.at, 'The visible answer belongs to the accepted page')
+  assert.ok(startedAt >= phaseObservation.observedThrough && readable.at >= startedAt)
+  if (!wheels.length) assert.deepEqual(readable, nextScreen.prepared.readable, 'Without more input the original passage must already be visible')
+  const actualWheels = events.filter(event => event.type === 'wheel' && event.at >= startedAt && event.at <= readable.at)
+  assert.deepEqual(actualWheels.map(event => [event.at, event.detail.deltaY]), wheels.map(event => [event.at, event.deltaY]))
+  assert.ok(actualWheels.every(event => event.detail.trusted && event.detail.deltaY < 0), 'Only trusted Earlier wheels may continue the reading')
+  assert.ok(observation.activityAt === phaseObservation.activityAt && observation.visible && observation.presented && observation.longTaskObservation &&
+    observation.earlierAt === readable.at && observation.deadline === readable.at + POST_READABLE_OBSERVATION_MS &&
+    observation.frameEnds.length && observation.frameEnds.at(-1) >= observation.deadline &&
+    observation.observedThrough >= observation.frameEnds.at(-1), 'The visible next screen needs its complete fixed observation')
+  const { frameEnds, longTaskEntries } = observation
+  const frames = frameEnds.map((at, i) => at - (i ? frameEnds[i - 1] : phaseObservation.frameEnds.at(-1)))
+  const phases = readingPhaseCosts({ frames, frameEnds, longTaskEntries }, {
+    continueReading: [startedAt, readable.at], afterVisible: [readable.at, observation.deadline] })
+  assert.ok(counters.before.Timestamp >= taskMetrics.values.Timestamp && counters.after.Timestamp > counters.before.Timestamp &&
+    counters.before.LayoutDuration >= taskMetrics.values.LayoutDuration && counters.before.LayoutCount >= taskMetrics.values.LayoutCount,
+  'Next-screen layout counters must continue the frozen Renderer sample')
+  const layoutMs = (counters.after.LayoutDuration - counters.before.LayoutDuration) * 1000
+  const layouts = counters.after.LayoutCount - counters.before.LayoutCount
+  assert.ok(Number.isFinite(layoutMs) && layoutMs >= 0 && Number.isSafeInteger(layouts) && layouts >= 0)
+  return { recordId: readable.recordId, wheels: wheels.length, phases, layoutMs, layouts,
+    continuationToTextMs: wheels.length ? readable.at - wheels[0].at : null,
+    wheelToTextIncludingObservationMs: readable.at - continuity.wheelAt }
 }
 
 function trial(receipt, scene) {
@@ -210,7 +292,7 @@ function trial(receipt, scene) {
   return { candidate: receipt.candidate, startedAt: receipt.startedAt, completedAt: receipt.completedAt,
     electron, pid: actual.pid,
     costs, ...(phaseCosts ? { phaseCosts } : {}), ...(absolutePhases ? { absolutePhases } : {}),
-    olderReservePx, earlierRead, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
+    nextScreen: nextScreenCosts(scene, actual), olderReservePx, earlierRead, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
 }
 
 function distributions(pairs) {
@@ -289,7 +371,7 @@ async function compare(input, expectedCandidate) {
     return { scene, trials, ...compareReadingTrials(trials) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Complete frame intervals and the share of frame and task excess after 50ms are compared by interaction stage. A readable append and Earlier each have a fixed observed opportunity. Whole-flow frame percentiles remain diagnostic.' } : {}),
+    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Complete frame intervals and the share of frame and task excess after 50ms are compared by interaction stage. A readable append, Earlier preparation and the visible adjacent passage each have a fixed observed opportunity. Next-screen costs are reported separately. The first wheel to visible text includes the fixed preparation observation. Whole-flow frame percentiles remain diagnostic.' } : {}),
     scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
