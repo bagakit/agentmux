@@ -1,3 +1,4 @@
+import { timelineInputVersion } from '../lib/session-timeline-patch'
 import { conversationQuotePreview } from '@agentmux/core/conversation-quote'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteInputReceipt } from './MoteInputReceipt'
@@ -483,7 +484,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
   }, [open, visible, inputMailboxHost, mailboxSessionId, inputMailbox.refresh, inputHistory?.inputMailboxRead, originalMail])
   const selectDisplayedMessages = useMemo(createMailboxMessagesSelector, [])
   const displayedMessages = useMemo(() => selectDisplayedMessages(mailboxSessionId,timeline,effectiveUserMessages,effectiveControl?.hostId),
-    [selectDisplayedMessages,mailboxSessionId,timeline,timeline?.revision,effectiveUserMessages,effectiveControl?.hostId])
+    [selectDisplayedMessages,mailboxSessionId,timelineInputVersion(timeline),effectiveUserMessages,effectiveControl?.hostId])
   const sent = useMemo(() => displayedMessages.filter(item => item.message.author.kind !== 'agent'), [displayedMessages])
   const messageReference = useMemo(() => originalMail?.reference ?? ({ hostId: inputMailboxHost, agentSessionId: mailboxSessionId ?? '' }), [originalMail, inputMailboxHost, mailboxSessionId])
   const canReadMessages = Boolean(originalMail || effectiveControl && inputMailboxHost && mailboxSessionId)

@@ -39,7 +39,7 @@ import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentP
 import { shallow } from 'zustand/shallow'
 import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
   type CapturedTimelinePresentation } from './captured-timeline-presentation'
-import { patchSessionTimelines } from './session-timeline-patch'
+import { patchSessionTimelines, preserveTimelineInputs } from './session-timeline-patch'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -435,13 +435,6 @@ export function reduceSessionLaunchAttached(
         }
       : projected.tabs
   }
-}
-
-function applyTimelineEvent(
-  snapshot: AgentTimelineSnapshot,
-  event: AgentTimelineRuntimeEvent['event']
-): { snapshot: AgentTimelineSnapshot; gap: boolean } {
-  return applyAgentTimelineEvent(snapshot, event)
 }
 
 function workingToolEpoch(session: SessionSnapshot): number | undefined {
@@ -1161,7 +1154,7 @@ export function projectRuntimeEvent(
     const wantsBody = readTimelineBody(session)
     const source = wantsBody ? retained : compactCapturedTimeline(retained, session.workspacePath)
     const applied = core.type === 'agent-timeline-append-preview' ? applyCapturedTimelineAppendPreview(source, core, wantsBody) :
-      source.bodyAvailable !== false ? applyTimelineEvent(source, core) : applyCapturedTimelinePresentation(source, core, session.workspacePath)
+      source.bodyAvailable !== false ? applyAgentTimelineEvent(source, core) : applyCapturedTimelinePresentation(source, core, session.workspacePath)
     if (applied.gap) {
       // Any admitted current-round gap could conceal completion, even when this event is readable history.
       // Foreign/old-Run/old-epoch events retain the current tool; history, gap repair and healthy input stay unchanged.
@@ -1176,15 +1169,15 @@ export function projectRuntimeEvent(
     }
     if (applied.snapshot === source) return { state }
     const liveTool = core.type === 'agent-timeline' ? projectLiveTool(previous, session, event as AgentTimelineRuntimeEvent) : retainedLiveTool(previous, session)
+    const next = { ...applied.snapshot, ...(liveTool ? { liveTool } : {}) }
+    if (previous && !applied.inputsChanged) preserveTimelineInputs(previous, next)
     const updatedAt = Math.max(session.updatedAt, core.evidence.observedAt)
     const sessions = updatedAt === session.updatedAt ? state.sessions
       : replaceSessionPresentation(state.sessions, session, { ...session, updatedAt })
     return { ...(wantsBody && retained.bodyAvailable === false ? { timelineGapSessionId: session.id } : {}), state: {
       ...state,
       sessions,
-      timelines: patchSessionTimelines(state.timelines, {
-        [session.id]: { ...applied.snapshot, ...(liveTool ? { liveTool } : {}) }
-      })
+      timelines: patchSessionTimelines(state.timelines, { [session.id]: next })
     } }
   }
   if (core.type !== 'run-removed') return { state }

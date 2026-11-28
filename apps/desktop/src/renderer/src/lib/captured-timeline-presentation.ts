@@ -41,22 +41,22 @@ export function timelineSummaryItems(timeline: CapturedTimelinePresentation | un
 }
 
 export function applyCapturedTimelineAppendPreview(snapshot: CapturedTimelinePresentation, event: AgentTimelineAppendPreview,
-  wantsBody: boolean): { snapshot: CapturedTimelinePresentation; gap: boolean } {
+  wantsBody: boolean): { snapshot: CapturedTimelinePresentation; gap: boolean; inputsChanged: boolean } {
   const delta = admitAgentTimelineAppendPreview(snapshot, event)
-  if (delta.kind !== 'committed' || wantsBody) return { snapshot, gap: delta.kind !== 'stale' }
-  return capturedProjection(snapshot, event, delta, retainAgentTimelineWindows([...snapshot.items, event.item]))
+  if (delta.kind !== 'committed' || wantsBody) return { snapshot, inputsChanged: false, gap: delta.kind !== 'stale' }
+  return capturedProjection(snapshot, event, delta, retainAgentTimelineWindows([...snapshot.items, event.item]), false)
 }
 
 export function applyCapturedTimelinePresentation(snapshot: CapturedTimelinePresentation,
-  event: CapturedEvent, root: string): { snapshot: CapturedTimelinePresentation; gap: boolean } {
+  event: CapturedEvent, root: string): { snapshot: CapturedTimelinePresentation; gap: boolean; inputsChanged: boolean } {
   const delta = admitAgentTimelineEvent(snapshot, event)
-  if (delta.kind !== 'committed') return { snapshot, gap: delta.kind === 'gap' }
+  if (delta.kind !== 'committed') return { snapshot, inputsChanged: false, gap: delta.kind === 'gap' }
   const { mutation, position, stream } = delta
   const items = snapshot.items.slice()
   const index = items.findIndex(item => item.id === position.id)
   const prior = items[index]
   if (mutation.type === 'update') {
-    if (!prior || prior.updatedAt > mutation.updatedAt) return { snapshot, gap: true }
+    if (!prior || prior.updatedAt > mutation.updatedAt) return { snapshot, inputsChanged: false, gap: true }
     const { displayExcerpt, displayPrompt, publicContent, savedInput, ...fields } = prior
     const content = savedInput ? undefined : mutation.content
     const presentation = compactItem({ ...fields, title: mutation.title ?? fields.title,
@@ -67,23 +67,24 @@ export function applyCapturedTimelinePresentation(snapshot: CapturedTimelinePres
     items[index] = content === undefined ? { ...presentation, ...(savedInput ? { savedInput } : {}),
       ...(displayExcerpt !== undefined ? { displayExcerpt } : {}), ...(displayPrompt !== undefined ? { displayPrompt } : {}) } : presentation
   } else {
-    if (prior && prior.updatedAt > mutation.item.updatedAt) return { snapshot, gap: true }
+    if (prior && prior.updatedAt > mutation.item.updatedAt) return { snapshot, inputsChanged: false, gap: true }
     const original = prior && mutation.type === 'upsert' ? { ...mutation.item, createdAt: prior.createdAt } : mutation.item
-    if (conversationRevision(original) !== position.revision) return { snapshot, gap: true }
+    if (conversationRevision(original) !== position.revision) return { snapshot, inputsChanged: false, gap: true }
     const item = compactItem(original, root)
     if (index === -1) items.push(item)
     else items[index] = item
   }
   return capturedProjection(snapshot, event, { position, stream, sourceHostId: delta.sourceHostId },
-    mutation.type === 'update' ? items : retainAgentTimelineWindows(items))
+    mutation.type === 'update' ? items : retainAgentTimelineWindows(items),
+    prior?.kind === 'user_message' || mutation.type !== 'update' && mutation.item.kind === 'user_message')
 }
 
 function capturedProjection(snapshot: CapturedTimelinePresentation, event: CapturedEvent | AgentTimelineAppendPreview,
   { stream, position, sourceHostId }: { stream: NonNullable<AgentTimelineSnapshot['stream']>;
-    position: NonNullable<AgentTimelineSnapshot['stream']>['positions'][number]; sourceHostId: string }, retained: DisplayItem[]) {
+    position: NonNullable<AgentTimelineSnapshot['stream']>['positions'][number]; sourceHostId: string }, retained: DisplayItem[], inputsChanged: boolean) {
   const held = new Set(retained.map(item => item.id))
   const positions = stream.positions.filter(row => row.id !== position.id && held.has(row.id))
   positions.push(position)
-  return { snapshot: { agentSessionId: snapshot.agentSessionId, sourceHostId, revision: event.revision,
+  return { inputsChanged, snapshot: { agentSessionId: snapshot.agentSessionId, sourceHostId, revision: event.revision,
     bodyAvailable: false as const, items: retained, stream: { ...stream, positions } }, gap: false }
 }

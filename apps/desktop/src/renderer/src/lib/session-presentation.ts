@@ -7,6 +7,7 @@ import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { focusLaneForSession } from './agent-focus'
 import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForConfig, scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { workspaceTopicForSession } from './workbench-tabs'
+import { timelineInputVersion } from './session-timeline-patch'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { shallow } from 'zustand/shallow'
 import type { AgentTimelineSnapshot } from '../../../shared/contracts'
@@ -303,14 +304,13 @@ export function createSessionViewModeSelector(sessionId: string) {
 
 /** Revision also covers preview appends that mutate the same timeline object. */
 export function createFirstPromptSelector(sessionId: string) {
-  let previous: readonly unknown[] | undefined
+  let previous: symbol | undefined
   let prompt: string | null = null
   return (state: { timelines: Readonly<Record<string, AgentTimelineSnapshot>> }): string | null => {
-    const timeline = state.timelines[sessionId]
-    const facts = [timeline, timeline?.revision, timeline?.items, timeline?.items.length]
-    if (!previous || facts.some((fact, i) => fact !== previous![i])) {
+    const timeline = state.timelines[sessionId], version = timelineInputVersion(timeline)
+    if (previous !== version) {
       prompt = firstPromptFromTimeline(timeline)
-      previous = facts
+      previous = version
     }
     return prompt
   }

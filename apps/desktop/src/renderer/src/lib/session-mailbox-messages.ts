@@ -49,7 +49,7 @@ export function createMailboxMessagesSelector() {
       result.push({ message, original, reference: message.sourceRecord?.record ?? (identity ? conversationItemRef({ agentSessionId: sessionId,
         sourceHostId: timeline?.sourceHostId ?? null, source: recordSource }) : null) })
     }
-    if (sessionId && timeline?.agentSessionId === sessionId) {
+    if (captured.length && sessionId && timeline?.agentSessionId === sessionId) {
       const originals = new Map<string, AgentTimelineItem>()
       for (const item of timeline.items) if (item.agentSessionId === sessionId && item.kind === 'user_message' && !originals.has(item.id)) originals.set(item.id, item)
       for (const message of captured) collect(message, originals.get(message.rawId)!)

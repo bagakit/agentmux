@@ -1,3 +1,4 @@
+import { timelineInputVersion } from '../lib/session-timeline-patch'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import { observeAgentInputComposition } from '../lib/agent-closeout-input'
 import { MoteWorkfaceContext } from '../lib/mote-workface'
@@ -367,9 +368,11 @@ export function AgentSessionComposer({
   // The original input owner reconciles queue receipts independently of the Composer.
   // A confirmed hidden Agent's rich input history is only needed on presentation.
   const readTimeline = visible || Boolean(source) || session?.kind !== 'agent'
-  const timeline = useObservedAppStore('composer', visible, consumerScope, (state) => readTimeline ? state.timelines?.[sessionId] : undefined)
-  // A published preview revision may append to the same original timeline object.
-  const timelineRevision = useObservedAppStore('composer', visible, consumerScope, state => readTimeline ? state.timelines?.[sessionId]?.revision : undefined)
+  // Subscribe to input facts, including in-place corrections, without pinning a prior
+  // process snapshot in a selector. Parent renders still consume the current timeline.
+  const timelineRevision = useObservedAppStore('composer', visible, consumerScope, state =>
+    timelineInputVersion(readTimeline ? state.timelines?.[sessionId] : undefined))
+  const timeline = readTimeline ? useAppStore.getState().timelines?.[sessionId] : undefined
   const inputHistory = useComposerInputHistory({ sessionId: ownerKey, draftOwner,
     control: source ? undefined : session?.kind === 'agent' ? session.control : undefined, visible, readOnly: readOnly || disabled,
     insertion: insertionRef, ...(timeline ? { timeline } : {}), ...(source?.inputReading ? { originalReading: source.inputReading } : {}) })
