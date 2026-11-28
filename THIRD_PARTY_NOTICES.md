@@ -10,7 +10,7 @@ The macOS source in `packages/native-desktop/macos` is adapted from Orca commit 
 
 ## Orca browser page snapshot engine
 
-The accessibility-tree walk and cursor-interactive element promotion in `apps/desktop/src/main/browser-page-snapshot.ts` are adapted from the same project. The error model is not: where the original skips an unreachable cross-origin iframe silently, this implementation surfaces it as a named failure.
+The accessibility-tree walk and cursor-interactive element promotion in [Browser snapshot engine](packages/browser/src/browser-page-snapshot.ts) are adapted from Orca. AgentMux reports an unreachable cross-origin iframe as a named failure. The original implementation skips it silently.
 
 The following MIT license applies to all three Orca-derived parts above.
 
@@ -38,7 +38,7 @@ SOFTWARE.
 
 ## Shotback screenshot crop and pixelation reference
 
-The crop composition and pixelation algorithms in `apps/desktop/src/renderer/src/components/image-annotation/compose.ts` and `apps/desktop/src/renderer/src/components/image-annotation/drawing-renderer.ts` are independently implemented with reference to Shotback commit `df21fa87ced894847c0d5e0d8abc70c391a6ae40`, particularly `src/lib/crop.ts` and `src/lib/annotate.ts`. AgentMux keeps its existing screenshot document, rendering pipeline, and clipboard lifecycle; no Shotback package or complete editor is included.
+The crop composition and pixelation algorithms in [Desktop image compositor](apps/desktop/src/renderer/src/components/image-annotation/compose.ts) and [shared drawing renderer](packages/client-ui/src/image-annotation/drawing-renderer.ts) are independently implemented with reference to Shotback commit `df21fa87ced894847c0d5e0d8abc70c391a6ae40`, particularly `src/lib/crop.ts` and `src/lib/annotate.ts`. AgentMux keeps its existing screenshot document, rendering pipeline, and clipboard lifecycle; no Shotback package or complete editor is included.
 
 Reference: https://github.com/DCCA/shotback/tree/df21fa87ced894847c0d5e0d8abc70c391a6ae40
 
