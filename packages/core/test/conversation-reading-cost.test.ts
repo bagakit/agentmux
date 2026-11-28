@@ -8,14 +8,14 @@ import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import { CONVERSATION_MAX_WINDOW_RECORDS, consumeConversationWindowPage, requestRelativeConversationView,
-  type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
+  type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentTimelineItem } from '../src/types.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 const samples: unknown[] = []
-type Probe = { nativeBytes: number; navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number; assemblyMeasurements: number }
-const probe = (): Probe => ({ nativeBytes: 0, navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0, assemblyMeasurements: 0 })
+type Probe = { eventBodies: number; groupSignatures: number; groupMeasurements: number; nativeBytes: number; navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number; bodyMeasurements: number; assemblyMeasurements: number }
+const probe = (): Probe => ({ eventBodies: 0, groupSignatures: 0, groupMeasurements: 0, nativeBytes: 0, navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0, bodyMeasurements: 0, assemblyMeasurements: 0 })
 afterEach(async () => {
   for (const close of closes.splice(0).reverse()) await close()
   vi.restoreAllMocks(); Reflect.deleteProperty(globalThis, '__amuxConversationCost')
@@ -23,8 +23,8 @@ afterEach(async () => {
 })
 const native = (id: string, body = id) => ({ type: 'user', uuid: id, sessionId: 'native-main', message: { role: 'user', content: body } })
 const captured = (sid: string, id: string): AgentTimelineItem => ({ id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content: id, createdAt: _followupFixtureEpoch(0, 0, 1), updatedAt: _followupFixtureEpoch(0, 0, 1) })
-async function localReader(f: Awaited<ReturnType<typeof nativeHistoryFixture>>) {
-  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+async function localReader(f: Awaited<ReturnType<typeof nativeHistoryFixture>>, routes = ['local']) {
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => routes.map(hostId => ({ hostId, client: f.client })) })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
   return { rpc, ref: { hostId: 'local', agentSessionId: f.session.agentSessionId } }
@@ -185,6 +185,7 @@ it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as
   expect(targets.mock.calls.every(call => call[0] === f.session.agentSessionId)).toBe(true); expect(all).not.toHaveBeenCalled()
   expect(cost.navigationCalls, 'An immutable Snapshot needs one adjacency derivation across all wire fragments').toBe(1)
   expect(cost.locatorRecords, 'Discarded Batch locator copies are not consumed by the public frame').toBe(0)
+  expect(cost.eventBodies, 'One append must materialize only the new event body').toBe(1)
   expect(cost.revisionCalls, 'An append must not compute event revisions for unchanged originals').toBeLessThanOrEqual(8)
   expect(cost.bodyMeasurements, 'Only the appended row and its new semantic unit need original body sizes').toBe(2)
   expect(cost.assemblyMeasurements, 'The consumer must measure only the new complete unit').toBe(1)
@@ -324,4 +325,200 @@ it('keeps a captured-only original readable across a Hosted connection and a lat
   const fromCli = consumeConversationWindowPage(response, undefined, cliBase.snapshot)
   expect(fromCli.kind === 'complete' && fromCli.snapshot.units.flatMap(unit => unit.records).map(record => record.original.item.id))
     .toContain('compiled-cli-append')
+})
+
+async function outlineFixture(withNative = false) {
+  const f = await nativeHistoryFixture('claude', withNative ? jsonl([native('native-opening')]) : ''); closes.push(f.close)
+  const { ref, rpc } = await localReader(f, ['local', 'other-route'])
+  if (!withNative) {
+    const session = await f.store.readMetadata(ref.agentSessionId)
+    await f.store.compareAndSwap(session!, { ...session!, nativeHandle: undefined })
+  }
+  const write = (id: string, time: number, kind: 'step' | 'peer' | 'message' = 'message', content = id) =>
+    f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
+      id, agentSessionId: ref.agentSessionId, source: kind === 'peer' ? 'native-hook' : 'agentmux', status: 'complete',
+      title: id, createdAt: time, updatedAt: time, ...(kind === 'step' ? { kind: 'tool_call', toolInput: 'original ' + id } : { kind: 'assistant_message', content })
+    } })
+  const input = { ...ref, processDetails: 'outline' as const, limit: 100 }
+  const inspect = (request: ConversationTimelineReadInput) => rpc.call('agent.conversation.inspect', request)
+  const child = (cursor: string, limit = 1) => inspect({ ...ref, cursor, processDetails: 'deferred', limit })
+  return { ...f, rpc, ref, write, input, inspect, child }
+}
+
+function completeOutlinePage(page: AgentConversationReadPage, base?: ConversationWindowSnapshot) {
+  const result = consumeConversationWindowPage(page, undefined, base)
+  if (result.kind !== 'complete') throw Error('Expected one complete bounded outline or child page')
+  return result.snapshot
+}
+function outlineGroups(snapshot: ConversationWindowSnapshot) {
+  return snapshot.outline!.flatMap(row => row.kind === 'group' ? [row.group] : [])
+}
+
+it.each([1, 10, 30, 48])('appends one fragmented message after %i stable outline groups without signing or sending them again', async count => {
+  const { input: options, write, rpc } = await outlineFixture()
+  for (let i = 0; i < count; i++) {
+    await write('step-' + i, 2 * i + 1, 'step')
+    await write('barrier-' + i, 2 * i + 2)
+  }
+  const input = { ...options, inputProjection: 'committed' as const }
+  const cold = probe(); Reflect.set(globalThis, '__amuxConversationCost', cold)
+  const opening = await rpc.call('agent.conversation.inspect', { ...input, maxBytes: 1024 * 1024, retainLatest: true })
+  const base = completeOutlinePage(opening)
+  expect(outlineGroups(base)).toHaveLength(count)
+  expect(cold.groupSignatures).toBe(count)
+  expect(cold.groupMeasurements).toBe(count)
+  await write('fixed-tail', 200, 'message', 'tail 中🙂'.repeat(1600))
+  const cost = probe(); Reflect.set(globalThis, '__amuxConversationCost', cost)
+  const request = { ...input, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint, maxBytes: 16 * 1024 }
+  let cursor: string | undefined, pending: ConversationWindowAssembly | undefined, updated: ConversationWindowSnapshot | undefined
+  let pages = 0, wireBytes = 0, sentGroups = 0, reused = 0
+  for (let fragment = 0; fragment < 100; fragment++) {
+    const page = await rpc.call('agent.conversation.changes', { ...request, ...(cursor ? { cursor } : {}) })
+    expect(page.update).toEqual({ kind: 'relative', base: { id: base.window.id, revision: base.window.revision } })
+    pages++; wireBytes += Buffer.byteLength(JSON.stringify(page))
+    for (const entry of page.items) {
+      if (entry.kind === 'base') reused += entry.count
+      else if (entry.kind === 'group' || entry.kind === 'fragment' && entry.groupRead) sentGroups++
+    }
+    const result = consumeConversationWindowPage(page, pending, base)
+    if (result.kind === 'complete') { updated = result.snapshot; break }
+    pending = result.pending; expect(page.nextCursor).toBeTruthy(); cursor = page.nextCursor!
+  }
+  if (!updated) throw Error('The appended original never completed')
+  samples.push({ phase: 'outline-append', count, pages, wireBytes, sentGroups, reused, ...cost })
+  expect(pages).toBeGreaterThan(1)
+  expect({ signatures: cost.groupSignatures, sentGroups, reused }).toEqual({ signatures: 0, sentGroups: 0, reused: count * 2 })
+  expect(cost.groupMeasurements).toBe(0)
+  expect(cost.eventBodies).toBe(1)
+  expect(cost.revisionCalls).toBeLessThanOrEqual(8)
+  expect(cost.assemblyMeasurements).toBe(1)
+  expect(wireBytes).toBeLessThan(50 * 1024)
+  expect(updated.units[0]!.records[0]!.original.item).toMatchObject({ id: 'fixed-tail', content: 'tail 中🙂'.repeat(1600) })
+  expect(updated.outline).toHaveLength(count * 2 + 1)
+  for (const [index, row] of base.outline!.entries()) if (row.kind === 'group') expect(updated.outline![index + 1]).toBe(row)
+})
+
+it('keeps the original outline span across frame eviction and isolates a real same-ID revision until its final holder releases it', async () => {
+  const { ref, rpc, write, store, input, inspect, child } = await outlineFixture()
+  await write('one', 1, 'step'); await write('peer', 2, 'peer'); await write('two', 3, 'step')
+  await write('boundary', 4); await write('independent', 5, 'step'); await write('tail', 6)
+  const initial = completeOutlinePage(await inspect({ ...input, retainLatest: true }))
+  const [independent, group] = outlineGroups(initial)
+  expect(group).toMatchObject({ count: 2, peers: [{ after: 1 }] })
+  const other = completeOutlinePage(await inspect(input))
+  expect(outlineGroups(other)[1]!.read).not.toBe(group!.read)
+  const read = { ...ref, processDetails: 'deferred' as const, cursor: group!.read }
+  await expect(inspect({ ...read, view: other.window.view! })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_INVALID_CURSOR' })
+  await expect(inspect({ ...read, inputProjection: 'committed' })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_INVALID_CURSOR' })
+  await expect(inspect({ ...read, hostId: 'other-route' })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+  await expect(child('x' + group!.read)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+
+  let current = initial
+  const advance = async () => {
+    const page = await rpc.call('agent.conversation.changes', { ...input, checkpoint: current.window.checkpoint,
+      view: requestRelativeConversationView(current.window.view!) })
+    expect(page.update).toMatchObject({ kind: 'relative', base: { id: current.window.id, revision: current.window.revision } })
+    current = completeOutlinePage(page, current)
+    return page
+  }
+  for (let i = 0; i < 3; i++) {
+    await write('append-' + i, 7 + i)
+    await advance()
+    expect(outlineGroups(current)[1]).toBe(group)
+  }
+  await expect(inspect({ ...input, cursor: initial.window.replay })).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  const opened = completeOutlinePage(await child(group!.read))
+  expect(opened.window.checkpoint).toEqual(initial.window.checkpoint)
+  expect(opened.window.checkpoint).not.toEqual(current.window.checkpoint)
+  expect(opened.coverage).toEqual(initial.coverage)
+  expect(opened.order).toEqual(initial.order)
+  expect(opened.units[0]!.records[0]!.reference!.source.recordId).toBe('two')
+  const original = completeOutlinePage(await child(group!.read, 2)).units[1]!.records[0]!
+  expect(original.reference!.source.recordId).toBe('one')
+  const locate = { ...ref, processDetails: 'deferred' as const, record: original.reference!, view: current.window.view! }
+  expect(completeOutlinePage(await inspect(locate)).units[0]!.records[0]).toEqual(original)
+
+  await store.applyTimelineMutation({ type: 'update', agentSessionId: ref.agentSessionId, itemId: 'one',
+    updatedAt: 11, status: 'failed', toolInput: 'revised original' })
+  const probeRevision = probe(); Reflect.set(globalThis, '__amuxConversationCost', probeRevision)
+  const changed = await advance()
+  expect(probeRevision.groupSignatures).toBe(1)
+  expect(changed.items.filter(entry => entry.kind === 'group')).toHaveLength(1)
+  const [stable, revised] = outlineGroups(current)
+  expect(stable).toBe(independent)
+  expect(revised).toMatchObject({ id: group!.id, count: 2, failureCount: 1 })
+  expect(revised!.revision).not.toBe(group!.revision)
+  expect(revised!.read).not.toBe(group!.read)
+  const fresh = completeOutlinePage(await child(revised!.read, 2))
+  expect(fresh.window.checkpoint).toEqual(current.window.checkpoint)
+  expect(fresh.units[1]!.records[0]!.revision).not.toBe(original.revision)
+  expect(completeOutlinePage(await child(group!.read, 2)).units[1]!.records[0]).toEqual(original)
+  for (let i = 0; i < 3; i++) { await write('later-' + i, 12 + i); await advance() }
+  await expect(child(group!.read)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  expect(completeOutlinePage(await child(revised!.read, 2)).units).toEqual(fresh.units)
+  await rpc.call('agent.conversation.release', { ...ref, view: current.window.view! })
+  await expect(child(revised!.read)).rejects.toMatchObject({ code: 'AGENT_CONVERSATION_VIEW_EXPIRED' })
+  const frozen = completeOutlinePage(await child(opened.window.navigation.older!))
+  expect(frozen.window.checkpoint).toEqual(initial.window.checkpoint)
+  expect(frozen.units[0]!.records[0]).toEqual(original)
+})
+
+it('binds outline reads to changed source coverage even at the same cut', async () => {
+  const { ref, rpc, write, path, input, inspect, child } = await outlineFixture(true)
+  await write('original', 1, 'step'); await write('boundary', 2)
+  const initial = completeOutlinePage(await settledConversationOpening(inspect, input))
+  const group = outlineGroups(initial)[0]!
+  const observe = async (base: ConversationWindowSnapshot) => completeOutlinePage(await rpc.call('agent.conversation.changes', {
+    ...input, source: base.scope.sources.find(source => source.kind === 'native')!,
+    checkpoint: base.window.checkpoint, view: requestRelativeConversationView(base.window.view!)
+  }), base)
+  let missing: ConversationWindowSnapshot
+  await rename(path, path + '.retained')
+  try { missing = await observe(initial) }
+  finally { await rename(path + '.retained', path) }
+  const changed = outlineGroups(missing)[0]!
+  expect(missing.window.checkpoint).toEqual(initial.window.checkpoint)
+  expect(missing.coverage.find(entry => entry.source.kind === 'native')!.current).toBe('unavailable')
+  expect(changed.revision).toBe(group.revision)
+  expect(changed.read).not.toBe(group.read)
+  expect((await child(group.read)).coverage).toEqual(initial.coverage)
+  expect((await child(changed.read)).coverage).toEqual(missing.coverage)
+  const restored = await observe(missing)
+  expect((await child(outlineGroups(restored)[0]!.read)).coverage).toEqual(restored.coverage)
+  expect((await child(changed.read)).coverage).toEqual(missing.coverage)
+  await expect(inspect({ ...ref, cursor: changed.read, processDetails: 'deferred',
+    nativeSource: { providerId: 'claude', nativeSessionId: 'another-source' } })).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+})
+
+it('reuses an adjacent outline at the same cut and replaces just the span that gains a visible peer', async () => {
+  const { rpc, write, input, inspect, child } = await outlineFixture()
+  await write('older', 1, 'step'); await write('boundary', 2)
+  await write('one', 3, 'step'); await write('peer', 4, 'peer'); await write('two', 5, 'step')
+  const base = completeOutlinePage(await inspect({ ...input, limit: 3 }))
+  const [group] = outlineGroups(base)
+  expect(group).toMatchObject({ count: 2, peers: [{ after: 1 }] })
+  const cost = probe(); Reflect.set(globalThis, '__amuxConversationCost', cost)
+  const adjacent = await inspect({ ...input, preserveCurrent: true, cursor: requestRelativeConversationView(base.window.navigation.older!) })
+  expect(adjacent.items).toContainEqual({ kind: 'base', from: 0, count: 2 })
+  const expanded = completeOutlinePage(adjacent, base)
+  expect(expanded.window.checkpoint).toEqual(base.window.checkpoint)
+  const [retained, older] = outlineGroups(expanded)
+  expect(retained).toBe(group)
+  expect(older?.count).toBe(1)
+  expect(cost.groupSignatures).toBe(1)
+  expect(cost.groupMeasurements).toBe(1)
+
+  await write('new-peer', 6, 'peer')
+  const change = await rpc.call('agent.conversation.changes', { ...input,
+    view: requestRelativeConversationView(expanded.window.view!), checkpoint: expanded.window.checkpoint })
+  const extended = completeOutlinePage(change, expanded)
+  const [replaced, stable] = outlineGroups(extended)
+  expect(stable).toBe(older)
+  expect(replaced).toMatchObject({ id: group!.id, count: 2, peers: [{ after: 1 }, { after: 2 }] })
+  expect(replaced!.revision).not.toBe(group!.revision)
+  expect(replaced!.read).not.toBe(group!.read)
+  const steps = completeOutlinePage(await child(replaced!.read, 2))
+  expect(steps.units.map(unit => unit.records[0]!.reference!.source.recordId)).toEqual(['two', 'one'])
+  const replay = completeOutlinePage(await inspect({ ...input, view: extended.window.view! }))
+  expect(replay.outline).toEqual(extended.outline)
 })

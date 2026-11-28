@@ -8,13 +8,16 @@ const root = resolve(import.meta.dirname, '../../..')
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-reading-cost', resolve: { alias: { ...conversationSourceAliases, '@agentmux/core/conversation': resolve(root, 'packages/core/src/conversation.ts') } }, plugins: [...original.plugins ?? [], {
   name: 'actual-conversation-work-counters', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
-    if (!['packages/core/src/conversation-reader.ts', 'packages/core/src/conversation-changes.ts', 'packages/core/src/native-jsonl-history-reader.ts', 'packages/conversation/src/conversation-stream.ts'].includes(path)) return
+    if (!['packages/core/src/conversation-outline.ts', 'packages/core/src/conversation-reader.ts', 'packages/core/src/conversation-changes.ts', 'packages/core/src/native-jsonl-history-reader.ts', 'packages/conversation/src/conversation-stream.ts'].includes(path)) return
     let code = source
     const counter = (field: string) => `const probe = Reflect.get(globalThis, '__amuxConversationCost'); if (probe) probe.${field}++;`
     if (path.endsWith('conversation-reader.ts')) {
       const target = '): HistoryNavigation {'
       if (source.split(target).length !== 2) throw Error('Missing unique actual navigation owner')
       code = source.replace(target, target + '\n  ' + counter('navigationCalls'))
+      const signing = "function encode(value: Cursor, marker = ''): string {"
+      if (code.split(signing).length !== 2) throw Error('Missing unique signed reader cursor owner')
+      code = code.replace(signing, signing + '\n  if (value.group) { ' + counter('groupSignatures') + ' }')
       const size = 'Buffer.byteLength(JSON.stringify(entry))'
       if (code.split(size).length !== 2) throw Error('Missing unique wire entry measurement')
       code = code.replace(size, 'measureWireEntry(entry)') +
@@ -27,8 +30,15 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       const target = 'export function conversationRevision(value: unknown): string {'
       if (source.split(target).length !== 2) throw Error('Missing unique actual revision owner')
       code = source.replace(target, target + '\n  ' + counter('revisionCalls'))
+      const body = 'const body = [primary, ...group.filter(record => record !== primary)]'
+      if (code.split(body).length !== 2) throw Error('Missing unique event materialization')
+      code = code.replace(body, counter('eventBodies') + '\n    ' + body)
     }
     if (path.endsWith('conversation-changes.ts')) {
+      const group = 'const size = retained ?? bytes(entry)'
+      if (code.split(group).length !== 2) throw Error('Missing unique consumer group measurement')
+      code = code.replace(group, 'const size = retained ?? observedGroupBytes(entry)') +
+        '\nfunction observedGroupBytes(entry: ConversationGroupEntry) { ' + counter('groupMeasurements') + ' return bytes(entry) }'
       const target = 'const size = bytes(unit)'
       if (code.split(target).length !== 2) throw Error('Missing unique consumer unit measurement')
       code = code.replace(target, 'const size = observedAssemblyBytes(unit)') +
@@ -41,6 +51,13 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     }
     const mutation = process.env.AGENTMUX_READING_COST_MUTATION
     const edits: Record<string, [string,string,string]> = {
+      'rebind-outline-span': ['packages/core/src/conversation-outline.ts', 'span = known', 'span = { ...known, checkpoint, coverage, order }'],
+      'reuse-revised-outline-group': ['packages/core/src/conversation-outline.ts', 'known.members[members.length - 1 - i] === unit', 'known.members[members.length - 1 - i].event.id === unit.event.id'],
+      'reuse-outline-cut': ['packages/core/src/conversation-reader.ts', 'conversationRevision([frontier, snapshot.revision])', 'conversationRevision(frontier)'],
+      'ignore-outline-coverage': ['packages/core/src/conversation-reader.ts', 'retainsLiveCoverage(previous.coverage, snapshot.coverage)', 'true'],
+      'skip-outline-token': ['packages/core/src/conversation-reader.ts', 'span.entry.group.read === input.cursor', 'true'],
+      'resign-outline-groups': ['packages/core/src/conversation-reader.ts', 'const reuseGroups = !!previous?.outline', 'const reuseGroups = false && !!previous?.outline'],
+      'remeasure-outline-groups': ['packages/core/src/conversation-changes.ts', 'const size = retained ?? observedGroupBytes(entry)', 'const size = observedGroupBytes(entry)'],
       'repeat-navigation': [
         'packages/core/src/conversation-reader.ts', 'const navigation = snapshot.navigation',
         `const navigation = historyNavigation(snapshot.rows, snapshot.history, snapshot.checkpoint, snapshot.coverage,
@@ -49,7 +66,7 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0 }"],
       'repeat-unchanged-body': ['packages/core/src/conversation-reader.ts', 'if (relativeView && state.viewRevision === view.revision', 'if (false && relativeView && state.viewRevision === view.revision'],
       'remeasure-retained-bodies': ['packages/core/src/conversation-reader.ts', 'if (retained !== undefined) return retained', 'if (false && retained !== undefined) return retained'],
-      'rehash-retained-events': ['packages/conversation/src/conversation-stream.ts', 'if (JSON.stringify(event) === JSON.stringify(facts)) return retained.event', 'if (false && JSON.stringify(event) === JSON.stringify(facts)) return retained.event'],
+      'rehash-retained-events': ['packages/conversation/src/conversation-stream.ts', 'if (retained && group.length === retained.records.length', 'if (false && retained && group.length === retained.records.length'],
       'remeasure-warm-whole-entries': ['packages/core/src/conversation-reader.ts', "entry.kind === 'item' ? WHOLE_ENTRY_OVERHEAD", "false && entry.kind === 'item' ? WHOLE_ENTRY_OVERHEAD"],
       'replace-relative-window': ['packages/core/src/conversation-reader.ts', 'if (relative) snapshot.relative = relative', 'void relative'],
       'misstate-relative-base': ['packages/core/src/conversation-reader.ts', 'base: { id: viewId, revision: previous.revision }', "base: { id: viewId + '-wrong', revision: previous.revision }"],
