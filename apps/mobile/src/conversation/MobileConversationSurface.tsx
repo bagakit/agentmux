@@ -14,7 +14,7 @@ import { questionReplyKey } from '@agentmux/client-ui/conversation-question-repl
 import { conversationAwaitingFirstContent } from '@agentmux/client-ui/use-conversation-view'
 import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import { DeliveryLogDetails } from '@agentmux/client-ui/components/DeliveryLogDetails'
-import { initFollowState, onContentChange, onScroll, shouldShowJumpToLatest, type ScrollGeometry } from '@agentmux/client-ui/activity-autoscroll'
+import { initFollowState, isAtReadingTail, onContentChange, onScroll, shouldShowJumpToLatest, type ScrollGeometry } from '@agentmux/client-ui/activity-autoscroll'
 import { currentAgentSemanticStatus, nativeTargetSourceUnconfirmed } from '@agentmux/core/agent-status'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createMobileMoteInputReader } from './mote-input-reader'
@@ -157,7 +157,10 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     reading.pageOwner?.client === client && reading.pageOwner?.agentSessionId === agentSessionId, feed,
     () => { follow.current.following = false })
   const [jump, setJump] = useState(false)
-  const updateJump = useCallback(() => setJump(shouldShowJumpToLatest(follow.current)), [follow])
+  const updateJump = useCallback(() => {
+    const viewport = feed.current
+    setJump(Boolean(viewport && shouldShowJumpToLatest(follow.current) && !isAtReadingTail(viewport)))
+  }, [follow])
   useLayoutEffect(updateJump, [updateJump])
   useLayoutEffect(() => {
     const node = feed.current
