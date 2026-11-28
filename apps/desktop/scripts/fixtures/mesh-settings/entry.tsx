@@ -22,7 +22,8 @@ let settings: MeshNetworkSettings = { owner: { runtimeId: 'core-original-review'
  configuration: { role: 'gateway', networkId: 'work-machines', endpointAccess: { allowedClientKeys: [] }, members: [], peers: [], publishers: [], listen: { host: '127.0.0.1', port: 8444 }, advertisedIngress: [{ endpoint: 'cn1.example.com', useTls: true }] } }
 const originalOffer = { v: 2 as const, serverId: target, daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'original-edge.local:7443', useTls: true } }
 let state = new URLSearchParams(location.search).get('scenario') ?? 'active'
-if (['initial', 'gateway-join', 'runtime-identity'].includes(state)) settings = { ...settings, configuration: { ...settings.configuration, role: 'disabled', networkId: 'my-devices', listen: undefined, advertisedIngress: [] } }
+if (['initial', 'gateway-join', 'runtime-identity', 'signed-quick-pending'].includes(state)) settings = { ...settings, configuration: { ...settings.configuration, role: 'disabled', networkId: 'my-devices', listen: undefined, advertisedIngress: [] } }
+if (state === 'signed-quick-connected') settings = { ...settings, configuration: { ...settings.configuration, role: 'participant', group: { authorityPublicKey: 'fixture-issuer' }, listen: undefined, advertisedIngress: [] } }
 api.ui.readLocalRuntimeRecovery = async () => state === 'runtime-identity' ? { state: 'connecting', code: 'CONTROL_UNAVAILABLE' }
   : state === 'runtime-identity-blocked' ? { state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' } : { state: 'unchanged' }
 api.ui.retryLocalRuntimeRecovery = () => api.ui.readLocalRuntimeRecovery()
@@ -56,7 +57,7 @@ api.mesh.call = (async (method: string, params: any) => {
  if (method === 'mesh.inspect') {
   await gatewayObservation?.pending
   const result = observation()
-  if (state === 'signed-mesh-group' && result.network) {
+  if ((state === 'signed-mesh-group' || state === 'signed-quick-connected') && result.network) {
     result.network.membership = { revision: 2, validUntil: Date.now() + 60_000, members: [...ids, offlinePeer] }
     result.network.routes[0]!.endpoint = { runtimeId: 'confirmed-node', daemonPublicKeyB64: originalOffer.daemonPublicKeyB64 }
     result.endpoint = { state: 'available', offer: originalOffer }
@@ -79,6 +80,17 @@ api.mesh.call = (async (method: string, params: any) => {
    result.peerDial = { peerId: params.peerId, lastFailure, guidance: lastFailure ? explainMeshDialFailure(lastFailure) : null }
   }
   return settings.configuration.role === 'disabled' ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result
+ }
+ if (method === 'mesh.group.inspect') {
+  const identity = settings.identity, owner = settings.owner
+  if (state === 'signed-quick-pending') return { owner, identity, group: null,
+    localJoin: { networkId: 'work-machines', operationId: 'fixture-application', status: 'pending' } }
+  if (state === 'signed-quick-connected') return { owner, identity, group: {
+    authorityPublicKey: 'fixture-issuer', issuer: false, pending: [], approved: [], directory: {
+      networkId: 'work-machines', revision: 2, validUntil: Date.now() + 60_000, signature: 'fixture-directory', members: [...ids, offlinePeer].map(peerId => ({ peerId, publicKey: 'fixture-member' }))
+    }
+  } }
+  return { owner, identity, group: null }
  }
  if (method === 'settings.mesh.inspect') return params.target ? { ...settings, owner: { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' } } : settings
  if (method === 'mesh.link') { const offer = { ...params.offer, relay: { endpoint: 'cn1.example.com', useTls: true } }; return { offer, url: connectionLinkUrl('https://cn1.example.com', offer), observation: { owner: settings.owner, identity: own, activeRevision: 'saved-8', observedAt: Date.now(), route: observation().network!.routes[0], ingress: offer.relay } } }

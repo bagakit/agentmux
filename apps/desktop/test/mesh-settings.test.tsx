@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import type { MeshNetworkConfiguration, MeshNetworkSettings, MeshNetworkInspection } from '@agentmux/core/mesh-network'
+import type { MeshNetworkConfiguration, MeshNetworkSettings, MeshNetworkInspection, MeshNetworkResults } from '@agentmux/core/mesh-network'
 import { MeshNetworkSettings as Editor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { meshConfiguration, meshDraftForRuntime, meshForm, meshPeerCode, restoredMeshDrafts } from '../src/renderer/src/lib/mesh-settings-draft'
@@ -32,6 +32,129 @@ const gatewayCode = meshPeerCode({ ...settings, identity: { peerId: 'office-gate
   configuration: { ...configuration, advertisedIngress: [{ endpoint: 'relay.example:8444', useTls: true }] } })!
 const guidedInput = '[aria-label="Gateway connection code"]'
 const guidedSubmit = '.mesh-join-form button[type="submit"]'
+
+const memberIdentity = { peerId: 'signed-local-peer', publicKey: 'signed-local-key', epoch: 1 }
+const otherMember = { peerId: 'signed-neighbor', publicKey: 'signed-neighbor-key' }
+const signedSettings: MeshNetworkSettings = { ...settings, identity: memberIdentity,
+  configuration: { ...configuration, networkId: 'signed-farm', group: { authorityPublicKey: 'directory-key' } } }
+const signedGroup: MeshNetworkResults['mesh.group.inspect'] = { owner: settings.owner, identity: signedSettings.identity, group: {
+  authorityPublicKey: 'directory-key', issuer: false, pending: [], approved: [], directory: {
+    networkId: 'signed-farm', revision: 7, validUntil: Date.now() + 60_000, signature: 'observed-directory-signature', members: [memberIdentity, otherMember]
+  }
+} }
+function signedObservation(connected: boolean): MeshNetworkInspection {
+  return { ...observation(signedSettings), network: { protocol: 1, state: 'active', networkId: 'signed-farm', identity: memberIdentity,
+    membership: { revision: 7, validUntil: Date.now() + 60_000, members: [memberIdentity.peerId, otherMember.peerId] },
+    peers: [{ peerId: otherMember.peerId, state: connected ? 'connected' : 'disconnected', connectionId: connected ? 'signed-link' : null, rttMs: null }],
+    records: [], routes: [], circuits: [] } }
+}
+async function clickMeshGroupAction(label: string) {
+  const button = [...dom.container.querySelectorAll<HTMLButtonElement>('.mesh-group-journey button')].find(value => value.textContent === label)
+  expect(button?.disabled).toBe(false)
+  await act(async () => button!.click())
+}
+
+it('opens the live signed group from Quick without a manual gateway code', async () => {
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return signedObservation(true) as never
+    if (method === 'mesh.group.inspect') return signedGroup as never
+    return signedSettings as never
+  })
+  await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
+  await settled(() => Boolean(dom.container.querySelector('.mesh-gateway-join-action')))
+  await dom.click('.mesh-gateway-join-action')
+  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Connected to Mesh group')
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).toContain('signed-farm · 2 members')
+  expect(dom.container.querySelector(guidedInput)).toBeNull()
+  expect(call.mock.calls.filter(([method]) => method === 'mesh.group.inspect')).toEqual([
+    ['mesh.group.inspect', {}, expect.objectContaining({ expectedOwner: signedSettings.owner })]
+  ])
+  expect(call.mock.calls.some(([method]) => method === 'settings.mesh.configure' || method === 'mesh.group.join')).toBe(false)
+  await clickMeshGroupAction('View devices')
+  await settled(() => Boolean(dom.container.querySelector('[data-settings-page="devices"]:not([hidden])')))
+})
+
+it.each(['another identity', 'an older revision', 'another network'] as const)('separates signed membership from a link for %s', async mismatch => {
+  const wrong = signedObservation(true)
+  if (mismatch === 'another identity') wrong.network!.identity = { ...memberIdentity, peerId: 'other-local-peer' }
+  if (mismatch === 'an older revision') wrong.activeRevision = wrong.desiredRevision = 'old-revision'
+  if (mismatch === 'another network') wrong.network!.networkId = 'previous-network'
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return wrong as never
+    if (method === 'mesh.group.inspect') return signedGroup as never
+    return signedSettings as never
+  })
+  await dom.render(<Editor active join />)
+  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Mesh group membership confirmed')
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).toContain('The current Mesh connection is unconfirmed')
+  expect(dom.container.querySelector(guidedInput)).toBeNull()
+  const disconnected = signedObservation(false)
+  disconnected.network!.peers.push({ peerId: 'outside-directory', state: 'connected', connectionId: 'foreign-link', rttMs: null })
+  call.mockImplementation(async method => (method === 'mesh.inspect' ? disconnected : method === 'mesh.group.inspect' ? signedGroup : signedSettings) as never)
+  await clickMeshGroupAction('Refresh group status')
+  await settled(() => dom.container.querySelector('.mesh-group-journey')?.textContent?.includes('No authenticated group neighbors are connected.') ?? false)
+  expect(dom.container.querySelector('.mesh-group-journey h4')?.textContent).toBe('Mesh group membership confirmed')
+})
+
+it('keeps manual setup available after an unconfirmed group read without presenting a fresh setup', async () => {
+  const applicant = { ...settings, identity: memberIdentity, configuration: { ...configuration, role: 'disabled' as const } }
+  vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return observation(applicant) as never
+    if (method === 'mesh.group.inspect') throw new Error('Original group reader unavailable')
+    return applicant as never
+  })
+  await dom.render(<Editor active join />)
+  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Mesh group status unconfirmed')
+  const summary = [...dom.container.querySelectorAll('.mesh-group-journey details > summary')].find(value => value.textContent === 'Manual gateway connection')
+  expect(summary?.textContent).toBe('Manual gateway connection')
+  expect(summary?.parentElement?.hasAttribute('open')).toBe(false)
+  expect(dom.container.querySelector('.mesh-group-journey [role="alert"]')?.textContent).toBe('Original group reader unavailable')
+})
+
+it('shows an original pending signed application without reopening the manual setup', async () => {
+  const applicant = { ...settings, identity: memberIdentity, configuration: { ...configuration, role: 'disabled' as const } }
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return observation(applicant) as never
+    if (method === 'mesh.group.inspect') return { owner: applicant.owner, identity: applicant.identity, group: null,
+      localJoin: { operationId: 'original-admission', networkId: 'signed-farm', status: 'pending' } } as never
+    return applicant as never
+  })
+  await dom.render(<Editor active join />)
+  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Waiting for group approval')
+  expect(dom.container.querySelector(guidedInput)).toBeNull()
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).toContain('Check application at this entry')
+  expect(dom.container.querySelector('.mesh-group-journey details summary')?.textContent).toBe('Check using a group invitation')
+  expect(dom.container.querySelector('.mesh-group-journey details')?.hasAttribute('open')).toBe(false)
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).not.toContain('The group manager has your application')
+  expect(call.mock.calls.some(([method]) => method === 'mesh.group.join')).toBe(false)
+})
+
+it('shows withdrawn status over an older signed directory and observed link', async () => {
+  vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return signedObservation(true) as never
+    if (method === 'mesh.group.inspect') return { ...signedGroup,
+      localJoin: { operationId: 'original-admission', networkId: 'signed-farm', status: 'revoked' } } as never
+    return signedSettings as never
+  })
+  await dom.render(<Editor active join onAccess={vi.fn()} />)
+  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Group application withdrawn')
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).toContain('still showed an authenticated group neighbor')
+  expect(dom.container.querySelector('.mesh-group-journey')?.textContent).not.toContain('Connected to Mesh group')
+})
+
+it('refreshes the original settings when a new signed revision appears while setup is open', async () => {
+  const applicant = { ...settings, identity: memberIdentity, revision: 'old-settings', configuration: { ...configuration, role: 'disabled' as const } }
+  const readSettings = vi.fn().mockReturnValueOnce(applicant).mockReturnValue(signedSettings)
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') return signedObservation(true) as never
+    if (method === 'mesh.group.inspect') return signedGroup as never
+    return readSettings() as never
+  })
+  await dom.render(<Editor active join />)
+  await settled(() => dom.container.querySelector('.mesh-group-journey h4')?.textContent === 'Connected to Mesh group')
+  expect(readSettings).toHaveBeenCalledTimes(2)
+  expect(call.mock.calls.some(([method]) => method === 'settings.mesh.configure' || method === 'mesh.group.join')).toBe(false)
+})
 
 it('connects from the latest saved Mesh settings and retains a conflicting advanced draft', async () => {
   const advancedForm = { ...meshForm(settings.configuration), publishers: '{unfinished draft' }
@@ -141,8 +264,8 @@ it('opens the guided connection from the Mesh homepage and submits one original 
   })
   const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await dom.render(<SettingsPanel initialSection="hosts" onClose={vi.fn()} />)
-  await settled(() => Boolean(dom.container.querySelector('.cluster-overview-header .primary-button')))
-  await dom.click('.cluster-overview-header .primary-button')
+  await settled(() => Boolean(dom.container.querySelector('.mesh-gateway-join-action')))
+  await dom.click('.mesh-gateway-join-action')
   await settled(() => Boolean(dom.container.querySelector('.mesh-join-form button[type="submit"]')))
   expect(dom.container.querySelector('[data-quick-view="mesh-join"]')?.closest('[hidden]')).toBeNull()
   expect(dom.container.querySelector('[aria-label="Device to manage"]')).toBeNull()
@@ -677,10 +800,9 @@ it('independent authenticated network observations survive an unavailable settin
   })
   await dom.render(<Editor active />)
   await settled(() => Boolean(dom.container.querySelector('.mesh-availability details')))
-  await settled(() => Boolean(dom.container.querySelector('[data-mesh-object="peer"]')))
+  await settled(() => dom.container.textContent?.includes('1 authenticated peer · 0 known routes') ?? false)
   expect(dom.container.textContent).toContain('Couldn’t read Mesh settings.')
-  expect(dom.container.textContent).toContain('other-peer')
-  expect(dom.container.textContent).toContain('Authenticated')
+  expect(dom.container.textContent).toContain('Mesh active')
   expect(dom.container.textContent).not.toContain('No direct peers configured.')
 })
 

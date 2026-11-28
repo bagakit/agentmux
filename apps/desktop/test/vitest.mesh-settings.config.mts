@@ -9,6 +9,7 @@ const mutant = process.env.AGENTMUX_MESH_UI_MUTANT
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = 'mote-avatar'
 const edits: Record<string, [string, string, string]> = {
+  'join-ignores-signed-group': ['renderer/src/components/settings/MeshGroupControls.tsx', 'if (joinView && (signed || !sameOwner || issue))', 'if (false)'],
   'foreign-observation': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'const snapshot = networkSnapshot && (!settings || networkSnapshot.owner.runtimeId === settings.owner.runtimeId && networkSnapshot.owner.ownerInstanceId === settings.owner.ownerInstanceId) ? networkSnapshot : undefined', 'const snapshot = networkSnapshot'],
   'save-on-entry': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "api.mesh.call('settings.mesh.configure', { ...destination, expectedRevision:", "api.mesh.call('settings.mesh.configure', { expectedRevision:"],
   'join-drops-listener': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "role: form.role === 'gateway' ? 'gateway' : 'participant'", "role: 'participant'"],
@@ -44,6 +45,7 @@ const edits: Record<string, [string, string, string]> = {
 }
 if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
 const targetedIncludes: Record<string, string[]> = {
+  'join-ignores-signed-group': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-skips-save': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-false-connected': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-check-refreshes-settings': ['apps/desktop/test/mesh-settings.test.tsx'],

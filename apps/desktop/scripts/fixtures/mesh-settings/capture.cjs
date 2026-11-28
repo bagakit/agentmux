@@ -22,6 +22,31 @@ app.whenReady().then(async()=>{try{
    receipt.passed = true
    return
  }
+ if (scenario === '--signed-mesh-quick') {
+   const wait = async expression => {
+     for (let attempt = 0; attempt < 160; attempt++) {
+       if (await evaluate(expression)) return
+       await delay(50)
+     }
+     throw Error('Missing signed group state: ' + expression)
+   }
+   for (const [state, title] of [['connected', 'Connected to Mesh group'], ['pending', 'Waiting for group approval']]) {
+     window.setContentSize(1280, 860)
+     await window.loadURL(url + '?scenario=signed-quick-' + state)
+     await evaluate('meshFixture.theme("dark")')
+     await wait("document.querySelector('.mesh-gateway-join-action')?.checkVisibility()")
+     await evaluate("document.querySelector('.mesh-gateway-join-action').click()")
+     await wait("document.querySelector('.mesh-group-journey h4')?.textContent === " + JSON.stringify(title))
+     assert.equal(await evaluate("document.querySelector('[aria-label=\"Gateway connection code\"]') === null"), true)
+     await frame('signed-quick-' + state + '-wide-dark')
+     window.setContentSize(460, 780)
+     await evaluate('meshFixture.theme("light")')
+     await frame('signed-quick-' + state + '-narrow-light')
+     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), true)
+   }
+   receipt.passed = true
+   return
+ }
  if (scenario === '--mesh-access-entry') {
    const wait = async expression => {
      for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
