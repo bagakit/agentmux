@@ -6,7 +6,10 @@ writeFileSync(path, Buffer.alloc(0))
 process.stdin.setRawMode(true)
 process.stdin.resume()
 process.stdout.write('private-input-owner-ready\n')
-process.stdin.on('data', bytes => appendFileSync(path, bytes))
+process.stdin.on('data', bytes => {
+  appendFileSync(path, bytes)
+  if (process.argv[4] === '--echo') process.stdout.write('echo:' + bytes.toString('hex') + '\n')
+})
 const output = process.argv[3]
 if (output) {
   let previous = ''

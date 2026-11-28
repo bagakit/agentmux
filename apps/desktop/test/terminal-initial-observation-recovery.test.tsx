@@ -123,7 +123,7 @@ beforeEach(async () => {
 afterEach(async () => {
   const errors: unknown[] = []
   for (const close of [
-    async () => { disposeUi?.(); disposeUi = undefined },
+    async () => { if (disposeUi) await act(async () => disposeUi?.()); disposeUi = undefined },
     async () => useAppStore.persist.setOptions(persistenceOptions),
     async () => { await act(async () => root?.unmount()) },
     async () => { release?.(); release = undefined },
@@ -141,14 +141,14 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Private terminal observation cleanup failed')
 })
 
-async function create(kind: 'terminal' | 'agent', output?: string) {
+async function create(kind: 'terminal' | 'agent', output?: string, echo = false) {
   received = join(scope.root, 'received.bytes')
   const client = owner.client as Awaited<ReturnType<typeof scope.client>>
   const script = resolve('apps/desktop/test/fixtures/input-authority-pty.mjs')
   let control: SessionControl
   if (kind === 'terminal') {
     run = await client.createTerminal({ createOperationId: 'original-terminal', workspacePath: scope.root,
-      command: process.execPath, args: [script, received, ...(output ? [output] : [])], cols: 80, rows: 24 })
+      command: process.execPath, args: [script, received, ...(output ? [output] : []), ...(echo ? ['--echo'] : [])], cols: 80, rows: 24 })
     control = { kind, hostId: 'local', runId: run.runId, run: { runId: run.runId } }
   } else {
     const session = await client.createAgent({ createOperationId: 'original-agent', providerId: 'codex', executorId: 'codex',
@@ -474,16 +474,30 @@ it('completes a Main attachment refresh between continuing writes from the same 
   }
 }, 15000)
 
-it('refreshes the exact original after a settled live parser write fails', async () => {
+it.each([1, 1024])('refreshes the exact original after a settled live parser write fails beside %i unrelated rows', async rows => {
   const output = join(scope.root, 'refresh-after-parser-failure.txt')
-  const session = await create('terminal', output)
+  const session = await create('terminal', output, true)
   const terminal = await mount(session)
   await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'initial live observation'))
+  const client = owner.client as Awaited<ReturnType<typeof scope.client>>
+  const other = await client.createTerminal({ createOperationId: 'neighbor', workspacePath: scope.root, command: process.execPath,
+    args: ['-e', "process.stdout.write('unrelated\\n'.repeat(Number(process.argv[1])) + 'NEIGHBOR'); process.stdin.resume()", String(rows)], cols: 80, rows: 24 })
+  const neighbor = await owner.runtime.refresh({ kind: 'terminal', hostId: 'local', runId: other.runId, run: { runId: other.runId } }, config)
+  const adjacent = createRoot(document.body.appendChild(document.createElement('div')))
+  disposeUi = () => adjacent.unmount()
+  await act(async () => adjacent.render(createElement(TerminalView, { session: neighbor!, interactiveResize: false,
+    visible: true, autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: { ...origin, regionId: 'neighbor' } })))
+  await act(async () => await until(() => fixture.terminals[1] && text(fixture.terminals[1]), value => value?.includes('NEIGHBOR') === true,
+    'visible unrelated PTY history'))
+  const second = fixture.terminals[1]!
+  expect(second.buffer.active.length).toBeGreaterThanOrEqual(rows)
+  const neighborWrite = vi.spyOn(second, 'write')
+  const extraReplay = vi.spyOn(owner.runtime, 'readSessionReplay')
   const ready = 'private-input-owner-ready'
   expect(text(terminal)).toContain(ready)
   await act(async () => terminal.select(0, 0, ready.length))
-  const client = owner.client as Awaited<ReturnType<typeof scope.client>>
   const cursor = (await client.readRunReplay(session.control.run)).run.latestOutputBytes
+  const nativeRefresh = owner.runtime.refreshSessionAttachment.bind(owner.runtime)
   const refresh = vi.spyOn(owner.runtime, 'refreshSessionAttachment')
   const write = terminal.write.bind(terminal)
   const partial = 'PARTIAL-ORIGINAL-PARSER-OUTPUT'
@@ -497,7 +511,9 @@ it('refreshes the exact original after a settled live parser write fails', async
     }
     return write(data, callback)
   })
-  await writeFile(output, partial + broken + '\r\n')
+  const query = '\x1b[5n'
+  const reply = '\x1b[0n'
+  await writeFile(output, partial + broken + query + '\r\n')
   await act(async () => await until(() => fixture.reports.find(report => report.stage === 'observation-unavailable' && report.code === 'EIO'),
     Boolean, 'original parser failure is reported'))
   await act(async () => await until(() => text(terminal), value => value.includes(partial), 'the failed write applied only its prefix'))
@@ -522,9 +538,24 @@ it('refreshes the exact original after a settled live parser write fails', async
   expect(observation(session)).toMatchObject({ liveReady: true, acceptsInput: true })
   expect(terminal.getSelection()).toBe(ready)
 
+  for (const reason of ['unknown', 'policy', 'truncated']) {
+    refresh.mockImplementationOnce(async (...args) => {
+      const snapshot = await nativeRefresh(...args)
+      if (snapshot.terminal.type !== 'basic-vt') throw new Error('Private PTY did not supply the original seed')
+      if (reason === 'unknown') snapshot.terminal = { type: 'unknown', reason: 'origin_unknown' }
+      else if (reason === 'policy') delete snapshot.terminal.checkpoint.historyPolicy
+      else snapshot.replay = []
+      return snapshot
+    })
+    await act(async () => { await refreshObservation!() })
+    expect(refresh.mock.calls.at(-1)?.slice(0, 4)).toEqual([owner.sender.id, session.control, attachmentId, cursor])
+    expect(fixture.reports.some(report => report.stage === 'refresh-completed')).toBe(false)
+    expect(terminal.getSelection()).toBe(ready)
+    expect(observation(session)).toMatchObject({ liveReady: true, acceptsInput: true })
+  }
   const queued = 'QUEUED-ORIGINAL-WHILE-PARSER-CUT-UNCONFIRMED'
   const resumedWrite = vi.spyOn(terminal, 'write')
-  await writeFile(output, queued + '\r\n')
+  await writeFile(output, queued + query + '\r\n')
   await act(async () => await until(() => owner.sender.send.mock.calls.some(([channel, value]) => {
     const event = (value as RuntimeEvent).event
     return channel === SESSION_EVENT_CHANNEL && event.type === 'terminal-output' &&
@@ -533,19 +564,226 @@ it('refreshes the exact original after a settled live parser write fails', async
   await act(async () => await wait(50))
   expect(resumedWrite, 'Queued output must not replay a partially applied write before a fresh Run observation').not.toHaveBeenCalled()
 
-  await act(async () => { await refreshObservation!() })
-  expect(refresh).toHaveBeenCalledTimes(2)
-  expect(refresh.mock.calls[1]?.slice(0, 4)).toEqual([owner.sender.id, session.control, attachmentId, cursor])
-  expect(fixture.terminals).toEqual([terminal])
-  expect(fixture.reports.filter(report => report.stage === 'refresh-completed')).toHaveLength(1)
+  await act(async () => { await Promise.all([refreshObservation!(), refreshObservation!()]) })
+  expect(refresh).toHaveBeenCalledTimes(5)
+  expect(refresh.mock.calls.at(-1)?.slice(0, 4)).toEqual([owner.sender.id, session.control, attachmentId, cursor])
+  expect(fixture.terminals).toEqual([terminal, second])
   expect(terminal.getSelection()).toBe(ready)
+  const refreshed = await refresh.mock.results.at(-1)!.value
+  const replay = await client.readRunReplay(session.control.run)
+  const raw = replay.replay.map(chunk => chunk.data).join('')
+  expect(raw).toContain(partial + broken + query)
+  expect(raw).toContain(queued + query)
+  expect(refreshed.gap).toBeFalsy()
+  expect(refreshed.terminal).toMatchObject({ type: 'basic-vt', checkpoint: { throughByte: cursor, runId: run.runId } })
+  const visible = () => Array.from({ length: terminal.rows }, (_, index) =>
+    terminal.buffer.active.getLine(terminal.buffer.active.viewportY + index)?.translateToString(true))
+  expect(visible().slice(0, 3)).toEqual([ready, partial + broken, queued])
+  expect(fixture.reports.filter(report => report.stage === 'refresh-completed')).toHaveLength(1)
   expect(text(terminal).split(partial)).toHaveLength(2)
-  expect(text(terminal)).not.toContain(broken)
+  expect(text(terminal).split(queued)).toHaveLength(2)
+  expect(fixture.reports.find(report => report.stage === 'refresh-completed')?.metadata).toMatchObject({
+    cursorBytes: refreshed.session.latestOutputBytes, parserAppliedBytes: refreshed.session.latestOutputBytes
+  })
+  await bytes(Buffer.from(reply))
+  await act(async () => await until(() => text(terminal), value => value.includes('echo:1b5b306e'), 'one live reply'))
   const after = 'LIVE-FROM-ORIGINAL-AFTER-REFRESH'
   await writeFile(output, after + '\r\n')
   await act(async () => await until(() => text(terminal), value => value.includes(after), 'later original live output'))
-  await originalRunRemains(session)
+  await act(async () => { await refreshObservation!() })
+  expect(visible().slice(0, 5)).toEqual([ready, partial + broken, queued, 'echo:1b5b306e', after])
+  expect(terminal.getSelection()).toBe(ready)
+  const selection = terminal.getSelection()
+  expect(extraReplay).not.toHaveBeenCalled()
+  expect(neighborWrite).not.toHaveBeenCalled()
+  expect(text(second)).toContain('NEIGHBOR')
+  expect(refresh).toHaveBeenCalledTimes(6)
+  const written = resumedWrite.mock.calls.reduce((n, [data]) => n + (typeof data === 'string' ? Buffer.byteLength(data) : data.byteLength), 0)
+  expect(refreshed.terminal.type).toBe('basic-vt')
+  if (refreshed.terminal.type === 'basic-vt') {
+    expect(written).toBe(refreshed.terminal.restoreBytes.byteLength + (await client.readRunReplay(session.control.run)).run.latestOutputBytes - cursor)
+  }
+  await act(async () => terminal.input('k', true))
+  await act(async () => await until(visible, rows => rows.includes('echo:6b'), 'original PTY echoes the key'))
+  await bytes(Buffer.from(reply + 'k'))
+  const accepted = await client.readRunReplay(session.control.run)
+  expect(accepted.run).toMatchObject({ runId: run.runId, pid: run.pid, state: 'running', acceptedInputBytes: 5 })
+  expect(useAppStore.getState().tabs[origin.tabId]!.regions[origin.regionId]).toMatchObject({ sessionId: session.id })
+  resource({ event: 'parser-repaired', runId: run.runId, pid: run.pid, cursor, through: refreshed.session.latestOutputBytes,
+    acceptedInputBytes: accepted.run.acceptedInputBytes, visible: visible().filter(Boolean), selection,
+    unrelatedRows: rows, written, refreshes: refresh.mock.calls.length, unrelatedWrites: neighborWrite.mock.calls.length })
 }, 30000)
+
+async function interruptCheckpoint(terminal: BrowserTerminal) {
+  const write = terminal.write.bind(terminal)
+  const attempt = vi.spyOn(terminal, 'write').mockImplementationOnce(data => {
+    write(data.slice(0, 8))
+    throw Object.assign(new Error('Interrupted checkpoint'), { code: 'EIO' })
+  })
+  await act(async () => { await refreshObservation!() })
+  expect(fixture.reports.at(-1)?.stage).toBe('refresh-failed')
+  attempt.mockRestore()
+}
+
+it.each(['original', 'reselected', 'trimmed', 'evicted', 'during replay'])(
+  'preserves reading when a settled live parser write fails after scrolling (%s)', async scenario => {
+    const output = join(scope.root, 'scroll-before-failure.txt')
+    const session = await create('terminal', output)
+    const terminal = await mount(session)
+    await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'initial live observation'))
+    const full = scenario === 'trimmed' || scenario === 'evicted'
+    if (full) {
+      const limit = terminal.options.scrollback!
+      await writeFile(output, 'row\n'.repeat(limit + terminal.rows) + 'FULL\n')
+      await act(async () => await until(() => terminal.buffer.active.baseY, y => y === limit, 'real xterm history trim'))
+    }
+    const ready = 'private-input-owner-ready'
+    if (!full) await act(async () => terminal.select(0, 0, ready.length))
+    const write = terminal.write.bind(terminal)
+    const broken = 'TAIL-OF-PARTIAL-WRITE'
+    const fail = vi.spyOn(terminal, 'write').mockImplementation((data, callback) => {
+      const str = typeof data === 'string' ? data : new TextDecoder().decode(data)
+      const at = str.indexOf(broken)
+      if (at < 0) return write(data, callback)
+      write(str.slice(0, at))
+      throw Object.assign(new Error('Scrolled before failing'), { code: 'EIO' })
+    })
+    await writeFile(output, 'row\n'.repeat(30) + 'PREFIX' + broken + '\n')
+    await act(async () => await until(() => terminal.buffer.active, buffer =>
+      buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) === 'PREFIX', 'scrolling partial write'))
+    fail.mockRestore()
+    if (scenario === 'reselected' || full) await act(async () => {
+      terminal.scrollToLine(2)
+      terminal.select(0, scenario === 'evicted' ? 0 : 4, 3)
+    })
+    const before = terminal.buffer.active.baseY
+    const selected = terminal.getSelection()
+    const top = terminal.buffer.active.viewportY
+    expect(before).toBeGreaterThan(4)
+    if (scenario === 'reselected' || full) {
+      expect(selected).toBe('row')
+      expect(top).toBe(2)
+    } else expect(selected).toBe(ready)
+    if (full) await interruptCheckpoint(terminal)
+    if (scenario === 'during replay') {
+      vi.spyOn(terminal, 'write').mockImplementationOnce((data, callback) => write(data, () => {
+        terminal.element!.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+        terminal.select(0, 0, 7)
+        callback?.()
+      }))
+    }
+    await act(async () => { await refreshObservation!() })
+    expect(text(terminal)).toContain('PREFIX' + broken)
+    if (scenario === 'evicted') {
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('row')
+      expect(terminal.getSelection()).toBe('')
+    } else {
+      expect(terminal.getSelection()).toBe(scenario === 'during replay' ? 'private' : selected)
+      expect(terminal.getSelectionPosition()?.start.y).toBe(full ? 3 : scenario === 'reselected' ? 4 : 0)
+    }
+    expect(terminal.buffer.active.viewportY).toBe(full ? 1 : scenario === 'reselected' ? top : before + 1)
+    await originalRunRemains(session)
+    resource({ event: 'parser-reading', scenario, before, top, after: terminal.buffer.active.baseY,
+      viewport: terminal.buffer.active.viewportY, selected: terminal.getSelectionPosition()?.start.y })
+  }, 30000
+)
+
+it.each(['automatic', 'interrupted again', 'split query'])(
+  'keeps queued protocol ownership when a settled live parser write fails before reconnect (%s)', async scenario => {
+    const output = join(scope.root, 'automatic-repair.txt')
+    const session = await create('terminal', output, true)
+    const terminal = await mount(session)
+    const client = owner.client as Awaited<ReturnType<typeof scope.client>>
+    await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'original PTY attached'))
+    const before = (await client.readRunReplay(session.control.run)).run.latestOutputBytes
+    const write = terminal.write.bind(terminal)
+    const queued = 'QUEUED-TEST'
+    let failures = 0
+    vi.spyOn(terminal, 'write').mockImplementation((data, callback) => {
+      const str = typeof data === 'string' ? data : new TextDecoder().decode(data)
+      const fault = !failures ? str.indexOf('FAULT') : failures === 1 && scenario === 'interrupted again' ? str.indexOf(queued) : -1
+      if (fault < 0) return write(data, callback)
+      write(str.slice(0, fault + (failures ? 3 : 0)))
+      failures++
+      throw Object.assign(new Error('Partial write #' + failures), { code: 'EIO' })
+    })
+    const split = scenario === 'split query'
+    await writeFile(output, 'PREFIX-FAULT' + (split ? '\x1b[' : '\x1b[5n\n'))
+    await act(async () => await until(() => text(terminal), value => value.includes('PREFIX-'), 'initial failed write'))
+    await writeFile(output, (split ? '5n\n' : '\x1b[5n') + queued + '\n')
+    await act(async () => await until(() => owner.sender.send.mock.calls.some(([channel, value]) => {
+      const event = (value as RuntimeEvent).event
+      return channel === SESSION_EVENT_CHANNEL && event.type === 'terminal-output' &&
+        event.run.runId === run.runId && new TextDecoder().decode(event.dataBytes).includes(queued)
+    }), Boolean, 'queued live query reached Main'))
+    const nativePid = scope.nativeProcessId
+    await act(async () => { await scope.restart(); await client.connectRuntime() })
+    if (scenario === 'interrupted again') {
+      await act(async () => await until(() => fixture.reports.find(report => report.stage === 'replay-failed'),
+        Boolean, 'second parser interruption'))
+      expect(await readFile(received)).toHaveLength(0)
+      expect(fixture.reports.find(report => report.stage === 'replay-failed')?.metadata).toMatchObject({
+        cursorBytes: before, parserAppliedBytes: before
+      })
+      await writeFile(output, 'LATE-LIVE\n')
+      await act(async () => await until(() => client.readRunReplay(session.control.run),
+        receipt => receipt.replay.some(chunk => chunk.data.includes('LATE-LIVE')), 'late original output'))
+      await act(async () => { await refreshObservation!() })
+      expect(text(terminal)).toContain('LATE-LIVE')
+    }
+    await act(async () => await until(() => text(terminal), value => value.includes('echo:1b5b306e'), 'one original DSR echo'))
+    await act(async () => { await refreshObservation!() })
+    const screen = text(terminal)
+    expect(screen).toContain('PREFIX-FAULT\n' + queued + '\n')
+    expect(screen.split('PREFIX-')).toHaveLength(2)
+    expect(screen.split('QUE')).toHaveLength(2)
+    expect(failures).toBe(scenario === 'interrupted again' ? 2 : 1)
+    expect(scope.nativeProcessId).toBe(nativePid)
+    await act(async () => terminal.input('k', true))
+    await act(async () => await until(() => text(terminal), value => value.includes('echo:6b'), 'original user key'))
+    await bytes(Buffer.from('\x1b[0nk'))
+    const accepted = await client.readRunReplay(session.control.run)
+    expect(accepted.run).toMatchObject({ runId: run.runId, pid: run.pid, state: 'running', acceptedInputBytes: 5 })
+    resource({ event: 'repair-reconnected', scenario, failures, nativePid, runId: run.runId, pid: run.pid,
+      acceptedInputBytes: accepted.run.acceptedInputBytes, screen: screen.trim() })
+  }, 40000
+)
+
+it.each(['retained', 'newer intent'])(
+  'retains the original reading across a second checkpoint failure (%s)', async scenario => {
+    const output = join(scope.root, 'checkpoint-interruption.txt')
+    const session = await create('terminal', output)
+    const terminal = await mount(session)
+    await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'original live observation'))
+    await writeFile(output, Array.from({ length: 46 }, (_, i) => 'LOG' + i.toString().padStart(2, '0') + '\n').join(''))
+    await act(async () => await until(() => text(terminal), value => value.includes('LOG45'), 'confirmed original history'))
+    const top = () => terminal.buffer.active.getLine(terminal.buffer.active.viewportY)?.translateToString(true)
+    await act(async () => { terminal.scrollToLine(2); terminal.select(0, 4, 5) })
+    expect([top(), terminal.getSelection()]).toEqual(['LOG01', 'LOG03'])
+    const write = terminal.write.bind(terminal)
+    const fail = vi.spyOn(terminal, 'write').mockImplementationOnce(data => {
+      write(data.slice(0, 6))
+      throw Object.assign(new Error('Partial live write'), { code: 'EIO' })
+    })
+    await writeFile(output, 'PREFIX-TAIL\n')
+    await act(async () => await until(() => text(terminal), value => value.includes('PREFIX'), 'partial live write'))
+    fail.mockRestore()
+    await interruptCheckpoint(terminal)
+    await act(async () => await until(() => text(terminal), value => !value.includes('LOG01'), 'temporary canvas'))
+    expect(observation(session)?.acceptsInput).toBe(true)
+    if (scenario === 'newer intent') await act(async () => {
+      terminal.element!.dispatchEvent(new Event('wheel', { bubbles: true }))
+    })
+    await act(async () => { await refreshObservation!() })
+    expect(text(terminal)).toContain('PREFIX-TAIL')
+    if (scenario === 'retained') expect([top(), terminal.getSelection()]).toEqual(['LOG01', 'LOG03'])
+    else {
+      expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY)
+      expect(terminal.getSelection()).toBe('')
+    }
+    await originalRunRemains(session)
+  }, 30000
+)
 
 it('bounds one failure window and re-arms only after the failed consumer is shown again', async () => {
   const session = await create('terminal')
