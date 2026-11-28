@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { writeFile } from 'node:fs/promises'
+import { access, rm, writeFile } from 'node:fs/promises'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
@@ -8,7 +8,9 @@ import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixture
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { AgentMuxError } from '../../../packages/core/src/errors'
+import { AgentMuxClient } from '../../../packages/core/src/client'
 import { api } from '../src/renderer/src/lib/api'
+
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => {
   window.getSelection()?.removeAllRanges()
@@ -64,6 +66,41 @@ function anchorOf(view: ReturnType<typeof useConversationView>) {
   const record = view.snapshot!.units.flatMap(unit => unit.records)[0]!
   return { record: record.reference!, revision: record.revision, frontier: view.snapshot!.window.checkpoint }
 }
+it('drains the original SQLite operation of a derived client before deleting the private history fixture', async () => {
+  const f = await nativeHistoryFixture('claude', transcript('Original retained body'))
+  const derived = f.createClient(() => new AgentMuxClient({ store: f.store }))
+  const queue = derived['messageQueue']
+  const withFileLock = queue['withFileLock'].bind(queue)
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), disposed = Promise.withResolvers<void>()
+  queue['withFileLock'] = async (operation, durableReceipt, transaction) => {
+    entered.resolve()
+    await release.promise
+    return withFileLock(operation, durableReceipt, transaction)
+  }
+  const dispose = f.client.dispose.bind(f.client)
+  vi.spyOn(f.client, 'dispose').mockImplementation(async () => { await dispose(); disposed.resolve() })
+  const removal = vi.fn(rm)
+  const pending = queue.messageChanges()
+  let closing: Promise<void> | undefined
+  try {
+    await entered.promise
+    await derived.dispose()
+    closing = f.close(removal)
+    await disposed.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(removal).not.toHaveBeenCalledWith(f.root, expect.anything())
+    release.resolve()
+    await expect(pending).resolves.toMatchObject({ cut: { incarnation: expect.any(String) } })
+    await closing
+    expect(removal).toHaveBeenCalledWith(f.root, { recursive: true, force: true })
+    await expect(access(f.root)).rejects.toHaveProperty('code', 'ENOENT')
+  } finally {
+    release.resolve()
+    await Promise.allSettled([pending, closing ?? f.close()])
+    await rm(f.root, { recursive: true, force: true })
+  }
+})
+
 it('a held original-anchor frame keeps displayed history and coverage together until admission with its original operation', async () => {
   const x = await fixture(), accepted = x.view().snapshot!, anchor = anchorOf(x.view())
   x.hold(true)
