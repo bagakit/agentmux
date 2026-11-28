@@ -1,5 +1,6 @@
 import { parseSpaceMemberRoute } from '@agentmux/core/space-member-codec'
 import { spaceMountMemberCallHasReceipt } from '../shared/space-mount'
+import { outpostInventoryView } from '@agentmux/core/executor-contract'
 import { parseHostRouteAgentTarget } from '@agentmux/core/host-route'
 import { parseAgentOpenDescribe } from '@agentmux/core/agent-open-contract'
 import { parseNameControlParams } from '@agentmux/core/name-control'
@@ -94,10 +95,10 @@ export function registerSpaceMountIpc(ports: {
     }
     if (method === 'hostChoices') { const p = fields(value, ['hostId', 'reference', 'expectedRuntimeId']); return await ports.runtime.mountedSpaceHostChoices(sourceTarget(p),signal) }
     if (method === 'routeChoices' || method === 'routeExecutors') {
-      const p = fields(value, ['hostId', 'reference', 'expectedRuntimeId', ...(method === 'routeExecutors' ? ['agentTarget', 'executorId'] : [])])
+      const p = fields(value, ['hostId', 'reference', 'expectedRuntimeId', ...(method === 'routeExecutors' ? ['agentTarget', 'executorId', 'view'] : [])])
       const target = sourceTarget(p)
       return method === 'routeChoices' ? await ports.runtime.mountedSpaceRouteChoices(target, signal)
-        : await ports.runtime.mountedSpaceRouteExecutors(target, parseHostRouteAgentTarget(p.agentTarget), signal, p.executorId === undefined ? undefined : host(p.executorId))
+        : await ports.runtime.mountedSpaceRouteExecutors(target, parseHostRouteAgentTarget(p.agentTarget), signal, p.executorId === undefined ? undefined : host(p.executorId), outpostInventoryView(p.view).view)
     }
     if (method === 'inspectRegistration') { const p = fields(value, ['hostId', 'registration']); return await ports.runtime.inspectFolderSpace(host(p.hostId), parseFolderSpaceRegistration(p.registration), signal) }
     if (method === 'snapshot' || method === 'apply') {
@@ -106,8 +107,8 @@ export function registerSpaceMountIpc(ports: {
       return method === 'snapshot' ? await ports.runtime.readMountedSpace(target, signal)
         : await ports.runtime.applyMountedSpace(target, parseSpaceAuthorityParams('space.apply', p.edit), signal)
     }
-    if (method === 'executors') { const p = fields(value, ['hostId', 'reference', 'expectedRuntimeId', 'agentHostId', 'executorId']);
-      return await ports.runtime.mountedSpaceExecutors(sourceTarget(p), host(p.agentHostId), signal, p.executorId === undefined ? undefined : host(p.executorId)) }
+    if (method === 'executors') { const p = fields(value, ['hostId', 'reference', 'expectedRuntimeId', 'agentHostId', 'executorId', 'view']);
+      return await ports.runtime.mountedSpaceExecutors(sourceTarget(p), host(p.agentHostId), signal, p.executorId === undefined ? undefined : host(p.executorId), outpostInventoryView(p.view).view) }
     if (method === 'continueExecution') {
       const p = fields(value, ['hostId', 'reference', 'execution'])
       return await ports.runtime.continueMountedSpaceExecution({ hostId: host(p.hostId), reference: parseSpaceAuthorityRef(p.reference) }, parseAgentExecutionReference(p.execution), signal)

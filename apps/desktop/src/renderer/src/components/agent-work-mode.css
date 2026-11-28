@@ -130,3 +130,8 @@
 .launcher-work-arrangement__dialog[data-height-constrained='true'] .agent-work-setup[data-presentation='anchored-editor'] > .agent-work-setup__actions { padding-top: 8px; padding-bottom: 8px; }
 .launcher-work-arrangement__dialog[data-height-constrained='true'] .agent-work-setup[data-presentation='anchored-editor'] > .agent-work-setup__actions > span { display: none; }
 .agent-work-project-choice { display: grid; gap: var(--sp-2); }
+
+.agent-work-outpost { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.agent-work-outpost summary { color: var(--text); cursor: pointer; }
+.agent-work-outpost p, .agent-work-outpost ul { margin: 4px 0; }
+.agent-work-outpost ul { padding-inline-start: 18px; }

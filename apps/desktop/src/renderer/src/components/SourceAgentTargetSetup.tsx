@@ -14,6 +14,7 @@ import { mountedRegistrationInput, mountedRegistrationKey, type MountedSpaceRegi
 import { checkpointMountedSpaceInputs, useAppStore, type LauncherExecutionSelection } from '../store'
 import { SelectionField } from './SelectionField'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { OutpostExecutorPreview } from './OutpostExecutorPreview'
 import { AgentWorkProjectAnchor } from './AgentWorkProjectAnchor'
 import type { LauncherSourceCoordinatorExecution } from '../lib/launcher-source'
 
@@ -182,6 +183,9 @@ export function SourceAgentTargetSetup({ config, active, initialSelection, fixed
         ...(choices?.hosts.filter(host => host.kind !== 'local').map(host => ({ value: JSON.stringify(['host', host.hostId]), label: host.label, description: 'Agent device known by the project device' })) ?? []),
         ...(routes?.routes.map(route => ({ value: JSON.stringify(['route', route.agentTarget]), label: route.id, description: `Saved route · ${route.agentTarget.adoptedRoute.hops.length} hops` })) ?? [])]} />
       <p className="agent-work-setup__note">{!project && showRoleLabels ? null : !project ? 'Choose the folder that holds your files.' : !target ? 'Waiting for the project device to confirm where the Agent can run.' : independent ? 'Reach · Agent here, files and tools on the project device.' : target.runtimeId === resources?.runtimeId ? 'Agent and files on this project’s device.' : 'Outpost · files and tools stay with this project.'}</p>
+      {active && !independent && resources && selected && selected.hostId !== 'local' && (anchored || showRoleLabels) ?
+        <OutpostExecutorPreview key={JSON.stringify([identity, resources.runtimeId, selected, refresh])}
+          hostId={resources.hostId} sourceRuntimeId={resources.runtimeId} target={selected} /> : null}
       {independent && !coordinator ? <p role="status">{coordinatorIssue ? `This device’s Coordinator is unconfirmed: ${coordinatorIssue}` : 'Reading this device’s original Coordinator and home…'}</p> : null}
     </div>
     {project && !(independent ? description?.contracts.externalAssociation : description?.contracts.ordinaryLaunch) ? <p className="agent-work-setup__note" role="status">{description

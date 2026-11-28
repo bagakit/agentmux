@@ -73,14 +73,14 @@ export type SpaceMountMethods = {
   hostChoices: { input: SpaceMountSourceTarget; result: SpaceMountHostChoices }
   describe: { input: SpaceMountSourceTarget & Pick<import('@agentmux/core/agent-open-contract').AgentOpenParams['agent.open.describe'], 'execution' | 'executionOnly'>; result: import('@agentmux/core/agent-open-contract').AgentOpenDescription }
   routeChoices: { input: SpaceMountSourceTarget; result: import('@agentmux/core/host-route').HostRouteChoices }
-  routeExecutors: { input: SpaceMountSourceTarget & { agentTarget: import('@agentmux/core/host-route').HostRouteAgentTarget; executorId?: string }; result: import('@agentmux/core/host-route').HostRouteExecutors }
+  routeExecutors: { input: SpaceMountSourceTarget & { agentTarget: import('@agentmux/core/host-route').HostRouteAgentTarget; executorId?: string; view?: 'outpost' }; result: import('@agentmux/core/host-route').HostRouteExecutors }
   register: { input: { hostId: string; registration: FolderSpaceRegisterInput }; result: FolderSpaceReceipt }
   inspectRegistration: { input: { hostId: string; registration: FolderSpaceRegistration }; result: import('@agentmux/core/space-folder').FolderSpaceRegistrationInspection | null }
   snapshot: { input: SpaceMountTarget; result: SpaceSnapshot }
   apply: { input: SpaceMountTarget & { edit: SpaceApply }; result: SpaceApplyReceipt }
   closeLocations: { input: SpaceMountTarget & { member: import('./source-workbench-close').SourceWorkbenchCloseMember }; result: import('./source-workbench-close').SourceWorkbenchCloseLocations }
   close: { input: import('./source-workbench-close').SourceWorkbenchCloseCall; result: import('./source-workbench-close').SourceWorkbenchCloseResult }
-  executors: { input: SpaceMountSourceTarget & { agentHostId: string; executorId?: string }; result: import('@agentmux/core').AgentMuxRpcResult<'settings.executors.discover'> }
+  executors: { input: SpaceMountSourceTarget & { agentHostId: string; executorId?: string; view?: 'outpost' }; result: import('@agentmux/core').AgentMuxRpcResult<'settings.executors.discover'> }
   open: { input: SpaceMountTarget & { request: import('@agentmux/core').AgentMuxRpcParams<'agent.open'> }; result: import('@agentmux/core').AgentMuxRpcResult<'agent.open'> }
   inspect: { input: SpaceMountTarget & { requestId: string }; result: import('@agentmux/core').AgentMuxRpcResult<'space.inspect'> }
   continueExecution: { input: SpaceMountTarget & { execution: import('@agentmux/core').AgentExecutionReference }; result: { agentSessionId: string; createOperationId: string } }
