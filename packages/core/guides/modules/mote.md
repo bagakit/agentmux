@@ -393,6 +393,11 @@ The Host qualifies that original current role and records its exact Host/Session
 a fresh UI read alone cannot authorize an unfenced main prompt. Inspect an unknown result
 with the same target and operationId. Keep its original route and input owner even when
 another Agent later carries the conversation; never resend it to a replacement main.
+For a Thread question, inspect with the original target, operationId and thread:true.
+If that read returns retryRecovery:true, the person can explicitly continue the unchanged
+Thread submission with retryRecovery:true beside target and thread. A launch-carried
+receipt confirms the original text went into startup. It does not prove Agent acceptance.
+Never resend because the waiting-input receipt is missing.
 These human/device intake methods do not let an Agent impersonate a human author:
 managed Agents continue through their original agent.send owner and permission boundary.
 
