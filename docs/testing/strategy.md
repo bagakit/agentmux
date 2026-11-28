@@ -269,7 +269,9 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 默认测试必须自带可移植输入，不读取忽略的个人 Tracker 或要求原仓某条旧 Git 对象。Tracker/Git 守卫以临时目录、真实自建 Git commits 验证原 scanner 和 CLI 的正反行为；本机实际任务资料另用 `node scripts/audit-tracker-test-targets.mjs --root <repository>` 显式审计。它只检查已推进任务的无守卫 Vitest 点名目标，不代签完整 gate；缺资料或空扫描报告未确认，退出码 2，存在缺失目标退出码 1，完成且无缺失才为 0。
 
-扫描式契约测试必须先证明扫描有收获（如 `expect(found.size).toBeGreaterThan(0)`），再从来源反推约束，不维护与来源一起漂移的手写清单。豁免按具体选择器点名，不能全局放行某个数值。
+行为测试从实际入口触发操作，断言业务结果、协议回执或相关成本。禁止用生产源码中的局部变量名、私有调用写法、分支顺序或具体语句作为行为通过条件。等价重构应继续通过。以重试为例，验证原输入和操作身份能否保全、是否重复写入，并确认故障确实在该输入路径上触发。
+
+当约束本身就是静态事实（例如包依赖方向、导出边界或受管样式结构）时，可以扫描该约束的权威来源。扫描式契约测试必须先证明扫描有收获（如 `expect(found.size).toBeGreaterThan(0)`），再从来源反推约束，不维护与来源一起漂移的手写清单。豁免按具体选择器点名，不能全局放行某个数值。静态约束和相应行为各自提供证据，以失败对实际结果的影响定级。
 
 切片扫描还须证明起止锚点都存在（各自 `expect(index).toBeGreaterThan(-1)`），并断言切出来的内容确实是目标片段。`indexOf` 返回 `-1` 时，`slice` 可能产出空串，让每条 `not.toContain` 恒真。守护来源：[sliced-scan-surface-not-empty.test.ts](../../apps/desktop/test/sliced-scan-surface-not-empty.test.ts)。
 
