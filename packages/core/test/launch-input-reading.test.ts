@@ -193,15 +193,60 @@ it('keeps an ordinary authored journal input at its canonical record across repe
   const f = await fixture(), resumed = await f.resume(), prompt = 'Ordinary journal-owned human input'
   const request = { agentSessionId: resumed.agentSessionId, expectedRun: resumed.run, operationId: 'ordinary-human',
     prompt, authorHuman: true, execution: 'immediate' as const, admissionIntent: { kind: 'manual-actor' as const } }
-  await f.client.submitAgentPrompt(request)
   const key = { kind: 'prompt' as const, agentSessionId: resumed.agentSessionId, expectedRun: resumed.run, submissionId: request.operationId }
-  const saved = await f.inner.messageQueue.inspectInput({ key })
-  expect(saved.intent.source).toMatchObject({ kind: 'prompt', authorHuman: true, prompt })
-  const before = await reading(f, resumed), original = userRecord(before.originals, prompt)
-  expect(original.inputRef).toEqual(key); expect(original.inputOrigin).toBeDefined(); expect(original.inputSubmission).toBeDefined()
-  await f.client.submitAgentPrompt(request)
+  const ref = { key, waitGeneration: 1 }
+  // Hold the first dispatch so both submissions and the first read must precede any PTY acknowledgement.
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const advance = f.inner.advanceInputWaiting.bind(f.inner)
+  vi.spyOn(f.inner, 'advanceInputWaiting').mockImplementationOnce(async context => {
+    entered.resolve()
+    await release.promise
+    return advance(context)
+  })
+  const readWhileWaiting = async () => {
+    const waiting = { status: 'waiting', observation: 'owned' }
+    const pending = { key, ref, persistence: 'confirmed', admission: null, ...waiting }
+    expect(await f.client.submitAgentPrompt(request)).toMatchObject(pending)
+    await entered.promise
+    expect(await f.client.submitAgentPrompt(request)).toMatchObject(pending)
+    const saved = await f.inner.messageQueue.inspectInput({ key })
+    expect(saved.intent).toMatchObject({ key, admissionIntent: { ...request.admissionIntent, expectedRun: resumed.run },
+      source: { kind: 'prompt', authorHuman: true, prompt, sourceChannel: 'api' } })
+    const before = await reading(f, resumed), original = userRecord(before.originals, prompt)
+    expect(original).toMatchObject({ id: 'prompt:' + request.operationId, agentSessionId: resumed.agentSessionId, inputRef: key,
+      createdAt: saved.recordedAt, inputOrigin: { sequence: saved.sequence }, source: 'user', sourceChannel: 'api',
+      authorHuman: true, publicContent: 'confirmed', status: 'recorded', inputSubmission: waiting })
+    expect(await f.client.inspectAgentInput({ key })).toMatchObject(pending)
+    f.noReplacement(0)
+    return { saved, original }
+  }
+  const { saved, original } = await readWhileWaiting().finally(release.resolve)
+
+  // Only the observation and update time may advance after dispatch.
+  const disk = async () => (await f.store.loadTimeline(resumed.agentSessionId)).items.filter(item => item.content === prompt)
+  const inputSubmission = { status: 'terminal-confirmed', observation: 'closed' }
+  const confirmed = await vi.waitFor(async () => {
+    const items = await disk()
+    expect(items[0]?.inputSubmission).toEqual(inputSubmission)
+    return items[0]!
+  })
+  expect(confirmed).toEqual({ ...original, inputSubmission, updatedAt: expect.any(Number) })
+  expect(confirmed.updatedAt).toBeGreaterThanOrEqual(original.updatedAt)
+  const receipt = await f.client.inspectAgentInput({ key })
+  expect(receipt).toMatchObject({ key, ref, persistence: 'confirmed', ...inputSubmission,
+    admission: { run: resumed.run, admission: { inputKey: key, inputDispatch: { ref }, acknowledged: true,
+      intent: { message: { userContent: prompt } } } } })
+  f.noReplacement(1)
+
+  expect(await f.client.submitAgentPrompt(request)).toEqual(receipt)
   await f.inner.recovery.ports.input.recordPromptMessageAfterSideEffect(resumed, request.operationId, 'Prompt', { userContent: prompt, authorHuman: true }, 'complete', key)
+  expect(await disk()).toEqual([confirmed])
   const after = await reading(f, resumed)
-  expect(after.originals.filter(item => item.content === prompt)).toEqual([original])
-  expect(after.projected.inputs.filter(input => input.content === prompt)).toHaveLength(1); f.noReplacement(1)
+  expect(after.originals.filter(item => item.content === prompt)).toEqual([confirmed])
+  expect(after.projected.inputs.filter(input => input.content === prompt).map(input => input.inputRef)).toEqual([key])
+  expect(await f.client.inspectAgentInput({ key })).toEqual(receipt)
+  expect(await f.inner.messageQueue.readConversationInputPage(resumed.agentSessionId)).toEqual({
+    cut: original.inputOrigin, items: [{ ...saved, control: receipt!.control }], more: false })
+  f.noReplacement(1)
+  await vi.waitFor(async () => expect((await f.replay(resumed)).split(prompt)).toHaveLength(2))
 })
