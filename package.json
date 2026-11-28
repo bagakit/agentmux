@@ -43,6 +43,9 @@
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "github-slugger": "2.0.0",
+    "marked": "16.4.2",
+    "parse5": "8.0.1",
     "typescript": "^5.9.0",
     "vitest": "^3.2.0",
     "yaml": "2.9.0"
