@@ -126,7 +126,11 @@ P00 可靠性原则已原位写入[低资源原则](../design/behavior/shared-ru
 
 原因有两层。Core 只要看到原 `nativeActor` 和当前 Provider 的观察方法，就要求原活进程提供后来新增的前台控制通道；原 `protocolId` 实际只承诺原生输入能力，没有承诺该通道。Renderer 又把前台 unknown 与确认 detached 共用 Resume 横幅，使观察缺口遮住仍可工作的终端。终端 attach 成功只更新自己的连接状态，不能解除另一 owner 持有的 unknown；单纯隐藏横幅也会掩盖真实前台断开。
 
-修正在原启动与呈现 owner 分别收敛：[Provider 启动计划](../../packages/core/src/providers/codex-native-input.ts) 只为实际具备通道的新启动冻结私有 `frontendControl` 声明，[Session Store](../../packages/core/src/agent-session-store.ts) 原样保留准确声明，[Core](../../packages/core/src/client.ts) 的观察和手动重连只消费该原声明，不追认或回填原活 Run。缺声明不猜附着状态；声明存在但通道失败继续保留准确 unknown。[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 将 unknown 放入不遮挡终端的服务窗，提供只读原对象重查，确认 detached 才保留原显式 Resume。Core 侧的声明绑定由 `ff43642c4e`（`fix(core): bind frontend control to the original launch capability`）落地；呈现修正是 `39e0a93c78`（`fix(desktop): keep unknown frontend observations off live terminals`），unknown 改用不遮挡终端的服务窗和只读 “Refresh observation”，只有确认 detached 才保留 Resume。行为边界归[Session 恢复](../design/behavior/session-recovery.md)。
+修正在原启动与呈现 owner 分别收敛：[Provider 启动计划](../../packages/core/src/providers/codex-native-input.ts) 只为实际具备通道的新启动冻结私有 `frontendControl` 声明，[Session Store](../../packages/core/src/agent-session-store.ts) 原样保留准确声明，[Core](../../packages/core/src/client.ts) 的观察和手动重连只消费该原声明，不追认或回填原活 Run。
+
+缺声明不猜附着状态；声明存在但通道失败继续保留准确 unknown。[SessionPane](../../apps/desktop/src/renderer/src/components/SessionPane.tsx) 将 unknown 放入不遮挡终端的服务窗，提供只读原对象重查，确认 detached 才保留原显式 Resume。
+
+Core 侧的声明绑定由 `ff43642c4e`（`fix(core): bind frontend control to the original launch capability`）落地；呈现修正是 `39e0a93c78`（`fix(desktop): keep unknown frontend observations off live terminals`），unknown 改用不遮挡终端的服务窗和只读 “Refresh observation”，只有确认 detached 才保留 Resume。行为边界归[Session 恢复](../design/behavior/session-recovery.md)。
 
 回归分别覆盖原声明缺席、声明存在但通道丢失，以及确认前台断开的真实恢复。公共 Hosted／CLI 消费者核对语义 owner 重启后的原 Session、Run、PID、原生身份、输入计数与子进程数；呈现消费者核对刷新不执行恢复、准确 attached 后撤下告示以及原终端节点和草稿保留。隔离夹具的通过不代签用户现场已安装新候选，也不证明全部资源或极端事件问题已关闭。
 

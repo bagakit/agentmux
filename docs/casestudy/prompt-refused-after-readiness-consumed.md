@@ -76,7 +76,9 @@ git log -L 3660,3710:packages/core/src/client.ts 1f1dc468a4
 
 引入后 main 上有 6 个提交改过这段（原 7 次改动中有两次在历史清理中并入 `ff2ff1a5b9`），每次都在优化真实存在的问题（措辞、测试严格度、死条件、类型投影、事件归一），没有一次检查“这条路断掉之后，这个活着的 Agent 还能发出消息吗”。
 
-pickaxe 还列出另外几个提交：`4bee46bfba`（`feat(desktop): budget heavyweight surfaces and prove resource ownership`）新建 `packages/core/src/prompt-submission.ts`，把 Prompt 提交逻辑从 `client.ts` 搬过去，属于代码搬移；`457bf83740`（`feat(core): add continuous progress decision contract`）在同一个消费条件上加入持续推进的 `readiness-consumed` 静默跳过，即改进措施 1 所说的共根实例；`e6c9589950` 是断线门修复。不限定 `packages/core/src` 路径时，`'native-stop'` 的 pickaxe 还会列出 `5f0c52e9c3`（`fix(core): screen-verify failure must not block submit on a healthy Agent`），它只在测试文件 `agent-session-continuity.test.ts` 中出现该字面量，与本案的续期路径无关。
+pickaxe 还列出另外几个提交：`4bee46bfba`（`feat(desktop): budget heavyweight surfaces and prove resource ownership`）新建 `packages/core/src/prompt-submission.ts`，把 Prompt 提交逻辑从 `client.ts` 搬过去，属于代码搬移；`457bf83740`（`feat(core): add continuous progress decision contract`）在同一个消费条件上加入持续推进的 `readiness-consumed` 静默跳过，即改进措施 1 所说的共根实例；`e6c9589950` 是断线门修复。
+
+不限定 `packages/core/src` 路径时，`'native-stop'` 的 pickaxe 还会列出 `5f0c52e9c3`（`fix(core): screen-verify failure must not block submit on a healthy Agent`），它只在测试文件 `agent-session-continuity.test.ts` 中出现该字面量，与本案的续期路径无关。
 
 ## 根因分析
 
