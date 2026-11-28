@@ -120,3 +120,33 @@ it('does no record enumeration for outside selection and keeps local keyboard fo
   expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]'),
     'outside selection must not enumerate reader records').toHaveLength(0)
 })
+
+it.each(['text endpoints', 'element offsets'] as const)('keeps a range across original records by %s without enumerating the rest of the reader', async endpoints => {
+  const history = Array.from({ length: 24 }, (_, index) => item(`history-${index}`, { kind: 'assistant-message', messagePhase: 'final' }))
+  const value = frame([answer, system, ...history, peer], [])
+  await draw('system', value)
+  await openUsageProcess()
+  const row = node('system'), head = row.querySelector<HTMLButtonElement>('[data-observation-step-id]')!
+  await act(async () => head.click())
+  const start = node('answer').querySelector('p')!.firstChild!
+  const end = row.querySelector('.log-turn__body p')!.firstChild!
+  const reader = host.querySelector('.conversation-native-thread')!
+  const range = document.createRange()
+  if (endpoints === 'text endpoints') {
+    range.setStart(start, 0); range.setEnd(end, end.textContent!.length)
+  } else {
+    const readerChild = (node: Node) => {
+      while (node.parentNode !== reader) node = node.parentNode!
+      return node
+    }
+    range.setStartBefore(readerChild(start)); range.setEndAfter(readerChild(end))
+  }
+  await act(async () => { getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  const queries = vi.spyOn(reader, 'querySelectorAll')
+  await draw('simple', value)
+  expect(shown(row)).toBe(true)
+  expect(shown(node('peer'))).toBe(false)
+  expect(getSelection()!.getRangeAt(0)).toBe(range)
+  expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]'),
+    'a range between two originals must not enumerate the entire reader').toHaveLength(0)
+})
