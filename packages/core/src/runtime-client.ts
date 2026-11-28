@@ -1,8 +1,7 @@
 import type { AgentProvider } from './agent-provider.js'
-import { AgentMuxClient } from './client.js'
-import { connectHostedAgentMux } from './hosted-client.js'
+import type { AgentMuxClient } from './client.js'
 import type { AgentMuxHostedClient } from './hosted-client-contract.js'
-import { connectAgentMuxRpc, type AgentMuxPreparedSshRoute } from './public-rpc-client.js'
+import type { AgentMuxPreparedSshRoute } from './public-rpc-client.js'
 import { agentMuxSshEndpoint, type AgentMuxSshRuntimeTarget } from './ssh-runtime-target.js'
 export { agentMuxSshEndpoint, type AgentMuxSshRuntimeTarget } from './ssh-runtime-target.js'
 export type { AgentMuxRuntimeOwnerIdentity } from './hosted-client-contract.js'
@@ -41,6 +40,7 @@ export type AgentMuxSshRuntimeClientOptions = {
 export async function connectLocalAgentMuxRuntime(
   options: AgentMuxLocalRuntimeClientOptions = {}
 ): Promise<AgentMuxClient> {
+  const { AgentMuxClient } = await import('./client.js')
   const client = new AgentMuxClient({
     ...(options.providers === undefined ? {} : { providers: options.providers }),
     ...(options.store === undefined ? {} : { store: options.store })
@@ -70,6 +70,9 @@ export async function connectSshAgentMux(
   // This endpoint belongs only to this consumer and its RPC transport. Updating
   // its launcher does not replace the current channel or any observation lease.
   const endpoint = agentMuxSshEndpoint(options.target)
+  const [{ connectAgentMuxRpc }, { connectHostedAgentMux }] = await Promise.all([
+    import('./public-rpc-client.js'), import('./hosted-client.js')
+  ])
   const rpc = await connectAgentMuxRpc({ endpoint })
   try {
     const client = await connectHostedAgentMux({ rpc,
