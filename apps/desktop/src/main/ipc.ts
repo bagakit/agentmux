@@ -1862,11 +1862,11 @@ export async function registerIpc(args: {
   handleWithEvent('workbenchRecovery:rebuild', (event, owner: Parameters<typeof recovery.rebuild>[0]) => ipcResult(() =>
     recovery.rebuild(owner, () => assertAppDocumentSender(event, contents, args.appDocumentSources()))))
   handleWithEvent('workbenchRecovery:signingInspect', (_event, input: import('@agentmux/core').AgentMuxRpcParams<'storage.signing.inspect'>) =>
-    ipcResult(() => callUserRpc('storage.signing.inspect', input)))
+    ipcResult(() => args.runtime.callOriginalCore('local', 'storage.signing.inspect', input, { transport: 'unix' })))
   handleWithEvent('workbenchRecovery:signingReplace', (event, input: import('@agentmux/core').AgentMuxRpcParams<'storage.signing.replace'>) =>
     ipcResult(() => {
       assertAppDocumentSender(event, contents, args.appDocumentSources())
-      return callUserRpc('storage.signing.replace', input)
+      return args.runtime.callOriginalCore('local', 'storage.signing.replace', input, { transport: 'unix' })
     }))
   handleWithEvent('browser:historyPersistence', async (_event, retry?: true) => {
     if (retry === true) await browserOperationJournal.retryPersistence()
