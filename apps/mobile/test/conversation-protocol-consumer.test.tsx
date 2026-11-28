@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Window } from 'happy-dom'
 import type { AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentProvider, AgentProviderSessionHistoryObservation, AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
+import { requestRelativeConversationView } from '@agentmux/core/conversation'
 import { loadAgentSessions } from '../../../packages/core/src/agent-session-store'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
@@ -187,7 +188,10 @@ it('authenticated Mobile keeps compact sends beside distinct native records and 
       title: 'Observed reply', content: 'Captured original reply', authorAgentSessionId: 'exact-peer-author' }
   ]
   for (const item of items) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item })
-  const reads = vi.mocked(f.core.providers.get('codex').readSessionHistoryPage!), changes = vi.spyOn(f.client, 'readConversationChanges'), view = await mount(f.surface())
+  const reads = vi.mocked(f.core.providers.get('codex').readSessionHistoryPage!)
+  const windows = vi.spyOn(f.client, 'readAgentConversation')
+  const changes = vi.spyOn(f.client, 'readConversationChanges')
+  const view = await mount(f.surface())
   const readOptions = () => reads.mock.calls.map(([context]) => ({ limit: context.limit, cursor: context.cursor }))
   await vi.waitFor(() => expect(view.element.textContent).toContain('Captured original reply'))
   const record = (id: string) => view.element.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!
@@ -236,12 +240,29 @@ it('authenticated Mobile keeps compact sends beside distinct native records and 
   expect(readOptions()).toEqual([{ limit: 100, cursor: undefined }])
   expect(changes.mock.calls.length).toBeGreaterThan(0)
   expect(new Set(changes.mock.calls.map(([input]) => JSON.stringify([input.hostId, input.agentSessionId])))).toEqual(new Set([JSON.stringify(['local', sid])]))
+  // A cancelled HTTP read can already have committed in Core. Its successor must
+  // reconcile the stale cut on the exact view before that response counts as recovered.
   const results = await Promise.allSettled(changes.mock.results.map(result => result.value))
-  const changedPages = results.flatMap(result => {
-    if (result.status === 'fulfilled') return [result.value]
-    expect(result.reason).toMatchObject({ code: 'CONTROL_CANCELLED' })
-    return []
-  })
+  const changedPages: import('@agentmux/core/conversation').AgentConversationReadPage[] = []
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'fulfilled') changedPages.push(result.value)
+    else if (result.reason.code === 'AGENT_CONVERSATION_VIEW_EXPIRED') {
+      const original = changes.mock.calls[index]![0]
+      const replay = windows.mock.calls.findIndex(([input], i) =>
+        windows.mock.invocationCallOrder[i]! > changes.mock.invocationCallOrder[index]! &&
+        input.agentSessionId === sid && input.hostId === 'local' && input.view &&
+        requestRelativeConversationView(input.view) === original.view)
+      expect(replay, 'Recover the expired cut through its original view').toBeGreaterThanOrEqual(0)
+      const page = await windows.mock.results[replay]!.value
+      expect(page.window.complete).toBe(true)
+      const base = [await windows.mock.results[0]!.value, ...changedPages].find(({ window }) =>
+        window.view && requestRelativeConversationView(window.view) === original.view)
+      expect(base, 'The expired request must use a previously delivered frame').toBeDefined()
+      expect(page.window.id).toBe(base!.window.id)
+      expect(page.window.revision).toBeGreaterThan(base!.window.revision)
+      changedPages.push(page)
+    } else expect(result.reason).toMatchObject({ code: 'CONTROL_CANCELLED' })
+  }
   expect(changedPages.flatMap(page => page.items).filter(entry => entry.kind === 'item').flatMap(entry => entry.item.records)
     .filter(record => record.original.kind === 'captured' && record.original.item.id === 'reply-captured')
     .map(record => record.original.item.content)).toContain('Captured reply grows in place')
