@@ -215,7 +215,7 @@ it('storage inspection retains healthy workfaces and bounded failure metadata wh
     await writeFile(f.user.databasePath, corrupt)
     const observed = await f.inspect()
     expect(observed.main.storage?.userState).toMatchObject({ availability: 'unconfirmed', diskDurability: 'unconfirmed',
-      lastFailure: { operation: 'read', code: 'ERR_SQLITE_ERROR' } })
+      lastFailure: { operation: 'read', code: 'WORKBENCH_USER_DATABASE_UNAVAILABLE' } })
     expect(JSON.stringify(observed)).not.toContain('PRIVATE')
     expect(observed.workbench.tabs[0]?.regions[0]).toMatchObject({ processState: 'running', control: { run: { runId: 'original-run' } } })
     expect(() => requireOutgoingWorkbenchStorage(observed)).toThrow('existing interface and Runs were kept')
