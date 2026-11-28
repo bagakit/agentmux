@@ -92,9 +92,9 @@ describe('mounted Renderer session subscription cost', () => {
     const status = (state: 'working' | 'done' | 'unknown', observedAt: number, sourceRun = run) =>
       apply({ type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId, state,
         evidence: { source: 'native-hook', observedAt, run: sourceRun } } })
-    const snapshot = (state: 'working' | 'done', observedAt: number) =>
+    const snapshot = (state: 'working' | 'done', observedAt: number, sourceRun = run) =>
       apply({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: {
-        kind: 'agent', agentSessionId, run, retiredRuns: [], hostId: 'local', workspacePath: target.workspacePath,
+        kind: 'agent', agentSessionId, run: sourceRun, retiredRuns: [], hostId: 'local', workspacePath: target.workspacePath,
         providerId: target.providerId, executorId: target.executorId, createdAt: 1, updatedAt: observedAt,
         semanticStatus: { state, source: 'native-hook', observedAt }
       } } })
@@ -123,9 +123,13 @@ describe('mounted Renderer session subscription cost', () => {
     expect(useAppStore.getState().agentSteerQueues[target.id]).toBe(queue)
     expect({ withoutQueue, withQueue: reads }).toEqual({ withoutQueue: 0, withQueue: 0 })
 
-    useAppStore.setState({ sessions: [{ ...target, pendingInteraction: { kind: 'question', id: 'q', agentSessionId,
+    useAppStore.setState({ sessions: [{ ...target, agentSessionUpdatedAt: 10, pendingInteraction: { kind: 'question', id: 'q', agentSessionId,
       questions: [], evidence: { source: 'native-hook', observedAt: 10, run } } }] })
-    snapshot('working', 11)
+    snapshot('working', 9)
+    snapshot('working', 11, { runId: 'retired' })
+    expect(useAppStore.getState().sessions[0]).toMatchObject({ pendingInteraction: { id: 'q' }, control: { run } })
+    expect(flush).toHaveBeenCalledTimes(2)
+    snapshot('working', 12)
     expect(flush).toHaveBeenCalledTimes(3)
   })
 
