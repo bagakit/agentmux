@@ -45,7 +45,8 @@
     "cli-help-navigation": "packages/core/test/cli-help-navigation.test.ts",
     "workflow-collection-cli": "apps/host/test/goal-workflow-review.test.ts",
     "a2a-native-reconnect": "packages/core/test/codex-durable-queue-native.test.ts",
-    "goal-loop-receipt": "apps/desktop/test/goal-plan-continuation-product.test.ts"
+    "goal-loop-receipt": "apps/desktop/test/goal-plan-continuation-product.test.ts",
+    "browser-export-identity": "packages/core/test/browser-capture-cli.test.ts"
   },
   "coverage": {
     "performance": [
@@ -69,7 +70,8 @@
       "cli-imports",
       "conversation-background-admission",
       "a2a-idle-retry",
-      "a2a-pending-receipt"
+      "a2a-pending-receipt",
+      "browser-export-identity"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -104,7 +106,8 @@
       "pending-interaction-metadata",
       "cold-cli-history",
       "a2a-idle-retry",
-      "a2a-pending-receipt"
+      "a2a-pending-receipt",
+      "browser-export-identity"
     ],
     "memory": [
       "foreground-human-input-receipts",
@@ -114,5 +117,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "6d5b05185542ed1eab77712134e8f67113965c96234cab294490839c6672a32e"
+  "revision": "9c325eefb1620185140c26ddd22036a0450ec2813d9dca5697a3915f581f4239"
 }
