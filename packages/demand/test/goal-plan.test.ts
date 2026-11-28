@@ -2,10 +2,10 @@ import { goalTickets } from './helpers/goal-tickets.js'
 import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDemandStore } from '../src/demand-store.js'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
-import type { DemandDelegationIntent } from '../src/delegations.js'
+import { parseDemandDelegations, type DemandDelegationIntent } from '../src/delegations.js'
 import { goalPlanDelegationIssue, goalPlanState, projectGoalPlan, type GoalPlanNodeInput } from '../src/goal-plan.js'
 import { goalAdvancement } from '../src/goal-patrol.js'
 import { demandExecutionReferences, demandResponsibilityScope } from '../src/responsibility.js'
@@ -178,6 +178,61 @@ describe('node delegation and review', () => {
   beforeEach(async () => {
     await tickets.revise('goal', { operationId: 'plan-1', expectedRevision: 0, alignmentRevision: 1,
       nodes: [node('a'), node('b'), node('c', ['a', 'b'], { executor: { hostId: 'remote-host', agentSessionId: 'worker-b' } })] }, supervisor)
+  })
+
+  it('retains only a bounded review issue for the original worker and never rewrites it on replay', async () => {
+    const growth = []
+    for (const [label, size] of [['a', 32], ['b', 100_000]] as const) {
+      await seedStoredDemand(store, { id: 'outside-' + label, title: 'x'.repeat(size), status: 'in_progress' })
+      const task = delegation(label)
+      await deliver(task)
+      const collect = () => store.collectDelegationReport('goal', task.operationId,
+        { operationId: 'collect-' + label, replyMessageId: report(task).replyMessageId }, supervisor,
+        { hostId: 'local', runtimeId: tickets.owner.runtimeId, agentSessionId: task.workerAgentSessionId })
+      const before = await fs.stat(store.storePath)
+      const reads = vi.spyOn(fs, 'readFile')
+      const writes = vi.spyOn(fs, 'rename')
+      try {
+        const first = await collect()
+        const saved = first.demand.delegations!.find(entry => entry.operationId === task.operationId)!.collection!
+        expect(saved.workflowReviewIssue).toBe('reviewer-is-worker')
+        expect(saved.workflowReview).toBeUndefined()
+        const after = await fs.stat(store.storePath)
+        growth.push(after.size - before.size)
+        expect((await collect()).demand.delegations).toEqual(first.demand.delegations)
+        expect(writes.mock.calls.filter(([,target]) => target === store.storePath)).toHaveLength(1)
+        // The writer reads the previous snapshot, then replay reads the saved one.
+        // The additional file open for fsync on replay must not be charged as a read.
+        const bytes = await Promise.all(reads.mock.results.map(async call => Buffer.byteLength(await call.value)))
+        expect(bytes.filter(size => size >= before.size)).toEqual([before.size, after.size])
+        expect((await fs.stat(store.storePath)).ino).toBe(after.ino)
+      } finally { reads.mockRestore(); writes.mockRestore() }
+    }
+    expect(growth[0]).toBeGreaterThan(0)
+    expect(growth[1]).toBeLessThanOrEqual(growth[0]! + 128)
+    const reopened = openDemandStore({ root })
+    const work = (await reopened.get('goal'))!.delegations!
+    expect(work.map(entry => entry.collection?.workflowReviewIssue)).toEqual(['reviewer-is-worker', 'reviewer-is-worker'])
+    expect((await reopened.get('outside-b'))!.title.length).toBe(100_000)
+  })
+
+  it('keeps manual review distinct from an invalid reviewer and binds equal Session IDs to their Runtime', async () => {
+    const a = delegation('a'), b = delegation('b')
+    await deliver(a)
+    await deliver(b)
+    for (const task of [a, b]) {
+      await store.collectDelegationReport('goal', task.operationId, { operationId: 'collect-' + task.operationId,
+        replyMessageId: report(task).replyMessageId }, supervisor, task === a ? undefined :
+          { hostId: 'another', runtimeId: 'remote-runtime', agentSessionId: task.workerAgentSessionId })
+    }
+    const [manual, independent] = (await openDemandStore({ root }).get('goal'))!.delegations!
+    expect(manual!.collection!.workflowReview).toBeUndefined()
+    expect(manual!.collection!.workflowReviewIssue).toBeUndefined()
+    expect(independent!.collection!.workflowReview!.reviewer.runtimeId).toBe('remote-runtime')
+    for (const [item, issue] of [[manual, 'unknown-code'], [independent, 'reviewer-incomplete']] as const) {
+      expect(() => parseDemandDelegations([{ ...item, collection: { ...item!.collection, workflowReviewIssue: issue } }]))
+        .toThrow('Invalid unscheduled workflow review')
+    }
   })
 
   it('derives every state from dependencies, delegation facts and verdicts', async () => {

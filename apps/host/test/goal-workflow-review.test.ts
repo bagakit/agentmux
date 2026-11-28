@@ -3,12 +3,13 @@ import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { readGoalWorkflowPlan, readGoalWorkflowBudget } from '../src/goal-workflow-settings.js'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 
 const cleanup: CrossHostCleanup = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
-it('collects the exact Ticket, admits independent review and prompts exact Run release only after a new pass', async () => {
+async function reportedTickets() {
   const host = await crossHostOwner(cleanup, 'workflow-review', ['supervisor', 'worker', 'reviewer'])
   const config = JSON.parse(await readFile(host.configurationPath, 'utf8'))
   await writeFile(host.configurationPath, JSON.stringify({ ...config, goals: { workflow: {
@@ -38,6 +39,47 @@ it('collects the exact Ticket, admits independent review and prompts exact Run r
     grounding: { alignmentRevision: 1, summary: 'Original artifact', checks: [{ criterionId: 'artifact', outcome: 'met', note: '', evidence: ['artifact.txt:1'] }] }
   } })
 
+  const collect = (name = 'delivery') => host.call('supervisor', ['goal', 'collect', '--input', '-'], { goalId, operationId: 'workflow-delegate-' + name,
+    collection: { operationId: 'workflow-collect-' + name, replyMessageId: 'workflow-reply-' + name } })
+  return { host, collect, goalId, published, nodeId, delegationOperationId, parallelOperation }
+}
+
+it('keeps the original unscheduled reason after repair and restart without scheduling a duplicate review', async () => {
+  const { host, collect, goalId } = await reportedTickets()
+  const original = await readFile(host.configurationPath, 'utf8')
+  const config = JSON.parse(original)
+  for (const unreadable of [null, { goals: [] }, { goals: { workflow: false } }, { goals: { workflow: { maxAttempts: null } } }]) {
+    await writeFile(host.configurationPath, JSON.stringify(unreadable))
+    await expect(readGoalWorkflowBudget(host.configurationPath)).rejects.toThrow()
+  }
+  config.goals.workflow.reviewerSessionId = ''
+  await writeFile(host.configurationPath, JSON.stringify(config))
+  const incomplete = (await collect()).delegations[0].collection
+  expect(incomplete.workflowReviewIssue).toBe('reviewer-incomplete')
+  expect(incomplete.workflowReview).toBeUndefined()
+  config.goals.workflow.template = 'invalid-template'
+  await writeFile(host.configurationPath, JSON.stringify(config))
+  expect(await readGoalWorkflowBudget(host.configurationPath)).toEqual({ maxConcurrent: 0, maxAttempts: 0 })
+  const invalid = (await collect('parallel')).delegations[1].collection
+  expect(invalid.workflowReviewIssue).toBe('configuration-unavailable')
+  expect(invalid.workflowReview).toBeUndefined()
+  await writeFile(host.configurationPath, original)
+  await host.stop()
+  await host.start()
+  const read = await host.call('supervisor', ['goal', 'delegations', '--goal', goalId])
+  expect(read.delegations.map((item: { collection: unknown }) => item.collection)).toEqual([incomplete, invalid])
+  expect((await collect()).delegations[0].collection).toEqual(incomplete)
+  const help = await host.cli('supervisor', ['goal', 'collect', '--help'])
+  expect(help.stdout).toContain('collection.workflowReviewIssue')
+}, 90_000)
+
+it('collects the exact Ticket, admits independent review and prompts exact Run release only after a new pass', async () => {
+  const { host, collect, goalId, published, nodeId, delegationOperationId, parallelOperation } = await reportedTickets()
+  // Broken limits only affect admission of new automatic dispatches.
+  const config = JSON.parse(await readFile(host.configurationPath, 'utf8'))
+  config.goals.workflow.maxConcurrent = -1
+  await writeFile(host.configurationPath, JSON.stringify(config))
+  expect(await readGoalWorkflowPlan(host.configurationPath)).toMatchObject({ id: 'execution-review' })
   const reviewer = (await host.original.store.readMetadata('reviewer'))!, observedAt = Date.now()
   await host.original.store.compareAndSwapMetadata(reviewer, { ...reviewer, updatedAt: observedAt, semanticStatus: {
     state: 'done', source: 'native-hook', observedAt, stateEnteredAt: observedAt, nativeTurnId: 'reviewer-ready'
@@ -58,8 +100,6 @@ it('collects the exact Ticket, admits independent review and prompts exact Run r
     if (firstOperation && args[0].operationId === firstOperation) throw Error('The Host lost this acknowledged Core response')
     return result
   })
-  const collect = (name = 'delivery') => host.call('supervisor', ['goal', 'collect', '--input', '-'], { goalId, operationId: 'workflow-delegate-' + name,
-    collection: { operationId: 'workflow-collect-' + name, replyMessageId: 'workflow-reply-' + name } })
   const collected = await collect('delivery')
   const armed = collected.delegations[0].collection.workflowReview
   const deliveryHash = collected.delegations[0].report.delivery.hash
@@ -123,13 +163,9 @@ it('collects the exact Ticket, admits independent review and prompts exact Run r
   expect(reviewed.guidance).toContain(`Goal "${goalId}", Ticket "${nodeId}", attempt "${delegationOperationId}"`)
   expect(reviewed.guidance).toContain(`Session "worker", Run "run-worker", Host "local", Runtime "${host.identity.runtimeId}"`)
   expect(reviewed.guidance).not.toMatch(/\bamux agent stop\b(?! inspect\b)/u)
-  expect(reviewed.guidance).toContain('Independent reviewer: use amux goal inspect on the original Goal owner to confirm its current Supervisor.')
-  expect(reviewed.guidance).toContain("check the executor's other work and pending input on this Run before asking them to use amux goal closeout")
-  expect(reviewed.guidance).toContain('verify the exact attempt, report collection and remaining work')
-  expect(reviewed.guidance).toContain('Assign the next ready Ticket when appropriate')
-  expect(reviewed.guidance).toContain('use amux goal closeout for this exact attempt and Run')
-  expect(reviewed.guidance).toContain('Keep the original Run and operation if any check or receipt is unknown')
-  expect(reviewed.guidance).toContain('An authorized person or device can use amux agent stop inspect for the exact Stop receipt')
+  expect(reviewed.guidance).toMatch(/Independent reviewer:.*goal inspect.*Supervisor.*receipt/u)
+  expect(reviewed.guidance).toMatch(/Current Supervisor:.*attempt.*Run.*remaining work.*next ready Ticket.*explicit stop.*goal closeout.*--inspect/u)
+  expect(reviewed.guidance).toMatch(/original Run and operation.*unknown.*agent stop inspect/u)
   expect((await read()).planState?.nodes[1]?.state).toBe('ready')
   const repeated = await host.cli('reviewer', reviewArgs, { goalId, review })
   expect(repeated.code, repeated.stderr).toBe(0)
@@ -142,16 +178,10 @@ it('collects the exact Ticket, admits independent review and prompts exact Run r
     deliveryHash: (await read()).delegations[1]!.report!.delivery!.hash, verdict: 'changes', note: 'Explain the parallel result.' } })
   expect(changes.code, changes.stderr).toBe(0)
   expect(JSON.parse(changes.stdout)).not.toHaveProperty('guidance')
-  const skill = await host.cli('supervisor', ['goal', '--skill'])
-  expect(skill.code, skill.stderr).toBe(0)
-  const management = skill.stdout.split('## Management responsibilities\n')[1]?.split('\n## ')[0]
-  expect(management).not.toMatch(/\bamux agent stop\b(?! inspect\b)/u)
-  expect(management).toContain('find the current Supervisor. Pass them the original receipt and keep your review role')
-  expect(management).toMatch(/verify the\s+current attempt and the collection of its original report/u)
-  expect(management).toMatch(/Assign the next\s+ready Ticket when appropriate/u)
-  expect(management).toMatch(/give the original executor the exact Goal, attempt and Run for `amux goal closeout`/u)
-  expect(management).toContain('Keep the original Run and operation if any check or receipt is unknown')
-  expect(management).toMatch(/Only an authorized\s+person or device can read the exact Stop receipt with\s+`amux agent stop inspect/u)
+  const closeout = await host.cli('supervisor', ['goal', 'closeout', '--help'])
+  expect(closeout.code, closeout.stderr).toBe(0)
+  expect(closeout.stdout).toMatch(/current Supervisor[\s\S]*--inspect/u)
+  expect(closeout.stdout).toContain('Worker self-closeout still checks for other work and pending input')
   expect(host.native.prepareStop).not.toHaveBeenCalled()
   expect(host.native.stop).not.toHaveBeenCalled()
 }, 90_000)

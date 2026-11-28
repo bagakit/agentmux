@@ -45,6 +45,11 @@ it('reserves budget for new original workflow attempts through the real Goal CLI
       threadId: 'workflow-thread-' + index, text: node.outcome, alignmentRevision: 1,
       criterionIds: ['proof'], planNodeId: node.id, workflowLoopId: loopId } }
   }
+  await writeBudget(-1, 2)
+  const damaged = await host.cli('supervisor', commands, request(0))
+  expect(damaged.code).toBe(1)
+  expect(damaged.stderr).toContain('Workflow budget is unconfirmed')
+  await writeBudget(1, 2)
   const results = await Promise.all([request(0), request(1)].map(input => host.cli('supervisor', commands, input)))
   const winner = results.findIndex(result => result.code === 0)
   expect(winner).toBeGreaterThanOrEqual(0)
