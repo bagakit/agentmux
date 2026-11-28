@@ -14,6 +14,9 @@ const packageDirectory = resolve(process.env.AGENTMUX_TERMINAL_RENDER_TEST_PACKA
 const scratch = await mkdtemp(join(tmpdir(), 'amux-terminal-render-'))
 
 async function exercise() {
+  const focusFrames = await exerciseFocusFrames()
+  const wideLink = await exerciseWideLink()
+  const links = [await exerciseLink('resize'), await exerciseLink('mouseleave')]
   const resized = await exerciseReturn({ hidden: true, resize: true })
   const wheels = []
   for (const options of [{ seed: 30 }, { seed: 0 }, { seed: 30, continued: 200 }]) {
@@ -98,7 +101,154 @@ async function exercise() {
     terminal.options.scrollbar = { showScrollbar: true, width: 28 }
     await settle()
     const widths = [slider.parentElement.offsetWidth, slider.offsetWidth]
-    return { resized, wheels, gestures, samples, hidden, revealed, hiddenAgain, finalRows, replies, queued, afterQueue, pending, released, previous, widths }
+    return { focusFrames, wideLink, links, resized, wheels, gestures, samples, hidden, revealed, hiddenAgain, finalRows, replies, queued, afterQueue, pending, released, previous, widths }
+  } finally {
+    terminal.dispose()
+  }
+}
+
+async function exerciseWideLink() {
+  const terminal = new Terminal({ cols: 40, rows: 10 })
+  terminal.open(document.body)
+  const screen = terminal.element.querySelector('.xterm-screen')
+  const rows = screen.querySelector('.xterm-rows')
+  const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const read = () => {
+    const spans = Array.from(rows.querySelectorAll('span'))
+    return {
+      top: terminal.buffer.active.viewportY, selection: terminal.getSelection(),
+      underlined: spans.filter(node => node.style.textDecoration.includes('underline')).map(node => node.textContent).join(''),
+      color: getComputedStyle(spans.find(node => node.textContent.includes('Y'))).color
+    }
+  }
+  const changed = new Set()
+  const observer = new MutationObserver(events => {
+    for (const event of events) changed.add(Array.from(rows.children).indexOf(event.target))
+  })
+  try {
+    terminal.registerLinkProvider({
+      provideLinks(line, callback) {
+        callback(line <= 2 ? [{ text: '界xYZ', activate() {},
+          range: { start: { x: 2, y: 1 }, end: { x: 2, y: 2 } } }] : undefined)
+      }
+    })
+    await new Promise(done => terminal.write('\x1b[38;2;255;120;90mp界x\r\nYZ!\x1b[0m\r\n' + 'other\r\n'.repeat(12), done))
+    terminal.scrollToTop()
+    terminal.select(1, 0, 2)
+    await settle()
+    const before = read()
+    observer.observe(rows, { childList: true, subtree: true })
+    const rect = screen.getBoundingClientRect()
+    screen.dispatchEvent(new MouseEvent('mousemove', {
+      bubbles: true, clientX: rect.left + rect.width / terminal.cols * 1.5, clientY: rect.top + 4
+    }))
+    await settle()
+    observer.disconnect()
+    const hovered = read()
+    terminal.scrollLines(1)
+    await settle()
+    const clipped = read()
+    screen.dispatchEvent(new MouseEvent('mouseleave'))
+    await settle()
+    return { before, hovered, clipped, left: read(), changed: [...changed] }
+  } finally {
+    observer.disconnect()
+    terminal.dispose()
+  }
+}
+
+async function exerciseLink(trigger) {
+  const terminal = new Terminal({ cols: 40, rows: 10 })
+  terminal.open(document.body)
+  const screen = terminal.element.querySelector('.xterm-screen')
+  const rows = screen.querySelector('.xterm-rows')
+  const write = data => new Promise(done => terminal.write(data, done))
+  const settle = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+  const first = () => rows.firstElementChild.textContent.trim()
+  const underline = () => Array.from(rows.querySelectorAll('span'))
+    .filter(node => node.style.textDecoration.includes('underline')).map(node => node.textContent).join('')
+  const pointer = (type, dx = 4) => {
+    const rect = screen.getBoundingClientRect()
+    screen.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX: rect.left + dx, clientY: rect.top + 4 }))
+  }
+  const events = []
+  terminal.registerLinkProvider({
+    provideLinks(line, callback) {
+      callback(line === 1 && terminal.buffer.active.getLine(0)?.translateToString(true) === 'seed+' ? [{
+        range: { start: { x: 1, y: 1 }, end: { x: 4, y: 1 } }, text: 'seed',
+        hover: () => events.push('hover'), leave: () => events.push('leave'),
+        activate: (_, text) => events.push('activate ' + text)
+      }] : undefined)
+    }
+  })
+  let replacements = 0
+  const observer = new MutationObserver(records => { replacements += records.length })
+  try {
+    await write('seed+')
+    await settle()
+    pointer('mousemove')
+    await settle()
+    const hovered = underline()
+    pointer('mousedown')
+    pointer('mouseup')
+    pointer('mouseleave')
+    await settle()
+    const left = underline()
+    pointer('mousemove', 14)
+    await settle()
+    const again = underline()
+    terminal.options.renderRowsEnabled = false
+    observer.observe(rows, { childList: true, subtree: true })
+    await write('\x1b[?2026h\rnewX')
+    if (trigger === 'resize') {
+      terminal.resize(41, 10)
+      terminal.resize(41, 9)
+    } else pointer('mouseleave')
+    await settle()
+    const hidden = first()
+    terminal.options.renderRowsEnabled = true
+    await settle()
+    const pending = first()
+    observer.disconnect()
+    await write('\x1b[?2026l')
+    await settle()
+    return { trigger, events, hovered, left, again, hidden, pending, replacements, released: first(),
+      rowCount: rows.childElementCount, underline: underline() }
+  } finally {
+    observer.disconnect()
+    terminal.dispose()
+  }
+}
+
+// A focus redraw must not consume the pending viewport notification for just
+// the cursor row. Sample the actual DOM inside the public callback before settling.
+async function exerciseFocusFrames() {
+  const terminal = new Terminal({ cols: 40, rows: 10 })
+  terminal.open(document.body)
+  const write = data => new Promise(done => terminal.write(data, done))
+  const settle = async () => {
+    for (let i = 0; i < 4; i++) await new Promise(done => requestAnimationFrame(done))
+  }
+  const text = () => terminal.element.querySelector('.xterm-rows').textContent.trim()
+  const samples = []
+  try {
+    for (const event of ['focus', 'blur']) {
+      await write('\x1b[2J\x1b[HnewX')
+      await settle()
+      terminal.options.renderRowsEnabled = false
+      await write('\rFRESH\r\nsecond')
+      await settle()
+      const hidden = text()
+      const frames = []
+      const subscription = terminal.onRender(({ start, end }) => frames.push({ start, end, text: text() }))
+      terminal.options.renderRowsEnabled = true
+      terminal.textarea.dispatchEvent(new FocusEvent(event))
+      const immediate = frames.length
+      await settle()
+      subscription.dispose()
+      samples.push({ event, hidden, immediate, frames, settled: text() })
+    }
+    return samples
   } finally {
     terminal.dispose()
   }
@@ -176,31 +326,63 @@ async function exerciseScrollbar({ lines, hidden, reading = false, trim = false 
   const slider = terminal.element.querySelector('.xterm-vertical .xterm-slider')
   const geometry = () => [slider.offsetTop, slider.offsetHeight]
   const top = () => terminal.buffer.active.viewportY
+  const rows = terminal.element.querySelector('.xterm-rows')
+  const overlay = terminal.element.querySelector('.xterm-selection')
+  const caret = () => {
+    const { left, top, width, height } = terminal.textarea.style
+    return { left, top, width, height }
+  }
+  const painted = () => ({
+    first: rows.firstElementChild.textContent.trim(),
+    selection: Array.from(overlay.children, node => node.style.cssText),
+    caret: caret()
+  })
   const read = () => ({
     top: top(), base: terminal.buffer.active.baseY, selection: terminal.getSelection(),
     range: terminal.getSelectionPosition(), slider: geometry(),
-    first: terminal.element.querySelector('.xterm-rows').firstElementChild.textContent.trim()
+    painted: painted()
   })
-  let styles = 0
-  const observer = new MutationObserver(events => { styles += events.length })
+  // Selection redraws can update DOM rows without emitting onRender. Count actual
+  // replacements, including attempts to clear an already empty overlay.
+  const work = { rows: 0, selection: 0, caret: 0 }
+  let measuring = false, styles = 0
+  for (const node of [...rows.children, overlay]) {
+    const replace = node.replaceChildren
+    node.replaceChildren = function (...children) {
+      if (measuring) work[node === overlay ? 'selection' : 'rows']++
+      return replace.apply(this, children)
+    }
+  }
+  const observer = new MutationObserver(events => {
+    for (const event of events) {
+      if (event.target === slider) styles++
+      else work.caret++
+    }
+  })
   try {
     await write(Array.from({ length: 15 }, (_, i) => 'seed-' + i + '\r\n').join(''))
     if (reading) {
       terminal.scrollToLine(3)
-      terminal.select(0, 3, 6)
+      terminal.select(0, trim ? 4 : 3, 6)
     }
     await settle()
     const before = read()
+    // The selection state changes immediately, but its frame is still queued at hide.
+    if (trim) terminal.select(0, 3, 6)
     terminal.options.renderRowsEnabled = !hidden
-    // Measure only this terminal's slider. Its fade and unrelated timers are independent.
-    observer.observe(slider, { attributes: true, attributeFilter: ['style'] })
+    measuring = true
+    for (const node of [slider, terminal.textarea]) observer.observe(node, { attributes: true, attributeFilter: ['style'] })
     await write('load\r\n'.repeat(lines) + 'last')
     await settle()
+    measuring = false
     observer.disconnect()
     const buffered = { base: terminal.buffer.active.baseY, top: top(), selection: terminal.getSelection() }
+    let firstPaint
+    const reveal = terminal.onRender(() => { firstPaint ??= painted() })
     terminal.options.renderRowsEnabled = true
     const firstSlider = geometry()
     await settle()
+    reveal.dispose()
     const returned = read()
     terminal.scrollLines(-1)
     const previous = top()
@@ -219,7 +401,67 @@ async function exerciseScrollbar({ lines, hidden, reading = false, trim = false 
     const start = top()
     terminal.scrollToBottom()
     const bottom = top()
-    return { lines, hidden, reading, trim, styles, before, buffered, firstSlider, returned, previous, tail,
+    let synchronized
+    if (trim && hidden) {
+      // Switching buffers invalidates the whole screen. The last frame must stay
+      // intact until a visible renderer can commit the current buffer.
+      terminal.options.renderRowsEnabled = true
+      await write('\x1b[2J\x1b[Hseed')
+      await settle()
+      const seed = painted().first
+      const buffers = []
+      terminal.buffer.onBufferChange(buffer => buffers.push(buffer.type))
+      terminal.options.renderRowsEnabled = false
+      measuring = true
+      await write('\x1b[?1049hTUI\x1b[?1049l'.repeat(4))
+      await settle()
+      measuring = false
+      const hiddenFrame = painted().first
+      // Exercise direct DOM callbacks outside the normal row refresh path. A hidden
+      // Electron window has no OS focus, so dispatch focus events at the real textarea.
+      await write('\x1b[?1004h')
+      const focusReports = []
+      terminal.onData(data => focusReports.push(data))
+      terminal.select(0, top(), 4)
+      terminal.options.renderRowsEnabled = true
+      terminal.textarea.dispatchEvent(new FocusEvent('focus'))
+      await settle()
+      const initialSelection = painted().selection
+      terminal.resize(43, 10)
+      await settle()
+      const selected = painted().selection
+      terminal.options.renderRowsEnabled = false
+      measuring = true
+      terminal.textarea.dispatchEvent(new FocusEvent('blur'))
+      terminal.resize(41, 10)
+      await settle()
+      measuring = false
+      await write('\x1b[?2026h\rnewX')
+      terminal.clearSelection()
+      terminal.options.renderRowsEnabled = true
+      await settle()
+      const revealed = painted()
+      terminal.textarea.dispatchEvent(new FocusEvent('focus'))
+      const focused = painted().first
+      await settle()
+      const held = painted().selection
+      const pending = painted().first
+      const row = () => rows.firstElementChild.innerHTML
+      let firstRow
+      const frame = terminal.onRender(() => { firstRow ??= row() })
+      await write('\x1b[?2026l')
+      await settle()
+      frame.dispose()
+      terminal.refresh(0, terminal.rows - 1)
+      await settle()
+      const released = painted()
+      const refreshed = row()
+      terminal.resize(42, 10)
+      await settle()
+      synchronized = { seed, buffers, hiddenFrame, focusReports, initialSelection, selected, revealed, focused, pending, held,
+        released, firstRow, refreshed, resized: painted().selection, text: terminal.getSelection() }
+    }
+    return { lines, hidden, reading, trim, styles, work, before, buffered, firstSlider, firstPaint, returned, previous, tail, synchronized,
       navigation: { base, relative, absolute, start, bottom } }
   } finally {
     observer.disconnect()
@@ -235,7 +477,11 @@ function checkScrollbars(samples) {
     assert.equal(hidden.hidden, true)
     assert.ok(visible.styles > 0, 'visible output must update the scrollbar')
     assert.equal(hidden.styles, 0, 'hidden output must leave the scrollbar alone')
+    assert.ok(visible.work.rows > 0 && visible.work.selection > 0, 'visible scrolling must exercise row and selection painting')
+    if (!visible.reading) assert.ok(visible.work.caret > 0, 'following output must move the visible IME anchor')
+    assert.deepEqual(hidden.work, { rows: 0, selection: 0, caret: 0 }, 'hidden output must not repaint rows, selections or the IME anchor')
     assert.deepEqual(hidden.buffered, visible.buffered)
+    assert.deepEqual(hidden.firstPaint, visible.returned.painted, 'first frame must restore selection and IME geometry')
     assert.deepEqual(hidden.returned, visible.returned)
     assert.deepEqual(hidden.firstSlider, visible.returned.slider, 'synchronize before the first gesture')
     const { before, returned, lines, reading, trim, previous, tail, navigation } = hidden
@@ -244,7 +490,30 @@ function checkScrollbars(samples) {
     assert.equal(previous, returned.top - 1)
     assert.equal(tail, returned.base)
     if (reading) {
-      assert.equal(returned.first, 'seed-3')
+      assert.equal(returned.painted.first, 'seed-3')
+      assert.ok(returned.painted.selection.length > 0)
+      if (trim) {
+        assert.notDeepEqual(before.painted.selection, returned.painted.selection)
+        const { seed, buffers, hiddenFrame, focusReports, initialSelection, selected, revealed, focused, pending, held,
+          released, firstRow, refreshed, resized, text } = hidden.synchronized
+        assert.deepEqual(buffers, Array(4).fill(['alternate', 'normal']).flat())
+        assert.equal(seed, 'seed')
+        assert.equal(hiddenFrame, seed, 'buffer activation must preserve the last painted rows')
+        assert.deepEqual(focusReports, ['\x1b[I', '\x1b[O', '\x1b[I'])
+        assert.ok(initialSelection.length > 0 && selected.length > 0)
+        assert.notDeepEqual(initialSelection, selected, 'visible resize must reproject the current selection')
+        assert.deepEqual(revealed.selection, selected, 'selection painting must wait for synchronized output')
+        assert.equal(revealed.first, seed)
+        assert.equal(focused, seed, 'focus must not reveal a synchronized frame early')
+        assert.equal(pending, seed, 'scheduled focus painting must wait for synchronized output')
+        assert.deepEqual(held, selected, 'focus must not clear the previous selection early')
+        assert.equal(released.first, 'newX')
+        assert.deepEqual(released.selection, [])
+        assert.ok(refreshed)
+        assert.equal(firstRow, refreshed, 'the first frame must already have cleared selected cell styles')
+        assert.equal(text, '')
+        assert.deepEqual(resized, [], 'resize must not resurrect cleared selection overlays')
+      }
       assert.equal(returned.selection, 'seed-3')
       assert.equal(returned.range.start.y, returned.top)
     }
@@ -272,7 +541,7 @@ try {
     const contents = [
       'import { Terminal } from ' + JSON.stringify(join(packageDirectory, 'lib', entry)),
       'import ' + JSON.stringify(join(packageDirectory, 'css', 'xterm.css')),
-      exerciseReturn.toString(), exerciseScrollbar.toString(),
+      exerciseFocusFrames.toString(), exerciseWideLink.toString(), exerciseLink.toString(), exerciseReturn.toString(), exerciseScrollbar.toString(),
       'window.exercise = ' + exercise.toString()
     ].join('\n')
     await build({
@@ -287,6 +556,28 @@ try {
     }))
     console.log(JSON.stringify({ entry, ...result }))
     checkScrollbars(result.samples)
+    const { before, hovered, clipped, left, changed } = result.wideLink
+    assert.deepEqual(before, { top: 0, selection: '界', color: 'rgb(255, 120, 90)', underlined: '' })
+    assert.deepEqual(hovered, { ...before, underlined: '界xYZ' })
+    assert.deepEqual(changed, [0, 1], 'hover must only replace rows within the link')
+    assert.deepEqual(clipped, { ...before, top: 1, underlined: 'YZ' })
+    assert.deepEqual(left, { ...before, top: 1 })
+    assert.deepEqual(result.links.map(link => link.trigger), ['resize', 'mouseleave'])
+    for (const link of result.links) {
+      assert.deepEqual(link.events, ['hover', 'activate seed', 'leave', 'hover', 'leave'])
+      assert.deepEqual([link.hovered, link.left, link.again], ['seed', '', 'seed'], 'only the live link cells must be underlined')
+      assert.equal(link.replacements, 0, link.trigger + ' must not redraw the hidden link')
+      assert.equal(link.rowCount, link.trigger === 'resize' ? 9 : 10)
+      assert.deepEqual([link.hidden, link.pending, link.released, link.underline], ['seed+', 'seed+', 'newX+', ''])
+    }
+    assert.deepEqual(result.focusFrames.map(s => s.event), ['focus', 'blur'])
+    for (const sample of result.focusFrames) {
+      assert.equal(sample.hidden, 'newX')
+      assert.deepEqual(sample.frames, [{ start: 0, end: 9, text: 'FRESHsecond' }],
+        sample.event + ' must publish the complete restored viewport')
+      assert.equal(sample.immediate, 0, sample.event + ' must join the pending frame')
+      assert.equal(sample.settled, 'FRESHsecond')
+    }
     assert.equal(result.resized.base, 527)
     assert.equal(result.wheels.length, 3)
     for (const { continued = 0, visible, hidden } of result.wheels) {
