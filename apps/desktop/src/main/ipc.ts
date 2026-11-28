@@ -261,6 +261,8 @@ import type {
   GitBranchCompareInput,
   GitBranchDiffDescriptor,
   GitPullStrategy,
+  GitDiscardReview,
+  GitDiscardTarget,
   GitPushOptions,
   GitRemoteOptions
 } from '../shared/git-contracts.js'
@@ -1389,9 +1391,10 @@ export async function registerIpc(args: {
   handle('git:unstage', async (workspaceId: string, path: string) => {
     await git.unstage(workspaceId, path, config)
   })
-  handle('git:discard', async (workspaceId: string, path: string, untracked: boolean) => {
-    await git.discard(workspaceId, path, untracked, config)
-  })
+  handle('git:prepareDiscard', async (workspaceId: string, target: GitDiscardTarget) =>
+    await git.prepareDiscard(workspaceId, target, config))
+  handle('git:discard', async (workspaceId: string, review: GitDiscardReview) =>
+    await git.discard(workspaceId, review, config))
   handle('git:push', async (workspaceId: string, options?: GitPushOptions) => await git.push(workspaceId, config, options))
   handle('git:pull', async (workspaceId: string, options?: { strategy?: GitPullStrategy }) =>
     await git.pull(workspaceId, config, options)

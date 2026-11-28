@@ -64,6 +64,8 @@ import type {
   GitHistoryApi,
   GitFileDiff,
   GitPullStrategy,
+  GitDiscardReview,
+  GitDiscardTarget,
   GitPushOptions,
   GitRemoteOptions,
   GitRemoteResult,
@@ -2706,7 +2708,8 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions'
     commit(workspaceId: string, message: string): Promise<void>
     diff(workspaceId: string, workspacePath: string): Promise<GitFileDiff>
     unstage(workspaceId: string, repoPath: string): Promise<void>
-    discard(workspaceId: string, repoPath: string, untracked: boolean): Promise<void>
+    prepareDiscard(workspaceId: string, target: GitDiscardTarget): Promise<GitDiscardReview>
+    discard(workspaceId: string, review: GitDiscardReview): Promise<void>
     push(workspaceId: string, options?: GitPushOptions): Promise<GitRemoteResult>
     pull(workspaceId: string, options?: { strategy?: GitPullStrategy }): Promise<GitRemoteResult>
     fetch(workspaceId: string, options?: GitRemoteOptions): Promise<GitRemoteResult>

@@ -91,6 +91,8 @@ import type {
   GitBranchCompareInput,
   GitBranchDiffDescriptor,
   GitPullStrategy,
+  GitDiscardReview,
+  GitDiscardTarget,
   GitPushOptions,
   GitRemoteOptions
 } from '../shared/git-contracts.js'
@@ -342,8 +344,10 @@ const api: AgentMuxPreloadApi = {
     diff: (workspaceId: string, workspacePath: string) =>
       ipcRenderer.invoke('git:diff', workspaceId, workspacePath),
     unstage: (workspaceId: string, path: string) => ipcRenderer.invoke('git:unstage', workspaceId, path),
-    discard: (workspaceId: string, path: string, untracked: boolean) =>
-      ipcRenderer.invoke('git:discard', workspaceId, path, untracked),
+    prepareDiscard: (workspaceId: string, target: GitDiscardTarget) =>
+      ipcRenderer.invoke('git:prepareDiscard', workspaceId, target),
+    discard: (workspaceId: string, review: GitDiscardReview) =>
+      ipcRenderer.invoke('git:discard', workspaceId, review),
     push: (workspaceId: string, options?: GitPushOptions) => ipcRenderer.invoke('git:push', workspaceId, options),
     pull: (workspaceId: string, options?: { strategy?: GitPullStrategy }) =>
       ipcRenderer.invoke('git:pull', workspaceId, options),
