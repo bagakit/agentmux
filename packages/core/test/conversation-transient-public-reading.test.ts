@@ -1,7 +1,8 @@
+import { fixtureEpoch } from './helpers/fixture-values.js'
 import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { consumeConversationWindowPage, parseConversationChangesPage, parseConversationCheckpointPage,
+import { CONVERSATION_NATIVE_OBSERVATION_RESUMED, consumeConversationWindowPage, parseConversationChangesPage, parseConversationCheckpointPage,
   parseConversationReadPage, parseConversationWatchOpening, type AgentConversationReadPage, type ConversationWatchOpening } from '../src/conversation-changes.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -15,7 +16,10 @@ function originalIds(page: Parameters<typeof consumeConversationWindowPage>[0]) 
   expect(result.kind).toBe('complete')
   if (result.kind !== 'complete') throw new Error('The original small transient window must be complete')
   expect(result.snapshot.units.length).toBeGreaterThan(0)
-  return result.snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))
+  return result.snapshot.units.flatMap(unit => unit.records.map(record => {
+    if (record.original.kind === 'deferred') throw new Error('This public read requested complete originals')
+    return record.original.item.id
+  }))
 }
 
 function originalContent(page: Parameters<typeof consumeConversationWindowPage>[0]) {
@@ -93,9 +97,16 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
       ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'unavailable',
       code: 'AGENT_SESSION_STORE_BUSY', message: 'Private current witness is busy' } }))
     expect(f.released).not.toHaveBeenCalled()
+    const { agentSessionId, run } = f.retained
+    const invalidated = { ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'invalidated' }
+    f.client['publisher'].publish({ type: 'process-state', agentSessionId, run, state: 'exited', pid: 1,
+      evidence: { source: 'run-process', run, observedAt: fixtureEpoch(0, 0, 1) } })
+    await vi.waitFor(() => expect(events).toHaveBeenLastCalledWith({ type: 'snapshot', data: invalidated }))
     await f.append(); f.invalidate()
-    await vi.waitFor(() => expect(events).toHaveBeenCalledWith({ type: 'snapshot', data: {
-      ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'invalidated' } }))
+    await vi.waitFor(() => expect(events).toHaveBeenLastCalledWith({ type: 'snapshot', data: {
+      ...invalidated, code: CONVERSATION_NATIVE_OBSERVATION_RESUMED } }))
+    f.invalidate()
+    await vi.waitFor(() => expect(events).toHaveBeenLastCalledWith({ type: 'snapshot', data: invalidated }))
     const changes = await f.rpc.call('agent.conversation.changes', {
       ...f.ref, view: current.window.view!, checkpoint: current.window.checkpoint })
     expect(changes.scope).toEqual(current.scope)
@@ -111,6 +122,10 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
     await expect(f.client.writeAgent({ agentSessionId: f.ref.agentSessionId, expectedRun: f.retained.run, source: 'user', data: 'x' }))
       .resolves.toMatchObject({ appliedByteRange: { startByte: 0, endByte: 1 } })
     expect(f.input).toHaveBeenCalledOnce(); await f.unchangedIdentity()
+    const native = await vi.mocked(f.client.observeSessionHistory).mock.results[0]!.value
+    native.dispose()
+    await vi.waitFor(() => expect(events).toHaveBeenLastCalledWith({ type: 'snapshot', data: expect.objectContaining({
+      source: invalidated.source, kind: 'unavailable', code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE' }) }))
   } finally {
     try { for (const subscription of subscriptions.reverse()) await subscription.dispose() }
     finally { await f.close() }
@@ -151,10 +166,14 @@ it('compiled CLI current watch owns the transient witness through independent RP
     expectSavedScope(await fixedWatch.opening(), saved)
     await fixedWatch.close(); fixedWatch = undefined
     await vi.waitFor(() => expect(f.released).toHaveBeenCalledOnce())
+    const events = () => currentWatch!.frames().flatMap(frame =>
+      frame.params?.method === 'agent.conversation.watch' ? [frame.params.event] : [])
+    f.fail('witness'); f.invalidate()
+    await vi.waitFor(() => expect(events()).toContainEqual({ type: 'snapshot', data: expect.objectContaining({
+      kind: 'unavailable', code: 'AGENT_SESSION_STORE_BUSY' }) }))
     await f.append(); f.invalidate()
-    await vi.waitFor(() => expect(currentWatch!.frames().flatMap(frame =>
-      frame.params?.method === 'agent.conversation.watch' ? [frame.params.event] : [])).toContainEqual({ type: 'snapshot', data: {
-      ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'invalidated' } }))
+    await vi.waitFor(() => expect(events()).toContainEqual({ type: 'snapshot', data: {
+      ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'invalidated', code: CONVERSATION_NATIVE_OBSERVATION_RESUMED } }))
     const changesInput = { ...f.ref, view: current.window.view!, checkpoint: current.window.checkpoint }
     const changes = parseConversationChangesPage(await callCli(['agent', 'conversation', 'changes', '--input', '-'], JSON.stringify(changesInput)), changesInput)
     const rpcChanges = await f.rpc.call('agent.conversation.changes', {

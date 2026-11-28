@@ -11,7 +11,7 @@ import { desktopConversationReadBridge } from './helpers/conversation-read-bridg
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { api } from '../src/renderer/src/lib/api'
 import { createConversationReadApi } from '../src/renderer/src/lib/conversation-read-api'
-import type { ConversationObservation } from '@agentmux/core/conversation'
+import { CONVERSATION_NATIVE_OBSERVATION_RESUMED, type ConversationObservation } from '@agentmux/core/conversation'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => {
@@ -56,6 +56,8 @@ async function fixture() {
   })
   const observe = f.client.observeConversation.bind(f.client)
   vi.spyOn(f.client, 'observeConversation').mockImplementation(async (...args) => {
+    // Current discovery owns a separate lease, outside the exact-view handoff.
+    if (!args[0].view) return observe(...args)
     const handle = await observe(...args), index = order.filter(value => value.startsWith('unified-open')).length
     order.push(`unified-open-${index}`)
     return { ...handle, dispose() { order.push(`unified-dispose-${index}`); handle.dispose() } }
@@ -78,7 +80,12 @@ async function fixture() {
     return <><output data-observation-error>{view.observationError?.message}</output>{reading ? <ConversationView sessionId={ref.agentSessionId} executionHostId="local" active page={reading.historyPage} timeline={reading.timeline} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null}</>
   }
   await act(async () => root.render(<Consumer />))
-  await wait(() => { expect(view.snapshot).toBeTruthy(); expect(view.inspect().watch.bound).toBe(true); expect(view.loading).toBe(false); expect(view.inspect().dirty).toBe(false); expect(host.textContent).toContain('last-original') })
+  await wait(() => {
+    // Fault the installed observation after its initial source handoff.
+    expect(view.snapshot?.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(expect.arrayContaining(['native', 'captured']))
+    expect(view.inspect()).toMatchObject({ loading: false, dirty: false, inFlight: false, watch: { bound: true, binding: false } })
+    expect(host.textContent).toContain('last-original')
+  })
   return { f, host, order, streams, callbacks, failCheckpoint, watch, closeNext: () => { closeNext = true }, view: () => view, rejectNext: () => { rejectNext = true } }
 }
 async function captured(x: Awaited<ReturnType<typeof fixture>>, id: string) {
@@ -166,8 +173,11 @@ it.each(['before', 'after'] as const)('IPC retains a live update and an observat
         const live: ConversationObservation = source.kind === 'captured' ? { ...common, kind: 'invalidated' }
           : { ...common, kind: 'unavailable', code: 'CONTROL_UNAVAILABLE', message: 'Original native watch unavailable' }
         for (const event of order === 'before' ? [ready, live] : [live, ready]) receive(event)
-        if (source.kind === 'native') receive({ ...ready, source: { nativeSessionId: source.nativeSessionId,
-          providerId: source.providerId, kind: source.kind } })
+        if (source.kind === 'native') {
+          receive({ ...ready, source: { nativeSessionId: source.nativeSessionId, providerId: source.providerId, kind: source.kind } })
+          if (order === 'after') receive({ ...common, kind: 'invalidated', code: CONVERSATION_NATIVE_OBSERVATION_RESUMED })
+          for (let index = 0; index < 80; index++) receive({ ...common, kind: 'invalidated' })
+        }
       }
       return { ok: true, value: { ...ref, sourceHostId: ref.hostId, scope: { sources }, dispose() {},
         coverage: sources.map(source => ({ source, origin: 'unknown', earlier: 'unknown-before', current: 'partial',
@@ -177,7 +187,10 @@ it.each(['before', 'after'] as const)('IPC retains a live update and an observat
   const events: ConversationObservation[] = []
   const handle = await apiWithEarlyEvents.observeConversation({ ...ref, view: 'original-view' }, event => events.push(event))
   closes.push(() => handle.dispose())
-  expect(events).toHaveLength(4)
+  expect(events).toHaveLength(5)
+  expect(events.filter(item => item.source.kind === 'native').map(item => item.code)).toEqual([
+    'AGENT_CONVERSATION_SOURCE_OPENING_READY', 'CONTROL_UNAVAILABLE', order === 'after' ? CONVERSATION_NATIVE_OBSERVATION_RESUMED : undefined
+  ])
   expect(events.filter(event => event.code === 'AGENT_CONVERSATION_SOURCE_OPENING_READY')).toHaveLength(2)
   expect(events).toContainEqual(expect.objectContaining({ source: expect.objectContaining({ kind: 'native' }), kind: 'unavailable' }))
   expect(events.some(event => event.source.kind === 'captured' && event.kind === 'invalidated' && event.code === undefined)).toBe(true)
