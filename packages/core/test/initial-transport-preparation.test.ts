@@ -74,6 +74,7 @@ async function fixture(storePath?: string) {
     program: 'fixture', args: [], workspacePath: fixturePath("private/preparation"), pid, state: { type: 'running' as const },
     cols: 80, rows: 24, latestOutputBytes: screen.throughByte, firstAvailableByte: 0, acceptedInputBytes: id === 'prepare-run' ? cursor : 0 })
   owner.kernel.isConnected = () => true
+  owner.kernel.connect = async () => {}
   owner.kernel.identity = () => ({ daemonInstanceId: 'prepare-daemon', protocolVersion: 1, buildIdentity: 'test' })
   owner.kernel.status = async (id: string) => {
     if (verifyCount === 2 && ++statusesAfterVerify === 2) {
@@ -772,7 +773,10 @@ describe('original immediate transport preparation', () => {
       const records = await new DurableAgentMuxMessageQueue(queuePath).listAfter(0)
       expect(records.map(record => record.envelope.body)).toEqual(['RPC_BODY', 'CLI_BODY'])
       expect(f.preparation).not.toHaveBeenCalled()
-      const originalWrites = ['RPC_BODY', '\r', 'CLI_BODY', '\r'].map(data => ({ run: 'prepare-run', data }))
+      const originalWrites = [
+        '<amux><msg h2a id="rpc-phase-message">\nRPC_BODY\n</msg></amux>', '\r',
+        '<amux><msg h2a id="cli-phase-message">\nCLI_BODY\n</msg></amux>', '\r'
+      ].map(data => ({ run: 'prepare-run', data }))
       await vi.waitFor(() => expect(f.writes).toEqual(originalWrites))
       await f.client.writeAgent({ agentSessionId: 'healthy', expectedRun: { runId: 'healthy-run' }, data: 'HEALTHY_RAW', source: 'user' })
       expect(f.writes).toEqual([...originalWrites, { run: 'healthy-run', data: 'HEALTHY_RAW' }])
