@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { AgentTimelineItemStatus } from '@agentmux/core'
+import { conversationSelectedRange } from '../lib/use-conversation-reading-selection.js'
 import { SemanticIcon } from '../theme/icons.js'
 export type WorkflowObservationStatus = AgentTimelineItemStatus | 'running' | 'interrupted'
 export type WorkflowRecordedTime = { from: string; to: string; offset: string }
@@ -134,11 +135,12 @@ export function RecordedToolRow({ observation, className, icon, expanded, onTogg
   useLayoutEffect(() => {
     if (userDisclosure === true && expanded) return finishDisclosureFeedback(row.current?.nextElementSibling ?? null, () => setUserDisclosure(null))
   }, [userDisclosure, expanded])
-  const document = row.current?.ownerDocument, selection = document?.defaultView?.getSelection()
-  const focused = Boolean(document?.activeElement && row.current?.contains(document.activeElement))
+  const node = row.current
+  const document = node?.ownerDocument
+  const focused = node?.contains(document?.activeElement ?? null) ?? false
   let selected = false
-  if (hidden && selection && !selection.isCollapsed && selection.rangeCount && row.current) {
-    try { selected = selection.getRangeAt(0).intersectsNode(row.current) } catch { selected = true }
+  if (hidden && node) {
+    try { selected = conversationSelectedRange(document?.defaultView?.getSelection())?.intersectsNode(node) ?? false } catch { selected = true }
   }
   // The conversation's existing selection owner rechecks focus/selection before
   // presentation and when they change; sharing a header needs no second listener.

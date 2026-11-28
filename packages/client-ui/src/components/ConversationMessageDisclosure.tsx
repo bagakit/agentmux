@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { conversationSelectedRange } from '../lib/use-conversation-reading-selection.js'
 import { SemanticIcon } from '../theme/icons.js'
 
 /** Local reading only. The caller keys this owner to the original record and content. */
@@ -21,11 +22,10 @@ export function ConversationMessageDisclosure({ preview, reveal, children, summa
   const record = bodyNode?.parentElement
   const document = bodyNode?.ownerDocument, selection = document?.defaultView?.getSelection()
   let selected = false, selectedRecord = false
-  if (bodyNode && selection?.rangeCount) {
+  if (bodyNode) {
     try {
-      // The Range's endpoints answer this without Chromium's synchronous selection layout.
-      const range = selection.getRangeAt(0)
-      if (!range.collapsed) {
+      const range = conversationSelectedRange(selection)
+      if (range) {
         selected = range.intersectsNode(bodyNode)
         selectedRecord = Boolean(record && range.intersectsNode(record))
       }

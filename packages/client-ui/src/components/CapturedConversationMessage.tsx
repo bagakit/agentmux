@@ -6,6 +6,7 @@ import { ConversationMessage, type ConversationMessageProps } from './Conversati
 import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
+import { conversationSelectedRange } from '../lib/use-conversation-reading-selection.js'
 import { conversationTimeFormatters, formatClock } from '../lib/conversation-time.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
@@ -88,8 +89,8 @@ function ReplyObservation({ item, active, reveal, children, sources, sourceLabel
   const document = body.current?.ownerDocument
   const selection = document?.defaultView?.getSelection()
   let selected = false
-  if (selection && !selection.isCollapsed && selection.rangeCount && body.current) {
-    try { selected = selection.getRangeAt(0).intersectsNode(body.current) } catch { selected = true }
+  if (body.current) {
+    try { selected = conversationSelectedRange(selection)?.intersectsNode(body.current) ?? false } catch { selected = true }
   }
   const expanded = choice ?? selected
   useEffect(() => {

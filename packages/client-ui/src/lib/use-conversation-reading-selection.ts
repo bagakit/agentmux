@@ -7,6 +7,14 @@ const emptySelection: ReadingSelection = { rangeCount: 0, isCollapsed: true, ran
 const serverSnapshot = () => emptySelection
 const sameEndpoints = (a: Endpoints, b: Endpoints) => a.start === b.start && a.startOffset === b.startOffset && a.end === b.end && a.endOffset === b.endOffset
 
+/** Use the original Range. Chromium's Selection.isCollapsed can synchronously lay out the document. */
+export function conversationSelectedRange(selection: Selection | null | undefined): Range | null {
+  const count = selection?.rangeCount ?? 0
+  if (!selection || !count) return null
+  const range = selection.getRangeAt(0)
+  return count === 1 && range.collapsed ? null : range
+}
+
 export function conversationRangeIntersects(root: HTMLElement, range: Range): boolean {
   if (root.contains(range.startContainer) || root.contains(range.endContainer)) return true
   try { return range.intersectsNode(root) } catch { return true }
@@ -27,16 +35,18 @@ export function useConversationReadingSelection(root: RefObject<HTMLElement | nu
     const activeElement = document.activeElement
     const focused = activeElement && node.contains(activeElement) ? activeElement : null
     const selection = document.defaultView?.getSelection()
+    const count = selection?.rangeCount ?? 0
     const ranges: Endpoints[] = []
     let intersects = false
-    for (let index = 0; index < (selection?.rangeCount ?? 0); index++) {
+    for (let index = 0; index < count; index++) {
       const range = selection!.getRangeAt(index)
       ranges.push({ start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset })
       intersects ||= conversationRangeIntersects(node, range)
     }
     if (!intersects) ranges.length = 0
     if (!intersects && !focused) return cached.current = emptySelection
-    const rangeCount = intersects ? selection!.rangeCount : 0, isCollapsed = intersects ? selection!.isCollapsed : true
+    const rangeCount = ranges.length, primary = ranges[0]
+    const isCollapsed = !primary || (rangeCount === 1 && primary.start === primary.end && primary.startOffset === primary.endOffset)
     const previous = cached.current
     if (previous.focused === focused && previous.rangeCount === rangeCount && previous.isCollapsed === isCollapsed &&
       previous.ranges.length === ranges.length && ranges.every((range, index) => sameEndpoints(range, previous.ranges[index]!))) return previous

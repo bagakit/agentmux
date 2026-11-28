@@ -5,7 +5,7 @@ import { useConversationBodyWork, conversationReadingNode, conversationScrollPar
 import { conversationRecordId, conversationRevision } from '@agentmux/core/conversation'
 import type { ConversationRecord } from './conversation-records.js'
 import { conversationPresentationKey, projectConversationRecordSequence, type ConversationSequence, type ConversationSequenceInsertion } from './conversation-record-sequence.js'
-import { conversationRangeIntersects, useConversationReadingSelection } from './use-conversation-reading-selection.js'
+import { conversationRangeIntersects, conversationSelectedRange, useConversationReadingSelection } from './use-conversation-reading-selection.js'
 
 export type ConversationPresentationFrame = { outline?: readonly ConversationOutlineRow[] | undefined; records: readonly ConversationRecord[]; originalRecords: readonly ConversationRecord[] }
 /** Exact detail state remounts with its original versions; rendering and focus protection share this identity. */
@@ -98,7 +98,7 @@ function readingNode(node: HTMLElement): HTMLElement | null {
 }
 function protection(root: HTMLElement | null, previous: ReadonlyMap<string, Placement>, incoming: ReadonlyMap<string, Placement>, preserveAnchor: boolean): Protection {
   const document = root?.ownerDocument, selection = document?.defaultView?.getSelection()
-  const candidate = selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
+  const candidate = conversationSelectedRange(selection)
   const range = root && candidate && conversationRangeIntersects(root, candidate) ? candidate : null
   const focused = document?.activeElement
   if (range || focused && focused !== document?.body && root?.contains(focused)) {
@@ -213,7 +213,7 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   })
   const selection = useConversationReadingSelection(root, incoming, active, () => {
     if ((held || presentation?.pending || presentation?.watchSelection)
-      && (held || presentation?.pending || root.current?.ownerDocument.defaultView?.getSelection()?.isCollapsed !== false)) presentation?.onRelease()
+      && (held || presentation?.pending || !conversationSelectedRange(root.current?.ownerDocument.defaultView?.getSelection()))) presentation?.onRelease()
   })
   useEffect(() => {
     if (!active) return
