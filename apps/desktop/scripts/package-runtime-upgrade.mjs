@@ -60,53 +60,6 @@ async function artifact(app, runtimeEnvironment) {
   return runtimeArtifact(join(app, coreRelative), runtimeEnvironment)
 }
 
-async function coldRepairSource(candidate, appPath, homeDirectory, runtimeEnvironment, state) {
-  const ownerDirectory = dirname(candidate.socketPath)
-  const names = await readdir(ownerDirectory)
-  const owners = new Map()
-  for (const name of names) {
-    if (!/^owner-[a-f0-9]{64}\.json$/u.test(name)) continue
-    const file = join(ownerDirectory, name)
-    const stat = await lstat(file).catch(() => null)
-    if (!stat?.isFile() || stat.uid !== process.getuid() || stat.size > 8192) continue
-    const receipt = await readFile(file, 'utf8').then(JSON.parse).catch(() => null)
-    if (receipt?.schema !== 'agentmux.ctxmux-owner.v1' || receipt.runtimeId !== state.runtimeId ||
-      receipt.socketPath !== candidate.socketPath || receipt.stateDirectory !== state.directory ||
-      typeof receipt.daemonPath !== 'string' || !receipt.daemonPath.startsWith('/') ||
-      !/^[a-f0-9]{64}$/u.test(receipt.manifestSha256) || typeof receipt.daemonInstanceId !== 'string' ||
-      ctxmuxOwnerReceiptPath(candidate.socketPath, receipt, receipt.manifestSha256) !== file) continue
-    if (receipt.manifestSha256 !== candidate.manifestSha256) owners.set(receipt.manifestSha256, receipt)
-  }
-  if (owners.size !== 1) return { state: 'unavailable', detail: owners.size
-    ? 'Several original Runtime artifacts are recorded. Select a reviewed conversion to identify the source.'
-    : 'The original Runtime artifact receipt is missing. Select a reviewed conversion for this state.' }
-  const [receipt] = owners.values()
-  const signedArtifact = async root => {
-    const manifest = await readFile(join(root, 'manifest.json')).catch(() => null)
-    if (!manifest || hash(manifest) !== receipt.manifestSha256) return null
-    const old = await runtimeArtifact(join(appPath, coreRelative), runtimeEnvironment, root)
-    fail(old.daemonSha256 === receipt.daemonSha256 && old.manifest.source.commit === receipt.sourceCommit &&
-      old.manifest.source.tree === receipt.sourceTree, 'The saved Runtime artifact does not match its original owner receipt.')
-    return old
-  }
-  const recorded = await signedArtifact(dirname(dirname(receipt.daemonPath)))
-  if (recorded) return { state: 'available', old: recorded }
-  // These names are produced by the installer when retaining an original App.
-  // Only open a Native artifact whose manifest matches the original receipt.
-  const trash = join(homeDirectory, '.Trash')
-  const priorApps = await readdir(trash).catch(error => {
-    if (['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) return []
-    throw error
-  })
-  for (const name of priorApps) {
-    if (!/^AgentMux-.+-[1-9][0-9]*\.app$/u.test(name)) continue
-    const root = join(trash, name, coreRelative, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
-    const old = await signedArtifact(root)
-    if (old) return { state: 'available', old }
-  }
-  return { state: 'unavailable', detail: 'The exact original Runtime artifact could not be read. Select a reviewed conversion with the retained artifact.' }
-}
-
 /** Observe the installed candidate and the exact stopped source; do not start a daemon here. */
 export async function inspectColdRuntimeRepair(appPath, runtimeEnvironment) {
   const location = await runtimeLocation(join(appPath, coreRelative), runtimeEnvironment)
@@ -114,7 +67,13 @@ export async function inspectColdRuntimeRepair(appPath, runtimeEnvironment) {
   const { readColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
   try {
     const source = await readColdRuntimeState(location.stateDirectory)
-    return { state: 'available', sourceSchema: source.schema, source }
+    const root = join(appPath, coreRelative, 'vendor/ctxmux', process.platform + '-' + process.arch)
+    const manifest = JSON.parse(await readFile(join(root, 'manifest.json')))
+    const daemon = manifest.binaries.find(entry => entry.name === 'ctxmuxd')
+    const { stdout } = await exec(join(root, 'bin/ctxmuxd'), ['--version'], { maxBuffer: 4096 })
+    const { contract } = parseDeclaration(stdout, { manifest, daemonVersion: daemon.version })
+    if (!contract || contract.stateSchema <= source.schema) return null
+    return { state: 'available', sourceSchema: source.schema, targetSchema: contract.stateSchema, source }
   } catch (error) {
     if (error.code === 'ENOENT') return null
     return { state: 'unavailable', detail: 'The original Native database schema or its cold lock could not be confirmed.' }
@@ -462,46 +421,39 @@ async function inspectColdStore(selected, directory, temporary, label, runtimeId
 }
 
 /** Create the ordinary reviewed conversion from its exact Native owners. */
-export async function prepareColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment, operationId) {
+export async function prepareColdRuntimeRepair(appPath, _homeDirectory, runtimeEnvironment, operationId) {
   fail(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/u.test(operationId), 'An original Runtime repair operation ID is required.')
   const qualification = await inspectColdRuntimeRepair(appPath, runtimeEnvironment)
   fail(qualification?.state === 'available', qualification?.detail ?? 'The original Runtime is no longer eligible for cold repair.')
   const { source } = qualification
   const candidate = await artifact(appPath, runtimeEnvironment)
-  const original = await coldRepairSource(candidate, appPath, homeDirectory, runtimeEnvironment, source)
-  fail(original.state === 'available', original.detail)
-  const { old } = original
-  const { copyColdRuntimeState, sealColdRuntimeDirectory } = await import('./package-cold-runtime-conversion.mjs')
+  const { sealColdRuntimeDirectory } = await import('./package-cold-runtime-conversion.mjs')
   const parent = dirname(source.directory)
   const reviewDirectory = join(parent, 'repair-' + operationId)
   const converted = join(parent, 'converted-' + operationId)
   const temporary = await mkdtemp('/private/tmp/amx-repair-')
   let destinationCreated = false, reviewCreated = false, prepared = false
   try {
-    const copy = join(temporary, 'original')
-    const sourceSeal = await copyColdRuntimeState(source.directory, copy)
-    const runs = await inspectColdStore(old, copy, temporary, 'old', source.runtimeId)
-    fail(await probeSocketLiveness(candidate.socketPath) === 'dead' &&
-      await sealColdRuntimeDirectory(source.directory) === sourceSeal,
-    'The original Runtime changed while reviewing its cold copy.')
+    const sourceSeal = await sealColdRuntimeDirectory(source.directory)
+    fail(await probeSocketLiveness(candidate.socketPath) === 'dead', 'The original Runtime is no longer stopped.')
     // The Native converter itself opens the source under its exclusive state
     // lock and checks the entire retained store before publishing the copy.
     const { stdout } = await exec(candidate.daemonPath, ['convert-state', source.directory, converted])
     destinationCreated = true
     const conversion = JSON.parse(stdout)
     fail(conversion.source_schema === source.schema && Number.isSafeInteger(conversion.destination_schema) &&
-      conversion.destination_schema !== source.schema && conversion.runtime_id === source.runtimeId &&
-      conversion.runs === runs.length, 'The Native conversion did not report the original state and Runs.')
-    const recovered = await inspectColdStore(candidate, converted, temporary, 'new', source.runtimeId)
-    fail(JSON.stringify(recovered) === JSON.stringify(runs), 'The converted Runtime could not recover the original Run identities and output positions.')
+      conversion.destination_schema === qualification.targetSchema && conversion.runtime_id === source.runtimeId, 'The Native conversion did not report the original state and Runs.')
+    const runs = await inspectColdStore(candidate, converted, temporary, 'new', source.runtimeId)
+    fail(conversion.runs === runs.length && conversion.retained_bytes === runs.reduce((sum, run) => sum + run.committed - run.first, 0),
+      'The converted Runtime could not recover the original Run count and retained bytes.')
     const targetSeal = await sealColdRuntimeDirectory(converted)
     fail(await sealColdRuntimeDirectory(source.directory) === sourceSeal, 'The original Runtime changed during cold conversion.')
     await mkdir(reviewDirectory, { mode: 0o700 })
     reviewCreated = true
     const reviewFile = join(reviewDirectory, 'review.json')
-    const text = JSON.stringify({ outgoingArtifact: old.root, coldConversion: {
+    const text = JSON.stringify({ coldConversion: {
       schema: 'agentmux.cold-runtime-conversion.v1',
-      source: { runtimeId: source.runtimeId, manifestSha256: old.manifestSha256, stateSha256: sourceSeal },
+      source: { runtimeId: source.runtimeId, verifier: 'ctxmux.convert-state', stateSha256: sourceSeal },
       target: { runtimeId: source.runtimeId, manifestSha256: candidate.manifestSha256, stateSha256: targetSeal, stateDirectory: converted },
       conversion, runs
     } })
@@ -1032,13 +984,28 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
     fail(!coldOnly, 'A verified cold conversion uses the original Runtime, not a fresh Runtime installation.')
     // An earlier App install can already contain the candidate while the
     // cold state still belongs to the original reviewed artifact.
-    if (old && old.manifestSha256 !== coldConversion.source?.manifestSha256 && reviewedOutgoingArtifact) {
+    const nativeSource = coldConversion.source?.verifier === 'ctxmux.convert-state'
+    if (nativeSource) {
+      fail(!reviewedOutgoingArtifact && old?.manifestSha256 === candidate.manifestSha256,
+        'A local conversion requires the same verified installed application.')
+    } else if (old && old.manifestSha256 !== coldConversion.source?.manifestSha256 && reviewedOutgoingArtifact) {
       old = await runtimeArtifact(join(currentApp, coreRelative), runtimeEnvironment, reviewedOutgoingArtifact)
     }
     const { prepareColdRuntimeConversion } = await import('./package-cold-runtime-conversion.mjs')
     const plan = await prepareColdRuntimeConversion(old, candidate, coldConversion, async (source, target, temporary) => {
       const runtimeId = coldConversion.conversion.runtime_id
-      const originalRuns = await inspectColdStore(old, source, temporary, 'old', runtimeId, true)
+      // After reboot the ephemeral owner receipt and the outgoing App may
+      // both be gone. Let Native read the sealed original again independently
+      // of the supplied conversion. Compare its full SDK replay to the target.
+      let reference = source
+      if (nativeSource) {
+        reference = join(temporary, 'reference')
+        const { stdout } = await exec(candidate.daemonPath, ['convert-state', source, reference])
+        const receipt = JSON.parse(stdout)
+        fail(isDeepStrictEqual(receipt, coldConversion.conversion) && receipt.source_schema < receipt.destination_schema,
+          'The Native source conversion does not match the reviewed Runtime.')
+      }
+      const originalRuns = await inspectColdStore(nativeSource ? candidate : old, reference, temporary, 'old', runtimeId, true)
       const convertedRuns = await inspectColdStore(candidate, target, temporary, 'new', runtimeId, true)
       fail(JSON.stringify(originalRuns) === JSON.stringify(convertedRuns),
         'The converted Native Run inventory or retained replay differs from the original cold Runtime.')

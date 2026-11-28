@@ -995,7 +995,7 @@ export async function installApplication(appPath, { intent = installIntent, home
     }
   }
   await readRuntimeReview()
-  assert(!coldConversion || runtimeChanged || reviewedOutgoingArtifact,
+  assert(!coldConversion || runtimeChanged || reviewedOutgoingArtifact || coldConversion.source?.verifier === 'ctxmux.convert-state',
     'The reviewed cold conversion needs the original Runtime artifact when the installed App already contains the candidate.')
 
   const destination = currentPath

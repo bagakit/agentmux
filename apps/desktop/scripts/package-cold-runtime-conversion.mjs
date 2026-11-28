@@ -174,9 +174,10 @@ function validateReview(review, old, candidate) {
   assert(old && old.socketPath === candidate.socketPath && old.stateDirectory === candidate.stateDirectory,
     'A cold conversion must keep the original configured Runtime address.')
   assert(review?.schema === 'agentmux.cold-runtime-conversion.v1' &&
-    review.source?.manifestSha256 === old.manifestSha256 &&
+    (review.source?.verifier === 'ctxmux.convert-state'
+      ? review.source.manifestSha256 === undefined && old.manifestSha256 === candidate.manifestSha256
+      : review.source?.manifestSha256 === old.manifestSha256 && old.manifestSha256 !== candidate.manifestSha256) &&
     review.target?.manifestSha256 === candidate.manifestSha256 &&
-    old.manifestSha256 !== candidate.manifestSha256 &&
     digest(review.source.stateSha256) && digest(review.target.stateSha256) &&
     typeof review.target.stateDirectory === 'string' && review.target.stateDirectory,
   'The cold conversion review does not match the selected outgoing and incoming Runtime artifacts.')

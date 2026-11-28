@@ -9,7 +9,7 @@ import type { NativeRuntimeRepairTarget, NativeRuntimeRepairView } from '../shar
 
 const execute = promisify(execFile)
 const targetFields = ['tabId', 'regionId', 'agentSessionId'] as const
-type OriginalOperation = { operationId: string; reviewFile: string; target: NativeRuntimeRepairTarget; reviewDigest?: string }
+type OriginalOperation = { operationId: string; reviewFile: string; target: NativeRuntimeRepairTarget | null; reviewDigest?: string }
 type Eligibility = Extract<NativeRuntimeRepairView, { state: 'available' | 'unavailable' }>
 type Review = { digest: string; sourceSchema: number; targetSchema: number; originalRuns: number }
 let preparing = false
@@ -54,7 +54,7 @@ async function readOriginalOperation(): Promise<OriginalOperation | null> {
   if (!value || typeof value.operationId !== 'string' || typeof value.reviewFile !== 'string') {
     throw new Error('The original Runtime repair reference is unreadable.')
   }
-  return { operationId: value.operationId, reviewFile: value.reviewFile, target: parseTarget(value.target),
+  return { operationId: value.operationId, reviewFile: value.reviewFile, target: value.startup === true && value.target === null ? null : parseTarget(value.target),
     ...(typeof value.reviewDigest === 'string' && /^[a-f0-9]{64}$/u.test(value.reviewDigest) ? { reviewDigest: value.reviewDigest } : {}) }
 }
 
@@ -74,6 +74,46 @@ async function observeOriginal(operation: OriginalOperation): Promise<Extract<Na
   } catch { return { ...fallback, detail: 'The original repair receipt could not be read.' } }
 }
 
+async function launchRepair(installation: string, target: NativeRuntimeRepairTarget | null, operationId: string,
+  reviewFile: string, reviewDigest: string, onRecorded: () => void) {
+  await durableWriteFile(operationPath(), JSON.stringify({ target, ...(target === null ? { startup: true } : {}),
+    reviewFile, operationId, reviewDigest }), { requireDirectorySync: true })
+  onRecorded()
+  await callRepairWorker(['launch', operationId, reviewFile, installation, reviewDigest])
+}
+
+// This is a primary-instance startup action, independent of which Region is
+// visible. Settings reads and Region observations never dispatch an upgrade.
+export async function upgradeStoppedRuntimeAtStartup(): Promise<void> {
+  const installation = installedAppPath()
+  if (!installation || preparing) return
+  preparing = true
+  let prepared: (Review & { runtimeId: string; reviewFile: string }) | undefined
+  let operationId: string | undefined
+  let recorded = false
+  try {
+    const original = await readOriginalOperation()
+    if (original && (await observeOriginal(original)).native !== 'committed') return
+    const inspect = () => callRepairWorker(['eligibility', 'observe', installation]) as Promise<
+      (Eligibility & { targetSchema?: number; runtimeId?: string }) | null>
+    const current = await inspect()
+    if (current?.state !== 'available' || !current.runtimeId || !current.targetSchema ||
+        current.sourceSchema >= current.targetSchema) return
+    operationId = mintObjectId()
+    prepared = await callRepairWorker(['prepare', operationId, installation]) as Review & { runtimeId: string; reviewFile: string }
+    const latest = await inspect()
+    if (latest?.state !== 'available' || latest.runtimeId !== current.runtimeId || prepared.runtimeId !== current.runtimeId ||
+        prepared.sourceSchema !== current.sourceSchema || prepared.targetSchema !== current.targetSchema ||
+        latest.sourceSchema !== current.sourceSchema || latest.targetSchema !== current.targetSchema ||
+        installedAppPath() !== installation || await probeSocketLiveness(defaultCtxmuxSocketPath()) !== 'dead') return
+    await launchRepair(installation, null, operationId, prepared.reviewFile, prepared.digest, () => { recorded = true })
+  } finally {
+    try {
+      if (prepared && operationId && !recorded) await callRepairWorker(['discard', operationId, prepared.reviewFile, prepared.digest])
+    } finally { preparing = false }
+  }
+}
+
 export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLocalRegion: (target: NativeRuntimeRepairTarget) => Promise<boolean>) {
   let sharedEligibility: Promise<Eligibility | null> | undefined
   async function eligibility(target: NativeRuntimeRepairTarget, fresh = false): Promise<Eligibility | null> {
@@ -87,11 +127,15 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
     sharedEligibility ??= read().finally(() => { sharedEligibility = undefined })
     return sharedEligibility
   }
+  async function matches(original: OriginalOperation, target: NativeRuntimeRepairTarget, receiptOnly = false) {
+    const selected = original.target
+    return selected ? targetFields.every(field => selected[field] === target[field]) : !receiptOnly && await originalLocalRegion(target)
+  }
   async function observe(input: unknown, receiptOnly = false): Promise<NativeRuntimeRepairView | null> {
     const target = parseTarget(input)
     if (!installedAppPath()) return null
     const original = await readOriginalOperation()
-    if (original && targetFields.every(field => original.target[field] === target[field])) {
+    if (original && await matches(original, target, receiptOnly)) {
       const previous = await observeOriginal(original)
       if (receiptOnly || previous.native !== 'committed') return previous
       const current = await eligibility(target)
@@ -111,7 +155,7 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
       if (original) {
         const previous = await observeOriginal(original)
         if (previous.native === 'unknown') {
-          if (targetFields.every(field => original.target[field] === target[field])) return previous
+          if (await matches(original, target)) return previous
           throw new Error('Check the original Runtime repair before requesting another operation.')
         }
       }
@@ -141,9 +185,7 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
       assertCurrent()
       if (!await eligibility(target, true) || installation !== installedAppPath()) throw new Error('The original Runtime changed during review. Check it again.')
       assertCurrent()
-      await durableWriteFile(operationPath(), JSON.stringify({ target, reviewFile, operationId, reviewDigest: review.digest }), { requireDirectorySync: true })
-      launchRequested = true
-      await callRepairWorker(['launch', operationId, reviewFile, installation, review.digest])
+      await launchRepair(installation, target, operationId, reviewFile, review.digest, () => { launchRequested = true })
       return { state: 'operation', operationId, native: 'unknown', ui: 'unknown' }
     } finally {
       try {
@@ -157,7 +199,7 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
     const target = parseTarget(input)
     const installation = installedAppPath()
     const original = await readOriginalOperation()
-    if (!installation || !original || !targetFields.every(field => original.target[field] === target[field])) return null
+    if (!installation || !original || !await matches(original, target)) return null
     const previous = await observeOriginal(original)
     if (!previous.canRetireUnstarted) return previous
     assertCurrent()

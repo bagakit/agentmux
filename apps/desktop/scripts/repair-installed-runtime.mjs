@@ -93,11 +93,12 @@ export async function readInstalledRuntimeReview(reviewFile) {
   const path = await realpath(resolve(reviewFile))
   const text = await readFile(path, 'utf8')
   const { outgoingArtifact, coldConversion } = JSON.parse(text)
-  assert(typeof outgoingArtifact === 'string' && outgoingArtifact.length > 0 &&
+  const nativeSource = coldConversion?.source?.verifier === 'ctxmux.convert-state'
+  assert((nativeSource ? outgoingArtifact === undefined : typeof outgoingArtifact === 'string' && outgoingArtifact.length > 0) &&
     coldConversion?.schema === 'agentmux.cold-runtime-conversion.v1',
     'Choose an original cold Runtime conversion review with its outgoing artifact.')
   return { path, text, digest: createHash('sha256').update(text).digest('hex'),
-    outgoingArtifact: resolve(dirname(path), outgoingArtifact),
+    ...(!nativeSource && { outgoingArtifact: resolve(dirname(path), outgoingArtifact) }),
     conversion: { ...coldConversion, target: { ...coldConversion.target,
       stateDirectory: resolve(dirname(path), coldConversion.target.stateDirectory) } } }
 }
@@ -119,7 +120,8 @@ async function inspectRepairEligibility(installationPath) {
   confirmInstallationPath(installationPath)
   const { inspectColdRuntimeRepair } = await import('./package-runtime-upgrade.mjs')
   const result = await inspectColdRuntimeRepair(installationPath, desktopRuntimeEnvironment())
-  return result ? { state: result.state, sourceSchema: result.sourceSchema, detail: result.detail } : null
+  return result ? { state: result.state, sourceSchema: result.sourceSchema, targetSchema: result.targetSchema,
+    runtimeId: result.source?.runtimeId, detail: result.detail } : null
 }
 
 async function prepareRepairReview(operationId, installationPath) {
