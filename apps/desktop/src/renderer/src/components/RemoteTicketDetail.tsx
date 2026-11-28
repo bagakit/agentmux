@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { formatAmuxObjectLink, goalLinkMatchesAddress } from '@agentmux/core/sharing'
 import type { GoalActivePlanResult, GoalDelegationResult } from '@agentmux/core/goal-delegation'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
 import { goalPlanStateLabel } from './GoalPlanState'
 import { GoalPlanThumbnail } from './GoalPlanThumbnail'
@@ -25,7 +26,7 @@ export function RemoteTicketDetail({ hostId, device, owner, goalId, nodeId, upda
           setRead(previous => ({ ...previous, pending: false, issue: 'The original owner did not confirm this Ticket and plan version.' }))
         } else setRead({ plan: result })
       } catch (error) {
-        if (!disposed) setRead(previous => ({ ...previous, pending: false, issue: error instanceof Error ? error.message : String(error) }))
+        if (!disposed) setRead(previous => ({ ...previous, pending: false, issue: presentError(error).trim() || 'Could not read the original plan.' }))
       }
     }
     void refresh()

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import type { GoalActivePlanResult } from '@agentmux/core/goal-delegation'
 import type { HostConfig } from '@agentmux/host/host-configuration'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 
@@ -35,7 +36,7 @@ export function TicketSourceStatus({ source, update, multiple }: {
             update(host, { issue: 'This connection returned a different Runtime. Check the original device in Mesh.' })
           else update(host, { result })
         } catch (error) {
-          if (!disposed) update(host, { issue: error instanceof Error ? error.message : String(error) })
+          if (!disposed) update(host, { issue: presentError(error) })
         }
       }
       reading = false
@@ -54,14 +55,15 @@ export function TicketSourceStatus({ source, update, multiple }: {
     }
   }, [host, local, observedRuntime, transport, update])
 
-  if (!multiple && !issue) return result ? null : <p className="goals-empty" role="status">Reading active tickets…</p>
+  const failed = issue !== undefined
+  if (!multiple && !failed) return result ? null : <p className="goals-empty" role="status">Reading active tickets…</p>
   const label = source.host.label || host.id
   const count = result?.goals.reduce((total, goal) => total + goal.nodes.length, 0)
-  return <div className={issue ? 'goals-service goals-ticket-service' : 'goals-ticket-source'} data-ticket-source={host.id}>
+  return <div className={failed ? 'goals-service goals-ticket-service' : 'goals-ticket-source'} data-ticket-source={host.id}>
     <span role="status">{multiple ? <strong>{label} · </strong> : null}
-      {issue ? <>{result ? 'Ticket updates are unconfirmed. Showing the last confirmed list.' : 'Active tickets are unavailable.'} {issue}</>
+      {failed ? <>{result ? 'Ticket updates are unconfirmed. Showing the last confirmed list.' : 'Active tickets are unavailable.'} {issue}</>
         : pending || !result ? 'Reading tickets…' : `${count} ${count === 1 ? 'ticket' : 'tickets'}`}</span>
-    {issue || result ? <Button aria-label={multiple ? `Refresh tickets from ${label}` : 'Refresh tickets'} onClick={() => retry.current()}>
+    {failed || result ? <Button aria-label={multiple ? `Refresh tickets from ${label}` : 'Refresh tickets'} onClick={() => retry.current()}>
       {pending ? 'Refreshing…' : multiple ? 'Refresh' : 'Refresh tickets'}</Button> : null}
   </div>
 }

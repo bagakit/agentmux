@@ -3,6 +3,7 @@ import { formatAmuxObjectLink } from '@agentmux/core/sharing'
 import type { GoalActivePlanResult } from '@agentmux/core/goal-delegation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { sameHostConnectionConfiguration, type HostConfig } from '@agentmux/host/host-configuration'
+import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import type { DemandRecord } from '../lib/global-demand-board'
@@ -34,7 +35,7 @@ export function GoalActiveTickets({ demands, project, query, onOpen, onShowGoals
       const last = previous.get(host.id)
       const retained = last?.binding === host ? last : undefined
       return new Map(previous).set(host.id, { binding: host, ...(retained?.result ? { result: retained.result } : {}),
-        ...(next.pending && retained?.issue ? { issue: retained.issue } : {}), ...next })
+        ...(next.pending && retained?.issue !== undefined ? { issue: retained.issue } : {}), ...next })
     })
   }, [])
   const devices = useMemo(() => [local, ...(hosts ?? []).filter(host => host.kind === 'ssh')], [hosts])
@@ -60,7 +61,7 @@ export function GoalActiveTickets({ demands, project, query, onOpen, onShowGoals
       if (!result) continue
       const key = JSON.stringify([result.owner.runtimeId, result.owner.namespace])
       const previous = owners.get(key)
-      if (!previous || previous.issue && !source.issue) owners.set(key, { ...source, result })
+      if (!previous || previous.issue !== undefined && source.issue === undefined) owners.set(key, { ...source, result })
     }
     for (const { host, result: { owner, goals } } of owners.values()) {
       for (const { goalId, nodes, goalUpdatedAt } of goals) {
@@ -92,13 +93,13 @@ export function GoalActiveTickets({ demands, project, query, onOpen, onShowGoals
     try {
       await api.ui.openObjectLink(formatAmuxObjectLink({ kind: 'goal', goalId, nodeId: node.nodeId, ...owner }))
     } catch (error) {
-      setLinkIssue(error instanceof Error ? error.message : String(error))
+      setLinkIssue(presentError(error).trim() || 'Could not open the original Ticket. Try opening it again.')
     }
   }
 
   const filtered = project !== 'all' || Boolean(query.trim())
   const multiple = sources.length > 1
-  const complete = sources.every(read => read.result && !read.issue && !read.pending)
+  const complete = sources.every(read => read.result && read.issue === undefined && !read.pending)
   return <div className="goals-collection goals-collection--tickets" role="region" aria-label="Active tickets">
     <div className={multiple ? 'goals-ticket-sources' : undefined}>
       {sources.map(source => <TicketSourceStatus key={source.host.id} source={source} update={update} multiple={multiple} />)}
