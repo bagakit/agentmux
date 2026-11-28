@@ -214,6 +214,7 @@ describe('explicit managed Hook installation', () => {
         kimi: { kind: 'native', installation: 'unmanaged' },
         traex: { kind: 'none' },
         dsh: { kind: 'none' },
+        fx: { kind: 'none' },
         kiro: { kind: 'none' },
         omp: { kind: 'none' }
       })

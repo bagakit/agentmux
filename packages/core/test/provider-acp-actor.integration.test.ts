@@ -22,7 +22,10 @@ const exec = promisify(execFile)
 const entry = (relative: string) => fileURLToPath(new URL(relative, import.meta.url))
 type RecordedRequest = { pid: number; id?: number | string; method: string; params: unknown; result?: unknown }
 
-it('cannot acknowledge a prompt when the original native writer is closed', async () => {
+it.each([
+  { providerId: 'antigravity', scenario: 'the original native writer is closed' },
+  { providerId: 'fx', scenario: 'the executable speaks ACP under a different agent identity' }
+])('cannot acknowledge a prompt when $scenario', async ({ providerId, scenario }) => {
   const root = await mkdtemp(join(tmpdir(), 'acp-original-writer-'))
   const release = join(root, 'session-ready')
   const closed = join(root, 'native-input-closed')
@@ -30,14 +33,16 @@ it('cannot acknowledge a prompt when the original native writer is closed', asyn
   await writeFile(release, '')
   // The deployed owner runs from the built package. Only the native CLI is a fixture.
   const { AgentProviderRegistry: BuiltRegistry } = await import('../dist/index.js')
-  const built = new BuiltRegistry().get('antigravity')
+  const built = new BuiltRegistry().get(providerId)
   const plan = await built.prepareManagedLaunch!({
     command: entry('./fixtures/acp-run-cli.mjs'), args: [], env: {
-      ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release, ACP_RUN_CLOSE_INPUT_SIGNAL: closed
+      ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release,
+      ...(providerId === 'fx' ? { ACP_RUN_AGENT_NAME: 'another-agent' } : { ACP_RUN_CLOSE_INPUT_SIGNAL: closed })
     }
   }, 'original-writer-operation', { kind: 'create', workspacePath: root, invocationArgs: [], prompt: '', launchOptions: { interaction: 'acp' } })
   expect(JSON.parse(plan.plan.args[1]!)).toEqual({
-    command: entry('./fixtures/acp-run-cli.mjs'), args: [], cwd: root
+    command: entry('./fixtures/acp-run-cli.mjs'), args: providerId === 'fx' ? ['acp'] : [], cwd: root,
+    ...(providerId === 'fx' ? { expectedAgentName: 'fx' } : {})
   })
   const processEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_')))
   const child = spawn(plan.plan.command, plan.plan.args, { cwd: root, env: { ...processEnv, ...plan.plan.env }, stdio: ['ignore', 'ignore', 'pipe'] })
@@ -47,16 +52,21 @@ it('cannot acknowledge a prompt when the original native writer is closed', asyn
     const { actorId, lifecycleOperationId, token } = plan.nativeActor!
     const identity = { actorId, lifecycleOperationId, processId: child.pid! }
     const signal = AbortSignal.timeout(8_000)
-    await until(() => access(closed).then(() => true, () => false), Boolean, 'the original CLI has closed its stdin', 6000)
+    const wrongPeer = providerId === 'fx'
+    await until(() => access(wrongPeer ? trace : closed).then(() => true, () => false), Boolean, scenario, 6000)
       .catch(error => { throw new Error(diagnostic || error.message, { cause: error }) })
-    const original = await acpActor.inspect(identity, token, signal)
-    expect(original).toMatchObject({ state: 'ready', sessionId: 'fixture-original-acp-session' })
-    await expect(acpActor.submitPrompt(identity, token, {
+    const original = await until(() => acpActor.inspect(identity, token, signal), snapshot => snapshot.state !== 'initializing', scenario)
+    expect(original).toMatchObject(wrongPeer
+      ? { state: 'initialization-unconfirmed', stage: 'initialize' }
+      : { state: 'ready', sessionId: 'fixture-original-acp-session' })
+    const submission = acpActor.submitPrompt(identity, token, {
       sessionId: 'fixture-original-acp-session', requestId: 'acp-prompt-' + 'a'.repeat(64),
       prompt: 'a'.repeat(512 * 1024)
-    }, signal)).rejects.toMatchObject({ code: 'AGENT_ACP_ACTOR_UNCONFIRMED' })
+    }, signal)
+    if (wrongPeer) await expect(submission).resolves.toMatchObject({ outcome: 'not-applied' })
+    else await expect(submission).rejects.toMatchObject({ code: 'AGENT_ACP_ACTOR_UNCONFIRMED' })
     const requests: RecordedRequest[] = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
-    expect(requests.map(request => request.method)).toEqual(['initialize', 'session/new'])
+    expect(requests.map(request => request.method)).toEqual(wrongPeer ? ['initialize'] : ['initialize', 'session/new'])
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = once(child, 'exit')
@@ -181,6 +191,7 @@ setInterval(() => {}, 1000)
 
 it.each([
   { providerId: 'dsh', argv: ['--profile', 'acp'], selectedMode: false },
+  { providerId: 'fx', argv: ['acp'], selectedMode: false },
   { providerId: 'kiro', argv: ['acp'], selectedMode: true },
   { providerId: 'omp', argv: ['--mode', 'acp'], selectedMode: true },
   { providerId: 'grok', argv: ['--permission-mode', 'default', 'agent', 'stdio'], selectedMode: true }
@@ -198,7 +209,8 @@ it.each([
     expect(catalog.find(item => item.id === providerId)).toMatchObject({ acpStrategy: { kind: 'adapter' } })
     await core.configureHostExecutor({ executorId: providerId, config: {
       providerId, label: providerId, command: entry('./fixtures/acp-run-cli.mjs'), args: [],
-      env: { ACP_RUN_EXPECTED_ARGS: JSON.stringify(argv), ACP_RUN_INVOCATION: invocation, ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release,
+      env: { ACP_RUN_EXPECTED_ARGS: JSON.stringify(argv), ...(providerId === 'fx' ? { ACP_RUN_AGENT_NAME: providerId } : {}),
+        ACP_RUN_INVOCATION: invocation, ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release,
         ACP_RUN_RESUME_RELEASE: release }, injectAgentMuxGuide: false
     } })
     const state = await new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json')).read()
@@ -252,7 +264,9 @@ it.each([
     expect(requests.map(request => request.method)).toEqual(['initialize', 'session/new', 'session/prompt', 'client-response', 'initialize', 'session/resume'])
     expect(admitted?.admission?.native).toMatchObject({ requestId: requests[2]!.id })
     expect(requests[2]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session',
-      prompt: [{ type: 'text', text: 'Original native permission diagnostic' }] })
+      prompt: [{ type: 'text', text: expect.any(String) }] })
+    expect(parseAgentMuxMessageFrame((requests[2]!.params as { prompt: { text: string }[] }).prompt[0]!.text))
+      .toMatchObject({ body: 'Original native permission diagnostic', declaredHumanMessageId: expect.any(String) })
     expect(requests[5]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session', cwd: scope.root })
   } finally {
     try {

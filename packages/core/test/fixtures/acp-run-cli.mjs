@@ -42,6 +42,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   appendFileSync(process.env.ACP_RUN_TRACE, JSON.stringify({ pid: process.pid, id, method: method ?? 'client-response', params, result, error }) + '\n')
   const reply = result => send({ id, result })
   if (method === 'initialize') reply({ protocolVersion: background ? 2 : 1,
+    ...(process.env.ACP_RUN_AGENT_NAME ? { agentInfo: { name: process.env.ACP_RUN_AGENT_NAME, version: '1' } } : {}),
     ...(background ? { agentInfo: { name: 'antigravity-acp', version: 'agy_acp_server_1.1.1' } } : {}),
     agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} },
     ...(process.env.ACP_RUN_IMAGES === 'enabled' ? { promptCapabilities: { image: true } } : {}) } })

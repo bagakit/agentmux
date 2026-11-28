@@ -15,14 +15,14 @@ it('observes the exact saved ACP invocation through built CLI, typed RPC and the
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
   try {
     const trace = join(scope.root, 'acp-requests.ndjson')
-    const register = async (scenario: string) => await rpc.call('settings.executors.register', {
+    const register = async (scenario: string, providerId = 'antigravity', agentName?: string) => await rpc.call('settings.executors.register', {
       hostId: 'local', executorId: `acp-${scenario}`, input: { config: {
-        label: `ACP ${scenario}`, providerId: 'antigravity', command: entry('./fixtures/acp-probe-cli.mjs'),
-        args: [scenario], env: { ACP_PROBE_TRACE: trace }, injectAgentMuxGuide: false
+        label: `ACP ${scenario}`, providerId, command: entry('./fixtures/acp-probe-cli.mjs'),
+        args: [scenario], env: { ACP_PROBE_TRACE: trace, ...(agentName ? { ACP_PROBE_AGENT_NAME: agentName } : {}) }, injectAgentMuxGuide: false
       } }
     })
-    const target = async (scenario: string) => {
-      const registered = await register(scenario)
+    const target = async (scenario: string, providerId?: string, agentName?: string) => {
+      const registered = await register(scenario, providerId, agentName)
       return { hostId: 'local', runtimeId: registered.runtimeId, executorId: registered.executor.executorId,
         configRevision: registered.executor.configRevision, workspacePath: scope.root }
     }
@@ -73,6 +73,16 @@ it('observes the exact saved ACP invocation through built CLI, typed RPC and the
       { scenario, cwd, method: 'initialize', params: initialize },
       ...(['no-list', 'other-v1-shape-two', 'v2-shape'].includes(scenario) ? [] : [{ scenario, cwd, method: 'session/list', params: { cwd: scope.root } }])
     ]))
+    const beforeFx = (await calls()).length
+    for (const peer of [undefined, 'other-agent']) {
+      await expect(rpc.call('agent.provider.probe', await target('wrong-peer-' + (peer ?? 'missing'), 'fx', peer))).resolves.toMatchObject({
+        handshake: null, service: { state: 'unconfirmed', stage: 'initialize', reason: 'incompatible-protocol' }
+      })
+    }
+    await expect(rpc.call('agent.provider.probe', await target('ready-fx', 'fx', 'fx'))).resolves.toMatchObject({
+      providerId: 'fx', handshake, service: { state: 'ready', stage: 'session/list' }
+    })
+    expect((await calls()).slice(beforeFx).map(call => call.method)).toEqual(['initialize', 'initialize', 'initialize', 'session/list'])
   } finally {
     await rpc.dispose()
     await scope.cleanup()

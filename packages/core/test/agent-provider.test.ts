@@ -129,7 +129,7 @@ describe('built-in agent providers', () => {
         hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'none',
         replyCorrelation: 'none'
       },
-      ...[['dsh', 'dsh'], ['kiro', 'kiro-cli'], ['omp', 'omp']].map(([id, executable]) => ({
+      ...[['dsh', 'dsh'], ['fx', 'fx'], ['kiro', 'kiro-cli'], ['omp', 'omp']].map(([id, executable]) => ({
         id, executable, expectedProcess: executable, promptDelivery: 'post-launch-only',
         readySignal: 'foreground-process', hook: 'none', permission: 'none',
         resume: 'provider-native', acp: 'adapter', replyCorrelation: 'none'
