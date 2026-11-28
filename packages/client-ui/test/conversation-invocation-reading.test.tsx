@@ -194,8 +194,10 @@ it.each(['focus', 'selection'])('late confirmed membership retains the same prot
 
 it('the actual Desktop Activity consumer renders the same grouped deferred originals', async () => {
   const f = await fixture(), { host, render } = surface(true)
-  await f.read(true)
-  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(input => f.client.readAgentConversation(input))
+  const read = (input: Parameters<typeof f.client.readAgentConversation>[0]) => f.client.readAgentConversation(input)
+  // Start the disclosure exercise once its original source has opened.
+  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(input =>
+    input.processDetails === 'outline' && !input.cursor && !input.view ? settledConversationOpening(read, input) : read(input))
   vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(input => f.client.readConversationChanges(input))
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation((input, listener) => f.client.observeConversation(input, listener))
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(input => f.client.releaseConversationView(input))
