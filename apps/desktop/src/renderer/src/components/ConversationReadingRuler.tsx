@@ -38,7 +38,10 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
   const scale = ruler.scale
   const visibleRange = useMemo(() => {
     const from = ruler.items.findIndex(record => visible.has(record.id))
-    return from < 0 ? null : { from, to: ruler.items.findLastIndex(record => visible.has(record.id)) }
+    if (from < 0) return null
+    let to = ruler.items.length - 1
+    while (to > from && !visible.has(ruler.items[to]!.id)) to--
+    return { from, to }
   }, [ruler.items, visible])
   const band = rulerBand(scale, visibleRange)
   // Retain confirmed DOM visibility through observation handoff, never message bodies.
