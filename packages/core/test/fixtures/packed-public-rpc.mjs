@@ -4,7 +4,7 @@ import { AgentMuxControlServer, AgentMuxRpcLines, agentPromptCondition, connectL
 import { focusFacts } from './desktop-focus-facts.ts'
 
 /** Original packed consumer Desktop fixture; Core remains the public RPC business owner. */
-export async function startPackedPublicControl({ codex, fakeCodex, coreClients, path, connectCore = connectLocalAgentMux, disposeCore = client => client.dispose() }) {
+export async function startPackedPublicControl({ codex, fakeCodex, nativeRecordEnv, coreClients, path, connectCore = connectLocalAgentMux, disposeCore = client => client.dispose() }) {
 const controlRequests = []
 let ambiguous = false
 const agentRegion = {
@@ -125,7 +125,8 @@ const controlServer = new AgentMuxControlServer({
         return { operation: request.operation, agentSessionId: targetId }
       }
       if (request.operation === 'resume') {
-        const session = await controlClient.resumeAgent({ agentSessionId: targetId, operationId: request.requestId, prompt: request.text, commandOverride: fakeCodex })
+        const session = await controlClient.resumeAgent({ agentSessionId: targetId, operationId: request.requestId, prompt: request.text, commandOverride: fakeCodex,
+          ...(targetId === codex.agentSessionId && nativeRecordEnv ? { env: nativeRecordEnv } : {}) })
         return { operation: request.operation, agentSessionId: targetId, runId: session.run.runId }
       }
       if (request.operation === 'stop') {

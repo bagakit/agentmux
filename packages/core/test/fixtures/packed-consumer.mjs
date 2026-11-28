@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -505,6 +505,11 @@ const cli = async (args, env = {}) => await execFileAsync(agentmuxCli, [
 assert.ok(process.env.AGENTMUX_RUNTIME_DIRECTORY)
 const capabilityRoot = await mkdtemp(join(process.env.AGENTMUX_RUNTIME_DIRECTORY, 'cap-'))
 const capabilityReceiptPath = join(capabilityRoot, 'managed.json')
+const nativeRecordEnv = {
+  AGENTMUX_FAKE_NATIVE_RECORD: '1',
+  AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: join(capabilityRoot, 'native'),
+  AGENTMUX_FAKE_NATIVE_PRESERVE: '1'
+}
 let codexFirst = await connectLocalAgentMux()
 const codexFirstEvents = []
 const codexTimelinePublicationSnapshots = []
@@ -527,6 +532,7 @@ const codex = await codexFirst.createAgent({
   env: {
     AGENTMUX_FAKE_PROMPT_RENDER_MODE: 'historical-match',
     AGENTMUX_FAKE_CAPABILITY_RECEIPT: capabilityReceiptPath,
+    ...nativeRecordEnv,
     AGENTMUX_FAKE_PERMISSION_REQUEST: '1'
   }
 })
@@ -555,6 +561,22 @@ await waitFor('Codex native Hook identity', () => (
     event.type === 'agent-status' && event.agentSessionId === codex.agentSessionId && event.state === 'waiting'
   ))
 ))
+const originalNative = { kind: 'provider', providerId: 'codex', sessionId: 'native-' + codex.agentSessionId,
+  transcriptPath: realpathSync(join(nativeRecordEnv.AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY, `rollout-${codex.agentSessionId}.jsonl`)) }
+function verifyNativeSource(client, run, prior) {
+  const current = client.agentSession(codex.agentSessionId)
+  assert.deepEqual(current.nativeHandle, originalNative)
+  assert.equal(current.run.runId, run.runId)
+  assert.equal(current.hookReceipt?.run.runId, run.runId)
+  assert.equal(current.hookReceipt.subject?.kind, 'main')
+  assert.equal(current.hookReceipt.subject.nativeSessionId, originalNative.sessionId)
+  if (prior) {
+    const bytes = readFileSync(originalNative.transcriptPath)
+    assert.ok(prior.length > 0 && bytes.length > prior.length && bytes.subarray(0, prior.length).equals(prior),
+      'The resumed CLI appends to the same native record without replacing original bytes')
+  }
+}
+verifyNativeSource(codexFirst, codex.run)
 const initialInteraction = codexFirst.agentSession(codex.agentSessionId).pendingInteraction?.request
 assert.equal(initialInteraction?.kind, 'permission')
 assert.equal(codexFirstEvents.some((event) => (
@@ -637,7 +659,7 @@ await codexFirst.dispose()
 codexFirst = null
 
 let packedControlClient = await connectLocalAgentMux()
-const packedHost = await startPackedPublicControl({ codex, fakeCodex,
+const packedHost = await startPackedPublicControl({ codex, fakeCodex, nativeRecordEnv,
   coreClients: () => packedControlClient ? [{ hostId: 'local', client: packedControlClient }] : [],
   connectCore: async () => packedControlClient,
   // Both RPC and Desktop control borrow this client; the phase owns its disposal.
@@ -829,17 +851,20 @@ const continuityClient = await connectLocalAgentMux()
 packedControlClient = continuityClient
 const continuityContender = await connectLocalAgentMux()
 const continuityTimelineBefore = await continuityClient.sessionTimeline(codex.agentSessionId)
+const beforeContinuity = readFileSync(originalNative.transcriptPath)
 const continuityResults = await Promise.all([
   continuityContender.ensureAgentContinuity({
     agentSessionId: codex.agentSessionId,
     expectedRun: codex.run,
     operationId: 'packed-continuity-owner',
+    env: nativeRecordEnv,
     commandOverride: fakeCodex
   }),
   continuityClient.ensureAgentContinuity({
     agentSessionId: codex.agentSessionId,
     expectedRun: codex.run,
     operationId: 'packed-continuity-contender',
+    env: nativeRecordEnv,
     commandOverride: fakeCodex
   })
 ])
@@ -865,6 +890,7 @@ await assert.rejects(
     agentSessionId: codex.agentSessionId,
     expectedRun: continuityResumed.run,
     operationId: 'packed-continuity-transport-error',
+    env: nativeRecordEnv,
     commandOverride: fakeCodex
   }),
   (error) => error?.code === 'CTXMUX_DISCONNECTED'
@@ -887,6 +913,7 @@ await waitFor('promptless continuity readiness', () => (
   continuityClient.agentSession(codex.agentSessionId).terminalPromptReadiness?.source === 'native-stop' &&
   continuityClient.agentSession(codex.agentSessionId).terminalPromptReadiness?.readyThroughByte !== undefined
 ))
+verifyNativeSource(continuityClient, continuityResumed.run, beforeContinuity)
 const continuityTimelineAfter = await continuityClient.sessionTimeline(codex.agentSessionId)
 assert.deepEqual(
   continuityTimelineAfter.items.filter((item) => item.kind === 'user_message').map((item) => item.content),
@@ -902,6 +929,7 @@ await continuityClient.submitAgentPrompt({
 await waitFor('promptless continuity Run exit', async () => (
   (await continuityClient.statusAgent(codex.agentSessionId)).run.state === 'exited'
 ))
+const beforeRollback = readFileSync(originalNative.transcriptPath)
 await continuityClient.dispose()
 await continuityContender.dispose()
 packedControlClient = null
@@ -943,6 +971,7 @@ try {
     agentSessionId: codex.agentSessionId,
     expectedRun: continuityResumed.run,
     operationId: 'packed-continuity-resume-commit-failure',
+    env: nativeRecordEnv,
     commandOverride: fakeCodex
   })
 } catch (error) {
@@ -976,6 +1005,7 @@ const resumed = codexThird.agentSession(codex.agentSessionId)
 assert.equal(resumeResult.result.runId, resumed.run.runId)
 assert.equal(resumed.agentSessionId, codex.agentSessionId)
 assert.notEqual(resumed.run.runId, codex.run.runId)
+assert.notEqual(resumed.run.runId, continuityResumed.run.runId)
 assert.deepEqual(resumed.terminalHandshake?.inputByteRange, { startByte: 0, endByte: 5 })
 assert.equal(resumed.terminalHandshake?.acknowledged, true)
 assert.equal(codexThird.agentSessions().length, 1)
@@ -988,6 +1018,7 @@ await waitFor('native resume argv prompt', () => (
 await waitFor('resumed Codex Hook receipt', () => (
   codexThird.agentSession(resumed.agentSessionId).hookReceipt?.run.runId === resumed.run.runId
 ))
+verifyNativeSource(codexThird, resumed.run, beforeRollback)
 const resumedTimeline = await codexThird.sessionTimeline(resumed.agentSessionId)
 assert.equal(resumedTimeline.agentSessionId, codex.agentSessionId)
 assert.ok(resumedTimeline.revision > timelineAfterSubmittedPrompt.revision)
