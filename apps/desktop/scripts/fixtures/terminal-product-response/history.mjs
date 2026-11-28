@@ -30,7 +30,8 @@ export async function contendWithProviderReads(clients, discovery, nativeSession
   const observed = { method: 'agent.native.history', readers: [] }
   let running = true
   const readLoop = async (client, reader) => {
-    let cursor, seen = new Set()
+    let cursor
+    const seen = new Set(), cursors = new Set()
     while (running) {
       const started = performance.now()
       const page = await client.call('agent.native.history', { ...params, ...(cursor ? { cursor } : {}) })
@@ -41,12 +42,15 @@ export async function contendWithProviderReads(clients, discovery, nativeSession
         seen.add(item.id)
       }
       reader.items += page.items.length
-      if (page.nextCursor) assert.notEqual(page.nextCursor, cursor, 'Original history cursor did not advance')
       cursor = page.nextCursor
-      if (!cursor) {
+      if (cursor) {
+        assert.ok(!cursors.has(cursor), 'Original history cursor did not advance')
+        cursors.add(cursor)
+      } else {
         assert.equal(seen.size, recordCount, 'Original history walk omitted a record')
         reader.completePasses++
-        seen = new Set()
+        seen.clear()
+        cursors.clear()
       }
     }
   }

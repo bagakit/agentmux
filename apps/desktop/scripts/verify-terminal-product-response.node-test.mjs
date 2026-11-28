@@ -95,18 +95,22 @@ test('requires each public history reader to advance between interior keys', asy
   assert.throws(() => verifyKeyboardLoad(empty), /Expected the same public history readers/)
 })
 
-test('rejects a stalled original history cursor even when the first page had records', async () => {
-  const source = { nativeHandle: { sessionId: 'original' } }
-  const stalled = Promise.withResolvers()
-  const client = { async call(method, params) {
-    if (method === 'agent.native.ls') return { sessions: [{ source }] }
-    assert.equal(method, 'agent.native.history')
-    if (!params.cursor) return { items: [{ id: 'a' }], nextCursor: 'next' }
-    stalled.resolve()
-    return { items: [], nextCursor: params.cursor }
-  } }
-  await assert.rejects(contendWithProviderReads([client], {}, 'original', () => stalled.promise), /cursor did not advance/)
-})
+for (const path of [['a', 'a'], ['a', 'b', 'a']]) {
+  test('rejects repeated history cursors within one walk: ' + path.join(' → '), async () => {
+    const source = { nativeHandle: { sessionId: 'original' } }
+    const stalled = Promise.withResolvers()
+    let index = 0
+    const client = { async call(method, params) {
+      if (method === 'agent.native.ls') return { sessions: [{ source }] }
+      assert.equal(method, 'agent.native.history')
+      assert.equal(params.cursor, path[index - 1])
+      const nextCursor = path[index++]
+      if (index === path.length) stalled.resolve()
+      return { items: params.cursor ? [] : [{ id: 'first' }], nextCursor }
+    } }
+    await assert.rejects(contendWithProviderReads([client], {}, 'original', () => stalled.promise), /cursor did not advance/)
+  })
+}
 
 test('runs the real loopback stream during the keyboard burst without waiting for background status on the key path', async () => {
   const chat = await startChatFixture(process.execPath, 'unused-test-executor-home')
