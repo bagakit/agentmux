@@ -61,7 +61,7 @@ it('records Focus card and Space Tab clicks against the same original workface w
  expect(focus).toMatchObject({ source: 'focus-card-click', mode: 'terminal',
   target: { displayWorkspaceId: workspace.id, groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region', presentationId: 'focus-workbench' },
   actionResult: 'returned', selectedSource: 'selection-owner', selectedMs: expect.any(Number),
-  placedMs: expect.any(Number), terminalMs: null, frameMs: null, inputReadyMs: null, eventAtMonoMs: null })
+  placedMs: expect.any(Number), terminalVisibleMs: null, terminalMs: null, frameMs: null, inputReadyMs: null, eventAtMonoMs: null })
  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
  const space = document.querySelector<HTMLButtonElement>('.surface-navigation button[aria-label^="Space:"]')!
  expect(space).toBeTruthy()

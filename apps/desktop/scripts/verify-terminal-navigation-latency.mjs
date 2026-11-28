@@ -29,4 +29,6 @@ const mutants = ['button-disconnected', 'placement-disconnected', 'terminal-disc
 for (const mutant of mutants) run('mutation-' + mutant, mutant === 'terminal-disconnected' ? terminal
   : [...args, 'apps/desktop/test/tab-switch-observation.test.ts', 'apps/desktop/test/tab-switch-mounted.test.tsx'], mutant)
 run('mutation-focus-card-disconnected', clickRoutes, 'focus-card-disconnected')
-writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ passed: true, mutants: [...mutants, 'focus-card-disconnected'] }, null, 2) + '\n')
+run('mutation-terminal-visibility-disconnected', [...args, 'apps/desktop/test/tab-switch-observation.test.ts'], 'terminal-visibility-disconnected')
+writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ passed: true,
+  mutants: [...mutants, 'focus-card-disconnected', 'terminal-visibility-disconnected'] }, null, 2) + '\n')

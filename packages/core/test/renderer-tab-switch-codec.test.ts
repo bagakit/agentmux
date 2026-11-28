@@ -29,7 +29,7 @@ const decoders = [
 function switchFixture(): RendererTabSwitchCost {
   return { id: 1, source: 'tab-click', target: { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region', presentationId: 'space' },
     elapsedMs: 35, pendingStage: null,
-    handlerAt: fixtureEpoch(1, 42496, 882), eventAtMonoMs: 87.5, handlerStartMonoMs: 100, actionEndedMs: 2, actionResult: 'returned', selectedSource: 'layout-effect', inputDelayMs: 12.5, selectedMs: 1, placedMs: 3, terminalMs: 4, inputReadyMs: 35, frameMs: 21.5,
+    handlerAt: fixtureEpoch(1, 42496, 882), eventAtMonoMs: 87.5, handlerStartMonoMs: 100, actionEndedMs: 2, actionResult: 'returned', selectedSource: 'layout-effect', inputDelayMs: 12.5, selectedMs: 1, placedMs: 3, terminalVisibleMs: 3.5, terminalMs: 4, inputReadyMs: 35, frameMs: 21.5,
     state: 'observed', mode: 'terminal', terminal: { sessionId: 'session', runId: 'run', readySinceAt: fixtureEpoch(1, 38117, 446),
       visible: true, revealed: true, liveReady: true, acceptsInput: true, readOnly: false, replaying: false } }
 }
@@ -54,9 +54,9 @@ describe.each(decoders)('$name tab-switch records', ({ parse }) => {
     const tabSwitches: RendererTabSwitchCost[] = [
       { ...record, state: 'pending', mode: 'unknown', terminal: null,
         pendingStage: 'selection',
-        inputDelayMs: null, eventAtMonoMs: null, selectedMs: null, selectedSource: null, actionEndedMs: null, actionResult: null, placedMs: null, terminalMs: null, inputReadyMs: null, frameMs: null },
-      { ...record, id: 2, state: 'superseded', mode: 'activity', terminal: null, terminalMs: null, inputReadyMs: null, frameMs: null },
-      { ...record, id: 3, state: 'observed', mode: 'other', terminal: null, terminalMs: null, inputReadyMs: null },
+        inputDelayMs: null, eventAtMonoMs: null, selectedMs: null, selectedSource: null, actionEndedMs: null, actionResult: null, placedMs: null, terminalVisibleMs: null, terminalMs: null, inputReadyMs: null, frameMs: null },
+      { ...record, id: 2, state: 'superseded', mode: 'activity', terminal: null, terminalVisibleMs: null, terminalMs: null, inputReadyMs: null, frameMs: null },
+      { ...record, id: 3, state: 'observed', mode: 'other', terminal: null, terminalVisibleMs: null, terminalMs: null, inputReadyMs: null },
       { ...record, id: 4, inputReadyMs: null, terminal: { ...record.terminal!, acceptsInput: false, readOnly: true, readySinceAt: null } }
     ]
     expect(parse({ ...performanceFixture(), tabSwitches }).tabSwitches).toEqual(tabSwitches)
@@ -74,7 +74,7 @@ describe.each(decoders)('$name tab-switch records', ({ parse }) => {
   })
 
   it.each([Number.NaN, Number.POSITIVE_INFINITY, -1])('rejects invalid timestamp or elapsed duration %s', invalid => {
-    for (const field of ['elapsedMs', 'handlerAt', 'eventAtMonoMs', 'handlerStartMonoMs', 'actionEndedMs', 'inputDelayMs', 'selectedMs', 'placedMs', 'terminalMs', 'inputReadyMs', 'frameMs'] as const) {
+    for (const field of ['elapsedMs', 'handlerAt', 'eventAtMonoMs', 'handlerStartMonoMs', 'actionEndedMs', 'inputDelayMs', 'selectedMs', 'placedMs', 'terminalVisibleMs', 'terminalMs', 'inputReadyMs', 'frameMs'] as const) {
       expect(() => parse({ ...performanceFixture(), tabSwitches: [{ ...switchFixture(), [field]: invalid }] })).toThrow()
     }
     expect(() => parse({ ...performanceFixture(), tabSwitches: [{ ...switchFixture(),
