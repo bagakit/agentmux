@@ -1,7 +1,7 @@
 import type { AgentMuxSpatialStateStore } from './spatial-state.js'
 import { spatialAgentOpenRecord, spatialAgentAssociationRecord } from './spatial-agent-open-contract.js'
 import type { SpaceSnapshot } from './space-authority.js'
-import type { SpaceSessionOccurrence } from './space-sessions.js'
+import { spaceSessionExecutionRuntime, type SpaceSessionOccurrence } from './space-sessions.js'
 import type { SpaceSessionSource, SpaceSessionReadSource, SpaceSessionAssociationIssue } from './space-session-owner.js'
 
 /** Only exact related admission IDs are read. The source's opaque resources,
@@ -31,7 +31,7 @@ export async function readSpaceSessionSources(store: AgentMuxSpatialStateStore, 
         return unresolved('SPACE_SESSION_REFERENCE_UNAVAILABLE', 'This original external association could not be read. Keep its Region and L; neighboring Session observations remain available.')
       }
     }
-    const hostId = region.execution?.hostId ?? null, runtimeId = region.execution?.runtimeId ?? (hostId === 'local' ? snapshot.source.runtimeId : null)
+    const hostId = region.execution?.hostId ?? null, runtimeId = spaceSessionExecutionRuntime(snapshot.source.runtimeId, region.execution) ?? null
     const member = { hostId, runtimeId, agentSessionId: region.agentSessionId! }, tab = tabs.get(region.tabId), zone = tab?.zoneId ? zones.get(tab.zoneId) : undefined
     const occurrence: SpaceSessionOccurrence = { regionId: region.regionId, ...(region.creationOperationId ? { creationOperationId: region.creationOperationId } : {}),
       projectRuntimeId: zone?.hostId === 'local' && bound.has(zone.zoneId) ? snapshot.source.runtimeId : null,

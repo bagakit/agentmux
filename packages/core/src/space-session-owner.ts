@@ -1,7 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import type { SpaceAuthorityOwner } from './space-authority-owner.js'
 import { applySpaceChange, type SpaceSnapshot, type SpaceAuthoritySource } from './space-authority.js'
-import { spaceSessionMemberKey, type SpaceSessionMember, type SpaceSessionOccurrence, type SpaceSessionsOpening, type SpaceSessionsObservation } from './space-sessions.js'
+import { spaceSessionExecutionRuntime, spaceSessionMemberKey, type SpaceSessionMember, type SpaceSessionOccurrence, type SpaceSessionsOpening, type SpaceSessionsObservation } from './space-sessions.js'
 import type { AdoptedHostRoute } from './host-route.js'
 import type { AgentMuxHostedClient } from './hosted-client-contract.js'
 import type { AgentMuxClientEvent } from './types.js'
@@ -98,7 +98,7 @@ export async function observeSpaceSessions(ports: Ports, reference: SpaceSnapsho
     // Invalidate removed/rebound members synchronously, before the optional
     // original-admission IO. A late D event cannot acquire the new B revision.
     const active = new Set(snapshot.scope.regions.flatMap(region => region.kind === 'agent' && region.agentSessionId ? [spaceSessionMemberKey({
-      hostId: region.execution?.hostId ?? null, runtimeId: region.execution?.runtimeId ?? (region.execution?.hostId === 'local' ? snapshot.source.runtimeId : null),
+      hostId: region.execution?.hostId ?? null, runtimeId: spaceSessionExecutionRuntime(snapshot.source.runtimeId, region.execution) ?? null,
       agentSessionId: region.agentSessionId })] : []))
     for (const group of [...groups.values()]) if (group.sources.some(source => !active.has(spaceSessionMemberKey(source.member)))) stop(group)
     const cut = snapshot, sources = await ports.sources(snapshot)

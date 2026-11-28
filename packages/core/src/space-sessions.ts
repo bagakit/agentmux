@@ -15,6 +15,10 @@ export type SpaceSessionOccurrence = {
   executionRoute: { kind: 'same' } | { kind: 'adopted'; route: import('./host-route.js').AdoptedHostRoute } | { kind: 'unconfirmed' }
 }
 export type SpaceSessionMember = { hostId: string | null; runtimeId: string | null; agentSessionId: string }
+/** Resolve only in the answering Space owner's namespace. An absent execution is never local. */
+export function spaceSessionExecutionRuntime(sourceRuntimeId: string, execution: { hostId: string; runtimeId?: string } | null | undefined): string | undefined {
+  return execution?.runtimeId ?? (execution?.hostId === 'local' ? sourceRuntimeId : undefined)
+}
 export const spaceSessionMemberKey = (member: SpaceSessionMember) => JSON.stringify([member.runtimeId, member.hostId, member.agentSessionId])
 export type SpaceSessionState =
   | { status: 'pending' }

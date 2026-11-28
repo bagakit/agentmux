@@ -1,6 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxSpatialStateStore } from './spatial-state.js'
 import type { SpaceMemberIdentity, SpaceMemberTarget } from './space-member.js'
+import { spaceSessionExecutionRuntime } from './space-sessions.js'
 import type { AdoptedHostRoute } from './host-route.js'
 export type ResolvedSpaceMember = { hostId: string; runtimeId: string; createOperationId?: string; adoptedRoute?: AdoptedHostRoute }
 export type ResolvedSpaceMemberIdentity = { tabId: string } & ({ kind: 'execution'; execution: ResolvedSpaceMember } | { kind: 'external' })
@@ -31,7 +32,7 @@ export async function resolveSpaceMemberIdentity(store: AgentMuxSpatialStateStor
   if (!member || member.region.kind !== 'agent' || member.region.agentSessionId !== target.agentSessionId) throw new AgentMuxError(
     'This Region is no longer a member of the selected original Space and Session. No other Session was substituted.', 'SPACE_MEMBER_NOT_FOUND')
   const { region, zone, admission } = member, hostId = region.execution?.hostId
-  const runtimeId = region.execution?.runtimeId ?? (hostId === 'local' ? target.reference.runtimeId : undefined)
+  const runtimeId = spaceSessionExecutionRuntime(target.reference.runtimeId, region.execution)
   if (!hostId || runtimeId !== target.runtimeId) throw new AgentMuxError('The original member execution identity is unconfirmed or changed. Its Session and original controls are retained.', 'SPACE_MEMBER_TARGET_MISMATCH')
   if (hostId === 'local' && runtimeId === target.reference.runtimeId) return { kind: 'execution', tabId: region.tabId, execution: { hostId, runtimeId } }
   if (!admission || !region.creationOperationId || admission.requestId !== region.creationOperationId || admission.agentSessionId !== target.agentSessionId ||
