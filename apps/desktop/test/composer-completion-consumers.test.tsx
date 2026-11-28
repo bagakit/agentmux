@@ -141,7 +141,7 @@ it('Launcher consumes the same configured skill and Agent menu without starting 
   await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   await text('left %rev right', 'left %rev'.length)
   await choose(button => button.textContent?.includes('Original project skill') ?? false)
-  expect(api.ui.listWorkspaceSkills).toHaveBeenCalledWith('workspace', 'codex')
+  expect(api.ui.listWorkspaceSkills).toHaveBeenCalledWith('workspace', expect.objectContaining({ hostId: 'local', providerId: 'codex', executorId: 'codex' }))
   expect(editor().getText()).toContain('review')
   await text('launch @Review later', 'launch @Review'.length)
   await choose(button => button.textContent?.includes('peer-one') ?? false)

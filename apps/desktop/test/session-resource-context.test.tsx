@@ -1,5 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Editor } from '@tiptap/core'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fixturePath } from '../../../test/fixture-values.mjs'
@@ -15,6 +18,8 @@ import { createSessionProjectFileContextSelector } from '../src/renderer/src/lib
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { sessionResourceContext } from '../src/renderer/src/lib/session-resource-context'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
+import { registerLauncherSkillsIpc } from '../src/main/launcher-skills'
+import { AgentMuxRpcService, type AgentMuxRpcCoreClient } from '../../../packages/core/src/public-rpc-service'
 
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 const dom = composerDOM()
@@ -120,19 +125,57 @@ it('image selection still uploads to the original local Session when its project
 
 it('Launcher files use project A while prestart Skills use independently selected runtime B', async () => {
   const { runtime, resource } = seed('local', 'remote')
+  const workspacePath = await mkdtemp(join(tmpdir(), 'am-launch-skills-'))
+  const skillPath = join(workspacePath, '.fixture-skills', 'review', 'SKILL.md')
+  await mkdir(join(workspacePath, '.fixture-skills', 'review'), { recursive: true })
+  await writeFile(skillPath, '---\nname: review\ndescription: Runtime skill from B\n---\n')
+  const nativeExecutor = { executorId: 'codex', providerId: 'codex', label: 'Codex', command: 'codex', source: 'registered', configRevision: 'runtime-revision', availability: 'available' } as const
+  const readB = vi.fn(async () => ({ runtimeId: 'original-runtime', executors: [nativeExecutor] }))
+  const localRead = vi.fn(async () => ({ runtimeId: 'display-runtime', executors: [nativeExecutor] }))
+  const coreB = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: {
+    listHostExecutors: readB, catalog: () => [{ id: 'codex', composer: { skillRoots: ['.fixture-skills'] } }]
+  } as unknown as AgentMuxRpcCoreClient['client'] }] })
+  const clientA = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: {
+    listHostExecutors: localRead, catalog: () => [{ id: 'codex', composer: { skillRoots: ['.fixture-skills'] } }]
+  } as unknown as AgentMuxRpcCoreClient['client'] }, { hostId: 'remote', client: {
+    forwardRpc: coreB.call.bind(coreB)
+  } as unknown as AgentMuxRpcCoreClient['client'] }] })
+  const preview: Parameters<typeof registerLauncherSkillsIpc>[0]['preview'] = input => clientA.call('skill.preview', input, { principal: { kind: 'user', id: 'launcher-test' } })
+  registerLauncherSkillsIpc({ workspaces: () => useAppStore.getState().config!.workspaces, preview,
+    handle: (channel, run) => {
+      expect(channel).toBe('ui:listWorkspaceSkills')
+      vi.mocked(api.ui.listWorkspaceSkills).mockImplementation((id, selection) => run({} as never, id, selection))
+    } })
   const launch = vi.spyOn(useAppStore.getState(), 'launchAgent').mockResolvedValue()
   useLauncherState.setState({ sections: { resource: { agents: 'expanded', terminal: 'hidden' } } })
-  useAppStore.setState({ activeWorkspaceId: resource.id,
+  useAppStore.setState({ activeWorkspaceId: resource.id, config: { ...useAppStore.getState().config!, workspaces: [resource, { ...runtime, path: workspacePath }] },
     tabs: { launcher: createWorkbenchTab('launcher', { kind: 'launcher', regionId: 'region', workspaceId: resource.id, agentWorkspaceId: runtime.id,
       agentExecutor: { hostId: runtime.hostId, executorId: 'codex', executorRevision: 'runtime-revision' } }) },
     hostExecutorInventories: { remote: { state: 'ready', input: useAppStore.getState().config!.hosts.find(host => host.id === runtime.hostId)!, observedAt: 1,
-      result: { routeHostId: runtime.hostId, runtimeId: 'original-runtime', executors: [{ executorId: 'codex', providerId: 'codex', label: 'Codex', command: 'codex', source: 'registered', configRevision: 'runtime-revision', availability: 'available' }] } } } })
-  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
-  await text('@correct')
-  await wait(() => expect(api.files.readDirectory).toHaveBeenCalledWith(resource.id, ''))
-  await text('$rev')
-  await wait(() => expect(api.ui.listWorkspaceSkills).toHaveBeenCalledWith(runtime.id, 'codex'))
-  expect(launch).not.toHaveBeenCalled()
+      result: { routeHostId: runtime.hostId, runtimeId: 'original-runtime', executors: [nativeExecutor] } } } })
+  try {
+    await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+    await text('@correct')
+    await wait(() => expect(api.files.readDirectory).toHaveBeenCalledWith(resource.id, ''))
+    await text('$rev')
+    await wait(() => expect(document.querySelector('.composer__suggestions')?.textContent).toContain('Runtime skill from B'))
+    expect(readB).toHaveBeenCalledExactlyOnceWith({ executorId: 'codex', refresh: false })
+    expect(localRead).not.toHaveBeenCalled()
+    expect(launch).not.toHaveBeenCalled()
+    await expect(preview({ hostId: 'remote', executorId: 'codex', workspacePath, executorRevision: 'old' })).rejects.toMatchObject({ code: 'EXECUTOR_UNKNOWN' })
+    await expect(preview({ hostId: 'remote', executorId: 'codex', workspacePath, expectedRuntimeId: 'display-runtime' })).rejects.toMatchObject({ code: 'RUNTIME_OWNER_MISMATCH' })
+    readB.mockRejectedValueOnce(Error('Original execution Host unavailable'))
+    await text('Keep original draft')
+    await dom.click('[aria-label="Choose a skill"]')
+    await wait(() => expect(document.body.textContent).toContain('Original execution Host unavailable'))
+    expect(dom.draft('region')).toBe('Keep original draft')
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await dom.click('.launcher-launch-button')
+    expect(launch).toHaveBeenCalledOnce()
+    expect(launch.mock.calls[0]?.[1]).toBe('Keep original draft')
+  } finally {
+    await clientA.dispose(); await coreB.dispose(); await rm(workspacePath, { recursive: true, force: true })
+  }
 })
 
 it('duplicate exact registrations require the original selected owner instead of an arbitrary first match', () => {

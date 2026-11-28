@@ -316,7 +316,10 @@ it('switching Provider removes the old Retry and discovers skills for the new Pr
   await selectClaude()
   expect(failure()).toBeNull()
   await openSkills()
-  expect(discover.mock.calls).toEqual([['workspace', 'codex'], ['workspace', 'claude']])
+  expect(discover.mock.calls).toEqual([
+    ['workspace', expect.objectContaining({ providerId: 'codex', executorId: 'codex' })],
+    ['workspace', expect.objectContaining({ providerId: 'claude', executorId: 'claude' })]
+  ])
 })
 it.each(['resolve', 'reject'] as const)('old Provider %s cannot replace new skills or feedback', async (outcome) => {
   let resolve!: (skills: never[]) => void
@@ -328,7 +331,10 @@ it.each(['resolve', 'reject'] as const)('old Provider %s cannot replace new skil
   await closeSkills()
   await selectClaude()
   await openSkills()
-  expect(discover.mock.calls).toEqual([['workspace', 'codex'], ['workspace', 'claude']])
+  expect(discover.mock.calls).toEqual([
+    ['workspace', expect.objectContaining({ providerId: 'codex', executorId: 'codex' })],
+    ['workspace', expect.objectContaining({ providerId: 'claude', executorId: 'claude' })]
+  ])
   expect(document.querySelector('.search-choice[role="dialog"]')?.textContent).toContain('New provider skill')
   await act(async () => { if (outcome === 'resolve') resolve([]); else reject(new Error('Old request failed late')) })
   expect(document.querySelector('.search-choice[role="dialog"]')?.textContent).toContain('New provider skill')

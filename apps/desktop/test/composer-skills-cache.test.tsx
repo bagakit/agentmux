@@ -76,7 +76,7 @@ it.each(['Session', 'Launcher'] as const)('keeps the original selectable skill d
   expect(menu().textContent).not.toContain('Skill refresh still unavailable')
   expect(menu().textContent).toContain('No skills found')
   expect(choice()).toBeNull()
-  const originalTarget = consumer === 'Session' ? ['local', 'agent-1'] : ['workspace', 'codex']
+  const originalTarget = consumer === 'Session' ? ['local', 'agent-1'] : ['workspace', expect.objectContaining({ hostId: 'local', providerId: 'codex', executorId: 'codex' })]
   expect(discover.mock.calls).toEqual([originalTarget, originalTarget, originalTarget, originalTarget])
 })
 

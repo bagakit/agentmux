@@ -16,7 +16,7 @@ const mutant = process.env.SESSION_RESOURCE_MUTANT
 const mutations: Record<string, [string, string, string]> = {
   'binding-address': ['lib/session-resource-context.ts', 'const binding = session.kind === \'agent\' ? session.toolExecution : undefined', 'const binding = undefined'],
   'composer-files': ['components/AgentSessionComposer.tsx', 'const workspace = resource.workspace', 'const workspace = runtimeWorkspace'],
-  'launcher-skills': ['lib/use-composer-candidates.tsx', 'api.ui.listWorkspaceSkills(runtimeWorkspace.id, providerId)', 'api.ui.listWorkspaceSkills(workspace!.id, providerId)'],
+  'launcher-skills': ['main/launcher-skills.ts', 'const page = await preview(input)', "const page = await preview({ ...input, hostId: 'local' })"],
   'attachment-files': ['lib/use-composer-attachments.ts', "const files = fileResource === undefined ? { hostId, workspacePath } : fileResource", "const files = { hostId, workspacePath }"],
   'body-workspace': ['lib/session-link-opening.ts', 'const workspaceId = context.workspaceId ?? context.project?.workspaceId', 'const workspaceId = origin.workspaceId'],
 }

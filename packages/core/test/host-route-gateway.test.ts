@@ -104,6 +104,32 @@ test('an existing configured connection never substitutes missing receiver deleg
   expect(f.arrivals).toHaveLength(0)
 })
 
+test('a mounted Source forwards only the exact launch Skills read to the adopted execution Runtime', async () => {
+  const f = await fixture()
+  const sourceRoute: AdoptedHostRoute = { source: f.e.identity, hops: [{ edgeId: 'B', target: f.b.identity }] }
+  const actor = { source: f.e.identity, ...principal }
+  await f.configure(f.e, [{ id: 'B', route: sourceRoute }], [])
+  await f.configure(f.b, [{ id: 'D', route: f.route }], [
+    { id: 'original-source-reader', delegator: f.e.identity, actor, destination: f.b.identity, scopes: ['skill.preview'] }
+  ])
+  const grant = (id: string, delegator: HostRouteIdentity): HostRouteGrant =>
+    ({ id, delegator, actor, destination: f.d.identity, scopes: ['skill.preview'] })
+  await f.configure(f.c, [], [grant('forward-skills', f.b.identity)])
+  await f.configure(f.d, [], [grant('receive-skills', f.c.identity)])
+  const original = { hostId: 'D', expectedRuntimeId: f.d.identity.runtimeId, executorId: 'chosen', executorRevision: 'original-revision', workspacePath: null, adoptedRoute: f.route }
+  const atExecutionHost = vi.fn(async (_method: string, params: unknown, context: AgentMuxRpcCallContext) => {
+    expect(delegatedHostRouteActor(context)).toEqual(actor)
+    expect(params).toEqual({ hostId: 'local', expectedRuntimeId: original.expectedRuntimeId, executorId: 'chosen', executorRevision: 'original-revision', workspacePath: null })
+    return { hostId: 'local', runtimeId: original.expectedRuntimeId, executorId: 'chosen', executorRevision: 'original-revision', providerId: 'fixture', workspacePath: null, skills: [] }
+  })
+  f.intercept.set('D', atExecutionHost)
+  const source = routedAgentMuxRpc(f.e.rpc, 'B', sourceRoute)
+  await expect(source.call('skill.preview', original)).resolves.toMatchObject({ hostId: 'D', runtimeId: original.expectedRuntimeId, executorId: 'chosen' })
+  await f.configure(f.d, [], [])
+  await expect(source.call('skill.preview', original)).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
+  expect(atExecutionHost).toHaveBeenCalledOnce()
+})
+
 test('Hosted administration is rejected by its inner invocation before any downstream dispatch', async () => {
   const f = await fixture()
   await expect(routedAgentMuxRpc(f.b.rpc, 'D', f.route).call('runtime.invoke', { ...f.call.params, invocation: { method: 'trustCreationSource', args: [] } })).rejects.toMatchObject({ code: 'HOST_ROUTE_INVALID' })
