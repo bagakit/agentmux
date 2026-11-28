@@ -497,7 +497,8 @@ function rankFrozenRecords<Record extends ConversationSourceRecord>(native: Reco
   ranks: ConversationStreamInput<Record>['capturedPageRanks']): Record[] | undefined {
   if (!ranks) return
   const ranked = captured.filter(record => ranks.get(record))
-  if (!ranked.length) return
+  const unread = captured.filter(record => ranks.get(record) === null)
+  if (!ranked.length && !unread.length) return
   ranked.sort((a, b) => ranks.get(b)!.offset - ranks.get(a)!.offset)
   const time = (record: Record) => {
     const rank = ranks.get(record)
@@ -505,10 +506,13 @@ function rankFrozenRecords<Record extends ConversationSourceRecord>(native: Reco
   }
   const later = (a: Record, b: Record) =>
     conversationTailTimeComesAfter(time(a), time(b)) ?? (sourceKey(sourceOf(a)) > sourceKey(sourceOf(b)))
-  // A newly accepted live contribution has no physical position in the old opening.
-  const other = ranked.length === captured.length ? [] : mergeConversationOrderStreams(
-    streams.map(stream => stream.filter(record => !ranks.get(record))).filter(stream => stream.length), conversationTailComesAfter)
-  const ordered = other.length ? mergePair(ranked, other, later) : ranked
+  // An updated member of the unread opening suffix follows every selected
+  // captured position. Its order against another unread lane is still partial.
+  const mergeSubset = (matches: (record: Record) => boolean) => mergeConversationOrderStreams(
+    streams.map(stream => stream.filter(matches)).filter(stream => stream.length), conversationTailComesAfter)
+  const frozen = unread.length ? [...mergeSubset(record => ranks.get(record) === null), ...ranked] : ranked
+  const ordered = frozen.length === captured.length ? frozen
+    : mergePair(frozen, mergeSubset(record => ranks.get(record) === undefined), later)
   return native.length ? mergePair(native, ordered, later) : ordered
 }
 
@@ -527,8 +531,9 @@ export type ConversationStreamInput<Record extends ConversationSourceRecord = Co
   noticeOrigins?: ReadonlyMap<string, ConversationItemRef>
   /** Oldest-first event IDs from the same reading window. Source order and accepted associations take precedence. */
   previousEventOrder?: readonly string[]
-  /** Position already selected at the opening cut. The boundary time ranks independent tails only. */
-  capturedPageRanks?: { get(record: Record): CapturedPageRank | undefined }
+  /** A known position ranks independent tails. Null identifies an updated opening
+   * member beyond the selected prefix, whose cross-source position is partial. */
+  capturedPageRanks?: { get(record: Record): CapturedPageRank | null | undefined }
 }
 
 /** Keep the accepted overlap when the current clocks propose a different interleaving. */
