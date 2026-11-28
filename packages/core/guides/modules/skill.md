@@ -28,5 +28,6 @@ Before launch, an authenticated person or device can use `amux skill preview
 configuration revision when available. The original execution owner resolves
 the selected Provider. Use `--managed` instead of `--cwd` when the launch will
 create its own directory. Only the original Provider's user roots can be read
-before that directory exists. Use `--input` to carry a saved adopted route
-and the exact execution Runtime. Preview never allocates a Session or Run.
+before that directory exists. An adopted route requires `--input` with the
+saved route, exact execution Runtime and `workspacePath: null` for that managed
+launch. Preview never allocates a Session or Run.
