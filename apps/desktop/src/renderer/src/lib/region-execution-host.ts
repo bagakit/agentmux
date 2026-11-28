@@ -1,4 +1,5 @@
 import type { HostConfig, SessionSnapshot } from '../../../shared/contracts'
+import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
 
 /** Execution facts belong to this Session; configuration only supplies a readable label. */
 export function regionExecutionHost(session: SessionSnapshot, configured?: HostConfig) {
@@ -17,7 +18,7 @@ export function hostIdentityProjection(hostId: string | null | undefined, config
   const host = configured?.id === id ? configured : undefined
   return {
     id,
-    label: host?.label.trim() || id || 'Host unknown',
+    label: host?.label.trim() || (id?.startsWith(meshSpaceSourcePrefix) ? 'Mesh device' : id) || 'Host unknown',
     kind: host?.kind ?? 'unknown',
     configured: host !== undefined
   }

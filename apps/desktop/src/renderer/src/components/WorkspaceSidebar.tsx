@@ -41,6 +41,7 @@ import { originalSpaceWorkspace } from '../lib/original-space-navigation'
 import { SpaceTopicsTree } from './SpaceTopicsTree'
 import { SpaceCreateMenu } from './SpaceCreateMenu'
 import { SpaceDisclosure, SpaceSectionHeader } from './SpaceSectionHeader'
+import { MeshSpaceNavigation } from './MeshSpaceNavigation'
 import { WorkspaceRowContextMenu } from './WorkspaceRowContextMenu'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { SidebarToggleChrome } from './TopRowChrome'
@@ -435,6 +436,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
         <ProjectGroupsTree projects={projects} query={query} activeProjectId={activeProjectId}
           visible={visible}
           onCreate={() => setGroupDialog({})} onEdit={editing => setGroupDialog({ editing })} onDissolve={group => { setDissolveIssue(null); setDissolveRequest(group) }} />
+        <MeshSpaceNavigation visible={visible} query={query} retained={sourceFolders} />
         {folderSections.map(section => {
           const foldersCollapsed = !filtering && collapsedProjectGroups[section.key] === true
           const sourceProjectCount = sourceFolders.forHost(section.hostId).length

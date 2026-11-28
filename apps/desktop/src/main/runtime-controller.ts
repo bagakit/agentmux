@@ -1,4 +1,5 @@
 import { remoteHostView, remoteRelayHostViews } from './remote-host-view.js'
+import { MeshSpaceConnections, openNativeMeshSpaceConnection, readMeshSpaceSource } from './mesh-space-connections.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
@@ -9,7 +10,7 @@ import { createSpaceMemberSurface } from './space-member-surface.js'
 import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space-member-client'
 import { parseSpaceMemberTarget } from '@agentmux/core/space-member-codec'
 import { readSpaceSnapshot, observeSpace, type AgentMuxRpcClient } from '@agentmux/core'
-import type { SpaceMountSourceTarget, SpaceMountTarget, SpaceMountResources, SpaceMountWatch, SpaceMountEvent } from '../shared/space-mount.js'
+import type { OriginalFolderSpace, SpaceMountSourceTarget, SpaceMountTarget, SpaceMountResources, SpaceMountWatch, SpaceMountEvent } from '../shared/space-mount.js'
 import type { LinkedMoteAddress } from '../shared/linked-mote.js'
 import { readLinkedMoteSource } from './linked-mote-source.js'
 import { parseMoteAvatarWriteResult } from '@agentmux/core/mote-avatar-write'
@@ -483,6 +484,10 @@ const agentInputSessionId = (route: ResolvedAgentInputTarget) => route.kind === 
 const agentInputRun = (route: ResolvedAgentInputTarget) => route.kind === 'configured-control' ? route.control.run : route.target.target.expectedRun
 
 export class RuntimeController {
+  private readonly meshSpace = new MeshSpaceConnections(async ({ domain, ...device }, signal) => {
+    const { offer } = await this.callOriginalCore('local', 'mesh.group.link', { domain, networkId: domain, ...device }, { signal })
+    return await openNativeMeshSpaceConnection(offer, signal)
+  })
   private readonly hosts = new Map<string, RuntimeHost>()
   private readonly toolkitRuns = new Map<string, (event: AgentMuxClientEvent) => void>()
   private readonly toolkitRunObservers = new Map<string, Set<(event: AgentMuxClientEvent) => void>>()
@@ -2807,6 +2812,7 @@ export class RuntimeController {
       // owners; clearing the maps first used to leave the reservation set behind and every later
       // attach was rejected as "Host is being reconfigured" forever.
       for (const [, host] of hosts) for (const release of host.historyObservationDisposers) release()
+      await this.meshSpace.dispose()
       await disposePrepared(hosts.map(([id, host]) => ({ id, ...host })))
       this.hosts.clear()
       this.clients.clear()
@@ -3071,8 +3077,15 @@ export class RuntimeController {
     return callDesktopHostRoute(hostId => this.configuredClient(hostId), target, method, params, signal)
   }
 
+  meshSpaceMountTransport(hostId: string) {
+    const mesh = readMeshSpaceSource(hostId)
+    return mesh ? this.meshSpace.transport(mesh) : undefined
+  }
+
   /** Borrow the selected carrier, retaining the source Runtime and original inner namespace. */
   private spaceMountHost(hostId: string) {
+    const mesh = this.meshSpaceMountTransport(hostId)
+    if (mesh) return mesh
     if (!this.hosts.has(hostId)) throw new AgentMuxError('The original Space Host is not configured. Its mount and input are retained.', 'UNKNOWN_HOST')
     const client = this.configuredClient(hostId)
     const assertCurrent = () => {
@@ -3102,6 +3115,25 @@ export class RuntimeController {
     const { owner } = await rpc.call('runtime.owner.identity', {}, signal ? { signal } : {})
     const snapshot = await rpc.call('app.snapshot', { include: ['workspaces'] }, { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
     return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces }
+  }
+  async meshFolderSpaces(hostId: string, signal?: AbortSignal): Promise<OriginalFolderSpace[]> {
+    const source = readMeshSpaceSource(hostId)
+    if (!source) throw new AgentMuxError('Choose the original Mesh device from Space.', 'INVALID_CONTROL_REQUEST')
+    const { rpc } = this.meshSpace.transport(source)
+    const { catalog } = await rpc.call('space.ls', { target: {}, directory: true }, signal ? { signal } : {})
+    const folders = new Map(catalog.spaces.filter(space => space.kind === 'folder').map(space => [space.spaceId, space]))
+    const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
+    const result: OriginalFolderSpace[] = []
+    for (const { spaceId, zoneId } of catalog.bindings) {
+      const space = folders.get(spaceId), zone = zones.get(zoneId)
+      if (!space || !zone?.directoryPath || zone.hostId !== space.hostId) continue
+      result.push({
+        target: { hostId, reference: { runtimeId: source.runtimeId, spaceId }, zoneId, workspaceId: zone.workspaceId },
+        resource: { id: zone.workspaceId, hostId: space.hostId, path: zone.directoryPath, name: space.name, kind: zone.kind,
+          ...(zone.directoryPath === space.directoryPath ? {} : { repoPath: space.directoryPath }), ...(zone.branch ? { branch: zone.branch } : {}) }
+      })
+    }
+    return result
   }
   async readMountedMoteLink(input: LinkedMoteAddress, signal?: AbortSignal) {
     const host = this.hosts.get(input.hostId)?.config

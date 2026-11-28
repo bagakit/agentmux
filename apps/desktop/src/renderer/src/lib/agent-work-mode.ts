@@ -1,4 +1,5 @@
 import type { AgentWorkPlacement, AppConfig, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
+import { hostIdentityProjection } from './region-execution-host'
 
 export type AgentWorkMode = 'local' | 'remote-project' | 'remote-agent' | 'remote-workspace'
 export type ObservedAgentWorkMode = AgentWorkMode | 'unknown'
@@ -53,6 +54,6 @@ export function agentWorkModeLabel(mode: ObservedAgentWorkMode): string {
 /** Labels help distinguish the original objects; they never change an address. */
 export function workHostLabel(hosts: AppConfig['hosts'], id: string | null): string {
   const host = hosts.find(item => item.id === id)
-  if (!host) return id ?? 'Host unknown'
+  if (!host) return hostIdentityProjection(id).label
   return hosts.some(other => other.id !== host.id && other.label === host.label) ? `${host.label} · ${host.id}` : host.label
 }

@@ -20,6 +20,10 @@ export type SpaceMountView = {
 export type SpaceMountResources = {
   hostId: string; runtimeId: string; workspaces: import('@agentmux/core').AgentMuxRpcWorkspace[]
 }
+export type OriginalFolderSpace = {
+  target: SpaceMountRecord
+  resource: import('@agentmux/core/space-folder').FolderSpaceResource
+}
 export type SpaceMountHostChoices = { runtimeId: string; hosts: Array<{ hostId: string; label: string; kind: 'local' | 'ssh'; runtimeId: string | null }> }
 export type SourceAgentLocation = {
   space: AgentMuxSpaceCatalog['spaces'][number]
@@ -67,6 +71,7 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
 }
 export type SpaceMountMethods = {
   resources: { input: { hostId: string }; result: SpaceMountResources }
+  meshFolders: { input: { hostId: string }; result: OriginalFolderSpace[] }
   linkedMote: { input: import('./linked-mote').LinkedMoteAddress; result: import('./linked-mote').LinkedMoteSource }
   linkedMoteAvatar: { input: SpaceMountTarget & { avatar: import('./linked-mote').LinkedMoteAvatarTarget }; result: import('@agentmux/core/mote-avatar-write').MoteAvatarRead['image'] }
   agentLocations: { input: { hostId: string; expectedRuntimeId?: string; agentSessionIds: string[]; position?: AgentMuxSpaceCatalog['locations'][number] }; result: SourceAgentLocations }
