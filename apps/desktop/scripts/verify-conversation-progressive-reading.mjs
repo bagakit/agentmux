@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { candidateResolve, createCandidateResolver, candidateAlias, candidateModule } from './candidate-package-resolve.mjs'
-import { sceneNames, tierGapScene, tierScenes } from './fixtures/conversation-progressive-reading/scene.mjs'
+import { directionImages, sceneNames, tierGapScene, tierScenes } from './fixtures/conversation-progressive-reading/scene.mjs'
 import { immediateFirstMount, compareReadingCosts } from './fixtures/conversation-progressive-reading/cost-comparison.mjs'
 
 const root = path.resolve(import.meta.dirname, '../../..'), fixture = path.join(import.meta.dirname, 'fixtures/conversation-progressive-reading')
@@ -261,7 +261,7 @@ try {
       const seed = receipt.phases.find(item => item.scene === scene && item.phase === 'seed').actual
       if (phase === 'restore') { assert.notEqual(actual.pid, seed.pid); assert.deepEqual(actual.runs, seed.runs, 'Exact original Run/PID survives the separate App process'); assert.deepEqual(actual.unrelatedRuns, seed.unrelatedRuns) }
       const images = scene === tierGapScene ? ['current', 'tier-original', 'mobile-current', 'mobile-tier-original']
-        : tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
+        : tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? directionImages(phase)
         : terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? [] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
         : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'group-captured', 'group-reopened', 'find-captured', 'ruler-native', 'narrow']
           : ['current', 'earlier', 'selected', 'narrow']

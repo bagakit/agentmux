@@ -9,6 +9,8 @@ export const integrityNativeId = 'integrity-native-tool-result'
 export const integrityNativePayload = 'integrity native result output'
 export const integrityNativeTime = fixtureIso(99_000)
 export const integrityTailTime = fixtureIso(104_000)
+export const directionImages = phase => ['current', 'original-readable', 'narrow',
+  ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', 'bounded-return', 'followed'] : [])]
 export const sceneNames = ['dense', 'longbody', 'surfaces', 'integrity']
 export const tierScenes = ['tier-small', 'tier-large']
 export const tierGapScene = 'tier-gap'
