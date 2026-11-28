@@ -44,6 +44,15 @@ async function click(label: string, scope: ParentNode = dom.container) {
   await act(async () => button!.click())
 }
 
+async function editField(label: string, value: string) {
+  const input = dom.container.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`)!
+  expect(input, label).toBeTruthy()
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
 async function openDeviceSection() {
   const section = dom.container.querySelector<HTMLDetailsElement>('[data-settings-field="mesh-device-approval"]')!
   await act(async () => {
@@ -132,11 +141,7 @@ it('retains the authored draft and inspects the same operation after a lost save
     return saved as never
   })
   await dom.render(<Editor active />)
-  const input = dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Mesh device public keys"]')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'keep-my-manual-draft')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await editField('Mesh device public keys', 'keep-my-manual-draft')
   await openDeviceSection()
   await click('Review access for Studio', candidateRow(candidate.peerId))
   await click('Allow access', document.querySelector<HTMLElement>('[role="dialog"]')!)
@@ -254,11 +259,7 @@ it('checks the original revocation after losing its reply and keeps the manual e
     return settings as never
   })
   await dom.render(<Editor active />)
-  const input = dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Mesh device public keys"]')!
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, ['already-approved-key', candidate.clientPublicKey, 'manual-draft-key'].join('\n'))
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  await editField('Mesh device public keys', ['already-approved-key', candidate.clientPublicKey, 'manual-draft-key'].join('\n'))
   await openDeviceSection()
   await click('Revoke access for Studio', candidateRow(candidate.peerId))
   await click('Revoke access', document.querySelector<HTMLElement>('[role="dialog"]')!)
@@ -280,4 +281,38 @@ it('checks the original revocation after losing its reply and keeps the manual e
   expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.configure').at(-1)?.[1]).toMatchObject({
     expectedRevision: 'r2', configuration: { endpointAccess: { allowedClientKeys: ['already-approved-key', 'manual-draft-key'] } }
   })
+})
+
+it.each([false, true])('keeps concurrent access changes when retaining the advanced draft (manual keys: %s)', async manual => {
+  const keys = [candidate.clientPublicKey, sameName.clientPublicKey, 'kept-key']
+  const initial = { ...saved, configuration: { ...saved.configuration, role: 'gateway' as const, listen: { host: 'original', port: 4545 },
+    endpointAccess: { allowedClientKeys: keys } } }
+  let settings: MeshNetworkSettings = initial
+  const writes: Configure[] = []
+  vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.inspect') return observation({ candidates: 'deviceAccess' in params && params.deviceAccess === true }) as never
+    if (method === 'settings.mesh.configure') {
+      const command = params as Configure
+      writes.push(command)
+      settings = { ...settings, configuration: command.configuration, revision: 'saved-' + writes.length }
+      return { settings, diskDurability: 'confirmed' } as never
+    }
+    return settings as never
+  })
+  await dom.render(<Editor active />)
+  await editField('Mesh listen address', 'edited')
+  if (manual) await editField('Mesh device public keys', [candidate.clientPublicKey, sameName.clientPublicKey, 'manual-key'].join('\n'))
+  await openDeviceSection()
+  settings = { ...initial, revision: 'changed', configuration: { ...initial.configuration,
+    endpointAccess: { allowedClientKeys: [candidate.clientPublicKey, 'kept-key', 'new-device'] } } }
+  await click('Revoke access for Studio', candidateRow(candidate.peerId))
+  await click('Revoke access', document.querySelector<HTMLElement>('[role="dialog"]')!)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ expectedRevision: 'changed', configuration: {
+    listen: { host: 'original' }, endpointAccess: { allowedClientKeys: ['kept-key', 'new-device'] } } })
+  await click('Keep my draft')
+  await click('Save Mesh settings')
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toMatchObject({ expectedRevision: 'saved-1', configuration: {
+    listen: { host: 'edited' }, endpointAccess: { allowedClientKeys: manual ? ['new-device', 'manual-key'] : ['kept-key', 'new-device'] } } })
 })

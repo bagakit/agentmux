@@ -264,7 +264,7 @@ it('resolving an advanced edit retains an in-flight device approval and its orig
   expect(held()?.pending).toEqual(original)
   await act(async () => acknowledge())
   expect(held()?.pending).toBeUndefined()
-  expect(held()?.form).toEqual(authored)
+  expect(held()?.form).toEqual({ ...authored, role: gateway.configuration.role })
   expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.configure')).toHaveLength(1)
 })
 
