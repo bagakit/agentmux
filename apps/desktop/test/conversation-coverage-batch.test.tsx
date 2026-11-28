@@ -112,6 +112,64 @@ it('actual Activity stops its initial batch at three source pages and changes or
   expect(f.calls).toHaveLength(4); expect(f.calls.filter(call => !call.cursor)).toHaveLength(1)
 })
 
+it.each(['source', 'receipt'] as const)('a real lower-edge gesture replaces an Earlier read waiting on its %s', { timeout: 45_000 }, async waitingOn => {
+  const f = await fixture({ total: 1800, step: HOUR })
+  const previousDrafts = useAppStore.getState().agentComposerDrafts
+  useAppStore.setState({ agentComposerDrafts: { ...previousDrafts, [f.reference.agentSessionId]: 'Keep the original draft' } })
+  closes.push(() => useAppStore.setState({ agentComposerDrafts: previousDrafts }))
+  const state = () => inspectConversationConsumers(f.reference).consumers[0]
+  const visibleIds = () => [...f.host.querySelectorAll<HTMLElement>('[data-native-record-id]')].map(row => row.dataset.nativeRecordId!)
+  const earlier = () => [...f.host.querySelectorAll('button')].find(button => !button.disabled && button.textContent?.trim() === 'Earlier')
+  await f.activity()
+  await wait(() => { expect(visibleIds()).toHaveLength(100); expect(state()?.watch.bound).toBe(true) })
+  for (let index = 0; index < 12; index++) {
+    const revision = state()?.accepted?.revision
+    await wait(() => expect(earlier()).toBeDefined())
+    await act(async () => { earlier()!.click() })
+    await wait(() => {
+      expect(state()!.accepted!.revision).toBeGreaterThan(revision!)
+      expect(state()?.inFlight).toBe(false)
+    })
+  }
+  const before = state()!.accepted!, newestBefore = Number(visibleIds().at(-1)?.split('-').at(-1))
+  expect(newestBefore).toBeLessThan(1799)
+  const transport = vi.mocked(api.conversation.readAgentConversation), read = transport.getMockImplementation()!
+  const delayed = Promise.withResolvers<void>()
+  let earlierSignal: AbortSignal | undefined, receiptHeld = false
+  if (waitingOn === 'source') f.block(f.calls.length)
+  transport.mockImplementation(async (input, options) => {
+    if (!earlierSignal && input.cursor) {
+      earlierSignal = options?.signal
+      if (waitingOn === 'receipt') {
+        const page = await read(input, options)
+        receiptHeld = true
+        await delayed.promise
+        return page
+      }
+    }
+    return read(input, options)
+  })
+  try {
+    await act(async () => { earlier()!.click() })
+    await wait(() => expect(waitingOn === 'source' ? f.blocked() : receiptHeld).toBe(true))
+    const feed = foldedReadingGeometry(f.host)
+    Object.defineProperties(feed, { scrollTop: { configurable: true, writable: true, value: 200 },
+      scrollHeight: { configurable: true, value: 400 } })
+    await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 30 })))
+    await wait(() => {
+      expect(earlierSignal?.aborted).toBe(true)
+      expect(state()?.accepted?.id).toBe(before.id)
+      expect(Number(visibleIds().at(-1)?.split('-').at(-1))).toBeGreaterThan(newestBefore)
+    })
+    const after = visibleIds(), revision = state()!.accepted!.revision
+    await act(async () => { f.release(); delayed.resolve() }); await pause()
+    expect(state()?.accepted?.revision).toBe(revision)
+    expect(visibleIds()).toEqual(after)
+    expect(useAppStore.getState().agentComposerDrafts[f.reference.agentSessionId]).toBe('Keep the original draft')
+    expect(transport.mock.calls.filter(([input]) => !input.cursor && !input.view)).toHaveLength(1)
+  } finally { f.release(); delayed.resolve() }
+})
+
 it('range expansion starts only one three-page supplement and shrinking cancels unsent pages', async () => {
   const f = await fixture()
   await f.render(1); await wait(() => { expect(f.current().page?.items).toHaveLength(100); expect(f.current().loading).toBe(false) })
@@ -902,7 +960,7 @@ async function readAheadProbe(pages: number, rowHeight = 10) {
   let requested = 0, demand!: ReturnType<typeof useConversationReadAhead>
   const read = vi.fn<() => Promise<ConversationWindowSnapshot | null> | null>(async () => frames[++requested] ?? null)
   function Probe({ frame, active }: { frame: ConversationWindowSnapshot; active: boolean }) {
-    demand = useConversationReadAhead({ identity: f.reference.agentSessionId, active, loading: false,
+    demand = useConversationReadAhead({ identity: f.reference.agentSessionId, active,
       frame, canRead: () => true, readableReserve: () => ({ distance: 0, target: Infinity, extent: 400 + requested * rowHeight }), read })
     return null
   }
