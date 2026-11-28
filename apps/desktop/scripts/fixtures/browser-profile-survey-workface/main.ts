@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { startAgentMuxHost } from '../../../../../apps/host/src/host'
 import { persistentTask } from './persistent-task'
 import { admissionGeometry } from './admission-geometry'
@@ -32,6 +33,7 @@ import { desktopBusinessSocketPath } from '../../../src/main/desktop-host'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { WebUrlIngress } from '../../../src/main/web-url-ingress'
 import type { SystemWebUrlResult } from '../../../src/shared/system-web-url'
+import { clickSavedSurveyPage, measureSurveyOpening, scrollSurveyPage, surveyOpeningRequest } from './survey-opening-latency'
 
 const directory = process.env.AGENTMUX_PROFILE_SURVEY_ROOT!, source = process.env.AGENTMUX_PROFILE_SURVEY_SOURCE!, phase = process.env.AGENTMUX_PROFILE_SURVEY_PHASE!
 const selectedCase = process.env.AGENTMUX_PROFILE_SURVEY_CASE!, workspaceId = 'profile-survey-workspace', legacyWorkspaceId = 'profile-survey-legacy-workspace', pageUrl = process.env.AGENTMUX_PROFILE_SURVEY_PAGE_URL!
@@ -92,6 +94,11 @@ async function run() {
  const configStore=new ConfigStore(join(directory,'config.json'))
  const initial={...structuredClone(DEFAULT_CONFIG),hosts:[{id:'local',kind:'local',label:'Private Profile Survey proof'}],workspaces:[{id:workspaceId,name:'Private mixed task',kind:'folder',hostId:'local',path:join(directory,'workspace')},{id:legacyWorkspaceId,name:'Original whole-Zone exploration',kind:'folder',hostId:'local',path:join(directory,'legacy-workspace')}],executors:{proof:{providerId:'codex',label:'Private synthetic Provider',command:join(source,'packages/core/test/fixtures/fake-codex-cli.mjs'),args:[],injectAgentMuxGuide:false,env:{AGENTMUX_FAKE_READY_MODE:'before',AGENTMUX_FAKE_NATIVE_RECORD:'1',AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY:join(directory,'native-records')}}},browser:{...DEFAULT_CONFIG.browser,agentAutomation:true},notifications:{mode:'off'}}
  if(selectedCase==='complete')(initial.executors.proof.env as Record<string,string>).AGENTMUX_FAKE_CAPABILITY_RECEIPT=join(directory,'workface-credential.json')
+ if (selectedCase === 'survey-opening-latency' && phase === 'first') {
+  const scratch = join(directory, 'scratch')
+  await mkdir(scratch, { recursive: true })
+  initial.workspaces.push({ id: SCRATCH_WORKSPACE_ID, name: 'Scratch', kind: 'folder', hostId: 'local', path: scratch })
+ }
  let config=phase==='first'?await configStore.save(initial as any):await configStore.get()
  if(selectedCase==='profile-switch'||selectedCase==='complete'||selectedCase==='surface-windows'||selectedCase==='survey-browsing'||selectedCase==='settings-layout')config=await configStore.get()
  privateHost=await startAgentMuxHost({store,socketPath:join(directory,'semantic.sock'),desktopSocketPath:desktopBusinessSocketPath(),configurationPath:configStore.filePath,mobilePort:0,mobileBuildDirectory:join(directory,'no-mobile-assets')})
@@ -137,6 +144,7 @@ async function run() {
  const probeAck={hold(){holdProbeAck=true},release(lose:boolean){releaseProbeAck?.(lose)}}
  releaseObservationFaults=()=>{switchPorts?.dispose();completeObserver?.dispose();for(const reader of completeReaders)void reader.dispose();rejectSurveyWrites=false;loseProfileDirectoryAck=false;probeAck.release(false);for(const reply of surveyReplies.values())reply.release()}
  const webLinks = new WebUrlIngress(), systemUrlReceipts = new Map<string, (result: SystemWebUrlResult) => void>()
+ const openingIpc: { channel: string; event: 'request' | 'reply'; at: number }[] = []
  const ready = webLinks.ready.bind(webLinks)
  webLinks.ready = (execute, report) => ready(async (request, signal) => {
   const result = await execute(request, signal)
@@ -153,6 +161,11 @@ async function run() {
  const userState=new WorkbenchUserStateStore(join(directory,'workbench-user-state.json'))
  const originalSend=contents.send.bind(contents);contents.send=(channel,...args)=>{completeObserver?.event(channel,args);if(loseProfileDirectoryAck&&channel==='browser:profilesChanged'){receipt.droppedProfileListPushes=(receipt.droppedProfileListPushes??0)+1;return}if(switchPorts?.observeSend(channel,args,originalSend))return;originalSend(channel,...args)}
  const originalHandle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,handler)=>originalHandle(channel,async(event,...args)=>{
+  const trackOpening = selectedCase === 'survey-opening-latency' && ['ui:hasPendingSurveyPage', 'ui:spatialLinksReady', 'spatial:retainLabels', 'browser:create', 'browser:registerPresentation', 'browser:activatePresentation'].includes(channel)
+  if (trackOpening) openingIpc.push({ channel, event: 'request', at: performance.now() })
+  if (selectedCase === 'survey-opening-latency' && channel === 'ui:spatialLinksReady') {
+   receipt.surveyModuleAtDispatch = await contents.executeJavaScript('profileSurveyNative.surveyCode()')
+  }
   if(channel.startsWith('browser:')||channel==='ui:writeWorkbenchState'||selectedCase==='complete'&&channel.startsWith('ui:workbenchWindows'))receipt.ipc.push({channel,exactSender:event.sender===contents,exactFrame:event.senderFrame===contents.mainFrame})
   if (channel === 'ui:writeWorkbenchState' && rejectSurveyWrites) {
     const request = JSON.parse(args[0].value)
@@ -176,6 +189,8 @@ async function run() {
   if(close)receipt.closeCalls.push(close)
   let observed
   try{observed=await(switchPorts?switchPorts.observe(channel,args,async()=>handler(event,...args)):handler(event,...args));if(close)close.ack='confirmed'}catch(error){if(close)close.ack='failed';throw error}
+  if (selectedCase === 'survey-opening-latency' && phase === 'restart' && channel === 'spatial:retainLabels') await delay(3000)
+  if (trackOpening) openingIpc.push({ channel, event: 'reply', at: performance.now() })
   if (channel === 'workbenchClose:call') (receipt.workbenchCloseCalls ??= []).push({ method: args[0], result: observed })
   if(channel==='browser:create'&&rejectSurveyWrites)rejectedSurveyBrowserId=observed.id
   if(channel==='browser:choosePageMenu')(receipt.pageMenuChoices??=[]).push({choice:args[1],accepted:observed})
@@ -189,6 +204,41 @@ async function run() {
   return observed
  })
  releaseIpc=await registerIpc({appDocumentSources:()=>({current:{mode:'prod',filePath:join(directory,'renderer/index.html')},loading:null}),window,workbenchWindows:windows,initialConfig:config,configStore,runtime,applicationAccess:access,workbenchUserState:userState,scratchTopics:new ScratchTopics(),webLinks})
+ if (selectedCase === 'survey-opening-latency') {
+  const url = new URL('/opening-latency', pageUrl)
+  url.searchParams.set('sample', phase + '-cold')
+  const cold = surveyOpeningRequest(openSystemUrl, url.href)
+  const domReady = once(contents, 'dom-ready')
+  const loading = window.loadFile(join(directory, 'renderer/index.html')).then(() => { window!.showInactive() })
+  await Promise.race([domReady, loading])
+  receipt.latency = { cold: await measureSurveyOpening(window, cold), warm: [], reused: [],
+    boundary: 'Starts at the original Main URL ingress. Cold includes the unopened Renderer; measurements poll every 16 ms plus IPC. Native pixels are sampled before a private Chromium input and are not OS display timestamps.' }
+  await loading
+  receipt.loadedPrograms={main:import.meta.url,cli:process.env.AGENTMUX_PROFILE_SURVEY_CLI,preloadConfigured:join(directory,'preload.cjs'),renderer:contents.getURL()}
+  for (let index = 0; index < 3; index++) {
+   url.searchParams.set('sample', phase + '-warm-' + index)
+   const warm = await measureSurveyOpening(window, surveyOpeningRequest(openSystemUrl, url.href))
+   receipt.latency.warm.push(warm)
+   const reuseUrl = cold.url
+   const { browserId, contentsId } = receipt.latency.cold
+   receipt.latency.reused.push(await measureSurveyOpening(window, surveyOpeningRequest(openSystemUrl, reuseUrl), { browserId, contentsId }))
+  }
+  const { url: savedUrl, browserId, contentsId } = receipt.latency.warm[0]
+  const saved = { browserId, contentsId }
+  receipt.latency.savedClick = await measureSurveyOpening(window, await clickSavedSurveyPage(window, savedUrl, saved), saved)
+  receipt.latency.savedScrollY = await scrollSurveyPage(window, contentsId)
+  receipt.latency.pageReferences = await contents.executeJavaScript('profileSurveyNative.read().surveyPageReferences')
+  const labelReply = await until(() => openingIpc.find(row => row.channel === 'spatial:retainLabels' && row.event === 'reply'),
+    'the original startup name handoff still completes')
+  receipt.latency.nameReplyMs = labelReply.at - cold.started
+  receipt.latency.startupIpc = openingIpc.map(({ at, ...item }) => ({ ...item, ms: at - cold.started }))
+  assert.ok(receipt.surveyModuleAtDispatch?.requested > 0, 'A queued system URL starts loading Survey while the workbench is restoring')
+  assert.equal(new Set(receipt.latency.warm.map((sample: { browserId: string }) => sample.browserId)).size, 3)
+  if (phase === 'restart') assert.ok(receipt.latency.cold.pagePixelsMs < receipt.latency.nameReplyMs,
+    'The incoming link must paint before the independent name handoff can finish')
+  receipt.cases.push({ kind: 'survey-opening-latency', passed: true })
+  receipt.businessPassed = true; receipt.passed = true; return
+ }
  await window.loadFile(join(directory,'renderer/index.html'));window.showInactive()
  receipt.loadedPrograms={main:import.meta.url,cli:process.env.AGENTMUX_PROFILE_SURVEY_CLI,preloadConfigured:join(directory,'preload.cjs'),renderer:contents.getURL()}
  const evaluate=(expression:string)=>contents.executeJavaScript(expression)

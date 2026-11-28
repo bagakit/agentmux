@@ -16,7 +16,7 @@ const { build } = browserSourceBuild(createRequire(join(root, 'packages/core/pac
 const { build: viteBuild } = require('vite')
 const args = process.argv.slice(2), outputIndex = args.indexOf('--output'), caseIndex = args.indexOf('--case'), mutationIndex = args.indexOf('--mutation')
 const selectedCase = caseIndex < 0 ? 'complete' : args[caseIndex + 1]
-assert.ok(['admission', 'profile-switch', 'settings', 'complete', 'surface-windows', 'context-menu', 'address-selection', 'survey-browsing', 'survey-drag', 'settings-layout'].includes(selectedCase), 'Choose an exact Browser workface case')
+assert.ok(['admission', 'profile-switch', 'settings', 'complete', 'surface-windows', 'context-menu', 'address-selection', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase), 'Choose an exact Browser workface case')
 const mutation = mutationIndex < 0 ? null : args[mutationIndex + 1]
 const mutationCases = { 'settings-layout': {
   'eager-browser-management': { file: 'apps/desktop/src/renderer/src/components/settings/BrowserSettingsPane.tsx',
@@ -26,6 +26,13 @@ const mutationCases = { 'settings-layout': {
     before: 'if (!state.surveyPageReferences.length', after: 'if (true || !state.surveyPageReferences.length' },
   'ignore-site': { file: 'apps/desktop/src/renderer/src/lib/survey-page-organization.ts',
     before: "id = site ? 'site:' + site : 'other'", after: "id = site ? 'site' : 'other'" }
+}, 'survey-opening-latency': {
+  'await-startup-names': { file: 'apps/desktop/src/renderer/src/store.ts',
+    before: '      // Incoming links need the restored layout. The independent label handoff can finish while they open.',
+    after: '      await finishSpatialNames?.()\n      finishSpatialNames = undefined' },
+  'ignore-queued-survey-page': { file: 'apps/desktop/src/renderer/src/App.tsx',
+    before: "useDeferredSurface('survey', surveyRequestedAtStartup || !loading && surveyVisible, loadSurvey)",
+    after: "useDeferredSurface('survey', !loading && surveyVisible, loadSurvey)" }
 }, 'survey-drag': {
   'clip-survey-drag-preview': { file: 'apps/desktop/src/renderer/src/components/SurveyItemList.tsx',
     before: '    const y = top - initial.top',
@@ -194,6 +201,10 @@ try {
   await bind(join(fixtures, 'tsconfig.native.json'))
   for (const name of ['bin', 'vendor', 'package.json', 'node_modules']) await symlink(join(root, 'packages/core', name), join(packageRoot, name))
   await symlink(join(root, 'apps/desktop/resources'), join(directory, 'resources'))
+  // The production headless entry loads the xterm payload beside its module.
+  const terminalHeadless = createRequire(join(root, 'packages/terminal-semantics/package.json')).resolve('@xterm/headless')
+  await bind(terminalHeadless)
+  await copyFile(terminalHeadless, join(dist, 'xterm-headless.cjs'))
   const options = { absWorkingDir: root, bundle: true, platform: 'node', format: 'esm', packages: 'external', external: ['electron'],
     metafile: true, logLevel: 'warning', banner: { js: "import{createRequire as __proofRequire}from'node:module';const require=__proofRequire(import.meta.url);" },
     plugins: [{ name: 'current-handoff-workspace-sources', setup(builder) {
@@ -254,7 +265,24 @@ try {
   if (mutation) assert.ok(receipt.mutation.applied.length > 0, 'The production mutation must reach the actual Renderer bundle')
   const first = await execute('first')
   assert.equal(first.businessPassed, true, 'Boot or gallery rendering cannot qualify admission')
-  if (selectedCase === 'address-selection') {
+  if (selectedCase === 'survey-opening-latency') {
+    const restart = await execute('restart')
+    assert.notEqual(first.pid, restart.pid, 'Cold Renderer cases must use separate processes')
+    for (const phase of [first, restart]) {
+      assert.ok(phase.cases.some(item => item.kind === 'survey-opening-latency' && item.passed))
+      assert.equal(phase.latency.warm.length, 3)
+      assert.equal(phase.latency.reused.length, 3)
+      assert.ok(phase.latency.savedClick.inputMs >= phase.latency.savedClick.pagePixelsMs)
+      const medianPixels = samples => samples.map(sample => sample.pagePixelsMs).sort((a, b) => a - b)[1]
+      assert.ok(medianPixels(phase.latency.warm) <= 2000, 'Warm local pages should reach usable pixels within 2 seconds')
+      assert.ok(medianPixels(phase.latency.reused) <= 1000, 'Reopening the same local document should paint within 1 second')
+      assert.ok(phase.latency.savedClick.pagePixelsMs <= 1000, 'The existing local page should paint within 1 second after its Survey button')
+    }
+    assert.ok(first.latency.pageReferences.length >= 4, 'The first process must save the measured page identities')
+    for (const reference of first.latency.pageReferences)
+      assert.ok(restart.latency.pageReferences.some(page => page.regionId === reference.regionId && page.browserId === reference.browserId),
+        'The restarted workbench retains original Browser and Region identities')
+  } else if (selectedCase === 'address-selection') {
     assert.ok(first.cases.some(item => item.kind === 'address-selection-exact-navigation' && item.passed))
   } else if (selectedCase === 'context-menu') {
     for (const kind of ['context-menu-profile-admission', 'context-menu-original-frame-reload', 'context-menu-directional-split', 'context-menu-object-hierarchy', 'context-menu-short-keyboard', 'context-menu-exact-video-frame'])
@@ -290,6 +318,6 @@ try {
   receipt.originRequests = origins.requests
   await save()
   await origins.close()
-  if (['surface-windows', 'context-menu', 'profile-switch', 'address-selection', 'survey-browsing', 'survey-drag', 'settings-layout'].includes(selectedCase)) await rm(directory, { recursive: true, force: true })
+  if (['surface-windows', 'context-menu', 'profile-switch', 'address-selection', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase)) await rm(directory, { recursive: true, force: true })
 }
 // Receipts and screenshots remain in the original evidence directory.

@@ -23,6 +23,11 @@ export async function startProfileSurveyOrigins() {
   const handler = async (request, response) => {
     const url = new URL(request.url, primaryOrigin), user = identity(request)
     requests.push({ origin: 'http://' + request.headers.host, method: request.method, path: url.pathname, user })
+    if (url.pathname === '/opening-latency') {
+      html(response, 'Link opening latency', '<style>html,body{background:rgb(17,139,117)}body{color:white;min-height:220vh}</style>' +
+        '<h1>Link opening latency</h1><label>Original page input<input id="latency-input"></label>')
+      return
+    }
     if (url.pathname === '/login' && request.method === 'POST') {
       let body = ''; for await (const chunk of request) body += chunk.toString('utf8')
       const submitted = new URLSearchParams(body).get('user') ?? ''
