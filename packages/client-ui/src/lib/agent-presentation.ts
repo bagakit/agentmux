@@ -11,11 +11,16 @@ export type AgentPresentationFacts = {
   runUnobserved?: boolean; pendingInteraction?: unknown; currentActivity?: unknown
 }
 export type AgentPresentationBucket = 'attention' | 'working' | 'results' | 'idle'
+/** A request remains visible through activity and connection changes. Answerability is checked separately. */
+export function needsYou(session: Pick<AgentPresentationFacts, 'status' | 'pendingInteraction'>): boolean {
+  return session.pendingInteraction != null || isNeedsYouState(session.status.state)
+}
+
 /** Presentation consumes typed Core facts. It never qualifies input or controls a Run. */
 export function agentPresentationBucket(session: AgentPresentationFacts, observation: AgentObservation | undefined,
   hasCurrentResult: boolean): AgentPresentationBucket {
   const state = session.status.state
-  if (session.pendingInteraction || isNeedsYouState(state) || state === 'error') return 'attention'
+  if (needsYou(session) || state === 'error') return 'attention'
   if (session.runUnobserved || session.processState !== 'running') return 'idle'
   if (observation?.semantic === 'active' || turnWorking(state) && (state === 'starting' || session.kind !== 'agent')) return 'working'
   if (hasCurrentResult && state === 'done' && !session.currentActivity) return 'results'
@@ -64,7 +69,7 @@ export function focusTaskPresentation(session: AgentPresentationFacts & {
   const semantic = session.semanticStatus
   const idle = !session.currentActivity && (session.retainedTaskIdle || semantic?.state === 'done' &&
     isAgentActivityStatusSource(semantic.source) && !semantic.idleEvidenceConsumed)
-  if (state.bucket === 'attention' && (!idle || session.pendingInteraction || isNeedsYouState(session.status.state))) return state
+  if (state.bucket === 'attention' && (!idle || needsYou(session))) return state
   if (idle) return hasCurrentResult ? { bucket: 'results', state: 'done', stateLabel: 'Result' } : { bucket: 'idle', state: 'done', stateLabel: 'Idle' }
   if (session.status.exitReason === 'user-stopped') return state
   return { bucket: 'idle', state: session.status.state === 'exited' ? 'exited' : 'disconnected',

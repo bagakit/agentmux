@@ -6,10 +6,10 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { AgentMuxInteractionRequest, AgentMuxInteractionResponse } from '@agentmux/core'
 import { agentInteractionRequestsMatch } from '@agentmux/core/agent-interaction-state'
 import { useAppStore } from '../store'
-import { nextAttentionSessionId } from '../lib/agent-attention'
+import { hasAttentionItem, nextAttentionSessionId } from '../lib/agent-attention'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
-import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
+import { needsYou } from '@agentmux/client-ui/agent-presentation'
 import { api } from '../lib/api'
 import { useAttentionQuestionDraft } from '../lib/attention-question-draft'
 import type { SessionSnapshot } from '../../../shared/contracts'
@@ -75,13 +75,14 @@ export function AttentionRequestPanel({
   const [submitted, setSubmitted] = useState<SubmittedInteraction | null>(null)
   const submittedRef = useRef<SubmittedInteraction | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [caughtUp, setCaughtUp] = useState(false)
+  const [finishedQueue, setFinishedQueue] = useState(false)
   const [failedClose, setFailedClose] = useState<FailedClose | null>(null)
   const failedCloseRef = useRef<FailedClose | null>(null)
   const closeDeadline = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const displayPath = usePathDisplay()
   const sessions = useAppStore((state) => state.sessions)
+  const caughtUp = finishedQueue && !sessions.some(hasAttentionItem)
   const session = sessions.find((item) => item.id === activeSessionId)
   const selectSession = useAppStore((state) => state.selectSession)
   const respondInteraction = useAppStore((state) => state.respondInteraction)
@@ -112,7 +113,7 @@ export function AttentionRequestPanel({
     setSubmitted(null)
     submittedRef.current = null
     setActionError(null)
-    setCaughtUp(false)
+    setFinishedQueue(false)
     failedCloseRef.current = null
     setFailedClose(null)
     clearTimeout(closeDeadline.current)
@@ -152,7 +153,7 @@ export function AttentionRequestPanel({
   // Retire panel navigation and Session errors with their original target.
   useEffect(() => {
     setActionError(null)
-    setCaughtUp(false)
+    setFinishedQueue(false)
   }, [activeSessionId, session?.hostId, session?.kind === 'agent' ? session.control.run.runId : undefined, requestTarget])
 
   useEffect(() => {
@@ -200,19 +201,19 @@ export function AttentionRequestPanel({
       setActionError(null)
       // Removing the answered typed request confirms that answer, not the Provider's semantic
       // state. Keep this Session visible while Core still says it needs attention.
-      if (isNeedsYouState(session.status.state) || session.status.state === 'error') {
-        setCaughtUp(false)
+      if (hasAttentionItem(session)) {
+        setFinishedQueue(false)
         return
       }
       clearSubmission(submitted)
-      const next = nextAttentionSessionId(sessions.filter((item) => item.id !== activeSessionId), null)
+      const next = nextAttentionSessionId(sessions, null)
       if (next) {
         setActiveSessionId(next)
         onSessionChange?.(next)
-        setCaughtUp(false)
+        setFinishedQueue(false)
         return
       }
-      setCaughtUp(true)
+      setFinishedQueue(true)
       requestAnimationFrame(() => closeButtonRef.current?.focus())
       return
     }
@@ -241,7 +242,7 @@ export function AttentionRequestPanel({
     submittedRef.current = claim
     setSubmitted(claim)
     setActionError(null)
-    setCaughtUp(false)
+    setFinishedQueue(false)
     try {
       return await respondInteraction(activeSessionId, response, intent)
     } catch (error) {
@@ -320,7 +321,7 @@ export function AttentionRequestPanel({
   }
 
   const submitting = submitted !== null
-  const resolved = !request && !isNeedsYouState(session.status.state)
+  const resolved = !needsYou(session)
   const failureTitle = canCloseFailure(session) ? 'Failed Session' : 'Session attention'
   const requestCard = request ? (
     <AgentInteractionCard

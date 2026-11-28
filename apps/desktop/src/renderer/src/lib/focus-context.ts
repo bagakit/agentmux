@@ -11,7 +11,6 @@ import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch
 import { agentDisplayName, workspaceForSession } from './workbench-tabs'
 import { firstPromptFromTimeline, resolveAgentPresentationName, type AgentDisplayLabelProvenance, type AgentPresentationNameSource } from '@agentmux/client-ui/display-name'
 import { nameTargetKey } from '@agentmux/core/spatial-graph'
-import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { clampStep } from '@agentmux/client-ui/activity-step-summary'
 import { sessionRecentActivity } from './session-recency'
 import { agentStateEnteredAt } from './agent-state-time'
@@ -20,7 +19,7 @@ import { timelineSummaryItems } from './captured-timeline-presentation'
 import { observedNativeSubagents, observeAgentSession } from './agent-observation'
 import { focusNativeSubagents, type FocusNativeSubagents } from './focus-native-subagents'
 import { agentTaskStateTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
-import { focusTaskPresentation, focusRecoveryState, activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
+import { needsYou, focusTaskPresentation, focusRecoveryState, activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
 import type { AgentMuxAgentRecoveryPresentation } from '@agentmux/core/control'
 import type { AgentObservation } from '@agentmux/core/agent-status'
 import { agentContinuityDetail } from './continuity-presentation'
@@ -117,7 +116,7 @@ export function focusNavigationSummary(input: Pick<Inputs, 'sessions' | 'config'
     if (scopeFor(session).lane === 'pmo') continue
     if (bucket === 'working') working++
     else {
-      if (session.pendingInteraction || isNeedsYouState(session.status.state)) requests++
+      if (needsYou(session)) requests++
       if (session.status.state === 'error') errors++
     }
   }
@@ -332,7 +331,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   return { ...(retainedRunIds.length ? { retainedRunIds } : {}), id: session.id, ...(session.kind === 'agent' && (session.nativeHandle?.sessionId ?? session.nativeSessionId) ? { nativeSessionId: session.nativeHandle?.sessionId ?? session.nativeSessionId } : {}), name, ...(resolvedName?.nameSource ? { nameSource: resolvedName.nameSource } : {}), detail, state: displayState, stateLabel, processState: session.processState, runUnobserved: session.runUnobserved === true, bucket, kind: session.kind, providerId: session.providerId,
     ...(session.kind === 'agent' ? { executorId: session.executorId, control: session.control, ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}), ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}) } : {}),
     hostId: session.hostId, topicId, workspace, workspaceId: workspace?.id ?? `${session.hostId}:${session.workspacePath}`, workspaceName: workspace?.name ?? session.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unassigned', workspacePath: session.workspacePath,
-    liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: pending || isNeedsYouState(state) || session.kind === 'agent' && state === 'error', lastActivityAt,
+    liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: needsYou(session) || session.kind === 'agent' && state === 'error', lastActivityAt,
     ...(lastHumanInputAt === undefined ? {} : { lastHumanInputAt }),
     runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null,
     recap: recovery && session.kind === 'agent' && session.semanticStatus?.state === 'working' ? null : recap, detailIsRecap, ...(detailKind ? { detailKind } : {}), ...(recovery ? { recovery } : {}), ...(recoveryDetail ? { recoveryDetail } : {}),
@@ -468,7 +467,7 @@ function createFocusProjectionCache() {
       const promptTitle = originalSessionNameMetadata(input.sessionNameMetadata, session.control)?.promptTitle
       // A retained card can reuse a held result; it never requests history to classify the task.
       const deferred = mode === 'metadata' && (session.processState === 'interrupted' || session.runUnobserved === true)
-        && (!timeline?.items.length || session.semanticStatus?.state === 'working' || Boolean(session.currentActivity)) && !session.pendingInteraction && !isNeedsYouState(session.status.state) && session.status.state !== 'error'
+        && (!timeline?.items.length || session.semanticStatus?.state === 'working' || Boolean(session.currentActivity)) && !needsYou(session) && session.status.state !== 'error'
       if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.durableLabel === durableLabel && old.promptTitle === promptTitle && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
         old.session = session
         if (old.model) { rows.push(old.model); laneRows.push(old.laneModel!) }

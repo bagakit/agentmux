@@ -1,15 +1,16 @@
 import type { SessionSnapshot } from '../../../shared/contracts'
-import { attentionSortClass, attentionSortRank, categoryFor, isUrgentAttention } from './attention-event'
-import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
+import { attentionSortRank } from './attention-event'
+import { needsYou } from '@agentmux/client-ui/agent-presentation'
 
 /** Only the live Dock badge consumes this rollup; it needs the original request count. */
 export function summarizeAgentAttention(sessions: readonly SessionSnapshot[]): { needsYou: number } {
-  return { needsYou: sessions.filter(session => session.kind === 'agent' &&
-    (session.pendingInteraction !== undefined || isNeedsYouState(session.status.state))).length }
+  let count = 0
+  for (const session of sessions) if (session.kind === 'agent' && needsYou(session)) count++
+  return { needsYou: count }
 }
 
-function isAgent(session: SessionSnapshot): session is Extract<SessionSnapshot, { kind: 'agent' }> {
-  return session.kind === 'agent'
+export function hasAttentionItem(session: SessionSnapshot): boolean {
+  return session.kind === 'agent' && (needsYou(session) || session.status.state === 'error')
 }
 
 /**
@@ -22,11 +23,10 @@ export function nextAttentionSessionId(
   from: string | null
 ): string | null {
   const queue = sessions
-    .filter(isAgent)
-    .filter((session) => isUrgentAttention(categoryFor(session.status.state)))
+    .filter(hasAttentionItem)
     .sort((left, right) =>
-      attentionSortRank(attentionSortClass(left.status.state))
-        - attentionSortRank(attentionSortClass(right.status.state))
+      attentionSortRank(needsYou(left) ? 'needs-you' : 'error')
+        - attentionSortRank(needsYou(right) ? 'needs-you' : 'error')
       || left.status.observedAt - right.status.observedAt
       // 同档同时刻时按 id 定序，让这个键的行为可重复——否则队列顺序取决于投影顺序，同一次按键
       // 在两次渲染之间可能走向不同的下一个。
