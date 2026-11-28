@@ -123,6 +123,42 @@ it('holds coverage and original contributors in the same frame, while independen
   await release(); expect(host.textContent).toContain('new version'); expect(host.textContent).toContain('New frame coverage')
 })
 
+it('preserves a retained reading position only when its actual conversation content can move', async () => {
+  const original = frame(page(item('retained', 'assistant-message', 'Original readable response')))
+  const controller: { current: ConversationPresentationController | null } = { current: null }
+  const captureAnchor = vi.fn(), restoreAnchor = vi.fn(), retry = vi.fn()
+  const readingGeometry = { viewport: () => host, following: () => false, pinToBottom: () => {}, captureAnchor, restoreAnchor }
+  const refresh = (pending: boolean, ordinary: number, notice = 'Saved input needs verification') => draw(original, {
+    presentation: { controller, pending, onRelease: vi.fn() }, readingGeometry,
+    coverageNotice: { message: notice, action: { label: 'Verify saved input', disabled: false, run: () => retry(ordinary) } },
+    renderRecordActions: () => <button>Control update {ordinary}</button>
+  })
+  await refresh(false, 0)
+  captureAnchor.mockClear(); restoreAnchor.mockClear()
+  const row = host.querySelector('[data-native-record-id="retained"]')
+  for (let revision = 1; revision <= 12; revision++) await refresh(false, revision)
+  expect(host.textContent).toContain('Control update 12')
+  expect(host.querySelector('[data-native-record-id="retained"]')).toBe(row)
+  expect(captureAnchor).not.toHaveBeenCalled()
+  expect(restoreAnchor).not.toHaveBeenCalled()
+  const coverage = host.querySelector<HTMLDetailsElement>('[data-conversation-coverage]')!
+  coverage.open = true
+  await act(async () => coverage.querySelector<HTMLButtonElement>('button')!.click())
+  expect(retry).toHaveBeenCalledWith(12)
+  await refresh(true, 12)
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('保留')
+  expect(captureAnchor).toHaveBeenCalledTimes(1)
+  expect(restoreAnchor).toHaveBeenCalledTimes(1)
+  await refresh(false, 12)
+  expect(captureAnchor).toHaveBeenCalledTimes(2)
+  expect(restoreAnchor).toHaveBeenCalledTimes(2)
+  await refresh(false, 12, 'Saved input is still unconfirmed')
+  expect(coverage.textContent).toContain('Saved input is still unconfirmed')
+  expect(captureAnchor).toHaveBeenCalledTimes(3)
+  expect(restoreAnchor).toHaveBeenCalledTimes(3)
+  expect(host.querySelector('[data-native-record-id="retained"]')).toBe(row)
+})
+
 it('admits ordinary appends without remeasuring a retained original reading frame', async () => {
   host.setAttribute('data-workbench-reading-scroll', '')
   host.getBoundingClientRect = () => new DOMRect(0, 0, 400, 300)

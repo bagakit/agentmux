@@ -16,10 +16,16 @@ const enumeratedRestoreLookup = `  const row = anchor.kind === 'segment'
     ? [...viewport.querySelectorAll<HTMLElement>('[data-native-record-id]')].find(node => node.dataset.nativeRecordId === anchor.id)
     : [...viewport.querySelectorAll<HTMLElement>('[data-observation-id]')].find(node => node.dataset.observationId === anchor.id)
       ?.querySelector<HTMLElement>(':scope > .wf-head[aria-expanded="false"]')`
-if (mutation && !['ignore-selected-original', 'ignore-visible-cross-range', 'accept-group-endpoint', 'scan-known-anchor-candidates', 'eager-reading-connect', 'layout-selection-read'].includes(mutation)) throw new Error('Unknown selected-anchor mutation')
+if (mutation && !['ignore-selected-original', 'ignore-visible-cross-range', 'accept-group-endpoint', 'scan-known-anchor-candidates', 'eager-reading-connect', 'layout-selection-read', 'capture-unchanged-layout'].includes(mutation)) throw new Error('Unknown selected-anchor mutation')
 export default defineConfig({ ...base, cacheDir: '.cache/conversation-selected-anchor-' + (mutation ?? 'base'), plugins: [...base.plugins ?? [], {
   name: 'selected-anchor-source-proof', enforce: 'pre', transform(source, id) {
     const eager = mutation === 'eager-reading-connect'
+    if (mutation === 'capture-unchanged-layout') {
+      if (!id.endsWith('/packages/client-ui/src/components/ConversationReadingCommit.tsx')) return
+      const condition = 'layout.every((value, index) => Object.is(value, before[index]))) return false'
+      if (source.split(condition).length !== 2) throw new Error('Missing unchanged reading-layout guard')
+      return { code: source.replace(condition, condition.replace('return false', 'return this.props.work.capture(true)')), map: null }
+    }
     if (!id.endsWith(eager ? '/packages/client-ui/src/lib/conversation-body-work.ts' : '/packages/client-ui/src/lib/conversation-reading-anchor.ts')) return
     const from = eager ? '    this.schedule()\n  }\n  disconnect(): void {' : mutation === 'layout-selection-read' ? '  const range = conversationSelectedRange(root.ownerDocument.getSelection())'
       : mutation === 'scan-known-anchor-candidates' ? exactRestoreLookup : mutation === 'accept-group-endpoint'
