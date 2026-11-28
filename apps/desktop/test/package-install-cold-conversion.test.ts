@@ -18,9 +18,12 @@ const vendor = join(native, 'vendor/ctxmux', platform)
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
 const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
-  failAppInstallAt: '', workspace: 'original-workspace', beforeDiscardRename: undefined as undefined | (() => Promise<void>) }))
+  failAppInstallAt: '', failAppRetirementAt: '', failTrashDirectoryAt: '', workspace: 'original-workspace',
+  beforeDiscardRename: undefined as undefined | (() => Promise<void>) }))
 const hostStopFailure = 'Private Semantic Host shutdown failed.'
 const appInstallFailure = 'Private candidate App directory installation failed.'
+const appRetirementFailure = 'Private original App could not be retained.'
+const trashDirectoryFailure = 'Private old App directory could not be opened.'
 const originalLaunchFailure = 'Private original App relaunch failed.'
 const draftDigest = 'd'.repeat(64)
 
@@ -62,6 +65,10 @@ vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
+      if (String(args[0]) === gui.failTrashDirectoryAt) throw new Error(trashDirectoryFailure)
+      return actual.mkdir(...args)
+    },
     rename: async (...args: Parameters<typeof actual.rename>) => {
       const [source, destination] = args.map(String)
       if (destination.startsWith(join(dirname(source), '.repair-discard-'))) {
@@ -70,6 +77,7 @@ vi.mock('node:fs/promises', async original => {
       if (destination === gui.failAppInstallAt && source.startsWith(join(dirname(destination), '.AgentMux.install-'))) {
         throw new Error(appInstallFailure)
       }
+      if (source === gui.failAppRetirementAt) throw new Error(appRetirementFailure)
       return actual.rename(...args)
     },
     open: async (...args: Parameters<typeof actual.open>) => {
@@ -107,6 +115,8 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     gui.failAfterLaunch = false
     gui.failHostStop = false
     gui.failAppInstallAt = ''
+    gui.failAppRetirementAt = ''
+    gui.failTrashDirectoryAt = ''
     gui.beforeDiscardRename = undefined
     gui.workspace = 'original-workspace'
     vi.restoreAllMocks()
@@ -274,6 +284,36 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
   }, 30_000)
 
+  it.each(['different Runtime identity', 'incomplete Run set'] as const)('rejects a cold review inventory with %s before quitting', async discrepancy => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const review = f.review.coldConversion
+    if (discrepancy === 'different Runtime identity') {
+      const differentRuntimeId = '00000000-0000-4000-8000-000000000001'
+      review.source.runtimeId = differentRuntimeId
+      review.target.runtimeId = differentRuntimeId
+      review.conversion.runtime_id = differentRuntimeId
+    } else {
+      review.runs = []
+      review.conversion.runs = 0
+    }
+    gui.pid = 4101
+    const quit = vi.fn(async () => {
+      gui.pid = 0
+      return { wasRunning: true, pids: [4101], admissions: [] }
+    })
+    await expect(f.install({ quit })).rejects.toMatchObject({
+      message: expect.stringContaining(discrepancy === 'different Runtime identity'
+        ? 'original Runtime database identity and schemas' : 'complete original Native Run inventory'),
+      transaction: { native: { status: 'unchanged' }, ui: { status: 'not-started' } }
+    })
+    expect(quit).not.toHaveBeenCalled()
+    await f.originalIsKept()
+    await daemon(f.sourceApp, f.socket, f.state)
+    const original = new f.old.CtxmuxClient({ socketPath: f.socket })
+    expect((await original.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
+    await expectReplay(original, f.run.id)
+  }, 30_000)
+
   it('keeps a cancelled conversion locked against installation until its copy is detached', async () => {
     const f = await fixture({ candidateAlreadyInstalled: true })
     const beforeDetach = vi.fn(async () => {
@@ -317,54 +357,55 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await expectReplay(client, f.run.id)
   }, 30_000)
 
+  const launchFailure = { stage: 'relaunch-original-app', reason: originalLaunchFailure,
+    context: 'Reopening the original App could not be confirmed.' }
   it.each([
-    ['relaunch fails', { stage: 'relaunch-original-app', reason: originalLaunchFailure },
-      'Reopening the original App could not be confirmed.'],
-    ['relaunch fails after the candidate directory could not be installed', {
-      stage: 'relaunch-original-app', reason: originalLaunchFailure
-    }, 'Reopening the original App could not be confirmed.'],
-    ['workbench verification fails', { stage: 'observe-original-workbench',
-      reason: 'The original workbench, Region descriptors or focus have not been restored.' },
-      'The reopened workbench could not be verified.'],
-    ['workbench is restored', null, '']
-  ] as const)('keeps the pre-cutover failure when the original App %s', async (outcome, recoveryFailure, context) => {
+    ['relaunch fails', 'stop-semantic-host', hostStopFailure, launchFailure],
+    ['relaunch fails after the candidate directory could not be installed', 'install-candidate-app', appInstallFailure, launchFailure],
+    ['relaunch fails after the original App could not be moved', 'retain-original-app', appRetirementFailure, launchFailure],
+    ['workbench is restored after the previous App directory cannot be prepared', 'prepare-original-app-retention', trashDirectoryFailure, null],
+    ['workbench verification fails', 'stop-semantic-host', hostStopFailure, { stage: 'observe-original-workbench',
+      reason: 'The original workbench, Region descriptors or focus have not been restored.',
+      context: 'The reopened workbench could not be verified.' }],
+    ['workbench is restored', 'stop-semantic-host', hostStopFailure, null]
+  ] as const)('keeps the pre-cutover failure when the original App %s', async (_outcome, stage, reason, recovery) => {
     const f = await fixture({ candidateAlreadyInstalled: true })
     const originalApp = await lstat(f.oldApp)
-    const appInstallFailed = outcome === 'relaunch fails after the candidate directory could not be installed'
-    const operationId = 'pre-cutover-' + (appInstallFailed ? 'install-candidate-app' : recoveryFailure?.stage ?? 'restored')
+    const operationId = `pre-cutover-${stage}-${recovery?.stage ?? 'restored'}`
     gui.pid = 4101
-    if (appInstallFailed) gui.failAppInstallAt = f.oldApp
+    if (stage === 'install-candidate-app') gui.failAppInstallAt = f.oldApp
+    else if (stage === 'retain-original-app') gui.failAppRetirementAt = f.oldApp
+    else if (stage === 'prepare-original-app-retention') gui.failTrashDirectoryAt = join(f.home, '.Trash')
     else gui.failHostStop = true
     const quit = vi.fn(async () => {
       gui.pid = 0
       return { wasRunning: true, pids: [4101], admissions: [] }
     })
     const launch = vi.fn(async (_app: string) => {
-      if (recoveryFailure?.stage === 'relaunch-original-app') throw new Error(originalLaunchFailure)
+      if (recovery?.stage === 'relaunch-original-app') throw new Error(originalLaunchFailure)
       gui.pid = 4102
-      if (recoveryFailure?.stage === 'observe-original-workbench') {
+      if (recovery?.stage === 'observe-original-workbench') {
         gui.workspace = 'different-workspace'
         let now = Date.now()
         vi.spyOn(Date, 'now').mockImplementation(() => now += 300_000)
       }
       return [gui.pid]
     })
-    const failure = appInstallFailed
-      ? { stage: 'install-candidate-app', reason: appInstallFailure }
-      : { stage: 'stop-semantic-host', reason: hostStopFailure }
-    const uiStatus = recoveryFailure ? 'unknown' : 'restored'
+    const failure = { stage, reason }
+    const uiStatus = recovery ? 'unknown' : 'restored'
     await expect(f.repair(operationId, undefined, undefined, { quit, launch })).rejects.toMatchObject({
       message: failure.reason, transaction: { native: { status: 'unchanged' }, ui: { status: uiStatus, failure } }
     })
     const receipt = await f.readRepair(operationId)
     expect(receipt).toMatchObject({ operationId, status: 'settled', native: { status: 'unchanged' },
       ui: { status: uiStatus, failure } })
-    if (recoveryFailure) {
+    if (recovery) {
+      const { context, ...recoveryFailure } = recovery
       expect(receipt.ui.recoveryFailure).toEqual(recoveryFailure)
       expect(receipt.issue).toBe(`${failure.reason} ${context} ${recoveryFailure.reason}`)
     } else {
       expect(receipt.ui).not.toHaveProperty('recoveryFailure')
-      expect(receipt.issue).toBe(hostStopFailure)
+      expect(receipt.issue).toBe(reason)
     }
     expect(quit).toHaveBeenCalledOnce()
     expect(launch).toHaveBeenCalledExactlyOnceWith(f.oldApp)
