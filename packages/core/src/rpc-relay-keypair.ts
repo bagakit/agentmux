@@ -1,5 +1,6 @@
 import { mkdir, readFile, open } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import { timingSafeEqual } from 'node:crypto'
 import { deriveSharedKey } from '@agentmux/relay'
 import { generateKeyPair, exportPublicKey, exportSecretKey, importPublicKey, importSecretKey, type KeyPair } from '@agentmux/relay/e2ee'
@@ -11,6 +12,11 @@ export type RelayKeyPairOptions = {
   createIfMissing?: boolean
   /** Only actual creation/write/sync work, never a pending read observation. */
   observeMutation?(work: Promise<void>): void
+}
+
+/** Native clients on this Mac share the original device credential. */
+export function loadNativeRelayClientKeyPair(options?: RelayKeyPairOptions): Promise<KeyPair> {
+  return loadOrCreateRelayKeyPair(join(homedir(), '.agentmux', 'relay-client-keypair.json'), options)
 }
 /** Existing identity bytes are never regenerated after a read/validation failure. */
 export async function loadOrCreateRelayKeyPair(path: string, options: RelayKeyPairOptions = {}): Promise<KeyPair> {

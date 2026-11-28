@@ -17,9 +17,7 @@ import { mintObjectId } from './object-id.js'
 import { parseConversationWatchOpening, parseConversationObservation, type ConversationWatchOpening } from './conversation-changes.js'
 import { parseAppearanceObservation } from './public-rpc-settings-observation.js'
 import { validateDeliveryLogId } from './delivery-attempt.js'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { loadOrCreateRelayKeyPair } from './rpc-relay-keypair.js'
+import { loadNativeRelayClientKeyPair } from './rpc-relay-keypair.js'
 import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient } from './public-rpc-relay.js'
 import { hasConnectionOffer, parseConnectionOfferUrl, parseConnectionLinkUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
 import { type KeyPair } from '@agentmux/relay/e2ee'
@@ -645,6 +643,6 @@ export async function connectAgentMuxRpc(options: { endpoint?: AgentMuxRpcEndpoi
 } = {}): Promise<AgentMuxRpcClient> {
   if (options.credentials) { rpcRecord(options.credentials, ['agentSessionId', 'capability']); rpcString(options.credentials.agentSessionId, 'Caller Session ID'); rpcString(options.credentials.capability, 'Caller capability') }
   const endpoint = options.endpoint ?? await resolveAgentMuxRpcEndpoint()
-  const relayKeyPair = endpoint.transport === 'relay' ? options.relayKeyPair ?? await loadOrCreateRelayKeyPair(join(homedir(), '.agentmux', 'relay-client-keypair.json')) : undefined
+  const relayKeyPair = endpoint.transport === 'relay' ? options.relayKeyPair ?? await loadNativeRelayClientKeyPair() : undefined
   return new RpcClient(endpoint, options.credentials, options.runtimeFence, relayKeyPair, options.forwarding, options.prepareUnixConnection)
 }
