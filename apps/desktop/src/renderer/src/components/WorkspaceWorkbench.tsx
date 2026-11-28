@@ -2,12 +2,8 @@ import { WorkbenchSlot, WorkbenchSlotScope } from './WorkbenchSlot'
 import type { AppWindowDescriptor } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { workbenchReturnContext } from '../lib/workbench-return-context'
-import type { SpaceCloseReceipt } from '@agentmux/core'
-import { samePreparedCloseReview } from '../lib/workbench-close-owner'
 import { WorkbenchRegionOwner } from './WorkbenchRegionOwners'
 import { useWorkbenchTabsClose } from '../hooks/useWorkbenchTabsClose'
-import { useSourceWorkbenchClose } from '../hooks/useSourceWorkbenchClose'
-import { requiresSourceWorkbenchClose } from '../lib/source-workbench-close'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { agentWorkPlacement, workReferenceHostId } from '../lib/agent-work-mode'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
@@ -16,9 +12,8 @@ import { openWorkbenchWindow } from '../lib/workbench-windows'
 import { useWorkbenchDocument, useWorkbenchWindowDocument, useWorkbenchWindowChrome, useWorkbenchWindowTitle } from '../lib/workbench-document'
 import { useAgentConnectorMenu } from '../lib/use-agent-connector-menu'
 import { TextInput } from '@agentmux/client-ui/input'
-import { scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { motePinnedTab, moteTabOrder, useMoteDefaultConversation } from '../lib/mote-quick-preferences'
+import { motePinnedTab, moteTabOrder } from '../lib/mote-quick-preferences'
 import { layoutForLogicalRegionFocus, logicalRegionId } from '../lib/region-focus'
 import { tabSwitchObservation } from '../lib/tab-switch-observation'
 import { trustedRendererEventTimestamp } from '../lib/renderer-event-clock'
@@ -122,12 +117,6 @@ import {
   fileDocumentKey
 } from '../lib/workbench-tabs'
 import { assertUnreachableSurface, isSessionSurface } from '../lib/workbench-surface-kinds'
-import {
-  preparedCloseConfirmation,
-  lastViewCloseCopy,
-  lastViewCloseStops,
-  type LastViewCloseConfirmation
-} from '../lib/last-view-close-confirmation'
 import { tabMarkAgentFactsFor, tabRegionSummary, workbenchTabMarks } from '../lib/workbench-tab-marks'
 import { canStopSessionRun, sessionTabTooltip, surfaceTabTooltip } from '../lib/session-metadata'
 import { addressableAgentSessionId, copyableAgentSessionIdForTab } from '../lib/tab-control-handoff'
@@ -797,12 +786,7 @@ function WorkbenchRegionContent({
   surfaceVisible = surfaceVisible && documentVisible
   nativeSurfacesVisible = nativeSurfacesVisible && documentVisible
   const browserPresentation = useWorkbenchBrowserPresentation()
-  const mote = useContext(MoteWorkfaceContext)
-  const actualTopic = useAppStore(state => {
-    const resource = state.config?.workspaces.find(item => item.id === tab.workspaceId)
-    return tab.topicId ? scratchTopicsForWorkspace(state.scratchTopicSnapshots, resource)?.find(item => item.id === tab.topicId) : undefined
-  })
-  const actualDefaults = useMoteDefaultConversation(actualTopic, tab.workspaceId, surfaceVisible)
+  const close = useWorkbenchTabsClose()
   const focusRegion = useAppStore.getState().focusRegion
   const retainedRegionId = useWorkbenchRetainedRegionId()
   const splitRegion = useAppStore.getState().splitRegion
@@ -810,9 +794,6 @@ function WorkbenchRegionContent({
   const swapRegions = useAppStore.getState().swapRegions
   const promoteRegionToTab = useAppStore.getState().promoteRegionToTab
   const reportError = useAppStore.getState().reportError
-  const [confirmingClose, setConfirmingClose] = useState<{ confirmation: LastViewCloseConfirmation; record: SpaceCloseReceipt; keep: SpaceCloseReceipt | null } | null>(null)
-  const [closingRegion, setClosingRegion] = useState(false)
-  const sourceClose = useSourceWorkbenchClose()
   const chrome = useWorkbenchWindowChrome()
   const leading = chrome?.target.kind === 'region' ? chrome.target.regionId === node.regionId
     : chrome?.target.kind === 'tab' && chrome.target.tabId === tab.id && swapTargets[0]?.regionId === node.regionId
@@ -829,48 +810,21 @@ function WorkbenchRegionContent({
   const focus = regionFocusExpression(retainedRegionId ?? tab.layout.activeRegionId, node.regionId, regionCount)
   const canClose = regionCount > 1
 
-  // Every close surface reviews the same Main-owned frozen plan as the CLI.
+  // Resolve the original occurrence on demand. The shared close owner reads
+  // current Mote preferences and rechecks the same Region before applying.
   async function requestRegionClose(target?: WorkbenchViewTarget): Promise<void> {
-    const presentation = target ?? browserPresentation
-    const reference = presentation.reference
+    const reference = (target ?? browserPresentation).reference
     const displayGroupId = reference?.groupId ?? groupId
-    const pinned = presentation.surface === 'mote' ? actualDefaults.conversation : presentation.surface ? undefined : mote?.defaultConversation
-    if (pinned && pinned.tabId === tab.id && pinned.regionId === node.regionId && displayGroupId &&
-      motePinnedTab(pinned, reference?.displayWorkspaceId ?? tab.workspaceId, displayGroupId, tab.id)) {
-      reportError(new Error('The main Agent conversation stays open here. Unset it in this Mote’s Profile → Quick mode before closing its Region.'), { kind: 'indeterminate' }); return
+    const matches = Object.entries(useAppStore.getState().layouts).flatMap(([displayWorkspaceId, layout]) =>
+      reference && displayWorkspaceId !== reference.displayWorkspaceId ? [] : layout.groups.flatMap(group =>
+        (!displayGroupId || group.id === displayGroupId) && group.tabOrder.includes(tab.id)
+          ? [{ displayWorkspaceId, groupId: group.id }] : []))
+    if (matches.length !== 1) {
+      reportError(new Error('Choose this Region’s exact original display occurrence before closing it. Its content and resources are retained.'))
+      return
     }
-    if (closingRegion) return
-    setClosingRegion(true)
-    try {
-      const state = useAppStore.getState()
-      const occurrences = Object.entries(state.layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.flatMap(group => group.tabOrder.includes(tab.id) ? [{ displayWorkspaceId, groupId: group.id }] : []))
-      const matches = occurrences.filter(o => (!displayGroupId || o.groupId === displayGroupId) && (!reference || o.displayWorkspaceId === reference.displayWorkspaceId))
-      if (matches.length !== 1) throw new Error('Choose this Region’s exact original display occurrence before closing it. Its content and resources are retained.')
-      if (requiresSourceWorkbenchClose(state, tab.id, node.regionId)) {
-        await sourceClose.request({ ...matches[0]!, tabId: tab.id, regionId: node.regionId }, 'region', 'Original workface')
-        return
-      }
-      const record = await state.prepareWorkbenchClose({ target: { kind: 'region', ...matches[0]!, tabId: tab.id, regionId: node.regionId }, keepAgentSessions: false })
-      const confirmation = preparedCloseConfirmation(record, useAppStore.getState())
-      if (!confirmation) { await state.applyWorkbenchClose(record); return }
-      const keep = lastViewCloseStops(confirmation) ? await state.prepareWorkbenchClose({ target: record.plan.target, keepAgentSessions: true }) : null
-      if (keep && !samePreparedCloseReview(record, keep)) throw new Error('The draft or binding changed while preparing the close choices. Review this Region again.')
-      setConfirmingClose({ confirmation, record, keep })
-    } catch (error) { reportError(error) }
-    finally { setClosingRegion(false) }
+    await close.requestRegion({ ...matches[0]!, tabId: tab.id, regionId: node.regionId }, surface?.kind === 'file' ? surface.path : 'Split')
   }
-
-  async function confirmRegionClose(keepAgentSessions: boolean): Promise<void> {
-    if (closingRegion || !confirmingClose) return
-    const original = confirmingClose, record = keepAgentSessions ? original.keep : original.record
-    if (!record) return
-    setConfirmingClose(null); setClosingRegion(true)
-    try { await useAppStore.getState().applyWorkbenchClose(record) }
-    catch (error) { reportError(error) }
-    finally { setClosingRegion(false) }
-  }
-  const regionCloseCopy = confirmingClose ? lastViewCloseCopy(confirmingClose.confirmation, 'split') : null
-
 
   const sourceMember = useMemo(() => projectionSource && sourceSnapshot ? mountedSpaceRegions(sourceSnapshot).find(member => member.tab.tabId === projectionSource.tabId && member.region.regionId === projectionSource.regionId) : undefined,
     [projectionSource, sourceSnapshot])
@@ -1031,20 +985,7 @@ function WorkbenchRegionContent({
         />
       </SessionRegionHost>
   )}
-      <ConfirmationDialog
-        open={confirmingClose !== null}
-        title={regionCloseCopy?.title ?? ''}
-        description={regionCloseCopy?.description ?? ''}
-        subject={surface.kind === 'file' ? surface.path : 'Split'}
-        confirmLabel={regionCloseCopy?.confirmLabel ?? 'Close'}
-        {...(regionCloseCopy?.secondaryLabel
-          ? { secondaryLabel: regionCloseCopy.secondaryLabel, onSecondary: () => void confirmRegionClose(true) }
-          : {})}
-        busy={closingRegion}
-        onCancel={() => !closingRegion && setConfirmingClose(null)}
-        onConfirm={() => void confirmRegionClose(false)}
-      />
-      {sourceClose.dialog}
+      {close.dialog}
   </>
 }
 
