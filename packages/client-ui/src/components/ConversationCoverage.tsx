@@ -56,7 +56,9 @@ function ProcessGapOriginal({ reader, record, continuation }: { reader: Original
   useEffect(() => () => request.current?.abort(), [])
   function close() {
     request.current?.abort()
+    request.current = null
     setAnchor(null)
+    setResult(null)
   }
   function read() {
     request.current?.abort()
