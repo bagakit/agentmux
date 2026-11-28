@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { vi } from 'vitest'
 import { AgentMuxClient } from '../../../../packages/core/src/client'
 import { AgentMuxFileAgentSessionStore, type AgentCapturedTimelineStream, type AgentSessionHistoryPage, type AgentTimelineItem } from '@agentmux/core'
+import { withFixtureMessageQueue } from '../../../../packages/core/test/fixtures/native-history-session'
 import { desktopConversationReadBridge } from './conversation-read-bridge'
 import { inspectConversationConsumers } from '../../src/renderer/src/lib/conversation-consumer-observation'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../../test/fixture-values.mjs'
@@ -20,7 +21,8 @@ export async function conversationPagePortFixture(reference: { hostId: string; a
     executorId: source.providerId, hostId: reference.hostId, workspacePath: root, run: { runId: 'original-page-fixture-run' }, retiredRuns: [],
     hookBindingId: 'page-fixture-binding', hookToken: 'page-fixture-token', createdAt: _historyFixtureEpoch(0, 0, 1), updatedAt: _historyFixtureEpoch(0, 0, 1),
     nativeHandle: { kind: 'provider', providerId: source.providerId, sessionId: source.nativeSessionId, transcriptPath } })
-  const client = new AgentMuxClient({ store }), closes: Array<() => unknown | Promise<unknown>> = []
+  const client = withFixtureMessageQueue(root, () => new AgentMuxClient({ store }))
+  const closes: Array<() => unknown | Promise<unknown>> = []
   const checkpoint={agentSessionId:reference.agentSessionId,source,cursor:'original-page-cut'}
   const originalRead = client['readSessionHistoryPage'], originalChanges = client['nativeHistoryChangesPage']
   const readDescriptor = Object.getOwnPropertyDescriptor(client, 'readSessionHistoryPage')

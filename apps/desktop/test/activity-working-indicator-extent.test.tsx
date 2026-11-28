@@ -1,4 +1,7 @@
 // @vitest-environment happy-dom
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryItem } from '@agentmux/core'
@@ -20,7 +23,7 @@ vi.mock('../src/renderer/src/components/AgentLifecycleFeedback', () => ({ AgentL
 vi.mock('@agentmux/client-ui/components/AgentInteractionCard', () => ({ AgentInteractionCard: () => null }))
 vi.mock('../src/renderer/src/components/OpenDestinationBar', () => ({ OpenDestinationPopover: () => null }))
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
 const dom = composerDOM()
 const closes: Array<() => Promise<void>> = []
 beforeEach(() => {
@@ -45,6 +48,9 @@ afterEach(async () => {
 })
 
 it('keeps the working indicator inside the readable extent that following pins to', async () => {
+  const inherited = await mkdtemp(join(tmpdir(), 'amux-foreign-page-queue-'))
+  closes.push(() => rm(inherited, { recursive: true, force: true }))
+  vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(inherited, 'global-messages.ndjson'))
   const session = composerSession(); useAppStore.setState({ sessions: [session] })
   const source = { providerId: 'codex', nativeSessionId: 'native-working' }
   const f = await conversationPagePortFixture(session.control, source, async () => ({ agentSessionId: session.id, source, nextCursor: null,
@@ -61,6 +67,7 @@ it('keeps the working indicator inside the readable extent that following pins t
   })
   const working = dom.container.querySelector<HTMLElement>('.activity-working')
   const tail = dom.container.querySelector<HTMLElement>('[data-conversation-reading-tail]')
+  expect(f.client.agentMessageQueuePath()).toBe(join(dirname(f.store.path), 'global-messages.ndjson'))
   expect(working).not.toBeNull(); expect(tail).not.toBeNull()
   // Following scrolls the tail marker to the bottom edge; whatever precedes it is visible there.
   expect(working!.compareDocumentPosition(tail!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

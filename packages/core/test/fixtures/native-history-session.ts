@@ -8,6 +8,18 @@ import { AgentMuxFileAgentSessionStore } from '../../src/agent-session-store.js'
 import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 import type { CtxmuxRunAdapter } from '../../src/ctxmux-run-adapter.js'
 
+/** An inherited queue authority otherwise takes precedence over the fixture Store. */
+export function withFixtureMessageQueue<T>(root: string, construct: () => T): T {
+  const inheritedQueue = process.env.AGENTMUX_MESSAGE_QUEUE_PATH
+  try {
+    process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'global-messages.ndjson')
+    return construct()
+  } finally {
+    if (inheritedQueue === undefined) delete process.env.AGENTMUX_MESSAGE_QUEUE_PATH
+    else process.env.AGENTMUX_MESSAGE_QUEUE_PATH = inheritedQueue
+  }
+}
+
 /** Real built-in Provider → public Client → FileStore, with no Runtime connection or model. */
 export async function nativeHistoryFixture(
   providerId: 'codex' | 'claude' | 'pi' | 'antigravity' | 'droid' | 'grok' | 'kimi',
@@ -40,22 +52,13 @@ export async function nativeHistoryFixture(
   }
   const read = store.load.bind(store)
   vi.spyOn(store, 'load').mockImplementation(() => trackIo(read()))
-  // The public queue override takes precedence over an explicitly supplied
-  // Session store. Bind the fixture's queue during synchronous construction.
   const createClient = <T extends AgentMuxClient>(construct: () => T): T => {
-    const inheritedQueue = process.env.AGENTMUX_MESSAGE_QUEUE_PATH
-    try {
-      process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'global-messages.ndjson')
-      const client = construct()
-      // The queue's promise includes work already enqueued for its SQLite mutex.
-      const queue = client['messageQueue']
-      const withLock = queue['withLock'].bind(queue)
-      queue['withLock'] = (operation, durableReceipt, transaction) => trackIo(withLock(operation, durableReceipt, transaction))
-      return client
-    } finally {
-      if (inheritedQueue === undefined) delete process.env.AGENTMUX_MESSAGE_QUEUE_PATH
-      else process.env.AGENTMUX_MESSAGE_QUEUE_PATH = inheritedQueue
-    }
+    const client = withFixtureMessageQueue(root, construct)
+    // The queue's promise includes work already enqueued for its SQLite mutex.
+    const queue = client['messageQueue']
+    const withLock = queue['withLock'].bind(queue)
+    queue['withLock'] = (operation, durableReceipt, transaction) => trackIo(withLock(operation, durableReceipt, transaction))
+    return client
   }
   const client = createClient(() => new core.AgentMuxClient({ store }))
   const kernel = (client as unknown as { kernel: CtxmuxRunAdapter }).kernel
