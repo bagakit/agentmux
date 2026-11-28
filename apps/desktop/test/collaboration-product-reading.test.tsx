@@ -43,6 +43,8 @@ function message(messageId: string, sender = 'agent-a', recipient = 'agent-b', b
     delivery: { state: 'delivered', at: fixtureEpoch(1) } }
 }
 const graph = () => document.querySelector<HTMLElement>('.collaboration-map')!
+const mapPoint = (sessionId: string, tier: 'closed' | 'unknown') =>
+  graph().querySelector<HTMLButtonElement>(`button[data-tier="${tier}"][data-session-id="${sessionId}"]`)
 const bodyNode = () => graph().querySelector<HTMLElement>('.composer-mailbox__detail .log-turn__body')
 async function render(request: CollaborationMapTarget | null = original) {
   await dom.render(<AgentCollaborationMap request={request} onViewInFocus={() => { throw Error("Reading cannot navigate") }} onOpen={() => { throw Error('Reading must not navigate') }} />)
@@ -424,7 +426,7 @@ it('keeps a confirmed exited Agent a closed map point while preserving its origi
     status: projectRunProcessStatus({ state: 'exited', source: 'run-process', observedAt: fixtureEpoch(1), exitCode: 0 }) }
   useAppStore.setState({ sessions: [exited, runningError, unobserved, sessions[3]!] })
   await render()
-  const closedPoint = () => graph().querySelector<HTMLButtonElement>('.collaboration-agent__mark[data-tier="closed"][data-session-id="agent-a"]')
+  const closedPoint = () => mapPoint('agent-a', 'closed')
   await settleCollaborationCanvas(() => expect(closedPoint()).not.toBeNull())
   expect(graph().querySelector('.focus-context[data-session-id="agent-a"]')).toBeNull()
   expect(focusContext.focusBucketForSession(exited, false)).toBe('attention')
@@ -456,7 +458,7 @@ it('opens the shared reader for a retired map point without inventing a live Ses
   await render({ kind: 'focus', subject: subject(retired.agentSessionId), name: 'Retained task' })
   let point: HTMLButtonElement | null = null
   await settleCollaborationCanvas(() => {
-    point = graph().querySelector<HTMLButtonElement>('.collaboration-agent__mark[data-tier="closed"][data-session-id="retained-task"]')
+    point = mapPoint('retained-task', 'closed')
     expect(point).not.toBeNull()
   })
   // The catalogue carries the original retirement record: a closed face in the day step, titled as retirement.
@@ -476,7 +478,7 @@ it('keeps an active catalogue identity missing from the current snapshot readabl
   await render({ kind: 'focus', subject: { hostId: source.hostId, agentSessionId: source.agentSessionId }, name: 'Unobserved task' })
   let point: HTMLButtonElement | null = null
   await settleCollaborationCanvas(() => {
-    point = graph().querySelector<HTMLButtonElement>('.collaboration-agent__mark[data-tier="unknown"][data-session-id="unobserved-task"]')
+    point = mapPoint('unobserved-task', 'unknown')
     expect(point).not.toBeNull()
   })
   await act(async () => point!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
@@ -498,14 +500,14 @@ it('keeps the exact map identity through live removal unknown observation and so
     for (const listener of [...listeners]) listener({ type: 'core', hostId: current.hostId,
       event: { type: 'run-removed', agentSessionId: current.agentSessionId, run: { runId: 'run-agent-a' }, evidence: { source: 'run-process', observedAt: 1 } } })
   })
-  await settleCollaborationCanvas(() => expect(graph().querySelector('.collaboration-agent__mark[data-tier="unknown"][data-session-id="agent-a"]')).not.toBeNull())
+  await settleCollaborationCanvas(() => expect(mapPoint('agent-a', 'unknown')).not.toBeNull())
   expect(api.sessions.historySources).toHaveBeenCalledTimes(2)
   expect(graph().querySelector('.collaboration-inspector')?.textContent).toContain(current.agentSessionId)
-  expect(graph().querySelector('.collaboration-agent__mark[data-tier="closed"][data-session-id="agent-a"]')).toBeNull()
+  expect(mapPoint('agent-a', 'closed')).toBeNull()
   await act(async () => retirement.resolve([closed]))
   let point: HTMLButtonElement | null = null
   await settleCollaborationCanvas(() => {
-    point = graph().querySelector<HTMLButtonElement>('.collaboration-agent__mark[data-tier="closed"][data-session-id="agent-a"]')
+    point = mapPoint('agent-a', 'closed')
     expect(point).not.toBeNull()
   })
   await act(async () => point!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
@@ -555,8 +557,8 @@ it('shows live activity between original referenced Agents outside the catalogue
   await settleCollaborationCanvas(() => { expect(referenced('external-b')).toBeDefined(); expect(referenced('external-c')).toBeDefined() })
   const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
   await emit(changed(9, 'external-b', 'external-c'))
-  expect(referenced('external-b')?.querySelector('[aria-label="Message sent"]')).not.toBeNull()
-  expect(referenced('external-c')?.querySelector('[aria-label="Message received"]')).not.toBeNull()
+  expect(referenced('external-b')?.querySelector('[aria-label="Observed message activity · source"]')).toBeInstanceOf(HTMLElement)
+  expect(referenced('external-c')?.querySelector('[aria-label="Observed message activity · destination"]')).toBeInstanceOf(HTMLElement)
   expect(api.sessions.messageEvents).toHaveBeenCalledTimes(reads)
   expect(vi.mocked(api.sessions.messageEvents).mock.calls.every(([reference]) => reference.agentSessionId === 'agent-a')).toBe(true)
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled()
