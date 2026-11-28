@@ -28,6 +28,8 @@ export function BrowserToolbarPreferences({
   const busy = saveState.saving
   const details = useRef<HTMLDetailsElement>(null)
   const summary = useRef<HTMLElement>(null)
+  const saveActions = useRef<HTMLDivElement>(null)
+  const saveError = useRef<HTMLParagraphElement>(null)
   const [open, setOpen] = useState(false)
 
   useLayoutEffect(() => {
@@ -49,6 +51,19 @@ export function BrowserToolbarPreferences({
       setOpen(false)
     }
   }, [onPreviewChange, visible])
+
+  useLayoutEffect(() => {
+    if (!visible || !open || !saveState.error || !onPreviewChange) return
+    const actions = saveActions.current
+    const error = saveError.current
+    const rail = error?.closest<HTMLElement>('.browser-management-rail')
+    if (!actions || !error || !rail?.clientHeight) return
+    const viewportTop = rail.getBoundingClientRect().top + rail.clientTop
+    const overflow = error.getBoundingClientRect().bottom - (viewportTop + rail.clientHeight)
+    // Keep the retry and the beginning of a long error together in a short pane.
+    const delta = Math.min(actions.getBoundingClientRect().top - viewportTop, Math.max(0, overflow))
+    if (delta) rail.scrollTop += delta
+  }, [onPreviewChange, open, saveState.error, visible])
 
   function cancelPreview(): void {
     if (details.current) details.current.open = false
@@ -94,8 +109,9 @@ export function BrowserToolbarPreferences({
             ))}
           </div>
           {onPreviewChange ? <p>Tools that don’t fit move into More. Required actions keep More available.</p> : null}
-          <div className="browser-tools-preferences__actions">
-            <Button type="button" disabled={!draft.dirty || busy} onClick={() => void save()}>
+          <div ref={saveActions} className="browser-tools-preferences__actions">
+            <Button type="button" disabled={!draft.dirty || (!onPreviewChange && busy)} aria-disabled={busy || undefined}
+              onClick={() => { if (!busy) void save() }}>
               {busy ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : null}
               {busy ? 'Saving…' : 'Save Browser bar'}
             </Button>
@@ -103,7 +119,7 @@ export function BrowserToolbarPreferences({
           </div>
         </div>
       </details>
-      {saveState.error ? <p className="settings-inline-error" role="alert">{saveState.error}</p> : null}
+      {saveState.error ? <p ref={saveError} className="settings-inline-error" role="alert">{saveState.error}</p> : null}
       {saveState.conflict ? <div className="browser-tools-preferences__actions">
         <Button type="button" onClick={() => { draft.useSaved(); saveState.resolve() }}>Use saved</Button>
         <Button type="button" onClick={() => { draft.keepMine(); saveState.resolve() }}>Keep mine</Button>
