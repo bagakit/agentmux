@@ -1,3 +1,4 @@
+import { slackSettingsModule } from './modules/slack'
 import { telegramSettingsModule } from './modules/telegram'
 import { discordSettingsModule } from './modules/discord'
 import { larkSettingsModule } from './modules/lark'
@@ -72,7 +73,8 @@ export const settingsModules = [
   inappConversationSettingsModule,
   larkSettingsModule,
   discordSettingsModule,
-  telegramSettingsModule
+  telegramSettingsModule,
+  slackSettingsModule
 ] as const
 
 export type SettingsSectionId = typeof settingsModules[number]['id']

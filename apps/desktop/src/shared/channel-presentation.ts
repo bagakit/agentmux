@@ -2,7 +2,8 @@
 export const CHANNEL_PRESENTATIONS = {
   lark: { adapterId: 'feishu', title: 'Lark' },
   discord: { adapterId: 'discord', title: 'Discord' },
-  telegram: { adapterId: 'telegram', title: 'Telegram' }
+  telegram: { adapterId: 'telegram', title: 'Telegram' },
+  slack: { adapterId: 'slack', title: 'Slack' }
 } as const
 
 /** Absence is an authored choice; inherited object properties are not adapter preferences. */

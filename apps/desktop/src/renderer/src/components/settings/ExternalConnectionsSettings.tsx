@@ -44,6 +44,7 @@ const platform = (domain: string) => domain === 'open.feishu.cn' ? 'Feishu' : do
 
 export function ExternalConnectionsSettings({ active, onClose, navigationRequest, platformIcon: PlatformIcon = GroupIcon, channel = 'lark', connections: suppliedConnections, hostingTarget, onOpenOriginalHost }: { active: boolean; onClose?: (() => void) | undefined; navigationRequest?: SettingsNavigationRequest | undefined; platformIcon?: SettingsModule['icon']; channel?: string; connections?: ConnectionSettingsPort; hostingTarget: ConnectionHostingTarget | null; onOpenOriginalHost?: ((target: ConnectionHostingTarget) => void) | undefined }) {
   const manual = manualConnectionPlatform(channel), ownerKey = JSON.stringify(hostingTarget)
+  const pair = manual && 'tokenPair' in manual ? manual.tokenPair : undefined
   const connections = useMemo(() => suppliedConnections ?? connectionSettingsPort(hostingTarget), [suppliedConnections, ownerKey])
   const manualOnly = !!manual, localMoteCatalog = hostingTarget?.hostId === 'local', intentKey = manualConnectionScope(channel, hostingTarget)
   const state = useAppStore.getState(), savedManagement = restoredManagementTask(state.botTaskSelections)
@@ -84,12 +85,14 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const [moteSelection, setMoteSelection] = useState<{ origin: MoteConnectionSettingsOrigin; create: boolean; suggestedConnection?: ConnectionRecord } | null>(null)
   // The pane stays mounted while another section is shown, so drafts survive; a typed secret is private
   // material and never outlives leaving, it is asked for again on return.
-  useEffect(() => { if (!active) { setMoteSelection(current => current?.create ? { ...current, create: false } : current); setSecret('') } }, [active])
+  useEffect(() => { if (!active) { setMoteSelection(current => current?.create ? { ...current, create: false } : current); clearSecret() } }, [active])
   const [libraryRevision, setLibraryRevision] = useState(0)
   const identities = useMoteIdentityReadings(active && localMoteCatalog, libraryRevision, hostingTarget)
   const [saveNotice, setSaveNotice] = useState('')
-  const [selected, setSelected] = useState<ConnectionRecord | null>(null), [label, setLabel] = useState(initial.current?.label ?? ''), [appId, setAppId] = useState(initial.current?.appId ?? ''), [domain, setDomain] = useState(initial.current?.domain ?? (manual?.domain ?? 'open.feishu.cn')), [secret, setSecret] = useState(''), [enabled, setEnabled] = useState(initial.current?.enabled ?? true)
+  const [selected, setSelected] = useState<ConnectionRecord | null>(null), [label, setLabel] = useState(initial.current?.label ?? ''), [appId, setAppId] = useState(initial.current?.appId ?? ''), [domain, setDomain] = useState(initial.current?.domain ?? (manual?.domain ?? 'open.feishu.cn')), [botToken, setBotToken] = useState(''), [enabled, setEnabled] = useState(initial.current?.enabled ?? true)
   const [queryReactions, setQueryReactions] = useState<ConnectionQueryReactions | undefined>(initial.current?.queryReactions)
+  const [appToken, setAppToken] = useState('')
+  const clearSecret = () => { setBotToken(''); setAppToken('') }
   const [saveAbsent, setSaveAbsent] = useState(false)
   const [continuation, setContinuation] = useState<{ connectionId: string; source: ConnectionSetupEnrollmentSource } | null>(null)
   const enrollment = useBotEnrollment(active && !manualOnly && view === 'enrollment', hostingTarget)
@@ -131,7 +134,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       const record = result.connection
       if (!record) { setRestoreReading({ pending: false, issue: 'This saved application is not visible. The original request is kept.' }); return }
       if (botTaskSelectionKey(managementTaskScope(record)) !== botTaskSelectionKey(target)) { setRestoreReading({ pending: false, issue: 'The saved application no longer matches this original target. The original request is kept.' }); return }
-      setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); setSecret('')
+      setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); clearSecret()
       setRestoreReading({ pending: false, issue: '' })
     }).catch(error => { if (!cancelled && connections.call === source) setRestoreReading({ pending: false, issue: presentError(error) }) })
     return () => { cancelled = true }
@@ -142,7 +145,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     initial.current = undefined
     setRouteIssue('')
     clearManagementRoute()
-    setSelected(record); setLabel(record?.config.label ?? ''); setAppId(record?.config.application.appId ?? ''); setDomain(record?.config.application.domain ?? (manual?.domain ?? 'open.feishu.cn')); setEnabled(record?.config.enabled ?? true); setQueryReactions(record?.config.queryReactions); setSecret(''); setIssue(''); setSaveNotice(''); setView(record ? 'edit' : 'new')
+    setSelected(record); setLabel(record?.config.label ?? ''); setAppId(record?.config.application.appId ?? ''); setDomain(record?.config.application.domain ?? (manual?.domain ?? 'open.feishu.cn')); setEnabled(record?.config.enabled ?? true); setQueryReactions(record?.config.queryReactions); clearSecret(); setIssue(''); setSaveNotice(''); setView(record ? 'edit' : 'new')
   }
   const saved = (record: ConnectionRecord, notice: string, confirmedOperationId?: string, freshMoteSetup = false) => {
     generation.current++
@@ -152,7 +155,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     initial.current = undefined
     void retainManualConnectionIntent({ channel, target: hostingTarget, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } }, confirmedOperationId)
       .catch(error => setIssue(`The application save is confirmed. This App could not retain the saved view. ${presentError(error)}`))
-    setSaveAbsent(false); setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); setSecret(''); setSaveNotice(notice); setIssue('')
+    setSaveAbsent(false); setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); clearSecret(); setSaveNotice(notice); setIssue('')
     if (freshMoteSetup && moteOrigin?.connect && moteOrigin.target && JSON.stringify(moteOrigin.hostingTarget) === ownerKey) {
       setMoteSelection({ origin: moteOrigin, create: false, suggestedConnection: record })
       setView('mote')
@@ -161,6 +164,14 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const save = async () => {
     if (writing.current) return
     if (!pending && initial.current?.selectedConnectionId && !selected) { setIssue('The original saved application is not confirmed yet. Read the saved bots again before editing this same application. Your draft is kept.'); return }
+    if (pair && ((!selected && !pending) || saveAbsent || botToken || appToken)) {
+      const matches = (value: string, prefix: string) => value.trim().startsWith(prefix) && value.trim().length > prefix.length && !/\s/u.test(value.trim())
+      if (!matches(botToken, pair.botPrefix) || !matches(appToken, pair.appPrefix)) {
+        setIssue(`Enter both tokens. The bot token starts with ${pair.botPrefix} and the app token starts with ${pair.appPrefix}.`)
+        return
+      }
+    }
+    const secret = pair ? [botToken.trim(), appToken.trim()].join(' ').trim() : botToken
     if (!pending && !selected && (!secret || !manual && !appId.trim())) { setIssue(manual ? `Paste the bot token from ${manual.consoleLabel}.` : 'Paste the App ID and App Secret from your application’s Credentials & Basic Info page.'); return }
     writing.current = true; setBusy(true); setIssue(''); setSaveNotice(''); setSaveAbsent(false)
     const epoch = generation.current
@@ -198,7 +209,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
         }
         if (credential) {
           input = { ...input, connection: { ...input.connection, credentialRef: credential.credentialRef } }
-          setSecret('')
+          clearSecret()
           const retained = await retainManualConnectionIntent(draft(input))
           if (!retained.clientStateWritten) throw new Error('The credential is saved on the original Host, but this App could not retain its reference. No application save was sent. Check the same original save to continue.')
         }
@@ -320,7 +331,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     } catch (error) { setIssue(presentError(error)) }
   }
   const reactionSupport = selected?.capabilities?.queryReactions
-  const editing = view === 'new' || view === 'edit', dirty = !selected || label !== selected.config.label || enabled !== selected.config.enabled || !!secret ||
+  const editing = view === 'new' || view === 'edit', dirty = !selected || label !== selected.config.label || enabled !== selected.config.enabled || !!botToken || !!appToken ||
     queryReactions?.waiting !== selected.config.queryReactions?.waiting || queryReactions?.delivered !== selected.config.queryReactions?.delivered ||
     (queryReactions?.clearAfterReply ?? true) !== (selected.config.queryReactions?.clearAfterReply ?? true)
   const originalLocator = restoration ?? readBotTaskLocator(useAppStore.getState().botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })])
@@ -386,12 +397,22 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     {view === 'management' && current ? <ConnectionManagementSetup record={current} model={management} platformLabel={platform(current.config.application.domain)} onBack={() => { setView('saved'); setIssue('') }} onLibrary={library} onConsole={() => openConsole(current.config.application.domain)} /> : editing || view === 'saved' && current ? <section className="connector-setup" data-connection-editor>
       {!pending ? <Button type="button" className="connector-back" disabled={busy} onClick={() => { moteSelection ? setView('mote') : library(); setIssue('') }}><BackIcon size={14} />{moteSelection ? 'Back to Mote bot' : 'Back to bots'}</Button> : null}
       {editing ? <>
-        <header className="connector-setup__heading"><span className="connector-setup__mark"><PlatformIcon size={22} /></span><div><h3 className="connector-editor-title">{selected ? 'Edit bot connection' : manual ? `Connect a ${manual.title} bot` : 'Connect an existing bot'}</h3><p>{selected ? 'Update the local name, credential or connection preference.' : moteOrigin?.connect ? `Add a bot for ${moteOrigin.moteName}.` : manual ? 'Paste a bot token to look up the bot and save its connection.' : 'Save its credentials, then check the connection and choose an Agent’s group.'}</p></div></header>
+        <header className="connector-setup__heading"><span className="connector-setup__mark"><PlatformIcon size={22} /></span><div><h3 className="connector-editor-title">{selected ? 'Edit bot connection' : manual ? `Connect a ${manual.title} bot` : 'Connect an existing bot'}</h3><p>{selected ? 'Update the local name, credential or connection preference.' : moteOrigin?.connect ? `Add a bot for ${moteOrigin.moteName}.` : pair ? 'Enter both tokens from the same app.' : manual ? 'Paste a bot token to look up the bot and save its connection.' : 'Save its credentials, then check the connection and choose an Agent’s group.'}</p></div></header>
         {!selected ? <div className="connector-credentials-source"><div>{manual ? <><p>{manual.credentialHint}</p><p className="settings-group-note">{manual.createHint}</p></> : <><p>Find App ID and App Secret in <strong>Credentials & Basic Info</strong>.</p><details className="connector-first-bot"><summary>Don’t have a bot yet?</summary><p>Create a custom app in the developer console and add the Bot capability. Then return here with its credentials.</p></details></>}</div><Button type="button" onClick={() => void openConsole()}>Open {platform(domain)} console <LinkIcon size={12} /></Button></div> : null}
         <fieldset className="connector-setup__fields" disabled={busy}>
           {selected ? <dl className="connector-identity" aria-label="Saved application identity"><div><dt>Platform</dt><dd>{platform(domain)}</dd></div><div><dt>App ID</dt><dd><code>{appId}</code></dd></div></dl> : manualOnly ? null : <label className="settings-field connector-platform"><span>Platform</span><NativeSelect aria-label="Connection platform" value={domain} disabled={!!pending} onChange={event => setDomain(event.target.value)}><option value="open.feishu.cn">Feishu · 飞书</option><option value="open.larksuite.com">Lark</option></NativeSelect></label>}
           {!selected && !manual ? <label className="settings-field"><span>App ID</span><TextInput aria-label="Connection app ID" placeholder="cli_…" spellCheck={false} autoCapitalize="none" autoComplete="off" value={appId} disabled={!!pending} onChange={event => setAppId(event.target.value)} /></label> : null}
-          <label className="settings-field"><span>{selected ? `Replace ${manual?.credentialLabel ?? 'App Secret'}` : manual?.credentialLabel ?? 'App Secret'}</span><TextInput type="password" aria-label="Connection app secret" autoComplete="new-password" placeholder={selected ? 'Leave blank to keep the saved credential' : `Paste your ${manual?.credentialLabel ?? 'application secret'}`} value={secret} disabled={!!pending && !saveAbsent} onChange={event => setSecret(event.target.value)} /><small className="settings-group-note">Stored securely on this environment.</small></label>
+          {pair ? <>
+            <label className="settings-field"><span>Bot token</span>
+              <TextInput type="password" aria-label="Bot token" autoComplete="new-password" placeholder={pair.botPrefix + '…'} value={botToken} disabled={!!pending && !saveAbsent} onChange={event => setBotToken(event.target.value)} />
+              <small className="settings-group-note">Identifies the workspace and bot.</small>
+            </label>
+            <label className="settings-field"><span>{pair.appLabel}</span>
+              <TextInput type="password" aria-label={pair.appLabel} autoComplete="new-password" placeholder={pair.appPrefix + '…'} value={appToken} disabled={!!pending && !saveAbsent} onChange={event => setAppToken(event.target.value)} />
+              <small className="settings-group-note">Requires connections:write for Socket Mode.</small>
+            </label>
+          </> : <label className="settings-field"><span>{selected ? `Replace ${manual?.credentialLabel ?? 'App Secret'}` : manual?.credentialLabel ?? 'App Secret'}</span><TextInput type="password" aria-label="Connection app secret" autoComplete="new-password" placeholder={selected ? 'Leave blank to keep the saved credential' : `Paste your ${manual?.credentialLabel ?? 'application secret'}`} value={botToken} disabled={!!pending && !saveAbsent} onChange={event => setBotToken(event.target.value)} /><small className="settings-group-note">Stored securely on this environment.</small></label>}
+          {pair && selected ? <p className="settings-group-note">Leave both blank to keep saved tokens. App ID lists the workspace, app and bot IDs.</p> : null}
           {selected ? <label className="settings-field"><span>Name in AgentMux</span><TextInput aria-label="Connection name" value={label} disabled={!!pending} onChange={event => setLabel(event.target.value)} /></label> : null}
           <details className="connector-optional"><summary>Connection options</summary>{!selected ? <label className="settings-field"><span>Name in AgentMux <small>Optional</small></span><TextInput aria-label="Connection name" placeholder={`${platform(domain)} bot`} value={label} disabled={!!pending} onChange={event => setLabel(event.target.value)} /></label> : null}<label className="connector-enabled"><Switch aria-label="Connection enabled" checked={enabled} disabled={!!pending} onChange={event => setEnabled(event.target.checked)} /><span>Enable this application</span></label><p className="settings-group-note">Enabling starts the application connection. Choose which Agent and group to share separately.</p></details>
           {reactionSupport ? <fieldset className="connector-reaction-settings">
