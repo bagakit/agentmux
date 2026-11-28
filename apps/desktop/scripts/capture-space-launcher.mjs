@@ -12,7 +12,8 @@ const repository = resolve(import.meta.dirname, '../../..')
 const fixture = join(import.meta.dirname, 'fixtures/space-launcher')
 const evidence = resolve(process.argv[2] ?? join(repository, '.tmp/space-launcher'))
 const executionRelation = process.argv.includes('--execution-relation')
-const regionWorkflow = process.argv.includes('--region-workflow')
+const outpostExecutors = process.argv.includes('--outpost-executors')
+const regionWorkflow = outpostExecutors || process.argv.includes('--region-workflow')
 const require = createRequire(join(repository, 'apps/desktop/package.json'))
 const { build } = await import(require.resolve('vite'))
 const temporaryRoot = await mkdtemp(join(tmpdir(), 'amux-space-launcher-'))
@@ -93,7 +94,7 @@ try {
   await writeFile(join(temporaryRoot, 'execution-relation.cjs'), await readFile(join(fixture, 'execution-relation.cjs')))
   await writeFile(join(temporaryRoot, 'region-workflow.cjs'), await readFile(join(fixture, 'region-workflow.cjs')))
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_') && key !== 'ELECTRON_RUN_AS_NODE'))
-  const result = await runProbeProcess(require('electron'), [main, join(temporaryRoot, 'renderer/index.html'), join(temporaryRoot, 'profile'), evidence, executionRelation ? 'execution-relation' : regionWorkflow ? 'region-workflow' : 'default'],
+  const result = await runProbeProcess(require('electron'), [main, join(temporaryRoot, 'renderer/index.html'), join(temporaryRoot, 'profile'), evidence, executionRelation ? 'execution-relation' : outpostExecutors ? 'outpost-executors' : regionWorkflow ? 'region-workflow' : 'default'],
     { cwd: repository, temporaryRoot, env, timeoutMs: 60000, onLine: line => process.stderr.write(line.slice(0, 300) + '\n') })
   const ui = JSON.parse(await readFile(join(evidence, 'ui-receipt.json'), 'utf8'))
   Object.assign(receipt, { sources, styles, ui, exitCode: result.exitCode })

@@ -31,7 +31,7 @@ Object.assign(window, {
             { executorId: 'codex', label: 'Codex', providerId: 'codex', command: 'codex', source: 'provider-default' },
             { executorId: 'hermes', label: 'Hermes', providerId: 'hermes', command: 'hermes', source: 'provider-default' },
             { executorId: 'configured-agent', label: 'Remote configuration', providerId: 'claude', command: '/remote/user/bin/configured-agent', source: 'registered' },
-          ].map(item => ({ ...item, configRevision: 'original-revision', availability: 'unknown', creationContract: { ordinaryLaunch: 1 }, launchOptions: workflow ? [
+          ].map(item => ({ ...item, ...(input.view === 'outpost' ? { outpostAgent: item.providerId !== 'hermes' } : {}), configRevision: 'original-revision', availability: 'unknown', creationContract: { ordinaryLaunch: 1 }, launchOptions: workflow ? [
             { id: 'effort', label: 'Reasoning effort', description: 'Choose only this launch’s effort. The Agent keeps its own defaults when unset.', choices: [
               { id: 'balanced', label: 'Balanced', description: 'A measured amount of reasoning for ordinary work.' },
               { id: 'thorough', label: 'Thorough', description: 'Take additional time to consider a difficult task, with a complete explanation that can wrap inside a narrow Region.' }] },

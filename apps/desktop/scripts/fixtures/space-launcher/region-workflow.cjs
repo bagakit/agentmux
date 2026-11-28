@@ -2,7 +2,7 @@ const assert = require('node:assert/strict')
 
 // Full production Workbench/Launcher, with explicit controlled external API DTOs.
 // This scene never registers a project or creates an Agent.
-module.exports = async ({ evaluate, wait, paint, viewport, click, escape, frame, wheelAt, receipt, debugger: cdp }) => {
+module.exports = async ({ evaluate, wait, paint, viewport, click, escape, frame, wheelAt, receipt, outpostOnly, debugger: cdp }) => {
   const region = '#fixture-workbench [data-workbench-region-id="launchpad-input"]'
   const surface = region + ' .launch-surface'
   const facts = () => evaluate(`({draft:launchpad.facts().agentDrafts['launchpad-input'],calls:launchpad.facts().calls})`)
@@ -18,6 +18,22 @@ module.exports = async ({ evaluate, wait, paint, viewport, click, escape, frame,
     assert.ok(bounds.panel.top >= Math.max(0,bounds.region.top) + padding && bounds.panel.bottom <= Math.min(await evaluate('innerHeight'),bounds.region.bottom) - padding, 'Overlay height stays in its original Region: '+JSON.stringify(bounds))
     assert.ok(bounds.scrollWidth <= bounds.clientWidth + 1, 'Long fields wrap without horizontal scrolling')
     return bounds
+  }
+  if (outpostOnly) {
+    for (const [theme, width, height] of [['dark', 1130, 790], ['light', 550, 640]]) {
+      await escape(); await viewport(width, height)
+      await evaluate(`launchpad.scene({theme:${JSON.stringify(theme)}});spaceLauncher.theme(${JSON.stringify(theme)});spaceLauncher.sourceArrangement(false,true)`)
+      await wait(`Boolean(document.querySelector(${JSON.stringify(region + ' [aria-label="Agent location"]')}))`)
+      await click(region + ' [aria-label="Agent location"]')
+      await wait('document.querySelector(".launcher-work-arrangement__dialog")?.style.visibility === "visible"')
+      const original = await facts()
+      await click('.launcher-work-arrangement__dialog .agent-work-outpost > summary')
+      await wait('document.querySelector(".agent-work-outpost")?.textContent.includes("Remote configuration")')
+      await insideRegion('.launcher-work-arrangement__dialog')
+      await frame('outpost-executors-' + theme)
+      assert.deepEqual(await facts(), original, 'Inspecting one Outpost retains the draft and project')
+    }
+    return
   }
   for (const [name, width, height, theme, split] of [
     ['workflow-wide-dark',1180,850,'dark',false], ['workflow-wide-light',1180,850,'light',false],

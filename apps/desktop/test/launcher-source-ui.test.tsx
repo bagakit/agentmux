@@ -414,3 +414,61 @@ it('a future private arrangement remains opaque on an attempted edit and cannot 
   expect(f.localLaunch).not.toHaveBeenCalled(); expect(f.opens).toHaveLength(0)
   expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
 })
+
+it('checks only the selected Outpost from Quick, leaving unsupported or unconfirmed candidates manually selectable', async () => {
+  const route = await createHostRouteInventoryFixture(cleanup as Array<() => Promise<void>>)
+  const sourceRuntime = route.b.identity.runtimeId
+  const methods: string[] = []
+  const forwardRpc: AgentMuxHostedForwardRpc = async (method, params, context) => {
+    methods.push(method)
+    if (method === 'runtime.owner.identity') return { owner: { runtimeId: sourceRuntime, ownerInstanceId: 'source-instance',
+      protocolVersion: 2, processId: process.pid, availability: 'connected', ctxmux: null } } as never
+    if (method === 'settings.executors.discover') return route.b.rpc.call(method, params, context)
+    return route.rpc.call(method, params, context)
+  }
+  const transport = spaceMountTransport(cleanup, [{ id: project.hostId, carrier: { forwardRpc, subscribeRpc: route.rpc.subscribe.bind(route.rpc) } }])
+  const config = { ...composerConfig, hosts: [...composerConfig.hosts, sourceHost], workspaces: [project] }
+  useAppStore.setState({ config, mountedSpaceInputs: {}, activeWorkspaceId: project.id })
+  const reads = vi.spyOn(api.spaceMounts, 'call').mockImplementation((method, input, signal) => {
+    // The selected project and saved direct Host are controlled leaves. Executor inventories cross the original signed route or direct Host.
+    if (method === 'resources') return Promise.resolve({ hostId: project.hostId, runtimeId: sourceRuntime, workspaces: [{ ...project, hostId: 'local', workspaceId: project.id }] }) as never
+    if (method === 'hostChoices') return Promise.resolve({ runtimeId: sourceRuntime, hosts: [{ hostId: 'collision', kind: 'ssh', label: 'Direct device', runtimeId: 'different-runtime' }] }) as never
+    if (method === 'describe') return Promise.resolve({ source: { runtimeId: sourceRuntime, ownerInstanceId: 'source-instance' }, contracts: {
+      ordinaryLaunch: { revision: 1, destination: 'source-zone-background' }, externalAssociation: null, takeover: null } }) as never
+    return transport.api.call(method, input, signal)
+  })
+  await dom.render(<ClusterQuickSettingsPane active config={config} onClose={vi.fn()} onNavigate={vi.fn()} navigationRequest={{ section: 'remote-execution', field: 'prepare' }} />)
+  await vi.waitFor(async () => { await act(async () => {}); expect(reads.mock.calls.some(([method]) => method === 'routeChoices')).toBe(true) })
+  async function selectOption(kind: 'route' | 'host') {
+    await dom.click('[aria-label="Agent runs on"]')
+    const option = await vi.waitFor(() => {
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => {
+        const value = item.dataset.value
+        if (!value?.startsWith('[')) return false
+        const parts = JSON.parse(value)
+        return parts[0] === kind && (kind === 'route' || parts[1] === 'collision')
+      })
+      expect(option).toBeDefined(); return option!
+    })
+    await act(async () => option.click())
+  }
+  await selectOption('route')
+  expect(methods).not.toContain('route.executors')
+  async function inspect() {
+    const details = dom.container.querySelector<HTMLDetailsElement>('.agent-work-outpost')!
+    await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+    return details
+  }
+  const detail = await inspect()
+  await vi.waitFor(async () => { await act(async () => {}); expect(detail.textContent).toContain('runtime-D original · claude') })
+  expect(detail.textContent).not.toContain('Hermes')
+  expect(detail.textContent).toContain('Launch checks native tools and project access')
+  expect(route.inventory).toHaveBeenCalledExactlyOnceWith({ refresh: false, view: 'outpost' })
+  await selectOption('host')
+  const other = await inspect()
+  await vi.waitFor(async () => { await act(async () => {}); expect(other.textContent).toContain('different Runtime') })
+  expect(other.textContent).not.toContain('runtime-D original')
+  expect(button('Open in Launcher').disabled).toBe(false)
+  expect(reads.mock.calls.map(([method]) => method)).not.toContain('register')
+  expect(route.creation).not.toHaveBeenCalled()
+})
