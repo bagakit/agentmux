@@ -216,7 +216,9 @@ it('revokes only the confirmed inbound key for one of two identically named devi
   await openDeviceSection()
   await click('Revoke access for Studio', candidateRow(sameName.peerId))
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.querySelector('h2')?.textContent).toBe('Revoke access to this Core for Studio?')
   expect(dialog.textContent).toContain('Studio → This device')
+  expect(dialog.textContent).toContain('Studio will lose access to this Core’s work.')
   expect(dialog.textContent).toContain(sameName.keyFingerprint)
   expect(dialog.textContent).not.toContain(candidate.keyFingerprint)
   expect(dialog.textContent).toContain('Any access this Core has to that device remains in effect.')
