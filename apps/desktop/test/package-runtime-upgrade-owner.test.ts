@@ -105,6 +105,8 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
   let display = true, staticDrift: 'inode' | 'bytes' | 'restore-bytes' | undefined
   let staticArchitecture: string | undefined, staticExit = true, staticPrimary = false, staticCleanup = false
   const readerReceipts: any[] = []
+  let declarationStarted!: () => void
+  const declarationReady = new Promise<void>(resolve => { declarationStarted = resolve })
   const declarationReaders: Array<{ pid: number | null; elapsedMs: number; timeout: number | null; maxBuffer: number | null;
     exitConfirmed: boolean; closeConfirmed: boolean; code: number | null; signal: NodeJS.Signals | null; killed: boolean }> = []
   const fields = async (fd: string, path: string) => {
@@ -121,6 +123,7 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
       // Preserve promisify(execFile)'s actual ChildProcess. Cancellation must reach this exact query.
       const pending = realExec(executable, args, options ?? {}), child = pending.child
       receipt.pid = child.pid ?? null
+      child.once('spawn', declarationStarted)
       child.once('exit', (code, signal) => { receipt.exitConfirmed = true; receipt.code = code; receipt.signal = signal })
       child.once('close', () => { receipt.closeConfirmed = true })
       const settled = pending.then(value => { receipt.elapsedMs = performance.now() - started; receipt.killed = child.killed; return value }, error => {
@@ -248,7 +251,7 @@ async function fixture(ledger: 'stale' | 'missing' | 'invalid' = 'stale', declar
     driftBeforeOriginalOpen() { hooks.openDrift = true },
     wrongStaticArchitecture() { staticArchitecture = 'another-architecture' },
     unknownReaderExit() { staticExit = false }, failStaticOwners() { staticPrimary = true; staticCleanup = true },
-    failFileClose(error = new Error('original file close failed')) { hooks.closeFailure = error }, readerReceipts, declarationReaders }
+    failFileClose(error = new Error('original file close failed')) { hooks.closeFailure = error }, readerReceipts, declarationReaders, declarationReady }
 }
 
 it('waits for the selected private declaration child to exit naturally beyond the former ten-second observation window', async () => {
@@ -548,7 +551,7 @@ it.each(['SIGINT', 'SIGTERM'] as const)('the actual preflight handles %s by clos
   const f = await fixture('stale', 11_250), before = await readFile(f.receiptPath)
   const listeners = { SIGINT: process.listenerCount('SIGINT'), SIGTERM: process.listenerCount('SIGTERM') }
   const pending = f.prepare().then(value => ({ value }), error => ({ error }))
-  await vi.waitFor(() => expect(f.declarationReaders[0]?.pid).toBeGreaterThan(0), { interval: 5 })
+  await f.declarationReady
   // Send a real OS signal to this private Vitest worker, never the user's Agent or Runtime.
   signalPrivateTestProcess(process.pid, signal)
   const result = await pending
@@ -588,7 +591,7 @@ it('an interrupted version query returns through the original full-install failu
       .then(value => ({ value }), error => ({ error }))
     await Promise.race([
       pending.then(result => { throw ('error' in result ? result.error : new Error('Installation ended before reading the candidate version.')) }),
-      vi.waitFor(() => expect(f.declarationReaders[0]?.pid).toBeGreaterThan(0), { interval: 5 })
+      f.declarationReady
     ])
     signalPrivateTestProcess(process.pid, 'SIGINT')
     const result = await pending
