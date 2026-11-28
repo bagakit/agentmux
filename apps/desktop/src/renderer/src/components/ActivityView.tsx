@@ -462,12 +462,16 @@ export function ActivityView({
     placement.phase = 'positioned'
     return true
   }
-  function restoreAfterObservedLayout(): void {
+  function restoreAfterObservedLayout(cause?: 'resize'): void {
     const reopening = positionedFrame.current?.phase === 'awaiting-layout'
     if (!feedEl || !acceptObservedLayout()) return
-    if (anchorRef.current) restoreConversationAnchor(feedEl, anchorRef.current)
-    if (anchorRef.current || reopening) markProgrammaticReadingScroll(feedEl)
-    if (reopening) {
+    const resized = cause === 'resize'
+    if (anchorRef.current) {
+      const placed = restoreConversationAnchor(feedEl, anchorRef.current)
+      if (resized) anchorRef.current = placed
+    }
+    if (anchorRef.current || reopening || resized) markProgrammaticReadingScroll(feedEl)
+    if (reopening || resized) {
       physicalScrollRef.current = null
       followRef.current = { ...followRef.current, lastScrollTop: feedEl.scrollTop }
     }

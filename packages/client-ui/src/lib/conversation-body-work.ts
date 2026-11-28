@@ -15,7 +15,7 @@ export type ConversationReadingGeometry = {
   pauseFollowing?(): void
   /** Desktop can retain a terminal segment outside the shared record sequence. */
   captureAnchor?(): void
-  restoreAnchor?(): void
+  restoreAnchor?(cause?: 'resize'): void
   onLayout?(cause: 'resize' | undefined, pinned: boolean): void
 }
 type Body = { node: HTMLElement; primaryMessageBody: boolean; mount(): void }
@@ -168,7 +168,7 @@ export class ConversationBodyWork {
     if (!this.available()) return
     let pinned = false
     if (this.geometry?.following()) pinned = this.geometry.pinToBottom() !== false
-    else if (preserveAnchor && this.geometry?.restoreAnchor) this.geometry.restoreAnchor()
+    else if (preserveAnchor && this.geometry?.restoreAnchor) this.geometry.restoreAnchor(cause)
     else if (preserveAnchor && this.anchor?.node.isConnected && this.root?.contains(this.anchor.node)) {
       const { node, viewport, offset } = this.anchor
       const delta = node.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset

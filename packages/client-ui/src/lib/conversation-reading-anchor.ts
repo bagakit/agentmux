@@ -76,20 +76,23 @@ function anchorFromRows(rows: Iterable<HTMLElement>, bounds: DOMRect): ReadingAn
   return null
 }
 
-export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): void {
+export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): ReadingAnchor {
   const id = CSS.escape(anchor.id)
   const row = anchor.kind === 'group'
     ? foldedAnchor(viewport, id, anchor.member)
     : anchor.kind === 'segment' ? viewport.querySelector<HTMLElement>(`[data-segment-key='${id}']`)
     : anchor.kind === 'layout' ? viewport.querySelector<HTMLElement>(`[data-conversation-layout-key='${id}']`)
     : viewport.querySelector<HTMLElement>(`[data-native-record-id='${id}']`)
-  if (!row) return
+  if (!row) return anchor
   const bounds = viewport.getBoundingClientRect(), rect = row.getBoundingClientRect()
-  if (bounds.height <= 0 || rect.height <= 0) return
+  if (bounds.height <= 0 || rect.height <= 0) return anchor
   const current = viewport.scrollTop
   const target = current + rect.top - bounds.top - anchor.offset
   // Native scrolling clamps an unreachable offset to the nearest edge of the content.
-  if (target !== current) viewport.scrollTop = target
+  if (target === current) return anchor
+  viewport.scrollTop = target
+  const remaining = target - viewport.scrollTop
+  return Math.abs(remaining) <= 1 ? anchor : { ...anchor, offset: anchor.offset + remaining }
 }
 
 

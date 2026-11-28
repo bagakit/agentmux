@@ -38,11 +38,18 @@ export function useConversationReadingPosition(identity: string, active: boolean
     try { return range.intersectsNode(node) } catch { return false }
   }, [])
   const capture = useCallback(() => { if (viewport.current) anchor.current = conversationReadingAnchor(viewport.current, content.current) }, [])
-  const restore = useCallback(() => {
+  const restore = useCallback((cause?: 'resize') => {
     const node = viewport.current
-    if (node && anchor.current) { restoreConversationAnchor(node, anchor.current); markProgrammaticReadingScroll(node) }
+    if (node && anchor.current) {
+      const placed = restoreConversationAnchor(node, anchor.current)
+      if (cause === 'resize' && placed !== anchor.current) {
+        anchor.current = placed
+        save()
+      }
+      markProgrammaticReadingScroll(node)
+    }
     syncPosition()
-  }, [syncPosition])
+  }, [save, syncPosition])
   const pin = useCallback(() => {
     const node = viewport.current
     if (!node) return
