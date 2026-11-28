@@ -180,6 +180,8 @@ Fast 与 Native 分开是为了让失败归因清晰，不允许用 Mock 代替 
 
 Run 观察成本用 [冷 Host／Main 集成用例](../../apps/desktop/test/runtime-membership-cold-host.integration.test.ts) 检查。保持原 Agent、活动 Terminal 与保存的结束 Terminal 不变，只扩大无关的已结束摘要。在真实 Hosted RPC 到 Native SDK 边界核对完整 `Status` 的准确目标。新版候选用 `AGENTMUX_TEST_REQUIRE_LIST_LIVE=1` 执行此用例，要求 `native.list_live` 已确认、只收到活跃摘要。旧同代 Runtime 验证逐页筛选。原 Host 重新打开时，确认保存 Region 仍指向已结束的原 Run，可读取其原输出标记。验证零参数 SDK 和公开 CLI 仍能列出无关的保留 Terminal。将成员投影变异回完整目录时，测试须因同一次观察读取不相关 Run 而失败。通过 [Preload 与 Main IPC 用例](../../apps/desktop/test/startup-connection-ipc.test.ts) 验证原空间文件损坏时仍有独立告示与健康 Run 事实。
 
+跨 Host 用例让原 Host 的 Terminal 已结束、保存索引损坏，同时另一 Host 有同 Run ID 的活跃 Terminal。实际 IPC 须交付另一 Host 的活动事实和原 Host 的独立索引告示。合成工作面时保留原 Terminal 的 Host、结束状态和 Region。首次采用已保存的 Region 时，依据 Core 的原 execution Host。无准确 Host 时保留待确认的 Region，不能依据展示 workspace 采用另一 Host 的事实。
+
 live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明 child 消失、同 Run ID 恢复为 historical/interrupted、崩溃前 Replay marker 保留，并由 replacement daemon 的不同 instance identity 证明没有复用死亡 Owner。slow Consumer 从 byte 0 读取时得到真实 Gap，另一 fast Consumer 仍连续收到超过 4 MiB 和最终 marker。
 
 保活与资源停放须显式断言隐藏消费者不新增 fit／resize／绘制／定时器／监听及无关 Session 工作；画面正确不能证明相关成本。内存结果按原进程和 surface owner 分层：至少分别记录 Main、Renderer、GPU／Utility 与 Browser target 进程，以及 Terminal、Monaco、Browser 与 Attachment owner 的数量。不能把 Chromium helper 的 RSS、共享页或 V8 保留容量相加后称为应用泄漏，也不能只看进程退出；只有同一场景的工作集与 owner 数量同时收敛，才把冷停（cold-park）记为有效回收。与其他客户端比较时按同样的分层记录；没有测量证据的数值不写成产品承诺。
