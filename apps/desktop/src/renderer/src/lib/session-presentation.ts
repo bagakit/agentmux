@@ -2,7 +2,7 @@ import { agentPresentationState, agentStatusLabel } from '@agentmux/client-ui/ag
 import { observeAgentSession } from './agent-observation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { AppConfig, SessionSnapshot } from '../../../shared/contracts'
-import type { AgentCatalogEntry } from '@agentmux/core'
+import type { AgentCatalogEntry, AgentStatus } from '@agentmux/core'
 import { isNeedsYouState } from '@agentmux/client-ui/attention-vocabulary'
 import { focusLaneForSession } from './agent-focus'
 import { publishedScratchTopicPaths, publishedTopicDirectory, scratchTopicsForConfig, scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
@@ -101,20 +101,33 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return index.positions.duplicates.has(id) ? null : index.get(id)
 }
 
+// A full Session copies the Core status into the display row. Its matching
+// agent-status event has no ordering counters or state entry time. The durable
+// semanticStatus below still owns the epoch, and the Store keeps every revision.
+function workingDisplayFacts({ observedAt, evidenceRevision, currentActivityRevision, stateEnteredAt, ...facts }: AgentStatus) {
+  return facts
+}
+
+function sameWorkingDisplay(before: AgentStatus, after: AgentStatus): boolean {
+  return before.state === 'working' && after.state === 'working' && !before.failure && !after.failure &&
+    shallow(workingDisplayFacts(before), workingDisplayFacts(after))
+}
+
 /** Captured activity and repeated Core facts can advance clocks without changing a workface. */
 export function onlyAgentActivityTimeChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
   if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
-  const clocksUnchanged = previous.updatedAt === next.updatedAt && previous.agentSessionUpdatedAt === next.agentSessionUpdatedAt
   if (previous.status !== next.status) {
-    // Completion and diagnostics consume observation time as part of their result.
-    if (previous.status.state !== 'working' || next.status.state !== 'working' || previous.status.failure || next.status.failure) return false
-    const { observedAt: previousAt, ...previousFacts } = previous.status
-    const { observedAt: nextAt, ...nextFacts } = next.status
-    if (previousAt === nextAt && clocksUnchanged || !shallow(previousFacts, nextFacts)) return false
-  } else if (clocksUnchanged) return false
+    if (!sameWorkingDisplay(previous.status, next.status)) return false
+  } else if (previous.updatedAt === next.updatedAt && previous.agentSessionUpdatedAt === next.agentSessionUpdatedAt &&
+    previous.semanticStatus === next.semanticStatus) return false
+  if (previous.semanticStatus !== next.semanticStatus) {
+    const before = previous.semanticStatus, after = next.semanticStatus
+    if (next.status.state !== 'working' || !before || !after || before.stateEnteredAt !== after.stateEnteredAt ||
+      !sameWorkingDisplay(before, after)) return false
+  }
   const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
   return keys.length === Object.keys(next).length && keys.every(key =>
-    key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' ||
+    key === 'updatedAt' || key === 'agentSessionUpdatedAt' || key === 'status' || key === 'semanticStatus' ||
     Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
 }
 
