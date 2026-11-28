@@ -148,6 +148,10 @@ CLI 的完整性以用户或 Agent 能完成的原业务为单位：从原对象
 - 新能力优先归入其业务对象已有的入口；只有出现新的业务对象时才新增对象入口。不按 Feature 名新增顶层域、兼容别名或通用任意执行入口。
 - 每个动作仍服从其原业务 owner 的权限、只读／副作用与恢复边界；命令已注册不等于能力已验收。
 
+默认帮助优先给出要做的事、最短有效用法与该动作的关键限制。共享规则在总目录说明，具体动作只引用适用的参数与回读路径，完整参考保留原约束。目录与各端参考沿同一执行版本的注册和参数合同；不由换行、示例、说明文字或按钮推断业务能力。
+
+Desktop 从 Documentation 提供只读命令查询。可按命令、用途和模块搜索，用键盘选择、查看用法和复制；查看或复制不提交命令、不发送输入、不推断身份或授权。退出返回原工作面并保留草稿。查询失败只影响这次参考阅读，仍可返回和重试。
+
 ### PMO 的发现与跨工作区工作流
 
 - **PMO 全局发现完整保留。** `app snapshot` 聚合原 PMO 跨对象观察：真实 Project 资源、Workspace、Topic／Mote／Space／Zone、配置 Executor、活动 Agent、Core Session、Goal、决策与活动事实；按各自来源保留已知、不可用和 unknown，不把不可用伪装成空列表。对象发现必须覆盖原 `list projects/active-agents/sessions` 与 PMO 全局观察的事实，不能只剩调用者的当前 Space／Workspace。配置 Executor 由 `settings executors` 发现，Agent 与 Session 由 `agent` 发现，空间与其资源绑定由 `space` 发现，各项 inspect 按对象提供；Project／Workspace 资源发现由原权威来源供给聚合及关联观察，不能从 Space 名称或单条 Workspace ID 伪造 Project。`goal activity` 只取原 Goal 活动来源，不把 Runtime 日志或跨域 snapshot 当成 Goal 已发生的活动。

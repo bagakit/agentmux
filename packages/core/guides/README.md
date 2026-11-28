@@ -132,6 +132,16 @@ in `src/agentmux-cli-group-summaries.ts` for each intermediate group without its
 command. Module summaries come from the module guides. When a command has an extended
 manual, keep essential conditions and arguments in brief help. Direct links to the manual
 use `amux --help --full <path ...>`, which reads the same local guide offline.
+Brief directories show the immediate actions and their purposes. Full directories include
+the registered usage for those actions. Brief action pages show the command syntax, its
+specific constraints and any remaining options. Shared rules live in root and full help.
+
+Node clients can import `@agentmux/core/cli-help` on demand. Use `agentMuxCliHelpCatalog()`
+for a serializable directory of dotted paths. A command may have children. Each entry's
+optional `options` lists registered flags beyond those in its `usage` for search. Use
+`agentMuxCliHelpDetails(path)` for the selected entry's additional guidance and
+`agentMuxCommandHelp(path, 'full')` for its complete page. Send only the returned data
+to a browser client. These offline reads grant no permission to execute commands.
 
 ### Preserve static consumer scope
 
