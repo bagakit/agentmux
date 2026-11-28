@@ -19,6 +19,8 @@ Core 状态目录中的 `spatial-state.json` 保存同一空间图；`AGENTMUX_S
 
 [`defaultAgentMuxSpatialStatePath` / `AgentMuxSpatialStateStore`](../../packages/core/src/spatial-state.ts) 负责路径、读取、revision 提交、锁与订阅；原子写入沿 [`durableWriteFile`](../../packages/core/src/durable-write.ts)。
 
+Desktop 普通布局保存提交原编辑和最后一次已确认的 revision。Core 在空间锁内校验当前 revision，并在同一次提交中保全已有实体和名称。收到 `SPATIAL_STATE_CONFLICT` 后读取准确的新文档，再按原合并规则提交。提交回执缺失时保留实际尝试的图，依据原文件对账。Renderer 的正常保存无需在提交前另读整图。Desktop 按原挂载 Source 的展示 Workspace 过滤布局，Core 用本次锁内读取的 Tab ID 核对原名称。
+
 原文件解码得到当前读取所拥有的 graph，随后沿原拓扑约束验证。公开结果 codec 在既有协议解码边界执行同一验证。需要隔离调用方持有的输入时，原 parser 生成独立副本。目录查询用原 Tab、Region、Group 和绑定缩小候选，再生成名称及位置投影。查询仍按原顺序保留多个展示位置，也能读取没有展示位置的原实体。
 
 ### 指定对象的读取
