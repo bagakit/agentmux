@@ -3,6 +3,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act, createElement, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as BrowserTerminal } from '@xterm/xterm'
+import type { AgentMuxTerminalReplyProjection } from '@agentmux/core'
 import { afterAll, afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import type { RuntimeEvent, AppConfig, SessionAttachResult, SessionSnapshot } from '../src/shared/contracts'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -54,7 +55,7 @@ vi.mock('../src/renderer/src/components/TerminalContextMenu', () => ({ TerminalC
 
 const originalState = useAppStore.getState()
 const session: Extract<SessionSnapshot, { kind: 'agent' }> = {
-  id: 'wheel-agent', hostId: 'local', workspacePath: _hygiene_fixturePath("synthetic"), label: 'Wheel Agent', createdAt: 1, updatedAt: 1,
+  id: 'wheel-agent', hostId: 'local', workspacePath: _hygiene_fixturePath("synthetic"), label: 'Wheel Agent', createdAt: 1, updatedAt: 1, agentSessionUpdatedAt: 1,
   kind: 'agent', providerId: 'codex', executorId: 'codex', processState: 'running',
   status: { state: 'running', source: 'run-process', observedAt: 1 }, latestOutputBytes: 0,
   capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' },
@@ -135,15 +136,73 @@ vi.mock('@agentmux/client-ui/terminal/live-output', async original => {
   }
 })
 
-function output(startByte: number, data: string): RuntimeEvent {
+function output(startByte: number, data: string, terminalReplies?: AgentMuxTerminalReplyProjection): RuntimeEvent {
   const dataBytes = new TextEncoder().encode(data)
   return {type:'core',hostId:session.hostId,event:{type:'terminal-output',agentSessionId:session.id,run:session.control.run,dataBytes,
+    ...(terminalReplies ? { terminalReplies } : {}),
     evidence:{source:'terminal-output',observedAt:1,outputByteRange:{startByte,endByte:startByte+dataBytes.byteLength}}}}
 }
 function contents(terminal: BrowserTerminal) {
   const buffer = terminal.buffer.active
   return Array.from({length:buffer.length},(_,i)=>buffer.getLine(i)!.translateToString(true)).join('\n')
 }
+it('suppresses marked query completions across writes and keeps C1 and manual input', async () => {
+  const terminal = await ready(replay(''))
+  const profile = 'xterm_sixel_identity'
+  const prefix = '\x1b[3;7H\x1b[6'
+  const suffix = 'n\x1b[c\x1b[>c\u009b6n\x1b[6;0n\x1b[?6nVisible'
+  const marked = output(prefix.length, suffix, {
+    profile,
+    queryEndBytes: [prefix.length + 1, prefix.length + 4, prefix.length + 8]
+  })
+  await act(async () => {
+    receive(output(0, prefix, { profile, queryEndBytes: [] }))
+    await vi.waitFor(() => expect(fixture.writes.at(-1)).toEqual(new TextEncoder().encode(prefix)))
+    receive(marked)
+    await vi.waitFor(() => expect(contents(terminal)).toContain('Visible'))
+    terminal.input('\x1b[3;7R', true)
+  })
+  expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+    ['\x1b[3;7R', 'terminal-protocol'],
+    ['\x1b[3;7R', 'terminal-protocol'],
+    ['\x1b[?3;7R', 'terminal-protocol'],
+    ['\x1b[3;7R', 'user']
+  ])
+  expect(marked.event).toMatchObject({ dataBytes: new TextEncoder().encode(suffix) })
+})
+
+it.each(['native_dsr_da', 'xterm_sixel_identity'] as const)(
+  'keeps live color, clipboard and input while holding unclassified %s replies',
+  async (profile) => {
+    const raw: Extract<SessionSnapshot, { kind: 'terminal' }> = {
+      ...session,
+      kind: 'terminal',
+      providerId: null,
+      control: { kind: 'terminal', hostId: session.hostId, runId: session.control.run.runId, run: session.control.run }
+    }
+    const copied = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+    const terminal = await ready(replay('', raw))
+    const before = 'First\x1b[6'
+    const unclassified = 'n\x1b[5n\x1b[c\x1b[>c\x1b[?6n\x1b]11;?\x07\x1b]52;c;bGl2ZQ==\x07Unclassified'
+    const after = '\x1b[cLast'
+    await act(async () => {
+      receive(output(0, before, { profile, queryEndBytes: [] }))
+      receive(output(before.length, unclassified, { profile, queryEndBytes: null }))
+      receive(output(before.length + unclassified.length, after, { profile, queryEndBytes: [] }))
+      await vi.waitFor(() => expect(contents(terminal)).toContain('FirstUnclassifiedLast'))
+      terminal.input('\x1b[1;6R', true)
+    })
+    expect(copied.mock.calls).toEqual([['live']])
+    expect(container.textContent).toContain('Confirming terminal replies')
+    expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+      ...(profile === 'native_dsr_da' ? [['\x1b[>0;276;0c', 'terminal-protocol']] : []),
+      ['\x1b[?1;6R', 'terminal-protocol'],
+      [expect.stringMatching(/^\x1b\]11;rgb:/), 'terminal-protocol'],
+      ['\x1b[?62;4;9;22c', 'terminal-protocol'],
+      ['\x1b[1;6R', 'user']
+    ])
+  })
+
 function holdWrite(terminal: BrowserTerminal, marker: string) {
   let release: () => void = () => {}
   let landed!: () => void
