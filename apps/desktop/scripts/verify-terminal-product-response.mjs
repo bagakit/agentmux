@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { access, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
@@ -361,6 +361,10 @@ try {
   const endpoint = join(runtime, 'control.sock.desktop')
   await waitFor('private Core socket', () => access(endpoint).then(() => true, () => false))
   control = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: endpoint } })
+  const rendererDocument = await renderer.evaluate('location.href')
+  assert.equal(await realpath(fileURLToPath(rendererDocument)), await realpath(join(payload, 'out/renderer/index.html')))
+  const release = await jsonFile(join(payload, 'out/renderer/release.json'))
+  receipt.identity.loadedRenderer = { id: release.id, identity: release.identity }
   await click('.project-rail-row[data-workspace-id="probe-space"]')
 
   phase = 'open-real-ptys'
