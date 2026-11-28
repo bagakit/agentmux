@@ -26,6 +26,7 @@ if (groupRefusal) api.ui.writeClipboardText = async text => { copied.push(text) 
 let historyState: 'ready' | 'unavailable' | 'loading' = 'ready', finishHistory: (() => void) | undefined
 let inputStatus: 'waiting' | 'admitted' = 'waiting'
 let reply: MoteChatDiagnosisReply | undefined
+let groupSourceSupported = false
 api.connections.hostingTarget = async () => owner
 api.connections.onMetadataChanged = (_listener, observation) => { observation?.('ready'); return () => {} }
 api.connections.call = async (method, input, target) => {
@@ -50,12 +51,14 @@ api.moteChat.call = async (method, input, target) => {
   if (method === 'space.mote.chat.inspect') return { configuration, operation: null } as never
   if (groupRefusal && method === 'space.mote.chat.diagnose' && (input as MoteChatDiagnosisInput).conversationKind === 'group') {
     const request = input as MoteChatDiagnosisInput
-    if (!request.includeSource) throw Error('The original group source must be requested')
+    if (request.includeSource && !groupSourceSupported) {
+      throw Object.assign(new Error('RPC parameters contain an unsupported field.'), { code: 'INVALID_CONTROL_REQUEST' })
+    }
     const rows = ['primary', 'earlier'].map((name, index) => {
       const ingressId = 'refusal-' + name
       return { key: moteChatDiagnosisKey(request.target, ingressId), state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED', codeRecorded: true, preparation: 'not-admitted',
-        source: { ingressId, actor: { ...actor, userId: 'ou_000000000000000000000000002_' + name }, externalConversationId,
-          externalMessageId: 'om_000000000000000000000000001_' + name, receivedAt: (7 * 60 + 16 - index) * 60_000 },
+        ...(request.includeSource ? { source: { ingressId, actor: { ...actor, userId: 'ou_000000000000000000000000002_' + name }, externalConversationId,
+          externalMessageId: 'om_000000000000000000000000001_' + name, receivedAt: (7 * 60 + 16 - index) * 60_000 } } : {}),
         input: { status: null, observation: 'not-started', controlState: null, receiptObservation: null,
           waiting: null, waitObservation: null, preparationReason: null, failureCode: null, runtime: null } }
     })
@@ -125,5 +128,6 @@ Object.assign(window, { privateChatPreview: {
   history(state: typeof historyState) { historyState = state }, finish() { finishHistory?.(); finishHistory = undefined; historyState = 'ready' },
   accepted() { inputStatus = 'admitted' },
   reply(value: MoteChatDiagnosisReply | undefined) { reply = value },
+  enableGroupSource() { groupSourceSupported = true },
   facts() { const state = useAppStore.getState(); return { reads, forbidden, copied, openBotSettings, drafts: state.agentComposerDrafts, focus: state.focusAgentReveal, sessions: state.sessions.length } }
 } })

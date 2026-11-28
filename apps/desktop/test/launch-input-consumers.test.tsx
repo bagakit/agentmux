@@ -147,6 +147,45 @@ it('shows group publication and removal receipts separately from incoming reques
     .toEqual(['Published to the group', 'Removed from the group', 'Removal unconfirmed'])
 })
 
+it.each(['old Host', 'changed bot revision', 'different refusal'])('keeps the group summary readable with %s', async scenario => {
+  const target: MoteChatTarget = { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('repo') } }
+  const hostingTarget = { hostId: 'local', runtimeId: 'original-runtime' }
+  const application = { domain: 'platform.example', appId: 'original-application' }
+  const connection = { connectionId: 'original-bot', application }
+  const summaryInput = { target, conversationKind: 'group' } as const
+  const detailInput = { ...summaryInput, includeSource: true } as const
+  const row = { key: moteChatDiagnosisKey(target, 'original-intake'), state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED', codeRecorded: true, preparation: 'not-admitted',
+    input: { status: null, observation: 'not-started', controlState: null, receiptObservation: null, waiting: null, waitObservation: null, preparationReason: null, failureCode: null, runtime: null } }
+  const report = { targetKey: moteChatDiagnosisKey(target), limit: 5, configuration: { revision: 1, enabled: true, connection },
+    readiness: { state: 'ready', code: null }, service: null, adapterService: null, connection: null,
+    incoming: { rows: [row], more: false }, issues: [], publications: [] }
+  const summary = parseMoteChatDiagnosis(report, summaryInput)
+  const ingressId = scenario === 'different refusal' ? 'neighbor-ingress' : 'original-intake'
+  const optional = parseMoteChatDiagnosis({
+    ...report, configuration: { ...report.configuration, revision: scenario === 'changed bot revision' ? 2 : 1 },
+    incoming: { rows: [{ ...row, key: moteChatDiagnosisKey(target, ingressId), source: { ingressId, externalMessageId: 'private-message',
+      externalConversationId: 'original-group', receivedAt: null, actor: { application, idType: 'open_id', userId: 'private-sender' } } }], more: false },
+  }, detailInput)
+  const read = vi.spyOn(api.moteChat, 'call').mockImplementation(async (_method, input) => {
+    if (!('includeSource' in input)) return summary as never
+    if (scenario === 'old Host') throw Object.assign(new Error('Unsupported field'), { code: 'INVALID_CONTROL_REQUEST' })
+    return optional as never
+  })
+  const review = vi.fn()
+  await dom.render(<MoteChatActivity target={target} hostingTarget={hostingTarget} active revision={1} conversationKind="group" onReviewMemberAccess={review} />)
+  expect(read).toHaveBeenCalledExactlyOnceWith('space.mote.chat.diagnose', summaryInput, hostingTarget)
+  expect(dom.container.querySelector('.mote-chat-activity__latest')?.textContent).toContain('does not have input access')
+  const details = dom.container.querySelector('details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(read).toHaveBeenLastCalledWith('space.mote.chat.diagnose', detailInput, hostingTarget)
+  expect(details.textContent).toContain('sender and message IDs are unavailable')
+  expect(details.textContent).toContain('INGRESS_ACTOR_NOT_AUTHORIZED')
+  expect(details.textContent).not.toContain('private-sender')
+  await dom.click('details > button')
+  expect(review).toHaveBeenCalledExactlyOnceWith(connection)
+})
+
 it('places a private reply receipt under the exact original request', async () => {
   const target: MoteChatTarget = { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'workspace', workspacePath: fixturePath('repo') } }
   const input = { status: 'admitted', observation: 'observed', controlState: 'dispatch-authorized', receiptObservation: 'closed',

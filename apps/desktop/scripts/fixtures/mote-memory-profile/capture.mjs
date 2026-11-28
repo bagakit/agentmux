@@ -86,7 +86,7 @@ try {
   if (peopleOnly) assert.equal(receipt.renderer.images.length, 2)
   if (groupModes) assert.equal(receipt.renderer.images.length, 3)
   if (replyReceipts) assert.equal(receipt.renderer.images.length, 2)
-  if (groupRefusal) assert.equal(receipt.renderer.images.length, 3)
+  if (groupRefusal) assert.equal(receipt.renderer.images.length, 4)
   for (const file of receipt.renderer.images) receipt.images[path.relative(root, path.join(directory, file))] = sha(await fs.readFile(path.join(directory, file)))
   receipt.sourceDrift = []
   for (const [file, expected] of Object.entries(receipt.source)) if (sha(await fs.readFile(path.resolve(root, file))) !== expected) receipt.sourceDrift.push(file)
