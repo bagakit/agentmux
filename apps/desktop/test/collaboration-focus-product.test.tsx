@@ -126,7 +126,7 @@ it('shows the shared Fork parent as a Map derivation edge', async () => {
   await settleCollaborationCanvas(() => expect(document.querySelector('[data-session-id="graph-peer"]')?.getAttribute('aria-description')).toContain('Derived from Graph task'))
   await click('Map')
   await settleCollaborationCanvas(() => {
-    expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('2 connections')
+    expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('Connections: 2 loaded')
     expect(graph()?.querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')).not.toBeNull()
   })
   await act(async () => graph().querySelector<HTMLButtonElement>('.focus-context[data-session-id="graph-peer"]')!.click())
