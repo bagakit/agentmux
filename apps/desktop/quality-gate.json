@@ -143,7 +143,19 @@
     "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts",
     "recall-settings": "apps/desktop/test/settings-recall.test.tsx",
     "recall-survey-capture": "apps/desktop/test/survey-exploration-icon-feedback.test.tsx",
-    "ticket-sources": "apps/desktop/test/goal-ticket-discovery.test.tsx"
+    "ticket-sources": "apps/desktop/test/goal-ticket-discovery.test.tsx",
+    "provider-config": "apps/desktop/test/config-store.test.ts",
+    "provider-identity": "apps/desktop/test/agent-provider-icon.test.ts",
+    "slack-settings": "apps/desktop/test/slack-settings-consumer.test.tsx",
+    "channel-bot-selection": "apps/desktop/test/channel-bot-library.test.tsx",
+    "draft-image-identity": "apps/desktop/test/composer-original-image-port.test.tsx",
+    "history-passage": "apps/desktop/test/reading-find.test.tsx",
+    "edit-preview-consumer": "apps/desktop/test/activity-view-wiring.test.tsx",
+    "provider-name-filter": "apps/desktop/test/settings-executor-creation.test.tsx",
+    "provider-comparison": "apps/desktop/test/provider-comparison-pane.test.tsx",
+    "review-submission": "apps/desktop/test/git-commit-workbench.test.tsx",
+    "review-resource": "apps/desktop/test/git-project-identity-ipc.test.ts",
+    "review-cli": "apps/desktop/test/git-public-control.test.ts"
   },
   "coverage": {
     "performance": [
@@ -212,7 +224,12 @@
       "terminal-viewport-cost",
       "terminal-live-queue",
       "recall-survey-capture",
-      "ticket-sources"
+      "ticket-sources",
+      "provider-name-filter",
+      "channel-bot-selection",
+      "review-submission",
+      "history-passage",
+      "draft-image-identity"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -322,7 +339,12 @@
       "recall-settings",
       "recall-survey-capture",
       "recall-saved-search",
-      "ticket-sources"
+      "ticket-sources",
+      "history-passage",
+      "provider-name-filter",
+      "draft-image-identity",
+      "review-submission",
+      "channel-bot-selection"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -337,5 +359,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "a63195f25448573709a4245dbe8cb668f7c14ebd3271fe327088b7840146c317"
+  "revision": "df3ceb2a7ff3d12d0d3c0d15e4f03a6ae106f8d5765bf30df7b9c71a5d8e52da"
 }

@@ -6,7 +6,10 @@
     "complete-cold-turn-observation": "packages/core/test/native-turn-activity.test.ts",
     "native-permission-description": "packages/core/test/permission-hook-core.test.ts",
     "native-queue-source": "packages/core/test/codex-durable-queue.test.ts",
-    "a2a-idle-retry": "packages/core/test/a2a-initial-idle.test.ts"
+    "a2a-idle-retry": "packages/core/test/a2a-initial-idle.test.ts",
+    "acp-original-session": "packages/core/test/provider-acp-actor.integration.test.ts",
+    "acp-probe": "packages/core/test/provider-acp-probe.integration.test.ts",
+    "provider-command": "packages/core/test/agent-provider.test.ts"
   },
   "coverage": {
     "performance": [
@@ -23,5 +26,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "eb2194e92c120b3d47dca5bf98a5a1fb9889a2ca8868d86d0004208abe398ca5"
+  "revision": "8db0bb804e981b1ebc5d51ddde0f2220c3d2dcaca659f2d83f0f478250e3b2b6"
 }

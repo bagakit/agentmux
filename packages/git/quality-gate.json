@@ -2,11 +2,13 @@
   "checks": {
     "history-cache": "packages/git/test/history-cache.test.ts",
     "commit-consumer": "packages/git/test/commit.test.ts",
-    "discard-target": "packages/git/test/discard.test.ts"
+    "discard-target": "packages/git/test/discard.test.ts",
+    "review-cli": "apps/desktop/test/git-public-control.test.ts"
   },
   "coverage": {
     "performance": [
-      "discard-target"
+      "discard-target",
+      "review-cli"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -18,5 +20,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "94251f20b53a6978935f8450312bd42fa0b4bfdd6722d46862d4cbcc8720b384"
+  "revision": "28be7b3a0c24f4e05653d13e23871e0da4000d66229f7fc20b53bbe3e91ea849"
 }

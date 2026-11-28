@@ -3,7 +3,8 @@
     "delivery-budget": "packages/connectors/test/publication-rate-limit-contract.test.ts",
     "native-continuity": "packages/connectors/scripts/verify-native-continuity.mjs",
     "group-refusal-source": "packages/connectors/test/mote-chat-diagnosis.integration.test.ts",
-    "publication-read-priority": "packages/connectors/test/core-conversation-port.test.ts"
+    "publication-read-priority": "packages/connectors/test/core-conversation-port.test.ts",
+    "slack-channel": "packages/connectors/test/slack-channel.test.ts"
   },
   "coverage": {
     "performance": {
@@ -19,5 +20,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "c0ee59ea30defbd4f3cba48d2cb179e7788f87c45cd417cb33544cde70c00f65"
+  "revision": "0f50cbaa40751e94f5a1fbd456caae6e3fd98f223127517c5608e3ebd8bbeeba"
 }

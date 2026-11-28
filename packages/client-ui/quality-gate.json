@@ -31,7 +31,11 @@
     "folded-reply-snapshots": "apps/desktop/test/conversation-collected-reply.test.tsx",
     "context-loaded-conversation": "apps/desktop/test/context-loaded-conversation.integration.test.tsx",
     "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx",
-    "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx"
+    "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx",
+    "provider-identity": "apps/desktop/test/agent-provider-icon.test.ts",
+    "draft-image-identity": "apps/desktop/test/composer-original-image-port.test.tsx",
+    "edit-preview-budget": "packages/client-ui/test/conversation-tool-diff.test.ts",
+    "history-passage": "apps/desktop/test/reading-find.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -48,7 +52,10 @@
       "visible-file-visuals",
       "folded-reply-snapshots",
       "context-loaded-conversation",
-      "terminal-live-queue"
+      "terminal-live-queue",
+      "edit-preview-budget",
+      "history-passage",
+      "draft-image-identity"
     ],
     "fluency": [
       "conversation-frames",
@@ -74,7 +81,9 @@
       "folded-reply-snapshots",
       "context-loaded-conversation",
       "mobile-question-navigation",
-      "terminal-live-queue"
+      "terminal-live-queue",
+      "history-passage",
+      "draft-image-identity"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -83,5 +92,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "089598341cf1e7529cbd96b6383954458c32da554abc110705ffbcc0d7b380dc"
+  "revision": "0ab18dae8e57f16df293e59d58e130578876260006a62f047f8d3cf7cecbdcbf"
 }
