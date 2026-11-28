@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, Profiler } from 'react'
+import { writeFile } from 'node:fs/promises'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
@@ -18,6 +19,8 @@ import { useFocusSources } from '../src/renderer/src/lib/use-focus-sources'
 import { spaceMountKey } from '../src/shared/space-mount'
 import type { SpaceMountRecord } from '../src/shared/space-mount'
 import { createRendererSessionEvents } from '../src/renderer/src/lib/session-events'
+import { mainRegionReference } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 let root: Root | undefined
@@ -32,6 +35,45 @@ function VisibleConsumer({ target, visible, label }: { target: SpaceMountRecord;
   return visible ? <button onClick={refresh}>{label}</button> : null
 }
 function FocusReaders({ visible }: { visible: boolean }) { return useFocusSources({ visible, contexts: [], onCloseOriginal: () => {} }).readers }
+
+it('routes a legacy projection to its recovered Source Run through actual Main and Preload without selecting a same-SID Pane', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const f = await createSpaceSessionsFixture(cleanup)
+  const sid = 'legacy-projection', first = await f.b.put(sid)
+  const admission = await f.admit('local', f.reference.runtimeId, sid, 'original-creation')
+  await f.b.spatial.settleAgentOpen(admission.requestId, first, { workspaceId: 'original-b-project', phase: 'attached' })
+  const saved = (await f.b.spatial.read())!, region = saved.graph.regions.find(value => value.regionId === admission.address.regionId)!
+  delete region.creationOperationId
+  delete region.execution!.runtimeId
+  await writeFile(f.b.spatial.path, JSON.stringify(saved))
+  const now = await f.b.put(sid, 2, 'recovered-run')
+  const main = spaceMountTransport(cleanup, [{ id: 'original-B', carrier: { forwardRpc: f.b.rpc.call.bind(f.b.rpc), subscribeRpc: f.b.rpc.subscribe.bind(f.b.rpc) } }])
+  const sessions = vi.spyOn(api.spaceMounts, 'sessions').mockImplementation(main.api.sessions)
+  const watch = vi.spyOn(api.spaceMounts, 'watch').mockImplementation(main.api.watch)
+  const target = { hostId: 'original-B', reference: f.reference, zoneId: admission.address.zoneId!, workspaceId: admission.address.workspaceId! }
+  const state = useAppStore.getState(), namesake = composerSession(sid)
+  useAppStore.setState({ config: composerConfig, sessions: [namesake], mountedSpaceInputs: {}, mountedSpaceObservations: {}, mountedSpaceSessions: {} })
+  state.openOriginalSpaceLocation({ target })
+  state.observeSpaceMount(target, { snapshot: await readSpaceSnapshot(f.b.rpc, f.reference), reading: false })
+  const current = useAppStore.getState(), { tabId, regionId } = mainRegionReference(current.workbenchSpaceSelection)!
+  const surface = current.tabs[tabId]!.regions[regionId]!
+  if (surface.kind !== 'agent') throw Error('Expected the projected Agent')
+  // Observe the real target passed to the terminal without opening an interactive terminal.
+  vi.spyOn(mountedTerminal, 'SpaceMemberWorkface').mockImplementation(({ target }) => <output>{JSON.stringify(target)}</output>)
+  const node = document.createElement('div'); document.body.append(node); root = createRoot(node)
+  await act(async () => root!.render(<OrdinarySpaceMemberViewport tabId={tabId} regionId={regionId} sessionId={surface.sessionId} visible active>
+    Same-SID local pane
+  </OrdinarySpaceMemberViewport>))
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(node.querySelector('output')?.textContent).toContain(now.run.runId)
+  })
+  expect(JSON.parse(node.querySelector('output')!.textContent!)).toEqual({ hostId: target.hostId, target: {
+    reference: f.reference, regionId: region.regionId, runtimeId: f.reference.runtimeId, agentSessionId: sid, expectedRun: now.run } })
+  expect(sessions).toHaveBeenCalledOnce()
+  expect(watch).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().sessions).toEqual([namesake])
+})
 
 it('the original Region stays mounted without refreshing for another member of its Space', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
