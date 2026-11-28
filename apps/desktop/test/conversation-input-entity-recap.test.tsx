@@ -88,11 +88,14 @@ it('the real Agent hover consumes one entity while both exact original records a
  let reading!: ReturnType<typeof useSessionUserMessages>
  function Probe() { reading = useSessionUserMessages(scene.session.control); return null }
  const probe = mount(); await act(async () => probe.root.render(<Probe />))
- await wait(() => { expect(reading.loading).toBe(false); expect(reading.messages).toHaveLength(1) })
+ await wait(() => {
+  expect(reading.loading).toBe(false)
+  expect(reading.messages).toHaveLength(1)
+  expect(reading.messages[0]!.records.map(record => record.original.item.id).sort()).toEqual(['native-original', 'submission-original'])
+ })
  const entity = reading.messages[0] as typeof reading.messages[number] & { event: { id: string }; records: Array<{ original: { item: { id: string } } }> }
  expect(entity.event, 'The shared reader must retain the authoritative message entity').toBeDefined()
  expect(entity.id).toBe(reading.conversation.reading!.records[0]!.id)
- expect(entity.records.map(record => record.original.item.id).sort()).toEqual(['native-original', 'submission-original'])
  expect(entity.source).toEqual({ kind: 'native', providerId: 'claude', nativeSessionId: 'native-main', recordId: 'native-original' })
  expect(entity.contentParts.some(part => part.kind === 'resource' && part.resourceType === 'image')).toBe(true)
  const resource = entity.contentParts.find(part => part.kind === 'resource' && part.resourceType === 'image')!
@@ -115,22 +118,32 @@ it.each([true, false])('a frozen recap keeps exact coalescence=%s distinct from 
   const handle = await observe(...args)
   return { ...handle, dispose() { parked(); handle.dispose() } }
  })
- const request = { token: {}, id: 'private-input-preview', control: scene.session.control, anchor: document.createElement('button'), pinned: false, sourceKey: 'original-source' } as AgentInformationPreview
+ const context = agentContextForSession(scene.session, undefined, 'Original Agent', composerConfig.workspaces[0]!, null)
+ const request: AgentInformationPreview = {
+  token: {}, id: 'private-input-preview', context, session: scene.session, control: scene.session.control,
+  anchor: document.createElement('button'), keepOpen: vi.fn(), restoreFocus: vi.fn(), openWorkface: vi.fn(),
+  pinned: false, enterReading: false, contentChanged: false, sourceKey: 'original-source'
+ }
  const render = (pinned = false, enabled = true) => act(async () => root.render(<AgentInputRecap request={{ ...request, pinned }} enabled={enabled} available />))
  await render(); await wait(() => expect(rows(host)).toHaveLength(1))
  await wait(() => expect(vi.mocked(api.conversation.readConversationChanges).mock.calls.length).toBeGreaterThan(0))
  let release: (() => void) | undefined, entered!: () => void, page: any
  const entry = new Promise<void>(resolve => { entered = resolve })
+ const originalsReady = Promise.withResolvers<void>()
  vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (input, options) => {
-  const result = await scene.bridge.readConversationChanges(input, options)
+  // Hold source observation until both original writes are visible to the same changes cut.
+  await originalsReady.promise
+  const { source: _source, ...bothSources } = input
+  const result = await scene.bridge.readConversationChanges(bothSources, options)
   if (!release && result.items.some(unit => unit.kind === 'item' && unit.item.records.some(record => record.original.item.id === 'native-original'))) {
    page = result; entered(); await new Promise<void>(resolve => { release = resolve })
   }
   return result
  })
- closes.push(() => release?.())
+ closes.push(() => { originalsReady.resolve(); release?.() })
  await appendFile(scene.f.path, jsonl([native('native-original')]))
  await persist(scene.f, { ...scene.item, updatedAt: fixtureEpoch(0, 2, 2), ...(linked ? { conversation: { sameEvent: target(scene.f) } } : {}) }, 'upsert')
+ originalsReady.resolve()
  await entry; await render(true)
  const old = rows(host)[0]!, range = document.createRange(); range.selectNodeContents(old.querySelector('p')!); window.getSelection()!.addRange(range)
  const selected = window.getSelection()!.toString()
@@ -141,8 +154,10 @@ it.each([true, false])('a frozen recap keeps exact coalescence=%s distinct from 
   .some(([input]) => input.agentSessionId === scene.session.id && input.view === page.window.view)).toBe(false)
  expect(rows(host), 'Only an exact contributor is already represented; an independent input fills a spare slot').toHaveLength(linked ? 1 : 2)
  expect(rows(host)[0]).toBe(old); expect(window.getSelection()!.getRangeAt(0)).toBe(range); expect(window.getSelection()!.toString()).toBe(selected)
- const accepted = consumeConversationWindowPage(page); expect(accepted.kind).toBe('complete')
- if (accepted.kind !== 'complete') throw Error('Expected complete private Core frame')
+ const accepted = consumeConversationWindowPage(await scene.bridge.readAgentConversation({
+  hostId: 'local', agentSessionId: scene.session.id, view: page.window.view!, processDetails: page.processDetails
+ }))
+ if (accepted.kind !== 'complete') throw Error('Expected the complete original Core frame')
  const projection = projectConversationWindow(accepted.snapshot)
  expect(projection.records).toHaveLength(linked ? 1 : 2)
  if (linked) expect(projection.records[0]!.records).toHaveLength(2)
