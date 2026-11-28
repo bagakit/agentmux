@@ -4,6 +4,8 @@ import GithubSlugger from 'github-slugger'
 import { marked } from 'marked'
 import { parseFragment } from 'parse5'
 
+export const isMarkdown = path => /\.md$/iu.test(path)
+
 function text(node) {
   return node.value ?? node.childNodes?.map(text).join('') ?? ''
 }
@@ -44,7 +46,7 @@ function localTarget(file, href) {
 export function checkDocuments(files, read, generated = () => false) {
   const pages = new Map(), directories = new Set()
   for (const path of files) {
-    if (path.endsWith('.md')) pages.set(path, readDocument(read(path)))
+    if (isMarkdown(path)) pages.set(path, readDocument(read(path)))
     for (let dir = posix.dirname(path); !directories.has(dir); dir = posix.dirname(dir)) directories.add(dir)
   }
   const errors = []
@@ -57,12 +59,14 @@ export function checkDocuments(files, read, generated = () => false) {
         if (!local) continue
         const { target, anchor } = local
         references++
-        if (!files.has(target) && !directories.has(target) && !generated(path, target)) throw new Error('missing file')
+        const image = entries === page.images
+        if (image && (directories.has(target) || pages.has(target))) throw new Error('expected an image file')
+        if (!files.has(target) && !directories.has(target) && (image || !generated(path, target))) throw new Error('missing file')
         if (anchor && pages.has(target)) {
           fragments++
           if (!pages.get(target).anchors.has(anchor)) throw new Error('missing heading or anchor')
         }
-        if (entries === page.links) page.destinations.add(target)
+        if (!image) page.destinations.add(target)
       } catch (error) {
         errors.push(path + ': ' + href + ' (' + error.message + ')')
       }
