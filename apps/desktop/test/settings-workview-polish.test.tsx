@@ -61,7 +61,7 @@ it('Recall places reading first while keeping storage controls reachable and its
   const move = vi.spyOn(api.notesStorage, 'change'), write = vi.spyOn(api.config, 'save')
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="notes" />)
   const headings = [...dom.container.querySelectorAll('.settings-recall > section > header > span')].map(node => node.textContent)
-  expect(headings).toEqual(['Reading', 'Notebook storage'])
+  expect(headings).toEqual(['Reading', 'Find moved notes', 'Notebook storage'])
   await input('[aria-label="Notes body text size"]', '20')
   expect(dom.container.querySelector<HTMLElement>('.settings-reading-preview > div')?.style.fontSize).toBe('20px')
   expect(dom.container.querySelector('[aria-label="Notes directory"]')).not.toBeNull()
