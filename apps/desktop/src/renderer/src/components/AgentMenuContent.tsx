@@ -8,7 +8,7 @@ import { sameAgentControl } from '../lib/agent-menu-target'
 import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
-import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveGroupLabel, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
+import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveHeading, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
@@ -143,7 +143,7 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
   return <>
     <Menu.Separator className="tab-context-menu__separator" />
     <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
-      <DeriveGroupLabel />
+      <DeriveHeading />
       <DerivePanel actions={<>
         {sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p>
           : entries.map(entry => <div key={entry.id} className="derive-panel__action-row"

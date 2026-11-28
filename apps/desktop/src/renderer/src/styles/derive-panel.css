@@ -15,9 +15,18 @@
   min-inline-size: 0;
 }
 
+.derive-panel__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-block-size: 28px;
+  padding-inline: var(--sp-4);
+}
+
 .derive-panel__label {
   display: flex;
   align-items: center;
+  flex: none;
   gap: var(--sp-2);
   color: var(--text-3);
   font-size: var(--fs-micro);
@@ -80,27 +89,39 @@
   .derive-panel__action-row :is(.tab-context-menu__item, .tab-context-menu__item > svg) { transition: none; }
 }
 
-:is(.agent-region-menu, .focus-context-menu):has(> .agent-menu-derive) {
+:is(.agent-region-menu, .focus-context-menu):has(> .agent-menu-derive),
+.focus-project-preferences.tab-context-menu[data-focus-has-derive] {
   box-sizing: border-box;
-  width: min(30rem, var(--radix-context-menu-content-available-width, var(--radix-dropdown-menu-content-available-width, 100vw)));
-  max-width: calc(100vw - 2 * var(--sp-4));
+  inline-size: min(660px, var(--radix-context-menu-content-available-width, var(--radix-dropdown-menu-content-available-width, 100vw)));
+  max-inline-size: calc(100vw - 2 * var(--sp-4));
 }
 
-@media (width < 48rem) {
-  :is(.agent-region-menu, .focus-context-menu):has(> .agent-menu-derive) {
-    max-width: min(280px, calc(100vw - 2 * var(--sp-4)));
-  }
+.derive-panel .tab-context-menu__item {
+  gap: var(--sp-3);
 }
 
-.derive-panel [data-derive-previewing] > .tab-context-menu__item:not([data-disabled]) {
+.derive-panel button.tab-context-menu__item {
+  inline-size: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.derive-panel .tab-context-menu__item:focus-visible {
+  outline: 1px solid var(--focus-line);
+  outline-offset: -1px;
+}
+
+.derive-panel button.tab-context-menu__item:disabled { opacity: .5; cursor: default; }
+
+.derive-panel [data-derive-previewing] > .tab-context-menu__item:not(:disabled, [data-disabled]) {
   background: var(--wash-2);
   color: var(--text);
 }
-.derive-panel [data-derive-previewing] > .tab-context-menu__item:not([data-disabled]) > svg { color: var(--green); }
-
-.agent-menu-derive > .derive-panel__label {
-  padding: var(--sp-3) var(--sp-4) var(--sp-1);
-}
+.derive-panel [data-derive-previewing] > .tab-context-menu__item:not(:disabled, [data-disabled]) > svg { color: var(--green); }
 
 .agent-menu-derive .derive-panel__reading textarea {
   width: 100%;

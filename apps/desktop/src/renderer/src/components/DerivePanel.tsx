@@ -4,8 +4,11 @@ import '../styles/derive-panel.css'
 
 export const DERIVE_OFFICIAL_ICONS = { 'take-over': 'action.take-over', fork: 'action.fork-conversation', 'pass-on-experience': 'action.pass-on-experience' } as const
 
-export function DeriveGroupLabel() {
-  return <span className="derive-panel__label"><SemanticIcon name="object.derived-actions" size={12} aria-hidden="true" />Derive</span>
+export function DeriveHeading({ children }: { children?: ReactNode }) {
+  return <div className="derive-panel__heading">
+    <span className="derive-panel__label"><SemanticIcon name="object.derived-actions" size={12} aria-hidden="true" />Derive</span>
+    {children}
+  </div>
 }
 
 export function DerivePanel({ actions, preview, label }: { actions: ReactNode; preview: ReactNode; label?: string }) {

@@ -12,7 +12,7 @@ import { useAppStore } from '../store'
 import { handoffMoteTask, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
 import { requestAgentConversationFloatingOpen, requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { MoteActionChooser } from './MoteActionChooser'
-import { DeriveActionLabel, DeriveGroupLabel, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
+import { DeriveActionLabel, DeriveHeading, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
 import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../lib/mote-task-packet'
 
 export type MoteTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
@@ -211,8 +211,8 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     </Button> : null}
   </DeriveReading> : null
   const content = <div ref={root} className={`mote-task-action mote-task-action--${orientation}`} data-mote-task-action aria-busy={busy || undefined}>
-    {orientation === 'vertical' ? <><div className="mote-task-action__recipient"><DeriveGroupLabel />
-      <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}</div>
+    {orientation === 'vertical' ? <><DeriveHeading><div className="mote-task-action__recipient">
+      <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}</div></DeriveHeading>
       {recipient.kind === 'new-agent' ? newAgent?.details : null}
       {editorAction && editorKey ? <div className="mote-task-prompt__editor" data-prompt-editor={editorAction.id}>
         <label htmlFor={`${previewId}-editor`}>{editorAction.label}</label>
@@ -230,7 +230,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
             {recipient.kind === 'new-agent' ? 'Prepare task' : 'Send task'}
           </Button>
         </div>
-      </div> : actions.length ? <DerivePanel actions={<div className="launcher-mote__actions">{actions.map(actionButton)}</div>} preview={previewContent} />
+      </div> : actions.length ? <DerivePanel actions={actions.map(actionButton)} preview={previewContent} />
         : <p role="status">{sourceChanged ? 'The original selection changed. Reopen Derive to choose the sources.' : 'No selected Agents in this group.'}</p>}</>
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
     {!recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}

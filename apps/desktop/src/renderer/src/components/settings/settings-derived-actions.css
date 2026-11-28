@@ -64,11 +64,7 @@
 .derived-actions__preview-grid > div { display: grid; gap: var(--sp-2); min-inline-size: 0; }
 .derived-actions__menu-preview { display: grid; gap: var(--sp-1); min-inline-size: 0; padding: var(--sp-2);
   border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
-.derived-actions__menu-preview > .derive-panel__label { padding: var(--sp-2) var(--sp-4); }
 .derived-actions__menu-preview .derive-panel__actions { max-block-size: 15rem; overflow-y: auto; }
-.derived-actions__menu-preview .tab-context-menu__item { inline-size: 100%; border: 0; background: transparent;
-  color: var(--text-2); text-align: start; font-family: inherit; cursor: pointer; }
-.derived-actions__menu-preview .tab-context-menu__item:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .derived-actions__preview-empty { margin: 0; color: var(--text-3); font-size: var(--fs-meta); }
 
 @container prompt-settings (max-width: 520px) {

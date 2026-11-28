@@ -11,7 +11,7 @@ import { configValuesEqual } from '../../../../shared/config-edit'
 import { configuredExecutors } from '../../lib/executors'
 import { FOCUS_GROUP_TASKS, focusGroupTaskPrompt } from '../../lib/focus-group-task'
 import { AgentExecutorPicker } from '../AgentExecutorPicker'
-import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveGroupLabel, DeriveInstruction, DerivePanel, DeriveReading } from '../DerivePanel'
+import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveHeading, DeriveInstruction, DerivePanel, DeriveReading } from '../DerivePanel'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useResourceDrafts } from './use-resource-drafts'
@@ -77,7 +77,7 @@ function SettingsDeriveMenuPreview({ current, count, config }: { current: string
   const shown = entries.find(entry => entry.id === previewId) ?? entries[0]
   if (!shown) return <p className="derived-actions__preview-empty">No actions are shown in this menu.</p>
   return <div className="derived-actions__menu-preview">
-    <DeriveGroupLabel />
+    <DeriveHeading />
     <DerivePanel label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'}
       actions={entries.map(entry => <div key={entry.id} data-derive-previewing={entry.id === shown?.id || undefined} onPointerEnter={event => {
         if (event.pointerType === 'mouse') setPreviewId(entry.id)

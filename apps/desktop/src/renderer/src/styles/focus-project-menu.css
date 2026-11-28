@@ -3,7 +3,6 @@
   background: var(--surface-1); box-shadow: var(--elev-2); outline: .5px solid color-mix(in srgb, var(--text) 14%, transparent); outline-offset: -.5px;
   font-family: var(--font-sans); font-size: var(--fs-body); line-height: 18px; color: var(--text-2);
 }
-.focus-project-preferences[data-focus-has-derive] { inline-size: 660px; }
 .focus-project-preferences:has([data-focus-project-appearance]):not([data-focus-has-derive]) { inline-size: 248px; }
 /* A scaling host changes the fixed recipient menu's containing block mid-opening. */
 .focus-project-preferences.tab-context-menu[data-state='open'] { animation: none; }
@@ -13,16 +12,6 @@
 .focus-project-menu-action[aria-expanded] { margin-block-start: var(--sp-1); border-top: 1px solid var(--line-soft); }
 .focus-project-menu-action[aria-expanded] > span { flex: 1; min-width: 0; }
 .focus-project-menu-action[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
-.focus-project-preferences .tab-context-menu__item { gap: var(--sp-3); font-size: inherit; line-height: inherit; }
-.focus-project-preferences .mote-task-action--vertical { font-size: inherit; line-height: inherit; }
-.focus-project-preferences .mote-task-action__recipient { padding: var(--sp-1) var(--sp-4); gap: var(--sp-1); font-size: var(--fs-meta); }
-.focus-project-preferences .mote-task-action__recipient > .derive-panel__label { margin-inline-end: var(--sp-2); }
-.focus-project-preferences .mote-task-action__recipient .launcher-mote__target { min-width: 0; min-height: 24px; padding-block: 2px; }
-.focus-project-preferences .mote-task-action--vertical .launcher-mote__actions { display: block; }
-.focus-project-preferences .mote-task-action__button { white-space: normal; }
-.focus-project-preferences .mote-task-action__button:not([aria-expanded='true']) { color: var(--text-2); background: transparent; }
-.focus-project-preferences .mote-task-action__button:not([aria-expanded='true']) > svg { color: inherit; }
-.focus-project-preferences .mote-task-action__button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .mote-task-prompt__caption { justify-self: start; }
 .mote-task-prompt__editor { display: grid; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
 .mote-task-prompt__editor label { font-weight: 550; color: var(--text); }

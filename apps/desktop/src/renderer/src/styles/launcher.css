@@ -167,11 +167,6 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 .mote-task-action__recipient { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--text-3); }
 .mote-task-action__recipient > span { flex: none; }
 .mote-task-action__recipient .launcher-mote__target { border: 0; border-radius: var(--radius-sm); padding: var(--sp-1) var(--sp-2); min-height: 26px; max-width: 100%; }
-.mote-task-action--vertical .launcher-mote__actions { flex-direction: column; width: 100%; min-height: 0; box-shadow: none; border: 0; background: transparent; }
-.mote-task-action__button { width: 100%; border: 0; background: transparent; color: var(--text-2); font-family: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
-.mote-task-action__button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mote-task-action__button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
-.mote-task-action__button:disabled { opacity: .5; cursor: default; }
 .mote-task-action--vertical > p, .mote-task-action--vertical .mote-task-action__result { margin: 0; overflow-wrap: anywhere; }
 
 .mote-task-action__result { min-width: 0; color: var(--text-3); font-size: var(--fs-micro); overflow-wrap: anywhere; }
