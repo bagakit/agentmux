@@ -16,6 +16,8 @@ const connected = { state: 'connected' as const, message: 'Connected to the orig
 const order = ['Goals', 'Topics', 'Mote', 'Focus', 'Space']
 function originalClient() {
   const f = fixture()
+  f.client.runtimeIdentity = () => ({ hostId: 'host-original', instanceId: 'original-runtime',
+    buildIdentity: 'fixture', protocolVersion: 1, processId: null })
   const catalog = {
     spaces: [{ spaceId: 'original-mote', kind: 'mote', name: 'Original Mote', hostId: 'host-original', directoryPath: fixturePath("workspace"), projectId: null }],
     zones: [{ zoneId: 'original-zone', workspaceId: 'original-workspace', hostId: 'host-original', directoryPath: fixturePath("workspace"), kind: 'home', branch: null }],
@@ -28,6 +30,13 @@ function originalClient() {
       conversation: { hostId: 'host-original', sessionId: 'session-original', displayWorkspaceId: 'original-workspace', groupId: 'original-zone', tabId: 'original-tab', regionId: 'original-region' } }]
   }
   f.client.forwardRpc = vi.fn().mockImplementation(async (method: string, params: any) => {
+    if (method === 'space.mote.dialogue.read') {
+      const { content, conversation } = catalog.motePresentation[0]!
+      return { main: { target: params.target, identity: { hostId: content.hostId, moteId: params.target.spaceId }, status: 'ready',
+        resource: { ...content, zonePath: content.workspacePath, path: 'MOTE.md' },
+        documentRevision: 'source-original', roleRevision: 'original-role', current: conversation, issue: null },
+        links: [], incarnation: 'original-journal', throughSequence: 0, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null }
+    }
     if (method === 'file.read') return { resource: { ...params.expectedResource, zoneId: params.zoneId, zonePath: params.expectedResource.workspacePath, path: params.path }, result: { status: 'read', document: { path: params.path, content: '# 原合作方式\n原依据保留。', revision: 'sha256:' + 'a'.repeat(64) } } }
     if (method === 'goal.ls') return { goals: [], unavailable: [] }
     if (method === 'topic.category.ls') return { categories: [], unavailable: [] }
@@ -46,6 +55,41 @@ afterEach(async () => {
 })
 
 describe('actual phone primary workfaces', () => {
+  it.each(['browser', 'native', 'direct'] as const)('%s closes communication history before leaving the original conversation', async mode => {
+    const f = originalClient(), overlay = document.createElement('div')
+    document.body.append(overlay)
+    const view = await mount(<MobileApp client={f.client} connection={connected} native={mode === 'native'}
+      platform={createBrowserPlatform({ overlayContainer: () => overlay })} />)
+    await openMoteAgent(view.element)
+    const original = editor(view.element)
+    await paste(view.element, '保留这段草稿')
+    const conversation = view.element.querySelector<HTMLElement>('.mobile-conversation-panel')!
+    const trigger = await waitForElement(view.element, '.mobile-message-tools__trigger')
+    expect(conversation.hidden).toBe(false)
+    await click(trigger)
+    await waitForElement(overlay, '.mobile-message-tools')
+    const back = async (direct: string) => {
+      await act(async () => {
+        if (mode === 'browser') window.history.back()
+        else if (mode === 'native') native.back!()
+        else document.querySelector<HTMLButtonElement>(direct)!.click()
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    await back('[aria-label="关闭通信记录"]')
+    expect(overlay.querySelector('.mobile-message-tools')).toBeNull()
+    expect(conversation.hidden).toBe(false)
+    expect(editor(view.element)).toBe(original)
+    expect(original.textContent).toBe('保留这段草稿')
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+    await back('[data-mobile-back]')
+    expect(conversation.hidden).toBe(true)
+    expect(current(view.element)).toBe('Mote')
+    expect(original.textContent).toBe('保留这段草稿')
+    expect(f.submit).not.toHaveBeenCalled()
+    expect(f.respond).not.toHaveBeenCalled()
+  })
+
   it('keeps one heading and the original auxiliary menu separate from the five primary workfaces', async () => {
     const f = originalClient()
     const owner = getDeviceWorkface(), record = owner.recordIdentity()
@@ -142,13 +186,15 @@ describe('actual phone primary workfaces', () => {
     expect([...(await returnToRoot(view.element)).querySelectorAll('button')].map(value => value.textContent)).toEqual(order)
     for (const label of order) {
       await openPrimary(view.element, label); expect(current(view.element)).toBe(label)
-      const surface = label === 'Goals' ? '.mobile-goals' : label === 'Topics' ? '.mobile-topics' : '.mobile-spatial-panel'
+      const surface = label === 'Goals' ? '.mobile-goals' : label === 'Topics' ? '.mobile-topics' :
+        label === 'Focus' ? '.mobile-focus-facet' : '.mobile-spatial-panel:not(.mobile-focus-facet)'
       const body = await waitForElement<HTMLElement>(view.element, surface)
       expect(body.closest('[hidden]')).toBeNull(); expect(body.querySelector('h1')?.textContent).toBe(label)
     }
     expect(f.client.forwardRpc).toHaveBeenCalledWith('goal.ls', { limit: 1000 })
     expect(f.client.forwardRpc).toHaveBeenCalledWith('topic.category.ls', {})
-    expect(f.client.forwardRpc).toHaveBeenCalledWith('space.ls', { target: {}, presentation: true })
+    expect(f.client.forwardRpc).toHaveBeenCalledWith('space.ls', { target: {}, presentation: true },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }))
     await openAppMenu(view.element)
     const menu = overlay.querySelector<HTMLElement>('.mobile-drawer-workfaces')!
     expect([...menu.querySelectorAll('button')].map(value => value.textContent)).toEqual(['Survey研究与笔记'])
@@ -183,12 +229,28 @@ describe('actual phone primary workfaces', () => {
     expect(f.submit).not.toHaveBeenCalled()
   })
 
+  it('does not open a namesake on this device when the original Mote Host is unconfirmed', async () => {
+    const f = originalClient()
+    f.client.runtimeIdentity = () => { throw new Error('Host identity unavailable') }
+    const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    await openMoteMain(view.element)
+    await paste(view.element, '待核对时保留的原稿')
+    await click(await waitForElement(view.element, '.mobile-message-tools__trigger'))
+    await click(await waitForElement(document.body, '[aria-label="关闭通信记录"]'))
+    expect(editor(view.element).textContent).toBe('待核对时保留的原稿')
+    expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe('session-original')
+    expect(f.readHistory).not.toHaveBeenCalled()
+    expect(f.submit).not.toHaveBeenCalled()
+    expect(f.activeSubscriptions().history).toBe(0)
+  })
+
   it('releases original conversation reading behind a sheet and resumes that owner only after closing it', async () => {
     const f = originalClient(), overlay = document.createElement('div'); document.body.append(overlay)
     const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform({ overlayContainer: () => overlay })} />)
     await openMoteMain(view.element)
     const original = editor(view.element)
     await paste(view.element, '被面板遮住的原草稿')
+    await vi.waitFor(() => expect(f.activeSubscriptions().history).toBe(1))
     const releases = f.disposeHistory.mock.calls.length
     await click(view.element.querySelector('.mobile-mote-heading')!)
     expect(f.disposeHistory.mock.calls.length).toBe(releases + 1)
