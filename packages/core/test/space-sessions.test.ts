@@ -54,6 +54,29 @@ it('the actual two-Core public Space reader retains same-SID authorities and con
   await vi.waitFor(() => expect(observed.some(value => value.type === 'member' && value.member.hostId === 'local' && value.state.status === 'observed' && value.state.session.updatedAt === 5)).toBe(true))
   for (const core of [f.b, f.d]) { expect(core.inventory).not.toHaveBeenCalled(); expect(core.runs).not.toHaveBeenCalled(); expect(core.all).not.toHaveBeenCalled() }
 })
+it('resolves a legacy Source-local member through the same original Runtime for metadata and Run-fenced IO', async () => {
+  const f = await createSpaceSessionsFixture(cleanup), sid = 'legacy-source-session'
+  const session = await f.b.put(sid)
+  await f.d.put(sid)
+  const admission = await f.admit('local', f.reference.runtimeId, sid, 'source-creation')
+  const state = (await f.b.spatial.read())!
+  const region = state.graph.regions.find(member => member.regionId === admission.address.regionId)!
+  delete region.creationOperationId
+  delete region.execution!.runtimeId
+  await writeFile(f.b.spatial.path, JSON.stringify(state))
+  const observed: SpaceSessionsObservation[] = []
+  const reader = await observeSpaceSessionStates(f.b.rpc, { reference: f.reference }, { onObservation: value => observed.push(value) })
+  cleanup.push(() => reader.dispose())
+  await vi.waitFor(() => expect(observed).toContainEqual(expect.objectContaining({
+    type: 'member', member: { hostId: 'local', runtimeId: f.reference.runtimeId, agentSessionId: sid },
+    state: expect.objectContaining({ status: 'observed', session: expect.objectContaining({ run: session.run }) })
+  })))
+  const target = { reference: f.reference, regionId: region.regionId, agentSessionId: sid, runtimeId: f.reference.runtimeId, expectedRun: session.run }
+  const call = { method: 'runtime.owner.identity' as const, params: { expectedRuntimeId: f.reference.runtimeId } }
+  await expect(f.b.rpc.call('space.member.call', { target, call })).resolves.toMatchObject({ owner: { runtimeId: f.reference.runtimeId } })
+  await expect(f.b.rpc.call('space.member.call', { target: { ...target, runtimeId: f.d.owner.runtimeId },
+    call: { ...call, params: { expectedRuntimeId: f.d.owner.runtimeId } } })).rejects.toMatchObject({ code: 'SPACE_MEMBER_TARGET_MISMATCH' })
+})
 it('keeps legacy foreign identity unknown and exact original absence missing, without substituting a local same-SID Session', async () => {
   const f = await createSpaceSessionsFixture(cleanup), old = await f.admit('D-in-B', 'runtime-d', 'legacy-sid', 'legacy-op')
   await f.b.put('legacy-sid'); await f.admit('D-in-B', 'runtime-d', 'missing-d-sid', 'missing-op')
