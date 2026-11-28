@@ -11,25 +11,30 @@
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
     "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts",
     "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts",
-    "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts"
+    "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
+    "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
+    "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts"
   },
   "coverage": {
     "performance": [
       "bounded-reading",
       "wire-budget",
       "input-image-io",
-      "input-entity-adoption"
+      "input-entity-adoption",
+      "mesh-domain-independent-reads"
     ],
     "fluency": [
       "exact-frontstage-response",
-      "local-input-reader-isolation"
+      "local-input-reader-isolation",
+      "mesh-domain-adoption-and-recovery"
     ],
     "disk": [
-      "persistent-write-cost"
+      "persistent-write-cost",
+      "mesh-domain-adoption-and-recovery"
     ],
     "memory": [
       "reader-release"
     ]
   },
-  "revision": "33919189469b519851d74fedf63cdb135052d2b0248a2effc34bd4df6bb7e8d9"
+  "revision": "9b044035d669b98febf87a61b2a0411c9614368bd1fc1bfc22332e9d8a0ad9d1"
 }
