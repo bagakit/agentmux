@@ -9,8 +9,10 @@ const evaluate = expression => win.webContents.executeJavaScript(expression)
 const delay = ms => new Promise(done => setTimeout(done, ms))
 const region = `document.querySelector('[data-workbench-region-id="region-actions-target"]')`
 const body = `${region}.querySelector('.xterm-screen')`, textarea = `${region}.querySelector('.xterm-helper-textarea')`
-const menu = `document.querySelector('[role="menu"][data-state="open"]')`
+const menu = `document.querySelector('.agent-region-menu[role="menu"][data-state="open"]')`
 const item = label => `([...${menu}.querySelectorAll('[role="menuitem"]')].find(node=>(node.getAttribute('aria-label')??node.querySelector('span')?.textContent??node.textContent).trim()===${JSON.stringify(label)}))`
+const tools = `${menu}.querySelector('[data-terminal-menu-tools]')`
+const sharedItems = `[...${menu}.querySelectorAll('[role="menuitem"]')].filter(node=>!${tools}?.contains(node)).map(node=>(node.getAttribute('aria-label')??node.textContent).trim())`
 async function waitFor(expression) {
   for (let i = 0; i < 100; i++) { if (await evaluate(expression)) return; await delay(25) }
   throw new Error('Timed out: '+expression)
@@ -56,44 +58,25 @@ async function seed(width, appearance='dark', height=780) {
   await waitFor(`Boolean(${body})&&!${region}.querySelector('.terminal-view__xterm--hydrating')`)
   await evaluate('terminalMenu.prepare()');await painted()
 }
-async function opened(entry = 'context') {
+async function opened(entry = 'context', terminalBody = entry === 'context') {
   await waitFor(`Boolean(${menu})`);await painted()
   assert.equal(await evaluate(`${menu}.classList.contains('agent-region-menu')`),true,'The actual terminal body reaches the shared Agent menu')
   assert.equal(await evaluate(`${menu}.dataset.menuEntry`),entry)
   assert.equal(await evaluate(`document.querySelectorAll('[role="menu"][data-state="open"]').length`),1,'One original Root owns the popup')
-  if (entry === 'context') assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'The actual source contributes its original terminal tools')
-  for(const label of ['Split Right','Copy Agent Link','Copy Region Link'])assert.equal(await evaluate(`Boolean(${item(label)})`),true,'Common Agent action remains available: '+label)
-  for (const label of ['Session details', 'Stop Agent', 'Move or open']) {
-    assert.equal(await evaluate(`Boolean(${item(label)})`),entry === 'more','Agent specialist action is in the full menu: '+label)
-  }
-  assert.equal(await evaluate(`Boolean(${item('Agent actions')})`),entry === 'context','Only the terminal body has the Agent actions disclosure')
+  assert.equal(await evaluate(`Boolean(${tools})`),terminalBody,'The actual terminal source contributes its original tools only for the terminal gesture')
+  for(const label of ['Session details','Stop Agent','Move or open','Split Right','Copy Agent Link','Copy Region Link'])
+    assert.equal(await evaluate(`Boolean(${item(label)})`),true,'The original root exposes its named Agent action: '+label)
   assert.equal(await evaluate(`${menu}.querySelectorAll('[aria-label="Copy Agent Link"]').length`),1,'The exact Agent identity is present once')
 }
-async function agentActions(method = 'keyboard', returnMethod = 'left', screenshot) {
-  const back = item('Back to terminal actions'), disclosure = item('Agent actions')
-  await evaluate(`globalThis.originalTerminalPopup=${menu}`)
-  if (method === 'touch') await touch(disclosure)
-  else if (method === 'pointer') await click(disclosure)
-  else {
-    await evaluate(`${disclosure}.focus({preventScroll:true})`)
-    await key('ArrowRight','ArrowRight',39)
-  }
-  await waitFor(`Boolean(${back})`);await painted()
-  assert.equal(await evaluate(`${menu}===originalTerminalPopup`),true,'Agent actions switches views in the original popup')
-  assert.equal(await evaluate(`document.activeElement===${back}`),true,'Agent actions focuses its visible return')
-  assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),false,'Agent actions shows the shared More content')
-  for (const label of ['Session details','Stop Agent','Move or open','Split Right','Copy Agent Link']) {
-    assert.equal(await evaluate(`Boolean(${item(label)})`),true,'The shared menu still offers '+label)
-  }
-  if (screenshot) await frame(screenshot)
-  if (returnMethod === 'touch') await touch(back)
-  else if (returnMethod === 'click') await click(back)
-  else if (returnMethod === 'escape') await key('Escape','Escape',27)
-  else await key('ArrowLeft','ArrowLeft',37)
-  await waitFor(`Boolean(${disclosure})`);await painted()
-  assert.equal(await evaluate(`${menu}===originalTerminalPopup`),true,'Return stays in the original popup')
-  assert.equal(await evaluate(`document.activeElement===${disclosure}`),true,'Return focuses the original disclosure')
-  assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'Return restores the exact terminal tools')
+async function openConversation() {
+  const toggle = `${region}.querySelector('.composer-tool--view-toggle')`
+  await click(toggle)
+  await waitFor(`${toggle}.getAttribute('aria-label')==='Show Terminal'`)
+  const activity = `${region}.querySelector('.agent-session-reading-surface, .activity-feed')`
+  await waitFor(`Boolean(${activity}?.checkVisibility())`)
+  const p = await point(activity)
+  for (const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...p, button:'right', clickCount:1 })
+  await opened('context', false)
 }
 async function openBody(blank = false) {
   const p=await point(body)
@@ -152,6 +135,7 @@ app.whenReady().then(async()=>{
       result.passed = true
       return
     }
+    await splitFromTerminalBody()
     for(const appearance of ['dark','light'])for(const width of [640,320]){
       await seed(width,appearance);const before=await evaluate('terminalMenu.facts().terminal')
       await openBody()
@@ -159,14 +143,20 @@ app.whenReady().then(async()=>{
       await evaluate('terminalMenu.appendOutput()');await waitFor(`terminalMenu.facts().outputLine==='Fresh output while the menu is open'`);await painted()
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'Normal output keeps the original context tools after modal isolation')
       for(const label of ['Copy','Paste','Select all','Find'])assert.equal(await evaluate(`${item(label)}.querySelector('span').textContent`),label,'Common terminal action has a visible label')
+      const pathAction = `${tools}.querySelector('[title*="src/original.txt"]')`, information = item('Terminal info')
+      assert.equal(await evaluate(`(() => {const path=${pathAction}.getBoundingClientRect(), info=${information}.getBoundingClientRect();return path.top===info.top&&path.right<=info.left})()`),true,'Path and Terminal info share a row when both fit')
       await frame(`${width}-${appearance}-body`)
       const { cursor: beforeCursor, ...beforeSurface }=before
       const { cursor: afterCursor, ...afterSurface }=await evaluate('terminalMenu.facts().terminal')
       assert.deepEqual(afterSurface,beforeSurface,'Body disclosure and normal output preserve the original terminal and geometry')
-      await agentActions(width === 640 ? 'pointer' : 'keyboard', width === 640 ? 'click' : 'left', `${width}-${appearance}-agent-actions`)
+      const originalItems = await evaluate(sharedItems), originalTarget = await evaluate(`${menu}.dataset.agentSessionId`)
       await close();await evaluate(`${region}.querySelector('.agent-region-header__more').focus()`);await key('ArrowDown','ArrowDown',40);await opened('more')
-      assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),false,'More has no residual terminal source')
+      assert.deepEqual(await evaluate(sharedItems), originalItems, 'More exposes the same first-level Agent actions')
       await frame(`${width}-${appearance}-more`);await close()
+      await openConversation()
+      assert.equal(await evaluate(`${menu}.dataset.agentSessionId`),originalTarget,'Both body gestures refer to the same Agent')
+      assert.deepEqual(await evaluate(sharedItems),originalItems,'Conversation and PTY have identical named Agent actions at the root')
+      await frame(`${width}-${appearance}-conversation`);await close()
     }
     // A modal can isolate the source before the first layout effect. Exercise
     // that order on the actual context owner, independent of xterm's own ARIA.
@@ -232,16 +222,23 @@ app.whenReady().then(async()=>{
     await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
     await touch(body,false,`${region}.querySelector('.terminal-context-source')`)
     await opened();await frame('320-dark-touch');await endTouch()
-    await agentActions('touch','touch','320-dark-touch-agent-actions')
+    assert.equal(await evaluate(`Boolean(${item('Session details')}) && Boolean(${item('Copy visible output')})`),true,'Long press exposes both sets of named actions in its root')
     await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:false})
     const touchFacts=await evaluate('terminalMenu.facts()');assert.equal(touchFacts.inputs.length,0,'A touch menu gesture does not type into the original Run')
     assert.ok(touchFacts.gestures.some(event=>event.type==='pointerdown'&&event.trusted&&event.pointerType==='touch'))
     result.scenarios.push({kind:'touch',inputs:touchFacts.inputs,gestures:touchFacts.gestures,events:await evaluate('terminalTouchEvents')});await close()
-    await seed(320,'dark',260);await openBody()
-    const beforeScroll=await evaluate(`(() => { ${item('Agent actions')}.scrollIntoView({block:'nearest'});return ${menu}.scrollTop })()`)
-    assert.ok(beforeScroll>0,'The original terminal menu has a nonzero reading position in a short window')
-    await agentActions('keyboard','escape')
-    assert.equal(await evaluate(`${menu}.scrollTop`),beforeScroll,'Escape restores the original rendered scroll offset')
+    await seed(320,'dark',260);await evaluate('terminalMenu.select()');await openBody()
+    await frame('320-dark-short-start')
+    await evaluate(`${item('Paste')}.focus()`)
+    await key('End','End',35)
+    const last = `[...${menu}.querySelectorAll('[role="menuitem"]:not([data-disabled])')].at(-1)`
+    await waitFor(`document.activeElement===${last}`)
+    assert.equal(await evaluate(`document.activeElement===${last}`),true,'End reaches the last named command in the short menu')
+    assert.equal(await evaluate(`(() => {const item=${last}.getBoundingClientRect(), popup=${menu}.getBoundingClientRect();return item.bottom<=popup.bottom&&item.top>=popup.top&&${menu}.scrollTop>0})()`),true,'Keyboard focus brings the last command fully into the scrollable viewport')
+    await frame('320-dark-short-end')
+    await key('Home','Home',36)
+    await waitFor(`document.activeElement===${item('Copy')}`)
+    assert.equal(await evaluate('terminalMenu.facts().selected'),'src/original.txt','Returning to Copy preserves the original terminal selection')
     await close();await seed(320)
     await openBody();await evaluate('identityMenu.focusNeighbor()');const exact=await evaluate('terminalMenu.facts()')
     await click(item('Copy Agent Link'));await waitFor(`!${menu}`);let after=await evaluate('terminalMenu.facts()')
@@ -249,7 +246,17 @@ app.whenReady().then(async()=>{
     assert.equal(after.active,'region-actions-survivor');assert.deepEqual(after.sessions,exact.sessions);assert.equal(after.draft,exact.draft)
     await openBody();await click(item('Copy visible output'));await waitFor(`!${menu}`);after=await evaluate('terminalMenu.facts()')
     assert.ok(after.clipboard.at(-1).includes('Original retained terminal output'),'Output copy uses the original actual terminal buffer')
-    assert.equal(result.frames.length,18);assert.equal(new Set(result.frames.map(frame=>frame.file)).size,18);assert.equal(result.scenarios.length,3);assert.deepEqual(result.consoleErrors,[])
+    await openBody();await evaluate('identityMenu.focusNeighbor()')
+    const labeledAgent = await evaluate(`${region}.querySelector('.agent-region-header__name').textContent`)
+    const beforeStop = await evaluate('terminalMenu.facts()'), confirmation = `document.querySelector('[role="dialog"]')`
+    await click(item('Stop Agent'));await waitFor(`Boolean(${confirmation})`)
+    assert.equal(await evaluate(`${confirmation}.textContent.includes(${JSON.stringify(labeledAgent)})`),true,'Stop confirmation names the Agent under the invoking terminal')
+    const cancel = `[...${confirmation}.querySelectorAll('button')].find(node=>node.textContent.trim()==='Cancel')`
+    await click(cancel);await waitFor(`!${confirmation}`)
+    const afterStop = await evaluate('terminalMenu.facts()')
+    assert.deepEqual(afterStop.sessions,beforeStop.sessions,'Cancel preserves the exact Sessions and Runs')
+    assert.deepEqual(afterStop.drafts,beforeStop.drafts,'Cancel preserves the original drafts')
+    assert.equal(result.frames.length,19);assert.equal(new Set(result.frames.map(frame=>frame.file)).size,19);assert.equal(result.scenarios.length,4);assert.deepEqual(result.consoleErrors,[])
     result.passed=true
   } catch(error) { result.failure={name:error.name,message:error.message,stack:error.stack};result.failureFacts=await evaluate('window.terminalMenu?.facts()').catch(()=>null);result.touchEvents=await evaluate('window.terminalTouchEvents').catch(()=>null) }
   finally { await fs.writeFile(path.join(evidence,'render.json'),JSON.stringify(result,null,2));win?.destroy();app.exit(result.passed?0:1) }

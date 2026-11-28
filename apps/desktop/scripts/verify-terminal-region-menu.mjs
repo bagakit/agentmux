@@ -49,10 +49,10 @@ async function renderer(label, mutation = null) {
         sourceMutations.push({ file: id.slice(repository.length + 1), originalSHA256: hash(source), mutatedSHA256: hash(altered), productionWritten: false })
         return altered
       }
-      if (mutation === 'return-scroll' && id === join(desktop, 'src/renderer/src/components/AgentRegionContextMenu.tsx')) {
-        const anchor = 'menu.scrollTop = agentPage ? 0 : terminalScroll.current'
-        assert.equal(source.split(anchor).length, 2, 'The same popup restores the terminal view offset once')
-        const altered = source.replace(anchor, 'menu.scrollTop = 0')
+      if (mutation === 'agent-first-level' && id === join(desktop, 'src/renderer/src/components/AgentRegionContextMenu.tsx')) {
+        const anchor = '{children}'
+        assert.equal(source.split(anchor).length, 2, 'The popup renders the shared Agent body once')
+        const altered = source.replace(anchor, '{tools ? null : children}')
         sourceMutations.push({ file: id.slice(repository.length + 1), originalSHA256: hash(source), mutatedSHA256: hash(altered), productionWritten: false })
         return altered
       }
@@ -90,12 +90,12 @@ try {
   assert.equal(red.outcome.exitCode, 1); assert.equal(red.rendered.failure.name, 'AssertionError')
   assert.match(red.rendered.failure.message, splitOnly
     ? /Terminal-body Split opens one new Region: The original Source split is unavailable here/
-    : /Normal output keeps the original context tools|The actual source contributes its original terminal tools|Selection changes keep the original context tools/)
+    : /Normal output keeps the original context tools|The actual terminal source contributes its original tools|Selection changes keep the original context tools/)
   if (!splitOnly) {
-    const scrollRed = await renderer('return-scroll-red', 'return-scroll')
-    assert.equal(scrollRed.outcome.exitCode, 1); assert.equal(scrollRed.rendered.failure.name, 'AssertionError')
-    assert.match(scrollRed.rendered.failure.message, /Escape restores the original rendered scroll offset/)
-    result.returnScrollMutation = { red: scrollRed, productionWritten: false }
+    const agentRed = await renderer('agent-first-level-red', 'agent-first-level')
+    assert.equal(agentRed.outcome.exitCode, 1); assert.equal(agentRed.rendered.failure.name, 'AssertionError')
+    assert.match(agentRed.rendered.failure.message, /The original root exposes its named Agent action: Session details/)
+    result.agentFirstLevelMutation = { red: agentRed, productionWritten: false }
   }
   const restored = await renderer(label + '-restored')
   assert.equal(restored.outcome.exitCode, 0, JSON.stringify(restored.rendered.failure)); assert.equal(restored.rendered.passed, true)

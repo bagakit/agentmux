@@ -362,42 +362,35 @@ it.each(['pointerup', 'pointercancel', 'pointermove'])(
     expect(api.sessions.write).not.toHaveBeenCalled(); expect(api.sessions.paste).not.toHaveBeenCalled()
   })
 
-it.each(['ArrowLeft', 'Escape', 'Back to terminal actions'])(
-  'Agent actions uses the same popup and %s restores the original terminal disclosure and scroll', async back => {
-    const terminal = await mount(), input = container.querySelector<HTMLElement>('.xterm-helper-textarea')!
-    input.focus()
-    const opened = await openBody(), disclosure = item('Agent actions', opened)
-    expect(item('Split Right', opened)).toBeDefined()
-    expect(item('Copy Agent Link', opened)).toBeDefined()
-    expect(opened.textContent).not.toContain('Session details')
-    expect(opened.textContent).not.toContain('Stop Agent')
-    opened.scrollTop = 37
-    await act(async () => disclosure.focus({ preventScroll: true }))
-    if (back === 'Back to terminal actions') await act(async () => disclosure.click())
-    else await dispatchMenuKey(disclosure, 'ArrowRight')
-    expect(menu()).toBe(opened)
-    expect(document.activeElement).toBe(item('Back to terminal actions', opened))
-    expect(opened.scrollTop).toBe(0)
-    expect(opened.querySelector('[data-terminal-menu-tools]')).toBeNull()
-    expect(item('Session details', opened)).toBeDefined()
-    expect(item('Stop Agent', opened)).toBeDefined()
-    expect(item('Copy Agent Link', opened)).toBeDefined()
-
-    if (back === 'Back to terminal actions') await act(async () => item(back, opened).click())
-    else await dispatchMenuKey(item('Stop Agent', opened), back)
-    expect(menu()).toBe(opened)
-    expect(document.activeElement).toBe(item('Agent actions', opened))
-    expect(opened.scrollTop).toBe(37)
-    expect(item('Copy visible output', opened)).toBeDefined()
-    expect(opened.textContent).not.toContain('Stop Agent')
-    const closed = watchFocusScopeClose(opened)
-    await close(); await closed()
-    expect(document.activeElement).toBe(input)
-    expect(fixture.terminals).toEqual([terminal])
-    expect(api.sessions.write).not.toHaveBeenCalled()
-    expect(api.sessions.paste).not.toHaveBeenCalled()
-  }
-)
+it('terminal tools and the original Session details share a root and keep selection and focus when reading details', async () => {
+  const terminal = await mount(), input = container.querySelector<HTMLElement>('.xterm-helper-textarea')!
+  input.focus()
+  await act(async () => terminal.select(0, 0, 'src/original.txt'.length))
+  const opened = await openBody(), details = item('Session details', opened)
+  expect(item('Split Right', opened)).toBeDefined()
+  expect(item('Copy Agent Link', opened)).toBeDefined()
+  expect(item('Stop Agent', opened)).toBeDefined()
+  expect(item('Copy visible output', opened)).toBeDefined()
+  expect(item('Copy', opened).hasAttribute('data-disabled')).toBe(false)
+  await act(async () => details.focus())
+  await dispatchMenuKey(details, 'ArrowRight')
+  const readout = await vi.waitFor(() => {
+    const child = document.getElementById(details.getAttribute('aria-controls')!)
+    expect(child?.textContent).toContain(original.control.agentSessionId)
+    return child!
+  })
+  await dispatchMenuKey(readout, 'ArrowLeft')
+  await vi.waitFor(() => expect(readout.isConnected).toBe(false))
+  expect(menu()).toBe(opened)
+  expect(document.activeElement).toBe(details)
+  expect(terminal.getSelection()).toBe('src/original.txt')
+  const closed = watchFocusScopeClose(opened)
+  await close(); await closed()
+  expect(document.activeElement).toBe(input)
+  expect(fixture.terminals).toEqual([terminal])
+  expect(api.sessions.write).not.toHaveBeenCalled()
+  expect(api.sessions.paste).not.toHaveBeenCalled()
+})
 
 it('Escape returns focus to the actual original xterm through its real FocusScope close event', async () => {
   await mount(); const input = container.querySelector<HTMLElement>('.xterm-helper-textarea')!
@@ -432,16 +425,14 @@ it.each(['hidden', 'inert'])('clearing a %s source cannot release default FocusS
 
 it('More replacement clears the source while the previous real FocusScope still cancels default focus', async () => {
   await mount(); const opened = await openBody(), closed = watchFocusScopeClose(opened)
-  await act(async () => item('Agent actions', opened).click())
   expect(item('Stop Agent', opened)).toBeDefined()
   await openMore(); await closed()
   expect(menu()?.dataset.menuEntry).toBe('more')
   expect(document.querySelector('[data-terminal-menu-tools]')).toBeNull()
-  expect(menu()?.textContent).not.toContain('Back to terminal actions')
   expect(item('Stop Agent')).toBeDefined()
   await close(); await openBody()
-  expect(item('Agent actions')).toBeDefined()
-  expect(menu()?.textContent).not.toContain('Stop Agent')
+  expect(item('Copy visible output')).toBeDefined()
+  expect(item('Stop Agent')).toBeDefined()
 })
 
 it('touch long-press on the real terminal body uses the same Root and original tools', async () => {
