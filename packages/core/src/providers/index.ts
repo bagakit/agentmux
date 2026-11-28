@@ -50,6 +50,7 @@ import { autohand } from '@agentmux/providers/autohand/provider'
 import { muse } from '@agentmux/providers/muse/provider'
 import { mistralVibe } from '@agentmux/providers/mistral-vibe/provider'
 import { amp } from '@agentmux/providers/amp/provider'
+import { mimoCode } from '@agentmux/providers/mimo-code/provider'
 import { minimaxCode } from '@agentmux/providers/minimax-code/provider'
 import { opencode2 } from '@agentmux/providers/opencode2/provider'
 import { discoverAppServerNativeSession, readAppServerSessionHistoryPage } from './app-server.js'
@@ -147,7 +148,7 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
     ...[
       qwenCode, goose, cline, auggie, codebuddy, devin,
       kilo, qoder, autohand, muse, mistralVibe, amp,
-      minimaxCode, opencode2
+      mimoCode, minimaxCode, opencode2
     ].map(({ provider, acp }) => defineAgentProvider(withManagedAcp({ ...provider, catalog: catalog(provider.catalog) }, acp)))
   ]
 }

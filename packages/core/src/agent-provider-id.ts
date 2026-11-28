@@ -41,6 +41,7 @@ export const BUILT_IN_AGENT_PROVIDER_IDS = [
   'muse',
   'mistral-vibe',
   'amp',
+  'mimo-code',
   'minimax-code',
   'opencode2'
 ] as const
@@ -96,6 +97,7 @@ export const BUILT_IN_AGENT_LABELS = {
   muse: 'Muse Code',
   'mistral-vibe': 'Mistral Vibe',
   amp: 'Amp (ACP)',
+  'mimo-code': 'MiMo Code',
   'minimax-code': 'MiniMax Code',
   opencode2: 'OpenCode 2'
 } as const satisfies Record<BuiltInAgentProviderId, string>

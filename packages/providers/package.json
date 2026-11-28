@@ -364,6 +364,10 @@
       "types": "./dist/amp/provider.d.ts",
       "import": "./dist/amp/provider.js"
     },
+    "./mimo-code/provider": {
+      "types": "./dist/mimo-code/provider.d.ts",
+      "import": "./dist/mimo-code/provider.js"
+    },
     "./minimax-code/provider": {
       "types": "./dist/minimax-code/provider.d.ts",
       "import": "./dist/minimax-code/provider.js"

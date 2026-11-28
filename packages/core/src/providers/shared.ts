@@ -154,6 +154,7 @@ export const HOOK_COMMAND_TIMEOUT_FIELD = {
   muse: null,
   'mistral-vibe': null,
   amp: null,
+  'mimo-code': null,
   'minimax-code': null,
   opencode2: null
 } as const satisfies Record<BuiltInAgentProviderId, 'timeout' | 'timeoutSec' | null>

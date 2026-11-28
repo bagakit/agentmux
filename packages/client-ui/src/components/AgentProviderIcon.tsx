@@ -24,6 +24,7 @@ const artwork: Readonly<Partial<Record<BuiltInAgentProviderId, ReturnType<typeof
   'grok': agentIcon('grok.png', new URL('../../src/assets/agent-icons/grok.png', import.meta.url).href),
   'hermes': agentIcon('hermes.png', new URL('../../src/assets/agent-icons/hermes.png', import.meta.url).href),
   'kiro': agentIcon('kiro.png', new URL('../../src/assets/agent-icons/kiro.png', import.meta.url).href),
+  'mimo-code': agentIcon('mimo-code.png', new URL('../../src/assets/agent-icons/mimo-code.png', import.meta.url).href),
   'minimax-code': agentIcon('minimax-code.png', new URL('../../src/assets/agent-icons/minimax-code.png', import.meta.url).href),
   'mistral-vibe': agentIcon('mistral-vibe.png', new URL('../../src/assets/agent-icons/mistral-vibe.png', import.meta.url).href),
   'muse': agentIcon('muse.png', new URL('../../src/assets/agent-icons/muse.png', import.meta.url).href),
