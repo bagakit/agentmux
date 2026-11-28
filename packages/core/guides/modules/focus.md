@@ -9,7 +9,8 @@ when: "Read original Project or Collection membership without navigation or Run 
 <!-- amux:content -->
 For a Focus task, pass its complete `<amux:ref kind="focus-selection" …>…</amux:ref>`
 block to `amux focus read --ref -` on stdin, or use `--ref FILE`. The CLI reads
-the original selection across batches and pages. An empty selection stays empty.
+the original selection across batches and pages. A right-click selection can span
+multiple groups and uses the original Host and Focus member pairs. An empty selection stays empty.
 
 Start with `items`, `coverage.complete` and `issues`. A partial read keeps the
 observations it obtained, including on stdout if a later request fails. Use `coverage.sourceStatuses` to identify missing
