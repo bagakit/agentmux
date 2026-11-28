@@ -8,6 +8,7 @@ const mutants: Record<string, [string, string, string]> = {
   'omit-schedule-trigger': ['packages/core/src/native-input-adoption.ts', '...(trigger ? { trigger } : {})', '...{}'],
   'inspect-first-candidate-wins': ['packages/core/src/native-input-adoption.ts', 'if (candidates.length > 1)', 'if (false)'],
   'inspect-edited-input': ['packages/core/src/native-input-adoption.ts', ' || item.contentParts[0].text !== claim.intent.prompt', ''],
+  'late-locator-foreign-thread': ['packages/core/src/native-input-adoption.ts', 'locator.sessionId === source.nativeSessionId && locator.transcriptPath', 'locator.transcriptPath'],
 
   "forget-native-source-key": ["packages/core/src/native-input-adoption.ts", "plan.sourceId !== nativeInputSourceId(source)", "false"],
   "foreign-token": [

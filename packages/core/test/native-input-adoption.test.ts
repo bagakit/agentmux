@@ -419,7 +419,13 @@ it('adopts a default semantic message only from its complete frozen native plan 
   expect(refused.conversationDiagnostic?.code).toBe('CONVERSATION_INPUT_ADOPTION_UNCONFIRMED')
 })
 
-it.each(['codex', 'claude'] as const)('explicit original input lookup reads only the frozen %s transcript, preserving the unknown ACK', async providerId => {
+it.each([
+  ['codex', 'frozen locator'],
+  ['claude', 'frozen locator'],
+  ['codex', 'late locator'],
+  ['claude', 'late locator']
+] as const)('explicit original input lookup in %s with a %s preserves the unknown ACK', async (providerId, location) => {
+  const late = location === 'late locator'
   const nativeSessionId = source.nativeSessionId
   const f = await nativeHistoryFixture(providerId, root => providerId === 'codex'
     ? jsonl([{ type: 'session_meta', payload: { id: nativeSessionId, cwd: root, history_mode: 'paginated' } }]) : '', { nativeSessionId })
@@ -438,13 +444,17 @@ it.each(['codex', 'claude'] as const)('explicit original input lookup reads only
   const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = { transport: 'native', inputKey: key, operationId: key.submissionId,
     submissionId: key.submissionId, acknowledged: false, intent: { run: expectedRun, ownerInstanceId: 'original', execution: 'immediate', plan, prompt,
       message: { authorHuman: true, userContent: prompt }, admissionIntent: target }, native: { plan, outcome: 'claimed' } }
-  const old = { ...f.session, promptCompletionAdmission: admission }
-  await f.store.compareAndSwap(f.session, old)
+  const nativeHandle = { kind: 'provider' as const, providerId, sessionId: nativeSessionId, transcriptPath: f.path }
+  const initial = late ? { ...f.session, nativeHandle: { kind: 'provider' as const, providerId, sessionId: nativeSessionId } } : f.session
+  if (late) await f.store.compareAndSwap(f.session, initial)
+  const old = { ...initial, promptCompletionAdmission: admission }
+  await f.store.compareAndSwap(initial, old)
   const replacement = join(f.root, 'later.jsonl')
   await writeFile(replacement, '')
   const { promptCompletionAdmission: _original, ...next } = old
-  await f.store.compareAndSwap(old, { ...next, run: { runId: 'later-run' },
-    nativeHandle: { kind: 'provider', providerId, sessionId: 'later-thread', transcriptPath: replacement } })
+  const foreign = { ...next, run: { runId: 'later-run' },
+    nativeHandle: { kind: 'provider' as const, providerId, sessionId: 'later-thread', transcriptPath: late ? f.path : replacement } }
+  await f.store.compareAndSwap(old, foreign)
   const core = await import('../src/index.js'), server = new core.AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
   await server.start(); closes.push(() => server.stop())
   const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
@@ -452,12 +462,35 @@ it.each(['codex', 'claude'] as const)('explicit original input lookup reads only
   const before = await f.client.inspectAgentInput({ key })
   expect(before).toMatchObject({ status: 'unknown', admission: { nativeSource: { actorId: plan.actorId }, admission: { acknowledged: false } } })
   expect(before?.nativeAdoption).toBeUndefined()
-  expect((await read()).nativeAdoption).toEqual({ state: 'unconfirmed' })
+  expect((await read()).nativeAdoption?.state).not.toBe('observed')
   const row = (id: string, text = prompt) => providerId === 'claude' ? { type: 'attachment', uuid: id, sessionId: nativeSessionId,
     attachment: { type: 'queued_command', prompt: text, commandMode: 'prompt', source_uuid: plan.clientCorrelation } } :
     { type: 'event_msg', payload: { type: 'item_completed', thread_id: nativeSessionId, turn_id: turn,
       item: { type: 'UserMessage', id, client_id: plan.clientCorrelation, content: [{ type: 'text', text }] } } }
   const original = (await f.bytes()).native
+  if (late) {
+    // The foreign descriptor points to a file containing the genuine original
+    // record. Matching the input itself cannot authorize this other source.
+    await appendFile(f.path, jsonl([row('wrong-source-path')]))
+    expect((await read()).nativeAdoption).toEqual({ state: 'unavailable' })
+    const located = { ...foreign, nativeHandle }
+    await f.store.compareAndSwap(foreign, located)
+    expect((await read()).nativeAdoption).toMatchObject({ state: 'observed' })
+    const previous = { ...foreign, updatedAt: 3, nativeConfirmation: { operationId: 'later-native-confirmation',
+      run: foreign.run, previousNativeHandle: nativeHandle, nativeHandle: foreign.nativeHandle, observedAt: 3, candidateObservedAt: 2 } }
+    await f.store.compareAndSwap(located, previous)
+    expect((await read()).nativeAdoption).toMatchObject({ state: 'observed' })
+    const samePath = { ...previous, nativeHandle }
+    await f.store.compareAndSwap(previous, samePath)
+    expect((await read()).nativeAdoption).toMatchObject({ state: 'observed' })
+    await writeFile(replacement, (await f.bytes()).native)
+    const conflicting = { ...samePath, nativeHandle: { ...nativeHandle, transcriptPath: replacement } }
+    await f.store.compareAndSwap(samePath, conflicting)
+    expect((await read()).nativeAdoption).toEqual({ state: 'unavailable' })
+    await f.store.compareAndSwap(conflicting, samePath)
+    expect((await f.store.readPromptAdmission(agentSessionId, expectedRun, key.submissionId))?.nativeSource?.nativeHandle.transcriptPath).toBeUndefined()
+    await writeFile(f.path, original)
+  }
   await appendFile(f.path, jsonl([row('edited', 'changed body')]))
   expect((await read()).nativeAdoption).toEqual({ state: 'unconfirmed' })
   await writeFile(f.path, original)
