@@ -6,7 +6,8 @@ import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentSess
 import { projectSessionUserMessages, sessionHistoryTextForReading } from './session-user-messages.js'
 import { isPublicReplyText } from './agent-follow-up-prompts.js'
 import { projectConversationTimeline, projectConversationEventFacts, type ConversationProjectionInput } from './conversation-timeline.js'
-import { conversationCoverageWithDiagnostics, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
+import { inputImagesMatchNative } from './agent-input-resource.js'
+import { conversationCoverageWithDiagnostics, conversationInputKey, conversationRecordId, conversationRecordRole, conversationRecordAuthor, conversationEventPrimary, type ConversationAuthor, type ConversationEvent, type ConversationSourceRecord, type ConversationTimeline } from './conversation-stream.js'
 export { projectSessionInputs, sessionInputGroupId, sessionInputMailboxAuthor, type SessionInputGroup } from './session-inputs.js'
 export { capturedToolEdit, type ConversationToolEdit } from './conversation-tool-edit.js'
 
@@ -33,6 +34,37 @@ export type AgentConversationRecord = {
 
 /** Read-only content and attribution over the same accepted events, without versioned event/record DTOs. */
 export type AgentConversationSummary = Omit<AgentConversationRecord, 'event' | 'records' | 'input'>
+
+/** Use the original attachment positions in an event already joined by Core. No resource reads. */
+export function conversationAdoptedImagePlacements(records: readonly ConversationSourceRecord[], recordId: string,
+  parts: readonly AgentSessionHistoryContentPart[]) {
+  if (parts[0]?.kind !== 'text' || parts[0].readingRange || parts.length < 2) return
+  const witness = records.find(record => {
+    if (record.original.kind !== 'native') return false
+    const fact = record.original.item.conversation?.nativeInput
+    return fact && (fact.userMessageRecordId ?? fact.semanticItemId) === recordId && fact.images?.length
+  })
+  if (witness?.original.kind !== 'native' || !witness.reference) return
+  const native = witness.original.item
+  const key = native.conversation?.adoptedInput?.key
+  const images = native.conversation?.nativeInput?.images
+  const nativeBody = native.contentParts[0]
+  if (key?.kind !== 'prompt' || !images || nativeBody?.kind !== 'text' || nativeBody.text !== parts[0].text) return
+  const identity = conversationInputKey(witness)
+  const original = identity && records.find(record => record.original.kind === 'captured' && conversationInputKey(record) === identity)
+  if (!original || original.original.kind !== 'captured') return
+  const { content: body, inputImages: selected } = original.original.item
+  if (body === undefined || !selected || parts.length !== images.length + 1 ||
+      !inputImagesMatchNative(selected, images, key, witness.reference.hostId, body)) return
+
+  const placements = []
+  for (const [offset, { start, end }] of selected.entries()) {
+    const index = offset + 1, part = parts[index]
+    if (part?.kind !== 'resource' || part.resourceType !== 'image') return
+    placements.push({ start, end, part, index })
+  }
+  return { body, placements }
+}
 
 /** Physical identity used by the Core captured system-context producer. */
 export const capturedSystemContextId = (operationId: string): string => `system-context:${operationId}`
