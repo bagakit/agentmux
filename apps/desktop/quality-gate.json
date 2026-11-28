@@ -89,7 +89,11 @@
     "restart-target": "apps/desktop/test/session-restart.test.tsx",
     "file-thumbnail-lifetime": "apps/desktop/test/file-preview-pane.test.tsx",
     "native-context-readings": "apps/desktop/test/agent-context-headroom.test.tsx",
-    "narrow-browser-toolbar": "apps/desktop/test/browser-toolbar-overflow.test.tsx"
+    "narrow-browser-toolbar": "apps/desktop/test/browser-toolbar-overflow.test.tsx",
+    "terminal-refresh-stream": "apps/desktop/test/terminal-checkpoint-continuation.test.tsx",
+    "terminal-refresh-pty": "apps/desktop/test/terminal-initial-observation-recovery.test.tsx",
+    "workbench-save-evidence": "apps/desktop/test/workbench-storage-observation.test.ts",
+    "workbench-activation": "apps/desktop/test/package-install-workbench-continuity.test.ts"
   },
   "coverage": {
     "performance": [
@@ -131,7 +135,10 @@
       "launcher-render-scope",
       "recovery-input",
       "file-thumbnail-lifetime",
-      "native-context-readings"
+      "native-context-readings",
+      "terminal-refresh-stream",
+      "workbench-save-evidence",
+      "workbench-activation"
     ],
     "fluency": [
       "normal-install-quit",
@@ -193,7 +200,10 @@
       "remote-application-receipts",
       "restart-target",
       "native-context-readings",
-      "narrow-browser-toolbar"
+      "narrow-browser-toolbar",
+      "terminal-refresh-stream",
+      "terminal-refresh-pty",
+      "workbench-activation"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -208,5 +218,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "fe29101608ac7d7d5e588a975d97badea7a5a13b444e04b41e0b956835089e3c"
+  "revision": "7643d1757c95c7db3ea30bffed425071ccaa30f186413eac76f7105c6feeb666"
 }
