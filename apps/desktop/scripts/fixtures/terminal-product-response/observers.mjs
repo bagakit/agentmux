@@ -1,0 +1,132 @@
+// The test observes the terminal already mounted in the exact product Region.
+export function findVisibleTerminal(regionId) {
+  const region = document.querySelector('[data-workbench-region-id="' + regionId + '"]')
+  const element = region?.querySelector('.xterm')
+  if (!element?.getClientRects().length || element.closest('[hidden],[inert],.terminal-view__xterm--hydrating')) return null
+  const root = region[Object.keys(region).find(key => key.startsWith('__reactFiber$'))]
+  const stack = [root]
+  while (stack.length) {
+    const fiber = stack.pop()
+    if (!fiber) continue
+    for (let hook = fiber.memoizedState; hook && typeof hook === 'object'; hook = hook.next) {
+      const terminal = hook.memoizedState?.current
+      if (terminal && terminal.element === element && terminal.buffer?.active) return terminal
+    }
+    for (let child = fiber.child; child; child = child.sibling) stack.push(child)
+  }
+  return null
+}
+
+export function readTerminalView(terminal) {
+  if (!terminal) return null
+  const { element, buffer: { active: buffer } } = terminal
+  const { x, y, width, height } = element.querySelector('.xterm-screen').getBoundingClientRect()
+  return {
+    first: buffer.getLine(buffer.viewportY)?.translateToString(true).trim(),
+    top: buffer.viewportY,
+    base: buffer.baseY,
+    focused: document.activeElement === element.querySelector('.xterm-helper-textarea'),
+    box: { x, y, width, height, cols: terminal.cols, viewportWidth: innerWidth, viewportHeight: innerHeight },
+  }
+}
+
+export function installParseProbe(terminal) {
+  const parsed = new Map()
+  const subscription = terminal.onWriteParsed(() => {
+    const buffer = terminal.buffer.active
+    const record = buffer.getLine(buffer.baseY + buffer.cursorY - 1)?.translateToString(true).trim()
+    const key = /^KEY_(.)$/.exec(record ?? '')?.[1]
+    if (key && !parsed.has(key)) parsed.set(key, performance.now())
+  })
+  return { read: keys => [...keys].map(key => parsed.get(key) ?? null), dispose: () => subscription.dispose() }
+}
+
+// This function runs in the private Main inspector. All three timestamps use
+// the same performance clock. The SDK attachment separately witnesses output.
+export async function installFrameProbe({ payload, sdkPath, socketPath, runId }) {
+  const originalRequire = process.getBuiltinModule('module').createRequire(payload + '/package.json')
+  const electron = originalRequire('electron')
+  const windows = electron.BrowserWindow.getAllWindows().filter(window => /\/out\/renderer\//.test(window.webContents.getURL()))
+  if (windows.length !== 1) throw new Error('Expected one packaged primary frame owner')
+  const contents = windows[0].webContents
+  const { CtxmuxClient } = originalRequire(sdkPath)
+  const sdk = new CtxmuxClient({ socketPath })
+  const initial = await sdk.status(runId)
+  const attachment = await sdk.attach(runId, initial.latest_output_bytes)
+  let cursor = initial.latest_output_bytes
+  if (attachment.snapshot.replay.truncated || attachment.snapshot.replay.chunks.length) throw new Error('Unexpected replay at the idle probe boundary')
+  let active, error
+  void (async () => {
+    for await (const event of attachment.events()) {
+      if (event.type !== 'output') {
+        if (event.type === 'gap' || event.type === 'observation_discontinuity') throw new Error('Discontinuous original PTY observation')
+        continue
+      }
+      const { start_byte: start, end_byte: end, data } = event.chunk
+      if (start !== cursor || end !== start + data.length) throw new Error('Unexpected original PTY byte range')
+      cursor = end
+      if (!active) throw new Error('Unsolicited output from the keyboard fixture')
+      active.raw = Buffer.concat([active.raw, data])
+      if (active.raw.length > active.expected.length || !active.raw.equals(active.expected.subarray(0, active.raw.length))) {
+        throw new Error('PTY echo did not match the original key and swatch')
+      }
+      if (active.raw.length === active.expected.length) {
+        active.result.rawMs = performance.now() - active.started
+        active.result.throughByte = cursor
+        active.complete()
+      }
+    }
+  })().catch(cause => { error = cause; active?.complete() })
+
+  const matches = (frame, { box, bits }) => {
+    const { width, height } = frame.getSize(), pixels = frame.toBitmap()
+    const xScale = width / box.viewportWidth, yScale = height / box.viewportHeight
+    const cellWidth = box.width / box.cols
+    const xs = bits.map((_, index) => Math.floor((box.x + cellWidth * (2 * index + 1)) * xScale))
+    const rowMatches = y => bits.every((bit, index) => {
+      const offset = (y * width + xs[index]) * 4
+      const b = pixels[offset], g = pixels[offset + 1], r = pixels[offset + 2]
+      return bit ? Math.min(r, g, b) >= 190 : Math.max(r, g, b) <= 60
+    })
+    for (let y = Math.max(0, Math.floor(box.y * yScale)); y + 2 < Math.min(height, Math.floor((box.y + box.height) * yScale)); y++) {
+      if (rowMatches(y) && rowMatches(y + 2)) return true
+    }
+    return false
+  }
+  contents.beginFrameSubscription(false, frame => {
+    const received = performance.now()
+    if (!active || active.result.frameMs !== null || frame.isEmpty()) return
+    active.result.framesObserved++
+    if (matches(frame, active)) {
+      active.result.frameMs = received - active.started
+      active.complete()
+    }
+  })
+  return {
+    reset() {
+      if (error) throw error
+    },
+    async type({ key, expected, bits, box }) {
+      if (error) throw error
+      if (active) throw new Error('Previous key still pending')
+      const result = { rawMs: null, frameMs: null, throughByte: null, framesObserved: 0 }
+      return await new Promise((resolve, reject) => {
+        const finish = () => {
+          clearTimeout(timer)
+          active = undefined
+          if (error) reject(error)
+          else resolve(result)
+        }
+        active = { expected: Buffer.from(expected), raw: Buffer.alloc(0), bits, box, result,
+          started: performance.now(),
+          complete() { if (error || result.rawMs !== null && result.frameMs !== null) finish() } }
+        const timer = setTimeout(finish, 700)
+        contents.sendInputEvent({ type: 'char', keyCode: key })
+      })
+    },
+    dispose() {
+      contents.endFrameSubscription()
+      attachment.close()
+    },
+  }
+}

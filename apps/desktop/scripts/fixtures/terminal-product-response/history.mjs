@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const recordCount = 640
+
+export async function seedProviderHistory(home, workspacePath) {
+  const timestamp = new Date().toISOString()
+  const directory = join(home, 'sessions', ...timestamp.slice(0, 10).split('-'))
+  const nativeSessionId = randomUUID()
+  const records = [{ type: 'session_meta', timestamp, payload: { id: nativeSessionId, cwd: workspacePath, source: 'cli', timestamp } }]
+  for (let index = 0; index < recordCount; index++) {
+    const user = index % 2 === 0
+    records.push({ type: 'response_item', timestamp, payload: { type: 'message', id: 'probe-' + index,
+      role: user ? 'user' : 'assistant',
+      content: [{ type: user ? 'input_text' : 'output_text', text: 'Original record ' + index + ' ' + 'history fixture '.repeat(110) }],
+    } })
+  }
+  await mkdir(directory, { recursive: true })
+  await writeFile(join(directory, 'rollout-' + nativeSessionId + '.jsonl'), records.map(item => JSON.stringify(item)).join('\n') + '\n')
+  return nativeSessionId
+}
+
+export async function contendWithProviderReads(client, discovery, nativeSessionId, whileReading) {
+  const { sessions } = await client.call('agent.native.ls', discovery)
+  const original = sessions.find(session => session.source.nativeHandle.sessionId === nativeSessionId)
+  assert.ok(original, 'Public discovery must resolve the seeded original Provider history')
+  const params = { hostId: discovery.hostId, executorId: discovery.executorId, source: original.source, limit: 16 }
+  const observed = { method: 'agent.native.history', requests: 0, items: 0, elapsedMs: 0, completePasses: 0 }
+  let running = true, cursor, seen = new Set()
+  const readLoop = async () => {
+    while (running) {
+      const started = performance.now()
+      const page = await client.call('agent.native.history', { ...params, ...(cursor ? { cursor } : {}) })
+      observed.elapsedMs += performance.now() - started
+      observed.requests++
+      for (const item of page.items) {
+        assert.ok(!seen.has(item.id), 'Original history page repeated a record')
+        seen.add(item.id)
+      }
+      observed.items += page.items.length
+      cursor = page.nextCursor
+      if (!cursor) {
+        assert.equal(seen.size, recordCount, 'Original history walk omitted a record')
+        observed.completePasses++
+        seen = new Set()
+      }
+    }
+  }
+  const readers = readLoop().catch(error => { observed.error = error.message })
+  try { await whileReading(observed) } finally { running = false; await readers }
+  assert.equal(observed.error, undefined)
+  assert.ok(observed.requests >= 2 && observed.items > 0, 'Background public reader made no paging progress')
+}

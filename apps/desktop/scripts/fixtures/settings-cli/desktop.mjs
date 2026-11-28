@@ -34,8 +34,8 @@ export async function connectCdp(url, connections) {
     const id = ++serial, timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timed out: ${method}`)) }, 12_000)
     pending.set(id, { resolve, reject, timer }); socket.send(JSON.stringify({ id, method, params }))
   })
-  Object.assign(cdp, { call, async evaluate(expression) {
-    const result = await call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+  Object.assign(cdp, { call, async evaluate(expression, awaitPromise = true) {
+    const result = await call('Runtime.evaluate', { expression, awaitPromise, returnByValue: true })
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
     return result.result.value
   } })
