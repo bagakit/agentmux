@@ -133,11 +133,14 @@ export class AgentMuxMessageNotifications {
         while (entry.wake && !this.disposed && this.deps.connected()) {
           const wake = entry.wake
           delete entry.wake
-          await this.drain(agentSessionId, wake)
+          // A save can queue a new wake during a failed observation. Give it
+          // its own eligibility check without replaying the failed wake.
+          try { await this.drain(agentSessionId, wake) }
+          catch (error) {
+            this.clearRetry(agentSessionId)
+            this.deps.unavailable(agentSessionId, error)
+          }
         }
-      } catch (error) {
-        this.clearRetry(agentSessionId)
-        this.deps.unavailable(agentSessionId, error)
       } finally { if (this.drains.get(agentSessionId) === entry) this.drains.delete(agentSessionId) }
     })()
   }
