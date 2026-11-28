@@ -22,7 +22,7 @@ type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'cla
  * Full Copy continues to use the original content, independently of this face.
  */
 export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, a2aProtocolInMessageDetails = false, triggerInHeading = false, describeSpeaker, moteSender,
-  primaryMessageBody = false, declarationsInHeader = false, directEnvelope = false, unverifiedEnvelope = false, ...markdown }: MarkdownProps & {
+  primaryMessageBody = false, declarationsInHeader = false, channelProtocolInDetails = false, directEnvelope = false, unverifiedEnvelope = false, ...markdown }: MarkdownProps & {
   text: string
   prefix?: AgentMuxMessagePrefix | null
   triggerInHeading?: boolean
@@ -35,6 +35,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   unverifiedEnvelope?: boolean
   directEnvelope?: boolean
   declarationsInHeader?: boolean
+  channelProtocolInDetails?: boolean
   describeSpeaker?: DescribeSpeaker | undefined
   moteSender?: true | undefined
 }) {
@@ -67,7 +68,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
     {inputContext && matching < 0 ? <ConversationBrowserContext {...browserImages} context={inputContext} source={inputContextSource} /> : null}
     {prefix?.declaredContexts?.map((context, index) => context.inputContext
       ? <ConversationBrowserContext {...browserImages} key={index} context={context.inputContext} source={index === matching ? inputContextSource ?? 'caller-declared' : 'caller-declared'} raw={context.raw} />
-      : trigger || declarations ? null : <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
+      : trigger || declarations || channelProtocolInDetails ? null : <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
       <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />{AMUX_PROTOCOL_DEFINITIONS.context.title}{prefix.declaredContexts!.length > 1 ? ` ${index + 1}` : ''}</summary>
       <pre>{context.raw}</pre>
     </details>)}

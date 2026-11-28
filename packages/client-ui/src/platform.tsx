@@ -5,6 +5,7 @@ import type { AmuxObjectLinkTarget } from '@agentmux/core/sharing'
 import type { BrowserInputImageReference } from '@agentmux/core/browser-input-context'
 import type { ConversationSenderDetails, ConversationSpeaker } from './lib/conversation-speaker.js'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
+import type { ConnectionApplication } from '@agentmux/core/connections'
 import { ClientUiOverlayProvider, type ClientUiOverlayHost } from './overlay-host.js'
 
 export type ClientUiIconName = 'neutral' | 'working' | 'failed'
@@ -60,6 +61,7 @@ export type ClientUiPlatform = ClientUiOverlayHost & {
     providerId?: AgentProviderId | undefined
     project?: ConversationSenderDetails['project'] | undefined
   }): ReactNode
+  renderChannelMark?(application: ConnectionApplication): ReactNode
   renderProjectIcon(project: NonNullable<ConversationSenderDetails['project']>): ReactNode
   renderProjectLabel(project: NonNullable<ConversationSenderDetails['project']>): ReactNode
   renderIcon(name: ClientUiIconName, size: number): ReactNode

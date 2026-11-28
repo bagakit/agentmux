@@ -266,9 +266,7 @@ export function ConversationMessage({
   const speaker = recordedSpeaker ? recordedIdentity || automaticOrigin || referenceEvidence ? recordedSpeaker : speakerForDisplay(recordedSpeaker) : undefined
   const isPeerAgent = speaker?.role === 'agent' && speaker.id.length > 0 &&
     conversationSessionId !== undefined && conversationSessionId.length > 0 && speaker.id !== conversationSessionId
-  const inputOrigin = speaker?.role === 'external' && speaker.external
-    ? { caption: `External channel · ${speaker.external.actor.application.domain}`, title: `Original external conversation: ${speaker.external.externalConversationId}` }
-    : inputSource ? describeConversationInputSource(inputSource) : undefined
+  const inputOrigin = inputSource ? describeConversationInputSource(inputSource) : undefined
   const isSystemContext = speaker?.role === 'system'
   const recordRole = conversationEvent?.role ?? originalRole
   const replySnapshot = recordRole === 'observation'
@@ -293,6 +291,10 @@ export function ConversationMessage({
     if (isContinuation && contentBoundary !== 'wire' && parsed?.protocol?.id !== 'continue') return null
     return a2aNotificationId && parsed?.kind !== 'references' ? null : parsed
   }, [quote, contentBoundary, isContinuation, hasQuestionAnswers, a2aNotificationId, firstText, referenceEvidence])
+  const declaredChannel = prefix?.declaredChannel
+  const declaredChannelSender = recordedSpeaker?.role === 'unknown' ? declaredChannel : undefined
+  const channelApplication = speaker?.external?.actor.application ?? declaredChannelSender?.actor.application
+  const cardRole = declaredChannelSender ? 'external' : speaker?.role
   const moteNotice = useMemo(() => isSystemContext && a2aNotificationId && contentBoundary === 'wire' && firstText !== undefined
     ? parseMoteInputNotice(firstText) : null, [isSystemContext, a2aNotificationId, contentBoundary, firstText])
   const a2aReferenceScope = a2aNotificationId ? itemRef : undefined
@@ -356,7 +358,7 @@ export function ConversationMessage({
     : prefix?.protocol ? prefix.protocol.id ? AMUX_PROTOCOL_DEFINITIONS[prefix.protocol.id].title : prefix.protocol.tag
     : prefix?.declaredMessageId ? AMUX_PROTOCOL_DEFINITIONS.a2a.title : conversationReplyPreview(eventText ?? '').slice(0, 160) || recordTitle
     : !hasContent ? recordTitle : undefined
-  const isDeclaredSender = prefix !== null && prefix.sourceLabel.length > 0 && recordedSpeaker?.role === 'unknown'
+  const isDeclaredSender = prefix !== null && prefix.sourceLabel.length > 0 && recordedSpeaker?.role === 'unknown' && !declaredChannelSender
   const agentReference = conversationAgentReference(recordedSpeaker, prefix)
   const recordedUnknown = recordedIdentity && recordedSpeaker?.role === 'unknown'
   const described = speaker?.role === 'external' ? describeSpeaker?.(speaker)
@@ -367,7 +369,8 @@ export function ConversationMessage({
   const displayProvider = recordedUnknown || unverifiedEnvelope ? undefined : agentReference
     ? described?.providerId ?? (!agentReference.declared && agentReference.speaker.id === conversationSessionId ? providerId : undefined)
     : providerId
-  const displayName = unverifiedEnvelope ? '来源待核对' : automaticOrigin ? '自动触发' : recordedSpeaker?.role === 'unknown'
+  const displayName = unverifiedEnvelope ? '来源待核对' : automaticOrigin ? '自动触发'
+    : declaredChannelSender ? declaredChannelSender.profile?.name ?? declaredChannelSender.actor.userId : recordedSpeaker?.role === 'unknown'
     ? recordedIdentity ? conversationEvent?.role === 'observation' ? '作者未记录' : 'Author unknown' : selfLabel
     : speaker?.role === 'external' ? described?.name ?? externalSpeakerLabel(speaker)
     : speaker?.role === 'human' ? conversationHumanName(speaker, selfLabel)
@@ -377,9 +380,9 @@ export function ConversationMessage({
     (messagePhase !== 'progress' || !isPeerAgent && !recordedIdentity)
   const person = speechAgent
     ? { name: senderName, identified: true, sessionId: recordedSpeaker.id, key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker.id]) }
-    : !bodyFirst && !agentReference && !isDeclaredSender && (speaker?.role === 'human' || speaker?.role === 'external')
+    : !bodyFirst && !agentReference && !isDeclaredSender && (cardRole === 'human' || cardRole === 'external')
       ? { name: displayName, identified: recordedSpeaker?.role === 'human' || recordedSpeaker?.role === 'external',
-        key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker?.role, speaker.id, displayName]) } : undefined
+        key: JSON.stringify([recordSourceKey, messageId, recordedSpeaker?.role, speaker?.id, displayName]) } : undefined
   const canAnnotate = onSelectAnnotation !== undefined && messageId.length > 0
   const bodyRef = useRef<HTMLDivElement>(null)
   const platformCopy = useMarkdownCopyText()
@@ -452,10 +455,10 @@ export function ConversationMessage({
   // the same title. Steps with several parts keep one disclosure per part.
   const directToolPart = processContent && parts.length === 1 && (parts[0]!.kind === 'tool-call' || parts[0]!.kind === 'tool-result')
 
-  const showOrigin = Boolean(inputOrigin && !isSystemContext && !(sources?.submissions?.length && inputSource?.kind === 'native') && (speaker?.role === 'external' || showInputSource || inputSource?.kind === 'captured' && inputSource.device))
+  const showOrigin = Boolean(inputOrigin && !channelApplication && !isSystemContext && !(sources?.submissions?.length && inputSource?.kind === 'native') && (showInputSource || inputSource?.kind === 'captured' && inputSource.device))
   const location = located ? <span className="log-turn__location" role="status">已定位此消息</span> : null
   const hasMetadata = Boolean(described?.project || isDeclaredSender || showOrigin || located ||
-    !directEnvelope && (prefix && prefix.sourceLabel.length > 0 && !isDeclaredSender || prefix?.packet && (!isDeclaredSender || !agentReference)))
+    !directEnvelope && (prefix && prefix.sourceLabel.length > 0 && !isDeclaredSender && !declaredChannel || prefix?.packet && (!isDeclaredSender || !agentReference)))
 
   const senderIdentity = agentReference ? <span className="log-turn__sender-id" data-copy-state={idCopyState}>
               <code>{agentReference.speaker.id}</code>
@@ -496,7 +499,7 @@ export function ConversationMessage({
         {showOrigin && inputOrigin ? <span className="log-turn__input-source" title={inputOrigin.title}>
           <SemanticIcon name="action.reply" size={11} aria-hidden="true" /><span>{inputOrigin.caption}</span></span> : null}
         {!metadataInDetails || primaryNotice || moteNotice ? location : null}
-        {!directEnvelope && prefix && prefix.sourceLabel.length > 0 && !isDeclaredSender ? <span className="log-turn__declared-source">Message header: {prefix.sourceLabel}</span> : null}
+        {!directEnvelope && prefix && prefix.sourceLabel.length > 0 && !isDeclaredSender && !declaredChannel ? <span className="log-turn__declared-source">Message header: {prefix.sourceLabel}</span> : null}
         {!directEnvelope && prefix?.packet && (!isDeclaredSender || !agentReference) ? <span className="log-turn__packet-declaration" title={`Declared profile: ${prefix.packet.profile} · Declared time: ${prefix.packet.time}; recorded authorship and time are unchanged`}>From {prefix.packet.name}</span> : null}
       </div> : null
 
@@ -511,12 +514,18 @@ export function ConversationMessage({
     <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
   </button> : null
   const eventActions = Boolean(triggerCard && (messageActions || copyAction))
-  const avatar = embeddedContent || nativeCollaboration ? null : described?.channelProfile?.profile?.avatarUrl ? <ChannelProfileAvatar key={JSON.stringify([avatarSpeaker?.id, described.channelProfile.checkedAt])} url={described.channelProfile.profile.avatarUrl}>{platform.renderMessageAvatar({ speaker: avatarSpeaker!, name: displayName })}</ChannelProfileAvatar>
+  const avatar = embeddedContent || nativeCollaboration ? null : channelApplication ? <ChannelProfileAvatar key={described?.channelProfile?.checkedAt} url={described?.channelProfile?.profile?.avatarUrl}>
+      <span className="conversation-channel-avatar">{Array.from(displayName)[0]?.toUpperCase()}</span>
+    </ChannelProfileAvatar>
       : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12)
   const card = {
     avatar,
     badges: <>
       {messageBadge}
+      {channelApplication && !embeddedContent ? <span className="conversation-channel-origin" title={channelApplication.domain}>
+        {platform.renderChannelMark?.(channelApplication) ?? <><SemanticIcon name="object.connection" size={13} aria-hidden="true" /><span>{channelApplication.domain}</span></>}
+        {declaredChannelSender ? <span>来源未核对</span> : null}
+      </span> : null}
       {inspector ? <ConversationDirectSource key={inspector.owner} {...inspector} /> : directEnvelope ? <span className="conversation-a2a-kind" data-direct-message><SemanticIcon name="conversation.incoming" size={14} aria-hidden="true" />直发</span> : null}
       {isPeerAgent && !directEnvelope && !detailsOnlyMetadata && !contextInDetails ? <span className="log-turn__sender-kind">Agent</span> : null}
       {recordTitle && !eventFace && !isSystemContext && !nativeCollaboration ? <span className="log-turn__sender-kind">{recordTitle}</span> : null}
@@ -544,11 +553,12 @@ export function ConversationMessage({
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
     feedback: copyState === 'failed' ? <span className="log-turn__copy-error" role="alert">{copyReadError ?? 'Copy failed'} · Retry Copy</span> : null,
-    details: eventActions || referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
+    details: eventActions || referenceEvidence || isIncoming || speaker?.role === 'agent' || isSystemContext || messageDetails || envelopeDetails || declaredChannel || recordedIdentity || detailsOnlyMetadata || sourceLabelsInDetails && sources || nativeCollaboration || processContent && recordedTime
       ? <ConversationInputDetails messageId={messageId} revealSourceKey={revealDetailsSourceKey} source={inputSource} publicContent={publicContent} executionHostId={executionHostId} speaker={recordedSpeaker}
         declaredAgentSessionId={prefix?.declaredAgentSessionId} sourceDeclaration={isDeclaredSender ? prefix.sourceLabel : undefined} describeSpeaker={describeSpeaker} recordedIdentity={Boolean(referenceEvidence) || recordedIdentity} protocolDetails={envelopeDetails && firstText !== undefined ? <ConversationA2AProtocolDetails prefix={envelopeDetails} raw={firstText} placement="message-details" declaredIdentity={unverifiedEnvelope ? senderIdentity : null} /> : null} floating={Boolean(envelopeDetails) || !embeddedContent && (!isSystemContext || Boolean(eventFace)) && !nativeCollaboration}>
         {readingSubmission && person ? <ConversationPersonIdentity avatar={avatar} name={person.name} identified={person.identified} sessionId={person.sessionId} /> : null}
         {recordedTime ? <dl className="conversation-input-details__facts"><dt>原记录时间</dt><dd>{recordedTime}</dd></dl> : null}
+        {declaredChannel && firstText !== undefined ? <ConversationProtocolOriginal label="查看协议原文" raw={firstText} /> : null}
         {sourceLabelsInDetails && directToolPart && sources?.parts[0] ? <dl className="conversation-input-details__facts"><dt>工具内容来源</dt><dd><ConversationSourceLabels sources={sources.parts[0]} /></dd></dl> : null}
         {detailsOnlyMetadata && !unverifiedEnvelope ? senderIdentity : null}
         {(unverifiedEnvelope || bodyFirst && recordedUnknown) && !inputSource ? <dl className="conversation-input-details__facts"><dt>Recorded author</dt><dd>Not recorded</dd></dl> : null}
@@ -588,17 +598,17 @@ export function ConversationMessage({
       data-conversation-item-ref={itemRef ? JSON.stringify(itemRef) : undefined}
       data-message-located={located || undefined}
       tabIndex={-1}
-      speakerRole={unverifiedEnvelope ? recordedSpeaker?.role : speaker?.role}
+      speakerRole={unverifiedEnvelope ? recordedSpeaker?.role : cardRole}
       data-speaker-relation={isPeerAgent ? 'other-agent' : undefined}
       personIdentity={Boolean(person && !embeddedContent && !nativeCollaboration)}
-      data-message-direction={referenceEvidence ? undefined : isIncoming ? 'incoming' : 'outgoing'}
+      data-message-direction={referenceEvidence ? undefined : isIncoming || declaredChannelSender ? 'incoming' : 'outgoing'}
       data-conversation-event-kind={eventFace ? triggerCard ?? 'system' : undefined}
       data-automatic-trigger={triggerCard}
       data-declared-source={prefix?.sourceLabel}
       data-status={status}
       data-trace-only={isTraceOnly ? 'true' : undefined}
-      bubble={!unverifiedEnvelope && messagePhase !== 'progress' && !compact && !isTraceOnly && (speaker?.role === 'agent' || speaker?.role === 'human' || speaker?.role === 'external')}
-      data-message-layout={!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' && !compact && !isTraceOnly && speaker?.role === 'human' ? 'stacked' : undefined}
+      bubble={!unverifiedEnvelope && messagePhase !== 'progress' && !compact && !isTraceOnly && (cardRole === 'agent' || cardRole === 'human' || cardRole === 'external')}
+      data-message-layout={!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' && !compact && !isTraceOnly && (cardRole === 'human' || cardRole === 'external') ? 'stacked' : undefined}
     >
       {referenceEvidence && firstText !== undefined ? <div className="log-turn__head">
         <div className="log-turn__identity"><div className="log-turn__title">
@@ -659,12 +669,13 @@ export function ConversationMessage({
                 triggerInHeading={index === 0 && Boolean(triggerCard)}
                 directEnvelope={index === 0 && Boolean(directEnvelope)}
                 declarationsInHeader={index === 0 && Boolean(headerDeclarations)}
+                channelProtocolInDetails={index === 0 && Boolean(declaredChannel)}
                 a2aProtocolInMessageDetails={index === 0 && Boolean(envelopeDetails)}
                 unverifiedEnvelope={index === 0 && unverifiedEnvelope}
                 embedIdentity={messageId && (conversationSessionId || itemRef || nativeResourceRecord) ? JSON.stringify([executionHostId, conversationSessionId, recordSourceKey, messageId, index]) : undefined}
                 a2aReferenceScope={a2aReferenceScope} a2aNotificationId={a2aNotificationId} describeSpeaker={describeSpeaker}
                 inputContext={index === contextPartIndex ? inputContext : undefined} inputContextSource={inputContextSource}
-                inputMode={inputMarkdown} workspaceRoot={workspaceRoot} homeDir={homeDir}
+                inputMode={inputMarkdown || Boolean(declaredChannelSender)} workspaceRoot={workspaceRoot} homeDir={homeDir}
                 {...(openWorkspaceFile ? { openWorkspaceFile } : {})}
                 {...(inlineAdoptedImages ? { readPastedImage: inlineAdoptedImages.read } : readPastedImage ? { readPastedImage } : {})}
                 {...(openHttpLink ? { openHttpLink } : {})}

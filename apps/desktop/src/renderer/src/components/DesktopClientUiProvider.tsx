@@ -2,7 +2,7 @@ import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/pla
 import type { ConversationSenderDetails } from '@agentmux/client-ui/conversation-speaker'
 import { resolveConversationDetailLevel } from '@agentmux/client-ui/conversation-detail-level'
 import { resolveConversationShowSendReceipts, resolveConversationConfirmedSendReceipt } from '@agentmux/client-ui/conversation-send-receipts'
-import { lazy, Suspense, useMemo, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useMemo, type ReactNode } from 'react'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { desktopElementVisible } from '../lib/desktop-presentation'
@@ -22,6 +22,8 @@ import { api } from '../lib/api'
 import { createDesktopMoteInputReader, desktopMoteMemberName } from '../lib/mote-input-reader'
 import { isMacPlatform } from '../lib/host-platform'
 import { terminalLinkModifierOpensSystemBrowser } from '../lib/terminal-link-gesture'
+import type { ConnectionApplication } from '@agentmux/core/connections'
+import { SettingsNavigation } from './SettingsNavigation'
 
 const DiagramFilePreview = lazy(() => import('./file-preview/DiagramFilePreview').then(module => ({ default: module.DiagramFilePreview })))
 const DotFilePreview = lazy(() => import('@agentmux/editor-extensions/ui/DotFilePreview').then(module => ({ default: module.DotFilePreview })))
@@ -61,6 +63,13 @@ function SenderProject({ project }: { project: NonNullable<ConversationSenderDet
   return <small title={displayPath(project.path, hostId)}>{project.name}{project.branch ? ` · ${project.branch}` : ''}</small>
 }
 
+function ChannelMark({ application }: { application: ConnectionApplication }) {
+  const channel = useContext(SettingsNavigation)?.channelPresentation(application)
+  return channel
+    ? <><channel.icon size={13} aria-hidden="true" /><span>{channel.title}</span></>
+    : <><SemanticIcon name="object.connection" size={13} aria-hidden="true" /><span>{application.domain}</span></>
+}
+
 const capsuleQuestionEditors: CapsuleQuestionEditorPort = {
   get: key => useAppStore.getState().capsuleQuestionEditors[key],
   compareAndSwap: compareAndSwapCapsuleQuestionEditor,
@@ -80,6 +89,7 @@ const desktopPlatform: ClientUiPlatform = {
     return true
   },
   renderMessageAvatar: ({ size, ...input }) => <ConversationMessageAvatar {...input} {...(size === undefined ? {} : { size, humanSize: size })} />,
+  renderChannelMark: application => <ChannelMark application={application} />,
   renderProjectIcon: project => <ProjectIcon workspaceId={project.workspaceId} name={project.name} />,
   renderProjectLabel: project => <SenderProject project={project} />,
   renderIcon: (name, size) => <SemanticIcon name={`status.${name}`} size={size} />,

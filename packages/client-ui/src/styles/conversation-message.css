@@ -157,6 +157,27 @@
 .conversation-person-profile__address { min-width: 0; color: var(--text-3); font: var(--fs-micro)/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .conversation-person { display: inline-flex; align-items: center; gap: var(--sp-2); min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--conversation-sender-ink, var(--text-2)); font: inherit; text-align: start; }
 .conversation-person__face { display: inline-flex; flex: none; align-items: center; }
+.conversation-channel-avatar {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-micro);
+}
+.conversation-channel-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--text-3);
+  font-size: var(--fs-micro);
+  overflow-wrap: anywhere;
+}
+.conversation-channel-origin > svg { flex: none; }
 .log-turn .conversation-person .log-turn__who { flex: 0 1 auto; min-width: 0; color: inherit; font-size: var(--fs-meta); font-weight: 560; line-height: 1.35; }
 button.conversation-person { cursor: pointer; }
 button.conversation-person:is(:hover, [aria-expanded='true']) { color: var(--text); background: var(--wash-2); }
