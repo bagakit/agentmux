@@ -74,14 +74,35 @@ it('distinguishes the configured Executor and owning Project with shared identit
   expect(executor?.querySelector('[data-agent-provider="codex"]')).not.toBeNull()
   expect(project?.getAttribute('aria-label')).toBe('Project: Project')
   expect(project?.querySelector('[data-semantic-icon="object.folder"]')).not.toBeNull()
-  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Codex·Project')
+  expect(document.querySelector('.confirmation-dialog__object')?.textContent).toBe('Codex·Project')
+  const dialog = document.querySelector('[role="dialog"]')!
+  const description = document.getElementById(dialog.getAttribute('aria-describedby')!)!
+  expect(description.textContent).toContain('Running work will be interrupted')
+  expect(description.querySelector('[data-confirmation-object="agent"]')?.textContent).toBe('Original work')
+})
+
+it.each([
+  { hostId: 'local', agentSessionId: other.id },
+  { hostId: 'remote', agentSessionId: target.control.agentSessionId }
+])('names the original execution target among same-name peers on $hostId', async control => {
+  const peer = { ...other, control: { ...other.control, ...control } }
+  await act(async () => {
+    useAppStore.setState({ sessions: [target, peer] })
+    root.render(<Scene original={peer} />)
+  })
+  await open()
+  const subject = document.querySelector('.confirmation-dialog__subject')!
+  expect(subject.querySelector('[data-confirmation-object="agent"]')?.textContent).toBe('Original work')
+  expect(subject.querySelector('[data-confirmation-object="host"]')?.textContent).toBe(`Host ${control.hostId}`)
+  expect(subject.querySelector('[data-confirmation-object="session"]')?.textContent).toBe(`Session ${control.agentSessionId}`)
+  expect(api.sessions.restart).not.toHaveBeenCalled()
 })
 
 it('retains the original object text when the Session has no confirmed Workspace', async () => {
   await act(async () => useAppStore.setState({ config: { ...composerConfig, workspaces: [] } }))
   await open()
-  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Original work')
-  expect(document.querySelector('.confirmation-dialog__object')).toBeNull()
+  expect(document.querySelector('[data-confirmation-object="agent"]')?.textContent).toBe('Original work')
+  expect(document.querySelector('[data-confirmation-object="project"]')).toBeNull()
 })
 
 it('restarts one frozen exact Run once and retains Session, neighbor, workface and drafts', async () => {
