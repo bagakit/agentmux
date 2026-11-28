@@ -717,7 +717,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   const openingReaders = new Map<string, object>()
   const watchAttachment = async (target: AgentMuxHostedAttachmentTarget, afterByte: number, view: AgentMuxRunAttachmentRequest,
     refresh = false, operationId?: string, readerKey?: string, mode?: 'replay' | 'relay-renewal'): Promise<AgentMuxRunAttachment | { session: AgentMuxAgentSession; attachment: AgentMuxRunAttachment }> => {
-    await connectControl()
+    // Relay renewal has just checked its admitted control epoch. Register this
+    // opening before a queued release can overtake it and revive the old reader.
+    if (mode !== 'relay-renewal') await connectControl()
     const replayOnly = mode === 'replay'
     let runId = target.runId
     if (!runId && target.kind !== 'agent-session') throw new AgentMuxError('Attachment requires an exact Run or Session.', 'INVALID_CONTROL_REQUEST')
