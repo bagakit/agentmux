@@ -16,11 +16,13 @@ async function check(directory) {
     'agentmux-cli-module-skills', 'agentmux-cli-help', 'agentmux-cli-commands', 'generated/agentmux-guides-index',
     'agentmux-pmo-playbook', 'agent-outbound-message', 'goal-role-guidance', 'goal-patrol'
   ].map(load))
-  const roots = [...new Set(commands.AGENTMUX_CLI_COMMANDS.map(command => command.method.split('.')[0]))].sort()
+  const paths = [...new Set(commands.AGENTMUX_CLI_COMMANDS.flatMap(({ method }) =>
+    method.split('.').map((_, index, parts) => parts.slice(0, index + 1).join('.'))))]
+  const roots = paths.filter(path => !path.includes('.')).sort()
   if (!roots.length || JSON.stringify(roots) !== JSON.stringify(Object.keys(generated.MODULE_GUIDES).sort()))
     throw new Error('Module guides differ from the executable command registry')
   const texts = [modules.agentMuxBaseSkill(), ...roots.map(modules.agentMuxModuleSkill),
-    ...commands.AGENTMUX_CLI_COMMANDS.map(command => help.agentMuxCommandHelp(command.method)),
+    ...paths.flatMap(path => [help.agentMuxCommandHelp(path), help.agentMuxCommandHelp(path, 'full')]),
     pmo.agentMuxPmoPlaybook().document, outbound.composeAgentLaunchPrompt('guide check', true).systemContext,
     outbound.composeAgentResumePrompt('guide check').systemContext,
     goal.goalRoleGuidance({ role: 'executor' }), goal.goalRoleGuidance({ role: 'manager' }), patrol.GLOBAL_GOAL_PATROL_GUIDANCE]
