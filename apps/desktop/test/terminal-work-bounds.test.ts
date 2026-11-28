@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 import type { AgentMuxRunAttachment } from '@agentmux/core'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
+import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
 import { TerminalLiveOutputQueue, composeTerminalLiveOutputWrite } from '../../../packages/client-ui/src/terminal/live-output'
 import { hydrateTerminalReplay, restoreTerminalCheckpoint, yieldTerminalWork, TERMINAL_REPLAY_BATCH_BYTES } from '../../../packages/client-ui/src/terminal/replay'
 
@@ -24,22 +25,35 @@ function owner(onYield?: (count: number) => void) {
   const writes: Uint8Array[] = [], sizes: number[] = [], yields: number[] = []
   const queue = new TerminalLiveOutputQueue()
   const yieldWork = async () => { yields.push(sizes.length); onYield?.(sizes.length); await yieldTerminalWork() }
+  const terminal = {
+    cols: 80, rows: 24,
+    options: { scrollback: 5000 },
+    buffer: { normal: { length: 24 } },
+    resize(cols: number, rows: number) {
+      this.cols = cols
+      this.rows = rows
+      sizes.push(cols)
+    }
+  }
   const bindings = {
     incidents: null, // Diagnostics are outside this parser/work-order fixture.
     terminalCheckpointHistoryPolicy, terminalContinuationSteps, TERMINAL_REPLAY_BATCH_BYTES, composeTerminalLiveOutputWrite,
+    applyTerminalCheckpoint, terminalGridMatches, unicodeMatches: true,
     hydrateTerminalReplay: (chunks: Parameters<typeof hydrateTerminalReplay>[0], write: Parameters<typeof hydrateTerminalReplay>[1]) => hydrateTerminalReplay(chunks, write, yieldWork),
     restoreTerminalCheckpoint: (bytes: Uint8Array, write: Parameters<typeof hydrateTerminalReplay>[1]) => restoreTerminalCheckpoint(bytes, write, yieldWork),
     yieldTerminalWork: yieldWork,
-    viewport: { acceptOwnerSize: (size: { cols: number }) => sizes.push(size.cols) },
-    terminal: { options: { scrollback: 5000 }, rows: 24, buffer: { normal: { length: 24 } } },
+    viewport: { acceptOwnerSize: (size: { cols: number; rows: number }) => terminal.resize(size.cols, size.rows) },
+    terminal,
     writeTerminal: async (bytes: Uint8Array) => { writes.push(bytes.slice()) },
     writeOutput: async (bytes: Uint8Array) => { writes.push(bytes.slice()) },
     liveOutputQueue: queue,
     backfillRetainedOutput: async () => { throw new Error('unexpected backfill') },
-    setContinuationAbsence: () => {}, setHistoryPolicyFailure: () => {}, canControlRunRef: { current: false }
+    setContinuationAbsence: () => {}, setHistoryPolicyFailure: () => {}, setParserIssue: () => {},
+    canControlRunRef: { current: false }
   }
   const create = new Function(...Object.keys(bindings), `
-    let cursor = 0, resizeRevision = 0, geometrySteps = 0;
+    let cursor = 0, resizeRevision = 0, latestObservedOutputBytes = 0;
+    let parserAppliedBytes, readingSeedId, continuationObservation, readingCutKnown = false;
     let disposed = false, continuationKnown = true, replayingContinuation = false, historyPolicyPending = false;
     const readyForLiveOutput = true;
     let droppedPendingThrough = 0, liveGapRedrawPending = false;
