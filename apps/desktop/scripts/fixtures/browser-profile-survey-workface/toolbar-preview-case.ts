@@ -96,7 +96,24 @@ export async function toolbarPreviewCase({ phase, directory, window, evaluate, r
     await nativeUntil(() => guest(neighborUrl)?.getVisible(), 'native adjacent Browser')
     window.setContentSize(900, 690)
     await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
-    await nativeUntil(() => evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector(${JSON.stringify(scope)}).getBoundingClientRect().width < 460`), 'narrow split and reduced motion actually applied')
+    await nativeUntil(() => evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector(${JSON.stringify(scope)}).getBoundingClientRect().width <= 220`), 'extremely narrow split and reduced motion actually applied')
+    let previousToolbar = ''
+    let stableSamples = 0
+    await nativeUntil(async () => {
+      const sample = await evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(more)})
+        if (!button?.checkVisibility()) return ''
+        const hit = button.getBoundingClientRect()
+        if (!button.contains(document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2))) return ''
+        return JSON.stringify(Array.from(button.parentElement.children).filter(node => node.checkVisibility()).map(node => {
+          const { x, y, width, height } = node.getBoundingClientRect()
+          return [x, y, width, height]
+        }))
+      })()`)
+      stableSamples = sample && sample === previousToolbar ? stableSamples + 1 : 0
+      previousToolbar = sample
+      return stableSamples >= 2
+    }, 'narrow toolbar and More pointer target remain stable after resize')
     await openTools()
     await selective('More')
     assert.equal(await visible(more), true)
@@ -106,14 +123,53 @@ export async function toolbarPreviewCase({ phase, directory, window, evaluate, r
     const neighborShot = forBrowser(neighbor.id) + ' .browser-toolbar [aria-label="Screenshot"]'
     assert.equal(await present(neighborShot), true)
     const save = details + ' button'
+    const rail = scope + ' .browser-management-rail'
+    const alert = scope + ' .browser-tools-preferences [role="alert"]'
     await capture('narrow-editing-reduced-motion')
+    await evaluate(`(() => {
+      const button = document.querySelector(${JSON.stringify(save)})
+      button.scrollIntoView({block:'nearest', inline:'nearest'})
+      button.focus({preventScroll:true})
+    })()`)
+    const surroundingScroll = () => evaluate(`(() => {
+      const positions = [[scrollX, scrollY]]
+      for (let node = document.querySelector(${JSON.stringify(rail)}).parentElement; node; node = node.parentElement) {
+        positions.push([node.scrollLeft, node.scrollTop])
+      }
+      const neighbor = document.querySelector(${JSON.stringify(forBrowser(neighbor.id))})
+      positions.push([neighbor.scrollLeft, neighbor.scrollTop])
+      return positions
+    })()`)
+    const originalScroll = await surroundingScroll()
     rejectNextSave()
-    await chrome.click(save, 'Save Browser bar')
-    await nativeUntil(() => visible(scope + ' .browser-tools-preferences [role="alert"]'), 'the actual save failure remains actionable')
+    await chrome.key('Enter', 'Enter', 13)
+    await nativeUntil(() => visible(alert), 'original Browser bar save error')
+    const recovery = await evaluate(`(() => {
+      const panel = document.querySelector(${JSON.stringify(rail)})
+      const retry = document.querySelector(${JSON.stringify(save)})
+      const error = document.querySelector(${JSON.stringify(alert)})
+      const viewport = panel.getBoundingClientRect()
+      const top = Math.max(0, viewport.top + panel.clientTop)
+      const bottom = Math.min(innerHeight, viewport.top + panel.clientTop + panel.clientHeight)
+      const fullyVisible = node => {
+        const b = node.getBoundingClientRect()
+        return node.checkVisibility() && b.height > 0 && b.top >= top - 1 && b.bottom <= bottom + 1
+      }
+      const hit = retry.getBoundingClientRect()
+      return { alertVisible: fullyVisible(error), retryVisible: fullyVisible(retry),
+        retryHit: !retry.disabled && retry.contains(document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2)),
+        focusPreserved: document.activeElement === retry, width: panel.clientWidth, viewport: { top, bottom },
+        error: error.getBoundingClientRect().toJSON(), retry: hit.toJSON() }
+    })()`)
+    receipt.toolbarSaveRecovery = recovery
+    assert.equal(recovery.alertVisible, true, 'The actual alert is inside the original clipped workface viewport')
+    assert.equal(recovery.retryVisible && recovery.retryHit, true, 'Retry is fully visible and can be hit without scrolling again')
+    assert.equal(recovery.focusPreserved, true, 'The original retry control keeps keyboard focus')
+    assert.deepEqual(await surroundingScroll(), originalScroll, 'Revealing a local failure does not scroll other workfaces or ancestors')
     assert.equal(await present(screenshot), false)
     assert.equal(await inspect(), true)
     await capture('narrow-save-error-reduced-motion')
-    await chrome.click(save, 'Save Browser bar')
+    await chrome.key('Enter', 'Enter', 13)
     await nativeUntil(async () => await inspect() === false, 'actual public read of the saved preference')
     await nativeUntil(async () => !await present(neighborShot), 'adjacent Browser reads the saved toolbar')
     const nativeFile = 'first-toolbar-preview-native-page.png'

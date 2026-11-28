@@ -172,3 +172,58 @@ it('retains the exact failed edit for retry, then applies the confirmed save to 
   expect(screenshot(neighbor)).toBeNull()
   expect(owner.querySelector('.browser-tools-preferences [role="alert"]')).toBeNull()
 })
+
+it.each([false, true])('reveals the original failure locally, with the pane hidden at receipt: %s', async hiddenAtReceipt => {
+  const f = await configOwnerFixture({ workspaces: [workspace] })
+  useAppStore.setState({ config: f.owner.current })
+  let rejectSave!: (reason: Error) => void
+  const save = vi.spyOn(api.config, 'save').mockImplementation(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+  const render = (visible: boolean) => dom.render(<><section data-owner="original"><BrowserPane tab={original} visible={visible} /></section>
+    <section data-owner="neighbor"><BrowserPane tab={{ ...original, id: 'neighbor', browserId: 'neighbor', regionId: 'neighbor' }} visible /></section></>)
+  await render(true)
+  const owner = dom.container.querySelector<HTMLElement>('[data-owner="original"]')!
+  const neighbor = dom.container.querySelector<HTMLElement>('[data-owner="neighbor"]')!
+  await open(owner)
+  await click(checkbox(owner))
+
+  const rail = owner.querySelector<HTMLElement>('.browser-management-rail')!
+  const originalBounds = HTMLElement.prototype.getBoundingClientRect
+  Object.defineProperty(rail, 'clientHeight', { value: 240 })
+  owner.scrollTop = 17
+  neighbor.scrollTop = 34
+  rail.scrollTop = 120
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === rail) return new DOMRect(0, 100, 193, 240)
+    if (rail.contains(this)) {
+      const offset = rail.scrollTop - 120
+      if (this.matches('.browser-tools-preferences__actions')) return new DOMRect(0, 304 - offset, 193, 28)
+      if (this.matches('.browser-tools-preferences [role="alert"]')) return new DOMRect(0, 346 - offset, 193, 46)
+    }
+    return originalBounds.call(this)
+  })
+
+  const retry = editorButton(owner, 'Save Browser bar')
+  retry.focus()
+  await click(retry)
+  expect(retry.disabled).toBe(false)
+  expect(retry.getAttribute('aria-disabled')).toBe('true')
+  await click(retry)
+  expect(save).toHaveBeenCalledOnce()
+  if (hiddenAtReceipt) await render(false)
+  await act(async () => rejectSave(new Error('Private disk temporarily unavailable')))
+
+  if (hiddenAtReceipt) {
+    expect(rail.scrollTop).toBe(120)
+    await render(true)
+    expect(rail.scrollTop).toBe(120)
+    await expand(owner)
+  } else {
+    expect(document.activeElement).toBe(retry)
+  }
+  expect(rail.scrollTop).toBe(172)
+  expect(owner.scrollTop).toBe(17)
+  expect(neighbor.scrollTop).toBe(34)
+  expect(checkbox(owner).checked).toBe(false)
+  expect(retry.disabled).toBe(false)
+  expect(owner.querySelector('[role="alert"]')?.getBoundingClientRect().bottom).toBe(340)
+})

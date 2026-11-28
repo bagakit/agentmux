@@ -24,6 +24,11 @@ await verifyRendererSourceMutations({
       label: 'checkbox-writes-preference', file: preferences,
       before: 'onChange={(event) => draft.setField(item, event.target.checked)}',
       after: 'onChange={(event) => { draft.setField(item, event.target.checked); void onSave({ ...toolbar, [item]: event.target.checked }, toolbar) }}'
+    },
+    {
+      label: 'clipped-save-error', file: preferences,
+      before: 'if (delta) rail.scrollTop += delta',
+      after: 'void delta'
     }
   ]
 })
