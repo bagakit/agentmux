@@ -1871,7 +1871,7 @@ export class AgentMuxClient {
         ? Boolean(await this.messageQueue.inspectInput({key:origin.key}) || await this.inspectAgentPromptSubmission(origin.key))
         : Boolean(await this.inspectAgentInteractionOperation({agentSessionId:origin.agentSessionId,operationId:origin.operationId})),
       checkpoint: async (agentSessionId,signal) => (await this.conversationCheckpoint({hostId:'local',agentSessionId},signal ? {signal} : {})).checkpoint,
-      original: (input, signal) => this.inspectConversation(input, { signal }, 'ordinary'),
+      original: (input, signal) => this.readAgentConversation({ ...input, background: true }, { signal }),
       release: (input) => this.releaseConversationView(input),
       changes: (input,signal) => this.readConversationChanges(input,{signal}),
       watch: (agentSessionId,changed) => this.observeConversation({hostId:'local',agentSessionId},() => changed()),
@@ -3847,15 +3847,10 @@ export class AgentMuxClient {
 
   /** One source-qualified timeline over the original native and captured owners. */
   async readAgentConversation(input: ConversationTimelineReadInput, options: ConversationReadOptions = {}): Promise<AgentConversationReadPage> {
-    return this.inspectConversation(input, options, 'interactive')
-  }
-
-  private async inspectConversation(input: ConversationTimelineReadInput, options: ConversationReadOptions,
-    priority: ProviderReadPriority): Promise<AgentConversationReadPage> {
     input = parseConversationTimelineReadInput(input)
     return await this.withSessionRecordRead(input.agentSessionId, async () => {
       return this.observeConversationRead(input, input.cursor || input.record || input.anchor || input.view ? undefined : 'latest', async () => {
-        const owner = await this.conversationReader(input, options, priority)
+        const owner = await this.conversationReader(input, options, input.background ? 'ordinary' : 'interactive')
         if (input.anchor) { parseConversationCheckpoint(input.anchor.frontier, input); parseConversationFrontier(input.anchor.frontier.frontier, owner.reference) }
         const anchor = input.anchor ? { ...input.anchor, frontier: { ...input.anchor.frontier, ...owner.reference } } : undefined
         const page = await readUnifiedConversation({ ...input, ...owner.reference, ...(anchor ? { anchor } : {}) }, owner.port)

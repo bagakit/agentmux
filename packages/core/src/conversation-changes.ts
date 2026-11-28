@@ -55,6 +55,8 @@ export function conversationFrontierHasSource(frontier: ConversationFrontier, so
 }
 export type ConversationVersionedAnchor = { record: ConversationItemRef; revision: string; frontier: ConversationCheckpoint }
 export type ConversationTimelineReadInput = ConversationRef & { limit?: number; cursor?: string; maxBytes?: number; record?: ConversationItemRef; anchor?: ConversationVersionedAnchor; view?: string; nativeSource?: { providerId: string; nativeSessionId: string };
+  /** Use ordinary Provider capacity for this request only. Not part of the reading position. */
+  background?: true
   /** An adjacent expansion must retain every accepted contribution or leave the original view unchanged. */
   preserveCurrent?: boolean; retainLatest?: true; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed' }
 export type ConversationUnit = { event: ConversationEvent; records: readonly ConversationReadRecord[] }
@@ -353,8 +355,9 @@ function optionValues(value: Record<string, unknown>) {
     ...(value.view === undefined ? {} : { view: text(value.view, 131_072) }) }
 }
 export function parseConversationTimelineReadInput(value: unknown): ConversationTimelineReadInput {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'retainLatest', 'processDetails', 'inputProjection'])
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'retainLatest', 'processDetails', 'inputProjection', 'background'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
+  if (p.background !== undefined && p.background !== true) return bad('Background reading accepts only true.', 'INVALID_CONTROL_REQUEST')
   const relative = typeof p.cursor === 'string' ? originalRelativeConversationView(p.cursor) : undefined
   if (relative !== undefined && (conversationViewUpdatePrefix(relative) !== CONVERSATION_VIEW_RANGE_PREFIX ||
       p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined))
@@ -372,6 +375,7 @@ export function parseConversationTimelineReadInput(value: unknown): Conversation
   const native = p.nativeSource === undefined ? undefined : rpcRecord(p.nativeSource, ['providerId', 'nativeSessionId'])
   return { ...ref, ...options(p), ...(p.preserveCurrent === undefined ? {} : { preserveCurrent: p.preserveCurrent as boolean }), ...(record ? { record } : {}), ...(native ? { nativeSource: { providerId: text(native.providerId), nativeSessionId: text(native.nativeSessionId) } } : {}),
     ...(p.retainLatest === true ? { retainLatest: true } : {}),
+    ...(p.background === true ? { background: true } : {}),
     ...(p.anchor === undefined ? {} : { anchor: parseConversationVersionedAnchor(p.anchor, ref) }), ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
 }
 export function parseConversationChangesInput(value: unknown): ConversationChangesInput {
