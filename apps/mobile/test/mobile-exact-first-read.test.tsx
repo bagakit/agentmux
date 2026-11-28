@@ -295,8 +295,9 @@ it.each(['immediate', 'delayed'] as const)('the paired mobile foreground resumes
   } finally { await unmount() }
 })
 
-it('the paired mobile renews both output readers across a second directory interruption', async () => {
+it.each(['keep', 'release'] as const)('the paired mobile renews active output readers across a second directory interruption (%s first reader)', async disposition => {
   const sessionIds = ['caller', 'peer']
+  const remaining = disposition === 'release' ? ['peer'] : sessionIds
   const f = await actualRelayOwner({ sessionIds }), { offer, keyPair } = f.options
   ports.pair = keyPair
   const alternate = { ...offer.relay, endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.3:') }
@@ -311,7 +312,11 @@ it('the paired mobile renews both output readers across a second directory inter
     const old = new Set(f.requests.filter(({ frame }) =>
       frame.method === 'runtime.events' || frame.method === 'runtime.attachment-watch').map(row => row.connection))
     const snapshots: unknown[] = [], outputs: unknown[] = []
+    let released: Promise<void> | undefined
     client.onEvent(event => {
+      if (disposition === 'release' && event.type === 'connection-state' && event.state === 'restored') {
+        queueMicrotask(() => { released = client.releaseRunAttachment({ runId: 'run-caller' }) })
+      }
       if (event.type === 'terminal-snapshot') snapshots.push([event.run.runId, event.afterByte])
       if (event.type === 'terminal-output') outputs.push([event.run.runId, event.evidence.outputByteRange])
     })
@@ -342,14 +347,19 @@ it('the paired mobile renews both output readers across a second directory inter
       expect(client.sessionObservation().state).toBe('ready')
     })
     release.resolve()
-    await wait(() => expect(snapshots, 'Both original Run cursors must resume after directory readmission').toHaveLength(2))
-    expect(snapshots).toEqual(expect.arrayContaining(sessionIds.map(id => ['run-' + id, 3])))
+    if (disposition === 'release') {
+      expect(released).toBeDefined()
+      await released
+    }
+    await wait(() => expect(snapshots, 'Only current Run cursors may resume after directory readmission')
+      .toEqual(expect.arrayContaining(remaining.map(id => ['run-' + id, 3]))))
+    expect(snapshots, 'A released Run cannot publish a continuation snapshot').toHaveLength(remaining.length)
     for (const id of sessionIds) {
       Reflect.get(f.host.client, 'acceptKernelEvent').call(f.host.client, { type: 'data', runId: 'run-' + id,
         startByte: 3, endByte: 4, data: 'z', dataBytes: Uint8Array.of(122) })
     }
-    await wait(() => expect(outputs).toHaveLength(2))
-    expect(outputs).toEqual(expect.arrayContaining(sessionIds.map(id => ['run-' + id, { startByte: 3, endByte: 4 }])))
+    await wait(() => expect(outputs).toEqual(expect.arrayContaining(remaining.map(id => ['run-' + id, { startByte: 3, endByte: 4 }]))))
+    expect(outputs).toHaveLength(remaining.length)
   } finally { release.resolve(); await unmount() }
 })
 
