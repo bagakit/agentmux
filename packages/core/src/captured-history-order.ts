@@ -245,7 +245,6 @@ export function selectCapturedOrder(db: DatabaseSync, id: string, stream: Captur
     const floors = new Map(before.map(([source, position, first]) => [source, [position, first] as const]))
     // Preserve the same pairwise merge tree when a lane is exhausted halfway through pagination.
     const lanes = tree.lanes(root)
-    if (lanes[0] !== '') lanes.unshift('')
     const tails = lanes.map(lane => {
       const records: CapturedOrderMember[] = []
       for (const record of tree.tail(root, lane, floors.get(lane))) {

@@ -49,7 +49,10 @@ export type CapturedProcessVersion = {
   processHeader: CapturedConversationProcessHeader
   summaryRevision: string
 }
+// Only the original ordered read supplies these times, including for a retired body.
+export const capturedOrderTimes = Symbol('capturedOrderTimes')
 export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'> & {
+  [capturedOrderTimes]?: ReadonlyMap<number, number | null>
   records: Array<AgentCapturedTimelineRecord | CapturedProcessVersion>
 }
 
@@ -226,7 +229,9 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
   const result = (rows: Record<string, unknown>[]) => {
     if (ordered && rows.length !== ordered.records.length)
       throw new AgentMuxError('A selected original captured version is missing.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
-    return { cut, rows, limit, epoch: stream.epoch, nextOrderBefore: ordered?.next }
+    const orderPage = ordered && { next: ordered.next,
+      times: new Map(ordered.records.map(member => [member.first_sequence, member.recorded_at])) }
+    return { cut, rows, limit, epoch: stream.epoch, orderPage }
   }
   let from: string, where: string, parameters: Array<number | string>
   if (order && ordered) {
@@ -291,23 +296,22 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string) {
   }
 }
 function capturedPage<Record extends AgentCapturedTimelineRecord | CapturedProcessVersion>(id: string, stream: AgentCapturedTimelineStream,
-  records: Record[], more: boolean, forward: boolean, nextOrderBefore?: CapturedOrderPosition | null) {
-  const ordered = nextOrderBefore !== undefined
+  records: Record[], more: boolean, forward: boolean, orderPage?: { next: CapturedOrderPosition | null; times: ReadonlyMap<number, number | null> }) {
   return { agentSessionId: id, stream: { ...stream, gaps: [...stream.gaps, ...capturedBodyGaps(records)] }, records,
-    nextBeforeFirstSequence: more && !forward && !ordered ? records.at(-1)!.firstSequence : null,
-    more: ordered ? nextOrderBefore !== null : more, ...(ordered ? { nextOrderBefore } : {}) };
+    nextBeforeFirstSequence: more && !forward && !orderPage ? records.at(-1)!.firstSequence : null,
+    more: orderPage ? orderPage.next !== null : more, ...(orderPage ? { nextOrderBefore: orderPage.next, [capturedOrderTimes]: orderPage.times } : {}) };
 }
 export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): AgentCapturedTimelinePage {
-  const { cut, rows, limit, nextOrderBefore } = selectCapturedPage(db, id, input);
+  const { cut, rows, limit, orderPage } = selectCapturedPage(db, id, input);
   const records = rows.slice(0, limit).map(decode);
-  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, nextOrderBefore);
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage);
 }
 
 export const readCapturedProcessHistory = Symbol('readCapturedProcessHistory')
 export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): CapturedConversationPage {
-  const { cut, rows, limit, epoch, nextOrderBefore } = selectCapturedPage(db, id, input, 'deferred')
+  const { cut, rows, limit, epoch, orderPage } = selectCapturedPage(db, id, input, 'deferred')
   const records = rows.slice(0, limit).map(processVersionDecoder(db, id, epoch))
-  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, nextOrderBefore)
+  return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage)
 }
 
 /** An internal exact record read at a previously accepted, committed cut. */

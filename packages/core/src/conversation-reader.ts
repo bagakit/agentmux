@@ -5,11 +5,11 @@ import { conversationProcessWitness, deferConversationProcessRecord, isCompleteC
 import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
-import { capturedBodyGaps, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
+import { capturedBodyGaps, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
 import type { CapturedOrderPosition } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, conversationInputAdoptionEdges,
-  type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
+  type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
@@ -40,7 +40,7 @@ export type ConversationReaderPort = {
   nativeRecord(source: { providerId: string; nativeSessionId: string }, id: string, checkpoint?: NativeConversationCheckpoint): Promise<AgentSessionHistoryItem>
   signal?: AbortSignal
 }
-type Position = { native?: string | null; capturedBefore?: number | null; capturedOrderBefore?: CapturedOrderPosition; capturedCut?: { epoch: string; sequence: number; inputJournal?: import('./agent-input-conversation.js').AgentInputJournalCut }; unavailable?: ConversationSourceCoverage[] }
+type Position = { native?: string | null; capturedBefore?: number | null; capturedOrderBefore?: CapturedOrderPosition; capturedRank?: CapturedPageRank; capturedCut?: { epoch: string; sequence: number; inputJournal?: import('./agent-input-conversation.js').AgentInputJournalCut }; unavailable?: ConversationSourceCoverage[] }
 type CapturedBodyGap = AgentCapturedTimelinePage['stream']['gaps'][number]
 type Batch = { index: number; offset: number;
   after: Position; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap; end?: ConversationFrontier; more: boolean; nativeRecoveryRange?: ConversationChangesPage['nativeRecoveryRange'] }
@@ -134,6 +134,7 @@ const key = randomBytes(32)
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const FRAGMENT_DIGEST_PLACEHOLDER = '0'.repeat(64)
 const WHOLE_ENTRY_OVERHEAD = Buffer.byteLength(JSON.stringify({ kind: 'item', item: null })) - Buffer.byteLength('null')
+const capturedPageRanks = new WeakMap<ConversationReadRecord, CapturedPageRank>()
 const readBodySizes = new WeakMap<ConversationReadRecord | ConversationUnit, number>()
 const historyPositionSizes = new WeakMap<HistoryPosition, number>()
 const nativeLiveMemberIndexes = new WeakMap<NativeLiveReceipt['members'], Map<string, number>>()
@@ -294,12 +295,14 @@ function projection(ref: ConversationRef, accepted: ConversationFrontier['scope'
     const known = witnesses.get(record)
     if (known) return known
     const witness = conversationProcessWitness(record)
+    const rank = capturedPageRanks.get(record)
+    if (rank) capturedPageRanks.set(witness, rank)
     witnesses.set(record, witness)
     return witness
   }
   const previous = hasCompleteUnits(retainedUnits) ? retainedUnits : new Map([...retainedUnits].map(([id, unit]) => [id, { event: unit.event, records: unit.records.map(semanticRecord) }]))
-  const timeline = projectConversationStream({ agentSessionId: ref.agentSessionId, reference: ref, records: rows.every(isCompleteConversationRecord) ? rows : rows.map(semanticRecord),
-    scope: accepted, coverage, inputAdoption, noticeOrigins, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),
+  const timeline = projectConversationStream<ConversationSourceRecord>({ agentSessionId: ref.agentSessionId, reference: ref, records: rows.every(isCompleteConversationRecord) ? rows : rows.map(semanticRecord),
+    scope: accepted, coverage, inputAdoption, noticeOrigins, capturedPageRanks, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),
     ...(source ? { nativeSource: source } : {}) }, previous)
   const records = new Map(rows.map(record => [record.id, record]))
   const units = timeline.events.map(event => {
@@ -415,7 +418,24 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       const page = capturedOpening?.page ?? await port.captured({ epoch: state.position.capturedCut.epoch, throughSequence: capturedThrough ?? state.position.capturedCut.sequence,
         ...(order ? { order: { through: state.position.capturedCut.sequence, before: order } } : before === undefined ? {} : { beforeFirstSequence: before }), limit })
       capturedBodyGap = capturedBodyGaps(page.records)[0]
-      rows.push(...page.records.flatMap(record => capturedRows(ref, page.stream.epoch, record)))
+      const times = page[capturedOrderTimes]
+      const offset = state.position.capturedRank?.offset ?? 0
+      let boundaryTime = state.position.capturedRank?.boundaryTime
+      for (const [index, record] of page.records.entries()) {
+        const [readable] = capturedRows(ref, page.stream.epoch, record)
+        const time = times?.get(record.firstSequence)
+        if (time !== undefined) {
+          // A native tail must pass every preceding captured slot, including retired
+          // bodies. Its threshold is the lowest clock so far (native wins unknowns).
+          boundaryTime = boundaryTime === undefined ? time
+            : time === null || boundaryTime === null ? null : Math.min(boundaryTime, time)
+          if (readable) capturedPageRanks.set(readable, { offset: offset + index, boundaryTime })
+        }
+        if (readable) rows.push(readable)
+      }
+      if (boundaryTime !== undefined && page.nextOrderBefore)
+        after.capturedRank = { offset: offset + page.records.length, boundaryTime }
+      else delete after.capturedRank
       capturedMembership = capturedPageMembership(ref, page)
       if (capturedBodyGap) retiredCaptured = { through: page.stream.sequence,
         positions: page.records.flatMap(record => 'item' in record && record.item === null ? [record.firstSequence] : []) }
@@ -440,7 +460,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
         checkpoint: { ...state.checkpoint!, scope: { sources: [captured] }, cuts: state.checkpoint!.cuts.filter(cut => cut.kind === 'captured') },
         position: { native: null, ...(state.position.capturedCut ? { capturedCut: state.position.capturedCut } : {}),
           ...(state.position.capturedBefore === undefined ? {} : { capturedBefore: state.position.capturedBefore }),
-          ...(state.position.capturedOrderBefore ? { capturedOrderBefore: state.position.capturedOrderBefore } : {}) } }) }))
+          ...(state.position.capturedOrderBefore ? { capturedOrderBefore: state.position.capturedOrderBefore, capturedRank: state.position.capturedRank } : {}) } }) }))
       coverage[coverage.findIndex(value => value.source.kind === 'captured')] = failure
       after.unavailable = [...(after.unavailable ?? []).filter(value => value.source.kind !== 'captured'), failure]
     }
@@ -1470,12 +1490,18 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         if (prior && prior.revision !== record.revision && mode !== 'changes') return fail('An original record changed inside this frozen history window. Retain the original version and explicitly refresh its source.')
         if (prior && prior.order.kind === 'captured-stream' && record.order.kind === 'captured-stream' &&
             (prior.order.epoch !== record.order.epoch || prior.order.firstSequence !== record.order.firstSequence)) return fail('An accepted captured record changed its original source position.')
+        if (mode === 'changes' && prior?.order.kind === 'captured-stream' && record.order.kind === 'captured-stream' &&
+            same(prior.original.kind === 'captured' ? prior.original.item.inputOrigin : undefined,
+              record.original.kind === 'captured' ? record.original.item.inputOrigin : undefined)) {
+          const rank = capturedPageRanks.get(prior)
+          if (rank) capturedPageRanks.set(record, rank)
+        }
         if (!prior && record.original.kind === 'native') additions.push(record.id)
         if (record.original.kind === 'native' && relocated?.has(record.reference!.source.recordId)) records.set(record.id, record)
         else if (prior && prior.order.kind === 'native-page' && record.order.kind === 'native-page') {
           const { recordDigest: _oldDigest, ...position } = prior.order
           records.set(record.id, { ...record, order: { ...position, ...(record.order.recordDigest ? { recordDigest: record.order.recordDigest } : {}) } })
-        } else records.set(record.id, prior ? { ...record, order: prior.order } : record)
+        } else records.set(record.id, record.order.kind === 'captured-stream' || !prior ? record : { ...record, order: prior.order })
       }
       let nativeIds = mode === 'changes' || state.direction === 'newer' ? [...native, ...additions] : [...additions, ...native]
       if ((mode === 'inspect' || restoresNativePosition) && history.length) {

@@ -256,10 +256,12 @@ export function conversationCoverageWithDiagnostics(coverage: readonly Conversat
     return gaps ? { ...row, gaps: [...row.gaps, ...gaps.values()] } : row
   })
 }
+function recordTime(record: ConversationSourceRecord): number | undefined {
+  return conversationOrderTime(record.original.kind === 'native' ? record.original.item.startedAt : record.original.item.createdAt)
+}
 /** Select the next original tail. A clock only ranks incomparable sources. */
 export function conversationTailComesAfter(a: ConversationSourceRecord, b: ConversationSourceRecord): boolean {
-  const time = (record: ConversationSourceRecord) => conversationOrderTime(record.original.kind === 'native' ? record.original.item.startedAt : record.original.item.createdAt)
-  return conversationTailTimeComesAfter(time(a), time(b)) ?? (sourceKey(sourceOf(a)) > sourceKey(sourceOf(b)))
+  return conversationTailTimeComesAfter(recordTime(a), recordTime(b)) ?? (sourceKey(sourceOf(a)) > sourceKey(sourceOf(b)))
 }
 export function conversationTailTimeComesAfter(at: number | undefined, bt: number | undefined): boolean | undefined {
   return at !== undefined && bt !== undefined && at !== bt ? at > bt : undefined
@@ -486,6 +488,30 @@ export function conversationRecordAnchors(records: readonly Pick<ConversationSou
 type ConversationEventFacts = Omit<ConversationEvent, 'revision'>
 type ProjectedConversationTimeline<Record extends ConversationSourceRecord, Event> = Omit<ConversationTimeline<Record>, 'events'> & { events: Event[] }
 
+/** Newest-first physical offset and lowest comparable clock through this member.
+ * A missing clock in the captured prefix leaves its native tie-break in force. */
+export type CapturedPageRank = { offset: number; boundaryTime: number | null }
+
+/** Source order and confirmed relations remain hard edges. A selected interleaving only ranks ready events. */
+function rankFrozenRecords<Record extends ConversationSourceRecord>(native: Record[], captured: Record[], streams: Record[][],
+  ranks: ConversationStreamInput<Record>['capturedPageRanks']): Record[] | undefined {
+  if (!ranks) return
+  const ranked = captured.filter(record => ranks.get(record))
+  if (!ranked.length) return
+  ranked.sort((a, b) => ranks.get(b)!.offset - ranks.get(a)!.offset)
+  const time = (record: Record) => {
+    const rank = ranks.get(record)
+    return rank ? rank.boundaryTime ?? undefined : recordTime(record)
+  }
+  const later = (a: Record, b: Record) =>
+    conversationTailTimeComesAfter(time(a), time(b)) ?? (sourceKey(sourceOf(a)) > sourceKey(sourceOf(b)))
+  // A newly accepted live contribution has no physical position in the old opening.
+  const other = ranked.length === captured.length ? [] : mergeConversationOrderStreams(
+    streams.map(stream => stream.filter(record => !ranks.get(record))).filter(stream => stream.length), conversationTailComesAfter)
+  const ordered = other.length ? mergePair(ranked, other, later) : ranked
+  return native.length ? mergePair(native, ordered, later) : ordered
+}
+
 /** Accepted records are already source-qualified and versioned by their original owner.
  * Source adapters supply empty-source coverage without inventing original records. */
 export type ConversationStreamInput<Record extends ConversationSourceRecord = ConversationSourceRecord> = {
@@ -501,6 +527,8 @@ export type ConversationStreamInput<Record extends ConversationSourceRecord = Co
   noticeOrigins?: ReadonlyMap<string, ConversationItemRef>
   /** Oldest-first event IDs from the same reading window. Source order and accepted associations take precedence. */
   previousEventOrder?: readonly string[]
+  /** Position already selected at the opening cut. The boundary time ranks independent tails only. */
+  capturedPageRanks?: { get(record: Record): CapturedPageRank | undefined }
 }
 
 /** Keep the accepted overlap when the current clocks propose a different interleaving. */
@@ -535,7 +563,8 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
   const capturedStreams = capturedOrderStreams(captured)
   const streams = [native, ...capturedStreams].filter(stream => stream.length > 0)
   // Retain original capture order in records and its witnesses; rank only the main events here.
-  const rankedRecords = capturedStreams.length === 1 ? records : mergeConversationOrderStreams(streams, conversationTailComesAfter)
+  const rankedRecords = rankFrozenRecords(native, captured, capturedStreams, input.capturedPageRanks) ??
+    (capturedStreams.length === 1 ? records : mergeConversationOrderStreams(streams, conversationTailComesAfter))
   const sources = [...new Map(records.map(record => [sourceKey(sourceOf(record)), sourceOf(record)])).values()]
   const sourceSet = new Set(sources.map(sourceKey))
   for (const source of input.scope.sources) if (!sourceSet.has(sourceKey(source))) { sourceSet.add(sourceKey(source)); sources.push(source) }
