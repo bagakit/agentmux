@@ -1,3 +1,4 @@
+import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES } from '@agentmux/core/control'
 import { parseDesktopClientObservationForInstall as parseDesktopClientObservation } from '../src/shared/client-observation.ts'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -806,8 +807,9 @@ export async function inspectInstalledRuntimeImage(appPath, runtimeEnvironment) 
 
 /** One public RPC read; no Renderer injection or lifecycle action. */
 export async function observeUiClient(appPath) {
+  // The child relays one complete public RPC result, including the original workbench.
   const { stdout } = await exec(process.execPath, [script, '--inspect-ui', join(appPath, coreRelative, 'dist/index.js')], {
-    maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
+    maxBuffer: AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }
   })
   return parseDesktopClientObservation(JSON.parse(stdout))
 }
