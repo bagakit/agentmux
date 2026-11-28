@@ -15012,10 +15012,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           }) } }))
       }
     }
-    // A queued intent keeps its original request wait. Fresh Send binds at admission.
+    const changedReactionRun = entry?.reaction && !entry.inputIntakeStarted && session?.kind === 'agent' &&
+      !steerEntryTargetsRun(entry, session.control.run.runId)
+    // Fresh Send may select a Run for an ordinary draft. A quick reply already has its selected Run.
     if (session?.kind === 'agent' && !session.pendingInteraction && entry?.freshComposerIntent && !entry.mainThread && !entry.resumeInputIntent &&
         !entry.directInputBinding && !entry.inputIntakeStarted && entry.promptCondition === null &&
-        !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
+        !entry.reaction && !entry.goalContinuation && !entry.goalPmo && !entry.goalDispatch) {
       const binding = manualComposerBinding(sessionId, entry.text, 'manual', { ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.execution === undefined ? {} : { execution: entry.execution }), ...(entry.browserInput ? { browserInput: entry.browserInput } : {}), ...(entry.browserRecipient ? { browserRecipient: entry.browserRecipient } : {}), ...(entry.inputImages ? { inputImages: entry.inputImages } : {}) })
       if (binding) {
         entry = { ...entry, directInputBinding: binding, directInputControl: structuredClone(entry.browserRecipient ?? entry.browserInput?.control ?? session.control), runId: binding.expectedRun.runId, execution: 'immediate' }
@@ -15051,10 +15053,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw controlFailure('STALE_AGENT_SESSION', 'The original captured recipient changed. This message is kept for inspection; no new Run was selected.')
       }
       const changedRun = currentRunId !== undefined && entry.runId !== undefined && !steerEntryTargetsRun(entry, currentRunId)
-      if (!entry.directInputBinding && changedRun && (entry.promptCondition !== null || entry.goalContinuation !== undefined)) {
-        throw controlFailure('STALE_AGENT_SESSION', `The original delivery belongs to Run ${entry.runId}; the Session now points to Run ${currentRunId}. Inspect the original delivery before sending it to another Run.`, {
+      if (changedReactionRun || !entry.directInputBinding && changedRun && (entry.promptCondition !== null || entry.goalContinuation !== undefined)) {
+        const message = changedReactionRun ? 'This quick reply belongs to the original Run. Archive it before sending a new quick reply.'
+          : `The original delivery belongs to Run ${entry.runId}; the Session now points to Run ${currentRunId}. Inspect the original delivery before sending it to another Run.`
+        throw controlFailure('STALE_AGENT_SESSION', message, {
           detail: JSON.stringify({ queuedRunId: entry.runId, currentRunId,
-            conditionState: entry.promptCondition === undefined ? 'unknown' : 'bound' })
+            conditionState: entry.promptCondition === undefined ? 'unknown' : entry.promptCondition === null ? 'unbound' : 'bound' })
         })
       }
       manualSteerAttempts.set(attemptKey, attempt)
@@ -15256,16 +15260,30 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             (!item.directInputBinding || drain.explicitSteers.has(item.operationId) || item.freshComposerIntent && !item.inputIntakeStarted && !item.inputReceipt) &&
             !item.archived && !item.awaitingExplicitSend &&
             (!item.mainThread || drain.explicitSteers.has(item.operationId)) &&
+            (!item.reaction || item.inputIntakeStarted || currentRunId !== undefined && steerEntryTargetsRun(item, currentRunId)) &&
             ((item.mainThread || item.directInputBinding) && drain.explicitSteers.has(item.operationId) || currentRunId !== undefined && (item.runId === undefined || steerEntryTargetsRun(item, currentRunId))))
           // Explicit steer selects its exact intent, leaving queue-only work untouched. Multiple
           // explicit requests retain their author order in this one queue, including across awaits.
-          const entry = retryEntry ?? pendingEntries?.find(item => drain.explicitSteers.has(item.operationId)) ??
+          const selected = retryEntry ?? pendingEntries?.find(item => drain.explicitSteers.has(item.operationId)) ??
             pendingEntries?.find(item => item.promptCondition === null && item.execution !== undefined) ?? pendingEntries?.[0]
-          if (!entry) {
+          if (!selected) {
             if (session?.kind !== 'agent') refuseSelections('UNKNOWN_AGENT_SESSION', 'The original Agent Session disappeared before queue dispatch.')
             else refuseSelections('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived, paused or belongs to a different Run before dispatch.')
             return
           }
+          // Once the interaction clears, choose the usual controlled input on the already selected Run.
+          const reactionBinding = session?.kind === 'agent' && !session.pendingInteraction && selected.reaction &&
+            !selected.directInputBinding && !selected.inputIntakeStarted && selected.promptCondition === null
+            ? manualComposerBinding(sessionId, selected.text, selected.origin) : undefined
+          let boundReaction = selected
+          if (reactionBinding && session?.kind === 'agent') {
+            const { inputEpoch: _currentEpoch, ...binding } = reactionBinding
+            boundReaction = { ...selected, directInputControl: structuredClone(session.control),
+              directInputBinding: { ...binding, ...(selected.inputEpoch === undefined ? {} : { inputEpoch: selected.inputEpoch }) } }
+          }
+          const entry = boundReaction
+          if (entry !== selected) set(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
+            [sessionId]: current.agentSteerQueues[sessionId]!.map(item => item === selected ? entry : item) } }))
           if (entry.mainThread && entry.moteMain) {
             const target = entry.moteMain.target
             const observation = { target, operationId: entry.operationId, thread: true as const }
