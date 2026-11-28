@@ -146,6 +146,7 @@ import { sessionAgentLaunchResult } from '../shared/session-agent-launch-result.
 import { BROWSER_TRAFFIC_CHANGED_CHANNEL, NATIVE_BROWSER_VISIBILITY_CHANNEL, NATIVE_BROWSER_INPUT_CHANNEL, NATIVE_OVERLAY_WARNING_CHANNEL } from '../shared/contracts.js'
 import type { ContinuousProgressTarget } from '@agentmux/core'
 import { inspectDesktopClient, observeWorkbenchUserState, registerLoadedIdentityIpc } from './client-observation.js'
+import { nativeRuntimeRepairForWindow } from './native-runtime-repair.js'
 import { inspectNotifications, clientNotificationsPort } from './notification-observation.js'
 import { inspectMoteContext, moteContextEvidencePort } from './mote-context-observation.js'
 import { createFocusObservation } from './focus-observation.js'
@@ -1849,6 +1850,23 @@ export async function registerIpc(args: {
     (await args.runtime.callOriginalCore('local', 'runtime.owner.identity', runtimeId ? { expectedRuntimeId: runtimeId } : {}, { signal })).owner
   handleWithEvent('ui:readLocalRuntimeRecovery', () => runtimeRecovery?.observe() ?? null)
   handleWithEvent('ui:retryLocalRuntimeRecovery', async () => await runtimeRecovery?.retry(openRecoveredRuntime) ?? null)
+  const nativeRuntimeRepair = nativeRuntimeRepairForWindow(args.window, async target => {
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: defaultAgentMuxControlSocketPath() } })
+    try {
+      const { owner } = await rpc.call('runtime.owner.identity', {})
+      if (owner.availability !== 'connected' || owner.ctxmux) return false
+      const { catalog } = await rpc.call('space.inspect', { target: { regionId: target.regionId } }, {
+        runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+      })
+      return catalog.regions.some(region => region.kind === 'agent' && region.regionId === target.regionId &&
+        region.tabId === target.tabId && region.agentSessionId === target.agentSessionId &&
+        region.execution?.hostId === 'local' && (!region.execution.runtimeId || region.execution.runtimeId === owner.runtimeId))
+    } finally { await rpc.dispose() }
+  })
+  handleWithEvent('ui:readNativeRuntimeRepair', (_event, target: unknown, receiptOnly: unknown) =>
+    nativeRuntimeRepair.observe(target, receiptOnly === true))
+  handleWithEvent('ui:requestNativeRuntimeRepair', (event, target: unknown, chooseReview: unknown) => nativeRuntimeRepair.request(target, chooseReview === true,
+    () => assertAppDocumentSender(event, contents, args.appDocumentSources())))
   handleWithEvent('ui:prepareMeshIdentity', async (event, runtimeId?: string) => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     if (runtimeId !== undefined && (typeof runtimeId !== 'string' || !runtimeId.trim() || runtimeId.length > 200)) throw new Error('The original Mesh identity reference is invalid.')

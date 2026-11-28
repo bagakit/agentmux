@@ -2106,6 +2106,8 @@ export type AgentMuxDesktopApi = {
     readMeshLocalDiagnostics(): Promise<string>
     readLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
     retryLocalRuntimeRecovery(): Promise<LocalRuntimeRecoveryStatus>
+    readNativeRuntimeRepair(target: import('./native-runtime-repair').NativeRuntimeRepairTarget, receiptOnly?: boolean): Promise<import('./native-runtime-repair').NativeRuntimeRepairView | null>
+    requestNativeRuntimeRepair(target: import('./native-runtime-repair').NativeRuntimeRepairTarget, chooseReview?: boolean): Promise<import('./native-runtime-repair').NativeRuntimeRepairView | null>
     prepareMeshIdentity(runtimeId?: string): Promise<import('@agentmux/core/mesh-network').MeshOwner>
     openMeshDevice(target: import('./mesh-device-link').RemoteViewTarget): Promise<import('./mesh-device-link').RemoteViewOpeningResult | undefined>
     onMeshDeviceConnected(receive: (link: string) => void): () => void

@@ -1,0 +1,142 @@
+import { execFile } from 'node:child_process'
+import { readFile, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
+import { app, dialog, type BrowserWindow } from 'electron'
+import { defaultCtxmuxSocketPath, durableWriteFile, mintObjectId, probeSocketLiveness } from '@agentmux/core'
+import type { NativeRuntimeRepairTarget, NativeRuntimeRepairView } from '../shared/native-runtime-repair.js'
+
+const execute = promisify(execFile)
+const targetFields = ['tabId', 'regionId', 'agentSessionId'] as const
+type OriginalOperation = { operationId: string; reviewFile: string; target: NativeRuntimeRepairTarget }
+type Eligibility = Extract<NativeRuntimeRepairView, { state: 'available' | 'unavailable' }>
+type Review = { digest: string; sourceSchema: number; targetSchema: number; originalRuns: number }
+let preparing = false
+
+function parseTarget(value: unknown): NativeRuntimeRepairTarget {
+  const target = value as Partial<NativeRuntimeRepairTarget> | null
+  if (!target || typeof target !== 'object' || Object.keys(target).length !== targetFields.length ||
+    targetFields.some(field => {
+      const id = target[field]
+      return typeof id !== 'string' || id.length === 0 || id.length > 200
+    })) throw new Error('Select the original local Agent Region.')
+  return target as NativeRuntimeRepairTarget
+}
+
+function installedAppPath(): string | null {
+  if (!app.isPackaged || process.platform !== 'darwin') return null
+  const path = resolve(app.getAppPath(), '../../..')
+  return (path === join(homedir(), 'Applications', 'AgentMux.app') || path === '/Applications/AgentMux.app') &&
+    process.execPath === join(path, 'Contents', 'MacOS', 'AgentMux') ? path : null
+}
+
+async function callRepairWorker(args: string[]) {
+  const worker = join(app.getAppPath(), 'out', 'main', 'repair-installed-runtime.mjs')
+  const { stdout } = await execute(process.execPath, [worker, ...args], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, maxBuffer: 64 * 1024
+  }).catch(error => {
+    let detail
+    try { detail = JSON.parse(error.stdout).error } catch {}
+    throw new Error(typeof detail === 'string' ? detail : 'The installed Runtime maintenance worker did not confirm this request.')
+  })
+  const result = JSON.parse(stdout) as { ok: boolean; result?: unknown }
+  if (!result.ok) throw new Error('The installed Runtime maintenance worker did not confirm this request.')
+  return result.result
+}
+
+const operationPath = () => join(app.getPath('userData'), 'native-runtime-repair.json')
+
+async function readOriginalOperation(): Promise<OriginalOperation | null> {
+  let value
+  try { value = JSON.parse(await readFile(operationPath(), 'utf8')) }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+  if (!value || typeof value.operationId !== 'string' || typeof value.reviewFile !== 'string') {
+    throw new Error('The original Runtime repair reference is unreadable.')
+  }
+  return { operationId: value.operationId, reviewFile: value.reviewFile, target: parseTarget(value.target) }
+}
+
+async function observeOriginal(operation: OriginalOperation): Promise<Extract<NativeRuntimeRepairView, { state: 'operation' }>> {
+  const fallback = { state: 'operation', operationId: operation.operationId, native: 'unknown', ui: 'unknown' } as const
+  try {
+    const result = await callRepairWorker(['inspect', operation.operationId, operation.reviewFile]) as {
+      operationId?: string; status?: string; native?: { status?: string }; ui?: { status?: string }; issue?: string
+    } | null
+    if (result?.operationId !== operation.operationId) return fallback
+    const detail = typeof result.issue === 'string' ? result.issue : undefined
+    const native = result.status === 'settled' && (result.native?.status === 'committed' || result.native?.status === 'unchanged')
+      ? result.native.status : 'unknown'
+    return { ...fallback, native, ui: result.ui?.status ?? 'unknown', ...(detail ? { detail } : {}) }
+  } catch { return { ...fallback, detail: 'The original repair receipt could not be read.' } }
+}
+
+export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLocalRegion: (target: NativeRuntimeRepairTarget) => Promise<boolean>) {
+  async function eligibility(target: NativeRuntimeRepairTarget): Promise<Eligibility | null> {
+    const installation = installedAppPath()
+    if (!installation || !await originalLocalRegion(target) || await probeSocketLiveness(defaultCtxmuxSocketPath()) !== 'dead') return null
+    return await callRepairWorker(['eligibility', 'observe', installation]) as Eligibility | null
+  }
+  async function observe(input: unknown, receiptOnly = false): Promise<NativeRuntimeRepairView | null> {
+    const target = parseTarget(input)
+    if (!installedAppPath()) return null
+    const original = await readOriginalOperation()
+    if (original && targetFields.every(field => original.target[field] === target[field])) return observeOriginal(original)
+    return receiptOnly ? null : eligibility(target)
+  }
+  async function request(input: unknown, chooseReview: boolean, assertCurrent: () => void): Promise<NativeRuntimeRepairView | null> {
+    const target = parseTarget(input)
+    if (preparing) return observe(target)
+    preparing = true
+    let prepared: (Review & { reviewFile: string }) | undefined
+    let operationId: string | undefined
+    let launchRequested = false
+    try {
+      const original = await readOriginalOperation()
+      if (original) {
+        const previous = await observeOriginal(original)
+        if (previous.native === 'unknown') {
+          if (targetFields.every(field => original.target[field] === target[field])) return previous
+          throw new Error('Check the original Runtime repair before requesting another operation.')
+        }
+      }
+      const installation = installedAppPath()
+      const current = await eligibility(target)
+      if (!installation || !current) throw new Error('The original local Runtime is not eligible for cold repair now.')
+      operationId = mintObjectId()
+      let review: Review, reviewFile: string
+      if (current.state === 'available' && !chooseReview) {
+        prepared = await callRepairWorker(['prepare', operationId, installation]) as Review & { reviewFile: string }
+        review = prepared
+        reviewFile = prepared.reviewFile
+      } else {
+        const selection = await dialog.showOpenDialog(window, { title: 'Select the reviewed Runtime conversion',
+          properties: ['openFile'], filters: [{ name: 'Runtime conversion review', extensions: ['json'] }] })
+        if (selection.canceled || !selection.filePaths[0]) return null
+        assertCurrent()
+        reviewFile = await realpath(selection.filePaths[0])
+        review = await callRepairWorker(['review', operationId, reviewFile, installation]) as Review
+      }
+      assertCurrent()
+      const decision = await dialog.showMessageBox(window, { type: 'question', title: 'Repair the local Runtime',
+        message: `Convert Runtime state from schema ${review.sourceSchema} to ${review.targetSchema}?`,
+        detail: `The verified copy contains ${review.originalRuns} original Runs. AgentMux saves this workbench, keeps the original state directory and reopens the App.`,
+        buttons: ['Keep working', 'Repair and reopen'], defaultId: 0, cancelId: 0 })
+      if (decision.response !== 1) return null
+      assertCurrent()
+      if (!await eligibility(target) || installation !== installedAppPath()) throw new Error('The original Runtime changed during review. Check it again.')
+      assertCurrent()
+      await durableWriteFile(operationPath(), JSON.stringify({ target, reviewFile, operationId }), { requireDirectorySync: true })
+      launchRequested = true
+      await callRepairWorker(['launch', operationId, reviewFile, installation, review.digest])
+      return { state: 'operation', operationId, native: 'unknown', ui: 'unknown' }
+    } finally {
+      try {
+        if (prepared && operationId && !launchRequested) {
+          await callRepairWorker(['discard', operationId, prepared.reviewFile, prepared.digest])
+        }
+      } finally { preparing = false }
+    }
+  }
+  return { observe, request }
+}

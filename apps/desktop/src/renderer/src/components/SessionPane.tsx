@@ -51,6 +51,7 @@ import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ContinuitySupervisionNotice } from './ContinuitySupervisionNotice'
 import { SessionRecoveryActions } from './SessionRecoveryActions'
+import { NativeRuntimeRepairAction } from './NativeRuntimeRepairAction'
 import { unobservedRecoveryReference, rereadUnobservedSession, type RecoverySource } from '../lib/session-recovery-actions'
 import { errorIdentity, presentError } from '@agentmux/client-ui/error-presentation'
 import { AgentLifecycleFeedback } from './AgentLifecycleFeedback'
@@ -922,6 +923,9 @@ export function SessionPane({
         restore: 'Re-read this original owner. This action does not start a Run or send input.'
       } }} /> : null}
       {recoveryActions}
+      {unobservedIdentity && unobservedReference?.source?.hostId === 'local'
+        ? <NativeRuntimeRepairAction key={observationScope} tabId={unobservedIdentity.tabId}
+          regionId={unobservedIdentity.regionId} agentSessionId={unobservedIdentity.agentSessionId} /> : null}
     </> : null}</>
   }
 
@@ -1431,6 +1435,10 @@ export function SessionPane({
     ...(projectionPolicy.allowsRecovery ? { retry: () => void recover() } : {}),
     ...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})
   } : undefined
+  const nativeRepairReceipt = visible && projectionPolicy.allowsRecovery && session.kind === 'agent' &&
+    session.control.hostId === 'local' && linkOrigin.tabId && linkOrigin.regionId
+    ? <NativeRuntimeRepairAction key={`native-repair:${activitySourceKey}`} tabId={linkOrigin.tabId} regionId={linkOrigin.regionId}
+      agentSessionId={session.control.agentSessionId} receiptOnly /> : null
 
   return (
     <>
@@ -1468,6 +1476,7 @@ export function SessionPane({
       })}
       {takeoverSurface}
       {launchNotice}
+      {nativeRepairReceipt}
       {session.kind === 'agent' ? <ContinuitySupervisionNotice key={activitySourceKey} session={session} readOnly={!projectionPolicy.allowsRecovery} /> : null}
       {resumeFeedback && !terminalNoticeSurface ? <AgentLifecycleFeedback {...resumeFeedback} /> : null}
       {frontendObservationNotice}
