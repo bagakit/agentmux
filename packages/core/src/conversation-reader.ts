@@ -51,6 +51,7 @@ type Cursor = ConversationRef & { group?: { parent: string; id: string; revision
 type HistoryPosition = { position: Position; only?: HistorySource; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string; ids?: readonly string[] };
   captured?: { first: number; last: number; count: number; membership?: string; orderedMembers?: readonly number[] };
+  retiredCaptured?: { through: number; positions: readonly number[] }
   // Frozen physical membership above remains independent of the canonical
   // position and the page holding the latest known body of a repeated ID.
   versionPages?: Readonly<Record<string, string>>
@@ -63,7 +64,8 @@ type SupplementalMember = { token: string; originalRevision: string; accepted?: 
 type NativeLiveRange = { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint }
 type NativeLiveReceipt = NativeLiveRange & { members: (readonly [id: string, revision: string, replacement?: NativeLiveRange])[] }
 type CapturedLiveMember = { recordId: string; firstSequence: number; readable: boolean }
-type LoadedBatch = { rows: ConversationReadRecord[]; batch: Batch; nativePage?: NativeReadingPage; newCaptured?: CapturedLiveMember[]; orderedCaptured?: true;
+type LoadedBatch = { rows: ConversationReadRecord[]; batch: Batch; nativePage?: NativeReadingPage; newCaptured?: CapturedLiveMember[];
+  capturedMembership?: HistoryPosition['captured']; retiredCaptured?: HistoryPosition['retiredCaptured'];
   supplementalRecords?: Readonly<Record<string, string>>; supplementalUpdates?: AgentSessionHistoryItem[] }
 /** Live originals one span holds per source; bounds the forward re-read that recovers them. */
 const LIVE_SPAN_RECORDS = 100
@@ -335,6 +337,19 @@ function capturedRows(ref: ConversationRef, epoch: string, record: CapturedVersi
   return record.item === null ? [] : [row(ref, { kind: 'captured', item: record.item }, order, record.revision)]
 }
 
+function capturedPageMembership(ref: ConversationRef, page: CapturedConversationPage): HistoryPosition['captured'] {
+  if (!page.records.length) return
+  const members = page.records.map(record => [conversationRecordId({ ...ref,
+    source: { kind: 'captured', recordId: capturedRecordId(record) } }), record.firstSequence] as const)
+  const positions = members.map(([, position]) => position)
+  return {
+    ...(page.nextOrderBefore !== undefined
+      ? { first: positions.at(-1)!, last: positions[0]!, orderedMembers: positions }
+      : { first: Math.min(...positions), last: Math.max(...positions) }),
+    count: members.length, membership: hash(JSON.stringify(members)),
+  }
+}
+
 function historyContinues(position: Position, source: ConversationSourceRef['kind']) {
   return source === 'native' && position.native !== null ||
     source === 'captured' && !!position.capturedCut && position.capturedBefore !== null
@@ -388,7 +403,8 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       after.unavailable = [...(after.unavailable ?? []).filter(value => value.source.kind !== 'native'), failure]
     }
   }
-  let orderedCaptured = false
+  let capturedMembership: HistoryPosition['captured']
+  let retiredCaptured: HistoryPosition['retiredCaptured']
   const captured = state.scope.sources.find(source => source.kind === 'captured')
   if (captured && state.position.capturedCut && state.position.capturedBefore !== null) {
     try {
@@ -400,7 +416,9 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
         ...(order ? { order: { through: state.position.capturedCut.sequence, before: order } } : before === undefined ? {} : { beforeFirstSequence: before }), limit })
       capturedBodyGap = capturedBodyGaps(page.records)[0]
       rows.push(...page.records.flatMap(record => capturedRows(ref, page.stream.epoch, record)))
-      orderedCaptured = page.nextOrderBefore !== undefined
+      capturedMembership = capturedPageMembership(ref, page)
+      if (capturedBodyGap) retiredCaptured = { through: page.stream.sequence,
+        positions: page.records.flatMap(record => 'item' in record && record.item === null ? [record.firstSequence] : []) }
       if (page.nextOrderBefore) {
         after.capturedOrderBefore = page.nextOrderBefore
         delete after.capturedBefore
@@ -431,7 +449,8 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
     const unresolved = current.source.kind === 'native-unavailable' || current.source.kind === 'captured' && !state.position.capturedCut
     if (unresolved && !current.gaps.length) coverage[index] = unresolvedSourceCoverage(current.source)
   }
-  return { rows, ...(nativePage ? { nativePage } : {}), ...(orderedCaptured ? { orderedCaptured: true } : {}), batch: { index: 0, offset: 0, after, coverage, end: checkpoint,
+  return { rows, ...(nativePage ? { nativePage } : {}), ...(capturedMembership ? { capturedMembership } : {}),
+    ...(retiredCaptured ? { retiredCaptured } : {}), batch: { index: 0, offset: 0, after, coverage, end: checkpoint,
     ...(capturedBodyGap ? { capturedBodyGap } : {}),
     more: state.scope.sources.some(source => historyContinues(after, source.kind)) } }
 }
@@ -444,7 +463,8 @@ function joinOpening(ref: ConversationRef, pages: readonly OpeningPage[], pendin
   const after = { ...(native?.loaded.batch.after ?? { native: null }), ...(capture?.loaded.batch.after ?? { capturedBefore: null }) }
   const coverage = scope.sources.map(source => pages.find(page => page.source === source)?.loaded.batch.coverage[0] ?? initialCoverage(source))
   const loaded: LoadedBatch = { ...(native?.loaded.nativePage ? { nativePage: native.loaded.nativePage } : {}),
-    ...(capture?.loaded.orderedCaptured ? { orderedCaptured: true } : {}),
+    ...(capture?.loaded.capturedMembership ? { capturedMembership: capture.loaded.capturedMembership } : {}),
+    ...(capture?.loaded.retiredCaptured ? { retiredCaptured: capture.loaded.retiredCaptured } : {}),
     rows: pages.flatMap(page => page.loaded.rows), batch: { index: 0, offset: 0, after, end: checkpoint, coverage,
       more: pages.some(page => page.loaded.batch.more), ...(capture?.loaded.batch.capturedBodyGap ? { capturedBodyGap: capture.loaded.batch.capturedBodyGap } : {}) } }
   return { scope, checkpoint, position, loaded }
@@ -1030,19 +1050,16 @@ function acceptedCapturedSequence(frontier: ConversationFrontier, position: Posi
 function acceptHistoryPosition(previousPosition: HistoryPosition | undefined, loaded: LoadedBatch, position: Position,
   checkpoint: ConversationFrontier, limit: number, scope: ConversationFrontier['scope'], only?: HistorySource): HistoryPosition {
   const page = loaded.nativePage
-  const native = loaded.rows.filter(row => row.original.kind === 'native'), captured = loaded.rows.filter(row => row.order.kind === 'captured-stream')
+  const native = loaded.rows.filter(row => row.original.kind === 'native')
   if (previousPosition?.native) for (const row of native) if (row.order.kind === 'native-page') row.order = { ...row.order, pageWitness: previousPosition.native.witness }
-  const capturedPositions = captured.flatMap(row => row.order.kind === 'captured-stream' ? [row.order.firstSequence] : [])
   const observed: HistoryPosition = { ...(only ? { only } : {}), position: { ...position, ...(page?.replayCursor ? { native: page.replayCursor } : {}) },
     after: loaded.batch.after, checkpoint: loaded.batch.end ?? checkpoint, limit,
     more: only ? scope.sources.some(source => historyContinues(loaded.batch.after, source.kind)) : loaded.batch.more,
     ...(native.length && native[0]!.order.kind === 'native-page' ? { native: { witness: native[0]!.order.pageWitness!,
       first: native[0]!.id, last: native.at(-1)!.id, count: native.length, ids: native.map(row => row.reference!.source.recordId),
       membership: hash(JSON.stringify(native.map(row => [row.id, row.revision]))) } } : {}),
-    ...(capturedPositions.length ? { captured: { ...(loaded.orderedCaptured
-      ? { first: capturedPositions.at(-1)!, last: capturedPositions[0]!, orderedMembers: capturedPositions }
-      : { first: Math.min(...capturedPositions), last: Math.max(...capturedPositions) }), count: captured.length,
-      membership: hash(JSON.stringify(captured.map((row, index) => [row.id, capturedPositions[index]]))) } } : {}),
+    ...(loaded.capturedMembership ? { captured: loaded.capturedMembership } : {}),
+    ...(loaded.retiredCaptured ? { retiredCaptured: loaded.retiredCaptured } : {}),
     ...(page?.supplementalRecords ? { supplemental: supplementalMembers(native, page.supplementalRecords) } : {}),
     ...(page && !page.replayCursor && position.native === undefined ? { head: { page, rows: native } } : {}) }
   if (previousPosition) {
@@ -1055,6 +1072,10 @@ function acceptHistoryPosition(previousPosition: HistoryPosition | undefined, lo
       previousPosition.after.capturedBefore !== observed.after.capturedBefore || !same(previousPosition.after.capturedOrderBefore, observed.after.capturedOrderBefore) ||
       !same(previousPosition.after.capturedCut, observed.after.capturedCut))
     if (nativeChanged || capturedChanged) return fail('The original page no longer has its accepted record boundaries. Its displayed originals remain available.')
+    if (!unavailable('captured') && !same(previousPosition.retiredCaptured, observed.retiredCaptured)) {
+      const { retiredCaptured: _oldBodyCut, ...original } = previousPosition
+      return observed.retiredCaptured ? { ...original, retiredCaptured: observed.retiredCaptured } : original
+    }
   }
   return previousPosition ?? observed
 }
@@ -1079,7 +1100,8 @@ function retainedHistoryPage(latest: Snapshot, position: HistoryPosition, curren
     coverage: coverage.map(source => source.current === 'unavailable' ? source : { ...source, readExtent: { through: 'accepted-records' } }) } }
 }
 /** Original accepted page adjacency, never timestamps or opaque-cursor ordering. */
-function historyNavigation(rows: readonly ConversationReadRecord[], history: readonly HistoryPosition[], coverage: readonly ConversationSourceCoverage[] = [], attempt?: Cursor) {
+function historyNavigation(rows: readonly ConversationReadRecord[], history: readonly HistoryPosition[], frontier: ConversationFrontier,
+  coverage: readonly ConversationSourceCoverage[], attempt?: Cursor) {
   // One short-lived inventory of the bounded accepted frame. Original page
   // adjacency metadata never causes a rescan of every row for every old page.
   const native = new Map<string, Set<string>>(), captured: number[] = []
@@ -1093,16 +1115,23 @@ function historyNavigation(rows: readonly ConversationReadRecord[], history: rea
   const capturedAvailable = new Set(captured)
   const lower = (value: number) => { let from = 0, to = captured.length; while (from < to) { const mid = (from + to) >>> 1; if (captured[mid]! < value) from = mid + 1; else to = mid }; return from }
   const nativeBoundary = (page: HistoryPosition) => page.moved ?? page.native
-  const present = history.map(page => {
+  const capturedCut = frontier.cuts.find(cut => cut.kind === 'captured')
+  const capturedAttempt = attempt?.sourcePages?.captured ?? (attempt?.availableSource === 'native' ? undefined : attempt?.pageIndex)
+  const present = history.map((page, index) => {
     const boundary = nativeBoundary(page)
     const ids = page.native ? native.get(page.native.witness) : undefined
     const ordered = page.captured?.orderedMembers
     const from = page.captured && !ordered ? lower(page.captured.first) : 0, to = page.captured && !ordered ? lower(page.captured.last + 1) : 0
+    const visible = ordered ? ordered.filter(position => capturedAvailable.has(position)).length : to - from
+    // A physically read retired header consumes its original boundary while this page is in the window.
+    const witness = page.retiredCaptured
+    const retired = witness && capturedCut?.kind === 'captured' && capturedCut.sequence === witness.through &&
+      (visible || capturedAttempt === index) ? witness.positions : undefined
     return {
       native: boundary?.first && boundary.last ? { count: ids?.size ?? 0, earlier: !ids?.has(boundary.first), newer: !ids?.has(boundary.last) } : null,
-      captured: page.captured ? ordered ? { count: ordered.filter(position => capturedAvailable.has(position)).length,
-        earlier: !capturedAvailable.has(page.captured.first), newer: !capturedAvailable.has(page.captured.last) }
-        : { count: to - from, earlier: captured[from] !== page.captured.first, newer: captured[to - 1] !== page.captured.last } : null
+      captured: page.captured ? { count: visible || retired?.length || 0,
+        earlier: !capturedAvailable.has(page.captured.first) && !retired?.includes(page.captured.first),
+        newer: !capturedAvailable.has(page.captured.last) && !retired?.includes(page.captured.last) } : null
     }
   })
   // Skip positions without this source's original contribution. A surviving
@@ -1521,7 +1550,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       }
       if (unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event exceeds its wire assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
       if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows.filter(isCompleteConversationRecord)); projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits, noticeOrigins) }
-      const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }, navigation = historyNavigation(rows, history, loaded.batch.coverage, mode === 'inspect' ? state : undefined)
+      const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }, navigation = historyNavigation(rows, history, frontier, loaded.batch.coverage, mode === 'inspect' ? state : undefined)
       if (navigation.older === null) outside.older = null
       if (navigation.newer === null) outside.newer = null
       snapshot = { rows, batch, ...(late && pending ? { completesOpening: pending } : {}), ...(relocated?.size ? { relocations: relocated } : {}), units: projected.units.reverse(), coverage: projected.coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), order: projected.order, navigation,

@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { advanceCapturedOrder, capturedOrderCut, selectCapturedOrder, type CapturedOrderPosition } from './captured-history-order.js'
+import { advanceCapturedOrder, capturedOrderCut, retainCapturedOrderFact, selectCapturedOrder, type CapturedOrderPosition } from './captured-history-order.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -174,17 +174,19 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const itemJson = encodeCapturedDirectoryItem(db, id, stream.epoch, item);
   // Free eligible overflow pages before allocating the replacement. The original
   // write transaction rolls the retirement back if the replacement cannot commit.
-  if (head && retirementAfter !== undefined && head.sequence > retirementAfter)
+  const retire = head && retirementAfter !== undefined && head.sequence > retirementAfter &&
+    retainCapturedOrderFact(db, id, stream.epoch, head.sequence, head.firstSequence, head.item)
+  if (retire) {
     db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(id, stream.epoch, head.sequence);
+  }
   db.prepare('INSERT INTO captured_record_versions VALUES (?,?,?,?,?,?,?)')
     .run(id, stream.epoch, sequence, recordId, itemRevision, revision, itemJson);
   db.prepare(`INSERT INTO captured_record_heads VALUES (?,?,?,?,?,?,?) ON CONFLICT(session_id,epoch,record_id)
   DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
-  if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item,
-    head && retirementAfter !== undefined && head.sequence > retirementAfter ? head.sequence : undefined)
+  if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item, retire ? head.sequence : undefined)
   afterCommit?.(() => advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item))
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };

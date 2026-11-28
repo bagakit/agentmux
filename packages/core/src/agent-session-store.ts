@@ -3764,7 +3764,8 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       if (result.recordDeletion!.phase === 'complete') return
       // Only known Session-owned indexed tables. Remaining original rows are the work queue;
       // no count scan, cursor ledger, file action or cross-target rewrite is needed.
-      for (const table of ['captured_process_headers', 'captured_record_versions', 'captured_record_heads', 'captured_input_pending',
+      for (const table of ['captured_order_members', 'captured_order_cuts', 'captured_retired_order',
+        'captured_process_headers', 'captured_record_versions', 'captured_record_heads', 'captured_input_pending',
         'captured_input_projection', 'captured_streams', 'prompt_admissions', 'future_intents']) {
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
         const deleted = this.db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE session_id=? LIMIT 128)`).run(id)
