@@ -17,6 +17,7 @@ export type CapturedOrderMember = {
   recorded_at: number | null
 }
 type OrderKey = Pick<CapturedOrderMember, 'lane' | 'position' | 'first_sequence'>
+export type CapturedOrderInsertion = { member: CapturedOrderMember; replace?: OrderKey | undefined }
 type Floor = readonly [position: number, firstSequence: number]
 type Ref = CapturedOrderRoot | Draft
 type Draft = { member: CapturedOrderMember; left: Ref; right: Ref; height: number }
@@ -64,6 +65,16 @@ export class CapturedOrderTree {
   }
 
   insert(root: CapturedOrderRoot, member: CapturedOrderMember, replace?: OrderKey): number {
+    return this.persist(this.insertDraft(root, { member, replace }))!
+  }
+
+  insertBatch(root: CapturedOrderRoot, changes: readonly CapturedOrderInsertion[]): CapturedOrderRoot {
+    let draft: Ref = root
+    for (const change of changes) draft = this.insertDraft(draft, change)
+    return this.persist(draft)
+  }
+
+  private insertDraft(root: Ref, { member, replace }: CapturedOrderInsertion): Ref {
     const insertAt = (ref: Ref): Ref => {
       if (ref === null) return { member, left: null, right: null, height: 1 }
       const node = this.node(ref)
@@ -78,10 +89,10 @@ export class CapturedOrderTree {
     }
     const remaining = replace ? this.remove(root, replace) : root
     if (replace && remaining === root) throw new Error('The original captured sort key to replace is unavailable.')
-    return this.persist(insertAt(remaining))!
+    return insertAt(remaining)
   }
 
-  private remove(root: CapturedOrderRoot, key: OrderKey): Ref {
+  private remove(root: Ref, key: OrderKey): Ref {
     const removeMinimum = (node: Draft): { member: CapturedOrderMember; rest: Ref } => {
       if (node.left === null) return { member: node.member, rest: node.right }
       const { member, rest } = removeMinimum(this.node(node.left))

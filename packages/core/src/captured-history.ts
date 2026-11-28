@@ -5,7 +5,7 @@ import { AgentMuxError } from './errors.js';
 import { CONVERSATION_DEFAULT_READ_BYTES } from './conversation-changes.js'
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { CAPTURE_ORDER_UNAVAILABLE, canRetireCapturedVersion, capturedOrderCut, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
+import { CAPTURE_ORDER_UNAVAILABLE, canRetireCapturedVersion, capturedOrderCut, hasCapturedOrderSeed, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -56,10 +56,10 @@ export type CapturedProcessRepair = (epoch: string, version: CapturedProcessVers
 
 // Only the original ordered read supplies these times, including for a retired body.
 export const capturedOrderTimes = Symbol('capturedOrderTimes')
-export const capturedOrderPending = Symbol('capturedOrderPending')
+export const capturedOrderWork = Symbol('capturedOrderWork')
 export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'> & {
   [capturedOrderTimes]?: ReadonlyMap<number, number | null>
-  [capturedOrderPending]?: true
+  [capturedOrderWork]?: 'pending' | 'cleanup'
   records: ConversationVersion[]
 }
 
@@ -373,10 +373,11 @@ export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit
   let orderPending = false;
   try {
     const index = capturedOrderCut(db, id, original)
-    orderPending = index !== undefined && index.indexed_through < original.sequence
+    orderPending = original.sequence > 0 && (!index || index.indexed_through < original.sequence)
     if (index && !orderPending) {
       const read = processDetails === 'deferred' ? readCapturedProcessPage : readCapturedPage
-      return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }, maxBytes, repair) };
+      const page = read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }, maxBytes, repair);
+      return { page: hasCapturedOrderSeed(db, id, original) ? { ...page, [capturedOrderWork]: 'cleanup' } : page };
     }
   } catch (error) {
     if (!(error instanceof AgentMuxError) || error.code !== CAPTURE_ORDER_UNAVAILABLE)
@@ -391,7 +392,7 @@ export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit
   try {
     const records = first ? [first, ...rows.slice(1, limit).map(read)] : [];
     const page = capturedPage(id, stream, records, rows.length > limit, false);
-    return { page: orderPending ? { ...page, [capturedOrderPending]: true } : page };
+    return { page: orderPending ? { ...page, [capturedOrderWork]: 'pending' } : page };
   } catch (error) {
     return { stream, error };
   }

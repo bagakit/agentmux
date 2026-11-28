@@ -5,7 +5,7 @@ import { conversationProcessWitness, deferConversationProcessRecord, isCompleteC
 import { mintObjectId } from './object-id.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
-import { capturedBodyGaps, capturedOrderPending, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
+import { capturedBodyGaps, capturedOrderWork, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
 import { CAPTURE_ORDER_UNAVAILABLE, type CapturedOrderPosition } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputAdoptionEdges,
@@ -548,7 +548,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       current.earlier = page.more ? 'more' : page.stream.origin === 'beginning' ? 'complete' : 'unknown-before'
       current.readExtent = { through: String(page.stream.sequence) }
       coverage[coverage.findIndex(value => value.source.kind === 'captured')] = current
-      capturedOrderUnconfirmed = capturedOpening?.page[capturedOrderPending]
+      capturedOrderUnconfirmed = capturedOpening?.page[capturedOrderWork] === 'pending' ? true : undefined
       const unread = page.records.flatMap((record, index) => {
         if ('bodyBytes' in record) return [record.firstSequence]
         if (!('item' in record) || record.item !== null) return []

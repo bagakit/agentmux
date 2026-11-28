@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { configureSessionDatabase } from './agent-session-database.js'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
-import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderMember, type CapturedOrderRoot } from './captured-order-tree.js'
+import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderInsertion, type CapturedOrderMember, type CapturedOrderRoot } from './captured-order-tree.js'
 import type { AgentTimelineItem } from './types.js'
 
 /** The lower bound consumed from each original stream, newest first. */
@@ -122,6 +122,12 @@ function publishRoot(db: DatabaseSync, id: string, epoch: string, through: numbe
   if (Number(written.changes) !== 1) throw failure()
 }
 
+function publishBaseline(db: DatabaseSync, id: string, stream: Capture, root: CapturedOrderRoot): void {
+  publishRoot(db, id, stream.epoch, stream.sequence, root)
+  const written = db.prepare('INSERT INTO captured_order_cuts VALUES (?,?,?,?)').run(id, stream.epoch, stream.sequence, stream.sequence)
+  if (Number(written.changes) !== 1) throw failure()
+}
+
 function advanceCoverage(db: DatabaseSync, id: string, epoch: string, cut: IndexCut, through: number): void {
   if (through === cut.indexed_through) return
   const written = db.prepare('UPDATE captured_order_cuts SET indexed_through=? WHERE session_id=? AND epoch=? AND baseline=?')
@@ -164,9 +170,7 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
     members.push(member(String(head.record_id), first, order))
   }
   if (!members.length && stream.sequence > 0) throw failure()
-  publishRoot(db, id, stream.epoch, stream.sequence, tree.rebuild(members))
-  const written = db.prepare('INSERT INTO captured_order_cuts VALUES (?,?,?,?)').run(id, stream.epoch, stream.sequence, stream.sequence)
-  if (Number(written.changes) !== 1) throw failure()
+  publishBaseline(db, id, stream, tree.rebuild(members))
 }
 
 // Replay only the original versions between the last confirmed root and this operation's cut.
@@ -179,6 +183,7 @@ function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, exi
     .iterate(id, stream.epoch, existing.indexed_through, stream.sequence)
   const priorVersion = db.prepare(`SELECT sequence,revision,record_id,item_json FROM captured_record_versions
     WHERE session_id=? AND epoch=? AND record_id=? AND sequence<? ORDER BY sequence DESC LIMIT 1`)
+  const remember = witnessWriter(db)
   let confirmed = existing.indexed_through
   let unknownOrder = false
   for (const version of missing) {
@@ -191,6 +196,7 @@ function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, exi
     if (first !== sequence && !prior) throw failure()
     const previous = prior && orderOfVersion(db, prior, id, stream.epoch, first)
     if (!order || (prior && !previous)) { unknownOrder = true; break }
+    remember(id, stream.epoch, sequence, recordId, String(version.revision), order)
     const next = changeMember(tree, root, recordId, first, order, previous)
     publishRoot(db, id, stream.epoch, sequence, next)
     root = next
@@ -243,13 +249,145 @@ export type CapturedOrderMaintenance = {
 // suffix proof, bounded per write so a large backlog cannot occupy the writer indefinitely.
 const MAX_ORDER_CATCH_UP = 64
 
+const seedSchema = `
+ CREATE TABLE IF NOT EXISTS captured_order_seeds (
+  session_id TEXT NOT NULL, epoch TEXT NOT NULL, scanned INTEGER NOT NULL, root_id INTEGER, finished INTEGER NOT NULL,
+  PRIMARY KEY(session_id,epoch),
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS captured_order_seed_members (
+  session_id TEXT NOT NULL, epoch TEXT NOT NULL, first_sequence INTEGER NOT NULL, sequence INTEGER NOT NULL,
+  PRIMARY KEY(session_id,epoch,first_sequence),
+  FOREIGN KEY(session_id) REFERENCES captured_streams(session_id) ON DELETE CASCADE) WITHOUT ROWID;`
+
+// Read at most one original interval inside each write transaction. A version
+// skipped because it was replaced has a successor in a later interval. A
+// head already inserted can also change between intervals, including through
+// a writer without this index. Keep its staged key to replace exactly once.
+type OrderSeed = { scanned: number; root_id: CapturedOrderRoot; finished: number }
+
+function readOrderSeed(db: DatabaseSync, id: string, stream: Capture): OrderSeed | undefined {
+  return db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_seeds'").get()
+    ? db.prepare('SELECT scanned,root_id,finished FROM captured_order_seeds WHERE session_id=? AND epoch=?').get(id, stream.epoch) as OrderSeed | undefined
+    : undefined
+}
+
+export function hasCapturedOrderSeed(db: DatabaseSync, id: string, stream: Capture): boolean {
+  try { return readOrderSeed(db, id, stream) !== undefined }
+  catch (cause) {
+    process.emitWarning(`Captured ordering cleanup state could not be read: ${String(cause)}`, { code: CAPTURE_ORDER_UNAVAILABLE })
+    return false
+  }
+}
+
+function continueOrderSeed(db: DatabaseSync, id: string, stream: Capture, seed: OrderSeed | undefined): boolean {
+  if (!seed) db.exec(seedSchema)
+  const scanned = seed?.scanned ?? 0
+  const through = Math.min(scanned + MAX_ORDER_CATCH_UP, stream.sequence)
+  const versions = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,h.latest_sequence,
+    CASE WHEN v.sequence=h.latest_sequence THEN json_extract(v.item_json,'$.id','$.agentSessionId','$.createdAt','$.inputOrigin') END AS facts
+    FROM captured_record_versions v LEFT JOIN captured_record_heads h
+      ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
+    WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
+  const prior = db.prepare(`SELECT w.lane,w.position,w.recorded_at AS recordedAt FROM captured_order_seed_members m
+    JOIN captured_order_witnesses w USING (session_id,epoch,sequence)
+    WHERE m.session_id=? AND m.epoch=? AND m.first_sequence=?`)
+  const stage = db.prepare(`INSERT INTO captured_order_seed_members VALUES (?,?,?,?)
+    ON CONFLICT(session_id,epoch,first_sequence) DO UPDATE SET sequence=excluded.sequence`)
+  const remember = witnessWriter(db)
+  const tree = new CapturedOrderTree(db, id, stream.epoch)
+  const changes: CapturedOrderInsertion[] = []
+  let confirmed = scanned
+  for (const version of versions.iterate(id, stream.epoch, scanned, through)) {
+    const sequence = ++confirmed, first = version.first_sequence, latest = version.latest_sequence
+    if (version.sequence !== sequence || typeof first !== 'number' || first < 1 || first > sequence ||
+      typeof latest !== 'number' || latest < sequence || latest > stream.sequence) throw failure()
+    if (latest !== sequence) continue
+    const [recordId, sessionId, createdAt, inputOrigin] = JSON.parse(String(version.facts))
+    if (recordId !== version.record_id || sessionId !== id) throw failure()
+    const fact = orderOf({ createdAt, inputOrigin }, first)
+    const previous = prior.get(id, stream.epoch, first) as OrderFact | undefined
+    const replace = previous && (previous.lane !== fact.lane || previous.position !== fact.position)
+      ? member(recordId, first, previous) : undefined
+    changes.push({ member: member(recordId, first, fact), replace })
+    remember(id, stream.epoch, sequence, recordId, String(version.revision), fact)
+    if (Number(stage.run(id, stream.epoch, first, sequence).changes) !== 1) throw failure()
+  }
+  if (confirmed !== through) throw failure()
+  const root = tree.insertBatch(seed?.root_id ?? null, changes)
+  const finished = through === stream.sequence
+  const written = db.prepare(`INSERT INTO captured_order_seeds VALUES (?,?,?,?,?)
+    ON CONFLICT(session_id,epoch) DO UPDATE SET scanned=excluded.scanned,root_id=excluded.root_id,finished=excluded.finished`)
+    .run(id, stream.epoch, through, root, Number(finished))
+  if (Number(written.changes) !== 1) throw failure()
+  if (!finished) return false
+  if (root === null) throw failure()
+  publishBaseline(db, id, stream, root)
+  return true
+}
+
+function cleanOrderSeed(db: DatabaseSync, id: string, stream: Capture): boolean {
+  db.prepare('UPDATE captured_order_seeds SET finished=1 WHERE session_id=? AND epoch=? AND finished=0').run(id, stream.epoch)
+  const removed = db.prepare(`DELETE FROM captured_order_seed_members WHERE session_id=? AND epoch=? AND first_sequence IN (
+    SELECT first_sequence FROM captured_order_seed_members WHERE session_id=? AND epoch=? ORDER BY first_sequence LIMIT ?)`)
+    .run(id, stream.epoch, id, stream.epoch, MAX_ORDER_CATCH_UP)
+  if (Number(removed.changes) === MAX_ORDER_CATCH_UP) return true
+  db.prepare('DELETE FROM captured_order_seeds WHERE session_id=? AND epoch=?').run(id, stream.epoch)
+  return false
+}
+
+/** Advance the optional original order without holding the foreground behind a full stream. */
+export function prepareCapturedOrder(db: DatabaseSync, id: string): { ready: boolean; pending: boolean } {
+  configureSessionDatabase(db)
+  db.exec('BEGIN IMMEDIATE')
+  const stream = db.prepare("SELECT epoch,sequence FROM captured_streams WHERE session_id=? AND state='ready'").get(id) as Capture | undefined
+  let ready = false, pending = false
+  if (stream && stream.sequence > 0) {
+    const cut = capturedOrderCut(db, id, stream)
+    const seed = readOrderSeed(db, id, stream)
+    ready = cut?.indexed_through === stream.sequence
+    if (seed && (ready || seed.finished)) {
+      pending = cleanOrderSeed(db, id, stream) || !ready
+    } else if (seed) {
+      ready = continueOrderSeed(db, id, stream, seed)
+      pending = true
+    } else if (!cut && stream.sequence <= MAX_ORDER_CATCH_UP) {
+      db.exec(orderingSchema)
+      seedCurrentOrder(db, new CapturedOrderTree(db, id, stream.epoch), id, stream)
+      ready = true
+    } else if (!cut) {
+      db.exec(orderingSchema)
+      ready = continueOrderSeed(db, id, stream, undefined)
+      pending = true
+    } else if (!ready) {
+      const sequence = Math.min(stream.sequence, cut.indexed_through + MAX_ORDER_CATCH_UP)
+      const root = rootAt(db, id, stream.epoch, cut.indexed_through)
+      const unknown = catchUpCapturedOrder(db, id, { epoch: stream.epoch, sequence }, cut,
+        new CapturedOrderTree(db, id, stream.epoch), root)
+      // An old writer can have retired an uncovered body. Its latest head can
+      // still be ordered without promoting any of the uncovered old cuts.
+      if (unknown) {
+        db.exec(seedSchema)
+        const written = db.prepare('INSERT INTO captured_order_seeds VALUES (?,?,0,NULL,0)').run(id, stream.epoch)
+        if (Number(written.changes) !== 1) throw failure()
+      }
+      ready = !unknown && sequence === stream.sequence
+      pending = unknown || !ready
+    }
+  }
+  db.exec('COMMIT')
+  return { ready, pending }
+}
+
 /** The original writer calls this under its lock, after the captured write is durable. */
 export function advanceCapturedOrder(db: DatabaseSync, { id, stream, version, change }: CapturedOrderMaintenance,
   withProjection: (write: (projection: DatabaseSync) => void) => void): void {
   const through = stream.sequence + (change ? 1 : 0)
   try {
     const cut = capturedOrderCut(db, id, stream)
-    if (!cut) return
+    if (!cut) {
+      if (through === 1 && change) withProjection(projection => { prepareCapturedOrder(projection, id) })
+      return
+    }
     if (cut.indexed_through > through) throw failure()
     const needsWitness = change !== undefined || !hasCurrentWitness(db, id, stream.epoch, version)
     if (cut.indexed_through === through && !needsWitness) return

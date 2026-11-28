@@ -62,10 +62,10 @@ import { continuityExecutorEntries } from './agent-session-recovery/executor.js'
 import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } from './types.js'
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
-import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
+import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, capturedOrderWork, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
   readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedProcessVersion, type CapturedMaintenance } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
-import { advanceCapturedOrder } from './captured-history-order.js'
+import { advanceCapturedOrder, CAPTURE_ORDER_UNAVAILABLE, prepareCapturedOrder } from './captured-history-order.js'
 import {
   normalizeAgentTimelineMutation
 } from './session-timeline.js'
@@ -3037,6 +3037,7 @@ function sessionRuns(...values: Array<AgentMuxStoredAgentSession | null>): Agent
 }
 
 export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore {
+  private readonly preparingCapturedOrder = new Set<string>()
   async initializeRuntimeAddress(original: (freshId: string, originalIncarnation: string | null) => Promise<SessionRuntimeAddress>): Promise<SessionRuntimeAddress> {
     const saved = await inspectSessionRuntimeBinding(this.path)
     if (saved?.address) return saved.address
@@ -4532,10 +4533,33 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   async [readCapturedHistoryOpening](agentSessionId: string, limit: number, processDetails?: 'deferred', maxBytes?: number): Promise<CapturedHistoryOpening> {
-    const { value: opening, gaps } = processDetails
-      ? await this.readProcessProjection(agentSessionId, (db, repair) => readCapturedOpening(db, agentSessionId, limit, processDetails, maxBytes, repair))
-      : await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit));
+    const read = (db: DatabaseSync, repair?: CapturedProcessRepair) => readCapturedOpening(db, agentSessionId, limit, processDetails, maxBytes, repair);
+    const open = () => processDetails ? this.readProcessProjection(agentSessionId, read) : this.readPreparedCaptured(agentSessionId, read);
+    let { value: opening, gaps } = await open();
+    if ('page' in opening && !this.preparingCapturedOrder.has(agentSessionId)) {
+      const work = opening.page[capturedOrderWork];
+      const prepared = work === 'pending' ? this.advanceOpeningOrder(agentSessionId) : undefined;
+      if (work === 'cleanup' || prepared?.pending) this.continueOpeningOrder(agentSessionId);
+      if (prepared?.ready) ({ value: opening, gaps } = await open());
+    }
     return this.qualifyCapturedOpening(opening, gaps);
+  }
+
+  private advanceOpeningOrder(id: string): ReturnType<typeof prepareCapturedOrder> | undefined {
+    let prepared: ReturnType<typeof prepareCapturedOrder> | undefined;
+    try { this.withCapturedProjection(db => { prepared = prepareCapturedOrder(db, id); }); }
+    catch (cause) {
+      process.emitWarning(`Captured ordering preparation failed: ${String(cause)}`, { code: CAPTURE_ORDER_UNAVAILABLE });
+    }
+    return prepared;
+  }
+
+  private continueOpeningOrder(id: string): void {
+    this.preparingCapturedOrder.add(id);
+    setImmediate(() => {
+      if (this.advanceOpeningOrder(id)?.pending) this.continueOpeningOrder(id);
+      else this.preparingCapturedOrder.delete(id);
+    }).unref();
   }
 
   private qualifyCapturedOpening(opening: CapturedHistoryOpening, gaps: AgentCapturedTimelinePage['stream']['gaps']): CapturedHistoryOpening {
