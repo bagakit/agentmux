@@ -12,7 +12,7 @@ import { MOTE_SOUL_PATH, PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, isMoteNewTarg
 import { homeZoneId, originalTopicAddress, spatialSources } from '../../../shared/space-addresses'
 import { api } from '../lib/api'
 import { useScratchTopics } from '../hooks/useScratchTopics'
-import { scratchMoteTopics, scratchTopicKind } from '../lib/scratch-topic-snapshots'
+import { scratchMoteTopics, scratchTopicKind, scratchTopicsForWorkspace } from '../lib/scratch-topic-snapshots'
 import { keepPmoTeamsTopicFloatingPreview, leavePmoTeamsTopicFloatingPreview, pinPmoTeamsTopicFloating,
   createPmoTeamsTopicTargetSelector, requestPmoTeamsTopicFloatingClose, requestPmoTeamsTopicFloatingOpen, PMO_FLOATING_TAB_SLOT_PREFIX,
   readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState, pmoTeamsTopicFloatingTargetTopicId,
@@ -35,7 +35,8 @@ import { StatusDot } from './StatusDot'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { topicSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object-appearance'
 import { useMoteWorkfaceScope, type MoteWorkfaceScope } from '../lib/mote-workface'
-import { openMoteMaterial } from '../lib/mote-materials-actions'
+import { confirmedMoteDestination, openMoteMaterial } from '../lib/mote-materials-actions'
+import { fileExplorerContains } from '../lib/file-explorer-scope'
 import { SpaceIconPicker } from './SpaceIconPicker'
 import { MoteRenameDialog } from './MoteRenameDialog'
 import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
@@ -131,6 +132,10 @@ function moteRailSession(primary: { hostId: string; sessionId: string } | undefi
   return primary ? JSON.stringify([primary.hostId, primary.sessionId]) : null
 }
 
+type MoteSpaceFile = { scope: MoteWorkfaceScope; path: string }
+type MoteSpaceAction = 'space' | 'persona' | MoteSpaceFile
+type OpenMoteSpace = (topicId?: string, tabId?: string, action?: MoteSpaceAction) => Promise<WorkbenchProjectionSelection | undefined>
+
 function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput, onLatest }: {
   onLatest(key: string, at: number): void
   id: string; name: string; primary: { hostId: string; sessionId: string } | undefined; emptyLabel: string; needsInput: boolean
@@ -197,7 +202,7 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
   onSelect(topicId: string, tabId: string | undefined): void
   onIdentity(anchor: HTMLButtonElement | null): void
   onArchive(topic: ScratchTopicSnapshot, archived: boolean): Promise<boolean>; pending: string | null; container(): HTMLElement | null; currentTopicId: string
-  onRename(topic: ScratchTopicSnapshot): void; onAvatar(target: SpaceIconTarget): void; onOpenSpace(topicId: string, tabId: string | undefined, intent?: 'space' | 'persona'): void
+  onRename(topic: ScratchTopicSnapshot): void; onAvatar(target: SpaceIconTarget): void; onOpenSpace: OpenMoteSpace
 }) {
   const recent = useAppStore(state => state.recentMoteAgents[topic.id])
   const previewId = useId()
@@ -245,7 +250,8 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
   const restoring = Boolean(pendingPrimary || tabId && (!tab || !region || region.kind === 'agent' && !session))
   const choice = <div className="mote-chooser__row" data-mote-row={topic.id}>
     <MoteProfilePopover workspaceId={SCRATCH_WORKSPACE_ID} topicId={topic.id} reference={fileReference}
-      active onReferenceSelect={onReferenceSelect} avatar={{ label: topic.title, content: <>
+      active onReferenceSelect={onReferenceSelect} onOpenInSpace={(scope, path) => onOpenSpace(scope.topic.id, tabId, { scope, path })}
+      avatar={{ label: topic.title, content: <>
         <SpaceObjectIcon kind={iconTarget?.kind ?? 'mote'} name={topic.title} manualIcon={manualIcon}
           moteSessionId={region?.kind === 'agent' ? region.sessionId : undefined} moteHostId={workspace?.hostId}
           moteAvailability={(!tabId || region?.kind === 'launcher') && !retainedPrimaryBot ? 'no-agent' : 'restoring'}
@@ -328,7 +334,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
   railMode: 'cards' | 'avatars'; onToggleMode(): void
   onSelect(topicId: string, tabId: string | undefined): void; onClose(): void
   onArchive(topic: ScratchTopicSnapshot, archived: boolean): Promise<boolean>; pending: string | null; container(): HTMLElement | null
-  onRename(topic: ScratchTopicSnapshot): void; onAvatar(target: SpaceIconTarget): void; onOpenMoteSpace(topicId: string, tabId: string | undefined, intent?: 'space' | 'persona'): void
+  onRename(topic: ScratchTopicSnapshot): void; onAvatar(target: SpaceIconTarget): void; onOpenMoteSpace: OpenMoteSpace
 }) {
   const [showArchived, setShowArchived] = useState(false)
   const [organizationIntent, setOrganizationIntent] = useState<MoteInboxGroupEditorIntent | null>(null)
@@ -853,8 +859,9 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     setFloating({ targetTabId: tabId, reference, targetAgent: undefined })
   }, [projectionState, setFloating, floating, reportError, topics])
   const close = useCallback(() => { endResize(false); spaceActionRef.current?.abort(); requestPmoTeamsTopicFloatingClose() }, [endResize])
-  const openSpace = useCallback((topicId = target.topicId, tabId = topicId === target.topicId ? target.tabId : undefined, action: 'space' | 'persona' = 'space') => {
+  const openSpace = useCallback<OpenMoteSpace>((topicId = target.topicId, tabId = topicId === target.topicId ? target.tabId : undefined, action = 'space') => {
     spaceActionRef.current?.abort()
+    const material = typeof action === 'object' ? action : null
     const workspace = useAppStore.getState().config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
     const projection = projectionState?.projection
     const zoneId = projection?.entity.kind === 'zone' ? projection.entity.zoneId : undefined
@@ -876,9 +883,22 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     let destination: WorkbenchProjectionSelection | null = null
     let destinationSpaceId: string | null = null
     let destinationZoneId: string | null = null
-    let personaScope: MoteWorkfaceScope | null = null
+    let fileToOpen: MoteSpaceFile | null = null
     const opening = (async () => {
       const before = useAppStore.getState()
+      if (material) {
+        const { scope, path } = material
+        const currentFloat = readPmoTeamsTopicFloatingState() ?? floating
+        const sameMote = pmoTeamsTopicFloatingTargetTopicId(currentFloat, before.tabs) === topicId
+        const layout = before.layouts[scope.workspace.id]
+        // An empty selection alone does not establish that the original Mote has no members.
+        if (tabId || sameMote && (currentFloat.targetTabId !== null || currentFloat.reference || currentFloat.targetAgent || currentFloat.agentTarget) ||
+          topicId === PMO_TEAMS_TOPIC_ID && primaryMoteHasBot(before) || scope.issue || scope.topic.id !== topicId ||
+          !fileExplorerContains(scope.rootPath, path, scope.workspace.path) ||
+          !layout || !confirmedMoteDestination(before, scope, { displayWorkspaceId: scope.workspace.id, groupId: layout.activeGroupId }, true)) {
+          throw new Error('The exact original Mote file location is unconfirmed. Choose its confirmed discussion or Space and retry opening the file.')
+        }
+      }
       if (tabId) {
         const tab = before.tabs[tabId]
         const selected = topicId === target.topicId && tabId === target.tabId
@@ -907,13 +927,17 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       }
       if (captured) operation = startContextOperation({ ...captured,
         reference: capturedContextReference(destination) }, 'open-space')
-      const topic = tabId ? topics?.find(topic => topic.id === topicId) : await api.scratch.ensureMote(SCRATCH_WORKSPACE_ID, topicId)
+      const topic = material ? scratchTopicsForWorkspace(before.scratchTopicSnapshots, workspace)?.find(topic => topic.id === topicId)
+        : tabId ? topics?.find(topic => topic.id === topicId) : await api.scratch.ensureMote(SCRATCH_WORKSPACE_ID, topicId)
       if (controller.signal.aborted) return false
       if (!topic) throw new Error('The original Mote directory is still being confirmed')
+      if (material && (topic.quickMode?.status === 'unconfirmed' ||
+        topic.quickMode?.status === 'saved' && topic.quickMode.defaults.conversation))
+        throw new Error('The original Mote may still have a saved discussion location. Open the file from its confirmed Space location.')
       if (action === 'persona') {
         const rootPath = workspace ? scratchTopicLogicalPath(workspace, topic) : null
         if (!workspace || rootPath === null) throw new Error('The original persona directory is unconfirmed. Its files and workface are kept; retry Edit persona after directory discovery.')
-        personaScope = { workspace, topic, rootPath }
+        fileToOpen = { scope: { workspace, topic, rootPath }, path: `${rootPath}/${MOTE_SOUL_PATH}` }
       }
       const current = useAppStore.getState()
       if (!current.config) throw new Error('The Workspace is still restoring')
@@ -922,6 +946,15 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       const zone = space && sources.zones.find(zone => zone.zoneId === homeZoneId(space.spaceId) && zone.workspaceId === SCRATCH_WORKSPACE_ID &&
         sources.bindings.some(binding => binding.zoneId === zone.zoneId && binding.spaceId === space.spaceId))
       if (!space || !zone) throw new Error('The original Mote Space is not available')
+      if (material) {
+        const { scope } = material
+        const address = originalTopicAddress(scope.workspace, scope.topic, current.spaceZoneBindings)
+        if (!workspace || topic.readError || topic.directoryPath !== scope.topic.directoryPath ||
+          scratchTopicLogicalPath(workspace, topic) !== scope.rootPath || space.kind !== 'mote' ||
+          address?.spaceId !== space.spaceId || address.zoneId !== zone.zoneId)
+          throw new Error('The original Mote file resource changed. Close and reopen its Profile to confirm the location.')
+        fileToOpen = material
+      }
       destinationSpaceId = space.spaceId
       destinationZoneId = zone.zoneId
       const receipt = await current.executeControl({ schemaVersion: 5, requestId: mintObjectId(), operation: 'focus',
@@ -929,6 +962,12 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       if (receipt.operation !== 'focus') throw new Error('The original Mote Space focus was not confirmed')
       if (!['applied', 'unchanged'].includes(receipt.navigation.state))
         throw new Error(receipt.issues[0]?.message ?? 'The original Mote Space could not be selected')
+      if (material && !controller.signal.aborted) {
+        const { mainSurface, activeWorkspaceId, workbenchSpaceSelection: choice } = useAppStore.getState()
+        if (mainSurface !== 'workbench' || activeWorkspaceId !== material.scope.workspace.id || choice?.workspaceId !== activeWorkspaceId ||
+          choice.topicId !== topicId || choice.spaceId !== space.spaceId || choice.zoneId !== zone.zoneId || choice.tabId || choice.regionId)
+          throw new Error('The original Mote Space did not confirm an empty workface. Choose its exact location and retry opening the file.')
+      }
       return true
     })()
     const navigation = useAppStore.getState()
@@ -962,7 +1001,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     })
     const cancelInput = () => controller.abort()
     const inputEvents = ['pointerdown', 'keydown', 'input'] as const
-    if (action === 'persona') for (const event of inputEvents) document.addEventListener(event, cancelInput, true)
+    if (action !== 'space') for (const event of inputEvents) document.addEventListener(event, cancelInput, true)
     const disposeNavigation = () => {
       unsubscribe(); unsubscribeFloating(); controller.signal.removeEventListener('abort', disposeNavigation)
       for (const event of inputEvents) document.removeEventListener(event, cancelInput, true)
@@ -971,24 +1010,27 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     controller.signal.addEventListener('abort', cancelObservation, { once: true })
     if (controller.signal.aborted) disposeNavigation()
     else controller.signal.addEventListener('abort', disposeNavigation, { once: true })
-    void opening.then(async opened => {
+    return opening.then(async opened => {
       if (opened && controller === spaceActionRef.current && !controller.signal.aborted) {
         if (operation) settleContextOperation(operation, 'confirmed', null)
-        if (action === 'persona' && personaScope) {
+        let file: WorkbenchProjectionSelection | undefined
+        if (fileToOpen) {
           // The confirmed Space action hands this same intent to the original
           // File owner. Its own listeners now protect the exact File receipt.
           controller.signal.removeEventListener('abort', cancelObservation)
           disposeNavigation()
           try {
-            const file = await openMoteMaterial(personaScope, `${personaScope.rootPath}/${MOTE_SOUL_PATH}`, { signal: controller.signal })
+            file = await openMoteMaterial(fileToOpen.scope, fileToOpen.path, { signal: controller.signal })
             if (!file || controller !== spaceActionRef.current || controller.signal.aborted) return
           } catch (error) {
             if (controller === spaceActionRef.current && !controller.signal.aborted) reportError(error, {
-              kind: 'indeterminate', summary: 'The original persona file could not be opened. Its Space and existing work are kept; retry Edit persona.' })
+              kind: 'indeterminate', summary: material ? 'The original Mote file could not be opened. Its Space and existing work are kept; retry opening the file.'
+                : 'The original persona file could not be opened. Its Space and existing work are kept; retry Edit persona.' })
             return
           }
         }
         requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
+        return file
       }
     }).catch(error => {
       if (controller === spaceActionRef.current && !controller.signal.aborted) {
@@ -997,9 +1039,11 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
           settleContextOperation(operation, 'unconfirmed', {
             target: operation.target, step: 'open-space', cause: presentError(error), observedAt: Date.now() })
         }
-        if (!captured || topicId !== target.topicId || tabId !== target.tabId) reportError(error, {
-          kind: 'indeterminate', summary: '未能打开 ' + (topics?.find(topic => topic.id === topicId)?.title ?? '这位 Mote') + ' 的 Space。原工作面保留。' })
+        if (material || !captured || topicId !== target.topicId || tabId !== target.tabId) reportError(error, {
+          kind: 'indeterminate', summary: material ? 'The original Mote file location could not be confirmed. Its Space and existing work are kept.'
+            : '未能打开 ' + (topics?.find(topic => topic.id === topicId)?.title ?? '这位 Mote') + ' 的 Space。原工作面保留。' })
       }
+      return undefined
     }).finally(() => { controller.signal.removeEventListener('abort', cancelObservation); disposeNavigation() })
   }, [target.topicId, target.tabId, floating.reference, projectionState, topics, reportError])
 
@@ -1097,7 +1141,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
           setFloating({ targetTabId: reference.tabId, reference, agentTarget: floating.agentTarget,
             targetAgent: { hostId: session.control.hostId, sessionId: session.control.agentSessionId, presentationSessionId: session.id } })
         }} /> : <MoteProfilePopover workspaceId={SCRATCH_WORKSPACE_ID} topicId={target.topicId} reference={floating.reference}
-        active={readingMote} onReferenceSelect={selectFileReference}>{profileTrigger =>
+        active={readingMote} onReferenceSelect={selectFileReference} onOpenInSpace={(scope, path) => openSpace(scope.topic.id, undefined, { scope, path })}>{profileTrigger =>
       !target.tabId && discussionChoices.length === 0 && !motes.some(topic => topic.id === target.topicId) ?
         <div role="status" className="workbench-restore-notice" data-workbench-pending-owner>Original Mote retained · Topic directory is still being confirmed</div> :
         <MoteWorkface workspaceId={SCRATCH_WORKSPACE_ID} topicId={target.topicId} floating visible={readingMote} recoverOnOpen={readingMote && floating.open && !target.identityIssue} reference={floating.reference} conversationEntry={target.identityIssue ? undefined : floating.conversationEntry} memberEntry={floating.open && !target.identityIssue && floating.conversationIntent === 'member'}

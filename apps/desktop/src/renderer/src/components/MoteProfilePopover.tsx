@@ -13,9 +13,10 @@ const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 /** The same Profile is accessible from the header and roster without moving the conversation. */
-export function MoteProfilePopover({ workspaceId, topicId, reference, active, onReferenceSelect, children, avatar }: {
+export function MoteProfilePopover({ workspaceId, topicId, reference, active, onReferenceSelect, onOpenInSpace, children, avatar }: {
   workspaceId: string; topicId: string; reference?: WorkbenchProjectionSelection | null | undefined; active: boolean
   onReferenceSelect(topicId: string, reference: WorkbenchProjectionSelection): void
+  onOpenInSpace?(scope: MoteWorkfaceScope, path: string): Promise<unknown>
   children?(trigger: ReactNode): ReactNode
   avatar?: { label: string; content: ReactNode }
 }) {
@@ -54,7 +55,7 @@ export function MoteProfilePopover({ workspaceId, topicId, reference, active, on
         <Dialog.Close className="icon-button mote-profile-popover__close" aria-label="Close Mote profile" title="Close profile"><ThemeActionCloseIcon size={14} /></Dialog.Close>
         {scope?.issue ? <p role="status" className="mote-details__hint">{scope.issue}</p> : null}
         {scope ? <SpaceContentPresentationContext.Provider value={null}><MoteDetailsPanel key={owner.topicId} scope={scope} reference={owner.reference} active={active && open && !scope.issue}
-          onOpenPath={materials.open} /></SpaceContentPresentationContext.Provider>
+          onOpenPath={path => !owner.reference && onOpenInSpace ? onOpenInSpace(scope, path) : materials.open(path)} /></SpaceContentPresentationContext.Provider>
           : <p role="status" className="mote-details__hint">The original Mote profile is being read. Your conversation stays available.</p>}
       </Dialog.Content>
     </DocumentOverlayPortal>
