@@ -13,7 +13,8 @@
     "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts",
     "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
     "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
-    "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts"
+    "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts",
+    "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,20 +22,23 @@
       "wire-budget",
       "input-image-io",
       "input-entity-adoption",
-      "mesh-domain-independent-reads"
+      "mesh-domain-independent-reads",
+      "independent-live-conversation"
     ],
     "fluency": [
       "exact-frontstage-response",
       "local-input-reader-isolation",
-      "mesh-domain-adoption-and-recovery"
+      "mesh-domain-adoption-and-recovery",
+      "independent-live-conversation"
     ],
     "disk": [
       "persistent-write-cost",
       "mesh-domain-adoption-and-recovery"
     ],
     "memory": [
-      "reader-release"
+      "reader-release",
+      "independent-live-conversation"
     ]
   },
-  "revision": "8c695fe94dfe099482e2d1581eab29f656f5b6d600d4c719e1824a2fca7eb35d"
+  "revision": "4b57845d1acfc576c3575489655316a76303b950c44f472f494799504c9df6af"
 }
