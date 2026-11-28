@@ -12,6 +12,7 @@ import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, MAX_AGENT_STEER_QUEUE_ENTRIES, executorDetectionKey } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { isMacPlatform } from '../src/renderer/src/lib/host-platform'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 
@@ -23,6 +24,13 @@ const selectedFileReferences = (draft: string) => parseComposerDraft(draft).flat
 async function retryFeedback() {
   const button = document.querySelector<HTMLButtonElement>(retry)
   expect(button).not.toBeNull(); await act(async () => button!.click())
+}
+
+async function pasteImage(bytes: Uint8Array<ArrayBuffer>) {
+  const file = new File([bytes], 'paste.png', { type: 'image/png' })
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }], getData: () => '' } })
+  await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
 }
 
 it('keeps file errors next to the Session draft, retries, and appends every chosen file to the latest draft', async () => {
@@ -49,10 +57,7 @@ it('pasted-image failures are visible locally and retry the same image without l
   const save = vi.spyOn(api.ui, 'savePastedImage').mockRejectedValueOnce(new Error('Disk full')).mockResolvedValueOnce(source)
   const retain = vi.spyOn(api.ui, 'retainInputImage').mockResolvedValue({ upload, observation: 'confirmed' })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  const file = new File([bytes], 'paste.png', { type: 'image/png' })
-  const event = new Event('paste', { bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }], getData: () => '' } })
-  await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
+  await pasteImage(bytes)
   await vi.waitFor(() => expect(failure()?.textContent).toContain('Disk full'))
   expect(dom.draft()).toBe('Keep my draft')
   expect(useAppStore.getState().error).toBeNull()
@@ -65,6 +70,58 @@ it('pasted-image failures are visible locally and retry the same image without l
   expect(input.text).toContain('@' + source)
   expect(input.inputImages).toMatchObject([{ upload }])
   expect(failure()).toBeNull()
+})
+
+it.each(['send', 'queue'] as const)('keeps the current draft and its preparing image together on %s', async action => {
+  const sid = `preparing-image-${action}`
+  const runId = `run-${sid}`
+  const bytes = new Uint8Array([1, 2, 3])
+  const path = _hygiene_fixturePath('repo/preparing.png')
+  const save = Promise.withResolvers<string>()
+  const upload = { hostId: 'local', agentSessionId: sid, expectedRun: { runId },
+    operationId: 'preparing-image', name: 'image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+  const retain = Promise.withResolvers<{ upload: typeof upload; observation: 'confirmed' }>()
+  const original = composerSession(sid)
+  const session = action === 'send' ? original : { ...original, status: { ...original.status, state: 'working' as const } }
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: { [sid]: 'Keep my draft' } })
+  vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
+  const uploaded = vi.spyOn(api.ui, 'retainInputImage').mockReturnValue(retain.promise)
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
+  vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (_c, _t, id) => promptCarrierWaiting(sid, runId, id))
+  const flush = vi.spyOn(useAppStore.getState(), 'flushAgentSteerQueue')
+  if (action === 'queue') flush.mockResolvedValue(undefined)
+  await dom.render(<AgentSessionComposer sessionId={sid} />)
+  const send = () => action === 'send' ? dom.click('.composer-send') : act(async () => {
+    dom.container.querySelector('.tiptap')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+  await pasteImage(bytes)
+  expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toContain('Preparing image attachment')
+  await send()
+  expect(dom.draft(sid)).toBe('Keep my draft')
+  expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues[sid]).toBeUndefined()
+
+  await act(async () => save.resolve(path))
+  await vi.waitFor(() => expect(uploaded).toHaveBeenCalledOnce())
+  await send()
+  expect(dom.draft(sid)).toBe('Keep my draft')
+  expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues[sid]).toBeUndefined()
+
+  await act(async () => retain.resolve({ upload, observation: 'confirmed' }))
+  expect(expandComposerInput(dom.draft(sid)!).inputImages).toMatchObject([{ upload }])
+  expect(submit).not.toHaveBeenCalled()
+  await send()
+  if (action === 'send') {
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce())
+    expect(submit.mock.calls[0]?.[1]).toContain('Keep my draft')
+    expect(submit.mock.calls[0]?.[1]).toContain(path)
+  } else {
+    expect(useAppStore.getState().agentSteerQueues[sid]).toMatchObject([{ inputImages: [{ upload }] }])
+    expect(submit).not.toHaveBeenCalled()
+  }
+  expect(dom.draft(sid)).toBeUndefined()
 })
 
 it('capture failure stays local, can fail repeatedly, and cancellation preserves the draft', async () => {
@@ -139,6 +196,30 @@ async function launcher() {
   await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   expect(dom.container.querySelector('.tiptap[contenteditable="true"]')).not.toBeNull()
 }
+
+it('keeps the Launcher draft with its preparing image on mouse and keyboard launch', async () => {
+  const path = _hygiene_fixturePath('repo/launcher.png')
+  const save = Promise.withResolvers<string>()
+  vi.spyOn(api.ui, 'savePastedImage').mockReturnValue(save.promise)
+  const launch = vi.fn(async (..._args: unknown[]) => null)
+  useAppStore.setState({ launchAgent: launch })
+  await launcher()
+  await pasteImage(new Uint8Array([1, 2, 3]))
+  expect(dom.container.querySelector('.composer-paste-progress')?.textContent).toContain('Preparing image attachment')
+  await dom.click('.launcher-launch-button')
+  await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(new KeyboardEvent('keydown',
+    { key: 'Enter', ctrlKey: !isMacPlatform(), metaKey: isMacPlatform(), bubbles: true, cancelable: true })))
+  expect(launch).not.toHaveBeenCalled()
+  expect(dom.draft('region')).toBe('Launch draft')
+
+  await act(async () => save.resolve(path))
+  expect(dom.draft('region')).toContain(path)
+  expect(launch).not.toHaveBeenCalled()
+  await dom.click('.launcher-launch-button')
+  expect(launch).toHaveBeenCalledOnce()
+  expect(launch.mock.calls[0]?.[1]).toContain(path)
+  expect(launch.mock.calls[0]?.[1]).toContain('Launch draft')
+})
 it('Launcher exposes usable tools without a dead layout toggle; multi-selection keeps all files and intervening edits', async () => {
   let resolve!: (paths: string[]) => void
   vi.spyOn(api.ui, 'chooseFiles').mockImplementationOnce(() => new Promise((done) => { resolve = done }))
