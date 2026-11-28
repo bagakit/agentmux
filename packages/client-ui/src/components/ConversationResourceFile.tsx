@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryContentPart } from '@agentmux/core'
+import { ConversationFileBadge } from './ConversationFileBadge.js'
+import { getExtension } from '../theme/file-type-icons.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ContentCopyButton } from './ContentCopyButton.js'
 import type { ConversationHistoryResourceReader, ConversationNativeResourceRecord } from './ConversationResourceImage.js'
@@ -20,7 +22,7 @@ export function ConversationResourceFile({ active = true, part, partIndex, recor
   const latest = useRef({ owner, active }); latest.current = { owner, active }
   const mounted = useRef(true), pending = useRef<AbortController | null>(null), objectUrl = useRef<string | null>(null)
   const revokeTask = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [state, setState] = useState<{ owner: object; loading?: boolean; error?: string; label?: string; metadata?: string } | null>(null)
+  const [state, setState] = useState<{ owner: object; loading?: boolean; error?: string; label?: string; byteLength?: number; mimeType?: string } | null>(null)
   const current = state?.owner === owner ? state : null
   function releaseUrl() {
     if (revokeTask.current !== null) { clearTimeout(revokeTask.current); revokeTask.current = null }
@@ -63,24 +65,33 @@ export function ConversationResourceFile({ active = true, part, partIndex, recor
         // Let the browser consume its click before releasing our bytes. This is not a save receipt.
         revokeTask.current = setTimeout(releaseUrl, 0)
       }
-      setState({ owner, ...(name === undefined ? {} : { label: name }), metadata: `${result.byteLength.toLocaleString()} bytes · ${result.mimeType}` })
+      setState({ owner, ...(name === undefined ? {} : { label: name }), byteLength: result.byteLength, mimeType: result.mimeType })
     } catch (failure) {
       if (isCurrent()) { releaseUrl(); setState({ owner, error: failure instanceof Error ? failure.message : 'The recorded file could not be prepared. Retry.' }) }
     } finally { if (pending.current === controller) pending.current = null }
   }
   const name = current?.label ?? originalLabel
+  const format = name?.trim() ? getExtension(name) : ''
+  const size = current?.byteLength
+  const description = name?.trim() ? (format && format.length <= 8 ? format.toUpperCase() : 'File') : 'Original name unavailable'
+  const sizeLabel = size === undefined ? null : size < 1024 ? `${size} B`
+    : size < 1048576 ? `${+(size / 1024).toFixed(1)} KB` : `${+(size / 1048576).toFixed(1)} MB`
+  const action = current?.loading ? 'Preparing file…' : current?.error ? 'Retry download' : 'Download file'
   return <div className="conversation-resource-file" aria-busy={Boolean(current?.loading)}>
-    <SemanticIcon name="file.generic" size={18} className="conversation-resource-file__icon" aria-hidden="true" />
+    <ConversationFileBadge name={name} />
     <div className="conversation-resource-file__body">
-      <span className="conversation-resource-file__name">{name?.trim() ? name : 'Attachment'}</span>
-      <span className="conversation-resource-file__metadata">{[name?.trim() ? null : 'Original name unavailable', current?.metadata ?? (name?.trim() ? 'Recorded file' : null)].filter(Boolean).join(' · ')}</span>
-      <details className="conversation-resource-file__reference"><summary>Reference</summary>
-        <ContentCopyButton text={part.reference} identity={owner} label="Copy file reference" />
-      </details>
+      <bdi className="conversation-resource-file__name">{name?.trim() ? name : 'Attachment'}</bdi>
+      <div className="conversation-resource-file__metadata">
+        <span>{[description, sizeLabel].filter(Boolean).join(' · ')}</span>
+        <details className="conversation-resource-file__reference"><summary>Details</summary>
+          {size !== undefined && <div>{size.toLocaleString()} bytes · {current?.mimeType}</div>}
+          <ContentCopyButton text={part.reference} identity={owner} label="Copy file reference" actionLabel="Copy reference" />
+        </details>
+      </div>
     </div>
-    {record && readResource ? <button type="button" className="conversation-resource-file__download" disabled={!active || current?.loading} onClick={() => { void download() }}>
-      <SemanticIcon name={current?.loading ? 'status.loading' : 'action.download'} size={14} aria-hidden="true" />
-      {current?.loading ? 'Preparing file…' : current?.error ? 'Retry download' : 'Download file'}
+    {record && readResource ? <button type="button" className="conversation-resource-file__download" disabled={!active || current?.loading} title={action} data-retry={Boolean(current?.error)} aria-label={name?.trim() ? `${action}: ${name}` : action} onClick={() => { void download() }}>
+      <SemanticIcon name={current?.loading ? 'status.loading' : 'action.download'} size={16} aria-hidden="true" />
+      <span>{action}</span>
     </button> : null}
     {current?.error || !record || !readResource ? <p className="conversation-resource-file__error" role="alert">{current?.error ?? 'File reading is unavailable here. Its original reference is kept.'}</p> : null}
   </div>
