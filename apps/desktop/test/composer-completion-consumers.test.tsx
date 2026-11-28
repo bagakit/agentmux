@@ -3,6 +3,8 @@ import { fixturePath as _historyFixturePath } from "../../../test/fixture-values
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { defineAgentProvider } from '../../../packages/core/src/agent-provider'
+import { createCodexProvider } from '../../../packages/core/src/providers/codex'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
@@ -14,6 +16,9 @@ import * as speakerMetadata from '../src/renderer/src/lib/conversation-sender-de
 import { expandSemanticReferences, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 
+const provider = createCodexProvider(defineAgentProvider).catalog
+const catalog = [{ ...provider, composer: { skillRoots: provider.composer?.skillRoots ?? [],
+  commands: [{ text: '/context', description: 'Provider context command' }] } }]
 const dom = composerDOM()
 const editor = () => dom.container.querySelector<HTMLElement & { editor: Editor }>('[role="textbox"]')!.editor
 const wait = async (assert: () => void) => { await vi.waitFor(async () => { await act(async () => {}); assert() }) }
@@ -35,7 +40,7 @@ beforeEach(() => {
   vi.spyOn(useAppStore.getState(), 'releaseWarmTerminal').mockResolvedValue(undefined)
   vi.spyOn(useAppStore.getState(), 'detectExecutors').mockResolvedValue(undefined)
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value() {} })
-  useAppStore.setState({ providerCatalog: [{ id: 'codex', label: 'Codex', composer: { commands: [{ text: '/context', description: 'Provider context command' }] } }] as never,
+  useAppStore.setState({ providerCatalog: catalog, providerCatalogsByHost: { local: catalog },
     sessions: [composerSession(), composerSession('peer-one'), composerSession('peer-two')],
     agentNames: { 'peer-one': 'Review Agent', 'peer-two': 'Review Agent' }, agentComposerDrafts: { 'agent-1': '' }, timelines: {},
     config: { ...composerConfig, composerShortcuts: [{ id: 'shortcut', keyword: 'brief', label: 'Write a brief', body: 'Exact original prompt' }] } })
