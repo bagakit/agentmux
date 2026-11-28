@@ -206,7 +206,13 @@ export function BrowserOperationStatus({
     (operation ? terminal && operation.browserId === browserId &&
       (latestRun.operationIds.at(-1) === operation.id || (latestRun.operationIds.length === 0 && operation.startedAt < latestRun.startedAt))
       : control?.owner === 'human') ? latestRun : null
-  const phase = !currentDetails ? 'unknown' : taskRun ? taskRun.status === 'waiting-human' ? 'human' : 'waiting' : operation
+  // A linked Agent can change after the last operation. Its result belongs only to history.
+  const linked = control?.agent
+  const previous = terminal && linked && control?.activeOperationId === null && operation.operator.id !== linked.agentSessionId
+    ? operation : null
+  const history = previous ? ['Last operation: ' + previous.operator.name, phaseLabel(previous.phase),
+    currentTarget(previous) ?? previous.summary].filter(Boolean).join(' · ') : null
+  const phase = !currentDetails ? 'unknown' : taskRun ? taskRun.status === 'waiting-human' ? 'human' : 'waiting' : operation && !previous
     ? !terminal && control?.owner === 'human' ? 'human' : operation.phase
     : control?.owner === 'human' || (control?.owner === 'agent' && control.activeOperationId === null) ? 'idle' : 'unknown'
   const step = controlled && !terminal && operation ? lastRunningStep(operation) : undefined
@@ -223,9 +229,9 @@ export function BrowserOperationStatus({
   const taskProgress = taskRun && taskVersion ? [checkpoint?.label,
     taskRun.nextStep < taskVersion.steps.length ? `Next step ${taskRun.nextStep + 1}` : 'Review final checkpoint'].filter(Boolean).join(' · ') : null
   const target = !currentDetails ? null : taskTitle ? [taskTitle, taskProgress].filter(Boolean).join(' · ')
-    : operation ? currentTarget(operation) ?? operation.summary : null
-  const identity = currentDetails ? operation?.operator.name : undefined
-  const description = [identity, label, terminal ? control?.owner === 'human' ? 'You have control'
+    : operation && !previous ? currentTarget(operation) ?? operation.summary : null
+  const identity = currentDetails && !previous ? operation?.operator.name : undefined
+  const description = [identity, label, terminal && !previous ? control?.owner === 'human' ? 'You have control'
     : control?.owner === 'agent' ? 'Agent retains control' : null : null, target].filter(Boolean).join(' · ')
   const phaseCue = action?.short ?? (phase === 'running' ? 'Operating' : phase === 'waiting' ? 'Waiting' : phase === 'preparing' ? 'Preparing'
     : phase === 'human' ? 'Your turn' : phase === 'completed' ? 'Done' : phase === 'failed' ? 'Failed' : phase === 'stopped' ? 'Stopped'
@@ -236,7 +242,6 @@ export function BrowserOperationStatus({
   const canCreateAgent = control?.owner === 'human' && control.agent === null
   const canReturnControl = control?.owner === 'human' && control.agent !== undefined && control.agent !== null
   const associationUnknown = control !== undefined && control.agent === undefined
-  const linked = control?.agent
   const linkedObservationUnknown = Boolean(linked && (!associatedAgent || associatedAgent.runUnobserved || associatedAgent.processState === undefined))
   const linkedEnded = !associatedAgent?.runUnobserved && (associatedAgent?.processState === 'exited' || associatedAgent?.processState === 'interrupted')
   const linkedName = linked ? associatedAgent?.name : undefined
@@ -248,16 +253,17 @@ export function BrowserOperationStatus({
   const returnLabel = linkedName ? `Return to ${linkedName}` : 'Return to Agent'
   const giveLabel = soleAgent ? `Give to ${soleAgent.name}` : 'Choose Agent…'
   const providerId = currentDetails ? operatorProviderId ?? operation?.operator.providerId : undefined
-  const showsOperation = Boolean(currentDetails && operation && (browserId === undefined || operation.browserId === browserId))
+  const showsOperation = Boolean(!previous && currentDetails && operation && (browserId === undefined || operation.browserId === browserId))
   const presenceProviderId = showsOperation ? providerId : associatedAgent?.providerId
-  const presenceName = showsOperation ? operation?.operator.name : linkedName
+  const presenceName = showsOperation ? operation?.operator.name : linkedName ?? linked?.agentSessionId
   const presenceAppearance = showsOperation ? operatorAppearance : associatedAgent?.appearance
   const executorId = showsOperation ? operatorExecutorId : associatedAgent?.executorId
   const presenceState = showsOperation ? operatorState : associatedAgent?.state
   const hasIdentity = Boolean(presenceName && presenceProviderId && executorId)
-  const cue = phaseCue ?? (associationUnknown || linkedObservationUnknown ? 'Unconfirmed' : null)
+  const cue = previous && linkedObservationUnknown && !taskRun ? 'Unconfirmed'
+    : phaseCue ?? (associationUnknown || linkedObservationUnknown ? 'Unconfirmed' : null)
   const presenceDescription = [description, linkedName ? `Linked Agent: ${linkedName} · ${associatedAgent?.status}` : associationUnknown ? 'Agent association unconfirmed' : null,
-    linkedObservationUnknown ? 'Linked Agent observation unconfirmed' : null].filter(Boolean).join(' · ')
+    linkedObservationUnknown ? 'Linked Agent observation unconfirmed' : null, history].filter(Boolean).join(' · ')
   const phaseGlyph = phase === 'idle' ? <ThemeObjectHistoryIcon size={14} aria-hidden="true" />
     : phase === 'unknown' ? <ThemeStatusWarningIcon size={14} aria-hidden="true" />
     : action ? <SemanticIcon name={action.icon} size={13} /> : <PhaseGlyph phase={phase} current={Boolean(controlled && !terminal)} />
@@ -288,6 +294,7 @@ export function BrowserOperationStatus({
               {linked ? <small>Linked to {linkedName ?? linked.agentSessionId} · {associatedAgent?.status ?? 'Current Session observation unconfirmed'} · {linked.hostId}</small> : null}
               {associationUnknown ? <small>Agent association unconfirmed. Choose who should use this page; existing opinions keep their original recipient.</small> : null}
               {candidatesUnconfirmed ? <small>Some Agents in this Tab are still being observed. Check their original Core connection; their Sessions are kept.</small> : null}
+              {history ? <small>{history}</small> : null}
               {identity && (linked ? !linkedName || operation?.operator.id !== linked.agentSessionId : taskTitle) ? <small>Operation by {identity}</small> : null}
               {target && !taskTitle ? <small>{target}</small> : null}
               {canCreateAgent && creationDescription ? <small>New Agent: {creationDescription}</small> : null}
