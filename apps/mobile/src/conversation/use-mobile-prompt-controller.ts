@@ -17,15 +17,14 @@ import type { MobileTextDraft } from './mote-composer'
 import { useMobileWebDispatchedOperations, useMobileWebUpdatePendingAction } from '../mobile-web/update-safety'
 import { getDeviceWorkface } from '../recovery/device-workface'
 import { sameMotePreferencesTarget, sameMoteQuickDefaults } from '@agentmux/core/mote-preferences'
-import { agentPromptSubmissionOutcome } from '@agentmux/core/mote-dialogue'
-import { parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueInputInspection } from '@agentmux/core/mote-dialogue'
+import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt, parseMoteDialogueResult, sameMoteDialogue, type MoteDialogueInputInspection } from '@agentmux/core/mote-dialogue'
 import { inspectMobileMoteMain, submitMobileMoteMain, type MobileMoteMainInput, type MobileMoteRolloverQuery } from './mote-main-input'
 
 class MainPromptNotApplied extends Error {}
 
 /** Decide from the original attempt and Core receipt whether only a read is justified. */
 export function originalMainQuestionNotStarted(original: PromptAttempt): boolean {
-  return original.inputRequested === false && Boolean(original.mainThread || original.moteMain && original.explicit === true &&
+  return original.retryThreadRecovery === true && Boolean(original.mainThread) || original.inputRequested === false && Boolean(original.mainThread || original.moteMain && original.explicit === true &&
     original.runId === null && !original.request && !original.manualInput && !original.inputReceipt)
 }
 
@@ -264,10 +263,10 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     map.set(textKey, ''); textDraft?.notify()
     return true
   }
-  const confirmPrompt = (key: string, original: PromptAttempt) => {
+  const confirmPrompt = (key: string, original: PromptAttempt, message?: string) => {
     if (!mounted.current || attempts.current.get(key) !== original) return
     original.phase = 'confirmed'
-    original.message = original.inputReceipt ? '' : 'Core 已确认输入。'
+    original.message = message ?? (original.inputReceipt ? '' : 'Core 已确认输入。')
     delete original.logId
     // A receipt belongs to its captured operation, including after navigating elsewhere.
     clearOriginalText(original)
@@ -318,7 +317,9 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       throw new Error('这条主对话消息的原 Mac 连接还没确认。')
     let result: MoteDialogueInputInspection
     if (send) {
-      const params = { target: address.target, thread: { operationId: original.operationId, prompt: expandSemanticReferences(original.draft) } }
+      const params = { target: address.target, ...(original.retryThreadRecovery ? { retryRecovery: true as const } : {}),
+        thread: { operationId: original.operationId, prompt: expandSemanticReferences(original.draft) } }
+      delete original.retryThreadRecovery
       result = parseMoteDialogueResult('space.mote.dialogue.input.submit', await source.forwardRpc('space.mote.dialogue.input.submit', params), params)
     } else {
       const params = { target: address.target, operationId: original.operationId, thread: true as const }
@@ -331,8 +332,14 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       throw new Error('收到的是另一条主对话消息的确认。')
     const receipt = result.input
     if (receipt?.key.kind === 'prompt' && route?.key.submissionId === receipt.key.submissionId) original.inputReceipt = projectInputReceipt(original.inputReceipt, receipt)
-    if (originalInputDeliveryConfirmed(original.inputReceipt)) {
-      confirmPrompt(key, original)
+    const carried = moteThreadLaunchReceipt(result, original.operationId, expandSemanticReferences(original.draft))
+    if (carried || originalInputDeliveryConfirmed(original.inputReceipt)) {
+      confirmPrompt(key, original, carried?.state === 'launch-carried' ? '恢复启动已携带原消息，Agent 是否接受尚未确认。' : undefined)
+    } else if (result.retryRecovery && !original.movedToDraft) {
+      // Checking a saved question never sends it. The user can now explicitly continue this same route.
+      original.retryThreadRecovery = true
+      original.message = '上次恢复未启动，可继续发送原消息。'
+      redraw(value => value + 1)
     } else {
       original.phase = original.inputReceipt?.persistence === 'confirmed' && original.inputReceipt.status === 'not-applied' ? 'rejected' : 'unknown'
       if (original.inputReceipt?.persistence === 'confirmed' && original.inputReceipt.status === 'waiting' &&
@@ -819,7 +826,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
         }
         await observeThreadQuestion(threadClient, selectedKey, original, send, () => !action.cancelled, originalVisit)
       } catch (error) {
-        if (send && !dispatched) original.inputRequested = false
+        if (send && !dispatched && !original.retryThreadRecovery) original.inputRequested = false
         if (!action.cancelled && attempts.current.get(selectedKey) === original) {
           original.message = errorMessage(error)
           await local.save()

@@ -23,6 +23,8 @@ export type PromptAttempt = {
   mainThread?: Pick<MobileMoteMainInput, 'target' | 'identity'>
   /** This attempt took custody of the last edit; identical text can be a later draft. */
   threadDraftReleased?: true
+  /** Live Core inspection only. Reopening requires a fresh read before an explicit retry. */
+  retryThreadRecovery?: true
   phase: 'sending' | 'unknown' | 'rejected' | 'confirmed'
   message: string
   request?: { condition: AgentPromptCondition; execution: 'default' | 'immediate'; explicit: boolean; runtimeId: string | null }
