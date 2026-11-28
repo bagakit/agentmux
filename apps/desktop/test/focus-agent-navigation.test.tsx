@@ -56,7 +56,20 @@ it('records Focus card and Space Tab clicks against the same original workface w
  await dom.render(createElement(App))
  const visibleCard = card('original')!
  expect(visibleCard).toBeTruthy()
- await act(async () => visibleCard.click())
+ let focusPublications = 0
+ const unsubscribe = useAppStore.subscribe((state, previous) => {
+  if (state.agentFocus !== previous.agentFocus) focusPublications++
+ })
+ let firstClickPublications: number
+ try {
+  await act(async () => visibleCard.click())
+  firstClickPublications = focusPublications
+  const selectedCard = card('original')!
+  expect(selectedCard.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => selectedCard.click())
+ } finally { unsubscribe() }
+ expect(firstClickPublications).toBe(2)
+ expect(focusPublications - firstClickPublications).toBe(0)
  const focus = rendererPerformance.snapshot().tabSwitches.at(-1)!
  expect(focus).toMatchObject({ source: 'focus-card-click', mode: 'terminal',
   target: { displayWorkspaceId: workspace.id, groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region', presentationId: 'focus-workbench' },

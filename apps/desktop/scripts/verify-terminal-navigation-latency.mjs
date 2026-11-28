@@ -28,7 +28,8 @@ run('public-get-watch', [...args, 'packages/core/test/metrics-control-host.test.
 const mutants = ['button-disconnected', 'placement-disconnected', 'terminal-disconnected', 'coarse-occurrence', 'unbounded-records', 'departed-callback']
 for (const mutant of mutants) run('mutation-' + mutant, mutant === 'terminal-disconnected' ? terminal
   : [...args, 'apps/desktop/test/tab-switch-observation.test.ts', 'apps/desktop/test/tab-switch-mounted.test.tsx'], mutant)
-run('mutation-focus-card-disconnected', clickRoutes, 'focus-card-disconnected')
+const focusMutants = ['focus-card-disconnected', 'focus-republish-selection']
+for (const mutant of focusMutants) run('mutation-' + mutant, clickRoutes, mutant)
 run('mutation-terminal-visibility-disconnected', [...args, 'apps/desktop/test/tab-switch-observation.test.ts'], 'terminal-visibility-disconnected')
 writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ passed: true,
-  mutants: [...mutants, 'focus-card-disconnected', 'terminal-visibility-disconnected'] }, null, 2) + '\n')
+  mutants: [...mutants, ...focusMutants, 'terminal-visibility-disconnected'] }, null, 2) + '\n')
