@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { createRequire } from 'node:module'
 import { PassThrough } from 'node:stream'
 import { appendFile, cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -265,6 +266,168 @@ it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'confirmed recov
       expect(io.reads).toBe(1)
     }
   })
+
+it.each(['retained moved', 'retained replaced', 'swap refused', 'late GUI', 'relaunch failed', 'workbench unavailable',
+  'restored', 'unknown', 'after signal'] as const)('[handoff-rollback] keeps the canonical App and both outcomes on %s', async variant => {
+  const f = await fixture()
+  const runtime = await import('../scripts/package-runtime-upgrade.mjs')
+  const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
+  const commit = async (path: string) => (await readPackageIdentity(path)).sourceCommit
+  const plan = { oldSdk: 'original-sdk', newSdk: 'candidate-sdk' }
+  vi.spyOn(runtime, 'inspectInstalledRuntimeImage').mockResolvedValue({ status: 'different' })
+  const prepare = vi.spyOn(runtime, 'prepareRuntimeUpgrade').mockImplementation(async () => {
+    expect(io.pid).toBe(201)
+    expect(await commit(f.app)).toBe('a'.repeat(40))
+    return plan
+  })
+  const close = vi.spyOn(runtime, 'closeRuntimeUpgrade')
+  const unknown = variant === 'unknown' || variant === 'after signal'
+  const moved = variant === 'retained moved' || variant === 'retained replaced'
+  const actualOriginal = join(f.home, 'retained.app')
+  const finish = vi.spyOn(runtime, 'finishRuntimeUpgrade').mockImplementation(async () => {
+    expect(io.pid).toBe(0)
+    expect(await commit(f.app)).toBe('c'.repeat(40))
+    if (moved) {
+      const trash = join(f.home, '.Trash')
+      const [name] = await readdir(trash)
+      const retained = join(trash, name!)
+      await rename(retained, actualOriginal)
+      if (variant === 'retained replaced') await cp(f.candidate, retained, { recursive: true })
+    }
+    if (variant === 'swap refused') {
+      const native = createRequire(new URL('../../../packages/core/package.json', import.meta.url))('fs-native-extensions')
+      vi.spyOn(native, 'swapSync').mockImplementationOnce(() => { throw new Error('PRIVATE_SWAP_REFUSED') })
+    }
+    return { status: unknown ? 'unknown' : 'old-confirmed', signalSent: variant === 'after signal', error: 'PRIVATE_HANDOFF_REFUSED' }
+  })
+  if (variant === 'late GUI') vi.spyOn(runtime, 'confirmUiRuntime').mockImplementationOnce(async () => {
+    io.pid = 204
+    return null
+  })
+  const launch = vi.fn(async () => {
+    expect(await commit(f.app)).toBe('a'.repeat(40))
+    if (variant === 'relaunch failed') throw new Error('PRIVATE_RELAUNCH_REFUSED')
+    io.pid = 202
+    io.after = structuredClone(io.before!)
+    io.after.main.pid = io.pid
+    io.failEveryRead = variant === 'workbench unavailable'
+    return [io.pid]
+  })
+  const error = await install(f, 'full', null, f.candidate, launch).catch(error => error)
+  const swapped = variant === 'restored' || variant === 'relaunch failed' || variant === 'workbench unavailable'
+  expect(await commit(f.app)).toBe((swapped ? 'a' : 'c').repeat(40))
+  expect(prepare).toHaveBeenCalledOnce()
+  expect(io.quits).toBe(1)
+  expect(finish).toHaveBeenCalledExactlyOnceWith(plan, f.app, io.before)
+  expect(close).toHaveBeenCalledWith(plan)
+  expect(launch).toHaveBeenCalledTimes(swapped ? 1 : 0)
+  const { ui, native, candidate, previous } = error.transaction
+  expect(native.handoff.error).toBe('PRIVATE_HANDOFF_REFUSED')
+  expect(ui.status).toBe(variant === 'restored' ? 'restored' : 'unknown')
+  expect(ui.continuity.before).toEqual(io.before)
+  if (unknown) {
+    expect(ui.continuity.after).toBeNull()
+    expect(ui.recoveryFailure).toBeUndefined()
+    return
+  }
+  expect(await commit(candidate)).toBe('c'.repeat(40))
+  expect(await commit(moved ? actualOriginal : previous)).toBe('a'.repeat(40))
+  if (moved) {
+    expect(previous).toBeNull()
+    expect(dirname(error.transaction.previousLastKnownPath)).toBe(join(f.home, '.Trash'))
+  }
+  expect(ui.failure).toEqual({ stage: 'runtime-handoff', reason: 'PRIVATE_HANDOFF_REFUSED' })
+  if (variant === 'restored') {
+    expect(ui.continuity.after).toEqual(io.after)
+    expect(ui.recoveryFailure).toBeUndefined()
+    expect(io.reads).toBe(1)
+  } else {
+    expect(ui.continuity.after).toBeNull()
+    expect(ui.recoveryFailure.stage).toBe(variant === 'late GUI' ? 'recheck-candidate-processes'
+      : variant === 'relaunch failed' ? 'relaunch-original-app'
+        : variant === 'workbench unavailable' ? 'observe-original-workbench' : 'restore-original-app-directory')
+    if (variant === 'swap refused') expect(ui.recoveryFailure.reason).toBe('PRIVATE_SWAP_REFUSED')
+    if (variant === 'relaunch failed') expect(ui.recoveryFailure.reason).toBe('PRIVATE_RELAUNCH_REFUSED')
+    if (variant === 'workbench unavailable') expect(ui.recoveryFailure.reason).toBe('PRIVATE_RPC_UNAVAILABLE')
+  }
+})
+
+it.each(['locked', 'retained moved', 'state recovery failed', 'writer admitted'] as const)(
+  '[cold-rollback] protects the installed application and the original state when %s', async variant => {
+    const f = await fixture()
+    const runtime = await import('../scripts/package-runtime-upgrade.mjs')
+    const state = await import('../scripts/package-cold-runtime-conversion.mjs')
+    const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
+    const plan = { kind: 'cold-conversion', swapped: false, source: 'source', staged: 'staged',
+      review: { conversion: { runtime_id: 'original' } } }
+    vi.spyOn(runtime, 'inspectInstalledRuntimeImage').mockResolvedValue({ status: 'different' })
+    vi.spyOn(runtime, 'prepareRuntimeUpgrade').mockResolvedValue(plan)
+    let released = false
+    vi.spyOn(runtime, 'closeRuntimeUpgrade').mockImplementation(async current => { if (current === plan) released = true })
+    const exchange = vi.spyOn(state, 'exchangeColdRuntimeState').mockImplementation(async () => {
+      expect(released).toBe(false)
+      if (plan.swapped && variant === 'state recovery failed') throw new Error('PRIVATE_RECOVERY_SYNC')
+      plan.swapped = !plan.swapped
+      if (plan.swapped && variant !== 'writer admitted') {
+        if (variant === 'retained moved') {
+          const trash = join(f.home, '.Trash')
+          await rename(join(trash, (await readdir(trash))[0]!), join(f.home, 'retained.app'))
+        }
+        throw new Error('PRIVATE_EXCHANGE_SYNC')
+      }
+    })
+    const launch = vi.fn(async () => {
+      expect(released).toBe(true)
+      if (variant === 'writer admitted') throw new Error('PRIVATE_WRITER_UNCONFIRMED')
+      io.pid = 202
+      io.after = structuredClone(io.before!)
+      io.after.main.pid = io.pid
+      return [io.pid]
+    })
+    const error = await install(f, 'full', null, f.candidate, launch).catch(error => error)
+    const writer = variant === 'writer admitted'
+    expect(error.message).toBe(writer ? 'PRIVATE_WRITER_UNCONFIRMED' : 'PRIVATE_EXCHANGE_SYNC')
+    expect((await readPackageIdentity(f.app)).sourceCommit).toBe((variant === 'locked' ? 'a' : 'c').repeat(40))
+    expect(exchange).toHaveBeenCalledTimes(writer ? 1 : 2)
+    expect(launch).toHaveBeenCalledTimes(writer || variant === 'locked' ? 1 : 0)
+    expect(released).toBe(true)
+    expect(plan.swapped).toBe(writer || variant === 'state recovery failed')
+    expect(error.transaction.native.status).toBe(plan.swapped ? 'unknown' : 'unchanged')
+    expect(error.transaction.ui.status).toBe(variant === 'locked' ? 'restored' : 'unknown')
+    if (variant === 'state recovery failed') expect(error.transaction.ui.recoveryFailure)
+      .toEqual({ stage: 'restore-original-runtime-state', reason: 'PRIVATE_RECOVERY_SYNC' })
+  })
+
+it('[cold-install] rechecks a GUI appearing during preflight without quitting or changing its App', async () => {
+  const f = await fixture()
+  io.pid = 0
+  const host = await import('../scripts/package-semantic-host.mjs')
+  vi.spyOn(host, 'stopSemanticHostForInstall').mockImplementation(async () => { io.pid = 205 })
+  const error = await install(f, 'full').catch(error => error)
+  expect(error.transaction.ui.status).toBe('not-started')
+  expect(io.pid).toBe(205)
+  expect(io.quits).toBe(0)
+  expect(io.cutovers).toBe(0)
+  const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
+  expect((await readPackageIdentity(f.app)).sourceCommit).toBe('a'.repeat(40))
+})
+
+it.each([true, false])('[install-baseline] qualifies the serving Runtime with an outgoing GUI = %s', async running => {
+  const f = await fixture()
+  const runtime = await import('../scripts/package-runtime-upgrade.mjs')
+  io.pid = running ? 201 : 0
+  io.nativePlan = { newSdk: 'private-sdk' }
+  const identity = { hostId: 'local', instanceId: 'instance', buildIdentity: 'build', protocolVersion: 22, processId: null }
+  io.after!.main.runtimes = [{ hostId: 'local', identity }]
+  io.nativeConfirmation = { runtime: { daemonInstanceId: 'instance', buildId: 'build', protocolGeneration: 22 }, originalRuns: [] }
+  const check = vi.spyOn(runtime, 'assertUiRuntimeObservation')
+  const close = vi.spyOn(runtime, 'closeRuntimeUpgrade')
+  const result = await install(f)
+  expect(check).toHaveBeenCalledExactlyOnceWith(io.after, io.nativeConfirmation, running ? io.before : null)
+  expect(result.ui.status).toBe(running ? 'committed' : 'unknown')
+  expect(io.quits).toBe(running ? 1 : 0)
+  expect(close).toHaveBeenCalledWith(io.nativePlan)
+})
 
 it('[ui-rollback] leaves the candidate in place if the retained App disappears before recovery', async () => {
   const f = await fixture()
