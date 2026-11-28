@@ -26,6 +26,12 @@ function assertFrameTimeline(frames, frameEnds) {
     (index === 0 || Math.abs(end - frames[index] - frameEnds[index - 1]) < 0.05)), 'Frame deltas must share one Renderer timeline')
 }
 
+export function earlierReadTiming(read, wheelAt) {
+  assert.ok(read.started <= read.ended, 'Earlier has an ordered original read receipt')
+  if (read.ended < wheelAt) assert.equal(read.input.preserveCurrent, true, 'Only an in-place read can supply Earlier before the wheel')
+  return { waitMs: Math.max(0, read.ended - wheelAt), prefetchedMs: Math.max(0, wheelAt - read.ended) }
+}
+
 function readingPhaseCosts({ frames, frameEnds, longTaskEntries }, phases) {
   if (!frameEnds) return undefined
   assertFrameTimeline(frames, frameEnds)
@@ -150,9 +156,11 @@ function trial(receipt, scene) {
   const completedThrough = witness => {
     const original = reads.find(read => read.window.complete && read.window.id === witness.windowId && read.window.revision === witness.revision)
     assert.ok(original && original.ended <= witness.at, `Missing original complete read for ${witness.recordId}`)
-    return original.ended
+    return original
   }
-  const latestReply = completedThrough(latest), liveReply = completedThrough(live), olderReply = completedThrough(older)
+  const latestReply = completedThrough(latest).ended, liveReply = completedThrough(live).ended
+  const olderRead = completedThrough(older), olderReply = olderRead.ended
+  const earlierRead = earlierReadTiming(olderRead, wheelAt)
   const firstReadAt = Math.min(...reads.map(read => read.started))
   const entries = actual.events.filter(event => event.type === 'activity-reading-start')
   assert.equal(entries.length, 1)
@@ -171,7 +179,7 @@ function trial(receipt, scene) {
     latestDomMs: latest.at - firstReadAt,
     liveFrameMs: liveIngestAt - written.startedAt,
     liveDomMs: live.epochAt - written.startedAt,
-    earlierFrameMs: olderReply - wheelAt,
+    earlierFrameMs: earlierRead.waitMs,
     earlierDomMs: older.at - wheelAt,
     frameP95: quantile(frames, 0.95), frameP99: quantile(frames, 0.99),
     blockingMs: longTasks.reduce((total, duration) => total + Math.max(0, duration - 50), 0),
@@ -199,7 +207,7 @@ function trial(receipt, scene) {
   return { candidate: receipt.candidate, startedAt: receipt.startedAt, completedAt: receipt.completedAt,
     electron, pid: actual.pid,
     costs, ...(phaseCosts ? { phaseCosts } : {}), ...(absolutePhases ? { absolutePhases } : {}),
-    olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
+    olderReservePx, earlierRead, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
 }
 
 function distributions(pairs) {

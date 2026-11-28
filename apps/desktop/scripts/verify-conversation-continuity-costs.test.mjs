@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
-import { compareReadingTrials, readingObservationCosts } from './verify-conversation-continuity-costs.mjs'
+import { compareReadingTrials, earlierReadTiming, readingObservationCosts } from './verify-conversation-continuity-costs.mjs'
 import { POST_EARLIER_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
 const anchors = { activityAt: 100, latestAt: 250, appendAt: 300, liveAt: 330, wheelAt: 380, earlierAt: 420 }
 const deadline = anchors.earlierAt + POST_EARLIER_OBSERVATION_MS
 const buffered = { startTime: 15, duration: 80 }
 const cold = { startTime: 121, duration: 86 }
+
+test('attributes an in-place prefetch separately from the wait after the original wheel', () => {
+  const read = { started: 300, ended: 365, input: { preserveCurrent: true } }
+  assert.deepEqual(earlierReadTiming(read, anchors.wheelAt), { waitMs: 0, prefetchedMs: 15 })
+  assert.deepEqual(earlierReadTiming({ ...read, ended: 400, input: {} }, anchors.wheelAt), { waitMs: 20, prefetchedMs: 0 })
+  assert.throws(() => earlierReadTiming({ ...read, input: {} }, anchors.wheelAt), /Only an in-place read/)
+})
 function frozenSample(frameEnds = [101, 120, 206, 227, 250, 270, 293, 313, 329, 350, 371, 392, 417], first = 85) {
   return { frameEnds, frames: frameEnds.map((end, index) => end - (index ? frameEnds[index - 1] : first)),
     longTaskEntries: [buffered, cold] }
