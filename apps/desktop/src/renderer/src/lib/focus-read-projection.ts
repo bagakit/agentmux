@@ -40,12 +40,10 @@ type FocusReadGroup = {
 }
 const selectFocusReadContexts = createFocusProjectionSelector()
 
-function projectFocusReadDirectory(state: AppState, locations: FocusReadLocations, now: number,
+function groupFocusReadDirectory(state: AppState, now: number,
   projection: ReturnType<typeof selectFocusReadContexts>, catalog: ReturnType<typeof workbenchSelectionCatalog>,
-  tabs: ReturnType<typeof workbenchNavigationTabs>) {
+  identities: ReturnType<ReturnType<typeof createFocusContextIdentitySelector>>, byReference: ReadonlySet<string>) {
   const contexts = [...projection.contexts, ...projection.coordinationContexts]
-  const identities = createFocusContextIdentitySelector()(catalog, tabs, contexts,
-    state.config, state.layouts, locations.executionFor, locations.known, locations.originalGraph)
   const raw = deriveFocusProjectLanes([...projection.laneContexts, ...projection.coordinationContexts], state.config, undefined, identities, now, state.scratchTopicSnapshots)
   const lanes = deriveFocusCollectionLanes(raw, catalog, { bindings: state.spaceZoneBindings, categories: state.topicCategories })
   const resources = [...state.config?.workspaces ?? [], ...contexts.flatMap(context => context.workspace ? [context.workspace] : [])]
@@ -61,7 +59,6 @@ function projectFocusReadDirectory(state: AppState, locations: FocusReadLocation
     for (const topic of lane.collection?.topics ?? []) group.topicWorkspaces.add(topic.workspaceId)
     groups.set(key, group)
   }
-  const byReference = new Set(contexts.map(context => focusContextIdentityKey(context.hostId, context.id)))
   const directory = [...groups].sort(([a], [b]) => compare(a, b))
   const byScope = new Map(directory.map(([key, group]) => {
     const keys = [...group.references].sort(compare)
@@ -74,22 +71,35 @@ function projectFocusReadDirectory(state: AppState, locations: FocusReadLocation
       memberUnknown: keys.some(key => !byReference.has(key)) }] as const
   }))
   const directoryMembership = hash([...byScope].map(([key, scope]) => [key, scope.keys]))
-  return { byScope, byReference, directory, directoryMembership, identities,
-    positions: new Map(directory.map(([key], index) => [key, index])),
-    sessions: new Map(state.sessions.map(session => [focusContextIdentityKey(session.hostId, session.id), session])) }
+  return { byScope, directory, directoryMembership, positions: new Map(directory.map(([key], index) => [key, index])) }
+}
+
+function projectFocusReadDirectory(state: AppState, locations: FocusReadLocations,
+  projection: ReturnType<typeof selectFocusReadContexts>, catalog: ReturnType<typeof workbenchSelectionCatalog>,
+  tabs: ReturnType<typeof workbenchNavigationTabs>) {
+  const contexts = [...projection.contexts, ...projection.coordinationContexts]
+  const identities = createFocusContextIdentitySelector()(catalog, tabs, contexts,
+    state.config, state.layouts, locations.executionFor, locations.known, locations.originalGraph)
+  const byReference = new Set(contexts.map(context => focusContextIdentityKey(context.hostId, context.id)))
+  const sessions = new Map(state.sessions.map(session => [focusContextIdentityKey(session.hostId, session.id), session]))
+  // Exact-member reads share the identity index without deriving project membership.
+  let grouped: ReturnType<typeof groupFocusReadDirectory> | undefined
+  return { byReference, identities, sessions, groups(now: number) {
+    return grouped ??= groupFocusReadDirectory(state, now, projection, catalog, identities, byReference)
+  } }
 }
 
 let previousDirectory: { facts: readonly unknown[]; directory: ReturnType<typeof projectFocusReadDirectory> } | undefined
 
 /** Pagination retains only the index of unchanged accepted facts, never a stale page. */
-function focusReadDirectory(state: AppState, locations: FocusReadLocations, now: number) {
+function focusReadDirectory(state: AppState, locations: FocusReadLocations) {
   const projection = selectFocusReadContexts(state, true, 'metadata', true)
   const catalog = workbenchSelectionCatalog(state), tabs = workbenchNavigationTabs(state.tabs)
   const facts = [projection, catalog, tabs, state.sessions, state.config, state.layouts, state.scratchTopicSnapshots,
     state.spaceZoneBindings, state.topicCategories, locations.known, locations.executionFor, locations.originalGraph]
   const previous = previousDirectory
   if (previous && facts.every((fact, index) => fact === previous.facts[index])) return previous.directory
-  const directory = projectFocusReadDirectory(state, locations, now, projection, catalog, tabs)
+  const directory = projectFocusReadDirectory(state, locations, projection, catalog, tabs)
   previousDirectory = { facts, directory }
   return directory
 }
@@ -100,7 +110,12 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   const params = parseFocusParams(input.method, input.params)
   source = parseFocusSource(source)
   const now = Date.now()
-  const { byScope, byReference, directory, directoryMembership, identities, positions, sessions } = focusReadDirectory(state, locations, now)
+  const read = input.method === 'focus.read' ? params as FocusParams['focus.read'] : null
+  const scope = read?.scope
+  const exactSelection = scope?.kind === 'selection'
+  const index = focusReadDirectory(state, locations)
+  const { byReference, identities, sessions } = index
+  const grouped = exactSelection ? undefined : index.groups(now)
   const sourceStatuses: Array<{ source: string; status: 'observed' | 'unconfirmed' | 'unavailable' }> = [
     { source: 'loaded-sessions', status: state.loading ? 'unconfirmed' : 'observed' },
     { source: 'original-spatial-document', status: locations.known ? 'observed' : 'unconfirmed' }
@@ -109,9 +124,6 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   // Never borrow local SID facts for those references or cause a fresh read to improve coverage.
   const issues: Array<{ code: string; message: string }> = []
   const pageSize = params.limit ?? FOCUS_PAGE_DEFAULT
-  const read = input.method === 'focus.read' ? params as FocusParams['focus.read'] : null
-  const scope = read?.scope
-  const exactSelection = scope?.kind === 'selection'
   const mountedObservations = exactSelection ? [] : Object.entries(state.mountedSpaceObservations)
   for (const [key, observation] of mountedObservations) {
     let relevant = !read
@@ -126,7 +138,7 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
     }
     if (relevant) sourceStatuses.push({ source: 'mounted-space:' + key, status: observation.error ? 'unavailable' : 'unconfirmed' })
   }
-  const originalScope = read ? byScope.get(JSON.stringify(read.scope)) : undefined
+  const originalScope = read ? grouped?.byScope.get(JSON.stringify(read.scope)) : undefined
   const group = originalScope?.group
   const topicSources = read ? group?.topicWorkspaces ?? [] : Object.keys(state.scratchTopicSnapshots)
   for (const workspaceId of topicSources) {
@@ -139,13 +151,13 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
   const selected: readonly FocusReadReference[] = explicitSelection ? selection.references.map(reference => [focusContextReferenceKey(reference), reference])
     : originalScope?.members ?? []
   const inScope = (key: string) => exactSelection || Boolean(group?.references.has(key))
-  const all = read ? selected : directory
-  const membership = !read ? directoryMembership : explicitSelection
+  const all = read ? selected : grouped!.directory
+  const membership = !read ? grouped!.directoryMembership : explicitSelection
     ? hash([originalScope?.keys ?? [], selected.map(([key]) => [key, inScope(key), byReference.has(key)])])
     : originalScope?.membership ?? hash([[], []])
   const request = hash(read ? { scope: read.scope, selection: read.selection } : { method: input.method })
   const prior = cursor(params.cursor)
-  const after = prior ? !read ? positions.get(prior.after) ?? -1 : explicitSelection
+  const after = prior ? !read ? grouped!.positions.get(prior.after) ?? -1 : explicitSelection
     ? selected.findIndex(([key]) => key === prior.after) : originalScope?.positions.get(prior.after) ?? -1 : -1
   const changed = Boolean(params.cursor && (!prior || JSON.stringify(prior.source) !== JSON.stringify(source) || prior.request !== request || prior.membership !== membership || after < 0))
   if (changed) issues.push({ code: 'FOCUS_CONTINUATION_CHANGED', message: 'The original Focus source or membership changed. Read the first page again; these pages are not a complete snapshot.' })
@@ -180,11 +192,11 @@ export function readFocusGroups<M extends Exclude<FocusMethod, 'focus.agents'>>(
         hostId: occurrence.display.hostId, workspaceId: occurrence.display.workspaceId, groupId: occurrence.display.groupId,
         tabId: occurrence.display.tabId, regionId: occurrence.display.regionId
       }] : []) ?? [] } }
-  }) : slice.map(([, value]) => { const item = value as typeof directory[number][1]; return { scope: item.scope, name: item.name, identityStatus: item.identityStatus, memberCount: item.references.size } })
+  }) : slice.map(([, value]) => { const item = value as FocusReadGroup; return { scope: item.scope, name: item.name, identityStatus: item.identityStatus, memberCount: item.references.size } })
   const nextCursor = !changed && offset + slice.length < all.length && slice.length ? encode({ version: 1, source, request, membership, after: slice.at(-1)![0] }) : null
   const unconfirmed = memberUnknown || Boolean(read && !exactSelection && (!group || group.identityStatus === 'unconfirmed')) || sourceStatuses.some(item => item.status !== 'observed')
   const result = { schemaVersion: 1, source, readAt: now, status: changed || memberChanged ? 'changed' : unconfirmed ? 'unconfirmed' : 'observed', items, nextCursor,
-    coverage: { complete: !changed && !unconfirmed && !memberChanged && nextCursor === null, total: exactSelection ? selected.length : read ? group?.references.size ?? 0 : directory.length,
+    coverage: { complete: !changed && !unconfirmed && !memberChanged && nextCursor === null, total: read ? exactSelection ? selected.length : group?.references.size ?? 0 : all.length,
       selected: all.length, returned: items.length, sourceStatuses }, issues, ...(read ? { scope: read.scope, selection: read.selection } : {}) }
   return parseFocusResult(input.method, result, params)
 }
