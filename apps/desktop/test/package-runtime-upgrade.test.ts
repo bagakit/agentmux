@@ -121,17 +121,3 @@ it('cold installation never requests quit and rechecks actual GUI scope immediat
   expect(moves.length).toBeGreaterThan(0)
   expect(race!.getEnd()).toBeLessThan(moves.find(node => node.arguments[0]?.getText(parsed) === 'destination')!.getStart(parsed))
 })
-
-it('cold UI qualification remains unknown and cannot launch an unqualified previous GUI on activation failure', () => {
-  const branches: ts.IfStatement[] = []
-  const visit = (node: ts.Node): void => { if (ts.isIfStatement(node)) branches.push(node); ts.forEachChild(node, visit) }
-  visit(install)
-  const cold = branches.find(node => node.expression.getText(parsed) === "!before && (previouslyInstalled || intent === 'ui-only')")
-  expect(cold).toBeDefined()
-  expect(cold!.thenStatement.getText(parsed)).toContain("status: 'unknown'")
-  expect(cold!.thenStatement.getText(parsed)).toContain('observation: observed')
-  const rollback = branches.find(node => calls(node.thenStatement, 'rename').some(call => call.arguments[0]?.getText(parsed) === 'destination') &&
-    node.expression.getText(parsed).includes("native.status !== 'committed'"))
-  expect(rollback).toBeDefined()
-  expect(rollback!.expression.getText(parsed)).toMatch(/^before && /)
-})

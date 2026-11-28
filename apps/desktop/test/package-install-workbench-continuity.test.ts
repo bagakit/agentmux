@@ -86,6 +86,9 @@ vi.mock('../scripts/package-semantic-host.mjs', () => ({
 }))
 vi.mock('../scripts/package-runtime-upgrade.mjs', async original => ({
   ...await original<typeof import('../scripts/package-runtime-upgrade.mjs')>(),
+  // The fixture installs matching private images and has no user listener.
+  // Supply the kernel observation separately from the bytes of those fixtures.
+  inspectInstalledRuntimeImage: async () => ({ status: 'current' }),
   prepareUiRuntime: async () => io.nativePlan, confirmUiRuntime: async () => io.nativeConfirmation, closeRuntimeUpgrade: async () => {},
   observeUiClient: async (app: string) => {
     expect(app).toBe(io.app)
@@ -199,6 +202,88 @@ it('keeps both application images when a cold replacement can have written a new
   expect(await readFile(join(error.transaction.previous, artifact), 'utf8')).toBe('Same private Native artifact')
   expect(await readFile(state, 'utf8')).toBe('Candidate may have initialized its store')
   expect(launch).toHaveBeenCalledTimes(1)
+})
+
+it.each(['unconfirmed Runtime', 'late GUI', 'relaunch failure', 'confirmed recovery'] as const)(
+  '[ui-rollback] preserves the launch failure and both App images with %s', async outcome => {
+    const f = await fixture()
+    const runtime = { runtimeId: 'runtime', daemonInstanceId: 'instance', buildId: 'build', protocolGeneration: 22 }
+    io.before!.main.runtimes = [{ hostId: 'local', identity: { hostId: 'local', buildIdentity: runtime.buildId,
+      protocolVersion: runtime.protocolGeneration, processId: null, instanceId: runtime.daemonInstanceId } }]
+    io.nativePlan = {}
+    io.nativeConfirmation = { runtime, originalRuns: [] }
+    const confirm = vi.spyOn(await import('../scripts/package-runtime-upgrade.mjs'), 'confirmUiRuntime')
+    const primary = new Error('PRIVATE_CANDIDATE_LAUNCH_FAILED')
+    const launch = vi.fn(async () => {
+      if (outcome === 'relaunch failure') throw new Error('PRIVATE_RELAUNCH_FAILURE')
+      io.pid = 203
+      io.after = structuredClone(io.before!)
+      io.after.main.pid = io.pid
+      return [io.pid]
+    }).mockImplementationOnce(async () => {
+      confirm.mockImplementationOnce(async () => {
+        if (outcome === 'unconfirmed Runtime') throw new Error('PRIVATE_RUNTIME_UNCONFIRMED')
+        if (outcome === 'late GUI') io.pid = 202
+        return io.nativeConfirmation
+      })
+      throw primary
+    })
+    const error = await install(f, 'ui-only', null, f.candidate, launch).catch(error => error)
+    const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
+    const restored = outcome === 'confirmed recovery'
+    const swapped = restored || outcome === 'relaunch failure'
+    expect((await readPackageIdentity(f.app)).sourceCommit, JSON.stringify(error.transaction.ui)).toBe((swapped ? 'a' : 'c').repeat(40))
+    expect(error).toBe(primary)
+    const { ui, native, candidate, previous } = error.transaction
+    expect((await readPackageIdentity(candidate)).sourceCommit).toBe('c'.repeat(40))
+    expect((await readPackageIdentity(previous)).sourceCommit).toBe('a'.repeat(40))
+    expect(native.status).toBe('deferred')
+    expect(ui).toMatchObject({ status: restored ? 'restored' : 'unknown', error: primary.message,
+      failure: { stage: 'launch-candidate-app', reason: primary.message } })
+    expect(io.quits).toBe(1)
+    expect(launch).toHaveBeenCalledTimes(swapped ? 2 : 1)
+    expect(confirm).toHaveBeenCalledTimes(restored ? 3 : 2)
+    if (outcome === 'unconfirmed Runtime') {
+      expect(ui.recoveryFailure).toEqual({ stage: 'confirm-original-ui-runtime', reason: 'PRIVATE_RUNTIME_UNCONFIRMED' })
+      expect(io.pid).toBe(0)
+    } else if (outcome === 'late GUI') {
+      expect(ui.recoveryFailure).toMatchObject({ stage: 'recheck-candidate-processes' })
+      expect(io.pid).toBe(202)
+    } else if (outcome === 'relaunch failure') {
+      expect(ui.recoveryFailure).toEqual({ stage: 'relaunch-original-app', reason: 'PRIVATE_RELAUNCH_FAILURE' })
+      expect(io.pid).toBe(0)
+    } else {
+      expect(ui.recoveryFailure).toBeUndefined()
+      expect(io.pid).toBe(203)
+      expect(io.reads).toBe(1)
+    }
+  })
+
+it('[ui-rollback] leaves the candidate in place if the retained App disappears before recovery', async () => {
+  const f = await fixture()
+  const launch = vi.fn(async () => {
+    const trash = join(f.home, '.Trash')
+    const [retained] = await readdir(trash)
+    await rename(join(trash, retained!), join(f.home, 'moved.app'))
+    throw new Error('PRIVATE_LAUNCH_FAILED')
+  })
+  const error = await install(f, 'ui-only', null, f.candidate, launch).catch(error => error)
+  const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
+  expect((await readPackageIdentity(f.app)).sourceCommit).toBe('c'.repeat(40))
+  expect(error.transaction.ui).toMatchObject({ status: 'unknown', error: 'PRIVATE_LAUNCH_FAILED',
+    recoveryFailure: { stage: 'restore-original-app-directory' } })
+  expect(launch).toHaveBeenCalledOnce()
+})
+
+it('[ui-rollback] never launches the previous GUI without an outgoing workbench', async () => {
+  const f = await fixture()
+  io.pid = 0
+  const launch = vi.fn(async () => { throw new Error('PRIVATE_COLD_LAUNCH_FAILED') })
+  const error = await install(f, 'ui-only', null, f.candidate, launch).catch(error => error)
+  const { readPackageIdentity } = await import('../scripts/package-identity.mjs')
+  expect((await readPackageIdentity(f.app)).sourceCommit).toBe('c'.repeat(40))
+  expect(error.transaction.ui).toMatchObject({ status: 'unknown', error: 'PRIVATE_COLD_LAUNCH_FAILED' })
+  expect(launch).toHaveBeenCalledOnce()
 })
 
 function capturePackageProgress() {
@@ -615,6 +700,7 @@ it.each(['ui-only', 'full'] as const)('old-producer %s installation keeps the ru
   const result = await install(f, intent)
   expect(result.ui.status).toBe('unknown')
   expect(result.ui.reason).toContain('Without an outgoing workbench observation')
+  expect(result.ui.observation).toEqual(io.after)
   expect(io.pid).toBe(202); expect(io.cutovers).toBe(1)
   expect(await readFile(original, 'utf8')).toBe(bytes)
 })
