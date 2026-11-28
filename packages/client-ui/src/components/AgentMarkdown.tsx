@@ -70,11 +70,25 @@ type InlineContext = {
   renderCard?: ((id: string, body: ReactNode) => ReactNode) | undefined
 }
 
-function FileReference({ text, reference, openWorkspaceFile }: {
-  text: string; reference: MarkdownFileReference; openWorkspaceFile: OpenWorkspaceFile
+function HostInlineLink({ className, title, open, children }: {
+  className: string; title: string; open: (modifiers: LinkClickModifiers) => void; children: ReactNode
 }) {
-  return <button type="button" className="md-link md-link--file" title={reference.path}
-    onClick={event => openWorkspaceFile(reference.path, referenceRevealLocation(reference), event)}>{text}</button>
+  function activate(event: MouseEvent<HTMLAnchorElement> | KeyboardEvent<HTMLAnchorElement>) {
+    const point = 'clientX' in event ? { x: event.clientX, y: event.clientY } : event.currentTarget.getBoundingClientRect()
+    open({ metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey, clientX: point.x, clientY: point.y })
+  }
+  // Stay in the text flow while routing activation exclusively through the Host.
+  return <a role="link" tabIndex={0} className={className} title={title} onClick={activate}
+    onKeyDown={event => { if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); activate(event) } }}>
+    {children}
+  </a>
+}
+
+function FileReference({ children, reference, openWorkspaceFile, authored }: {
+  children: ReactNode; reference: MarkdownFileReference; openWorkspaceFile: OpenWorkspaceFile; authored?: boolean
+}) {
+  return <HostInlineLink className={`md-link md-link--file${authored ? ' md-link--authored' : ''}`} title={reference.path}
+    open={event => openWorkspaceFile(reference.path, referenceRevealLocation(reference), event)}>{children}</HostInlineLink>
 }
 
 /** Pasted tokens claim their own narrow syntax before the common Terminal file scanner. */
@@ -92,7 +106,7 @@ function TextWithFileReferences({ text, context }: { text: string; context: Inli
     if (!openWorkspaceFile) return <Fragment key={imageIndex}>{plain(image.text)}</Fragment>
     return <Fragment key={imageIndex}>{splitMarkdownFileReferences(image.text, workspaceRoot, homeDir).map((segment, index) => segment.kind === 'text'
       ? <Fragment key={index}>{plain(segment.text)}</Fragment>
-      : <FileReference key={index} text={segment.text} reference={segment.reference} openWorkspaceFile={openWorkspaceFile} />)}</Fragment>
+      : <FileReference key={index} reference={segment.reference} openWorkspaceFile={openWorkspaceFile}>{segment.text}</FileReference>)}</Fragment>
   })}</>
 }
 
@@ -186,27 +200,15 @@ function Inline({ nodes, context }: { nodes: InlineNode[]; context: InlineContex
     if (target.kind === 'object') return <span key={key} data-reading-find-boundary>{context.renderObjectLink?.(target.object) ?? <Inline nodes={node.children} context={labelContext} />}</span>
     if (target.kind === 'anchor') return <button key={key} type="button" className="md-link" title={node.href}
       onClick={event => navigateWithinMarkdown(event.currentTarget, 'data-md-anchor', target.anchor)}><Inline nodes={node.children} context={labelContext} /></button>
-    if (target.kind === 'file' && context.openWorkspaceFile) {
-      const open = context.openWorkspaceFile, file = target.file
-      return <button key={key} type="button" className="md-link md-link--file md-link--authored" title={file.path}
-        onClick={event => open(file.path, referenceRevealLocation(file), event)}><Inline nodes={node.children} context={labelContext} /></button>
-    }
+    if (target.kind === 'file' && context.openWorkspaceFile) return <FileReference key={key} authored reference={target.file}
+      openWorkspaceFile={context.openWorkspaceFile}><Inline nodes={node.children} context={labelContext} /></FileReference>
     if (target.kind !== 'http') return <Fragment key={key}><Inline nodes={node.children} context={labelContext} /></Fragment>
     const url = target.url
     const { openHttpLink } = context
     if (!openHttpLink) return <span key={key} title={url}><Inline nodes={node.children} context={labelContext} /></span>
-    const open = (event: MouseEvent<HTMLAnchorElement> | KeyboardEvent<HTMLAnchorElement>) => {
-      const point = 'clientX' in event ? { x: event.clientX, y: event.clientY } : event.currentTarget.getBoundingClientRect()
-      openHttpLink(url, {
-        metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey,
-        clientX: point.x, clientY: point.y
-      })
-    }
-    // Stay in the text flow while routing activation exclusively through the Host.
-    return <a key={key} role="link" tabIndex={0} className="md-link" title={url} onClick={open}
-      onKeyDown={event => { if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); open(event) } }}>
+    return <HostInlineLink key={key} className="md-link" title={url} open={event => openHttpLink(url, event)}>
       <Inline nodes={node.children} context={labelContext} />
-    </a>
+    </HostInlineLink>
   })}</>
 }
 
