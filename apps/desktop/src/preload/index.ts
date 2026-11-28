@@ -493,6 +493,7 @@ const api: AgentMuxPreloadApi = {
   ui: {
     ...(process.platform === 'darwin' ? { requestMacMapLocation: () => ipcRenderer.invoke('ui:requestMacMapLocation') } : {}),
     estimateLocalMapLocation: () => ipcRenderer.invoke('ui:estimateLocalMapLocation'),
+    readRuntimeVersion: () => ipcRenderer.invoke('ui:readRuntimeVersion'),
     readLoadedIdentity: () => ipcRenderer.invoke('ui:readLoadedIdentity'),
     initialTheme,
     workbenchWindows: {

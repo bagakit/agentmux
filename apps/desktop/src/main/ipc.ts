@@ -148,6 +148,7 @@ import { BROWSER_TRAFFIC_CHANGED_CHANNEL, NATIVE_BROWSER_VISIBILITY_CHANNEL, NAT
 import type { ContinuousProgressTarget } from '@agentmux/core'
 import { inspectDesktopClient, observeWorkbenchUserState, registerLoadedIdentityIpc } from './client-observation.js'
 import { nativeRuntimeRepairForWindow } from './native-runtime-repair.js'
+import { readRuntimeVersion } from './startup-native-alignment.js'
 import { inspectNotifications, clientNotificationsPort } from './notification-observation.js'
 import { inspectMoteContext, moteContextEvidencePort } from './mote-context-observation.js'
 import { createFocusObservation } from './focus-observation.js'
@@ -1918,6 +1919,7 @@ export async function registerIpc(args: {
         region.execution?.hostId === 'local' && (!region.execution.runtimeId || region.execution.runtimeId === owner.runtimeId))
     } finally { await rpc.dispose() }
   })
+  handleWithEvent('ui:readRuntimeVersion', () => readRuntimeVersion(args.loadedPackage ?? null))
   handleWithEvent('ui:readNativeRuntimeRepair', (_event, target: unknown, receiptOnly: unknown) =>
     nativeRuntimeRepair.observe(target, receiptOnly === true))
   handleWithEvent('ui:requestNativeRuntimeRepair', (event, target: unknown, chooseReview: unknown) => nativeRuntimeRepair.request(target, chooseReview === true,

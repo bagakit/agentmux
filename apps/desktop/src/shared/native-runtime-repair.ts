@@ -1,3 +1,11 @@
+export type RuntimeImage = 'current' | 'different' | 'absent' | 'unknown'
+export type RuntimeStartup = Exclude<RuntimeImage, 'different'> | 'checking' | 'installer' | 'incompatible' | 'old-confirmed' | 'upgraded'
+export type RuntimeVersion = {
+  image: RuntimeImage
+  bundled: string | null
+  startup: RuntimeStartup
+}
+
 export type NativeRuntimeRepairTarget = {
   tabId: string
   regionId: string

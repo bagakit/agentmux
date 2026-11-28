@@ -7,6 +7,7 @@ import { createDesktopApplicationAccessOwner } from './application-access-owner.
 import { WorkbenchWindows } from './workbench-windows.js'
 import { WorkbenchWindowStore } from './workbench-window-store.js'
 import { readLoadedPackageIdentity } from './client-observation.js'
+import { checkStartupRuntime } from './startup-native-alignment.js'
 
 import { RendererUpdates } from './renderer-updates.js'
 import { readFile, rename, writeFile } from 'node:fs/promises'
@@ -572,6 +573,8 @@ function startPrimaryInstance(): void {
       recoverInterface: () => { void recoverInterface?.() }
     })))
     await createWindow(appReadyAtMs)
+    void environmentReady.then(async () => checkStartupRuntime(await loadedPackage))
+      .catch(error => console.warn('The startup Runtime check did not finish.', error))
     if (app.isPackaged) void workbenchUserState.readSavedMeshRuntimeId().then(runtimeId =>
       runtimeId ? meshIdentity.maintainSelected(runtimeId) : undefined
     ).catch(error => console.warn('The saved Mesh Host could not be checked after installation. Its original connection remains available.', error))

@@ -24,7 +24,7 @@ function parseTarget(value: unknown): NativeRuntimeRepairTarget {
   return target as NativeRuntimeRepairTarget
 }
 
-function installedAppPath(): string | null {
+export function installedAppPath(): string | null {
   if (!app.isPackaged || process.platform !== 'darwin') return null
   const path = resolve(app.getAppPath(), '../../..')
   return (path === join(homedir(), 'Applications', 'AgentMux.app') || path === '/Applications/AgentMux.app') &&
