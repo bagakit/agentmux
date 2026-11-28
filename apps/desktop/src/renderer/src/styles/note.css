@@ -201,14 +201,31 @@
 .note-version-history__activity-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); min-width: 0; color: var(--text-3); font-size: var(--fs-meta); }
 .note-version-history__author { min-width: 0; overflow-wrap: anywhere; }
 .note-version-history small { display: block; color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }
-.note-version-history__revisions { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0 var(--sp-3) 24px; }
-.note-version-history__revision { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-4); padding-block: var(--sp-1); }
+.note-version-history__revisions { display: grid; margin-left: 5px; padding-left: var(--sp-3); border-left: 1px solid var(--line); }
+.note-version-history__revision { display: grid; grid-template-columns: minmax(0, 1fr) 12px; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-3); color: var(--text-3); background: transparent; border: 0; border-radius: var(--radius-sm); text-align: left; font: var(--fs-meta)/1.5 var(--font-sans); cursor: pointer; overflow-wrap: anywhere; }
+.note-version-history__revision:is(:hover,:focus-visible) { background: var(--wash-1); }
+.note-version-history__revision:focus-visible { outline: 1px solid var(--focus-line); }
+.note-version-history__version { color: var(--text-2); font-weight: 550; }
+.note-version-history__headline { display: block; margin-top: var(--sp-1); color: var(--text); font-size: var(--fs-body); }
+.note-version-history__activity > .note-text-button { margin: var(--sp-2) 0 0 20px; }
 .note-version-history .note-text-button { min-height: 28px; font: var(--fs-meta)/1.5 var(--font-sans); }
 .note-version-history__empty { display: grid; justify-items: center; gap: var(--sp-3); padding: var(--sp-8) var(--sp-4); text-align: center; color: var(--text-3); }
 .note-version-history__empty > svg { opacity: .65; margin-bottom: var(--sp-2); }
 .note-version-history__empty h3 { margin: 0; color: var(--text-2); font: 500 var(--fs-body)/1.5 var(--font-sans); }
 .note-version-history__empty p { margin: 0; }
 .note-version-history__preview { min-width: 0; }
+.note-version-history .note-version-history__viewing { display: inline; margin-left: var(--sp-3); }
+.note-version-history__excerpts > summary { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; cursor: pointer; color: var(--text); font-weight: 550; }
+.note-version-history__excerpts > summary > svg { align-self: center; color: var(--text-3); }
+.note-version-history__excerpts[open] > summary > svg { transform: rotate(90deg); }
+.note-version-history__excerpts > div { margin-top: var(--sp-3); }
+.note-version-history__excerpts { padding-block: var(--sp-3); margin-bottom: var(--sp-4); border-block: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+.note-version-history__excerpts > div > div { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: var(--sp-2); align-items: baseline; color: var(--text); }
+.note-version-history__excerpts > div > div > span { color: var(--text-3); font-size: var(--fs-meta); }
+.note-version-history__choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: var(--sp-3); margin-top: var(--sp-2); }
+.note-version-history__tools .note-version-history__summarize { padding-inline: var(--sp-3); font-weight: 550; color: var(--text); background: var(--wash-1); }
+.note-version-history__choices .note-text-button { padding-inline: 0; text-align: left; font-weight: 550; color: var(--text); }
+.note-version-history__confirm strong { color: var(--text); font-weight: 550; }
 .note-version-history__diff { height: min(420px, 60vh); min-height: 220px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); overflow: hidden; }
 .note-version-history__confirm { margin-top: var(--sp-4); padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-1); }
 .note-version-history__confirm p { margin: 0 0 var(--sp-2); }

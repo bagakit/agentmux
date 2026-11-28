@@ -8,6 +8,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { MONACO_THEME_ID } from '../lib/monaco-theme'
+import { summarizeNoteVersion, type NoteVersionSummary } from '../lib/note-version-summary'
 import type { NoteHistoryTarget } from '../lib/note-history-target'
 import type { NoteHistorySelection } from '../../../shared/note-file-editing'
 
@@ -16,9 +17,29 @@ const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 const HistoryIcon = semanticIconComponent('object.history')
 const RefreshIcon = semanticIconComponent('action.refresh')
 type Timeline = { target: NoteHistoryTarget; entries: NoteHistoryEntry[]; hasMore: boolean; reason?: string; readOnly?: true }
-type Preview = { target: NoteHistoryTarget; entry: NoteHistoryEntry & { content: string | null; beforeContent: string | null }; readOnly?: true }
+type Preview = { target: NoteHistoryTarget; entry: NoteHistoryEntry & { content: string | null; beforeContent: string | null }; summary: NoteVersionSummary; readOnly?: true }
+const summaryBatchSize = 4
 const statusLabel = { committed: 'Saved', prepared: 'Awaiting confirmation', unconfirmed: 'Unconfirmed', 'not-applied': 'Not applied' }
-const operationLabel = { edit: 'Edit', restore: 'Full restore', undo: 'Activity undo', delete: 'File deleted' }
+function operationLabel(entry: NoteHistoryEntry) {
+  if (entry.operation === 'delete') return entry.status === 'committed' ? 'File deleted' : 'File deletion'
+  if (entry.operation === 'edit') return entry.status === 'committed' && entry.baseRevision === null ? 'New note' : 'Edit'
+  return entry.operation === 'restore' ? 'Full restore' : 'Activity undo'
+}
+function canUndoActivity(entries: NoteHistoryEntry[]) {
+  return entries.every(entry => entry.status === 'committed' && entry.operation === 'edit')
+}
+function undoScope(timeline: Timeline, entries: NoteHistoryEntry[]) {
+  const partial = timeline.reason || timeline.hasMore && entries[0]?.batchId === timeline.entries.at(-1)?.batchId
+  const newest = entries[0]!.sequence, oldest = entries.at(-1)!.sequence
+  const contiguous = entries.every((entry, index) => entry.sequence === newest - index)
+  const versions = entries.length === 1 ? `version ${newest}` : contiguous ? `versions ${oldest}–${newest}` : `${entries.length} edits ending at version ${newest}`
+  const scope = partial ? `Entire activity, including any outside this list. Loaded: ${versions}.` : `Undo ${versions}.`
+  return entries.some(entry => entry.baseRevision === null) ? scope + ' Keep the file and title. Start from an empty body.' : scope
+}
+function describeVersion(entry: Preview['entry']): NoteVersionSummary {
+  try { return summarizeNoteVersion(entry) }
+  catch { return { headline: 'Text comparison unavailable', changes: [] } }
+}
 function EventTime({ at, timeOnly = false }: { at: number; timeOnly?: boolean }) {
   const date = new Date(at)
   return Number.isFinite(date.getTime()) ? <time dateTime={date.toISOString()}>{timeOnly ? date.toLocaleTimeString() : date.toLocaleString()}</time>
@@ -42,12 +63,15 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
   const [refresh, setRefresh] = useState(0)
   const [timeline, setTimeline] = useState<Timeline | null>(null), [preview, setPreview] = useState<Preview | null>(null)
   const [selected, setSelected] = useState<NoteHistoryEntry | null>(null)
+  const [summaries, setSummaries] = useState(new Map<string, Pick<NoteVersionSummary, 'headline'> & Pick<NoteHistoryEntry, 'status'>>())
+  const [summarizing, setSummarizing] = useState(false)
   const [loading, setLoading] = useState(false), [previewing, setPreviewing] = useState<string | null>(null)
   const [issue, setIssue] = useState<string | null>(null), [previewIssue, setPreviewIssue] = useState<string | null>(null)
   const [action, setAction] = useState<NoteHistorySelection | null>(null), [working, setWorking] = useState(false)
   const epoch = useRef(0), readRequest = useRef(0), previewRequest = useRef(0), running = useRef<number | null>(null)
   const activityOpener = useRef<HTMLButtonElement | null>(null), backButton = useRef<HTMLButtonElement | null>(null), restoreActivityFocus = useRef(false)
   const confirmationPanel = useRef<HTMLElement | null>(null)
+  const actionOpener = useRef<HTMLButtonElement | null>(null)
   const shown = useRef(false); shown.current = active
   const current = (ticket: number) => epoch.current === ticket && shown.current && positionKey(useAppStore.getState(), tabId, regionId) === position
   function checkedHistory(target: NoteHistoryTarget, value: Awaited<ReturnType<typeof api.files.historyPublic>>, params: { before?: number; eventId?: string; includeContent?: boolean } = {}): NoteHistorySnapshot {
@@ -59,6 +83,7 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
     const ticket = ++epoch.current
     ++readRequest.current; ++previewRequest.current
     running.current = null; setWorking(false)
+    setSummaries(new Map()); setSummarizing(false)
     restoreActivityFocus.current = false; activityOpener.current = null
     setLoading(false); setPreviewing(null); setPreview(null); setSelected(null); setAction(null); setIssue(null); setPreviewIssue(null); setTimeline(null)
     if (active) {
@@ -91,11 +116,13 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
   useEffect(() => { if (active && action) confirmationPanel.current?.focus() }, [action, active])
   const activities = useMemo(() => {
     const groups = new Map<string, NoteHistoryEntry[]>()
-    for (const entry of timeline?.entries ?? []) {
+    for (const row of timeline?.entries ?? []) {
+      const status = summaries.get(row.eventId)?.status
+      const entry = status && status !== row.status ? { ...row, status } : row
       const group = groups.get(entry.batchId) ?? []; group.push(entry); groups.set(entry.batchId, group)
     }
     return [...groups.entries()]
-  }, [timeline])
+  }, [timeline, summaries])
   function author(actor: NotebookActor | null) {
     if (!actor) return <span className="note-version-history__author">Unknown author</span>
     return <span className="note-version-history__author" title={`${actor.kind} · ${actor.id}`}>{actor.kind === 'agent' ? agentNames[actor.id] ? `Agent · ${agentNames[actor.id]}` : 'Agent' : actor.kind === 'device' ? 'Person on device' : 'Person'}</span>
@@ -117,18 +144,58 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
     } catch (error) { if (current(ticket) && readRequest.current === request) setIssue(presentError(error)) }
     finally { if (current(ticket) && readRequest.current === request) setLoading(false) }
   }
+  async function readVersion(target: NoteHistoryTarget, entry: NoteHistoryEntry) {
+    const params = { eventId: entry.eventId, includeContent: true }
+    const value = await readNoteFileHistory(target, { ...params, limit: 50 })
+    const result = checkedHistory(target, value, params), original = result.entries.find(item => item.eventId === entry.eventId)
+    if (result.status !== 'read' || !original || original.content === undefined || original.beforeContent === undefined) throw Error(result.status === 'unconfirmed' ? result.reason : 'This original saved version is unavailable. Its history and your current draft are kept.')
+    if (original.batchId !== entry.batchId || original.sequence !== entry.sequence || original.operation !== entry.operation ||
+        original.baseRevision !== entry.baseRevision || original.revision !== entry.revision) {
+      throw Error('This version no longer matches the history list. Refresh history to review it again.')
+    }
+    return { ...original, content: original.content, beforeContent: original.beforeContent }
+  }
+  // The index is metadata only. Keep excerpts out of storage and retain just
+  // a headline per requested row, even when paging through long histories.
+  const next = useMemo(() => {
+    const rows: NoteHistoryEntry[] = []
+    for (const entry of timeline?.entries ?? []) {
+      if (!summaries.has(entry.eventId)) rows.push(entry)
+      if (rows.length === summaryBatchSize) break
+    }
+    return rows
+  }, [timeline, summaries])
+  async function summarizeNext() {
+    if (!timeline || summarizing || !active || working) return
+    const ticket = epoch.current, request = ++previewRequest.current
+    setSummarizing(true)
+    for (const entry of next) {
+      let headline: string, status = entry.status
+      try {
+        const original = await readVersion(timeline.target, entry)
+        if (!current(ticket) || previewRequest.current !== request) return
+        headline = describeVersion(original).headline
+        status = original.status
+      } catch {
+        if (!current(ticket) || previewRequest.current !== request) return
+        headline = 'Summary unavailable · Open to retry'
+      }
+      setSummaries(previous => new Map(previous).set(entry.eventId, { headline, status }))
+    }
+    setSummarizing(false)
+  }
   async function showVersion(entry: NoteHistoryEntry, opener: HTMLButtonElement) {
     if (!timeline || !active || working || running.current !== null) return
     const ticket = epoch.current, request = ++previewRequest.current, target = timeline.target
     activityOpener.current = opener; restoreActivityFocus.current = false
+    setSummarizing(false)
     setSelected(entry); setPreview(null); setPreviewIssue(null); setPreviewing(entry.eventId); setAction(null)
     try {
-      const params = { eventId: entry.eventId, includeContent: true }
-      const value = await readNoteFileHistory(target, { ...params, limit: 50 })
+      const original = await readVersion(target, entry)
       if (!current(ticket) || previewRequest.current !== request) return
-      const result = checkedHistory(target, value, params), original = result.entries.find(item => item.eventId === entry.eventId)
-      if (result.status !== 'read' || !original || original.content === undefined || original.beforeContent === undefined) throw Error(result.status === 'unconfirmed' ? result.reason : 'This original saved version is unavailable. Its history and your current draft are kept.')
-      setPreview({ target, entry: { ...original, content: original.content, beforeContent: original.beforeContent }, ...(timeline.readOnly ? { readOnly: true } : {}) })
+      const summary = describeVersion(original)
+      setSummaries(previous => new Map(previous).set(entry.eventId, { headline: summary.headline, status: original.status }))
+      setPreview({ target, entry: original, summary, ...(timeline.readOnly ? { readOnly: true } : {}) })
     } catch (error) { if (current(ticket) && previewRequest.current === request) setPreviewIssue(presentError(error)) }
     finally { if (current(ticket) && previewRequest.current === request) setPreviewing(null) }
   }
@@ -137,6 +204,11 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
     ++previewRequest.current
     restoreActivityFocus.current = true
     setSelected(null); setPreview(null); setPreviewIssue(null); setPreviewing(null); setAction(null)
+  }
+  function confirmSelection(selection: NoteHistorySelection, opener: HTMLButtonElement) {
+    ++previewRequest.current; setSummarizing(false)
+    actionOpener.current = opener
+    setAction(selection)
   }
   async function applySelection() {
     if (!action || !active || running.current !== null) return
@@ -150,16 +222,19 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
   }
   if (!active) return null
   const detailEntry = preview?.entry ?? selected
+  const activity = activities.find(([id]) => id === detailEntry?.batchId)?.[1]
+  const undoEntries = action && 'batchId' in action ? activities.find(([id]) => id === action.batchId)?.[1] : undefined
   const confirmation = action ? <section ref={confirmationPanel} tabIndex={-1} className="note-version-history__confirm" aria-label="Confirm history change">
+    {undoEntries && timeline ? <strong>{undoScope(timeline, undoEntries)}</strong> : detailEntry ? <strong>Restore version {detailEntry.sequence} · <EventTime at={detailEntry.at} /></strong> : null}
     <p>{'eventId' in action ? 'Replace the saved document with this entire version? Your current local draft will be kept.' : 'Undo all edits in this saved activity while keeping later nonconflicting changes. Overlapping edits are kept for review.'}</p>
     <button type="button" className="note-text-button" disabled={!active || working} onClick={() => void applySelection()}>{working ? 'Applying…' : 'eventId' in action ? 'Replace saved document' : 'Undo selected activity'}</button>
-    <button type="button" className="note-text-button" disabled={working} onClick={() => setAction(null)}>Cancel</button>
+    <button type="button" className="note-text-button" disabled={working} onClick={() => { setAction(null); actionOpener.current?.focus() }}>Cancel</button>
   </section> : null
   return <section className="note-version-history" aria-label="Saved versions">
     <div className="note-version-history__body">
       {document?.readSource ? <div className="note-version-history__tools" aria-label="History owner">
-        <button className={`small-button${!originalMain ? ' small-button--active' : ''}`} aria-pressed={!originalMain} onClick={() => { ++epoch.current; setOrigin('source') }}>Source history</button>
-        {legacy ? <button className={`small-button${originalMain ? ' small-button--active' : ''}`} aria-pressed={originalMain} onClick={() => { ++epoch.current; setOrigin('main') }}>Original Main history</button> : null}
+        <button className={`small-button${!originalMain ? ' small-button--active' : ''}`} aria-pressed={!originalMain} onClick={() => setOrigin('source')}>Source history</button>
+        {legacy ? <button className={`small-button${originalMain ? ' small-button--active' : ''}`} aria-pressed={originalMain} onClick={() => setOrigin('main')}>Original Main history</button> : null}
       </div> : null}
       {legacy && document?.readSource ? <details className="note-version-history__scope"><summary>Original Main reference</summary>
         <p>The original Main metadata is kept at its recorded resource. This history is read-only in the Source workface.</p>
@@ -168,30 +243,39 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
       </details> : null}
       {issue ? <p className="note-version-history__issue" role="status">{issue}</p> : null}
       <div hidden={selected !== null} inert={selected !== null}>
-      <div className="note-version-history__tools"><span>Editing activities</span>
+      <div className="note-version-history__tools">
+        {next.length ? <button type="button" className="note-text-button note-version-history__summarize" disabled={summarizing || working} onClick={() => void summarizeNext()}>
+          {summarizing ? 'Reading changes…' : `Summarize ${summaries.size ? 'next ' : ''}${next.length} ${next.length === 1 ? 'version' : 'versions'}`}
+        </button> : <span role="status">{summaries.size ? `${summaries.size} ${summaries.size === 1 ? 'version' : 'versions'} shown` : 'Editing activities'}</span>}
         <button type="button" className="note-text-button" aria-label="Refresh history" disabled={!active || loading || working} onClick={() => setRefresh(value => value + 1)}><RefreshIcon size={13} />Refresh</button></div>
       {timeline?.reason ? <p className="note-version-history__issue" role="status">History is partly unconfirmed. {timeline.reason}</p> : null}
       {loading && !timeline ? <p role="status">Reading saved history…</p> : null}
       {timeline && !timeline.entries.length && !timeline.reason ? <div className="note-version-history__empty"><HistoryIcon size={24} /><h3>No saved versions yet</h3><p>Recorded edits will appear here.</p></div> : null}
       {timeline ? <>
-        <div className="note-version-history__activities">{activities.map(([batchId, entries]) => {
-          const latest = entries[0]!, canUndo = !timeline.readOnly && entries.every(entry => entry.status === 'committed' && entry.operation === 'edit')
-          return <details className="note-version-history__activity" key={batchId}>
+        <div className="note-version-history__activities">{activities.map(([batchId, entries], index) => {
+          const latest = entries[0]!, canUndo = !timeline.readOnly && canUndoActivity(entries)
+          return <details className="note-version-history__activity" key={batchId} open={index === 0 || summaries.has(latest.eventId)}>
             <summary><DisclosureIcon size={12} /><span className="note-version-history__activity-label"><EventTime at={latest.at} />
               <span className="note-version-history__activity-meta">{author(latest.actor)}<span>{entries.length} loaded {entries.length === 1 ? 'revision' : 'revisions'}</span></span>
               {latest.status !== 'committed' ? <small>{statusLabel[latest.status]}</small> : null}</span></summary>
-            <div className="note-version-history__revisions">{entries.map(entry => <div className="note-version-history__revision" key={entry.eventId}>
-              <span title={entry.eventId}>{operationLabel[entry.operation]} · {statusLabel[entry.status]}<small><EventTime at={entry.at} timeOnly /></small></span>
-              <button type="button" className="note-text-button" disabled={!active || working || previewing === entry.eventId} aria-label={`Preview version ${entry.eventId}`} onClick={event => void showVersion(entry, event.currentTarget)}>{previewing === entry.eventId ? 'Reading…' : 'Preview changes'}</button>
-            </div>)}</div>
+            <div className="note-version-history__revisions">{entries.map(entry => <button type="button" className="note-version-history__revision" key={entry.eventId}
+              disabled={working || previewing === entry.eventId} aria-label={`Preview version ${entry.sequence}`} aria-describedby={`history-${regionId}-${entry.sequence}`} onClick={event => void showVersion(entry, event.currentTarget)}>
+              <span id={`history-${regionId}-${entry.sequence}`}>
+                <span className="note-version-history__version">Version {entry.sequence}</span> · <EventTime at={entry.at} timeOnly />
+                {entry.status !== 'committed' ? ` · ${statusLabel[entry.status]}` : null}
+                {entry.operation !== 'edit' || entry.baseRevision === null ? ` · ${operationLabel(entry)}` : null}
+                {summaries.has(entry.eventId) ? <span className="note-version-history__headline">{entry.status !== 'committed' ? 'Proposed · ' : null}{summaries.get(entry.eventId)?.headline}</span> : ' · View changes'}
+              </span>
+              <DisclosureIcon size={12} />
+            </button>)}</div>
+            {canUndo ? <button type="button" className="note-text-button" disabled={working} onClick={event => confirmSelection({ target: timeline.target, batchId, batchLastEventId: latest.eventId }, event.currentTarget)}>Undo this activity…</button> : null}
+            {!selected && action && 'batchId' in action && action.batchId === batchId ? confirmation : null}
             <details className="note-version-history__identity">
               <summary>Activity details</summary>
               <dl><div><dt>Activity ID</dt><dd><code>{batchId}</code></dd></div>
                 {entries.map(entry => <div key={entry.eventId}><dt>Version ID</dt><dd><code>{entry.eventId}</code></dd><dt>Author identity</dt><dd>{entry.actor ? <code>{entry.actor.kind} · {entry.actor.id}</code> : 'Unknown author'}</dd></div>)}
               </dl>
             </details>
-            {canUndo ? <button type="button" className="note-text-button" disabled={!active || working} onClick={() => setAction({ target: timeline.target, batchId, batchLastEventId: latest.eventId })}>Undo this activity…</button> : null}
-            {action && 'batchId' in action && action.batchId === batchId ? confirmation : null}
           </details>
         })}</div>
         {timeline.hasMore ? <button type="button" className="note-text-button" disabled={!active || loading || working} onClick={() => void older()}>{loading ? 'Reading…' : 'Load older changes'}</button> : null}
@@ -199,17 +283,32 @@ export function NoteVersionHistory({ tabId, regionId, noteId, active }: { tabId:
       </> : null}
       </div>
       {selected && detailEntry ? <section className="note-version-history__preview" aria-label="Version preview">
-        <button ref={backButton} type="button" className="note-text-button" disabled={working} onClick={backToActivities}>Back to activities</button>
-        <div className="note-version-history__heading"><h3>{operationLabel[detailEntry.operation]} · {statusLabel[detailEntry.status]}</h3><div className="note-version-history__activity-meta">{author(detailEntry.actor)}<EventTime at={detailEntry.at} /></div></div>
+        <button ref={backButton} type="button" className="note-text-button" disabled={working} onClick={backToActivities}>Back to activities</button><small className="note-version-history__viewing">Viewing only</small>
+        <div className="note-version-history__heading"><h3>Version {detailEntry.sequence} · {operationLabel(detailEntry)} · {statusLabel[detailEntry.status]}</h3><div className="note-version-history__activity-meta">{author(detailEntry.actor)}<EventTime at={detailEntry.at} /></div></div>
         {previewing ? <p role="status">Reading saved version…</p> : null}
         {previewIssue ? <p className="note-version-history__issue" role="status">{previewIssue}</p> : null}
         {preview ? <>
-          {preview.entry.status === 'committed' && preview.entry.content !== null && !preview.readOnly ? <button type="button" className="note-text-button" disabled={!active || working} onClick={() => setAction({ target: preview.target, eventId: preview.entry.eventId })}>Restore this entire version…</button> : null}
-          <p>{preview.entry.beforeContent === null ? 'Before: file did not exist' : 'Before this change'} → {preview.entry.content === null ? 'File deleted' : 'After this change'}</p>
-          {preview.entry.content === null ? <p role="status">This event records removal of the file. It has no saved document after the change.</p> : <div className="note-version-history__diff"><Suspense fallback={<p role="status">Opening version comparison…</p>}><ReadonlyDiffEditor original={preview.entry.beforeContent ?? ''} modified={preview.entry.content} wordWrap language="markdown" theme={MONACO_THEME_ID} /></Suspense></div>}
+          {preview.summary.changes.length ? <details className="note-version-history__excerpts">
+            <summary><DisclosureIcon size={12} /><span>{preview.entry.status !== 'committed' ? 'Proposed · ' : null}{preview.summary.headline}</span></summary>
+            {preview.summary.changes.map((change, index) => <div key={index}>
+              <small>{preview.entry.status === 'committed' ? change.label : `Proposed ${change.label.toLowerCase()}`} excerpt</small>
+              {change.before ? <div><span>Before</span><bdi>{change.before}</bdi></div> : null}
+              {change.after ? <div><span>{preview.entry.status === 'committed' ? 'After' : 'Proposed'}</span><bdi>{change.after}</bdi></div> : null}
+            </div>)}
+          </details> : <p>{preview.summary.headline}</p>}
+          {preview.entry.status === 'committed' && preview.entry.content !== null && !preview.readOnly ? <>
+            <div className="note-version-history__choices">
+              <div><button type="button" className="note-text-button" disabled={working} onClick={event => confirmSelection({ target: preview.target, eventId: preview.entry.eventId }, event.currentTarget)}>Restore this entire version…</button>
+                <small>Reset the whole note to version {preview.entry.sequence}. Replace later edits.</small></div>
+              {timeline && activity && canUndoActivity(activity) ? <div><button type="button" className="note-text-button" disabled={working} onClick={event => confirmSelection({ target: preview.target, batchId: preview.entry.batchId, batchLastEventId: activity[0]!.eventId }, event.currentTarget)}>Undo this activity…</button>
+                <small>{undoScope(timeline, activity)} Keep later nonconflicting changes.</small></div> : null}
+            </div>
+            {confirmation}
+          </> : null}
+          <p>Version {preview.entry.sequence} only · {preview.entry.beforeContent === null ? 'No prior text available' : 'Before'} → {preview.entry.status !== 'committed' ? 'Proposed change' : preview.entry.content === null ? 'File deleted' : 'After'}</p>
+          {preview.entry.content === null ? <p role="status">{preview.entry.status === 'committed' ? 'This event records removal of the file. It has no saved document after the change.' : 'This event proposed removing the file.'}</p> : <div className="note-version-history__diff"><Suspense fallback={<p role="status">Opening version comparison…</p>}><ReadonlyDiffEditor original={preview.entry.beforeContent ?? ''} modified={preview.entry.content} wordWrap language="markdown" theme={MONACO_THEME_ID} /></Suspense></div>}
         </> : null}
       </section> : null}
-      {action && 'eventId' in action ? confirmation : null}
     </div>
   </section>
 }
