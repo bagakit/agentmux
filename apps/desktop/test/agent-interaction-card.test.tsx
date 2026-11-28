@@ -1,6 +1,9 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createClientUiRoot } from './helpers/client-ui-render'
+import { readAcpInteraction } from '../../../packages/providers/src/acp/acp-events'
 import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { permissionTierClassName } from '@agentmux/client-ui/agent-interaction-plan'
 import { RISK_TIERS } from '@agentmux/core'
@@ -52,6 +55,30 @@ describe('风险档的 class：未声明时不许冒充任何一档', () => {
 })
 
 describe('AgentInteractionCard', () => {
+  it.each([
+    ['allow_once', 'reject_always', 'This request', 'Always'],
+    ['allow_always', 'reject_once', 'Always', 'This request']
+  ])('renders scope from the native option even for one %s and one %s', async (allow, deny, grantScope, refusalScope) => {
+    const event = readAcpInteraction({ sessionId: 'native', toolCall: { toolCallId: 'tool', title: 'Write report' },
+      options: [{ optionId: 'grant', name: 'Allow', kind: allow }, { optionId: 'refuse', name: 'Deny', kind: deny }] }, 'native', 'permission')
+    if (event?.type !== 'permission') throw new Error('Expected a native permission request')
+    const host = document.createElement('div'), root = createClientUiRoot(host), onRespond = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    try {
+      await act(async () => root.render(<AgentInteractionCard request={{
+        id: event.requestId, title: event.title, kind: 'permission', agentSessionId: 'agent', options: event.options,
+        evidence: { source: 'native-hook', observedAt: 1, run: { runId: 'run' } }
+      }} onRespond={onRespond} />))
+      const buttons = [...host.querySelectorAll('button')]
+      expect(buttons.map(button => button.textContent)).toEqual(['Cancel', `Allow ${grantScope}`, `Deny ${refusalScope}`])
+      await act(async () => buttons[2]!.click())
+      expect(onRespond.mock.calls.map(([response]) => response.decision)).toEqual([{ outcome: 'selected', optionId: 'refuse' }])
+    } finally {
+      await act(async () => root.unmount())
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('renders only Core-owned permission choices', () => {
     const markup = renderToStaticMarkup(createElement(AgentInteractionCard, {
       request: {
