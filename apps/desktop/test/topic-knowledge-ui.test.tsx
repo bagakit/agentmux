@@ -641,9 +641,13 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await input(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'Research methods')
     await input(document.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')[1]!, CATEGORY)
     await click(button('Continue')); await settle(() => !!document.querySelector('textarea'))
+    expect((await f.owner.call('topic.ls', {})).topics.some(topic => topic.title === 'Research methods')).toBe(false)
+    await click(button('Save knowledge'))
+    await settle(() => !!document.querySelector('[role="alert"]') || !document.querySelector('.topic-knowledge-editor'), 400)
+    expect(document.querySelector('[role="alert"]')?.textContent).toBeUndefined()
+    expect(button('Continue')).toBeDefined()
     const created = (await f.owner.call('topic.ls', {})).topics.find(topic => topic.title === 'Research methods')!
     expect(created.categorySpaceIds).toEqual([f.category.spaceId])
-    await click(button('Save knowledge')); await settle(() => [...document.querySelectorAll('button')].some(node => node.textContent?.trim() === 'Continue'))
     expect((await f.owner.call('topic.knowledge.ls', { topicId: created.topicId })).entries).toContainEqual(expect.objectContaining({ title: 'Original research', sources, form: 'reference' }))
     expect((await f.state.read())!.graph.tabs.map(tab => tab.tabId)).toEqual(f.tabs.map(tab => tab.id))
     expect((await f.state.read())!.graph.regions).toHaveLength(2); expect(api.sessions.stop).not.toHaveBeenCalled()
@@ -1132,6 +1136,182 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
     await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
     await settle(() => useAppStore.getState().workbenchSpaceSelection?.topicId === f.tabs[index]!.topicId)
   }
+  // Let the real disk operation settle before checking the rendered outcome, even on a loaded machine.
+  async function awaitTopicRequest(method: 'topic.knowledge.write' | 'topic.knowledge.search', from: number) {
+    const calls = vi.mocked(api.topics.call).mock
+    const index = () => calls.calls.findIndex(([name], position) => position >= from && name === method)
+    await settle(() => index() >= 0)
+    await act(async () => { await calls.results[index()]!.value })
+  }
+
+  async function reopen(f: Awaited<ReturnType<typeof fixture>>) {
+    await act(async () => root!.unmount())
+    root = null
+    await mount(createElement(Shell0845, { workspace: f.workspace }))
+    await click(button('Show Knowledge'))
+    await click(button('New knowledge'))
+    await settle(() => !!editor()?.querySelector('textarea'))
+  }
+
+  it('recovers a persisted draft after remount and clears only the explicitly discarded original row', async () => {
+    const f = await fixture()
+    const write = vi.spyOn(api.ui, 'writeKnowledgeDraft')
+    await start(f)
+    await settle(() => write.mock.calls.length > 0)
+    const [key, , first] = write.mock.calls[0]!
+    expect(first!.draft.fields).toMatchObject(draft)
+    await reopen(f)
+    expect(field().value, 'The remounted Files editor must recover the original content').toBe(draft.content)
+    expect([...editor()!.querySelectorAll('input')].map(input => input.value)).toEqual([draft.title, draft.scope])
+    await click(button('Cancel'))
+    await click(button('Discard draft'))
+    await settle(() => !editor())
+    expect(await api.ui.readKnowledgeDraft(key)).toBeNull()
+    await click(button('New knowledge'))
+    expect(field().value).toBe('')
+    expect(writes()).toHaveLength(0)
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
+  it('never replaces newer input with a late initial read or drops the saved row on conflict discard', async () => {
+    const f = await fixture(), gate = hold()
+    const read = vi.spyOn(api.ui, 'readKnowledgeDraft')
+    const write = vi.spyOn(api.ui, 'writeKnowledgeDraft')
+    const target = { topicId: f.first.topicId, expectedResource: knowledgeResource(f.workspace, f.first) }
+    const held = { revision: 'other-view', draft: { target, entryId: mintObjectId(), fields: {
+      ...draft, content: 'Original saved draft', form: 'derived' as const, certainty: 'proposal' as const } } }
+    read.mockImplementationOnce(async () => { await gate.wait; return held })
+    try {
+      await start(f)
+      gate.release()
+      await settle(() => !!editor()?.textContent?.includes('Another saved draft'))
+      expect(field().value).toBe(draft.content)
+      await click(button('Cancel'))
+      await click(button('Discard draft'))
+      await settle(() => !editor())
+      expect(write).not.toHaveBeenCalled()
+      expect(writes()).toHaveLength(0)
+    } finally { gate.release() }
+  })
+
+  it('keeps newer input when the earlier confirmed write returns and advances only the original revision', async () => {
+    const f = await fixture(), gate = hold()
+    await start(f)
+    let submitted: TopicKnowledge | undefined
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      if (method !== 'topic.knowledge.write') return f.owner.call(method, params)
+      const result = await f.owner.call('topic.knowledge.write', params as TopicKnowledgeWrite)
+      submitted = result.entry
+      await gate.wait
+      return result
+    }) as typeof api.topics.call)
+    try {
+      await click(button('Save knowledge'))
+      await settle(() => Boolean(submitted))
+      expect(field().disabled).toBe(false)
+      await input(field(), 'Newer input')
+      gate.release()
+      await settle(() => !editor() || !button('Cancel').disabled)
+      expect(editor()?.querySelector('textarea')?.value, 'Late save must keep newer input').toBe('Newer input')
+      expect(submitted!.content).toBe(draft.content)
+      await reopen(f)
+      expect(field().value).toBe('Newer input')
+      const revision = submitted!.revision
+      await click(button('Save knowledge'))
+      await settle(() => !editor())
+      expect(writes()).toHaveLength(2)
+      expect(writes()[1]).toMatchObject({ entryId: submitted!.entryId, expectedRevision: revision, content: 'Newer input' })
+    } finally { gate.release() }
+  })
+
+  it('restores an unknown submission without replaying it when Files is rebuilt', async () => {
+    const f = await fixture()
+    await start(f)
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      const result = await f.owner.call(method, params)
+      if (method === 'topic.knowledge.write') throw new Error('Lost receipt')
+      return result
+    }) as typeof api.topics.call)
+    await click(button('Save knowledge'))
+    await settle(() => !!alert())
+    await input(field(), 'Newer input after unknown')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 650)) })
+    await reopen(f)
+    expect(field().value).toBe('Newer input after unknown')
+    await click(button('Check saved entry'))
+    await settle(() => !!editor()?.textContent?.includes('Use saved entry'))
+    await click(button('Use saved entry'))
+    expect(field().value).toBe('Newer input after unknown')
+    expect(writes()).toHaveLength(1)
+  })
+
+  async function planCollection() {
+    const source = { title: 'Original research', sources: [{ kind: 'survey' as const, zoneId: 'research' }], noteIds: ['original-note'] }
+    const close = vi.fn(), saved = vi.fn()
+    const open = () => mount(createElement(TopicKnowledgeCapture, { target: source, onClose: close, onSaved: saved }))
+    await open()
+    await settle(() => document.querySelectorAll('select option').length >= 3)
+    await input(document.querySelector<HTMLSelectElement>('select')!, '__new_topic__')
+    await input(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'Collected findings')
+    await click(button('Continue'))
+    await settle(() => !!editor()?.querySelector('textarea'))
+    return { source, close, saved, open }
+  }
+
+  it('leaves no Topic or Zone on either layer of collection cancellation', async () => {
+    const f = await fixture(), original = await f.state.read(), before = await f.owner.call('topic.ls', {})
+    const { close } = await planCollection()
+    expect((await f.owner.call('topic.ls', {})).topics, 'Continue must not create a destination').toEqual(before.topics)
+    await click(button('Cancel'))
+    await settle(() => !editor())
+    await click(button('Cancel'))
+    expect(close).toHaveBeenCalledTimes(1)
+    expect((await f.owner.call('topic.ls', {})).topics).toEqual(before.topics)
+    expect((await f.state.read())!.graph.zones).toEqual(original!.graph.zones)
+    expect(writes()).toHaveLength(0)
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
+  it.each(['creation', 'entry'] as const)('continues an interrupted %s on the same collection identity after remount', async phase => {
+    const f = await fixture()
+    const { open, source, saved } = await planCollection()
+    const ids: string[] = []
+    let interrupted = false
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      if (method === 'topic.create') ids.push((params as { topicId: string }).topicId)
+      if (!interrupted && phase === 'entry' && method === 'topic.knowledge.write') {
+        interrupted = true
+        throw new AgentMuxError('Rejected before write', 'INVALID_CONTROL_REQUEST')
+      }
+      const result = await f.owner.call(method, params)
+      if (method === 'topic.create' && phase === 'creation') throw new Error('Lost creation receipt')
+      return result
+    }) as typeof api.topics.call)
+    await input(field(), 'Evidence')
+    const submit = button('Save knowledge')
+    await act(async () => { submit.click(); submit.click() })
+    await settle(() => !!alert())
+    expect(ids).toHaveLength(1)
+    await act(async () => root!.unmount())
+    root = null
+    source.noteIds = ['later-note']
+    await open()
+    await settle(() => !!editor()?.querySelector('textarea'))
+    expect(field().value).toBe('Evidence')
+    if (phase === 'creation') {
+      await click(button('Check destination'))
+      await settle(() => !!editor()?.textContent?.includes('Continue saving'))
+    }
+    await click(button('Continue saving'))
+    await settle(() => saved.mock.calls.length === 1)
+    expect(saved.mock.calls[0]![1]).toEqual(['original-note'])
+    expect(ids, 'Resuming a partial save must not repeat creation').toHaveLength(1)
+    expect((await f.owner.call('topic.knowledge.ls', { topicId: ids[0]! })).entries).toEqual([
+      expect.objectContaining({ content: 'Evidence', sources: source.sources })])
+    expect((await f.owner.call('topic.ls', {})).topics.filter(item => item.title === 'Collected findings')).toHaveLength(1)
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
   it.each(['confirmed', 'unknown'] as const)('observes a %s late receipt after exact Chat navigation during save', async outcome => {
     const f = await fixture(), gate = hold()
     const { focusLater } = await start(f)
@@ -1318,7 +1498,9 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
     expect(writes()).toHaveLength(1)
     expect((await f.owner.call('topic.knowledge.ls', { topicId: f.first.topicId, limit: 10 })).entries).toEqual([])
     await writeFile(path, JSON.stringify({ workspaces: [f.workspace] }))
+    const beforeRetry = vi.mocked(api.topics.call).mock.calls.length
     await click(button('Save knowledge'))
+    await awaitTopicRequest('topic.knowledge.write', beforeRetry)
     await settle(() => !editor())
     expect(writes()).toHaveLength(2)
     expect(writes()[0]).toEqual(writes()[1])
@@ -1472,7 +1654,9 @@ describe('Desktop Knowledge draft exit through the Files surface', () => {
       await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
       const query = host.querySelector<HTMLInputElement>('input[aria-label="Search all Topics"]')!
       await input(query, draft.title)
+      const beforeSearch = vi.mocked(api.topics.call).mock.calls.length
       await act(async () => query.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await awaitTopicRequest('topic.knowledge.search', beforeSearch)
       await settle(() => host.querySelector('.topic-knowledge-row') !== null)
       const row = [...host.querySelectorAll<HTMLButtonElement>('.topic-knowledge-row')].find(node => node.textContent?.includes(draft.title))!
       await click(row)
