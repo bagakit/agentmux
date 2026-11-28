@@ -7,6 +7,7 @@ import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPre
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 import { sessionNameMetadataKey } from './session-name-metadata'
+import { changedTimelineIds } from './session-timeline-patch'
 
 type MeasuredConsumerKind = 'composer' | 'sessionPane'
 type ConsumerKind = MeasuredConsumerKind | 'reactions' | 'workbenchTab' | 'avatar' | 'agentOperation'
@@ -128,10 +129,16 @@ function notify(current: State, previous: State): void {
   for (const key of sessionFacts) {
     if (current[key] === previous[key]) continue
     const before = previous[key], after = current[key]
-    const owner = key === 'agentComposerDrafts' ? composerDraftEditOwner(previous[key], current[key]) : undefined
-    const ids = owner === undefined ? scopesBySession.keys() : [owner]
+    const draftOwner = key === 'agentComposerDrafts' ? composerDraftEditOwner(previous[key], current[key]) : undefined
+    const timelineIds = key === 'timelines' ? changedTimelineIds(previous.timelines, current.timelines) : undefined
+    const ids = timelineIds ?? (draftOwner === undefined ? scopesBySession.keys() : [draftOwner])
     for (const id of ids) {
-      if (before?.[id] !== after?.[id] || key === 'timelines' && timelineRevisions.get(id) !== current.timelines[id]?.revision) addSession(id, key)
+      if (!scopesBySession.has(id)) continue
+      if (key === 'timelines') {
+        const revision = current.timelines[id]?.revision
+        if (previous.timelines[id] !== current.timelines[id] || timelineRevisions.get(id) !== revision) addSession(id, key)
+        timelineRevisions.set(id, revision)
+      } else if (before?.[id] !== after?.[id]) addSession(id, key)
     }
   }
   if (current.sessionNameMetadata !== previous.sessionNameMetadata) {
@@ -157,9 +164,6 @@ function notify(current: State, previous: State): void {
     for (const candidate of previous.recoveryCandidates) if (!before.has(candidate.agentSessionId)) before.set(candidate.agentSessionId, candidate)
     for (const candidate of current.recoveryCandidates) if (!after.has(candidate.agentSessionId)) after.set(candidate.agentSessionId, candidate)
     for (const id of scopesBySession.keys()) if (before.get(id) !== after.get(id)) addSession(id)
-  }
-  if (current.timelines !== previous.timelines) {
-    for (const id of scopesBySession.keys()) timelineRevisions.set(id, current.timelines[id]?.revision)
   }
   for (const scope of changed) for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()
 }
