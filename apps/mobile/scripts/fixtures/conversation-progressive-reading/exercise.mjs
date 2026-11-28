@@ -4,9 +4,57 @@ import { join } from 'node:path'
 import { ipcMain } from 'electron'
 import { exerciseProcessGap, exerciseTieredReading, tierGapScene } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
 import { beginAnchorSample } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/anchor-sample.mjs'
+import { appendRow } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/scene.mjs'
 import { connectAgentMuxRpc, AgentMuxError } from '@agentmux/core'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const draft='保留这份移动端尚未发送的阅读反馈。'
+
+// Runs in Chromium. A multi-screen body can intersect the feed while the
+// selected line is far outside it. Never move the reader to repair a miss.
+function mobileLine(feed, body, action, ending) {
+  if (!body?.isConnected || !feed.contains(body)) return null
+  const bounds = feed.getBoundingClientRect(), selection = getSelection()
+  const inspect = range => {
+    const node = range.startContainer, parent = node.parentElement
+    if (!body.contains(node) || !parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) return null
+    const [rect, extra] = range.getClientRects()
+    if (!rect || extra || !rect.width || !rect.height || rect.top < bounds.top || rect.bottom > bounds.bottom ||
+      rect.left < bounds.left || rect.right > bounds.right) return null
+    const y = rect.top + rect.height / 2
+    if (![.1,.5,.9].every(f => document.elementFromPoint(rect.left + rect.width*f, y) === parent)) return null
+    return {text:range.toString(), start:range.startOffset, end:range.endOffset, line:rect.toJSON(),
+      bodyTop:body.getBoundingClientRect().top, recordId:body.closest('[data-native-record-id]').dataset.nativeRecordId,
+      source:body.closest('[data-message-source-key]')?.dataset.messageSourceKey}
+  }
+  if (action === 'inspect') {
+    const original = window.originalMobileSelection, range = selection.rangeCount === 1 && selection.getRangeAt(0)
+    if (!range || range.startContainer !== original.node || range.endContainer !== original.node) return null
+    return inspect(range)
+  }
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT), range = document.createRange()
+  if (action === 'tail') {
+    let node = walker.lastChild()
+    while (node && !node.data.trim()) node = walker.previousNode()
+    if (node?.data.trim() !== ending) return null
+    range.selectNodeContents(node)
+    while (!range.collapsed && range.getClientRects().length > 1) range.setStart(node,range.startOffset+1)
+    return inspect(range)
+  }
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const box = node.parentElement.getBoundingClientRect()
+    if (box.bottom <= bounds.top || box.top >= bounds.bottom) continue
+    for (let start = 0; start + 12 <= node.length; start += 12) {
+      range.setStart(node,start); range.setEnd(node,start+12)
+      const line = inspect(range)
+      if (!line?.text.trim()) continue
+      selection.removeAllRanges(); selection.addRange(range)
+      window.originalMobileSelection = {node,body}
+      return line
+    }
+  }
+  return null
+}
+
 export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preload,appendDuringSelection,readingPattern=false,tiered=false}) {
   const mobile=setup.mobile??setup
   const result={passed:false,scene,phase,images:[],samples:[],operations:[],errors:[],boundary:'Actual MobileConversationSurface → original Hosted SDK → private IPC transport bridge → original authenticated HTTP RPC → shared Core and Run in private Chromium. No physical phone or Relay claim.'}
@@ -118,6 +166,8 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
       result.passed = true
       return result
     }
+    const latest = appendRow(scene, `desktop-${phase}`).payload
+    assert.equal(latestNativeId,latest.id,'Mobile opens at the exact Desktop append for this phase')
     await capture('current')
     for(let demand=0;demand<3;demand++){
       await until(`document.querySelector('.mobile-reading-action')?.disabled===false`, 'The original Earlier control is ready')
@@ -141,26 +191,50 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     await capture('earlier')
     const beforeCurrent=await read('({started:performance.now(),receiptCount:mobileReading.facts().conversationReads.length})')
     await tap('.mobile-reading-latest')
-    const currentProgress=`(()=>{
-      const facts=mobileReading.facts(),receipts=facts.conversationReads;
+    const held = '.mobile-conversation__reading .conversation-native-thread > p.conversation-metrics__notice[role="status"]'
+    const ending = latest.content[0].text.split('\n\n').at(-1)
+    const currentProgress=(id,from=0,cut=null)=>`(()=>{
+      const facts=mobileReading.facts(),receipts=facts.conversationReads.slice(${from}),id=${JSON.stringify(id)},cut=${JSON.stringify(cut)};
       const own=r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)};
-      const complete=receipts.findLast(r=>own(r)&&r.complete);
-      if(!complete)return null;
-      const acceptedOriginal=receipts.some(r=>own(r)&&r.windowId===complete.windowId&&r.revision<=complete.revision&&r.nativeIds.includes(${JSON.stringify(latestNativeId)}));
-      const feed=document.querySelector('.mobile-conversation__reading'),presented=[...feed.querySelectorAll('[data-native-record-id]')].some(n=>n.dataset.nativeRecordId===${JSON.stringify(latestNativeId)});
-      const pending=facts.reads.some(r=>!r.finished&&r.method==='runtime.invoke'&&['readAgentConversation','readConversationChanges'].includes(r.params?.invocation?.method)&&r.params.invocation.args[0].hostId==='local'&&r.params.invocation.args[0].agentSessionId===${JSON.stringify(mobile.agentSessionId)});
-      return !pending&&presented&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<=2&&acceptedOriginal?{windowId:complete.windowId,revision:complete.revision,complete:complete.complete,nativeCut:complete.nativeCut,anchor:complete.anchor,navigation:complete.navigation,originalId:${JSON.stringify(latestNativeId)},mode:receipts.slice(${beforeCurrent.receiptCount}).some(r=>own(r)&&r.requestCursor===null)?'refreshed':'retained-live-frame',tailDistance:feed.scrollHeight-feed.clientHeight-feed.scrollTop}:null;
+      const complete=receipts.findLast(r=>own(r)&&r.complete&&r.nativeCut&&(!cut||r.nativeCut===cut)&&receipts.some(page=>
+        own(page)&&page.windowId===r.windowId&&page.revision<=r.revision&&page.nativeIds.includes(id)));
+      if(!complete||document.querySelector(${JSON.stringify(held+', .mobile-reading-latest')}))return null;
+      const feed=document.querySelector('.mobile-conversation__reading');
+      const last=[...feed.querySelectorAll('[data-native-record-id]')].at(-1);
+      const pending=facts.reads.some(r=>!r.finished&&r.method==='runtime.invoke'&&['readAgentConversation','readConversationChanges'].includes(r.params?.invocation?.method)&&own(r.params.invocation.args[0]));
+      const line=!pending&&last?.dataset.nativeRecordId===id&&feed.scrollHeight-feed.clientHeight-feed.scrollTop<=2&&
+        (${mobileLine})(feed,last.querySelector('.log-turn__body'),'tail',${JSON.stringify(ending)});
+      return line?{windowId:complete.windowId,revision:complete.revision,complete:complete.complete,nativeCut:complete.nativeCut,anchor:complete.anchor,navigation:complete.navigation,originalId:id,line,
+        mode:facts.conversationReads.slice(${beforeCurrent.receiptCount}).some(r=>own(r)&&r.requestCursor===null)?'refreshed':'retained-live-frame',tailDistance:feed.scrollHeight-feed.clientHeight-feed.scrollTop}:null;
     })()`
-    await until(`!!${currentProgress}`,'the actual Current action presents its complete original current frame at the tail')
-    const current=await read(currentProgress)
+    const current=await until(currentProgress(latestNativeId),'the actual Current action presents its complete original current frame at the tail')
     assert.equal(current.anchor,null,'The complete Core window is not anchored in historical mode')
     assert.equal(current.navigation.newer,null,'The complete Core window already contains its current tail')
     result.operations.push({type:'current-readable',receipt:current})
     await sample('current-before-selection')
-    await read(`(()=>{const f=document.querySelector('.mobile-conversation__reading');const b=[...f.querySelectorAll('.log-turn__body:not(.conversation-progressive-body__placeholder)')].find(n=>n.closest('[data-native-record-id]')&&n.textContent.trim().length>14);if(!b)throw Error('No original readable body');b.scrollIntoView({block:'center'});const walker=document.createTreeWalker(b,NodeFilter.SHOW_TEXT);let t;while(t=walker.nextNode())if(t.textContent.trim().length>14)break;if(!t)throw Error('No original text');const range=document.createRange();range.setStart(t,0);range.setEnd(t,12);getSelection().removeAllRanges();getSelection().addRange(range);window.originalMobileSelection={node:t,body:b,text:getSelection().toString()}})()`)
-    await pause(100)
-    const selected=await read(`(()=>{const b=originalMobileSelection.body.getBoundingClientRect(),f=document.querySelector('.mobile-conversation__reading').getBoundingClientRect();return {text:originalMobileSelection.text,top:b.top,visible:b.bottom>f.top&&b.top<f.bottom}})()`)
-    assert.equal(selected.visible,true,'The live selection belongs to a visible original body')
+    await read(`(()=>{
+      const feed=document.querySelector('.mobile-conversation__reading');
+      const bodies=[...feed.querySelectorAll('[data-native-record-id] .log-turn__body:not(.conversation-progressive-body__placeholder)')]
+        .filter(b=>b.checkVisibility()&&b.textContent.trim().length>14);
+      const body=bodies.find(b=>b.clientHeight>feed.clientHeight)??bodies[0];
+      if(!body)throw Error('No original readable body');
+      body.scrollIntoView({block:'center'});
+      return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+    })()`)
+    const selected=await until(`(()=>{
+      const feed=document.querySelector('.mobile-conversation__reading'),bounds=feed.getBoundingClientRect();
+      const jump=document.querySelector('.mobile-reading-latest')?.getBoundingClientRect();
+      if(!jump?.height||jump.top<bounds.bottom)return null;
+      for(const b of feed.querySelectorAll('[data-native-record-id] .log-turn__body:not(.conversation-progressive-body__placeholder)')){
+        const r=b.getBoundingClientRect();
+        if(r.top>=bounds.bottom||r.bottom<=bounds.top)continue;
+        const line=(${mobileLine})(feed,b,'select');
+        if(line)return line;
+      }
+    })()`,'A visible original line can be selected without overlap from the Mobile latest control')
+    assert.ok(selected.source&&selected.recordId)
+    const inspect=`(${mobileLine})(document.querySelector('.mobile-conversation__reading'),originalMobileSelection.body,'inspect')`
+    assert.deepEqual(await read(inspect),selected,'Selection starts on the exact original line')
     assert.equal(typeof appendDuringSelection,'function','The original source append is required')
     const before=await read('({started:performance.now(),nativeCut:mobileReading.facts().conversationReads.at(-1)?.nativeCut})')
     const {recordId}=await appendDuringSelection()
@@ -175,12 +249,14 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     })()`
     await until(`!!${appendProgress}`,'the live original Surface reader completes the appended source frame with its exact record identity and changed native cut')
     const {receipt:appendReceipt,complete:appendComplete,pages:appendPages}=await read(appendProgress)
-    await sample('selection');await capture('selection')
-    assert.equal(await read('getSelection().toString()'),selected.text)
-    assert.equal(await read('originalMobileSelection.node.isConnected'),true)
-    assert.equal(await read('originalMobileSelection.body.isConnected'),true)
-    assert.ok(Math.abs(await read('originalMobileSelection.body.getBoundingClientRect().top')-selected.top)<=2,'The original selected Mobile anchor remains in place')
-    result.operations.push({type:'selection-retained',appendReceipt,appendComplete,appendPages,appendedRecordId:recordId,priorNativeCut:before.nativeCut,originalNode:true,originalText:true,originalAnchor:true})
+    const during=await sample('selection');await capture('selection')
+    const retained=await read(inspect)
+    assert.equal(during.editor,draft)
+    assert.equal(during.facts.selection,selected.text)
+    assert.ok(retained&&Math.abs(retained.line.top-selected.line.top)<=2&&Math.abs(retained.bodyTop-selected.bodyTop)<=2,
+      'The original selected Mobile line stays visible, hittable and in place')
+    assert.deepEqual({...retained,line:selected.line,bodyTop:selected.bodyTop},selected,'Selection retains both endpoints, text and original source')
+    result.operations.push({type:'selection-retained',appendReceipt,appendComplete,appendPages,appendedRecordId:recordId,priorNativeCut:before.nativeCut,originalNode:true,originalText:true,originalAnchor:true,selected,retained})
     await read('getSelection().removeAllRanges()')
     await until(`[...document.querySelectorAll('.mobile-conversation__reading [data-native-record-id]')].some(n=>n.dataset.nativeRecordId===${JSON.stringify(recordId)})`,'the original appended native record is presented after the selection releases')
     result.operations.push({type:'append-presented',recordId,windowId:appendReceipt.windowId,revision:appendReceipt.revision})
@@ -213,18 +289,38 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     await until(`document.querySelector('[data-mobile-proof-process=true]')?.getAttribute('aria-expanded')==='true'`,'A native touch opens the original process')
     await sample('expanded-process');await capture('expanded-process')
     await tap('.mobile-reading-latest')
-    await until(`(()=>{const feed=document.querySelector('.mobile-conversation__reading');return feed.scrollHeight-feed.clientHeight-feed.scrollTop<=2})()`,'the actual Current action returns the accepted live window to its tail')
+    assert.ok(appendComplete.nativeCut)
+    const tail=async from=>{
+      const receipt=await until(currentProgress(recordId,from,appendComplete.nativeCut),'The same appended native record and cut are visible at the current tail')
+      assert.equal(receipt.anchor,null);assert.equal(receipt.navigation.newer,null)
+      return receipt
+    }
+    const returned=await tail(0)
     await sample('returned-current');await capture('returned-current')
     await read('mobileReading.disconnect()')
     await until('mobileReading.facts().connection.state==="disconnected"')
     const disconnected=await sample('disconnected')
     assert.equal(disconnected.facts.session,null,'Disconnected ownership is unknown, not a replacement Session')
     assert.equal(disconnected.facts.sessionError?.code,'RUNTIME_UNAVAILABLE')
-    assert.equal(await read('document.querySelector("[contenteditable=true]").textContent'),draft)
+    assert.equal(disconnected.editor,draft)
     await capture('disconnected')
+    const from=disconnected.facts.conversationReads.length
     await read('mobileReading.reconnect()')
     await until('mobileReading.facts().connection.state==="connected"&&mobileReading.facts().session?.agentSessionId==='+JSON.stringify(mobile.agentSessionId))
+    const pending=await until(`(()=>{
+      const focus=document.querySelector('[data-mobile-proof-process=true]');
+      if(document.querySelector(${JSON.stringify(held)}))return {held:true,focused:focus===document.activeElement,
+        latest:!!document.querySelector('.mobile-reading-latest'),draft:document.querySelector('[contenteditable=true]').textContent};
+      return (${currentProgress(recordId,from,appendComplete.nativeCut)})&&{held:false};
+    })()`,'Reconnected reader retains the focused process or admits the same original append')
+    if(pending.held){
+      assert.deepEqual(pending,{held:true,focused:true,latest:true,draft})
+      await tap('.mobile-conversation [contenteditable=true]')
+      await until(`document.activeElement===document.querySelector('.mobile-conversation [contenteditable=true]')`,'Native touch transfers focus to the original draft')
+    }
+    const reconnected=await tail(from)
     assert.equal(await read('document.querySelector("[contenteditable=true]").textContent'),draft)
+    result.operations.push({type:'current-reconnected',returned,pending,reconnected})
     const final=await sample('reconnected');await capture('reconnected')
     assert.equal(final.overflow,false,'The actual Mobile Surface remains inside its viewport')
     assert.equal(final.facts.session.run.runId,initial.facts.session.run.runId,'Reconnection preserves the original Run')
