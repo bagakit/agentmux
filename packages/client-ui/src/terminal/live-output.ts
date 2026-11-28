@@ -23,10 +23,14 @@ export type TerminalLiveSnapshot = {
 
 export type TerminalLiveItem = TerminalLiveOutputChunk | AgentMuxTerminalResize | TerminalLiveSnapshot
 
-/** Replace only queued work covered by the new authoritative cut; in-flight work settles first. */
+type SnapshotAdmission = 'replace-covered' | 'preserve-live'
+
+/** A snapshot can supersede prior work, except while the parser cut is
+ * unsettled. Then even covered live views retain their original reply owner. */
 function admitTerminalLiveSnapshot(
   chunks: readonly TerminalLiveItem[],
-  snapshot: AgentMuxRunAttachment
+  snapshot: AgentMuxRunAttachment,
+  mode: SnapshotAdmission
 ): TerminalLiveItem[] {
   const known = snapshot.terminal.type === 'basic-vt'
   const latest = snapshot.run.latestOutputBytes
@@ -38,14 +42,16 @@ function admitTerminalLiveSnapshot(
       if (!known) return item.snapshot.terminal.type === 'basic-vt'
       return item.snapshot.run.latestOutputBytes > latest || item.snapshot.resizeRevision > snapshot.resizeRevision
     }
-    if (!known) return true
+    if (!known || mode === 'preserve-live') return true
     return 'size' in item ? item.throughByte > latest || item.resizeRevision > snapshot.resizeRevision : item.endByte > latest
   })
   const incoming: TerminalLiveSnapshot = { type: 'snapshot',
     snapshot: known ? snapshot : { ...snapshot, replay: [] } }
   // Known restoration precedes uncovered newer live bytes. Unknown restoration leaves older
   // accepted work in order and advances the authoritative snapshot boundary without claiming historical bytes were parsed.
-  return known ? [incoming, ...retained] : [...retained, incoming]
+  if (known) return [incoming, ...retained]
+  if (mode === 'preserve-live' && !retained.some(item => 'snapshot' in item)) return [incoming, ...retained]
+  return [...retained, incoming]
 }
 
 /** Keep one visual live-output write bounded while coalescing small RuntimeEvents. */
@@ -175,8 +181,8 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
   }
 
   /** Snapshot cuts inspect pending work once; they do not add a second queue owner. */
-  admitSnapshot(snapshot: AgentMuxRunAttachment): void {
-    const retained = admitTerminalLiveSnapshot([...this], snapshot)
+  admitSnapshot(snapshot: AgentMuxRunAttachment, mode: SnapshotAdmission = 'replace-covered'): void {
+    const retained = admitTerminalLiveSnapshot([...this], snapshot, mode)
     this.head = this.tail = this.firstOrdinary = this.lastSnapshot = null
     this.bytes = this.ordinaryCount = this.count = 0
     for (const item of retained) this.append(item)
