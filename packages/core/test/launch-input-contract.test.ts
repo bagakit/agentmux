@@ -22,7 +22,7 @@ const plan: AgentLaunchPromptInputPlan = { kind: 'runtime-launch', lifecycleOper
 const body = 'Original external message\nSecond line remains part of the same input.'
 type Outcome = 'claimed' | 'unknown' | 'not-applied' | 'launch-carried'
 function claim(outcome: Outcome = 'claimed'): AgentPromptSubmissionRecord {
-  return { agentSessionId: key.agentSessionId, run: { ...key.expectedRun }, admission: {
+  return { agentSessionId: key.agentSessionId, run: { ...key.expectedRun }, nativeResult: { state: 'unsupported', reason: 'uncorrelated-carrier' }, admission: {
     inputKey: structuredClone(key), inputDispatch: { ref: structuredClone(ref), gateId: control.gateId },
     submissionId: key.messageId, operationId: key.messageId, transport: 'launch',
     intent: { run: { ...key.expectedRun }, ownerInstanceId: 'original-owner', prompt: body, plan: structuredClone(plan),
@@ -114,14 +114,14 @@ it('rejects transport, receipt, target and original-key substitutions in strict 
   expect(() => validateAgentLaunchPromptInputPlan({ ...plan, nativeTarget: { ...plan.nativeTarget, transcriptPath: 'relative-history' } })).toThrow()
 })
 
-it('keeps an existing authored prompt launch record unchanged', () => {
+it('retains the authored launch input and reports no native result', () => {
   const record: AgentPromptSubmissionRecord = { agentSessionId: 'authored-session', run: { runId: 'authored-run' }, launch: {
     input: { submissionId: 'authored-input', prompt: 'Existing authored input' }, prompt: 'Existing authored input',
     message: { userContent: 'Existing authored input' }, digest: 'authored-digest', delivery: 'launch', lifecycleOperationId: 'authored-start',
     state: 'launch-carried', key: { kind: 'prompt', agentSessionId: 'authored-session', expectedRun: { runId: 'authored-run' }, submissionId: 'authored-input' },
     receipt: { kind: 'runtime-launch', operationId: 'authored-start', run: { runId: 'authored-run' }, observedAt: 10 }
   } }
-  expect(parsePromptSubmissionRecord(record)).toEqual(record)
+  expect(parsePromptSubmissionRecord(record)).toEqual({ ...record, nativeResult: { state: 'unknown', reason: 'not-recorded' } })
 })
 
 it('carries the status through pending and Mote decoders without inventing native adoption or a result', () => {
@@ -151,8 +151,9 @@ for (const kind of ['memory', 'file'] as const) describe(`${kind} original launc
       const original = claim(), stored = session(original), carried = claim('launch-carried')
       await store.compareAndSwapMetadata(null, stored)
       await expect(store.compareAndSwapMetadata(stored, session(carried))).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+      await expect(store.settlePromptAdmission(original, { ...carried, run: { runId: 'another-run' } }))
+        .rejects.toMatchObject({ code: 'INVALID_AGENT_SESSION_STORE' })
       for (const changed of [
-        { ...carried, run: { runId: 'another-run' } },
         { ...carried, admission: { ...carried.admission!, intent: { ...carried.admission!.intent!, prompt: 'replacement body' } } },
         { ...carried, admission: { ...carried.admission!, inputDispatch: { ref, gateId: 'replacement-gate' } } }
       ]) await expect(store.settlePromptAdmission(original, changed)).rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
