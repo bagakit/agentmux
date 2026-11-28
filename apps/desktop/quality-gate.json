@@ -124,7 +124,8 @@
     "candidate-declaration-reads": "apps/desktop/scripts/verify-candidate-package-resolve.mjs",
     "completion-lookup": "apps/desktop/test/renderer-session-subscription-performance.test.tsx",
     "spatial-directory-subscription": "apps/desktop/test/workbench-chrome-cost.test.tsx",
-    "keyboard-load-overlap": "apps/desktop/scripts/verify-terminal-product-response.node-test.mjs"
+    "keyboard-load-overlap": "apps/desktop/scripts/verify-terminal-product-response.node-test.mjs",
+    "runtime-version-reads": "apps/desktop/test/startup-native-alignment.test.ts"
   },
   "coverage": {
     "performance": [
@@ -182,7 +183,8 @@
       "candidate-declaration-reads",
       "completion-lookup",
       "spatial-directory-subscription",
-      "keyboard-load-overlap"
+      "keyboard-load-overlap",
+      "runtime-version-reads"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -292,5 +294,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "689d0f283a4f71ef1b550ad5d13637a8b274e37695943973f949122660a8545f"
+  "revision": "411154b3224346698466f16d3bec876240625c5d313f632ae941bdd63bf31716"
 }
