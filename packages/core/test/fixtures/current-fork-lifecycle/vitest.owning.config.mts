@@ -13,7 +13,8 @@ const aliases = ['core', 'demand', 'relay'].flatMap(name => {
 const mutations: Record<string, [string, string, string]> = {
   'kill-healthy-fork': ['packages/core/src/client.ts', 'if (durableCreate) {\n          if (!persisted)', 'if (false) {\n          if (!persisted)'],
   'ignore-fork-intent': ['packages/core/src/client.ts', 'JSON.stringify(existing.forkedFrom) !== JSON.stringify(forkSource) || existing.creation.intentDigest !== intentDigest', 'JSON.stringify(existing.forkedFrom) !== JSON.stringify(forkSource) || false'],
-  'skip-fork-preparation': ['packages/core/src/client.ts', 'reservation = await this.registry.prepareCreate(reservation, preparedCreation!)', 'void preparedCreation'],
+  'skip-fork-preparation': ['packages/core/src/client.ts', 'reservation = await this.registry.prepareCreate(reservation, preparedCreation!, preparedDispatch)', 'void preparedCreation'],
+  'skip-native-fork': ['packages/core/src/client.ts', 'captureLaunchPath(forkSource ? provider.buildForkLaunch!({ ...launchContext, nativeHandle: forkSource.expectedNativeHandle })', 'captureLaunchPath(forkSource ? provider.buildLaunch(launchContext)'],
   'kill-prepared-recovery': ['packages/core/src/client.ts', "if (reservation.kind === 'create' && reservation.preparedCreation) {", 'if (false) {'],
   'skip-replay-auth': ['packages/core/src/client.ts', 'this.resolveMessageAuthor(input.initialMessage.capability, input.initialMessage.callerAgentSessionId, initialAuthor)', 'void initialAuthor']
 }
