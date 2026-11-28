@@ -1080,6 +1080,15 @@ it('marks Save to Recall as a capture rather than leaving the app, also when onl
   const save = document.querySelector<HTMLButtonElement>('[aria-label="Save to Recall"]')
   expect(save, 'A chosen page offers Save to Recall').not.toBeNull()
   expect(save!.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.collect-sources')
+  const held = useAppStore.getState().surveyZoneSelection
+  const create = vi.spyOn(api.files, 'createPublic')
+  await dom.click('[aria-label="Hide Survey items"]')
+  await dom.click('[aria-label="Save to Recall"]')
+  await vi.waitFor(() => expect(document.querySelector('.survey-recall-capture .topic-knowledge-sources p')?.textContent).toBe(pageB.url))
+  await dialogButton(document.querySelector('.survey-recall-capture')!, 'Cancel')
+  expect(useAppStore.getState().surveyZoneSelection).toBe(held)
+  expect(create).not.toHaveBeenCalled()
+  healthy()
 })
 
 it('keeps the live sidebar width and original work surface when its original save owner reports a host failure', async () => {
@@ -1773,17 +1782,21 @@ it('creates an Agent launcher in the clicked unselected item through the real St
 
 it('saves a note from the clicked unselected item through the real capture and file owners without moving Survey', async () => {
   const notes = { id: '__notes__', name: 'Recall', hostId: 'local', path: _hygiene_fixturePath("notes"), kind: 'folder' as const }
-  useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, notes] } }))
-  await renderApp(); await enterSurvey(); await choose(); await dom.click('[aria-label="New webpage"]')
+  const source = createWorkbenchTab('other-research', { ...pageC, workspaceId: otherWorkspace.id })
+  useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, otherWorkspace, notes] },
+    tabs: { ...state.tabs, [source.id]: source }, layouts: { ...state.layouts, [otherWorkspace.id]: createWorkspaceLayout('other-group', [source.id]) } }))
+  await renderApp(); await enterSurvey()
+  await choose(catalog().tabs.find(tab => tab.tabId === source.id)!.zoneId!)
   const clicked = useAppStore.getState().surveyZoneSelection!, browserRef = clicked.active!, originalBrowser = useAppStore.getState().tabs[browserRef.tabId]!.regions[browserRef.regionId]!
   await choose(); const held = useAppStore.getState().surveyZoneSelection
+  expect(clicked.zoneId).not.toBe(held!.zoneId)
+  expect(originalBrowser).toMatchObject({ kind: 'browser', url: pageC.url })
   vi.spyOn(useAppStore.getState(), 'createWorkbenchZone').mockResolvedValue({ zone: { zoneId: 'notes-capture-zone', workspaceId: notes.id, kind: 'temporary', hostId: 'local', directoryPath: notes.path, name: 'Notes' }, save: { state: 'saved', durable: true }, issues: [] } as never)
   vi.spyOn(api.files, 'readPublic').mockImplementation(async input => ({ resource: { ...input.expectedResource, zoneId: input.zoneId, zonePath: notes.path, path: input.path }, result: { status: 'deleted' } }))
   const write = vi.spyOn(api.files, 'createPublic').mockImplementation(async input => ({ resource: input.expectedResource, result: { status: 'written', revision: 'note-written' } }))
-  const row = dom.container.querySelector(`[data-survey-zone-id="${clicked.zoneId}"]`)!
-  await choosePrivateAction(row.querySelector<HTMLElement>('[aria-label^="Options for "]')!, "New Note in Recall")
+  await rowCreate(clicked.zoneId, 'New Note in Recall')
+  await vi.waitFor(() => expect(document.querySelector('.survey-recall-capture')).not.toBeNull())
   const dialog = document.querySelector<HTMLElement>('.survey-recall-capture')!
-  expect(dialog).not.toBeNull()
   await vi.waitFor(() => expect(dialog.querySelector<HTMLSelectElement>('select')!.value).toBe('quick-notes'))
   await dialogButton(dialog, 'Save finding')
   await vi.waitFor(() => expect(write).toHaveBeenCalledOnce())
