@@ -4,12 +4,14 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, assert, expect, it, vi, type MockInstance } from 'vitest'
 import { build } from 'esbuild'
 import * as Source from '../src/index.js'
 import type { AgentMuxAgentCreateInput } from "../src/client-contract.js";
 import type { AgentMuxAgentSession } from '../src/types.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
+import { initialHumanMessageId } from '../src/agent-message-identity.js'
+import { parseAgentMuxMessagePrefix, renderHumanMessage } from '../src/agent-message-render.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
 import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 
@@ -43,18 +45,20 @@ async function fixture() {
     capabilities: { terminal: true, timeline: 'unavailable', permission: 'none', providerResume: false, replyCorrelation: 'none' } },
     buildArgs: (prompt, args) => [...args, prompt], hook: { rules: [] } })
   const clients: Array<{ client: InstanceType<typeof core.AgentMuxClient>; inner: any; nativeList: () => Promise<any[]>;
-    start: any; startPrepared: MockInstance<CtxmuxRunAdapter['startPrepared']>; stop: any; input: any }> = []
+    start: MockInstance<CtxmuxRunAdapter['start']>; startPrepared: MockInstance<CtxmuxRunAdapter['startPrepared']>;
+    stop: MockInstance<CtxmuxRunAdapter['stop']>; input: MockInstance<CtxmuxRunAdapter['input']>; openInput: MockInstance<CtxmuxRunAdapter['openInput']> }> = []
   const storePath = join(root, 'sessions.sqlite')
   async function reader(beforeConnect?: (client: InstanceType<typeof core.AgentMuxClient>) => void) {
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 })
     beforeConnect?.(client)
-    await client.connect()
     const kernel: CtxmuxRunAdapter = inner.kernel
-    const value = { store, client, inner, nativeStart: kernel.start.bind(kernel), nativeStartPrepared: kernel.startPrepared.bind(kernel),
+    const value = { store, client, inner, nativeStartPrepared: kernel.startPrepared.bind(kernel),
       nativeList: kernel.list.bind(kernel), start: vi.spyOn(kernel, 'start'), startPrepared: vi.spyOn(kernel, 'startPrepared'),
-      stop: vi.spyOn(kernel, 'stop'), input: vi.spyOn(kernel, 'input') }
-    clients.push(value); return value
+      stop: vi.spyOn(kernel, 'stop'), input: vi.spyOn(kernel, 'input'), openInput: vi.spyOn(kernel, 'openInput') }
+    clients.push(value)
+    await client.connect()
+    return value
   }
   const original = await reader()
   const events: Source.AgentMuxClientEvent[] = []
@@ -74,20 +78,52 @@ async function fixture() {
   const create = (changes: Partial<AgentMuxAgentCreateInput> = {}, owner = original) => owner.client.createAgentWithDelivery({ ...request, ...changes })
   const replay = async (session: Pick<AgentMuxAgentSession, 'run'>, owner = original) =>
     (await owner.client.readRunReplay(session.run)).replay.map(chunk => chunk.data).join('')
-  const write = async (session: AgentMuxAgentSession, owner = original, prompt = request.prompt) => {
-    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('LAUNCH:' + JSON.stringify(prompt)))
-    await owner.client.writeAgent({ agentSessionId: session.agentSessionId, expectedRun: session.run, source: 'user', data: 'still-working' })
-    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('INPUT:still-working'))
+  const lifecycle = agentLifecycleOperationIdentity('create', sid, request.createOperationId!)
+  const expectLaunch = async (session: AgentMuxAgentSession, owner = original, body = request.prompt!) => {
+    // Compare the actual Start argument and PTY output against the original human message.
+    const [spec, operation] = original.startPrepared.mock.calls.at(-1)!
+    expect(operation).toBe(lifecycle)
+    const wire = spec.args.at(-1)!
+    const mid = initialHumanMessageId(sid, lifecycle)
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ kind: 'content', declaredHumanMessageId: mid, body })
+    expect(wire).toBe(composeAgentLaunchPrompt(renderHumanMessage(mid, body), request.injectAgentMuxGuide).text)
+    const launch = 'LAUNCH:' + JSON.stringify(wire)
+    await vi.waitFor(async () => {
+      const lines = (await replay(session, owner)).split(/\r?\n/)
+      expect(lines.filter(line => line.startsWith('LAUNCH:'))).toEqual([launch])
+    })
+    return wire
   }
-  const noReplay = (dispatch: 'start' | 'startPrepared' = 'start') => {
-    expect(clients.reduce((n, value) => n + value[dispatch].mock.calls.length, 0)).toBe(1)
+  const expectReceipt = async (session: AgentMuxAgentSession, owner = original) => {
+    const key = session.creation?.initialInputKey
+    assert(key)
+    expect(key).toMatchObject({ kind: 'prompt', agentSessionId: sid, expectedRun: session.run, submissionId: expect.any(String) })
+    const record = await owner.client.inspectAgentPromptSubmission(key)
+    expect(record).toMatchObject({ agentSessionId: sid, run: session.run, launch: {
+      key, lifecycleOperationId: lifecycle, state: 'launch-carried', input: { prompt: request.prompt, submissionId: key.submissionId },
+      message: { userContent: request.prompt, authorHuman: true }, prompt: original.startPrepared.mock.calls[0]![0].args.at(-1),
+      receipt: { kind: 'runtime-launch', operationId: lifecycle, run: session.run }
+    } })
+  }
+  const write = async (session: AgentMuxAgentSession, owner = original) => {
+    const wire = await expectLaunch(session, owner)
+    expect((await owner.inner.kernel.status(session.run.runId)).acceptedInputBytes).toBe(0)
+    await owner.client.writeAgent({ agentSessionId: session.agentSessionId, expectedRun: session.run, source: 'user', data: 'still-working' })
+    await vi.waitFor(async () => {
+      expect((await replay(session, owner)).split(/\r?\n/)).toEqual(['LAUNCH:' + JSON.stringify(wire), 'INPUT:still-working'])
+    })
+    expect((await owner.inner.kernel.status(session.run.runId)).acceptedInputBytes).toBe(Buffer.byteLength('still-working'))
+  }
+  const noReplay = (attempts = 1) => {
+    expect(clients.flatMap(value => value.startPrepared.mock.calls)).toHaveLength(attempts)
     for (const value of clients) {
-      if (dispatch === 'startPrepared') expect(value.start).not.toHaveBeenCalled()
+      expect(value.start).not.toHaveBeenCalled()
       expect(value.stop).not.toHaveBeenCalled()
       expect(value.input).not.toHaveBeenCalled()
+      expect(value.openInput).not.toHaveBeenCalled()
     }
   }
-  return { ...original, root, sid, request, reader, create, replay, write, noReplay, events, provider }
+  return { ...original, root, sid, request, reader, create, replay, expectLaunch, expectReceipt, write, noReplay, events, provider }
 }
 
 function errno(code: string) { return Object.assign(new Error(`Controlled storage ${code}`), { code }) }
@@ -98,8 +134,9 @@ it.runIf(process.platform === 'darwin')('retains an ordinary Run and refreshes t
   await writeFile(executable, '#!/bin/sh\nif [ "$1" = "--version" ]; then cat "$PRIVATE_VERSION"; exit $?; fi\nexec "$PRIVATE_NODE" "$@"\n', { mode: 0o700 })
   const { readCodexManagedLaunchRelease, prepareCodexManagedLaunch } = await import('../src/providers/codex-native-input.js')
   f.client.providers.replace({ ...f.provider, readManagedLaunchRelease: readCodexManagedLaunchRelease,
-    async prepareManagedLaunch(plan, lifecycleOperationId, context) {
-      const observed = await prepareCodexManagedLaunch({ ...plan, args: [] }, lifecycleOperationId, { ...context, prompt: undefined })
+    async prepareManagedLaunch(plan, lifecycleOperationId, { prompt: _prompt, ...context }) {
+      const observed = await prepareCodexManagedLaunch({ ...plan, args: [] }, lifecycleOperationId, context)
+      assert(observed.managedLaunchRelease)
       return { plan, managedLaunchRelease: observed.managedLaunchRelease }
     }
   })
@@ -166,10 +203,11 @@ it('prepares the immutable ordinary creation before native Start and uses one or
   })
   const created = await f.create()
   expect(created.session.agentSessionId).toBe(f.sid); expect(created.promptConfirmed).toBe(true)
-  await vi.waitFor(async () => expect(await f.replay(created.session)).toContain('LAUNCH:' + JSON.stringify(composeAgentLaunchPrompt(f.request.prompt, false).text)))
+  await f.expectLaunch(created.session)
+  await f.expectReceipt(created.session)
   expect((await f.store.readMetadata(f.sid))?.creation?.intentDigest).toBe(created.creation.intentDigest)
   expect((await f.create()).session.run).toEqual(created.session.run)
-  f.noReplay('startPrepared')
+  f.noReplay()
 })
 
 it('retains the exact spatial creation intent through native Start and a reopened original Session without replay', async () => {
@@ -187,7 +225,7 @@ it('retains the exact spatial creation intent through native Start and a reopene
   await expect(f.create({ spatialIntent }, reopened)).resolves.toMatchObject({ session: { run: original.session.run }, creation: { spatialIntent } })
   await expect(f.create({ spatialIntent: { ...spatialIntent, regionId: 'another-region' } }, reopened)).rejects.toMatchObject({ code: 'AGENT_FORK_OPERATION_CONFLICT' })
   expect((await reopened.store.readMetadata(f.sid))?.creation?.spatialIntent).toEqual(spatialIntent)
-  f.noReplay('startPrepared')
+  f.noReplay()
 })
 
 it('keeps acknowledged native work and its original prepared seed when Session commit was not applied', async () => {
@@ -205,7 +243,7 @@ it('keeps acknowledged native work and its original prepared seed when Session c
   const recovered = await f.create()
   expect(recovered.session.run).toEqual(created.session.run)
   expect((await f.store.readMetadata(f.sid))?.run).toEqual(created.session.run)
-  expect(f.start).toHaveBeenCalledTimes(1); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).toHaveBeenCalledTimes(1)
+  expect(f.startPrepared).toHaveBeenCalledTimes(1); expect(f.stop).not.toHaveBeenCalled(); expect(f.openInput).toHaveBeenCalledTimes(1)
 })
 
 it('reads the same canonical Run after applied commit ACK loss without stopping or repeating input', async () => {
@@ -226,40 +264,46 @@ it('reconciles an applied Start with lost ACK by original lifecycle after dispos
   expect((await f.store.loadCreationCorrelation(f.sid))?.preparedCreation?.creation?.intentDigest).toEqual(expect.stringMatching(/^[a-f0-9]{64}$/u))
   const observation = vi.spyOn(f.inner.kernel, 'inspectPreparedStart').mockResolvedValueOnce(null)
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
-  observation.mockRestore(); f.noReplay('startPrepared')
+  observation.mockRestore(); f.noReplay()
   const inspect = { createOperationId: f.request.createOperationId! }
   const prepared = await f.client.inspectAgentCreation(inspect)
   expect(prepared).toMatchObject({ kind: 'prepared-agent-creation', agentSessionId: f.sid,
     observation: { retainedRun: { runId: run?.runId } } })
-  f.noReplay('startPrepared')
+  f.noReplay()
   await f.client.dispose()
   const reader = await f.reader()
   const inventory = vi.spyOn(reader.inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
+  const inspected = await reader.client.inspectAgentCreation(inspect)
+  expect(inspected).toMatchObject({ kind: 'agent', agentSessionId: f.sid, run: { runId: run?.runId },
+    creation: { createOperationId: inspect.createOperationId, initialPrompt: 'unknown' } })
+  assert(inspected.kind === 'agent')
+  await f.expectReceipt(inspected, reader)
   const recovered = await f.create({}, reader)
+  expect(recovered.creation.initialInputKey).toEqual(inspected.creation?.initialInputKey)
   expect(inventory).not.toHaveBeenCalled()
   expect(recovered.session.agentSessionId).toBe(f.sid); expect(recovered.session.run.runId).toBe(run?.runId)
   expect(await reader.client.inspectAgentCreation(inspect)).toMatchObject({ kind: 'agent',
     agentSessionId: f.sid, run: recovered.session.run, creation: { initialPrompt: recovered.creation.initialPrompt } })
   expect((await reader.store.readMetadata(f.sid))?.run).toEqual(recovered.session.run)
-  f.noReplay('startPrepared'); await f.write(recovered.session, reader, composeAgentLaunchPrompt(f.request.prompt, false).text)
+  f.noReplay(); await f.write(recovered.session, reader)
 })
 
 it('does not replace or claim foreign lifecycle work while the original Start result is unknown', async () => {
   const f = await fixture()
-  f.start.mockRejectedValueOnce(new core.AgentMuxError('No Start receipt', 'CONTROL_UNAVAILABLE', undefined, { disposition: 'unknown', confirmedInputBytes: null }))
+  f.startPrepared.mockRejectedValueOnce(new core.AgentMuxError('No Start receipt', 'CONTROL_UNAVAILABLE', undefined, { disposition: 'unknown', confirmedInputBytes: null }))
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
-  const foreign = await f.nativeStart({ operationKey: 'foreign-operation', program: process.execPath,
-    args: [...f.request.args!, f.request.prompt!], cwd: f.root, env: { AGENTMUX_LIFECYCLE_OPERATION_ID: 'foreign-operation' } })
+  const foreign = await f.nativeStartPrepared(f.inner.kernel.prepareStart({ program: process.execPath,
+    args: [...f.request.args!, f.request.prompt!], cwd: f.root, env: { AGENTMUX_LIFECYCLE_OPERATION_ID: 'foreign-operation' } }), 'foreign-operation')
   expect(foreign.lifecycleOperationId).toBe('foreign-operation')
   const inventory = vi.spyOn(f.inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
-  vi.spyOn(f.inner.kernel, 'inspectCreation').mockResolvedValueOnce(foreign)
+  vi.spyOn(f.inner.kernel, 'inspectPreparedStart').mockResolvedValueOnce(foreign)
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
   expect(await f.store.readMetadata(f.sid)).toBeNull(); expect(await f.store.loadCreationCorrelation(f.sid)).not.toBeNull(); f.noReplay(); expect(inventory).not.toHaveBeenCalled()
 })
 
 it('rejects a changed body for the same prepared ordinary operation without overwriting its original digest', async () => {
   const f = await fixture()
-  f.start.mockImplementationOnce(async (input: any) => { await f.nativeStart(input); throw new core.AgentMuxError('Unknown original Start', 'CONTROL_UNAVAILABLE') })
+  f.startPrepared.mockImplementationOnce(async (...args) => { await f.nativeStartPrepared(...args); throw new core.AgentMuxError('Unknown original Start', 'CONTROL_UNAVAILABLE') })
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
   const seed = await f.store.loadCreationCorrelation(f.sid)
   await expect(f.create({ prompt: 'different task' })).rejects.toMatchObject({ code: 'AGENT_FORK_OPERATION_CONFLICT' })
@@ -284,16 +328,16 @@ it('releases only unused preparation when preparation or Start is authoritativel
   await expect(f.create()).rejects.toMatchObject({ message: 'Controlled preparation unavailable',
     controlFailure: { disposition: 'not_applied', confirmedInputBytes: null },
     creationFailure: { operationId: agentLifecycleOperationIdentity('create', f.sid, f.request.createOperationId!), disposition: 'not_applied' } })
-  expect(f.start).not.toHaveBeenCalled(); expect(await f.store.loadCreationCorrelation(f.sid)).toBeNull()
+  expect(f.startPrepared).not.toHaveBeenCalled(); expect(await f.store.loadCreationCorrelation(f.sid)).toBeNull()
   prepare.mockRestore()
-  f.start.mockImplementationOnce(async (input: any) => {
+  f.startPrepared.mockImplementationOnce(async (_request, operationId) => {
     throw new core.AgentMuxError('Controlled Start not applied', 'CONTROL_UNAVAILABLE', undefined, undefined, undefined,
-      { operationId: input.operationKey, disposition: 'not_applied' })
+      { operationId, disposition: 'not_applied' })
   })
   await expect(f.create()).rejects.toMatchObject({ creationFailure: { disposition: 'not_applied' },
     controlFailure: { disposition: 'not_applied', confirmedInputBytes: null } })
   expect(await f.store.loadCreationCorrelation(f.sid)).toBeNull(); expect(await f.store.readMetadata(f.sid)).toBeNull()
-  expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+  f.noReplay()
 })
 
 it.each(['managed-hooks', 'prepared-seed'] as const)('preserves exact pre-Start failure facts at %s and explicitly retries the same identity', async stage => {
@@ -313,7 +357,7 @@ it.each(['managed-hooks', 'prepared-seed'] as const)('preserves exact pre-Start 
     controlFailure: { disposition: 'not_applied', confirmedInputBytes: null },
     creationFailure: { operationId: agentLifecycleOperationIdentity('create', f.sid, f.request.createOperationId!), disposition: 'not_applied' } })
   expect(failure.cause).toBe(original); expect(failure.cause.cause).toBe(cause)
-  expect(f.start).not.toHaveBeenCalled(); expect(await f.store.loadCreationCorrelation(f.sid)).toBeNull()
+  expect(f.startPrepared).not.toHaveBeenCalled(); expect(await f.store.loadCreationCorrelation(f.sid)).toBeNull()
   const created = await f.create()
   expect(created.session.agentSessionId).toBe(f.sid); f.noReplay(); await f.write(created.session)
 })
@@ -326,7 +370,7 @@ it('attests only a locked unused reservation write failure, preserves its errno,
     controlFailure: { disposition: 'not_applied', confirmedInputBytes: null },
     creationFailure: { operationId: agentLifecycleOperationIdentity('create', f.sid, f.request.createOperationId!), disposition: 'not_applied' } })
   expect(failure.cause.cause).toBe(cause)
-  expect(f.start).not.toHaveBeenCalled(); expect(await f.store.readLifecycleReservation(f.sid)).toBeNull()
+  expect(f.startPrepared).not.toHaveBeenCalled(); expect(await f.store.readLifecycleReservation(f.sid)).toBeNull()
   const created = await f.create(); expect(created.session.agentSessionId).toBe(f.sid); f.noReplay()
 })
 
@@ -334,9 +378,9 @@ it.each(['reservation', 'preparation', 'native-start'] as const)('automatically 
   const f = await fixture(), prepare = vi.spyOn(f.store, 'prepareCreate')
   if (stage === 'reservation') vi.spyOn(f.store as any, 'insertReservation').mockImplementationOnce(() => { throw errno('ENOSPC') })
   else if (stage === 'preparation') prepare.mockRejectedValueOnce(errno('ENOSPC'))
-  else f.start.mockImplementationOnce(async (input: any) => {
+  else f.startPrepared.mockImplementationOnce(async (_request, operationId) => {
     throw new core.AgentMuxError('Native storage is full', 'CTXMUX_storage', undefined, undefined, undefined,
-      { operationId: input.operationKey, disposition: 'not_applied' },
+      { operationId, disposition: 'not_applied' },
       { stage: 'start', sqlitePrimaryCode: 13, sqliteExtendedCode: 13, systemErrno: 28, transactionOutcome: 'not_started' })
   })
   const pending = f.create()
@@ -347,19 +391,18 @@ it.each(['reservation', 'preparation', 'native-start'] as const)('automatically 
   // perform a second preparation/Start while the original owner is backing off.
   await new Promise(done => setTimeout(done, 100))
   expect(prepare).toHaveBeenCalledTimes(stage === 'reservation' ? 0 : 1)
-  expect(f.start).toHaveBeenCalledTimes(stage === 'native-start' ? 1 : 0)
+  expect(f.startPrepared).toHaveBeenCalledTimes(stage === 'native-start' ? 1 : 0)
   const created = await pending, joined = await duplicate
   expect(created.session.agentSessionId).toBe(f.sid); expect(joined.session.run).toEqual(created.session.run)
   expect(created.creation.createOperationId).toBe(f.request.createOperationId)
-  expect(f.start).toHaveBeenCalledTimes(stage === 'native-start' ? 2 : 1)
+  f.noReplay(stage === 'native-start' ? 2 : 1)
   expect(await f.nativeList()).toHaveLength(1)
-  expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
-  await vi.waitFor(async () => expect(await f.replay(created.session)).toContain('LAUNCH:' + JSON.stringify(f.request.prompt)))
+  await f.expectLaunch(created.session)
 })
 
 it('retains an unknown Start even when its machine cause is ENOSPC, without another Start', async () => {
   const f = await fixture()
-  f.start.mockRejectedValueOnce(errno('ENOSPC'))
+  f.startPrepared.mockRejectedValueOnce(errno('ENOSPC'))
   const failure = await f.create().catch(error => error)
   expect(failure).toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED', creationFailure: { disposition: 'unknown' } })
   expect(failure.controlFailure).toBeUndefined()
@@ -375,7 +418,7 @@ it('cancels a waiting creation on dispose without starting or discarding its ori
   await vi.waitFor(() => expect(f.events).toContainEqual(expect.objectContaining({ type: 'agent-error', code: 'AGENT_CREATION_WAITING_FOR_STORAGE' })))
   await f.client.dispose()
   expect(await pending).toMatchObject({ code: 'ENOSPC', creationFailure: { disposition: 'not_applied' } })
-  expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+  f.noReplay(0)
 })
 
 it('fences Start when disconnect cancels an already preparing retry even after reconnect', async () => {
@@ -390,7 +433,7 @@ it('fences Start when disconnect cancels an already preparing retry even after r
   try { await f.client.disconnect(); await f.client.connect() } finally { release() }
   expect(await pending).toMatchObject({ creationFailure: { disposition: 'not_applied' } })
   expect(await f.store.readLifecycleReservation(f.sid)).toBeNull()
-  expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+  f.noReplay(0)
 })
 
 it('retries only failed exact cleanup actions before the original capacity-blocked creation continues', async () => {
@@ -406,7 +449,7 @@ it('retries only failed exact cleanup actions before the original capacity-block
   const pending = f.create()
   await vi.waitFor(() => expect(f.events).toContainEqual(expect.objectContaining({ type: 'agent-error', code: 'AGENT_CREATION_WAITING_FOR_STORAGE' })))
   expect(close).toHaveBeenCalledOnce(); expect(release).toHaveBeenCalledOnce()
-  expect(prepare).toHaveBeenCalledOnce(); expect(f.start).not.toHaveBeenCalled()
+  expect(prepare).toHaveBeenCalledOnce(); expect(f.startPrepared).not.toHaveBeenCalled()
   const created = await pending
   expect(close).toHaveBeenCalledTimes(2); expect(release).toHaveBeenCalledTimes(2)
   expect(prepare).toHaveBeenCalledTimes(2)
@@ -462,12 +505,11 @@ it('recovers from real SQLite page exhaustion in the original FileStore preparat
   await vi.waitFor(() => expect(f.events).toContainEqual(expect.objectContaining({ type: 'agent-error', code: 'AGENT_CREATION_WAITING_FOR_STORAGE' })))
   expect(constrained).toBe(true)
   expect(nativeFailure).toMatchObject({ code: 'ERR_SQLITE_ERROR', errcode: 13 })
-  expect(f.start).not.toHaveBeenCalled()
+  expect(f.startPrepared).not.toHaveBeenCalled()
   const created = await pending
   expect(created.session.agentSessionId).toBe(f.sid); expect(created.creation.createOperationId).toBe(f.request.createOperationId)
-  expect((f.start.mock.calls[0]![0] as { args: string[] }).args.at(-1)).toBe(prompt)
   expect(await f.nativeList()).toHaveLength(1); f.noReplay()
-  await vi.waitFor(async () => expect(await f.replay(created.session)).toContain('LAUNCH:' + JSON.stringify(prompt)))
+  const wire = await f.expectLaunch(created.session, f, prompt)
   await f.client.dispose()
   const worker = join(f.root, 'read-original-creation.mjs')
   await build({ stdin: { contents: `
@@ -478,24 +520,27 @@ it('recovers from real SQLite page exhaustion in the original FileStore preparat
     const client = new AgentMuxClient({ store: new AgentMuxFileAgentSessionStore(process.argv[2]), providers: [provider] });
     Object.defineProperty(client.hookServer, 'port', { value: 0 });
     const calls = { start: 0, input: 0 };
-    client.kernel.start = async () => { calls.start++; throw new Error('Read-only child attempted Start'); };
-    client.kernel.input = async () => { calls.input++; throw new Error('Read-only child attempted Input'); };
+    client.kernel.start = client.kernel.startPrepared = async () => { calls.start++; throw new Error('Read-only child attempted Start'); };
+    client.kernel.openInput = client.kernel.input = async () => { calls.input++; throw new Error('Read-only child attempted Input'); };
     try {
       await client.connect();
       const session = await client.readAgentSession(process.argv[3]);
       const creation = await client.inspectAgentCreation(process.argv[3]);
       const replay = (await client.readRunReplay(session.run)).replay.map(chunk => chunk.data).join('');
       console.log(JSON.stringify({ pid: process.pid, sid: session.agentSessionId, operationId: creation.creation.createOperationId,
-        run: session.run, inspectedRun: creation.run, hasOriginalPrompt: replay.includes('LAUNCH:' + JSON.stringify(process.argv[5])), calls }));
+        run: session.run, inspectedRun: creation.run, hasOriginalPrompt: replay.trimEnd() === 'LAUNCH:' + JSON.stringify(process.argv[5]), calls }));
     } finally { await client.dispose(); }
   `, resolveDir: resolve('.'), sourcefile: 'read-original-creation.ts' },
     bundle: true, packages: 'external', platform: 'node', format: 'esm', outfile: worker })
   await symlink(resolve('packages/core/node_modules'), join(f.root, 'node_modules'), 'dir')
-  const child = spawn(process.execPath, [worker, join(f.root, 'sessions.sqlite'), f.sid, JSON.stringify(f.provider.catalog), prompt],
+  // Import the bundle so provider helpers do not mistake its URL for their own CLI entry point.
+  const entry = join(f.root, 'reader.mjs')
+  await writeFile(entry, "import './read-original-creation.mjs'")
+  const child = spawn(process.execPath, [entry, join(f.root, 'sessions.sqlite'), f.sid, JSON.stringify(f.provider.catalog), wire],
     { env: { ...process.env, NODE_NO_WARNINGS: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
   let stdout = '', stderr = ''
   child.stdout.on('data', bytes => { stdout += bytes }); child.stderr.on('data', bytes => { stderr += bytes })
-  const exit = await new Promise<number | null>((accept, reject) => { child.once('error', reject); child.once('exit', accept) })
+  const exit = await new Promise<number | null>((accept, reject) => { child.once('error', reject); child.once('close', accept) })
   expect({ exit, stderr }).toEqual({ exit: 0, stderr: '' })
   const restored = JSON.parse(stdout.trim())
   expect(restored.pid).not.toBe(process.pid)
@@ -515,22 +560,21 @@ it('freezes caller input through storage waiting and refuses a conflicting join 
   await expect(f.client.createAgentWithDelivery(request)).rejects.toMatchObject({ code: 'AGENT_FORK_OPERATION_CONFLICT' })
   const created = await pending
   expect(created.session.agentSessionId).toBe(f.sid); f.noReplay()
-  await vi.waitFor(async () => {
-    const output = await f.replay(created.session)
-    expect(output).toContain('ENV:frozen env'); expect(output).toContain('LAUNCH:"frozen body"')
-  })
-  expect(f.start.mock.calls[0]![0]).toMatchObject({ args: [expect.any(String), expect.stringContaining('ORIGINAL_ENV'), 'frozen body'],
-    env: { ORIGINAL_ENV: 'frozen env' } })
+  const wire = await f.expectLaunch(created.session, f, 'frozen body')
+  expect(await f.replay(created.session)).toContain('ENV:frozen env')
+  const spec = f.startPrepared.mock.calls[0]![0]
+  expect(f.inner.kernel.originalInvocation(spec).args).toEqual(['-e', expect.stringContaining('ORIGINAL_ENV'), wire])
+  expect(spec.env.ORIGINAL_ENV).toBe('frozen env')
 })
 
 it.each(['another-operation', 'input-receipt'] as const)('retains original creation when the negative receipt belongs to %s', async mismatch => {
   const f = await fixture()
-  f.start.mockImplementationOnce(async () => {
+  f.startPrepared.mockImplementationOnce(async () => {
     throw new core.AgentMuxError('Unrelated negative receipt', 'CTXMUX_io', undefined,
       mismatch === 'input-receipt' ? { disposition: 'not_applied', confirmedInputBytes: null } : undefined,
       undefined, mismatch === 'another-operation' ? { operationId: 'another-operation', disposition: 'not_applied' } : undefined)
   })
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED', creationFailure: { disposition: 'unknown' } })
   expect(await f.store.loadCreationCorrelation(f.sid)).not.toBeNull()
-  expect(f.start).toHaveBeenCalledOnce(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+  f.noReplay()
 })
