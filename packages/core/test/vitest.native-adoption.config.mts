@@ -5,7 +5,9 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { resolve, relative, dirname } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const mutants: Record<string, [string, string, string]> = {
-  'accept-missing-amux-images': ['packages/core/src/native-input-adoption.ts', 'sameInputImages(message, recordedImages, key, ref.hostId)) {', 'true) {'],
+  'accept-missing-amux-images': ['packages/core/src/native-input-adoption.ts',
+    'sameInputImages(message, recordedImages, admission?.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)', 'true'],
+  'require-pty-native-images': ['packages/core/src/native-input-adoption.ts', '(ptyText || sameInputImages(', '(sameInputImages('],
   'omit-short-message-lookup': ['packages/core/src/native-input-adoption.ts', 'claim = await readTextClaim(messageId, text)', 'claim = null'],
   'omit-schedule-trigger': ['packages/core/src/native-input-adoption.ts', '...(trigger ? { trigger } : {})', '...{}'],
   'inspect-first-candidate-wins': ['packages/core/src/native-input-adoption.ts', 'if (candidates.length > 1)', 'if (false)'],

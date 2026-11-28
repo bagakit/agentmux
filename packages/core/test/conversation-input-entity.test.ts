@@ -38,8 +38,8 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture({ textCarrier = false, selectedImage = false, peer = false, channel }: {
-  textCarrier?: boolean; selectedImage?: boolean; peer?: boolean; channel?: 'inline' | 'reference'
+async function fixture({ textCarrier = false, selectedImage = false, nativeImageCarrier = false, peer = false, channel }: {
+  textCarrier?: boolean; selectedImage?: boolean; nativeImageCarrier?: boolean; peer?: boolean; channel?: 'inline' | 'reference'
 } = {}) {
   const f = await paginatedFixture([]); closes.push(f.close)
   const binding = { agentSessionId: f.session.agentSessionId, expectedRun: f.session.run }
@@ -64,7 +64,7 @@ async function fixture({ textCarrier = false, selectedImage = false, peer = fals
     upload: { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'original-upload',
       name: 'photo.png', mimeType: 'image/png', byteLength: 1, revision: fileUploadRevision(Buffer.from([0])) } }
   const inputImages = selectedImage ? { inputImages: [image] } : {}
-  const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = textCarrier ? {
+  const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = textCarrier && !nativeImageCarrier ? {
     submissionId: operationId, operationId, inputKey: key,
     transport: 'pty', startByte: 0, endByte: Buffer.byteLength(wire), acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: wire, messageId, textInputSource: source,
@@ -72,7 +72,8 @@ async function fixture({ textCarrier = false, selectedImage = false, peer = fals
   } : { submissionId: operationId, operationId, inputKey: key,
     transport: 'native', acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: 'Generated context\nOriginal user content', plan, execution: 'immediate',
-      message: { userContent: 'Original user content', systemContext: 'Generated context', authorHuman: true }, admissionIntent: { kind: 'native-conversation', source, expectedRun: f.session.run } },
+      message: { userContent: 'Original user content', systemContext: 'Generated context', authorHuman: true }, admissionIntent: { kind: 'native-conversation', source, expectedRun: f.session.run },
+      ...(nativeImageCarrier ? { prompt: wire, messageId, textInputSource: source, message: { userContent: originalText, ...author, ...inputImages } } : {}) },
     native: { plan, outcome: 'admitted', turnId: turn } }
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
@@ -144,9 +145,27 @@ it.each(['inline', 'reference'] as const)('joins connector text (%s) through its
   expect(reads.mock.calls.map(([query]) => query.messageId)).toEqual([f.messageId, f.messageId])
 })
 
-it('retains the original attachment when native history records only the exact AMUX text', async () => {
+it('joins the exact terminal text input and retains its original attachment without native image bytes', async () => {
   const f = await fixture({ textCarrier: true, selectedImage: true })
-  await appendFile(f.transcriptPath, jsonl([f.native('text-without-original-image', false)]))
+  const before = await f.read()
+  const exact = f.native('terminal-text-witness', false)
+  const edited = user('edited-terminal-text', [{ type: 'text', text: f.wire + ' changed' }])
+  await appendFile(f.transcriptPath, jsonl([exact, edited]))
+  for (const frame of [await f.changes(before), await f.read()]) {
+    const reading = projectConversationWindow(frame)
+    expect(reading.inputs.map(input => input.records.length).sort()).toEqual([1, 2])
+    const merged = reading.inputs.find(input => input.records.length === 2)!
+    expect(merged.content).toBe(f.captured.content)
+    expect(merged.records.find(record => record.original.kind === 'captured')?.original.item)
+      .toMatchObject({ inputRef: f.key, inputImages: f.captured.inputImages })
+    expect(merged.records.find(record => record.original.kind === 'native')?.original.item)
+      .toMatchObject({ conversation: { adoptedInput: { key: f.key } }, contentParts: [{ kind: 'text', text: f.wire }] })
+  }
+})
+
+it('keeps an image-capable native input separate when its original image witness is missing', async () => {
+  const f = await fixture({ textCarrier: true, selectedImage: true, nativeImageCarrier: true })
+  await appendFile(f.transcriptPath, jsonl([f.native('native-text-without-original-image')]))
   const reading = projectConversationWindow(await f.read())
   expect(reading.inputs.map(input => input.records.length)).toEqual([1, 1])
   expect(reading.inputs.find(input => input.source.kind === 'captured')?.records[0]?.original.item).toMatchObject({ inputImages: f.captured.inputImages })
