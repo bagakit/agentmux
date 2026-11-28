@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkspaceLayout, type WorkspaceLayout } from '@agentmux/layout'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -49,10 +49,8 @@ let spatialCommit: MockInstance
 let spatialRead: MockInstance
 
 beforeEach(async () => {
-  vi.resetModules()
   vi.useFakeTimers()
   spatialRoot = await mkdtemp(join(tmpdir(), 'workbench-persistence-'))
-  spatial = new AgentMuxSpatialStateStore(join(spatialRoot, 'spatial.json'))
   backing = new Map()
   writes = []
   localStorage = {
@@ -61,6 +59,12 @@ beforeEach(async () => {
     removeItem: (name) => { backing.delete(name) }
   }
   vi.stubGlobal('window', { localStorage, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  await openRenderer()
+})
+
+async function openRenderer() {
+  vi.resetModules()
+  spatial = new AgentMuxSpatialStateStore(join(spatialRoot, 'spatial.json'))
   const persistence = await import('../src/renderer/src/lib/workbench-persistence.js')
   projection = vi.spyOn(persistence, 'projectPersistedWorkbench')
   store = (await import('../src/renderer/src/store.js')).useAppStore
@@ -80,7 +84,7 @@ beforeEach(async () => {
   spatialCommit = vi.spyOn(api.spatial, 'commit').mockImplementation(input => spatial.commit(input))
   vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => spatial.retainDisplayLabels(values))
   vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
-})
+}
 
 afterEach(async () => {
   try {
@@ -106,6 +110,16 @@ async function initialize(): Promise<void> {
 
 function agentTab(id = 'agent-tab') {
   return createWorkbenchTab(id, { regionId: `${id}-region`, kind: 'agent', phase: 'attached', workspaceId, sessionId })
+}
+
+function sourceWorkface() {
+  const source = { reference: { runtimeId: 'other-runtime', spaceId: 'space' }, zoneId: 'zone', workspaceId: 'other', tabId: 'source' }
+  const display = originalSourceWorkspaceId(source)
+  const sourceTab = { ...createWorkbenchTab(originalSourceTabProjectionId(source, source.tabId), {
+    kind: 'agent', phase: 'attached', sessionId: 'source-agent', workspaceId: display,
+    regionId: originalSourceRegionProjectionId(source, 'leaf'), source: { ...source, regionId: 'leaf' }
+  }), source }
+  return { source, display, sourceTab }
 }
 
 function status(observedAt: number): void {
@@ -137,12 +151,7 @@ describe('actual Store persistence relevance', () => {
   ])('saves Space selection without rebuilding $count unrelated Tabs in the $owner projection', async ({ count, owner }) => {
     await initialize()
     const chosen = agentTab('chosen')
-    const source = { reference: { runtimeId: 'other-runtime', spaceId: 'space' }, zoneId: 'zone', workspaceId: 'other', tabId: 'source' }
-    const display = originalSourceWorkspaceId(source)
-    const sourceTab = { ...createWorkbenchTab(originalSourceTabProjectionId(source, source.tabId), {
-      kind: 'agent', phase: 'attached', sessionId: 'source-agent', workspaceId: display,
-      regionId: originalSourceRegionProjectionId(source, 'leaf'), source: { ...source, regionId: 'leaf' }
-    }), source }
+    const { source, display, sourceTab } = sourceWorkface()
     let local = false, reads = 0, saves = 0, sourceReads = 0, orderReads = 0
     const files = Array.from({ length: count }, (_, index) => createWorkbenchTab(`file-${index}`,
       { kind: 'file', path: `file-${index}.txt`, workspaceId, regionId: `leaf-${index}` }))
@@ -229,6 +238,145 @@ describe('actual Store persistence relevance', () => {
       unavailable?.mockRestore()
       store.persist.setOptions({ partialize })
     }
+  })
+
+  it.each([1, 256].flatMap(count => [false, true].map(cross => ({ count, cross }))))(
+    'saves successive selections without revisiting $count unchanged members (cross group: $cross)', async ({ count, cross }) => {
+      await initialize()
+      const { source, display, sourceTab } = sourceWorkface()
+      const files = Array.from({ length: count }, (_, i) => createWorkbenchTab(`file-${i}`,
+        { kind: 'file', path: `file-${i}.txt`, workspaceId, regionId: `leaf-${i}` }))
+      const tabs = Object.fromEntries([agentTab('a'), agentTab('b'), agentTab('c'), agentTab('d'), ...files, sourceTab]
+        .map(tab => [tab.id, tab]))
+      const left = createWorkspaceLayout('left', ['a', 'b', ...files.map(file => file.id)])
+      const right = createWorkspaceLayout('right', ['c', 'd'])
+      const layout: WorkspaceLayout = {
+        root: { type: 'split', direction: 'horizontal', first: left.root, second: right.root, ratio: 0.4 },
+        groups: [...left.groups, ...right.groups], activeGroupId: 'left'
+      }
+      const remote = createWorkspaceLayout('remote', [sourceTab.id])
+      store.setState({ tabs, layouts: { [workspaceId]: layout, [display]: remote }, workbenchSpaceSelection: null })
+      await savedWorkbench()
+      const order = store.getState().layouts[workspaceId]!.groups[0]!.tabOrder
+      let local = false, reads = 0, projections = 0
+      order.forEach((id, i) => {
+        if (i >= 2) Object.defineProperty(order, i, { configurable: true, enumerable: true,
+          get() { if (local) reads++; return id } })
+      })
+      const partialize = store.persist.getOptions().partialize!
+      store.persist.setOptions({ partialize(state) {
+        projections++
+        local = true
+        try { return partialize(state) } finally { local = false }
+      } })
+      const costs: number[] = []
+      const { checkpointSpatialWorkbench } = await import('../src/renderer/src/store.js')
+      try {
+        // A fresh Tab set must still validate every membership against the projected Tabs.
+        store.setState({ tabs: { ...store.getState().tabs } })
+        await savedWorkbench()
+        expect(reads).toBeGreaterThanOrEqual(count)
+        const initial = saved().state.restoredWorkbench!
+        const targets = cross ? [['right', 'd'], ['left', 'b'], ['right', 'c']] as const
+          : [['left', 'b'], ['left', 'a'], ['left', 'b']] as const
+        for (const [groupId, tabId] of targets) {
+          writes.length = reads = projections = 0
+          store.getState().activateTab(workspaceId, groupId, tabId, 'local')
+          vi.advanceTimersByTime(400)
+          await checkpointSpatialWorkbench()
+          const core = (await spatial.readForLayout())!.graph
+          costs.push(reads)
+          expect(projections).toBeGreaterThan(0)
+          expect(writes.filter(write => write.name === storageName)).toHaveLength(1)
+          const state = saved().state, live = store.getState().layouts[workspaceId]!
+          expect(live.groups[0]!.tabOrder).toBe(order)
+          expect(live.activeGroupId).toBe(groupId)
+          expect(live.groups.find(group => group.id === groupId)?.activeTabId).toBe(tabId)
+          expect(state.workbenchSpaceSelection).toMatchObject({ workspaceId, groupId, tabId, regionId: tabId + '-region' })
+          expect(state.restoredWorkbench!.tabs).toEqual(initial.tabs)
+          expect(state.restoredWorkbench!.layouts).toEqual({ [workspaceId]: live, [display]: remote })
+          expect(core.layouts[workspaceId]).toEqual(live)
+        }
+      } finally { store.persist.setOptions({ partialize }) }
+      const last = saved().state
+      dispose?.()
+      await openRenderer()
+      await initialize()
+      expect(store.getState().layouts[workspaceId]).toEqual(last.restoredWorkbench!.layouts[workspaceId])
+      expect(store.getState().layouts[display]).toEqual(remote)
+      expect(store.getState().tabs[sourceTab.id]?.source).toEqual(source)
+      expect(store.getState().workbenchSpaceSelection).toEqual(last.workbenchSpaceSelection)
+      expect(costs).toEqual([0, 0, 0])
+    })
+
+  it.each(['constructor', '__proto__', 'toString'])('filters a new Workspace named %s without reusing an inherited property', id => {
+    const partialize = store.persist.getOptions().partialize!
+    const state = { ...store.getState(), tabs: {}, layouts: { initial: createWorkspaceLayout('group') } }
+    const previous = partialize(state).restoredWorkbench!
+    expect(Object.hasOwn(previous.layouts, id)).toBe(false)
+    const layouts = { ...state.layouts, [id]: createWorkspaceLayout('expanded', ['gone']) }
+    const projected = partialize({ ...state, layouts }).restoredWorkbench!
+    expect(projected.tabs).toBe(previous.tabs)
+    expect(Object.hasOwn(projected.layouts, id)).toBe(true)
+    expect(projected.layouts[id]).toEqual(createWorkspaceLayout('expanded'))
+  })
+
+  it('rechecks filtered members, changed order and corrected groups before saving another selection', () => {
+    const partialize = store.persist.getOptions().partialize!
+    const a = agentTab('a'), b = agentTab('b'), c = agentTab('c')
+    const original = createWorkspaceLayout('group', ['a', 'b', 'c'])
+    const project = (layout: WorkspaceLayout, tabs = { a, b, c }) =>
+      partialize({ ...store.getState(), tabs, layouts: { [workspaceId]: layout } }).restoredWorkbench!
+    expect(project(original).layouts[workspaceId]).toEqual(original)
+    const pending = { a, b, c: createWorkbenchTab('c', { kind: 'agent', phase: 'launching', workspaceId, sessionId, regionId: 'c-region' }) }
+    const filtered = project(original, pending)
+    expect(filtered.tabs.c).toBeUndefined()
+    expect(filtered.layouts[workspaceId]!.groups[0]!.tabOrder).toEqual(['a', 'b'])
+    const selected = { ...original.groups[0]!, activeTabId: 'b', recentTabIds: ['a', 'c', 'b'] }
+    const stray = createWorkspaceLayout('stray', ['c'])
+    const corrected = project({ ...original, activeGroupId: 'stray', groups: [selected, ...stray.groups] }, pending)
+    expect(corrected.layouts[workspaceId]).toEqual({ ...original, groups: [
+      { ...selected, tabOrder: ['a', 'b'], recentTabIds: ['a', 'b'] }
+    ] })
+    const reordered = createWorkspaceLayout('group', ['b', 'expired', 'a', 'c'])
+    expect(project(reordered, pending).layouts[workspaceId]).toEqual(createWorkspaceLayout('group', ['b', 'a']))
+    expect(project(reordered).layouts[workspaceId]).toEqual(createWorkspaceLayout('group', ['b', 'a', 'c']))
+  })
+
+  it('retains new members and the latest selection when a previous selection save is in flight', async () => {
+    await initialize()
+    const { display, sourceTab } = sourceWorkface()
+    const remote = createWorkspaceLayout('remote', [sourceTab.id])
+    const a = agentTab('a')
+    const b = createWorkbenchTab('b', { kind: 'file', workspaceId, path: 'b.txt', regionId: 'b-region' })
+    const c = createWorkbenchTab('c', { kind: 'file', workspaceId, path: 'c.txt', regionId: 'c-region' })
+    store.setState({ tabs: { a, b, [sourceTab.id]: sourceTab },
+      layouts: { [workspaceId]: createWorkspaceLayout('group', ['a', 'b']), [display]: remote } })
+    await savedWorkbench()
+    const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+      entered.resolve()
+      await release.promise
+      return spatial.commit(input)
+    })
+    store.getState().activateTab(workspaceId, 'group', 'b', 'local')
+    try {
+      await entered.promise
+      store.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+        type: 'run-removed', agentSessionId: sessionId, run: { runId }, evidence: { source: 'user', observedAt: 2, run: { runId } }
+      } })
+      expect(store.getState().tabs.a).toBeUndefined()
+      store.setState({ tabs: { ...store.getState().tabs, c },
+        layouts: { [workspaceId]: createWorkspaceLayout('group', ['b', 'c']), [display]: remote } })
+      store.getState().activateTab(workspaceId, 'group', 'c', 'local')
+    } finally { release.resolve() }
+    const core = await savedWorkbench()
+    const state = saved().state, workbench = state.restoredWorkbench!
+    expect(state.workbenchSpaceSelection).toMatchObject({ workspaceId, groupId: 'group', tabId: 'c', regionId: 'c-region' })
+    expect(Object.keys(workbench.tabs).sort()).toEqual(['b', 'c', sourceTab.id].sort())
+    expect(workbench.layouts[workspaceId]!.groups[0]).toMatchObject({ tabOrder: ['b', 'c'], activeTabId: 'c', recentTabIds: ['b', 'c'] })
+    expect(core.layouts[workspaceId]).toEqual(workbench.layouts[workspaceId])
+    expect(core.tabs.a).toBeUndefined()
   })
 
   it('retains current local Tabs when only a Source layout appears or disappears', async () => {
