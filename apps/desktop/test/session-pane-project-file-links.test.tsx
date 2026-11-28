@@ -103,8 +103,8 @@ async function mount() {
   </Profiler>))
   await waitReading()
 }
-function buttons() { return [...container.querySelectorAll<HTMLButtonElement>('button.md-link--file')] }
-async function click(button: HTMLButtonElement) {
+function buttons() { return [...container.querySelectorAll<HTMLAnchorElement>('a.md-link--file')] }
+async function click(button: HTMLElement) {
   await act(async () => { button.click(); await vi.waitFor(() => expect(Object.keys(useAppStore.getState().documents).length).toBeGreaterThan(0), { timeout: 2000, interval: 20 }) })
   await flush()
 }
@@ -352,10 +352,10 @@ describe('current mapped Goal project links through the original mounted Pane', 
     expect(trace, container.innerHTML).not.toBeNull()
     await act(async () => { trace.open = true; trace.dispatchEvent(new Event('toggle')) })
     expect(buttons()).toHaveLength(2)
-    const nativeButton = container.querySelector<HTMLButtonElement>('.conversation-native-thread .log-turn__trace-body button.md-link--file')!
+    const nativeButton = container.querySelector<HTMLAnchorElement>('.conversation-native-thread .log-turn__trace-body a.md-link--file')!
     await click(nativeButton)
     expect(useAppStore.getState().documentRevealTargets[documentKey(project.id, 'src/a.ts')]).toEqual({ line: 9, column: 4 })
-    expect(container.querySelectorAll('.conversation-native-thread .log-turn__trace-body button.md-link--file')).toHaveLength(1)
+    expect(container.querySelectorAll('.conversation-native-thread .log-turn__trace-body a.md-link--file')).toHaveLength(1)
     expect(vi.mocked(api.files.read).mock.calls).toEqual([[project.id, 'src/a.ts']]); placed(); retained()
   })
   it('retains a previously mapped Pane when its mapping is removed', async () => {
@@ -448,7 +448,7 @@ describe('confirmed Topic and Mote reply file resources', () => {
     useAppStore.setState({ openFile: open })
     const originalRegion = useAppStore.getState().tabs[origin.tabId]!.regions[origin.regionId]
     await mount()
-    const references = [...container.querySelectorAll<HTMLButtonElement>('.conversation-native-thread button.md-link--file')]
+    const references = [...container.querySelectorAll<HTMLAnchorElement>('.conversation-native-thread a.md-link--file')]
     expect(references, container.textContent).toHaveLength(3)
     for (const reference of references) await click(reference)
     expect(open.mock.calls.map(call => [call[0], call[2], call[3]])).toEqual(Array.from({ length: 3 }, () =>

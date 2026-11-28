@@ -11,4 +11,6 @@ export const useAppStore = Object.assign((selector: (value: any) => unknown) => 
 export const currentCoreSpatialGraph = () => null
 // An unused Mote file-action import crosses the same Store edge. It has no simulated state.
 export function fileNavigationSelection(): never { throw new Error('File navigation is outside the local link proof') }
-export const api = new Proxy({}, { get(_target, key) { throw new Error(`Unexpected Desktop IO in local link proof: ${String(key)}`) } })
+function unexpectedIo(key: string): never { throw new Error(`Unexpected Desktop IO in local link proof: ${key}`) }
+const ui = new Proxy({}, { get: (_target, key) => unexpectedIo(`ui.${String(key)}`) })
+export const api = new Proxy({ ui }, { get: (target, key) => key === 'ui' ? target.ui : unexpectedIo(String(key)) })

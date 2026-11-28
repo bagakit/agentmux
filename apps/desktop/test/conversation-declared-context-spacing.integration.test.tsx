@@ -152,7 +152,7 @@ it('undeclared input keeps shared Markdown hard breaks while unmarked standalone
   const unmarked = '\n\nOriginal plain line\n  Keep spaces and src/task.ts'
   await act(async () => root.render(<>{activity(f)}<AgentMarkdown content={unmarked} className="spacing-original-class" workspaceRoot={f.root} openWorkspaceFile={open} /></>))
   const custom = host.querySelector<HTMLElement>('p.spacing-original-class'); expect(custom).not.toBeNull(); expect(custom!.classList.contains('md-paragraph')).toBe(true); expect(custom!.textContent).toBe(unmarked)
-  const reference = custom!.querySelector<HTMLButtonElement>('button.md-link--file'); expect(reference).not.toBeNull()
+  const reference = custom!.querySelector<HTMLAnchorElement>('a.md-link--file'); expect(reference).not.toBeNull()
   await act(async () => reference!.click()); expect(open).toHaveBeenCalledOnce(); expect(open.mock.calls[0]![0]).toBe('src/task.ts'); await originalWindow(f)
 })
 

@@ -10,6 +10,7 @@ import '../../../src/renderer/src/styles/index.css'
 
 const uri = 'https://docs.example.test/architecture/%E5%8E%9F%E5%A7%8B%E8%BA%AB%E4%BB%BD?view=conversation&language=zh-CN&source=original-message#durable-reading'
 const longUri = 'https://reference.example.test/' + 'very-long-original-path/'.repeat(9) + '?filter=' + 'kept-original-'.repeat(16) + '#reading'
+const filePath = './artifacts/verified-build/' + 'reviewed-source-'.repeat(8) + '/desktop-candidate.dmg'
 const label = '让每一份结果都有来处：从原始链接回到完整的阅读现场'
 const copied: string[] = [], forbidden: unknown[] = []
 // Any accidental metadata lookup fails the probe. The local card has no network permission to use.
@@ -34,6 +35,9 @@ function Reader() {
   const content = scenario === 'nested' ? message('nested', `# [标题](${uri})\n\n- [列表里的原始参考](${uri})\n\n> [引用中的原始参考](${uri})\n\n正文里的 [链接](${uri}) 保持行内。\n\n| 参考 |\n| --- |\n| [表格](${uri}) |`)
     : scenario === 'bare' ? message('bare', uri)
     : scenario === 'no-adapter' ? <AgentMarkdown content={`[${label}](${uri})`} />
+    : scenario === 'file-wrap' ? <ConversationMessage messageId="file-wrap" conversationSessionId="original-agent"
+      speaker={{ role: 'agent', id: 'packaging-agent' }} name="打包" providerId="codex" openWorkspaceFile={() => {}}
+      content={`签名制品 \`${filePath}\`，可用于装机复核。\n\n原附件 ${filePath}，可用于核对来源。`} />
     : <>{message('authored', `把完整上下文留在原处，阅读时只需要一个清楚的入口。\n\n[${label}](${uri})`)}
       {message('human', `# 接下来想读\n\n[一条很长的原始地址，也应在窄窗口中从容阅读](${longUri})`, 'human')}
       {message('inline', `这份 [正文中的参考](${uri}) 保持行内，句子可以连续读下去。`)}</>
@@ -47,7 +51,7 @@ function show(theme = 'light', next = scenario) {
 }
 const rect = (node: Element) => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, right: r.right, bottom: r.bottom } }
 ;(window as any).conversationLinksProbe = {
-  uri, longUri, label,
+  uri, longUri, label, filePath,
   configure(theme = 'light', next = scenario) { revision++; show(theme, next) },
   facts() {
     return { scenario, theme: document.documentElement.dataset.appearance, revision, opened: [...opened], inputs: [...inputs], issues: [...issues], copied: [...copied], forbidden: [...forbidden],

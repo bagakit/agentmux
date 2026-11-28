@@ -134,6 +134,20 @@ describe('local conversation link cards through the actual shared consumer', () 
       await render(message(content)); expect(cards(), content).toHaveLength(0)
     }
   })
+  it('keeps original file paths inline with one Host action and intact punctuation', async () => {
+    const openWorkspaceFile = vi.fn()
+    const path = './artifacts/' + 'verified-build-output-'.repeat(8) + 'result.dmg'
+    for (const reference of [path, `\`${path}\``, `[${path}](${path}:9:2)`]) {
+      openWorkspaceFile.mockClear()
+      await render(<AgentMarkdown content={`制品 ${reference}，请复核原件。`} workspaceRoot="/workspace" openWorkspaceFile={openWorkspaceFile} />)
+      const link = host.querySelector<HTMLAnchorElement>('a.md-link--file[role="link"]')!
+      expect(host.querySelector('.md-paragraph')?.textContent).toBe(`制品 ${path}，请复核原件。`)
+      expect(link.getAttribute('href')).toBeNull()
+      expect(link.tabIndex).toBe(0)
+      await act(async () => link.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ctrlKey: true })))
+      expect(openWorkspaceFile).toHaveBeenCalledExactlyOnceWith(path.slice(2), reference.startsWith('[') ? { line: 9, column: 2 } : undefined, expect.objectContaining({ ctrlKey: true }))
+    }
+  })
   it('retains the original linked-image consumer instead of replacing its media with a card', async () => {
     const image = vi.fn((href: string, alt: string, linked?: boolean) => <span data-original-media={href}>{alt} {String(linked)}</span>)
     await render(<AgentMarkdown content={`[![原始架构图](https://media.example.test/original.png)](${uri})`} openHttpLink={open} renderImage={image} />)

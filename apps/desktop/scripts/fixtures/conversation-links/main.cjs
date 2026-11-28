@@ -38,6 +38,34 @@ app.whenReady().then(async () => {
   try {
     await win.loadFile(html)
     await until("window.conversationLinksProbe && document.querySelectorAll('.md-link-card').length===2", 'The actual Agent and user messages must render their two independent link cards')
+    if (['green', 'file-wrap', 'restored'].includes(mode)) {
+      report.fileWrap = []
+      for (const [name, width, theme] of [['wide-light', 900, 'light'], ['wide-dark', 900, 'dark'], ['narrow-light', 332, 'light'], ['narrow-dark', 332, 'dark']]) {
+        win.setContentSize(width, 550)
+        await evaluate(`conversationLinksProbe.configure(${JSON.stringify(theme)},'file-wrap')`)
+        await until("conversationLinksProbe.facts().scenario==='file-wrap' && document.querySelectorAll('.md-link--file').length===2", 'Both original file paths must reach the active reading surface')
+        const links = await evaluate(`Array.from(document.querySelectorAll('.md-link--file'), link => {
+          const paragraph = link.closest('.md-paragraph')
+          const prefix = document.createRange()
+          prefix.setStart(paragraph.firstChild, 0)
+          prefix.setEnd(paragraph.firstChild, 1)
+          return { inlineCode: Boolean(link.closest('code')), paragraph: paragraph.textContent,
+            left: paragraph.getBoundingClientRect().left, firstLineTop: prefix.getBoundingClientRect().top,
+            fragments: Array.from(link.getClientRects(), rect => ({ left: rect.left, top: rect.top, right: rect.right })) }
+        })`)
+        report.fileWrap.push({ name, links }); await capture(`file-${name}`)
+        const original = await evaluate('conversationLinksProbe.filePath')
+        assert.deepEqual(links.map(link => [link.inlineCode, link.paragraph]), [
+          [true, `签名制品 ${original}，可用于装机复核。`], [false, `原附件 ${original}，可用于核对来源。`]
+        ])
+        for (const link of links) {
+          assert.ok(link.fragments.length > 1, 'File links must wrap with prose as inline text')
+          assert.ok(Math.abs(link.fragments[0].top - link.firstLineTop) < 4, 'File link text must begin on the prose baseline')
+          assert.ok(link.fragments.slice(1).every(part => Math.abs(part.left - link.left) <= 1 && part.right < width), 'Wrapped file text must continue at the paragraph start')
+        }
+      }
+      win.setContentSize(1040, 1000)
+    }
     for (const [name, width, height, theme] of [['wide-light', 1040, 1000, 'light'], ['wide-dark', 1040, 1000, 'dark'], ['narrow-dark', 420, 1100, 'dark']]) {
       win.setContentSize(width, height)
       await evaluate(`conversationLinksProbe.configure(${JSON.stringify(theme)},'showcase')`)

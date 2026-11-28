@@ -108,7 +108,7 @@ function localHost(surface: 'survey' | 'mote') {
   expect(host).not.toBeNull(); return host!
 }
 function fileLink(surface: 'survey' | 'mote', path = 'notes.txt') {
-  const links = localHost(surface).querySelectorAll<HTMLButtonElement>('button.md-link--file')
+  const links = localHost(surface).querySelectorAll<HTMLAnchorElement>('a.md-link--file')
   expect(links).toHaveLength(1); expect(links[0]!.textContent).toContain(path)
   if (surface === 'survey') expect(links[0]!.closest('[data-pmo-teams-topic-floating]')).toBeNull()
   return links[0]!
@@ -334,7 +334,7 @@ it.each(['file', 'http'] as const)('the actual Mote secondary Activity consumes 
   })
   await settle()
   const before = snapshot(), create = vi.spyOn(api.browser, 'create')
-  const links = localHost('mote').querySelectorAll<HTMLButtonElement>(kind === 'file' ? 'button.md-link--file' : 'button.md-link[title="' + url + '"]')
+  const links = localHost('mote').querySelectorAll<HTMLElement>(kind === 'file' ? 'a.md-link--file' : 'button.md-link[title="' + url + '"]')
   expect(links).toHaveLength(1)
   expect(links[0]!.closest('[data-session-presentation]')).not.toBeNull()
   expect(links[0]!.closest('[hidden], [inert]')).toBeNull()
@@ -416,7 +416,7 @@ it.each(['workbench', 'agents'] as const)('%s delayed bookmark Browser attach re
   requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
   expect(useAppStore.getState().selectMainRegion(reference)).toBe(true)
   await act(async () => root.render(<App />)); await settle(); await waitReply()
-  const links = [...container.querySelectorAll<HTMLButtonElement>('button.md-link--file')].filter(link => !link.closest('[hidden], [inert]'))
+  const links = [...container.querySelectorAll<HTMLAnchorElement>('a.md-link--file')].filter(link => !link.closest('[hidden], [inert]'))
   expect(links).toHaveLength(1); expect(links[0]!.textContent).toContain(name)
   let complete!: () => void
   const wait = new Promise<void>(resolve => { complete = resolve }), original = api.browser.create
@@ -461,7 +461,7 @@ it('ordinary bookmark opening retains the existing dirty canonical File and crea
   requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
   expect(useAppStore.getState().selectMainRegion(reference)).toBe(true)
   await act(async () => root.render(<App />)); await settle(); await waitReply()
-  const links = [...container.querySelectorAll<HTMLButtonElement>('button.md-link--file')].filter(link => !link.closest('[hidden], [inert]'))
+  const links = [...container.querySelectorAll<HTMLAnchorElement>('a.md-link--file')].filter(link => !link.closest('[hidden], [inert]'))
   expect(links).toHaveLength(1); expect(links[0]!.textContent).toBe(name)
   await act(async () => links[0]!.click()); await settle()
   const state = useAppStore.getState(), browsers = Object.values(state.tabs).filter(tab => workbenchSurfaces(tab).some(surface => surface.kind === 'browser'))

@@ -55,7 +55,7 @@ describe('Agent references in the shared production conversation', () => {
     await render(<ClientUiProvider platform={adapter}><AgentMarkdown workspaceRoot={fixturePath("repo")} openWorkspaceFile={openWorkspaceFile}
       content={'amux://agent/id.\n\nRead `src/main.ts:7` and amux://agent/name(1)'} /></ClientUiProvider>)
     expect(refs().map(node => node.dataset.reference)).toEqual(['id.', 'name(1)'])
-    await click(container.querySelector<HTMLElement>('button.md-link--file')!)
+    await click(container.querySelector<HTMLElement>('a.md-link--file')!)
     expect(openWorkspaceFile).toHaveBeenCalledWith('src/main.ts', { line: 7 }, expect.anything())
   })
 })

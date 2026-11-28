@@ -38,7 +38,7 @@ try {
   assert.deepEqual([...entry.matchAll(/^import ['"]([^'"]+\.css)['"]/gm)].map(match => match[1]),
     ['../../../src/renderer/src/styles/index.css'], 'Private card styles must not repair or replace the formal Renderer entry')
   const hostIO = new Set([join(desktop, 'src/renderer/src/store'), join(desktop, 'src/renderer/src/lib/api')])
-  for (const mode of ['green', 'nested-boundary', 'no-action-layout', 'restored']) {
+  for (const mode of ['green', 'file-wrap', 'nested-boundary', 'no-action-layout', 'restored']) {
     const loaded = [], styleInputs = new Set(), outDir = join(temporary, 'out')
     let removedCSS = 0
     await build({ configFile: false, root: fixture, base: './', logLevel: 'error', define: { 'process.env.NODE_ENV': '"production"', __AGENTMUX_WEB_PREVIEW__: 'true' },
@@ -53,9 +53,14 @@ try {
           assert.equal(hash(code), hashes[file], `${file}: the live module must match the exact candidate bytes`)
           let actual = code
           if (mode === 'nested-boundary' && file === markdown) {
-            const anchor = "if (topLevel && node.kind === 'paragraph' && !context.readOnly && !context.documentMode && context.openHttpLink !== defaultOpenHttpLink) {"
+            const anchor = "if (topLevel && node.kind === 'paragraph' && !context.readOnly && !context.documentMode && context.openHttpLink) {"
             assert.equal(code.split(anchor).length, 2, 'The actual top-level promotion boundary must be unique and present')
             actual = code.replace(anchor, anchor.replace('topLevel && ', ''))
+          }
+          if (mode === 'file-wrap' && file === markdown) {
+            const anchor = '  return <HostInlineLink className={`md-link md-link--file'
+            assert.equal(code.split(anchor).length, 2, 'The production file link must be unique and present')
+            actual = code.replace(anchor, '  return <button className="md-link md-link--file">{children}</button>\n' + anchor)
           }
           loaded.push({ path: file, sourceSHA256: hash(code), loadedSHA256: hash(actual), mutated: code !== actual })
           return code === actual ? null : actual
@@ -82,11 +87,12 @@ try {
     const render = JSON.parse(await readFile(join(evidence, `${mode}.render.json`), 'utf8'))
     report.phases.push({ mode, loaded, styleInputs: [...styleInputs], removedCSS, outcome, render })
     assert.equal(render.remainingWindows, 0, 'The private proof must destroy all its original windows')
-    if (mode === 'nested-boundary' || mode === 'no-action-layout') {
+    if (mode === 'file-wrap' || mode === 'nested-boundary' || mode === 'no-action-layout') {
       assert.notEqual(outcome.exitCode, 0, 'Changing production behavior must turn the consumer assertion red')
       assert.equal(render.failure?.name, 'AssertionError', 'A mutant must fail a behavior assertion, never startup')
-      assert.match(render.failure.message, mode === 'nested-boundary' ? /Only top-level standalone paragraphs/ : /formal card action CSS/)
-      if (mode === 'nested-boundary') assert.ok(loaded.some(item => item.mutated))
+      const failure = { 'file-wrap': /File links must wrap with prose/, 'nested-boundary': /Only top-level standalone paragraphs/, 'no-action-layout': /formal card action CSS/ }[mode]
+      assert.match(render.failure.message, failure)
+      if (mode !== 'no-action-layout') assert.ok(loaded.some(item => item.mutated))
     } else {
       assert.equal(outcome.exitCode, 0, render.failure?.message); assert.equal(render.passed, true)
       assert.equal(render.scenarios.length, 3); assert.equal(render.keyboard.opened.length, 2)

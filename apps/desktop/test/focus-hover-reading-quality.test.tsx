@@ -296,7 +296,7 @@ it('keeps HTTP, file, image, code, anchor and footnote references selectable wit
         documentMode workspaceRoot={_hygiene_fixturePath("reading/repo")} openHttpLink={hostHttp} openWorkspaceFile={hostFile}
       />))
       const http = documentContainer.querySelector<HTMLAnchorElement>('a[role="link"][title="https://example.invalid/docs"]')
-      const file = documentContainer.querySelector<HTMLButtonElement>('button.md-link--file')
+      const file = documentContainer.querySelector<HTMLAnchorElement>('a.md-link--file')
       const anchor = documentContainer.querySelector<HTMLButtonElement>('button[title="#section"]')
       const footnote = documentContainer.querySelector<HTMLButtonElement>('.md-footnote-reference button')
       const backlink = documentContainer.querySelector<HTMLButtonElement>('button[aria-label^="Return to footnote"]')

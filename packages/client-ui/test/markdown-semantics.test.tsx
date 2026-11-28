@@ -78,7 +78,7 @@ describe('shared Markdown document and conversation semantics', () => {
       openWorkspaceFile={openWorkspaceFile} content={'[First][ReF]\n\n[local `src/main.ts`][local]\n\n[ref]: https://example.com/first\n[REF]: https://example.com/second\n[local]: ../src/main.ts:9:2\n\n[Missing][unknown]'} />)
     const links = elements<HTMLElement>('.md-link', 2)
     expect(links[0]!.matches('a[role="link"]:not([href])')).toBe(true)
-    expect(links[1]!.matches('button.md-link--file')).toBe(true)
+    expect(links[1]!.matches('a.md-link--file')).toBe(true)
     expect(links.map(link => link.title)).toEqual(['https://example.com/first', 'src/main.ts'])
     expect(links[1]!.querySelector('button')).toBeNull()
     await click(links[0]!)

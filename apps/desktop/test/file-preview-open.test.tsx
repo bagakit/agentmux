@@ -98,7 +98,7 @@ describe('the common file-open owner', () => {
     const { id, file, key } = await mountFile('docs/readme.md')
     const text = '# Nested document\n\n[Same directory](./diagram.png)\n\n[Parent](../overview.md)\n\n[Escapes](../../escape.png)\n\nPlain root path: `src/root.png`'
     await act(async () => useAppStore.getState().updateDocument(id, text, file.regionId)); await click('Preview')
-    const links = [...container.querySelectorAll<HTMLButtonElement>('button.md-link--file')]
+    const links = [...container.querySelectorAll<HTMLAnchorElement>('a.md-link--file')]
     expect(links.map(button => button.title)).toEqual(['docs/diagram.png', 'overview.md', 'src/root.png'])
     await act(async () => links[0]!.click()); expect(useAppStore.getState().tabs[fileTabId('workspace', 'docs/diagram.png')]).toBeDefined()
     await act(async () => links[1]!.click()); expect(api.files.read).toHaveBeenCalledWith('workspace', 'overview.md')
@@ -122,7 +122,7 @@ describe('the common file-open owner', () => {
     expect(images).toHaveLength(2)
     const imageActions = images.map(image => [...image.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Open file')!)
     expect(imageActions.every(Boolean)).toBe(true)
-    const bookmarkAction = container.querySelector<HTMLButtonElement>('button.md-link--file')!
+    const bookmarkAction = container.querySelector<HTMLAnchorElement>('a.md-link--file')!
     expect(bookmarkAction.title).toBe('docs/Research & Notes.webloc')
     const links = [...imageActions, bookmarkAction]
     await act(async () => links[0]!.click())

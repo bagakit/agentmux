@@ -70,9 +70,9 @@ describe('README HTML subset rendering', () => {
     const openWorkspaceFile = vi.fn(), openHttpLink = vi.fn()
     await render(<AgentMarkdown documentMode workspaceRoot={WORKSPACE} sourcePath="README.md" openWorkspaceFile={openWorkspaceFile} openHttpLink={openHttpLink}
       content={'<a href="javascript:alert(1)"><b>docs/guide.md</b></a> <a href="data:text/html,x">docs/data.md</a> <a href="../../outside.md">docs/escape.md</a>\n\nBare docs/ordinary.md'} />)
-    expect(all<HTMLButtonElement>('button.md-link').map(button => button.textContent)).toEqual(['docs/ordinary.md'])
+    expect(all<HTMLAnchorElement>('a.md-link--file').map(link => link.textContent)).toEqual(['docs/ordinary.md'])
     expect(container.textContent).toContain('docs/guide.md')
-    await click(element('button.md-link'))
+    await click(element('a.md-link--file'))
     expect(openWorkspaceFile).toHaveBeenCalledWith('docs/ordinary.md', undefined, expect.anything())
     expect(openWorkspaceFile).toHaveBeenCalledTimes(1)
     expect(openHttpLink).not.toHaveBeenCalled()
@@ -169,12 +169,12 @@ describe('README HTML subset rendering', () => {
     const openWorkspaceFile = vi.fn()
     const content = '[Setup](guide.md#setup) [Escape](../../outside.md#x) [Weird](a.md#b#c) <a href="design/spec.md#%E7%A9%BA%E9%97%B4">Spec</a>'
     await render(<AgentMarkdown documentMode workspaceRoot={WORKSPACE} sourcePath="docs/README.md" openWorkspaceFile={openWorkspaceFile} content={content} />)
-    const buttons = all<HTMLButtonElement>('button.md-link--authored')
+    const buttons = all<HTMLAnchorElement>('a.md-link--authored')
     expect(buttons.map(button => button.textContent)).toEqual(['Setup', 'Spec'])
     await click(buttons[0]!); await click(buttons[1]!)
     expect(openWorkspaceFile.mock.calls.map(call => call[0])).toEqual(['docs/guide.md', 'docs/design/spec.md'])
     await render(<AgentMarkdown workspaceRoot={WORKSPACE} sourcePath="docs/README.md" openWorkspaceFile={openWorkspaceFile} content={'[Setup](guide.md#setup) text'} />)
-    expect(container.querySelector('button.md-link--file')).toBeNull()
+    expect(container.querySelector('a.md-link--file')).toBeNull()
   })
 
   it('shows the picture variant that matches the App appearance and switches in place', async () => {

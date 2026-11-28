@@ -103,7 +103,7 @@ for (const [mainSurface, destination, kind] of [['workbench', 'right', 'file'], 
         createElement(SessionPane, { sessionId: targetSid, surfaceKind: 'agent', visible: true, interactiveResize: false, linkOrigin: origin }))); await flush() })
       const disclosure = container.querySelector<HTMLDetailsElement>('details.activity-feed__observations')
       if (disclosure) await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')); await flush() })
-      const source = container.querySelector<HTMLButtonElement>(kind === 'file' ? 'button.md-link--file' : 'button.md-link'); expect(source).not.toBeNull()
+      const source = container.querySelector<HTMLElement>(kind === 'file' ? 'a.md-link--file' : 'button.md-link'); expect(source).not.toBeNull()
       await act(async () => { source!.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true })); await flush() })
       expect(mainRegionReference(useAppStore.getState().workbenchSpaceSelection)).toEqual(main)
       expect(useAppStore.getState().agentFocus.execution).toEqual({ ...before.agentFocus.execution, reference })
