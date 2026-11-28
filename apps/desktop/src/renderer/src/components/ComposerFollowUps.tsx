@@ -16,6 +16,7 @@ type FollowUpReply = NonNullable<AgentSessionHistoryReadPage['followUpReply']> &
 export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }) {
   const [reply, setReply] = useState<FollowUpReply>()
   const [expanded, setExpanded] = useState(false)
+  const [preview, setPreview] = useState(false)
   const extraId = useId()
   const moreButton = useRef<HTMLButtonElement>(null)
   const current = useRef<{ signal: AbortSignal; generation: number } | null>(null)
@@ -55,6 +56,8 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
   if (!reply) return null
   const [first, ...extra] = reply.prompts
   if (first === undefined) return null
+  const open = extra.length > 0 && (expanded || preview)
+  const close = () => { setExpanded(false); setPreview(false) }
   const choice = (text: string) => <button type="button" className="composer-follow-ups__choice"
     aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
       const original = current.current
@@ -65,25 +68,27 @@ export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }
       void source.read(original.signal).then(async latest => {
         if (!isCurrent()) return
         if (latest?.recordId !== reply.recordId || latest.revision !== reply.revision) { setReply(latest); return }
-        if (await source.insert(text, isCurrent) && isCurrent()) setExpanded(false)
+        if (await source.insert(text, isCurrent) && isCurrent()) close()
       }).finally(() => { selecting.current = false })
     }}><span dir="auto">{text}</span><InsertIcon size={14} aria-hidden="true" /></button>
   return <div className="composer-follow-ups__anchor">
-    <section className="composer-follow-ups" aria-label="Suggested follow-ups" onKeyDown={event => {
-      if (event.key !== 'Escape' || !expanded) return
+    <section className="composer-follow-ups" aria-label="Suggested follow-ups" data-expanded={open}
+      onPointerEnter={event => { if (event.pointerType === 'mouse' && extra.length) setPreview(true) }}
+      onPointerLeave={() => setPreview(false)} onKeyDown={event => {
+      if (event.key !== 'Escape' || !open) return
       event.preventDefault()
       event.stopPropagation()
-      setExpanded(false)
+      close()
       moreButton.current?.focus()
     }}>
       <div className="composer-follow-ups__row">
         {choice(first)}
         {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label="More follow-up suggestions"
-          aria-expanded={expanded} aria-controls={extraId} onClick={() => setExpanded(value => !value)}>
-          <span>More</span><MoreIcon size={12} aria-hidden="true" />
+          aria-expanded={open} aria-controls={extraId} onClick={() => { if (open) close(); else setExpanded(true) }}>
+          <MoreIcon size={12} aria-hidden="true" />
         </button> : null}
       </div>
-      {extra.length ? <ul id={extraId} hidden={!expanded}>
+      {extra.length ? <ul id={extraId} hidden={!open}>
         {extra.map(text => <li key={text}>{choice(text)}</li>)}
       </ul> : null}
     </section>
