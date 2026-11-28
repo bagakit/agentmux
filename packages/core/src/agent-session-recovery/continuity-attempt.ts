@@ -28,7 +28,7 @@ import type { AgentSessionRecoveryPorts } from './ports.js'
 
 type AgentContinuityAttemptContext = {
   ports: AgentSessionRecoveryPorts
-  supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'completedRuntimeRestartIntent' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart'>
+  supervisor: Pick<AgentSessionContinuitySupervisor, 'retainedAutomaticIntent' | 'admitManualFrontendReconnect' | 'completedRuntimeRestartIntent' | 'unadmittedPolicyDecision' | 'observe' | 'schedule' | 'startupStatusSignal' | 'tryStartupStart'>
   lifecycle: Pick<AgentSessionRunLifecycle, 'buildResumePlan' | 'resumeAgentRun' | 'completePreparedResume' | 'resolvePreparedResume' | 'settleContinuityMessageInput'>
   reconciler: AgentSessionRecoveryReconciler
   signal: AbortSignal
@@ -309,6 +309,11 @@ export async function performAgentContinuity(
     } catch (error) {
       if (error instanceof AgentMuxError && error.code === 'AGENT_SESSION_RUN_MISMATCH') throw error
       evidence = { kind: 'run-unknown', observedAt: Date.now(), message: error instanceof Error ? error.message : String(error) }
+    }
+    if (input.trigger === 'manual' && lifecycleConfirmedClear && run?.state === 'running' && run.pid &&
+        ports.providers.providers.get(current.providerId).reconnectTerminalFrontend &&
+        await supervisor.admitManualFrontendReconnect(current, retained, input.operationId, run.latestOutputBytes)) {
+      return await performAgentContinuity(context, input, retained.intentOperationId ?? retained.operationId, inputContextSource, captured)
     }
     if (run?.state === 'running') return { kind: 'reattachable', session: ports.events.projectSession(current), previousRun: { ...input.expectedRun }, run,
       evidence: { kind: 'run-running', observedAt: run.observedAt }, continuity: structuredClone(retained) }
@@ -738,6 +743,11 @@ export async function performAgentContinuity(
     if (prior?.kind === 'reattachable' && prior.frontendReconnect?.frontendId) throw new AgentMuxError(
       'The original frontend reconnection completed. This ended Run needs a new explicit recovery operation.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
       { disposition: 'not_applied', confirmedInputBytes: null })
+    if (receipt.trigger === 'manual' && receipt.intentOperationId && receipt.frontendReconnect) {
+      // A frontend-only operation cannot turn into a native backend Start if
+      // its Run ends or becomes unobservable after admission.
+      return waitForOriginalStart(evidence)
+    }
     if (originalStart) {
       const reconciled = await reconcileOriginalStart(originalStart, evidence)
       if (reconciled) return reconciled

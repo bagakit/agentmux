@@ -263,6 +263,32 @@ export class AgentSessionContinuitySupervisor {
     return active
   }
 
+  async admitManualFrontendReconnect(session: AgentMuxStoredAgentSession, retained: AgentMuxContinuityOperation,
+    operationId: string, outputAfterByte: number): Promise<boolean> {
+    const root = session.continuityOperations?.[retained.intentOperationId ?? retained.operationId]
+    const observer = session.continuityOperations?.[operationId], supervision = root?.supervision
+    if (!root || !observer || observer.intentOperationId !== root.operationId || observer.trigger !== 'manual' ||
+      observer.kind !== 'pending' || observer.reason !== 'recovery-supervised' || !supervision || supervision.cancellation ||
+      terminal(supervision.phase) && !(supervision.phase === 'paused' && supervision.reason === 'provider-unverified') ||
+      supervision.activeAttemptOperationId !== retained.operationId ||
+      supervision.attemptCount >= supervision.attemptLimit || !['reattachable', 'resumed'].includes(retained.kind) ||
+      !matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle)) return false
+    const frontend = await this.deps.frontend?.(session)
+    // A signal alone does not authorize an automatic retry. An explicit request
+    // may reconnect this confirmed detached frontend on its original live Run.
+    if (!frontend || !sameRun(frontend.run, session.run) || frontend.state !== 'detached' ||
+      frontend.backendState !== 'running' || !frontend.exitSignal || frontend.exitCode !== undefined ||
+      retained.frontendReconnect?.frontendId && retained.frontendReconnect.frontendId !== frontend.frontendId) return false
+    const observedAt = Date.now()
+    const attempt: AgentMuxContinuityOperation = { ...observer, observedAt, reason: 'operation-unconfirmed',
+      evidence: { kind: 'run-running', observedAt }, frontendReconnect: { previousFrontendId: frontend.frontendId, outputAfterByte } }
+    const next: AgentMuxContinuitySupervision = { ...supervision, phase: 'observing', reason: 'frontend-attempt-admitted',
+      activeAttemptOperationId: operationId, attemptCount: supervision.attemptCount + 1, observedAt }
+    delete next.nextAttemptAt
+    await this.save(session, root, next, attempt, { observation: { rechecks: 0 } })
+    return true
+  }
+
   /** A policy-only decision has admitted neither an action nor an input. */
   unadmittedPolicyDecision(session: AgentMuxStoredAgentSession, input: AgentMuxAgentContinuityInput,
     root: AgentMuxContinuityOperation): boolean {
@@ -648,7 +674,7 @@ export class AgentSessionContinuitySupervisor {
       sameRun(cancellation.run, session.run) && matchesProviderNativeSessionTarget(root.nativeTarget, cancellation.nativeTarget) && matchesProviderNativeSessionTarget(cancellation.nativeTarget, session.nativeHandle)) return await settle('cancelled', 'explicit-cancellation')
     const sameRunFrontend = !root.newRun && sameRun(root.previousRun, session.run) &&
       (root.kind === 'reattachable' || root.frontendReconnect && !root.initializationRecovery)
-    const pendingFrontendOnly = sameRunFrontend &&
+    const pendingFrontendOnly = (sameRunFrontend || active.trigger === 'manual' && active.intentOperationId === rootId) &&
       active.frontendReconnect && active.kind === 'pending' && activeRun && sameRun(activeRun, session.run)
     const continueOriginalOperation = async () => {
       if (active.kind === 'pending' && active.nextActionAt === undefined && active.rechecks >= root.policy.recheckMaxAttempts) {
