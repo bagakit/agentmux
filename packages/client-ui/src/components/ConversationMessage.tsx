@@ -412,7 +412,9 @@ export function ConversationMessage({
     if (!start || start !== end || !bodyRef.current.contains(start)) return
     const quote = range.toString()
     if (!quote.trim()) return
-    return { messageId, quote, range: range.cloneRange(), contextElement: start }
+    return { messageId, quote, range: range.cloneRange(), contextElement: start,
+      ...(itemRef ? { reference: itemRef } : {}),
+      ...(recordedSpeaker?.role === 'agent' && !isPeerAgent && !nativeCollaboration && !processContent ? { answer: true as const } : {}) }
   }
   function captureSelection(): void {
     const selection = selectedText()

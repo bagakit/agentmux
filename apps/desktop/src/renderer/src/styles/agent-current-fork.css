@@ -53,6 +53,15 @@
   overscroll-behavior: contain;
   user-select: text;
 }
+.agent-current-fork__side-question p {
+  margin: 0;
+  color: var(--text);
+}
+.agent-current-fork__side-question blockquote {
+  margin: var(--sp-2) 0 0;
+  padding-inline-start: var(--sp-2);
+  border-inline-start: 2px solid var(--line-soft);
+}
 .agent-current-fork__disclosure {
   display: flex;
   align-items: center;

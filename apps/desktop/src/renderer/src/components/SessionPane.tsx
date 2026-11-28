@@ -45,6 +45,7 @@ import { ConversationProcessSurface, ConversationProcessDockSlot } from './Conve
 import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
 import { ConversationAnnotationNote, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
 import { formatConversationQuote } from '@agentmux/core/conversation-quote'
+import { forkAnswerDraftOwner, formatForkAnswerQuote, type ConversationQuoteBack } from '../lib/conversation-side-question'
 import { SessionConnectingSurface } from './SessionConnectingSurface'
 import { ExecutionConnectingSurface, useLegacyExecutionRecovery } from './PendingExecutionRecovery'
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
@@ -1350,6 +1351,15 @@ export function SessionPane({
         : 'The saved Session is retained. Its process state is not yet confirmed.'))
   } : null
   const hasAgentComposer = projectionPolicy.allowsRecovery && surfaceKind === 'agent' && session.kind === 'agent'
+  const quoteBack: ConversationQuoteBack | undefined = hasAgentComposer && session.forkedFrom ? {
+    available: selection => forkAnswerDraftOwner(useAppStore.getState().sessions, session, selection) !== null,
+    append: selection => {
+      const owner = forkAnswerDraftOwner(useAppStore.getState().sessions, session, selection)
+      if (!owner) return false
+      appendAgentComposerDraft(owner, formatForkAnswerQuote(selection.quote))
+      return true
+    }
+  } : undefined
   const activityShown = historyOpen || inlineHistory || viewMode !== 'terminal' && canReadConversation
   const activityRevealPending = revealRequest?.displayId === null
   const activityObservation = session.kind === 'agent' ? observeAgentSession(session, Date.now()) : undefined
@@ -1475,6 +1485,8 @@ export function SessionPane({
       recovery={pendingAgentRestore && !moteHistoryReading ? cloneElement(restoreSurface, { visible: target.visible !== false, supplement: null, actions: agentRecoveryActionAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)), details: { ...restoreSurface.props.details, content: retainedDetailsAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) } }) : undefined}
       readOnly={readOnly} resourceOrigin={linkOrigin}
       {...(hasAgentComposer ? { onAnnotate: annotateMessage } : {})}
+      sideQuestion={hasAgentComposer ? currentConversationActions.sideQuestionAt(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!)) : undefined}
+      quoteBack={quoteBack}
       renderFrame={renderPresentationFrame} selectRegion={() => onPresentationSelected?.(target)}
       {...(hasAgentComposer ? { renderComposer: (pendingLayout: PendingDeliveryLayout) => <ProjectedAgentComposer {...composerExecutionProps} aboveInput={COMPOSER_PROCESS_DOCK} resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading} target={target} origin={linkOrigin} reveal={revealMailboxMessage} sessionId={session.id}
         pendingDeliveryObscured={promotionCovers(presentationOrigin(target), workbenchSessionStageHostId(target, linkOrigin.regionId!))}
@@ -1590,7 +1602,7 @@ export function SessionPane({
         onSelect={onProseLinkSelect}
       />
       <ConversationAnnotationNote ref={annotationNoteRef} sessionId={sessionId} regionRef={surfaceRef}
-        origin={mailboxOrigin}
+        origin={mailboxOrigin} sideQuestion={hasAgentComposer ? currentConversationActions.sideQuestionAt(mailboxOrigin) : undefined} quoteBack={quoteBack}
         active={visible && hasAgentComposer && (historyOpen || inlineHistory || viewMode === 'activity')}
         {...(hasAgentComposer ? { onAnnotate: annotateMessage } : {})} />
     </PrimarySessionSurface>

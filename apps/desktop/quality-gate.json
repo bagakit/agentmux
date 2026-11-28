@@ -38,7 +38,9 @@
     "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs",
     "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
     "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs",
-    "annotation-recipient-selection": "apps/desktop/test/conversation-annotation-delivery.test.tsx"
+    "annotation-recipient-selection": "apps/desktop/test/conversation-annotation-delivery.test.tsx",
+    "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
+    "conversation-side-question-frames": "apps/desktop/scripts/capture-message-delivery-diagnostics.mjs"
   },
   "coverage": {
     "performance": [
@@ -56,7 +58,8 @@
       "conversation-block-png",
       "survey-opening-latency",
       "composer-image-preparation",
-      "annotation-recipient-selection"
+      "annotation-recipient-selection",
+      "conversation-side-question"
     ],
     "fluency": [
       "conversation-frames",
@@ -86,7 +89,8 @@
       "conversation-block-png",
       "survey-opening-latency",
       "composer-image-preparation-frames",
-      "annotation-recipient-selection"
+      "annotation-recipient-selection",
+      "conversation-side-question-frames"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -97,5 +101,5 @@
       "composer-image-preparation"
     ]
   },
-  "revision": "2cc0bd6ccd2d6aef259ef957e4c68fd634651bf145a0bc5c2c6fc47d237887e9"
+  "revision": "01b62a26adb779f14c4b6b706d712bc4ae72ff5d2e100d7eecfe4f9dd8e71265"
 }

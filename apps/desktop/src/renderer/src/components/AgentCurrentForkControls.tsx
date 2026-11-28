@@ -1,4 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
+import { formatConversationQuote, parseConversationQuote } from '@agentmux/core/conversation-quote'
+import type { ConversationAnnotation } from '@agentmux/client-ui/components/ConversationMessage'
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
@@ -17,6 +19,7 @@ import { SelectionField } from './SelectionField'
 import { agentNewTabDestinations, requireAgentNewTabDestination, type AgentNewTabDestination } from '../lib/agent-new-tab-destination'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
+import { uniqueSessionPresentation } from '../lib/session-presentation'
 
 const ConversationForkIcon = semanticIconComponent('action.fork-conversation')
 const DerivedActionIcon = semanticIconComponent('action.derived-action')
@@ -32,6 +35,13 @@ const creationSettled = (report: AgentMuxSpaceMutationReport | null | undefined)
 type Controls = { reason: string | null; readOnly: boolean; unsettled: boolean; state: ForkState; derived?: CurrentForkReview['derived'] | undefined; begin(): void; inspect(): void }
 
 export type CurrentForkMenuAction = { control: ReactNode; reason: string | null }
+export type ConversationSideQuestionControls = {
+  available: boolean
+  prepare(): CurrentForkReview | null
+  review(original: CurrentForkReview, annotation: ConversationAnnotation): string | null
+  operation: { id: string; phase: 'review' | 'pending' | 'unconfirmed' | 'settled' | 'failed'; notice: string | null } | null
+  inspect(): void
+}
 
 function forkControlsCleanup(mounted: { current: boolean }): () => void {
   return () => { mounted.current = false }
@@ -74,9 +84,8 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     }
   }, [sharedOperation])
   function currentSession(review: CurrentForkReview) {
-    const matches = useAppStore.getState().sessions.filter((value): value is CurrentForkSession => value.kind === 'agent' && value.id === review.origin.sessionId &&
-      value.control.agentSessionId === review.source.agentSessionId && value.control.hostId === review.hostId)
-    return matches.length === 1 ? matches[0]! : null
+    const value = uniqueSessionPresentation(useAppStore.getState().sessions, review.origin.sessionId)
+    return value?.kind === 'agent' ? value : null
   }
   function requireOriginalRegion(review: CurrentForkReview) {
     const surface = review.origin.tabId && review.origin.regionId ? useAppStore.getState().tabs[review.origin.tabId]?.regions[review.origin.regionId] : undefined
@@ -174,11 +183,12 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
   function openReview(review: CurrentForkReview, displayId: string | null = null) {
     const pending = stateRef.current
     const report = pending.operation ? observedOperation(pending.operation)?.report ?? pending.report : pending.report
-    if (readOnly || pending.busy || pending.operationId && !pending.review && !creationSettled(report)) return
+    if (readOnly || pending.busy || pending.operationId && !pending.review && !creationSettled(report)) return false
     const current = useAppStore.getState()
     update({ ...emptyState(), operationId: review.operationId, review, displayId, ...(review.placement === 'session' ? {
       destinations: agentNewTabDestinations(spatialCatalog(current, scratchTopicsForConfig(current.config, current.scratchTopicSnapshots) ?? []), current.layouts, { hostId: review.hostId })
     } : {}) })
+    return true
   }
   function cancel() {
     if (stateRef.current.review) update(emptyState())
@@ -196,6 +206,31 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
       if (!transfer?.(review)) openReview(review, displayId)
     }} inspect={() => { void inspect() }} /> }
   }
+  function sideQuestionAt(origin: OpenHttpLinkOrigin, displayId: string | null = null): ConversationSideQuestionControls {
+    const report = sharedOperation?.report ?? state.report
+    const settled = report?.outcome === 'retired' || report?.agent?.initialPrompt === 'confirmed' && creationSettled(report)
+    const operation = state.review?.sideQuestion ? { id: state.review.operationId, phase: 'review' as const, notice: null }
+      : state.operation ? { id: state.operation.operationId,
+        phase: state.busy || state.dispatching ? 'pending' as const : settled
+          ? 'settled' as const : state.operationId ? 'unconfirmed' as const : 'failed' as const, notice: state.notice }
+        : null
+    return { available: Boolean(session && !currentForkUnavailableReason(session, origin, readOnly)),
+      operation, inspect: () => { void inspect() }, prepare() {
+      if (!session || currentForkUnavailableReason(session, origin, readOnly)) return null
+      const review = reviewCurrentFork(session, origin, mintObjectId())
+      return currentForkSourceMatches(review, currentSession(review)) ? { ...review, sideQuestion: true } : null
+    }, review(original, annotation) {
+      if (!currentForkSourceMatches(original, currentSession(original))) return '原会话、运行或原生身份已变化。请核对当前对话。'
+      if (original.origin.tabId !== origin.tabId || original.origin.regionId !== origin.regionId ||
+        original.origin.workspaceId !== origin.workspaceId || original.origin.tabGroupId !== origin.tabGroupId) return '原对话的位置已变化。请核对当前对话。'
+      const attempted = observedOperation({ kind: 'fork', operationId: original.operationId, phase: 'pending', startedAt: 0,
+        subject: { hostId: original.hostId, agentSessionId: original.source.agentSessionId, regionId: origin.regionId } })
+      if (attempted && attempted.phase !== 'failed') return '侧问已提交。请在 Derive 中检查原请求的回执。'
+      const instruction = formatConversationQuote({ ...annotation, sourceSessionId: original.source.agentSessionId })
+      return openReview({ ...original, derived: { id: 'side-question', label: '侧问', instruction } }, displayId)
+        ? null : '还有一个原分叉请求待确认。请从 Derive 菜单检查它的回执。'
+    } }
+  }
   function reviewAt(origin: Partial<OpenHttpLinkOrigin>, label: string, active: boolean, displayId: string | null = null, trigger?: HTMLElement | null) {
     const review = state.review
     if (!review || state.displayId !== displayId || review.origin.tabId !== origin.tabId ||
@@ -205,7 +240,7 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
       executorId={session?.executorId} readOnly={readOnly} returnTrigger={trigger} cancel={cancel}
       select={(destination, newTab) => { void select(destination, newTab) }} />
   }
-  return { actionAt, reviewAt, openReview, cancel, reviewOrigin: state.review?.origin }
+  return { actionAt, reviewAt, sideQuestionAt, openReview, cancel, reviewOrigin: state.review?.origin }
 }
 
 function ForkInstruction({ instruction }: { instruction: string }) {
@@ -258,7 +293,7 @@ function ForkReviewPage({ review, destinations, label, active, executorId, readO
     if (!active || !node) return
     const trigger = returnTrigger ?? originalDerivedRegionTrigger(node, review.origin.sessionId, review.origin.regionId)
     const restoreBackground = isolateDerivedBackground(node)
-    const first = node.querySelector<HTMLElement>('[data-fork-instruction-toggle], [data-destination="tab"], [aria-label="Fork destination"]')
+    const first = node.querySelector<HTMLElement>('[data-fork-instruction-toggle], [data-destination="tab"], [data-destination="right"], [aria-label="Fork destination"]')
       ?? node.querySelector<HTMLElement>('[data-takeover-close]')
     first?.focus({ preventScroll: true })
     const frame = node.ownerDocument.defaultView?.requestAnimationFrame(() => {
@@ -272,21 +307,25 @@ function ForkReviewPage({ review, destinations, label, active, executorId, readO
     }
   }, [active, returnTrigger, review])
   const title = review.derived?.label ?? 'Fork current conversation'
+  const passage = review.sideQuestion && review.derived ? parseConversationQuote(review.derived.instruction) : null
   return <DerivedActionPage surfaceRef={surface} active={active} className="session-takeover--handoff agent-fork-page"
-    data-current-fork-review="" aria-label={title} closeLabel="Cancel fork" onClose={cancel}
+    data-current-fork-review="" aria-label={title} closeLabel={review.sideQuestion ? '取消侧问' : 'Cancel fork'} onClose={cancel}
     origin={<DerivedActionOrigin label={label} executorId={executorId} providerId={review.source.expectedNativeHandle.providerId} />}
-    heading={<><h2>{title}</h2><p>Continue a copy of this conversation in a new workface.</p></>}>
-    {review.derived ? <ForkInstruction instruction={review.derived.instruction} /> : null}
+    heading={<><h2>{title}</h2><p>{review.sideQuestion ? '从当前对话分叉，选中的原文会随问题一起带过去。' : 'Continue a copy of this conversation in a new workface.'}</p></>}>
+    {passage ? <div className="agent-current-fork__instruction agent-current-fork__side-question" data-expanded>
+      <p>{passage.note}</p><blockquote>{passage.quote}</blockquote>
+    </div> : review.derived ? <ForkInstruction instruction={review.derived.instruction} /> : null}
     {readOnly ? <p role="status">This view is read-only.</p>
       : review.placement === 'session' ? <div className="agent-fork-page__destination">
         <SelectionField label="Fork destination" value={destinationKey} onValueChange={setDestinationKey}
           placeholder="Choose an existing destination" options={destinations ?? []} />
         {!destinations?.length ? <p role="status">No existing destination is confirmed.</p> : null}
         <Button type="button" disabled={!selected} onClick={() => select('tab', selected)}>Fork in new Tab</Button>
-      </div> : <OpenDestinationBar canSplit allowedDestinations={CURRENT_FORK_DESTINATIONS}
+      </div> : review.sideQuestion ? <Button type="button" variant="primary" data-destination="right" onClick={() => select('right')}>在右侧提问</Button>
+        : <OpenDestinationBar canSplit allowedDestinations={CURRENT_FORK_DESTINATIONS}
         accessibleContext="Choose where to fork the current conversation" onSelect={destination => select(destination)} />}
     <details className="agent-current-fork__source">
-      <summary className="agent-current-fork__disclosure"><DisclosureIcon size={12} aria-hidden="true" />Source and Run</summary>
+      <summary className="agent-current-fork__disclosure"><DisclosureIcon size={12} aria-hidden="true" />{review.sideQuestion ? '来源与运行详情' : 'Source and Run'}</summary>
       <dl><div><dt>Agent</dt><dd>{review.source.agentSessionId}</dd></div>
         <div><dt>Native conversation</dt><dd>{review.source.expectedNativeHandle.sessionId}</dd></div>
         <div><dt>Run</dt><dd>{review.source.expectedRun.runId}</dd></div></dl>

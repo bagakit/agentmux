@@ -15,10 +15,12 @@ import { SessionRegionHost } from './SessionRegionHost'
 import { OpenDestinationPopover } from './OpenDestinationBar'
 import { ConversationAnnotationNote, type AppendConversationAnnotation, type ConversationAnnotationNoteHandle } from './ConversationAnnotationNote'
 import { ConversationProcessSurface } from './ConversationProcessSurface'
+import type { ConversationSideQuestionControls } from './AgentCurrentForkControls'
+import type { ConversationQuoteBack } from '../lib/conversation-side-question'
 
 /** A reading/input presentation, not a Session, Reader, Terminal or lifecycle owner. */
 export function SessionActivityPresentation({ target, regionId, sourceKey, sessionId, name, executorLabel, executionHost,
-  activity, eligible, recovery, readOnly, resourceOrigin, renderComposer, onAnnotate, renderFrame, selectRegion, header, takeoverSurface, historyOpen = false, onCloseHistory, historyReturnTrigger, historyReturnLabel }: {
+  activity, eligible, recovery, readOnly, resourceOrigin, renderComposer, onAnnotate, sideQuestion, quoteBack, renderFrame, selectRegion, header, takeoverSurface, historyOpen = false, onCloseHistory, historyReturnTrigger, historyReturnLabel }: {
   target: WorkbenchViewTarget
   regionId: string
   sourceKey: string
@@ -40,6 +42,8 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
   resourceOrigin: OpenHttpLinkOrigin
   renderComposer?: (layout: PendingDeliveryLayout) => ReactNode
   onAnnotate?: AppendConversationAnnotation | undefined
+  sideQuestion?: ConversationSideQuestionControls | undefined
+  quoteBack?: ConversationQuoteBack | undefined
   renderFrame: (content: ReactElement<ComponentProps<typeof ActivityView>> | null, target: WorkbenchViewTarget) => ReactNode
   selectRegion: () => void
 }) {
@@ -119,7 +123,7 @@ export function SessionActivityPresentation({ target, regionId, sourceKey, sessi
         <OpenDestinationPopover request={fileOpening.request} canSplit={fileOpening.canSplit}
           onDismiss={fileOpening.dismiss} onSelect={fileOpening.choose} />
         <ConversationAnnotationNote ref={noteRef} sessionId={sessionId} regionRef={surfaceRef}
-          origin={origin}
+          origin={origin} sideQuestion={sideQuestion} quoteBack={quoteBack}
           active={visible && eligible && Boolean(onAnnotate)} {...(onAnnotate ? { onAnnotate } : {})} />
         {renderComposer ? <div className="agent-input-stack" data-input-surface="activity" hidden={!eligible} inert={!eligible}>{renderComposer(pendingLayout)}</div> : null}
       </section>

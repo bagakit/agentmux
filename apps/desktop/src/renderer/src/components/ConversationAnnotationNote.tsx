@@ -14,6 +14,9 @@ import { FormRow } from '@agentmux/client-ui/components/FormRow'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import { ConversationAnnotationDelivery } from './ConversationAnnotationDelivery'
 import { WindowOverlayPortal } from './WindowOverlayHost'
+import type { ConversationSideQuestionControls } from './AgentCurrentForkControls'
+import type { CurrentForkReview } from '../lib/agent-current-fork'
+import { selectedConversationMessageId, type ConversationQuoteBack } from '../lib/conversation-side-question'
 
 const ThemeActionCreateConversationIcon = semanticIconComponent('action.create-conversation')
 const ThemeStatusCopiedIcon = semanticIconComponent('status.copied')
@@ -21,6 +24,7 @@ const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeActionAddToDraftIcon = semanticIconComponent('action.add-to-draft')
+const ThemeActionForkIcon = semanticIconComponent('action.fork-conversation')
 
 
 export type AppendConversationAnnotation = (annotation: ConversationAnnotation, originalSessionId: string) => void
@@ -29,6 +33,7 @@ export type ConversationAnnotationNoteHandle = {
   select(target: ConversationAnnotationSelection, sourceSessionId: string): void
 }
 type Edit = { key: string; target: ConversationAnnotationSelection; sessionId: string; origin?: OpenHttpLinkOrigin }
+type SideDraft = { original: CurrentForkReview; edit: Edit; question: string }
 type Position = { x: number; y: number; height: number; width: number }
 
 function sameRange(left: Range, right: Range): boolean {
@@ -56,19 +61,23 @@ function visibleRects(target: ConversationAnnotationSelection, region: HTMLEleme
 }
 
 /** Selection is transient reading chrome; only an explicit action owns a draft. */
-export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, origin, onAnnotate }: {
+export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, origin, onAnnotate, sideQuestion, quoteBack }: {
   ref?: Ref<ConversationAnnotationNoteHandle>
   sessionId: string
   regionRef: RefObject<HTMLElement | null>
   active: boolean
   origin?: OpenHttpLinkOrigin
   onAnnotate?: AppendConversationAnnotation
+  sideQuestion?: ConversationSideQuestionControls | undefined
+  quoteBack?: ConversationQuoteBack | undefined
 }) {
   const platform = useClientUiPlatform()
   const [selection, setSelection] = useState<Edit | null>(null)
   const [edit, setEdit] = useState<Edit | null>(null)
   const [note, setNote] = useState('')
-  const [opened, setOpened] = useState(false)
+  const [opened, setOpened] = useState<'annotation' | 'side-question' | null>(null)
+  const [sideDraft, setSideDraft] = useState<SideDraft | null>(null)
+  const [sideError, setSideError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
@@ -80,9 +89,11 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
   const focusRequested = useRef<{ origin: Element | null } | null>(null)
   const current = useRef({ edit, note, pending }); current.current = { edit, note, pending }
   const available = active && onAnnotate !== undefined
-  const anchor = selection?.sessionId === sessionId ? selection : edit?.sessionId === sessionId ? edit : null
-  const editing = !selection && edit?.sessionId === sessionId && opened
-  const showing = available && anchor !== null && (selection !== null || editing)
+  const sideOperation = sideQuestion?.operation?.id === sideDraft?.original.operationId ? sideQuestion?.operation : null
+  const writingSide = !selection && sideDraft?.edit.sessionId === sessionId && opened === 'side-question' && sideOperation?.phase !== 'review' && sideOperation?.phase !== 'settled'
+  const editing = !selection && edit?.sessionId === sessionId && opened === 'annotation'
+  const anchor = selection?.sessionId === sessionId ? selection : writingSide ? sideDraft.edit : edit?.sessionId === sessionId ? edit : null
+  const showing = available && anchor !== null && (selection !== null || editing || writingSide)
   const availableRef = useRef(showing); availableRef.current = showing
 
   useImperativeHandle(ref, () => ({
@@ -93,7 +104,7 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
       if (target.intent === 'edit') { beginEdit(next); return }
       if (!current.current.note.trim() && !current.current.pending) setEdit(null)
       setSelection(next)
-      setOpened(false); setCopied(false); setError(null); setStatus(null); setPosition(null)
+      setOpened(null); setCopied(false); setError(null); setStatus(null); setPosition(null)
     }
   }), [onAnnotate, origin, sessionId])
 
@@ -113,8 +124,14 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     const nativeSelection = window.getSelection()
     if (selection && nativeSelection?.rangeCount && sameRange(nativeSelection.getRangeAt(0), selection.target.range)) nativeSelection.removeAllRanges()
     setSelection(null); setPosition(null); setRects([])
-    if (edit && !note.trim() && !pending) { setEdit(null); setOpened(false); setError(null) }
-  }, [available, edit, note, pending, selection])
+    if (edit && !note.trim() && !pending) { setEdit(null); if (opened === 'annotation') setOpened(null); setError(null) }
+  }, [available, edit, note, opened, pending, selection])
+
+  useEffect(() => {
+    if (sideOperation?.phase !== 'settled') return
+    setSideDraft(null); setSideError(null)
+    setOpened(value => value === 'side-question' ? null : value)
+  }, [sideOperation?.phase])
 
   useLayoutEffect(() => {
     if (selection && selection.sessionId !== sessionId) setSelection(null)
@@ -178,20 +195,20 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     refresh()
     return () => { disposed = true; stop?.(); observer.disconnect(); resize.disconnect()
       region.removeEventListener('scroll', refresh, true); window.removeEventListener('resize', refresh) }
-  }, [anchor, showing, regionRef, selection !== null, editing])
+  }, [anchor, showing, regionRef, selection !== null])
 
   useEffect(() => {
     if (!showing) { focusRequested.current = null; return }
-    if (focusRequested.current && editing && position && inputRef.current) {
+    if (focusRequested.current && (editing || writingSide) && position && inputRef.current) {
       const focused = document.activeElement, { origin: original } = focusRequested.current
       if (focused === original || surfaceRef.current?.contains(focused) || (!original?.isConnected && focused === document.body)) inputRef.current.focus({ preventScroll: true })
       focusRequested.current = null
     }
-  }, [showing, editing, position !== null])
+  }, [showing, editing, writingSide, position !== null])
 
   function close(): void {
     const ownedFocus = surfaceRef.current?.contains(document.activeElement)
-    setOpened(false); setSelection(null); focusRequested.current = null
+    setOpened(null); setSelection(null); focusRequested.current = null
     if (ownedFocus && anchor && available && visibleRects(anchor.target, regionRef.current).length) anchor.target.contextElement.focus({ preventScroll: true })
   }
   function discard(): void {
@@ -209,7 +226,51 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
       setError(null)
     }
     focusRequested.current = { origin: document.activeElement }
-    setSelection(null); setOpened(true); setPosition(null)
+    setSelection(null); setOpened('annotation'); setPosition(null)
+  }
+
+  function showSideQuestion() {
+    if (!sideDraft) {
+      const original = sideQuestion?.prepare()
+      if (!selection || !original || (selection.target.reference &&
+        (selection.target.reference.hostId !== original.hostId || selection.target.reference.agentSessionId !== original.source.agentSessionId))) {
+        setError('原会话身份暂未确认，选中的原文仍可复制或批注。')
+        return
+      }
+      setSideDraft({ edit: selection, original, question: '' }); setSideError(null)
+    }
+    focusRequested.current = { origin: document.activeElement }
+    setSelection(null); setOpened('side-question'); setPosition(null)
+  }
+
+  function refreshSideSource() {
+    const next = sideQuestion?.prepare()
+    if (!sideDraft || !next || next.hostId !== sideDraft.original.hostId || next.source.agentSessionId !== sideDraft.original.source.agentSessionId) {
+      setSideError('原会话身份仍未确认。原文与问题已保留，请回到原会话后继续。')
+      return
+    }
+    setSideDraft({ ...sideDraft, original: next }); setSideError(null)
+  }
+
+  function reviewSideQuestion() {
+    if (!sideDraft || !sideDraft.question.trim() || !sideQuestion) return
+    const { original, edit, question } = sideDraft
+    setSideError(sideQuestion.review(original, { messageId: selectedConversationMessageId(edit.target), quote: edit.target.quote, note: question }))
+  }
+
+  function returnQuote() {
+    const original = selectionRef.current
+    if (!original) return
+    try {
+      if (quoteBack?.append(original.target)) {
+        selectionRef.current = null
+        close(); setStatus('已加入原对话的回复草稿。')
+        return
+      }
+      setError('原对话的草稿接收者暂未确认。选中的回答仍可复制或批注。')
+    } catch (failure) {
+      setError(`回填草稿失败，选中的回答已保留。${failure instanceof Error ? failure.message : String(failure)}`)
+    }
   }
   async function copy(): Promise<void> {
     if (!selection) return
@@ -241,9 +302,10 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
     </Button>
     {send}
   </ComposerEditFooter>
+  const sidePending = sideOperation?.phase === 'pending' || sideOperation?.phase === 'unconfirmed'
   return <>
     <WindowOverlayPortal layer="window-chrome">
-      {available && editing ? rects.map((rect, index) => <span key={index} className="conversation-annotation-underline" aria-hidden="true"
+      {available && (editing || writingSide) ? rects.map((rect, index) => <span key={index} className="conversation-annotation-underline" aria-hidden="true"
         style={{ position: 'fixed', left: rect.left, top: rect.bottom - 1, width: rect.width }} />) : null}
       {showing && selection ? <div ref={surfaceRef} className="conversation-selection-actions"
         role="toolbar" aria-label="选中文字的操作" data-presentation="floating"
@@ -252,6 +314,8 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() } }}>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { if (selection) beginEdit(selection) }}><ThemeActionCreateConversationIcon size={14} aria-hidden="true" />批注</button>
           <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { void copy() }}>{copied ? <ThemeStatusCopiedIcon size={14} aria-hidden="true" /> : <ThemeActionCopyIcon size={14} aria-hidden="true" />}{copied ? '已复制' : '复制'}</button>
+          {sideQuestion?.available || sideDraft ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={showSideQuestion}><ThemeActionForkIcon size={14} aria-hidden="true" />{sideDraft ? '继续侧问' : '侧问'}</button> : null}
+          {quoteBack?.available(selection.target) ? <button type="button" onMouseDown={event => event.preventDefault()} onClick={returnQuote}><ThemeActionAddToDraftIcon size={14} aria-hidden="true" />引用回原对话</button> : null}
           {error ? <span role="alert">{error}</span> : null}
       </div> : null}
       {edit ? <div ref={editing ? surfaceRef : undefined} className="log-turn__annotation"
@@ -271,8 +335,28 @@ export function ConversationAnnotationNote({ ref, sessionId, regionRef, active, 
             ? <ConversationAnnotationDelivery key={edit.key} active={available && editing} sessionId={edit.sessionId} origin={edit.origin} annotation={annotation} onAccepted={accepted} onError={setError} onPendingChange={setPending} renderFooter={renderFooter} />
             : renderFooter()}
       </div> : null}
+      {sideDraft && writingSide && available ? <div ref={surfaceRef} className="log-turn__annotation"
+        role="dialog" aria-label="侧问" data-anchor-state={rects.length ? 'range' : 'unavailable'} data-presentation="floating"
+        style={{ position: 'fixed', left: position?.x ?? 0, top: position?.y ?? 0,
+          maxWidth: position?.width, maxHeight: position?.height, visibility: position ? 'visible' : 'hidden' }}
+        onKeyDown={event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) { event.preventDefault(); event.stopPropagation(); close() } }}>
+        <header className="conversation-annotation-note__header"><strong>侧问</strong><IconButton className="conversation-annotation-note__close" aria-label="关闭侧问" title="关闭侧问 · 保留问题" onClick={close}><ThemeActionCloseIcon size={14} aria-hidden="true" /></IconButton></header>
+        {!rects.length ? <span className="conversation-annotation-note__location" role="status">原选区位置暂不可用，问题已保留。</span> : null}
+        <details className="conversation-annotation-note__passage"><summary aria-label="选中的原文"><span className="conversation-annotation-note__preview">{sideDraft.edit.target.quote}</span><ThemeNavigationDownIcon size={12} aria-hidden="true" /></summary><blockquote className="log-turn__annotation-quote" tabIndex={0} aria-label="选中的原文">{sideDraft.edit.target.quote}</blockquote></details>
+        <FormRow layout="stacked" label="问题" error={sideError ?? (sideOperation?.phase === 'failed' ? sideOperation.notice : null)}>
+          {field => <ComposerTextarea {...field} ref={inputRef} variant="compact" value={sideDraft.question} onValueChange={question => setSideDraft({ ...sideDraft, question })} readOnly={sidePending} rows={2} />}
+        </FormRow>
+        {sidePending ? <p role="status">{sideOperation?.notice ?? (sideOperation?.phase === 'pending' ? '正在检查并打开侧问。' : '侧问结果尚未确认。')}
+          {' '}请求 {sideOperation?.id}</p> : null}
+        <ComposerEditFooter leading={!sidePending ? <Button variant="danger" onClick={() => { close(); setSideDraft(null); setSideError(null) }}>丢弃侧问</Button> : undefined}>
+          {sidePending ? <Button disabled={sideOperation?.phase === 'pending'} onClick={sideQuestion?.inspect}>检查原请求</Button>
+            : <>{sideError || sideOperation?.phase === 'failed' ? <Button onClick={refreshSideSource}>核对当前对话</Button> : null}
+              <Button variant="primary" disabled={!sideDraft.question.trim()} onClick={reviewSideQuestion}>预览侧问</Button></>}
+        </ComposerEditFooter>
+      </div> : null}
     </WindowOverlayPortal>
-    {available && edit?.sessionId === sessionId && !opened && !selection ? <div className="conversation-annotation-recovery" role="status">批注草稿已保留。<Button type="button" onClick={() => { focusRequested.current = { origin: document.activeElement }; setOpened(true) }}>继续批注</Button></div> : null}
+    {available && edit?.sessionId === sessionId && !opened && !selection ? <div className="conversation-annotation-recovery" role="status">批注草稿已保留。<Button type="button" onClick={() => { focusRequested.current = { origin: document.activeElement }; setOpened('annotation') }}>继续批注</Button></div> : null}
+    {available && sideDraft?.edit.sessionId === sessionId && !opened && !selection && sideOperation?.phase !== 'settled' ? <div className="conversation-annotation-recovery" role="status">{sidePending ? '侧问请求已保留。' : '侧问草稿已保留。'}<Button type="button" onClick={showSideQuestion}>继续侧问</Button></div> : null}
     {status ? <span className="conversation-annotation-status" role="status">{status}</span> : null}
   </>
 }

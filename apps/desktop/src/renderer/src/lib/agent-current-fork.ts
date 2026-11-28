@@ -15,6 +15,7 @@ export type CurrentForkReview = {
   placement: 'region' | 'session'
   /** A user's fork action: the first message the forked conversation receives. */
   derived?: { id: string; label: string; instruction: string }
+  sideQuestion?: true
 }
 export const CURRENT_FORK_DESTINATIONS = OPEN_DESTINATIONS.filter(destination => destination !== 'system')
 
@@ -98,6 +99,7 @@ export function currentForkRequest(review: CurrentForkReview, session: CurrentFo
   catalog: AgentMuxSpaceCatalog, destination: OpenDestination, focus: boolean, newTab?: AgentNewTabDestination): Extract<AgentMuxSpaceControlRequest, { operation: 'agent.open' }> {
   if (!currentForkSourceMatches(review, session)) throw new Error('The reviewed source conversation changed. Review its current identity before this fork.')
   if (destination === 'system') throw new Error('Fork requires a new Tab or a split destination.')
+  if (review.sideQuestion && destination !== 'right') throw new Error('The side question requires the right split reviewed by the user.')
   if (review.placement === 'session') {
     if (destination !== 'tab' || !newTab) throw new Error('Choose an exact existing Space, Zone and Group for the new Tab. Splits require an original Region.')
     return { schemaVersion: 5, requestId: review.operationId, operation: 'agent.open',
