@@ -22,6 +22,8 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const { consumeConversationWindowPage } = await import('../src/conversation-changes.ts')
 const { readRoutedConversation } = await import('../src/conversation-reader.ts')
 const { AgentMuxClient } = await import('../src/client.ts')
+const { parseAgentMuxCliInvocation } = await import('../src/agentmux-cli-commands.ts')
+const { AgentMuxRpcService } = await import('../src/public-rpc-service.ts')
 const { AgentMuxFileAgentSessionStore } = await import('../src/agent-session-store.ts')
 const { capturedStream, commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory, readCapturedProcessPage } = await import('../src/captured-history.ts')
 const { rebuildCapturedOrder, selectCapturedOrder } = await import('../src/captured-history-order.ts')
@@ -32,6 +34,7 @@ const agentSessionId = reference.agentSessionId
 const run = { runId: 'original-run' }
 const newest = 'latest-reply'
 const prepare = db => rebuildCapturedOrder(db, agentSessionId)
+const useLegacyOrder = db => db.exec('DROP TABLE captured_order_witnesses; DROP TABLE captured_order_tree_nodes; DROP TABLE captured_order_roots; DROP TABLE captured_order_cuts')
 const ids = page => page.items.map(({ item }) => item.event.reference.source.recordId)
 const lastSource = page => page.window.checkpoint.frontier.cuts.find(source => source.kind === 'captured')
 
@@ -121,17 +124,24 @@ async function proveOpening(limit, preparedBeforeReplay, processDetails) {
     const before = await complete(client, committed)
     assert.deepEqual(ids(before), [newest])
     if (preparedBeforeReplay) prepare(db)
-    await complete(client, { ...reference, limit }) // Real journal projection materializes the old inputs.
-    if (!preparedBeforeReplay) {
-      const physical = await complete(client, committed)
-      assert(!ids(physical).includes(newest), 'preparation must start from the existing broken database state')
-    }
+    else useLegacyOrder(db)
     const original = originalRows(db)
-    prepare(db)
-    prepare(db)
-    assert.deepEqual(originalRows(db), original, 'an index rebuild must leave all original rows and cuts intact')
+    const projected = await complete(client, { ...reference, limit, maxBytes: committed.maxBytes, ...(processDetails ? { processDetails } : {}) })
+    assert.equal(ids(projected)[0], newest, 'ordinary input projection must keep the latest reply before it limits the page')
+    assert.equal(originalRows(db)[2][0].item_json, original[2][0].item_json, 'preparation must preserve the original reply')
     const head = await complete(client, committed)
     assert.equal(ids(head)[0], newest, 'the SDK must select the truly latest original before limiting the page')
+    if (!preparedBeforeReplay) {
+      const rpc = new AgentMuxRpcService({ coreClients: () => [{ hostId: reference.hostId, client }] })
+      try {
+        const { command, params } = await parseAgentMuxCliInvocation(['agent', 'conversation', 'inspect', '--host', reference.hostId,
+          '--session', agentSessionId, '--limit', String(limit), ...(processDetails ? ['--process-details', processDetails] : [])])
+        assert.equal(command.method, 'agent.conversation.inspect')
+        const result = await rpc.call(command.method, params, { principal: { kind: 'user', id: 'reader' } })
+        assert.equal(ids(result)[0], newest, 'the original CLI invocation and RPC route use the same ordering')
+        assert.equal(ids(result).length, limit)
+      } finally { await rpc.dispose() }
+    }
     assert.equal(ids(head).length, limit)
     assert.equal(head.window.navigation.newer, null)
     assert(head.window.navigation.older)
@@ -271,9 +281,11 @@ async function proveFaultAndRollback() {
       const exact = await store.readCapturedHistory(agentSessionId, { epoch: original.epoch, throughSequence: result.position.sequence,
         recordId: result.position.id, recordRevision: result.position.revision, limit: 1 })
       assert.equal(exact.records[0].item.content, 'original-during-fault')
-      const unavailable = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
-      assert(unavailable.coverage.some(row => row.source.kind === 'captured' &&
-        row.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')))
+      const opening = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
+      const pending = opening.coverage.some(row => row.source.kind === 'captured' &&
+        row.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE'))
+      assert.equal(pending, fault !== 'savepoint', 'a transient write failure recovers on ordinary opening; a sustained fault keeps its gap')
+      assert.deepEqual(ids(opening), [result.position.id, newest])
       if (fault === 'probe') db.exec('ALTER TABLE captured_order_cuts RENAME COLUMN broken_probe TO indexed_through')
       if (fault === 'derived-rollback' || fault === 'derived-close') db.exec('DROP TRIGGER broken_derived_transaction')
       const unchanged = await capture(store, 'original-during-fault', 200)
@@ -904,6 +916,7 @@ async function proveUnconfirmedRoots() {
   await withIsolatedStore(async ({ store, db }) => {
     await capture(store, 'head-with-missing-version', 1)
     await capture(store, 'other-head', 2)
+    useLegacyOrder(db)
     db.prepare('DELETE FROM captured_record_versions WHERE session_id=? AND sequence=?').run(agentSessionId, 1)
     assert.throws(() => prepare(db), unavailable)
   })
@@ -1256,6 +1269,7 @@ async function withWriterFixture(run, prepared = true) {
   await withIsolatedStore(async ({ store, client, db }) => {
     const baseline = await store.applyTimelineMutation(appendWriterRecord(newest, 100))
     if (prepared) prepare(db)
+    else useLegacyOrder(db)
     await run({ path: store.path, store, client, db, baseline })
   })
 }
@@ -1559,6 +1573,7 @@ async function proveRetirementWitness() {
 async function proveUnpreparedRetirementOwner() {
   await withIsolatedStore(async ({ client, store, db }) => {
     const saved = await capture(store, 'unprepared-edit', 100, 'prior body')
+    useLegacyOrder(db)
     db.exec(`CREATE TABLE captured_retired_order(
       session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
       lane TEXT NOT NULL, position INTEGER NOT NULL, recorded_at REAL,
@@ -1571,6 +1586,7 @@ async function proveUnpreparedRetirementOwner() {
       revision: current.position.revision })
     assert.notEqual(current.position.revision, saved.position.revision)
     assert(current.changed)
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_cuts'").get(), undefined)
     const page = await complete(client, { ...reference, inputProjection: 'committed', limit: 2 })
     assert.equal(page.items[0].item.records[0].original.item.content, 'updated body')
     assert.deepEqual(lastSource(page), { kind: 'captured', epoch: saved.stream.epoch, sequence: 2 })
@@ -1583,7 +1599,6 @@ async function proveUnpreparedRetirementOwner() {
     assert.deepEqual(replay.position, current.position)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM captured_record_versions WHERE session_id=?').get(agentSessionId).n, 2)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM captured_retired_order').get().n, 0)
-    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_cuts'").get(), undefined)
     console.log(JSON.stringify({ proof: 'unprepared-retirement-owner', committed: current.position, exactReplay: true }))
   })
 }
@@ -1595,6 +1610,56 @@ async function journalEntry(store, id, index, clock) {
     inputRef: promptKey(index), inputOrigin: { queueId: 'lane-' + id, incarnation: 'original', sequence: 1 },
     inputSubmission: { status: 'admitted', observation: 'closed' }
   } })
+}
+
+async function proveBatchedLegacyOpening() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    const saved = await capture(store, newest, 1000)
+    useLegacyOrder(db)
+    for (let index = 1; index <= 137; index++) await journalEntry(store, `earlier-${index}`, index, index)
+    const read = { ...reference, limit: 2, inputProjection: 'committed' }
+    const prepare = DatabaseSync.prototype.prepare, batches = [], firstSlice = Promise.withResolvers()
+    DatabaseSync.prototype.prepare = function (sql) {
+      const statement = prepare.call(this, sql)
+      if (sql.startsWith('INSERT INTO captured_order_seeds ')) {
+        const run = statement.run.bind(statement)
+        statement.run = (...args) => {
+          const result = run(...args)
+          batches.push(args[2])
+          if (batches.length === 1) firstSlice.resolve()
+          return result
+        }
+      }
+      return statement
+    }
+    const editAfterFirstSlice = firstSlice.promise.then(() => {
+      assert.equal(db.prepare('SELECT COUNT(*) AS count FROM captured_order_cuts').get().count, 0, 'no incomplete root can enter a read cut')
+      return commitCapturedMutation(db, { ...reply(newest, 1000, 'Latest reply after an old writer updated it'), type: 'upsert' })
+    })
+    let first, edit
+    try {
+      first = await complete(client, read)
+      assert(first.coverage.some(source => source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')))
+      assert(batches.length > 0, 'the ordinary opening must start preparing its stored order')
+      edit = await editAfterFirstSlice
+      for (let i = 0; i < 8 && !db.prepare('SELECT baseline FROM captured_order_cuts').get(); i++) await new Promise(resolve => setImmediate(resolve))
+      assert.deepEqual(batches, [64, 128, edit.position.sequence])
+    } finally { DatabaseSync.prototype.prepare = prepare }
+    assert.equal(db.prepare('SELECT baseline FROM captured_order_cuts').get().baseline, edit.position.sequence)
+    const current = await complete(client, read)
+    assert.equal(ids(current)[0], newest)
+    assert.equal(current.items[0].item.records[0].original.item.content, 'Latest reply after an old writer updated it')
+    assert.deepEqual(lastSource(current), { kind: 'captured', epoch: saved.stream.epoch, sequence: edit.position.sequence })
+    const previous = await complete(client, { ...read, cursor: first.window.navigation.older })
+    assert.deepEqual(lastSource(previous), lastSource(first), 'the first physical cursor retains its original cut')
+    assert.deepEqual(ids(previous), [...ids(first), 'earlier-135', 'earlier-134'])
+    for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM captured_order_seed_members').get().count, 0)
+    const nodes = db.prepare('SELECT COUNT(*) AS count FROM captured_order_tree_nodes').get().count
+    assert(nodes < edit.position.sequence + 2 * 64, 'obsolete drafts inside each preparation interval must stay in memory')
+    console.log(JSON.stringify({ proof: 'bounded-ordinary-legacy-opening', slice: 64, originalCut: lastSource(first).sequence,
+      preparedCut: lastSource(current).sequence, originalCursor: true, oldWriter: true, stagingCleaned: true, nodes }))
+  })
 }
 
 async function proveManyJournalLanes() {
@@ -2164,6 +2229,7 @@ const scenarios = new Map([
   ['unprepared-retirement-owner', proveUnpreparedRetirementOwner],
   ['writer-owner', proveWriterOwner],
   ['retirement-witness', proveRetirementWitness],
+  ['batched-legacy-opening', proveBatchedLegacyOpening],
   ['many-journal-lanes', proveManyJournalLanes],
   ['native-earlier-cut', proveNativeEarlierCannotEstablishOpeningCut],
   ['historical-coverage', proveHistoricalReturn],
