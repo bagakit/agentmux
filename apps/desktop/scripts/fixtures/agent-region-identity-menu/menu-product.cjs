@@ -131,6 +131,10 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
         await pointerTransfer(connections,'Connections')
         await bounded(connections);await frame('320-dark-connections')
         const notice=await submenu(`${label} service notice`,'keyboard',connections)
+        assert.ok(await evaluate(`(() => {
+          const tip=${notice}.getBoundingClientRect(), parent=${connections}.getBoundingClientRect()
+          return tip.right <= parent.left + 1 || tip.left >= parent.right - 1
+        })()`),'The service notice leaves its original command readable')
         const text=await evaluate(`${notice}.querySelector('[role="status"]').textContent.trim()`)
         assert.ok(text.length>0,'The complete service notice remains keyboard-readable')
         assert.equal(await evaluate(`${menu}.textContent.includes(${JSON.stringify(text)})`),false,'The root keeps long service details behind their named notice')
@@ -214,6 +218,10 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
   await key('ArrowLeft','ArrowLeft',37);await close()
   await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',{width:641,height:420,deviceScaleFactor:1,mobile:false})
   await open('keyboard');await bounded(menu);await frame('short-menu')
+  await key('End','End',35)
+  await waitFor(`document.activeElement===${item(menu,'Connections')}`)
+  await bounded(menu)
+  await frame('short-menu-end')
   const details=await submenu('Session details');await bounded(details);await frame('short-details')
   await key('ArrowLeft','ArrowLeft',37);await close()
   for(const input of ['mouse','touch','keyboard']) await selection('Copy Region Link',320,input)
