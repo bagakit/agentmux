@@ -4,6 +4,7 @@ import type { RulerRecord } from './conversation-ruler'
 type Media = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement
 type Frame = { version: unknown; src: string; observation: object }
 const EMPTY = new Map<string, Frame>()
+const EMPTY_PREVIEWS: ReadonlyMap<string, string> = new Map()
 // Only authored visual content, never avatars or a second rendering of an unloaded page.
 const selector = '.md-diagram-image__thumb, .md-conversation-image__thumb, [data-conversation-keyframe] video, [data-conversation-keyframe] canvas'
 
@@ -16,16 +17,35 @@ export function useConversationKeyframes(feed: HTMLElement | null, sessionId: st
   const sources = useMemo(() => new Map(records.flatMap(record => record.sourceKey ? [[record.sourceKey, {
     id: record.id, version: record.revision ?? ('contentParts' in record.record ? record.record.contentParts : 'content' in record.record ? record.record.content : undefined)
   }] as const] : [])), [records])
+  const versions = useMemo(() => new Map(Array.from(sources.values(), record => [record.id, record.version])), [sources])
   const [state, setState] = useState<{ scope: object; frames: Map<string, Frame> }>({ scope, frames: EMPTY })
   const frames = state.scope === scope ? state.frames : EMPTY
   const retainedFrames = useRef(frames)
   useLayoutEffect(() => { retainedFrames.current = frames }, [frames])
-  const versions = new Map([...sources.values()].map(record => [record.id, record.version]))
-  const current = new Map([...frames].flatMap(([id, frame]) => versions.has(id) && versions.get(id) === frame.version ? [[id, frame.src] as const] : []))
+  const current = useMemo(() => {
+    if (!frames.size) return EMPTY_PREVIEWS
+    const previews = new Map<string, string>()
+    for (const [id, frame] of frames) {
+      if (versions.has(id) && versions.get(id) === frame.version) previews.set(id, frame.src)
+    }
+    return previews
+  }, [frames, versions])
 
   useEffect(() => {
-    setState(previous => ({ scope, frames: new Map([...(previous.scope === scope ? previous.frames : EMPTY)]
-      .filter(([id, frame]) => versions.has(id) && versions.get(id) === frame.version)) }))
+    setState(previous => {
+      if (!previous.frames.size) return previous
+      if (previous.scope !== scope) return { scope, frames: EMPTY }
+      let next: Map<string, Frame> | undefined
+      for (const [id, frame] of previous.frames) {
+        if (versions.has(id) && versions.get(id) === frame.version) continue
+        next ??= new Map(previous.frames)
+        next.delete(id)
+      }
+      return next ? { scope, frames: next } : previous
+    })
+  }, [scope, versions])
+
+  useEffect(() => {
     if (!active || !feed) return
     let alive = true
     const visible = new Set<Media>(), registered = new Set<Media>()
