@@ -6,6 +6,11 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const configurationInverses = {
+  'direct-reveal': ['components/SessionPane.tsx', "const incomingReveal = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const incomingReveal = useAppStore('],
+  'direct-derived': ['components/SessionPane.tsx', "const derivedRequest = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const derivedRequest = useAppStore('],
+  'lose-previous-reveal': ['lib/use-observed-app-store.ts', '[previous.conversationRevealIntent, current.conversationRevealIntent]', '[current.conversationRevealIntent]'],
+  'lose-previous-region': ['lib/use-observed-app-store.ts', '[previous.regionDerivedActionRequest, current.regionDerivedActionRequest]', '[current.regionDerivedActionRequest]'],
+  'trust-request-session': ['lib/use-observed-app-store.ts', 'panesByRegion.get(request.regionId)', 'scopesBySession.get(request.sessionId)'],
   'repeat-semantic-status': ['lib/session-presentation.ts', " || key === 'semanticStatus'", ''],
   'ignore-working-epoch': ['lib/session-presentation.ts', 'before.stateEnteredAt !== after.stateEnteredAt ||', ''],
   'broadcast-all-sessions': ['lib/use-observed-app-store.ts', 'for (const scope of changed) for',

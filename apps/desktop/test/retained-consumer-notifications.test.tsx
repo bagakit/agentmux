@@ -1005,6 +1005,86 @@ it('a visited hidden Composer still refreshes its service and shared configurati
   expect(editor?.getAttribute('contenteditable')).toBe('true')
 })
 
+it.each([1, 29])('retained Pane intents ignore unrelated publications with %i mounted pairs', async count => {
+  const mounted = Array.from({ length: count }, (_, index) => composerSession(`intent-${index}`))
+  const target = mounted[0]!, unrelated = composerSession('no-pane')
+  const origin = (sessionId: string) => ({ workspaceId: 'workspace', tabGroupId: 'group', tabId: `tab-${sessionId}`, regionId: `region-${sessionId}` })
+  const tabs = mounted.map(({ id }) => createWorkbenchTab(origin(id).tabId, { kind: 'agent', phase: 'attached',
+    regionId: origin(id).regionId, workspaceId: 'workspace', sessionId: id }))
+  useAppStore.setState({ sessions: [...mounted, unrelated], tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    layouts: { workspace: createWorkspaceLayout('group', tabs.map(tab => tab.id)) },
+    mainSurface: 'agents', activeWorkspaceId: 'workspace', workbenchSpaceSelection: null,
+    viewModes: Object.fromEntries(mounted.map(({ id }) => [id, 'terminal' as const])),
+    agentComposerDrafts: { [target.id]: 'Original draft' }, error: null })
+  expect(useAppStore.getState().focusExecutionSession(target.id)).toBe(true)
+  const scene = (visible: boolean | 'visit') => <>{mounted.map(({ id }) => <SessionPane key={id} sessionId={id} surfaceKind="agent"
+    interactiveResize={false} visible={visible === 'visit' || visible && id === target.id} linkOrigin={origin(id)} />)}</>
+  await dom.render(scene('visit'))
+  await dom.render(scene(false))
+  const editors = [...dom.container.querySelectorAll('.ProseMirror')]
+  expect(editors).toHaveLength(count)
+  const location = origin(target.id)
+  let outcome: Promise<unknown> | undefined
+  await act(async () => {
+    outcome = useAppStore.getState().revealConversationItem({ hostId: target.hostId, agentSessionId: target.id,
+      source: { kind: 'captured', recordId: 'original-record' } })
+    useAppStore.getState().requestRegionDerivedAction({ ...location, sessionId: target.id, control: target.control, actionId: 'take-over' })
+  })
+  const reveal = useAppStore.getState().conversationRevealIntent!, request = useAppStore.getState().regionDerivedActionRequest!
+  expect(reveal?.isCurrent()).toBe(true)
+  expect(reveal?.claimed).toBe(false)
+  expect(request?.regionId).toBe(location.regionId)
+  try {
+    // Count field reads on the live intents, including direct Zustand selectors outside the measured hook.
+    let reveals = 0, derived = 0
+    Object.defineProperty(reveal, 'presentationSessionId', { get() { reveals++; return target.id } })
+    Object.defineProperty(request, 'regionId', { get() { derived++; return location.regionId } })
+    const before = checks()
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: unrelated.hostId, event: {
+      type: 'agent-status', agentSessionId: unrelated.id, state: 'working',
+      evidence: { source: 'native-hook', observedAt: Date.now(), run: unrelated.control.run }
+    } }))
+    expect(useAppStore.getState().sessions.at(-1)?.status.state).toBe('working')
+    console.log('PANE_INTENT_READS ' + JSON.stringify({ count, reveals, derived, commits: checks().commits - before.commits }))
+    expect({ reveals, derived }).toEqual({ reveals: 0, derived: 0 })
+    expect(checks()).toEqual(before)
+    const recipients = new Set<string>()
+    vi.stubGlobal('__agentmuxRetainedListener', (action: string, kind: string, scope: { sessionIds: string[] }) => {
+      if (action === 'notify' && kind === 'sessionPane') for (const id of scope.sessionIds) recipients.add(id)
+    })
+    await act(async () => reveal.complete({ kind: 'cancelled' }))
+    expect([...recipients]).toEqual([target.id])
+    expect(checks().commits - before.commits).toBe(1)
+    recipients.clear()
+    expect(await outcome).toEqual({ kind: 'cancelled' })
+    expect(reveals).toBeGreaterThan(0)
+    const beforeMove = checks()
+    const replacement = mounted[1] ?? unrelated
+    await act(async () => useAppStore.getState().requestRegionDerivedAction({ ...origin(replacement.id), sessionId: target.id,
+      control: target.control, actionId: 'take-over' }))
+    expect(recipients).toEqual(new Set(mounted.slice(0, 2).map(row => row.id)))
+    expect(derived).toBeGreaterThan(0)
+    expect(checks().commits - beforeMove.commits).toBe(Math.min(count, 2))
+    await act(async () => useAppStore.getState().clearRegionDerivedAction(request.nonce))
+    expect(useAppStore.getState().regionDerivedActionRequest?.regionId).toBe(origin(replacement.id).regionId)
+    await dom.render(scene(true))
+    const report = vi.spyOn(useAppStore.getState(), 'reportError')
+    for (const stale of [unrelated, { ...target, control: { ...target.control, run: { runId: 'earlier-run' } } }]) {
+      await act(async () => useAppStore.getState().requestRegionDerivedAction({ ...location,
+        sessionId: stale.id, control: stale.control, actionId: 'take-over' }))
+      expect(useAppStore.getState().regionDerivedActionRequest).toBeNull()
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('original Agent or Run') }), { kind: 'indeterminate' })
+      report.mockClear()
+    }
+    expect(useAppStore.getState().sessions[0]?.control).toBe(target.control)
+    expect(dom.draft(target.id)).toBe('Original draft')
+    expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
+  } finally {
+    Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener')
+    await act(async () => reveal?.complete({ kind: 'cancelled' }))
+  }
+})
+
 it('visible Pane autofocus follows current navigation while retained reveal reads current facts', async () => {
   const session = composerSession('focus-own')
   const tab = createWorkbenchTab('focus-tab', { kind: 'agent', phase: 'attached', regionId: 'focus-region', workspaceId: 'workspace', sessionId: session.id })
