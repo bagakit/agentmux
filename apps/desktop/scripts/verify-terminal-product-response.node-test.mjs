@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
@@ -157,4 +163,37 @@ test('runs the real loopback stream during the keyboard burst without waiting fo
     await chat.close()
     await drain
   }
+})
+
+for (const unresponsive of [false, true]) {
+  test(`withdraw the Host only after the private Desktop exits (${unresponsive ? 'forced' : 'requested'})`,
+    { skip: process.platform === 'win32' }, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'terminal-exit-'))
+    const desktop = spawn(process.execPath, ['-e', `
+      process.on('SIGTERM', () => { if (!${unresponsive}) setImmediate(() => process.exit(0)) })
+      setInterval(() => {}, 1000)
+      process.send('ready')
+    `], { detached: true, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+    t.after(async () => {
+      if (desktop.exitCode === null && desktop.signalCode === null) {
+        desktop.kill('SIGKILL')
+        await once(desktop, 'exit')
+      }
+      await rm(root, { recursive: true })
+    })
+    await once(desktop, 'message', { signal: AbortSignal.timeout(5000) })
+    let withdrawals = 0
+    desktop.kill('SIGTERM')
+    assert.equal(await stopTerminalProbe(desktop, root, async () => {
+      if (unresponsive) assert.equal(desktop.signalCode, 'SIGKILL')
+      else assert.equal(desktop.exitCode, 0)
+      withdrawals++
+    }), !unresponsive)
+    assert.equal(withdrawals, 1)
+  })
+}
+
+test('an unconfirmed Host removal stays a failed cleanup', async () => {
+  const failure = new Error('Host removal unconfirmed')
+  await assert.rejects(stopTerminalProbe({ exitCode: 0 }, undefined, async () => { throw failure }), failure)
 })
