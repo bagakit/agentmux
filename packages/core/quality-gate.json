@@ -15,7 +15,8 @@
     "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
     "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts",
     "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts",
-    "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts"
+    "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
+    "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts"
   },
   "coverage": {
     "performance": [
@@ -32,7 +33,8 @@
       "local-input-reader-isolation",
       "mesh-domain-adoption-and-recovery",
       "independent-live-conversation",
-      "conversation-opening-under-load"
+      "conversation-opening-under-load",
+      "signing-owner-continuity"
     ],
     "disk": [
       "persistent-write-cost",
@@ -43,5 +45,5 @@
       "independent-live-conversation"
     ]
   },
-  "revision": "d52aed81b311e87de5e0ace2e549c9aa24c781fdfcb1b20766af0eabad009c85"
+  "revision": "00fe6d793b66c7c28ef73fe2d9881ebcdd5df4461fe2bd6b81de6b9487242be5"
 }

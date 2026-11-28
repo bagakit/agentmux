@@ -42,7 +42,8 @@
     "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
     "conversation-side-question-frames": "apps/desktop/scripts/capture-message-delivery-diagnostics.mjs",
     "conversation-side-question-storage": "apps/desktop/test/workbench-user-state.test.ts",
-    "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts"
+    "conversation-side-question-preload": "apps/desktop/test/startup-connection-ipc.test.ts",
+    "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -62,7 +63,8 @@
       "composer-image-preparation",
       "annotation-recipient-selection",
       "conversation-side-question",
-      "conversation-side-question-storage"
+      "conversation-side-question-storage",
+      "signing-settings-consumer"
     ],
     "fluency": [
       "conversation-frames",
@@ -94,7 +96,8 @@
       "composer-image-preparation-frames",
       "annotation-recipient-selection",
       "conversation-side-question-frames",
-      "conversation-side-question-preload"
+      "conversation-side-question-preload",
+      "signing-settings-consumer"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -105,5 +108,5 @@
       "composer-image-preparation"
     ]
   },
-  "revision": "23f46e8cf56e7e40fdf3abddc0fa5c1e0f3c5e9f347ed9d7f7740bdf92c980f1"
+  "revision": "189ae02951d2634080f78c1b86d10c250ee2b15ef4544a3f49cd9b253a1de7b1"
 }
