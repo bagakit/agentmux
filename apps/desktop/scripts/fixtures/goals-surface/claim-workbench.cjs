@@ -115,16 +115,47 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`${query(detail)}.scrollIntoView({block:'center'})`)
       await paint()
       await capture(`${width}-${theme}-original-permission-read`, width)
-      await hitControl('[aria-label="Open timeline full screen"]')
+      await evaluate(`(() => {
+        const detail = ${query(detail)}, text = ${query(original + ' code')}.firstChild
+        const range = document.createRange()
+        range.selectNodeContents(text)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+        window.goalTimelineOriginalReading = { detail, text }
+        ${query('[aria-label="Open timeline full screen"]')}.click()
+      })()`)
       await waitFor(`Boolean(${query('.goal-timeline-fullscreen ' + original)})`)
+      const retained = `(() => {
+        const selection = window.getSelection(), stored = window.goalTimelineOriginalReading
+        return { sameReader: stored.detail === ${query(detail)}, sameAnchor: selection.anchorNode === stored.text,
+          selectedText: selection.toString(), timelineCount: document.querySelectorAll('[data-goal-execution-time]').length }
+      })()`
+      const expected = { sameReader: true, sameAnchor: true, selectedText: 'permission-read-workspace', timelineCount: 1 }
+      assert.deepEqual(await evaluate(retained), expected, 'Full screen retains the mounted reader and exact selected source text')
       await paint()
       await capture(`${width}-${theme}-original-permission-fullscreen`, width)
-      await hitControl('[aria-label="Exit full screen"]')
+      const confirmation = query('[data-goal-time-event="Goal confirmed"]')
+      const hover = await evaluate(`(() => {
+        const rect = ${confirmation}.getBoundingClientRect()
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+      })()`)
+      await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hover })
+      const preview = `[...document.querySelectorAll('[role="tooltip"]')].find(node => node.textContent.includes('Goal confirmed'))`
+      await waitFor(`Boolean(${preview} && getComputedStyle(${preview}).visibility === 'visible')`)
+      assert.equal(await evaluate(`${preview}.closest('[data-overlay-modal-scope]') === ${query('.goal-timeline-fullscreen')}.closest('[data-overlay-modal-scope]')`), true,
+        'The moved time point opens its preview within the original full-screen dialog scope')
+      await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 8, y: 8 })
+      await waitFor(`!${preview}`)
+      assert.deepEqual(await evaluate(retained), expected, 'Reading another point preview retains the selected text')
+      await evaluate(`${query('[aria-label="Exit full screen"]')}.click()`)
       await waitFor(`Boolean(${query(original)} && !${query('.goal-timeline-fullscreen')})`)
+      assert.deepEqual(await evaluate(retained), expected, 'Returning inline retains the mounted reader and exact selection')
+      await evaluate('delete window.goalTimelineOriginalReading')
       await hitControl(detail + ' .goal-execution-time__detail-heading button')
       await waitFor(`document.activeElement === ${query(point)}`)
       assert.deepEqual(await evaluate('goalsSpace.facts()'), before)
-      result.observations.push({ scene: 'linked-permission', width, theme, exactStart: true, originalRead: true, focusedOriginal: true, returnedFocus: true, retainedAcrossFullscreen: true })
+      result.observations.push({ scene: 'linked-permission', width, theme, exactStart: true, originalRead: true, focusedOriginal: true, returnedFocus: true, retainedAcrossFullscreen: true, sameMountedSelection: true, previewFollowsModal: true })
     }
     return
   }
