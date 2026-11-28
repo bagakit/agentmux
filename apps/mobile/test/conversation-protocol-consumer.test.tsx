@@ -993,7 +993,8 @@ it('authenticated Mobile shows submission activity only for the original exact s
   expect(submission().querySelector('.log-turn__body')?.textContent).toBe(body)
   await click(submission().querySelector<HTMLButtonElement>('[aria-label="Message details"]')!)
   expect(submission().querySelector('.conversation-input-details__body')?.textContent).toContain('known-submission')
-  expect(submission().querySelector('[data-icon-animation]')).toBeNull()
+  // The first cards can be readable while the original source catches up.
+  await vi.waitFor(() => expect(submission().querySelector('[data-icon-animation]')).toBeNull())
   let release!: () => void, once = true
   const real = native.client.readConversationChanges.bind(native.client); closes.push(async () => release?.())
   vi.spyOn(native.client, 'readConversationChanges').mockImplementation(async (input, options) => {
