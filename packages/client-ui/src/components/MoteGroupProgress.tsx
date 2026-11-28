@@ -1,5 +1,5 @@
 import type { MoteGroupDiscussion, MoteGroupMember, MoteGroupMessage } from '@agentmux/core/mote/group'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { AnchoredChoice } from './AnchoredChoice.js'
@@ -49,30 +49,25 @@ function GroupReplyPreview({ reply, onOpenReply }: { reply: MoteGroupMessage; on
   return <button className="mote-group__progress-preview" type="button" title="打开原回复" onClick={() => onOpenReply(reply.id)}>{preview || '打开原回复'}</button>
 }
 
-const receiptViewport = (trigger: HTMLButtonElement) => trigger.closest('.mote-group__timeline')
-
-function receiptGap(trigger: HTMLButtonElement, placement: Placement): number {
-  const gap = 4
-  if (!placement.startsWith('top')) return gap
-  const bubble = trigger.parentElement?.querySelector('.log-turn')
-  const viewport = receiptViewport(trigger)
-  if (!bubble || !viewport) return gap
-  // Give the original message room below a flipped popup. A long message can
-  // share the viewport with the receipt instead of using up all of its height.
-  return gap + Math.max(0, Math.min(trigger.getBoundingClientRect().top - bubble.getBoundingClientRect().top, viewport.clientHeight / 3))
-}
-
-export function MoteGroupProgress({ deliveries, discussions = [], members, replies, renderAvatar, retrying, onRetry, onOpenReply, onObserve, active, own }: {
+export function MoteGroupProgress({ deliveries, discussions = [], members, replies, renderAvatar, retrying, onRetry, onOpenReply, onObserve, active, own, messageSurface, readingViewport }: {
   deliveries: MoteGroupMessage['deliveries']; members: ReadonlyMap<string, MoteGroupMember>;
   discussions?: readonly MoteGroupDiscussion[] | undefined;
   replies?: ReadonlyMap<string, MoteGroupMessage> | undefined; renderAvatar?: RenderMoteGroupAvatar | undefined;
   retrying: boolean; onRetry(memberId: string): void; onOpenReply(messageId: string): void; onObserve(): void
   active: boolean; own: boolean
+  messageSurface: RefObject<HTMLDivElement | null>; readingViewport: RefObject<HTMLDivElement | null>
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const restoreFocus = useRef(true)
+  const boundary = useCallback(() => readingViewport.current, [readingViewport])
+  const anchorGap = useCallback((button: HTMLButtonElement, placement: Placement) => {
+    const gap = 4, bubble = messageSurface.current, viewport = readingViewport.current
+    if (!placement.startsWith('top') || !bubble || !viewport) return gap
+    // A flipped popup leaves the short original message readable.
+    return gap + Math.max(0, Math.min(button.getBoundingClientRect().top - bubble.getBoundingClientRect().top, viewport.clientHeight / 3))
+  }, [messageSurface, readingViewport])
   useEffect(() => { if (!active) setOpen(false) }, [active])
   const byStatus = new Map<Milestone, Delivery[]>()
   for (const delivery of deliveries) {
@@ -103,7 +98,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
     setOpen(next)
     if (next) { restoreFocus.current = true; onObserve() }
   }}
-    label="投递进展" placement={own ? 'bottom-start' : 'bottom-end'} boundary={receiptViewport} dismissWhenAnchorHidden anchorGap={receiptGap}
+    label="投递进展" placement={own ? 'bottom-start' : 'bottom-end'} boundary={boundary} dismissWhenAnchorHidden anchorGap={anchorGap}
     onPlaced={() => heading.current?.focus({ preventScroll: true })}
     surface={{
       className: 'mote-group__receipt-popover',

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
 import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDelivery, type MoteGroupDiscussion, type MoteGroupLocalThread, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupRemoteThread, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -21,7 +21,7 @@ import { groupDraftBody, groupDraftMentions, MoteGroupMessageInput, MoteGroupMes
 import { MoteGroupProgress } from './MoteGroupProgress.js'
 import { AgentMarkdown, type OpenHttpLink } from './AgentMarkdown.js'
 import { ConversationActionMenu, ConversationMenuCommand, ConversationMenuContribution } from './ConversationActionMenu.js'
-import { ConversationSpeechCard } from './ConversationMessageCard.js'
+import { ConversationMessageBody, ConversationMessageSurface, ConversationMessageText, ConversationSpeechCard } from './ConversationMessageCard.js'
 import { ConversationBodyWorkContext } from './ConversationProgressiveBody.js'
 import { useConversationBodyWork } from '../lib/conversation-body-work.js'
 import { ComposerLayoutToggle, type ComposerToolPhase } from './ComposerLayoutToggle.js'
@@ -312,14 +312,16 @@ function projectGroupDeliveries(saved: MoteGroupDelivery[], observed: MoteGroupD
   if (!observed?.length) return saved
   return saved.map(delivery => {
     const current = observed.find(value => value.moteId === delivery.moteId && value.operationId === delivery.operationId)
-    return current && (delivery.status === current.status || delivery.status === 'pending' || delivery.status === 'unknown') ? current : delivery
+    return current && (delivery.status === current.status || delivery.status === 'pending' || delivery.status === 'unknown')
+      ? mergeGroupDelivery(delivery, current) : delivery
   })
 }
 
 function mergeGroupDelivery(previous: MoteGroupDelivery | undefined, current: MoteGroupDelivery): MoteGroupDelivery {
   if (previous?.status !== 'accepted') return current
   if (current.status !== 'accepted') return previous
-  const turn = isSettledTurn(previous.turn) && !isSettledTurn(current.turn) ? previous.turn : current.turn
+  // A semantic idle may later acquire its exact native result. A recorded native result is final for this operation.
+  const turn = isSettledTurn(previous.turn) && (previous.turn !== 'idle' || !isSettledTurn(current.turn)) ? previous.turn : current.turn
   return { ...current, ...(turn ? { turn } : {}), ...(previous.read ? { read: true } : {}) }
 }
 
@@ -355,9 +357,85 @@ function GroupMessageActions({ message, active, onReply }: { message: MoteGroupM
   </>
 }
 
+function groupAuthorName(message: MoteGroupMessage, viewerId: string | undefined) {
+  return message.author.kind === 'system' ? '群公告'
+    : message.author.kind === 'mote' ? message.author.name : message.author.id === viewerId ? '我' : '用户'
+}
+
+type GroupPublicMessagesProps = {
+  messages: readonly MoteGroupMessage[]
+  members: readonly MoteGroupMember[]
+  roster: ReadonlyMap<string, MoteGroupMember>
+  viewerId: string | undefined
+  byMessage: ReadonlyMap<string, MoteGroupMessage>
+  byReply: ReadonlyMap<string, ReadonlyMap<string, MoteGroupMessage>>
+  progress: ReadonlyMap<string, MoteGroupDelivery[]>
+  discussions: ReadonlyMap<string, MoteGroupDiscussion[]>
+  readingViewport: RefObject<HTMLDivElement | null>
+  call: MoteGroupCall
+  renderMoteAvatar: RenderMoteGroupAvatar | undefined
+  openHttpLink: OpenHttpLink | undefined
+  active: boolean
+  locked: boolean
+  retrying: boolean
+  onRetry(messageId: string, memberId: string): void
+  onObserve(messageId: string): void
+  onOpenReply(messageId: string): void
+  onReply(messageId: string): void
+}
+
+const GroupPublicMessages = memo(function GroupPublicMessages({ messages, byMessage, byReply, progress, discussions, ...props }: GroupPublicMessagesProps) {
+  return messages.map(message => message.author.kind === 'system'
+    ? <Notice key={message.id} className="mote-group__announcement" data-conversation-layout-key={message.id} density="compact" heading="群公告已更新">
+      {message.body}
+    </Notice>
+    : <GroupPublicMessage key={message.id} message={message} {...props}
+      reply={message.replyToMessageId ? byMessage.get(message.replyToMessageId) : undefined}
+      replies={byReply.get(message.id)} observed={progress.get(message.id)} discussions={discussions.get(message.id)} />)
+})
+
+const GroupPublicMessage = memo(function GroupPublicMessage({ message, members, roster, viewerId, reply, replies, observed, discussions, readingViewport,
+  call, renderMoteAvatar, openHttpLink, active, locked, retrying, onRetry, onObserve, onOpenReply, onReply }:
+    Omit<GroupPublicMessagesProps, 'messages' | 'byMessage' | 'byReply' | 'progress' | 'discussions'> & {
+      message: MoteGroupMessage; reply: MoteGroupMessage | undefined; replies: ReadonlyMap<string, MoteGroupMessage> | undefined
+      observed: MoteGroupDelivery[] | undefined; discussions: MoteGroupDiscussion[] | undefined
+    }) {
+  const messageSurface = useRef<HTMLDivElement>(null)
+  const { renderMessageAvatar } = useClientUiPlatform()
+  const own = message.author.kind === 'human' && message.author.id === viewerId
+  const name = groupAuthorName(message, viewerId)
+  const deliveries = projectGroupDeliveries(message.deliveries, observed)
+  const avatar = message.author.kind === 'mote'
+    ? <MoteGroupMemberAvatar member={roster.get(message.author.moteId) ?? message.author} render={renderMoteAvatar} />
+    : <MoteChatAvatar name={name} size="small">{own && message.author.kind === 'human' ? renderMessageAvatar({
+      speaker: { role: 'human', id: message.author.id }, name, size: 22
+    }) : null}</MoteChatAvatar>
+  return <article className="mote-group__message" data-own={own || undefined} data-group-message-id={message.id}
+    data-conversation-layout-key={message.id} tabIndex={-1}>
+    <ConversationMessageSurface className="mote-group__speech" ref={messageSurface} bubble personIdentity alignWithinRow
+      speakerRole={message.author.kind === 'mote' ? 'agent' : 'human'}>
+      <ConversationSpeechCard avatar={avatar} badges={null}
+        time={<time className="log-turn__time" dateTime={new Date(message.createdAt).toISOString()} title={detailed(message.createdAt)}>{minuteClock(message.createdAt)}</time>}
+        person={{ name, identified: own || message.author.kind === 'mote', key: message.id }}
+        sender={null} senderIdentity={null} bodyFirst={false} details={null} metadata={null}
+        actions={<GroupMessageActions message={message} active={active} {...(!locked ? { onReply: () => onReply(message.id) } : {})} />}
+        renderBody={() => <ConversationMessageBody>
+          {message.replyToMessageId ? <p className="mote-group__quote">
+            {reply ? `${groupAuthorName(reply, viewerId)} · ` : null}<GroupQuoteText body={reply?.body} fallback="回复一条较早的消息" />
+          </p> : null}
+          <ConversationMessageText><GroupMessageBody message={message} members={members} openHttpLink={openHttpLink} visible={active} /></ConversationMessageText>
+          {message.author.kind === 'mote' && message.deliveries.length > 0
+            ? <MoteAssignmentButton target={{ kind: 'group', conversationId: message.groupId, messageId: message.id, read: call }} /> : null}
+        </ConversationMessageBody>} />
+    </ConversationMessageSurface>
+    {deliveries.length || discussions?.length ? <MoteGroupProgress deliveries={deliveries} discussions={discussions} members={roster}
+      replies={replies} renderAvatar={renderMoteAvatar} retrying={retrying} onRetry={id => onRetry(message.id, id)} onOpenReply={onOpenReply}
+      active={active} own={own} onObserve={() => onObserve(message.id)} messageSurface={messageSurface} readingViewport={readingViewport} /> : null}
+  </article>
+})
+
 function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, renderLinkedThread, positions, openHttpLink, candidates, linkedInvites, topicCandidates = [], renderMoteAvatar, renderMemberPresence, onOpenTopicFiles }: Props & { groupId: string }) {
   const platform = useClientUiPlatform()
-  const { renderMessageAvatar } = platform
   const readingPlatform = useMemo(() => ({ ...platform, conversationToolLabels: chineseConversationToolLabels }), [platform])
   const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
   const timelineId = useId()
@@ -372,6 +450,8 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const memberViewsId = useId()
   const memberViewsButton = useRef<HTMLButtonElement>(null)
   const [value, setValue] = useState(() => draft?.read(groupId) ?? EMPTY_DRAFT)
+  const committedDraft = useRef(value)
+  useLayoutEffect(() => { committedDraft.current = value }, [value])
   const [issue, setIssue] = useState<string | null>(null)
   const [sendIssue, setSendIssue] = useState<string | null>(null)
   const [draftIssue, setDraftIssue] = useState<string | null>(null)
@@ -517,13 +597,19 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     viewTabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
   }, [membersOpen, moteId])
 
-  async function change(next: MoteGroupDraft) {
+  const change = useCallback(async (next: MoteGroupDraft) => {
     setValue(next)
     await draft?.write(groupId, next)
-  }
-  function edit(next: MoteGroupDraft) {
+  }, [draft, groupId])
+  const edit = useCallback((next: MoteGroupDraft) => {
     void change(next).then(() => setDraftIssue(null), error => setDraftIssue(errorText(error)))
-  }
+  }, [change])
+  const replyToMessage = useCallback((messageId: string) => {
+    const current = committedDraft.current
+    if (current.operationId) return
+    edit({ ...current, replyToMessageId: messageId })
+    composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true })
+  }, [edit])
   function removeRecipients(ids: readonly string[]) {
     const retained = (id: string) => !ids.includes(id)
     edit({ ...value, body: ids.reduce((draft, id) => groupDraftBody(draft, id), value.body),
@@ -557,7 +643,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     finally { sendingRef.current = false; setSending(false) }
   }
 
-  async function retry(messageId: string, memberId: string) {
+  const retry = useCallback(async (messageId: string, memberId: string) => {
     if (retrying) return
     setRetrying(memberId)
     setIssue(null)
@@ -568,7 +654,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       void read()
     } catch (error) { setIssue(errorText(error)) }
     finally { setRetrying(null) }
-  }
+  }, [call, groupId, read, retrying])
 
   function selectView(next: string | undefined) {
     focusView.current = membersOpen
@@ -613,7 +699,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const overLimit = body.length > MOTE_GROUP_MAX_BODY_LENGTH
   const boundTopic = group?.topic
   const topicName = boundTopic && topicCandidates.find(candidate => candidate.target.zoneId === boundTopic.zoneId)?.name
-  const revealReply = (id: string) => {
+  const revealReply = useCallback((id: string) => {
     const viewport = list.current
     const article = viewport?.querySelector<HTMLElement>(`[data-group-message-id='${CSS.escape(id)}']`)
     if (viewport && article) {
@@ -622,8 +708,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       scroll.detach()
       article.focus({ preventScroll: true })
     }
-  }
-  const author = (message: MoteGroupMessage) => message.author.kind === 'system' ? '群公告' : message.author.kind === 'mote' ? message.author.name : message.author.id === viewerId ? '我' : '用户'
+  }, [list, scroll.detach])
   const originalThread = !membersOpen && member?.thread ? member.reference
     ? renderLinkedThread?.(member.thread, member.reference) : renderThread?.(member.thread) : null
   return <section className="mote-group" hidden={!active} aria-label={group?.name ?? '群聊'} onKeyDown={handleEscape} data-mote-group-id={publicView ? group?.id : undefined} data-group-local-escape={membersOpen || undefined}>
@@ -676,43 +761,10 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
             <h3>{!loaded.current ? '正在读取消息' : '开始群聊'}</h3>
             {loaded.current ? <p>你可以直接发言，也可以选择希望回答的 Mote。</p> : null}
           </div> : null}
-          {messages.map(message => {
-            if (message.author.kind === 'system') return <Notice key={message.id} className="mote-group__announcement" data-conversation-layout-key={message.id} density="compact" heading="群公告已更新">
-              {message.body}
-            </Notice>
-            const own = message.author.kind === 'human' && message.author.id === viewerId
-            const name = author(message)
-            const reply = message.replyToMessageId ? byMessage.get(message.replyToMessageId) : undefined
-            const deliveries = projectGroupDeliveries(message.deliveries, observedProgress.get(message.id))
-            const avatar = message.author.kind === 'mote'
-              ? <MoteGroupMemberAvatar member={roster.get(message.author.moteId) ?? message.author} render={renderMoteAvatar} />
-              : <MoteChatAvatar name={name} size="small">{own ? renderMessageAvatar({
-                speaker: { role: 'human', id: message.author.id }, name, size: 22
-              }) : null}</MoteChatAvatar>
-            return <article className="mote-group__message" data-own={own || undefined} data-group-message-id={message.id}
-              data-conversation-layout-key={message.id} tabIndex={-1} key={message.id}>
-              <div className="log-turn" data-message-bubble="true" data-person-identity="true" data-speaker-role={message.author.kind === 'mote' ? 'agent' : 'human'}>
-                <ConversationSpeechCard avatar={avatar} badges={null} time={<time className="log-turn__time" dateTime={new Date(message.createdAt).toISOString()} title={detailed(message.createdAt)}>{minuteClock(message.createdAt)}</time>}
-                  person={{ name, identified: own || message.author.kind === 'mote', key: message.id }}
-                  sender={null} senderIdentity={null} bodyFirst={false} details={null} metadata={null}
-                  actions={<GroupMessageActions message={message} active={readingActive} {...(!locked ? { onReply: () => {
-                    edit({ ...value, replyToMessageId: message.id })
-                    composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true })
-                  } } : {})} />}
-                  renderBody={() => <div className="log-turn__body">
-                    {message.replyToMessageId ? <p className="mote-group__quote">
-                      {reply ? `${author(reply)} · ` : null}<GroupQuoteText body={reply?.body} fallback="回复一条较早的消息" />
-                    </p> : null}
-                    <div className="log-turn__text"><GroupMessageBody message={message} members={group?.members ?? noMembers} openHttpLink={openHttpLink} visible={readingActive} /></div>
-                    {message.author.kind === 'mote' && message.deliveries.length > 0
-                      ? <MoteAssignmentButton target={{ kind: 'group', conversationId: groupId, messageId: message.id, read: call }} /> : null}
-                  </div>} />
-              </div>
-              {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)}
-                renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
-                active={active} own={own} onObserve={() => void readProgress(message.id)} /> : null}
-            </article>
-          })}
+          <GroupPublicMessages messages={messages} members={group?.members ?? noMembers} roster={roster} viewerId={viewerId}
+            byMessage={byMessage} byReply={byReply} progress={observedProgress} discussions={discussions} readingViewport={list}
+            call={call} renderMoteAvatar={renderMoteAvatar} openHttpLink={openHttpLink} active={readingActive} locked={locked}
+            retrying={retrying !== null} onRetry={retry} onObserve={readProgress} onOpenReply={revealReply} onReply={replyToMessage} />
           <div ref={scroll.tail} className="mote-group__tail" aria-hidden="true" />
         </div></ConversationBodyWorkContext.Provider></ClientUiProvider>
       </div>

@@ -1,5 +1,6 @@
-import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ComponentPropsWithRef, type ReactElement, type ReactNode } from 'react'
 import type { AgentSessionHistoryCollaboration } from '@agentmux/core'
+import type { ConversationSpeaker } from '../lib/conversation-speaker.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
 
@@ -13,6 +14,28 @@ type MessageCardSlots = {
   metadata: ReactNode
 }
 type MessageCardBody = { renderBody(contentId?: string): ReactNode }
+
+/** Public speech and original records share the same surface. A containing row can own alignment. */
+export function ConversationMessageSurface({ className, notice, speakerRole, personIdentity, bubble, alignWithinRow, ...props }: ComponentPropsWithRef<'div'> & {
+  notice?: boolean | undefined
+  speakerRole?: ConversationSpeaker['role'] | undefined
+  personIdentity?: boolean | undefined
+  bubble?: boolean | undefined
+  alignWithinRow?: boolean | undefined
+}) {
+  const surface = notice ? 'conversation-a2a-notice' : 'log-turn'
+  return <div {...props} className={className ? `${surface} ${className}` : surface}
+    data-speaker-role={speakerRole} data-person-identity={personIdentity || undefined}
+    data-message-bubble={bubble || undefined} data-aligned-in-row={alignWithinRow || undefined} />
+}
+
+export function ConversationMessageBody(props: Omit<ComponentPropsWithRef<'div'>, 'className'>) {
+  return <div {...props} className="log-turn__body" />
+}
+
+export function ConversationMessageText(props: Omit<ComponentPropsWithRef<'div'>, 'className'>) {
+  return <div {...props} className="log-turn__text" />
+}
 
 /** Card chrome does not own record identity, body readers, copying or source details. */
 function MessageCardFrame({ avatar, heading, badges, time, actions, feedback, details, metadata, children, hasSenderIdentity, bodyFirst, personInHeading }: MessageCardSlots & {

@@ -41,7 +41,7 @@ import { ConversationFiles } from './ConversationFiles.js'
 import { ConversationQuestionReply } from './ConversationQuestionReply.js'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
-import { ConversationSpeechCard, ConversationEventCard, ConversationRecordContent, SubagentReportCard } from './ConversationMessageCard.js'
+import { ConversationMessageSurface, ConversationMessageBody, ConversationMessageText, ConversationSpeechCard, ConversationEventCard, ConversationRecordContent, SubagentReportCard } from './ConversationMessageCard.js'
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disclosure.js'
@@ -551,8 +551,8 @@ export function ConversationMessage({
   }
 
   return (
-    <ContentCopyIntentContext.Provider value={messageCopy.cancelPreparation}><div
-      className={primaryNotice || moteNotice ? "conversation-a2a-notice" : "log-turn"}
+    <ContentCopyIntentContext.Provider value={messageCopy.cancelPreparation}><ConversationMessageSurface
+      notice={Boolean(primaryNotice || moteNotice)}
       data-reference-evidence={referenceEvidence ? true : undefined}
       data-compact={compact || undefined}
       data-body-first={bodyFirst || undefined}
@@ -572,16 +572,16 @@ export function ConversationMessage({
       data-conversation-item-ref={itemRef ? JSON.stringify(itemRef) : undefined}
       data-message-located={located || undefined}
       tabIndex={-1}
-      data-speaker-role={unverifiedEnvelope ? recordedSpeaker?.role : speaker?.role}
+      speakerRole={unverifiedEnvelope ? recordedSpeaker?.role : speaker?.role}
       data-speaker-relation={isPeerAgent ? 'other-agent' : undefined}
-      data-person-identity={person && !embeddedContent && !nativeCollaboration ? true : undefined}
+      personIdentity={Boolean(person && !embeddedContent && !nativeCollaboration)}
       data-message-direction={referenceEvidence ? undefined : isIncoming ? 'incoming' : 'outgoing'}
       data-conversation-event-kind={eventFace ? triggerCard ?? 'system' : undefined}
       data-automatic-trigger={triggerCard}
       data-declared-source={prefix?.sourceLabel}
       data-status={status}
       data-trace-only={isTraceOnly ? 'true' : undefined}
-      data-message-bubble={!unverifiedEnvelope && messagePhase !== 'progress' && !compact && !isTraceOnly && (speaker?.role === 'agent' || speaker?.role === 'human' || speaker?.role === 'external') ? 'true' : undefined}
+      bubble={!unverifiedEnvelope && messagePhase !== 'progress' && !compact && !isTraceOnly && (speaker?.role === 'agent' || speaker?.role === 'human' || speaker?.role === 'external')}
       data-message-layout={!unverifiedEnvelope && messageLayout === 'stacked' && messagePhase !== 'progress' && !compact && !isTraceOnly && speaker?.role === 'human' ? 'stacked' : undefined}
     >
       {referenceEvidence && firstText !== undefined ? <div className="log-turn__head">
@@ -614,7 +614,7 @@ export function ConversationMessage({
       {(!primaryNotice || savedNotificationOrigin || moteNotice) && noticeDetails()}
       {questionDiagnostic ? <p className="agent-interaction__error" role="status" data-question-reply-diagnostic={questionDiagnostic.code}>{questionDiagnostic.message}</p> : null}
       {onContinue ? <button type="button" className="log-turn__continue" onClick={onContinue}>Continue from here</button> : null}
-    </div></ContentCopyIntentContext.Provider>
+    </ConversationMessageSurface></ContentCopyIntentContext.Provider>
   )
   function noticeDetails(mark?: ConversationReceiptMark, receipt?: ReactNode, receiptTitle?: string) {
     const origin = capturedNoticeContribution(a2aNotificationId, notificationRecords)
@@ -626,7 +626,7 @@ export function ConversationMessage({
   }
   function renderBody(contentId?: string): ReactNode {
     return hasContent ? discloseBody(
-        <div ref={primaryNotice || moteNotice ? undefined : bodyRef} id={contentId} className="log-turn__body"
+        <ConversationMessageBody ref={primaryNotice || moteNotice ? undefined : bodyRef} id={contentId}
           onMouseUp={canAnnotate && !primaryNotice ? captureSelection : undefined} onKeyUp={canAnnotate && !primaryNotice ? captureSelection : undefined}>
           {hasQuestionAnswers && firstTextIndex < 0 ? <ConversationQuestionReply visible={active} reveal={located} answers={questionAnswers!} primaryMessageBody={!processContent}
             inputMode={inputMarkdown} workspaceRoot={workspaceRoot} homeDir={homeDir}
@@ -637,7 +637,7 @@ export function ConversationMessage({
             return part.kind === 'text' && hasQuestionAnswers && index === firstTextIndex ? <ConversationQuestionReply visible={active} reveal={located} key={key} primaryMessageBody={!processContent}
               answers={questionAnswers!} originalText={part.text} inputMode={inputMarkdown} workspaceRoot={workspaceRoot} homeDir={homeDir}
               {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})} {...(openHttpLink ? { openHttpLink } : {})} />
-            : part.kind === 'text' ? <div key={key} className="log-turn__text" tabIndex={-1}>
+            : part.kind === 'text' ? <ConversationMessageText key={key} tabIndex={-1}>
               <ConversationInputText visible={active} reveal={located} primaryMessageBody={!processContent}
                 text={quote?.note ?? sessionHistoryTextForReading(part)} prefix={index === 0 ? prefix : null} declaredTrigger={index === 0 ? declaredTrigger : undefined} moteSender={described?.identifiedMote}
                 triggerInHeading={index === 0 && Boolean(triggerCard)}
@@ -652,7 +652,7 @@ export function ConversationMessage({
                 {...(openWorkspaceFile ? { openWorkspaceFile } : {})}
                 {...(inlineAdoptedImages ? { readPastedImage: inlineAdoptedImages.read } : readPastedImage ? { readPastedImage } : {})}
                 {...(openHttpLink ? { openHttpLink } : {})}
-              />{quote ? <ConversationQuoteExcerpt key={quote.quote} text={quote.quote} /> : null}</div> : part.kind === 'tool-call' || part.kind === 'tool-result' ? directToolPart ? (
+              />{quote ? <ConversationQuoteExcerpt key={quote.quote} text={quote.quote} /> : null}</ConversationMessageText> : part.kind === 'tool-call' || part.kind === 'tool-result' ? directToolPart ? (
               <div key={key} className="conversation-tool-trace__payload conversation-tool-trace__payload--direct" data-trace-kind={part.kind}
                 {...(part.kind === 'tool-result' && part.failed ? { 'data-status': 'failed' } : {})} data-call-id={part.callId}>
                 <ConversationToolPayload text={part.kind === 'tool-call' ? part.input : part.output} identity={readingIdentity} sourceIdentity={readingIdentity}
@@ -699,7 +699,7 @@ export function ConversationMessage({
             </div>
           })}
           {files.length > 0 && openWorkspaceFile ? <ConversationFiles files={files} openFile={openWorkspaceFile} snapshot={replySnapshot} /> : null}
-        </div>
+        </ConversationMessageBody>
       ) : null
   }
 }

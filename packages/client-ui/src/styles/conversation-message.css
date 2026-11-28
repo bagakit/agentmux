@@ -99,7 +99,7 @@
 }
 .log-turn:not([data-compact='true']):is([data-speaker-role='human'], [data-speaker-role='external'], [data-speaker-relation='other-agent']) {
   grid-template-columns: minmax(0, 1fr) 20px;
-  margin-inline-start: auto;
+  &:not([data-aligned-in-row='true']) { margin-inline-start: auto; }
   background: color-mix(in srgb, var(--blue) 4%, var(--surface-1));
 }
 .log-turn[data-message-bubble='true'][data-speaker-relation='other-agent'] {

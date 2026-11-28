@@ -94,9 +94,8 @@
 .mote-group__message { display: flex; align-items: end; gap: var(--sp-1); margin-block-end: var(--sp-4); }
 .mote-group__message:has(+ .mote-group__tail) { margin-bottom: 0; }
 .mote-group__message[data-own] { flex-direction: row-reverse; }
-.mote-group__message > .log-turn[data-message-bubble] { box-sizing: border-box; min-inline-size: 0; max-inline-size: min(100%, 72ch); margin: 0; overflow-wrap: anywhere; }
-.mote-group__message[data-own] > .log-turn[data-message-bubble] { margin-inline: 0; }
-.mote-group__message:has(> .mote-group__progress) > .log-turn { max-inline-size: min(calc(100% - var(--group-receipt-target, 26px) - var(--sp-1)), 72ch); }
+.mote-group__message > .mote-group__speech { box-sizing: border-box; min-inline-size: 0; max-inline-size: min(100%, 72ch); margin-block: 0; overflow-wrap: anywhere; }
+.mote-group__message:has(> .mote-group__progress) > .mote-group__speech { max-inline-size: min(calc(100% - var(--group-receipt-target, 26px) - var(--sp-1)), 72ch); }
 .mote-group__muted { color: var(--text-2); }
 .mote-group__markdown > :first-child { margin-block-start: 0; }
 .mote-group__markdown > :last-child { margin-block-end: 0; }
