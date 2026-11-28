@@ -3,7 +3,10 @@ import { consumeConversationWindowPage, type AgentConversationReadPage,
 
 /** Exact continuation of the other source when an opening has no body. */
 export function firstContentCursor(snapshot: ConversationWindowSnapshot | null | undefined) {
-  if (!snapshot || snapshot.window.itemCount) return
+  if (snapshot && !snapshot.window.itemCount) return sourceOpeningCursor(snapshot)
+}
+
+export function sourceOpeningCursor(snapshot: ConversationWindowSnapshot) {
   for (const source of snapshot.coverage) {
     const cursor = source.current === 'partial' && source.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
     if (cursor) return cursor

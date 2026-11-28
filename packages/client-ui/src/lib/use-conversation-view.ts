@@ -1,5 +1,5 @@
 import { conversationGroupReader, type OpenConversationGroup } from './read-conversation-group.js'
-import { firstContentCursor, readConversationFrame } from './read-conversation-frame.js'
+import { firstContentCursor, readConversationFrame, sourceOpeningCursor } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
 import { prepareConversationLatest, reopenedEpochCursor, sameConversationReadingScope } from './conversation-latest-preparation.js'
@@ -497,6 +497,14 @@ export function useConversationView(client: ConversationViewClient | null, refer
       })
       return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope, view: snapshot.window.id, frontier: snapshot.window.checkpoint.frontier }, source, watch) : watch
     }
+    // A held first page can contain records but cannot replace the focused
+    // original. Finish its own opening without waiting for that replacement.
+    const unpresentedOpening = (frame: ConversationWindowSnapshot | null) => {
+      const displayed = committed.current.snapshot
+      if (current.held && frame && displayed && !current.historical && sameConversationReadingScope(displayed, frame))
+        return sourceOpeningCursor(frame)
+      return firstContentCursor(frame)
+    }
     const read = (kind: Operation, selection: Selection = {}, recoverObservation = false, readOptions: ViewReadOptions = {}): Promise<void> => {
       if (!alive() || readOptions.signal?.aborted) return Promise.resolve()
       if (current.inFlight && (kind === 'changes' || kind === 'resume') && !readOptions.yieldLiveSource) {
@@ -535,7 +543,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const priorHistorical = current.historical, priorPending = current.pending, priorRetained = retained.current
       const { latestOfAcceptedSource, liveSource, ...wireSelection } = selection
       const preparedLatest = kind === 'latest' && latestOfAcceptedSource && prior ? latest?.get(prior) : undefined
-      const openingCursor = kind === 'changes' && !liveSource ? firstContentCursor(prior) : undefined
+      const openingCursor = kind === 'changes' && !liveSource ? unpresentedOpening(prior) : undefined
       const retainedLatest = latestOfAcceptedSource && latest ? prior?.window.navigation.latest : undefined
       const originalFrame = latestOfAcceptedSource ? committed.current.snapshot : kind === 'reopen' ? prior : null
       const originalNative = (originalFrame ?? prior)?.scope.sources.find(source => source.kind === 'native')
@@ -589,7 +597,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         requestSignal.addEventListener('abort', finishProgress, { once: true })
       } else setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
       if (kind === 'latest') { pendingLiveSources.clear(); resumeInterruptedCatchUp = false; current.dirty = false }
-      if (kind === 'changes') current.dirty = pendingLiveSources.size > 0 || resumeInterruptedCatchUp
+      if (change) current.dirty = pendingLiveSources.size > 0 || resumeInterruptedCatchUp
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
       const pending = (async () => {
         let complete: ConversationWindowSnapshot | null = null
@@ -711,7 +719,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // A source can open across complete frames. Wire fragments have already been consumed.
             let openingCursor = originalFrame ? reopenedEpochCursor(originalFrame, result.snapshot) : undefined
             if (readOptions.sourceSupplement) {
-              openingCursor = result.snapshot.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+              openingCursor = sourceOpeningCursor(result.snapshot)
             } else if (kind === 'latest' && (prior || latestOfAcceptedSource)) {
               // Keep the displayed frame through an empty source opening. A settled empty source can replace it.
               openingCursor ??= firstContentCursor(result.snapshot)
@@ -930,7 +938,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           prepareLatestWhileReadingHistory()
           if (resumeAfterYield) void read('resume')
           else if (reopenExpired) void read('reopen', {}, false, { background: true })
-          else if (!prior && kind === 'latest' && current.snapshot === complete && firstContentCursor(complete)) void read('changes')
+          else if (!prior && kind === 'latest' && current.snapshot === complete && unpresentedOpening(complete)) void read('changes')
           else if (current.dirty) schedule()
         }
       })()
