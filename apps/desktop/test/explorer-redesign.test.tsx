@@ -6,11 +6,15 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 const fixture = vi.hoisted(() => ({ refresh: vi.fn(async () => true), refreshDir: vi.fn(async (_path: string) => true), load: vi.fn(async () => true) }))
-vi.mock('../src/renderer/src/hooks/useGitStatus', () => ({ useGitStatus: () => ({
+vi.mock('../src/renderer/src/hooks/useGitStatus', () => {
+  // Like the real hook, keep the observed status stable across local React renders.
+  const result = {
   status: { kind: 'git-repository', hostId: 'local', repoPath: _hygiene_fixturePath("Users/reader/project"), repoRelativePrefix: '', branch: 'main',
     changes: [{ path: 'one.ts', indexStatus: ' ', worktreeStatus: 'M', staged: false, untracked: false }] },
-  loading: false, error: null, refresh: fixture.refresh
-}) }))
+    loading: false, error: null, refresh: fixture.refresh
+  }
+  return { useGitStatus: () => result }
+})
 vi.mock('../src/renderer/src/hooks/useWorkspaceBranches', () => ({ useWorkspaceBranches: () => ({
   snapshot: { kind: 'git-repository', hostId: 'local', repoPath: _hygiene_fixturePath("Users/reader/project"), branches: [
     { name: 'main', worktreePath: _hygiene_fixturePath("Users/reader/project"), workspaceId: 'one', isCurrent: true },
@@ -21,7 +25,7 @@ vi.mock('../src/renderer/src/hooks/useGitAheadBehind', () => ({ useGitAheadBehin
 vi.mock('../src/renderer/src/components/file-tree/useWorkspaceFileTree', async importOriginal => ({
   ...await importOriginal<typeof import('../src/renderer/src/components/file-tree/useWorkspaceFileTree')>(),
   useWorkspaceFileTree: () => ({
-    dirCache: {}, rootCache: { children: [
+    namespace: 'current', assertCurrent: vi.fn(), dirCache: {}, rootCache: { children: [
       { path: 'src', name: 'src', isDirectory: true, isSymlink: false, depth: 0 },
       { path: 'one.ts', name: 'one.ts', isDirectory: false, isSymlink: false, depth: 0 },
       { path: 'alias.ts', name: 'alias.ts', isDirectory: false, isSymlink: true, linkTarget: _hygiene_fixturePath("Users/reader/project/one.ts"), depth: 0 }
@@ -86,7 +90,8 @@ describe('actual Explorer shared header and interactions', () => {
     expect(element('.workspace-zones-panel').closest('[hidden]')).toBeNull()
     expect(dom.container.querySelectorAll('.workspace-zone-entry')).toHaveLength(2)
     expect(element('.workspace-zone-entry[aria-pressed="true"] .workspace-zone-entry__name').textContent).toBe(workspace.name)
-    expect(element('.workspace-zone-entry[aria-pressed="true"] .workspace-zone-entry__branch').textContent).toBe('main')
+    expect(element('.workspace-zone-entry[aria-pressed="true"]').dataset.zoneGitState).toBe('unknown')
+    expect(dom.container.querySelector('.workspace-zone-entry__branch')).toBeNull()
     expect(element('.workspace-zone-entry[aria-pressed="true"] .workspace-zone-entry__kind').textContent).toBe('Folder')
     expect(dom.container.querySelector('.workspace-zones-panel [role="tablist"]')).toBeNull()
     await event(element('[title="New file"]'), 'click')
@@ -160,10 +165,18 @@ describe('actual Explorer shared header and interactions', () => {
   })
 
   it('opens keyboard Delete confirmation without another active focus scope', async () => {
+    const commit = vi.fn(async () => {})
+    const prepare = vi.fn(async () => commit)
+    useAppStore.setState({ prepareDeletePath: prepare })
     await dom.render(<FileExplorer />)
     await act(async () => element('[data-tree-path="one.ts"]').focus())
     await key(element('[data-tree-path="one.ts"]'), 'Delete')
+    expect(prepare.mock.calls[0]?.slice(0, 3)).toEqual(['one.ts', 'file', workspace.id])
+    expect(commit).not.toHaveBeenCalled()
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Delete file?')
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-confirm-label="Delete"]')!.click())
+    expect(commit).toHaveBeenCalledTimes(1)
+    expect(prepare).toHaveBeenCalledTimes(1)
   })
 
   it('keeps IME Enter uncommitted and admits Enter followed by blur exactly once', async () => {
@@ -177,7 +190,7 @@ describe('actual Explorer shared header and interactions', () => {
     await key(input, 'Enter')
     await act(async () => input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
     expect(rename).toHaveBeenCalledTimes(1)
-    expect(rename).toHaveBeenCalledWith('one.ts', 'renamed.ts', 'one')
+    expect(rename).toHaveBeenCalledWith('one.ts', 'renamed.ts', 'one', undefined)
     expect(input.readOnly).toBe(true)
     await act(async () => finish())
     expect(dom.container.querySelector('.tree-inline-input')).toBeNull()
@@ -197,7 +210,7 @@ describe('actual Explorer shared header and interactions', () => {
     rename.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     input = await begin(); await value(input, 'captured.ts'); await key(input, 'Enter')
     await act(async () => useAppStore.setState({ activeWorkspaceId: 'two' }))
-    expect(rename.mock.calls.at(-1)).toEqual(['one.ts', 'captured.ts', 'one'])
+    expect(rename.mock.calls.at(-1)).toEqual(['one.ts', 'captured.ts', 'one', undefined])
     await act(async () => finish())
     expect(useAppStore.getState().activeWorkspaceId).toBe('two')
     expect(dom.container.querySelector('.tree-inline-input')).toBeNull()
@@ -208,7 +221,7 @@ describe('actual Explorer shared header and interactions', () => {
     expect(element('.workspace-tool-context--explorer > span').title).toBe('~/project')
     expect(element('[data-tree-path="alias.ts"]').title).toBe('~/project/alias.ts → ~/project/one.ts · File link')
     const worktreePath = element('.workspace-zone-entry .selector-row__identity small[title="~/worktrees/other · local"]')
-    expect(worktreePath.querySelector('.workspace-zone-entry__kind')?.textContent).toBe('Worktree')
+    expect(worktreePath.querySelector('.workspace-zone-entry__kind')?.textContent).toBe('Saved worktree')
     expect(worktreePath.querySelector('.workspace-zone-entry__path')?.textContent).toBe('~/worktrees/other')
     expect(worktreePath.querySelector('.workspace-zone-entry__host')).toBeNull()
     expect(worktreePath.title).toBe('~/worktrees/other · local')
@@ -227,7 +240,7 @@ describe('actual Explorer shared header and interactions', () => {
     await dom.render(<FileExplorer />)
     await value(await begin(), 'old-directory.ts')
     await key(element('.tree-inline-input'), 'Enter')
-    expect(rename.mock.calls).toEqual([['one.ts', 'old-directory.ts', 'one']])
+    expect(rename.mock.calls).toEqual([['one.ts', 'old-directory.ts', 'one', undefined]])
     const current = useAppStore.getState().config!
     await act(async () => useAppStore.setState({ config: { ...current, workspaces: [{ ...workspace, path: _hygiene_fixturePath("Users/reader/rebound") }, second] } }))
     await act(async () => fail(new Error('Old directory failure')))

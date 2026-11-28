@@ -110,7 +110,8 @@ it('expand and refresh retain the original subtree and relative indentation', as
 })
 it('scope changes close a prepared deletion and keep the captured resource out of the next Workspace', async () => {
   const deletion = vi.fn(async () => {})
-  useAppStore.setState({ deletePath: deletion })
+  const prepare = vi.fn(async () => deletion)
+  useAppStore.setState({ prepareDeletePath: prepare })
   read.mockResolvedValue([entry('mote-a/original.txt')])
   await dom.render(<FileExplorer workspaceId={a.id} rootPath="mote-a" />)
   await waitPaths(['mote-a/original.txt'])
@@ -130,5 +131,6 @@ it('scope changes close a prepared deletion and keep the captured resource out o
   })
   const confirm = document.querySelector<HTMLButtonElement>('[data-confirm-label="Delete"]')
   expect(confirm).not.toBeNull(); await act(async () => confirm!.click())
-  expect(deletion).toHaveBeenCalledExactlyOnceWith('mote-a/original.txt', b.id)
+  expect(prepare.mock.calls.at(-1)?.slice(0, 3)).toEqual(['mote-a/original.txt', 'file', b.id])
+  expect(deletion).toHaveBeenCalledTimes(1)
 })
