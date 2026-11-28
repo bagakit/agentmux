@@ -25,6 +25,22 @@ it('keeps the Derive group mark distinct from the actions it contains', () => {
   expect(iconShapes(custom, themeChoice)).toBe(iconShapes(custom))
 })
 
+it.each([
+  ['object.session', 'session-scroll', 'action.restart-session'],
+  ['object.workface', 'workface-panels', 'layout.split-right'],
+] as const)('exposes %s as a separately themeable, static menu heading', (id, glyph, action) => {
+  const entry = getSemanticIconCatalog().icons.find(icon => icon.id === id)
+  expect(entry).toMatchObject({ groupId: 'object', defaultGlyph: glyph })
+  const mark = createSemanticIconElement(id, document, { size: 14 })
+  expect(mark.querySelector('use')?.getAttribute('href')).toBe(semanticIconHref(id))
+  expect(mark.getAttribute('data-icon-animation')).toBeNull()
+  expect(iconShapes(id)).toBe(ICON_GLYPHS[glyph])
+  const theme = { [id]: { kind: 'glyph', glyph: 'circle' } } as const
+  expect(iconShapes(id, theme)).toBe(ICON_GLYPHS.circle)
+  expect(iconShapes(action, theme)).toBe(iconShapes(action))
+  expect(iconShapes('object.derived-actions', theme)).toBe(ICON_GLYPHS['derive-scales'])
+})
+
 it('gives the Session Messages button a filled face independent of ordinary mail', () => {
   const id = 'object.session-messages'
   expect(getSemanticIconCatalog().icons.find(icon => icon.id === id)?.defaultGlyph).toBe('messages-envelope')
