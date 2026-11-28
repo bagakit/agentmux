@@ -61,3 +61,21 @@ it('rejects a second route, caller injection, unsupported operations and an unbo
     { ...active, params: { ...active.params, hostId: 'local' } }, { ...active, method: 'goal.plan.assignment' },
     { ...active, caller: { agentSessionId: 'other' } }]) expect(() => parseGoalPlanPeerRequest(invalid)).toThrow()
 })
+
+it('binds the assigned review request, exact attempt, delivery and independent evidence to one signature', async () => {
+  const { client, input } = await fixture()
+  const review = { verdict: 'changes' as const, check: { command: 'cat report', result: 'empty', evidence: ['report:1'] }, note: 'Supply the missing report' }
+  const params = { expectedOwner, goalId: 'goal', nodeId: 'work', operationId: 'original-review', delegationOperationId: 'attempt',
+    deliveryHash: 'a'.repeat(64), review }
+  const request = { method: 'goal.plan.review-request', params } as const
+  const proof = await client.attestGoalPlanCall({ ...input, request })
+  const verified = (request: GoalPlanPeerRequest) => verifyGoalPlanProof(proof, request, input.target, input.ownerInstanceId)
+  expect(verified(request)).toEqual(proof)
+  for (const change of [{ operationId: 'another' }, { nodeId: 'other' }, { goalId: 'other' }, { delegationOperationId: 'other' },
+    { deliveryHash: 'b'.repeat(64) }, { review: { ...review, verdict: 'pass' as const } },
+    { review: { ...review, check: { ...review.check, evidence: ['other:2'] } } }])
+    expect(() => verified({ ...request, params: { ...params, ...change } })).toThrow()
+  for (const change of [{ hostId: 'hop' }, { expectedOwner: undefined }, { caller: 'other' }, { review: { ...review, operationId: 'other' } },
+    { review: { ...review, check: { ...review.check, evidence: [] } } }])
+    expect(() => parseGoalPlanPeerRequest({ ...request, params: { ...params, ...change } })).toThrow()
+})
