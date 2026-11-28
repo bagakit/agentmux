@@ -1,3 +1,4 @@
+import { FocusCardLinkChannels } from '../lib/focus-card-link-channels'
 import { CollaborationBoundsIndex } from '../lib/collaboration-spatial-index'
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -208,30 +209,40 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         return JSON.stringify([nearby.surfaces.map(relativeBox), nearby.content.map(relativeBox)])
       }
       const nextRoutes = new Map<string, MeasuredRoute>()
-      const next = visible.flatMap(({ pair, from, to }) => {
-        const message = pair.kind === 'message' ? pair.received ? 'both' : 'forward' : undefined
+      const measured = visible.map(({ pair, from, to }) => {
+        const message = pair.kind === 'message' ? pair.received ? 'both' as const : 'forward' as const : undefined
         const outgoing = relativeCenter(from.badge), incoming = relativeCenter(to.badge)
         const key = relationKey(pair)
         const input = JSON.stringify([relativeBox(from.rect), relativeBox(to.rect), outgoing, incoming, from.lastMark, view.width, view.height, message])
         const previous = routes.get(key)
-        // Scrolling translates the original SVG. Preserve an in-bounds route when
-        // the original ports and intersecting obstacles still have identical geometry.
+        // Keep valid routes before making space for any new or displaced connection.
         if (previous?.input === input) {
           const { x, y, width, height } = previous.route.bounds
           if (x + origin.left >= view.left && x + width + origin.left <= view.right &&
             y + origin.top >= view.top && y + height + origin.top <= view.bottom &&
-            obstacleSignature(previous.route.bounds) === previous.obstacles) {
-            nextRoutes.set(key, previous)
-            return [{ ...pair, ...previous.route, outgoing, incoming }]
-          }
+            obstacleSignature(previous.route.bounds) === previous.obstacles) nextRoutes.set(key, previous)
         }
-        const route = focusCardLink(from.rect, to.rect, origin, view, obstacles, content, {
-          outgoing: from.badge, incoming: to.badge, outgoingAtRight: from.lastMark,
-          ...(message ? { radius: FOCUS_MESSAGE_RING_RADIUS } : {})
-        }, message, measuredObstacles)
-        if (!route) return []
-        nextRoutes.set(key, { input, route, obstacles: obstacleSignature(route.bounds) })
-        return [{ ...pair, ...route, outgoing, incoming }]
+        return { pair, from, to, message, outgoing, incoming, key, input }
+      })
+      const missing = measured.filter(({ key }) => !nextRoutes.has(key))
+      if (missing.length > 0) {
+        const channels = measured.length > 1 ? new FocusCardLinkChannels() : undefined
+        for (const { route } of nextRoutes.values()) channels?.reserve(route.samples, origin)
+        // A batch arriving in another order should still prefer the same lanes.
+        missing.sort((a, b) => a.key.localeCompare(b.key))
+        for (const { from, to, message, key, input } of missing) {
+          const route = focusCardLink(from.rect, to.rect, origin, view, obstacles, content, {
+            outgoing: from.badge, incoming: to.badge, outgoingAtRight: from.lastMark,
+            ...(message ? { radius: FOCUS_MESSAGE_RING_RADIUS } : {})
+          }, message, measuredObstacles, channels)
+          if (!route) continue
+          nextRoutes.set(key, { input, route, obstacles: obstacleSignature(route.bounds) })
+          channels?.reserve(route.samples, origin)
+        }
+      }
+      const next = measured.flatMap(({ pair, key, outgoing, incoming }) => {
+        const retained = nextRoutes.get(key)
+        return retained ? [{ ...pair, ...retained.route, outgoing, incoming }] : []
       })
       routes = nextRoutes
       setPaths(previous => previous.length === next.length &&

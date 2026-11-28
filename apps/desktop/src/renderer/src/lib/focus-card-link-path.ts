@@ -1,3 +1,4 @@
+import { FOCUS_CARD_LINK_SEPARATION, type FocusCardLinkChannels } from './focus-card-link-channels'
 import { interpolateRelationPoint as mix, relationCubicPoint, relationPathData, relationTerminal, type RelationPoint as Point, type RelationSegment as Segment } from './relation-curve'
 import { CollaborationBoundsIndex, type CollaborationBounds } from './collaboration-spatial-index'
 
@@ -111,9 +112,44 @@ export class FocusCardLinkObstacles {
   }
 }
 
-export type FocusCardLink = { path: string; terminals: string; bounds: CollaborationBounds }
+/** Candidate lane centers between facing card edges in the current viewport. */
+function gutterRails(rails: readonly number[], surfaces: readonly Box[], view: Box, from: Box, to: Box, axis: 'x' | 'y') {
+  const [low, high, acrossLow, acrossHigh] = axis === 'x'
+    ? ['left', 'right', 'top', 'bottom'] as const : ['top', 'bottom', 'left', 'right'] as const
+  const start = (from[acrossLow] + from[acrossHigh]) / 2, end = (to[acrossLow] + to[acrossHigh]) / 2
+  const positions = new Set<number>()
+  const gaps: [number, number][] = []
+  const facing = surfaces.slice().sort((a, b) => a[low] - b[low])
+  for (const fraction of [.15, .5, .85]) {
+    const sample = start + (end - start) * fraction
+    let previous: number | undefined
+    for (const box of facing) {
+      if (sample < box[acrossLow] || sample > box[acrossHigh]) continue
+      if (previous !== undefined && box[low] > previous) {
+        const leading = Math.max(previous, view[low]), trailing = Math.min(box[low], view[high])
+        const width = trailing - leading
+        // Keep the 3.25px underlay inside the gap. The visible strokes need
+        // their own separation even when the background underlays touch.
+        if (width >= 3.25 && width <= 24) {
+          gaps.push([leading, trailing])
+          const center = (leading + trailing) / 2
+          const count = Math.floor((width - 3.25) / FOCUS_CARD_LINK_SEPARATION) + 1
+          for (let lane = 0; lane < count; lane++) positions.add(center + (lane - (count - 1) / 2) * FOCUS_CARD_LINK_SEPARATION)
+        }
+      }
+      previous = Math.max(previous ?? box[high], box[high])
+    }
+  }
+  const center = (from[low] + from[high] + to[low] + to[high]) / 4
+  const lanes = [...positions].sort((a, b) => Math.abs(a - center) - Math.abs(b - center) || a - b).slice(0, 16)
+  // A legacy rail down the middle of a narrow gutter would split its capacity
+  // in half. Use the lane positions even when no other visible path got there yet.
+  return [...rails.filter(rail => !gaps.some(([low, high]) => rail >= low && rail <= high)), ...lanes]
+}
+
+export type FocusCardLink = { path: string; terminals: string; bounds: CollaborationBounds; samples: readonly Point[] }
 export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[],
-  anchors: CardLinkAnchors, message?: 'forward' | 'both', measuredObstacles?: FocusCardLinkObstacles): FocusCardLink | null {
+  anchors: CardLinkAnchors, message?: 'forward' | 'both', measuredObstacles?: FocusCardLinkObstacles, channels?: FocusCardLinkChannels): FocusCardLink | null {
   // Keep rail centres inside the visible stroke area, including when a longer approach is clipped.
   const inView = (point: Point) => ({
     x: clamp(point.x, view.left + 1, view.right - 1),
@@ -141,7 +177,7 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
   }
   const ends = [badgePort(anchors.incoming, 'right', radius), badgePort(anchors.incoming, 'bottom', radius)]
     .filter(port => arrowFits(port, view)).map(arrival)
-  let best: { start: Point; segments: Segment[]; clearCurve: boolean } | undefined, bestScore = Infinity
+  let best: { start: Point; segments: Segment[]; points: readonly Point[]; clearCurve: boolean } | undefined, bestScore = Infinity
   const consider = (start: Point, end: Arrival, segments: Segment[], detourCost = 0) => {
     const { tip, approachCost } = end
     const chord = distance(start, tip)
@@ -167,8 +203,13 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
       for (const box of nearbySurfaces) overlap += step * insideFraction(previous, point, box) * .2
       if (score + overlap >= bestScore) return
     }
-    bestScore = score + overlap
-    best = { start, segments, clearCurve: overlap < .01 && approachCost < .01 && extent >= 5 }
+    const separation = FOCUS_CARD_LINK_SEPARATION
+    const occupied = channels?.overlap(points, { x: left - separation, y: top - separation,
+      width: right - left + separation * 2, height: bottom - top + separation * 2 }) ?? 0
+    const total = score + overlap + occupied * 2
+    if (total >= bestScore) return
+    bestScore = total
+    best = { start, segments, points, clearCurve: overlap < .01 && approachCost < .01 && extent >= 5 && occupied < 1 }
   }
 
   for (const start of starts) for (const end of ends) {
@@ -187,11 +228,17 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
 
   // A rail gives a curve another way around content when the direct ports are crowded.
   if (!best?.clearCurve) {
-    const xRails = [from.left - 14, from.right + 14, to.left - 14, to.right + 14,
+    let xRails = [from.left - 14, from.right + 14, to.left - 14, to.right + 14,
       from.left - 1, from.right + 1, to.left - 1, to.right + 1,
       (from.left + from.right + to.left + to.right) / 4, view.left + 1, view.right - 1]
-    const yRails = [from.top - 14, from.bottom + 14, to.top - 14, to.bottom + 14,
+    let yRails = [from.top - 14, from.bottom + 14, to.top - 14, to.bottom + 14,
       (from.top + from.bottom + to.top + to.bottom) / 4, view.top + 1, view.bottom - 1]
+    if (measuredObstacles) {
+      const surfaces = near({ left: Math.min(from.left, to.left) - 36, top: Math.min(from.top, to.top) - 36,
+        right: Math.max(from.right, to.right) + 36, bottom: Math.max(from.bottom, to.bottom) + 36 }).surfaces
+      xRails = gutterRails(xRails, surfaces, view, from, to, 'x')
+      yRails = gutterRails(yRails, surfaces, view, from, to, 'y')
+    }
     for (const start of starts) for (const end of ends) for (const reach of [5.5, end.approachLength, end.approachLength * 1.6]) {
       const a = outward(start, 1), b = inView(outward(end, reach))
       const via = (turns: Point[]) => {
@@ -229,5 +276,5 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
   const path = relationPathData(start, segments)
   const end = message ? relationTerminal(start, segments, arrowClearance, false) : ''
   const begin = message === 'both' ? relationTerminal(start, segments, arrowClearance, true) : ''
-  return { path, terminals: begin ? `${end} ${begin}` : end, bounds }
+  return { path, terminals: begin ? `${end} ${begin}` : end, bounds, samples: best.points.map(relative) }
 }

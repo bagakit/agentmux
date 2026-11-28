@@ -53,7 +53,7 @@ import { FocusFilters } from './FocusFilters'
 import { FocusActiveFiltersBar } from './FocusActiveFiltersBar'
 import { readSurveyItems, surveyItemLocations } from '../lib/survey-exploration-name'
 import { effectiveSurveyOrganization } from '../lib/survey-list'
-import { focusCardTrackHeight, type FocusLaneMetrics } from '../lib/focus-lane-layout'
+import { focusCardColumnWidth, focusCardTrackHeight, type FocusLaneMetrics } from '../lib/focus-lane-layout'
 import { resolveFocusReplyLines, resolveFocusTopicPresentation } from '../../../shared/focus-preferences'
 import { focusSelectionStyle } from '../lib/focus-selection-style'
 import { FocusToolbar } from './FocusToolbar'
@@ -712,16 +712,16 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       // subsequent deliveries use the observer's content box directly.
       const width = entries.find(entry => entry.target === rows)?.contentRect.width ?? rows.clientWidth
       if (width <= 0) { setLaneMetrics(current => current.measured ? current : { ...current, measured: true }); return }
-      const groups = rows.querySelector<HTMLElement>('.focus-project-lanes__groups')
-      if (!groups) return
-      const style = getComputedStyle(groups), cards = groups.querySelector<HTMLElement>('.focus-context-group__cards')
-      const gap = parseFloat(style.columnGap) || 0
-      const next = { width, padding: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0), gap, cardGap: cards ? parseFloat(getComputedStyle(cards).columnGap) || 0 : gap, measured: true }
+      const group = rows.querySelector<HTMLElement>('.focus-project-lanes__groups, .focus-agent-pins')
+      if (!group) return
+      const style = getComputedStyle(group)
+      const gap = parseFloat(getComputedStyle(rows).getPropertyValue('--focus-card-gap')) || parseFloat(style.columnGap) || 0
+      const next = { width, padding: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0), gap, cardGap: gap, measured: true }
       setLaneMetrics(current => current.measured && current.width === next.width && current.padding === next.padding && current.gap === next.gap && current.cardGap === next.cardGap ? current : next)
     }
     let observer: ResizeObserver | undefined
     const start = () => {
-      if (!rows.querySelector('.focus-project-lanes__groups')) return
+      if (!rows.querySelector('.focus-project-lanes__groups, .focus-agent-pins')) return
       waitForLaneGrid.current = null
       observer = new ResizeObserver(measure)
       observer.observe(rows)
@@ -1002,11 +1002,13 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       creation, creationRelatedKeys: cardRelations?.relatedKeys, revealRequest, onRevealed: finishReveal,
       replyLines, pinGroup, onSelect: selectCardExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
     }
-    return <FocusScanLaneContent list={list} lane={lane} compact={compact}
+    const alignCards = entries.some(entry => entry.mode === 'pinned-only')
+    const pinCardWidth = alignCards && laneMetrics.width > 0 ? focusCardColumnWidth(laneMetrics) : undefined
+    return <FocusScanLaneContent list={list} alignCards={alignCards} lane={lane} compact={compact}
     contexts={contexts} ordinary={ordinary} compareCards={compareSearchCards} observedGroupChange={observedGroupChange}
     heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
-      entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} /> : undefined}
+      entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} cardWidth={pinCardWidth} /> : undefined}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
     renderCards={(grouped, _columns, changes, topics, sections, creationRows, toggleCreation) => <FocusContextCards {...sharedCards}
       list={list} contexts={grouped} layoutReady={list || laneMetrics.measured} topics={topics} sections={sections}

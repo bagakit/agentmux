@@ -1,5 +1,5 @@
 import type { WorkfaceClickTiming } from '../lib/renderer-event-clock'
-import { useRef, type ComponentProps, type RefObject } from 'react'
+import { useRef, type ComponentProps, type CSSProperties, type RefObject } from 'react'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { focusAgentPinKeys, setFocusAgentPinMode, type FocusLanePinEntry, type FocusAgentPinGroup } from '../lib/focus-agent-pins'
@@ -11,10 +11,11 @@ import { FocusAgentPinMark, focusAgentPinLabels } from './FocusAgentPinMark'
 const Unpin = semanticIconComponent('action.unpin')
 const Pin = semanticIconComponent('action.pin')
 
-export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, cards }: {
+export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, cards, cardWidth }: {
   group: FocusAgentPinGroup; name: string; entries: readonly FocusLanePinEntry[]
   onOpen(context: FocusContext, click?: WorkfaceClickTiming): void; searchRef: RefObject<HTMLInputElement | null>
   cards: Omit<ComponentProps<typeof FocusContextCards>, 'contexts'>
+  cardWidth?: number | undefined
 }) {
   const region = useRef<HTMLElement>(null)
   function restoreAfterRemoval(origin: HTMLElement) {
@@ -36,7 +37,8 @@ export function FocusPinnedAgents({ group, name, entries, onOpen, searchRef, car
       <FocusAgentPinMark mode={mode} /><Unpin size={14} aria-hidden="true" />
     </IconButton>
   }
-  return <section ref={region} className="focus-agent-pins" aria-label={`Pinned Agents · ${name}`} data-focus-pin-group={group.scope}>
+  return <section ref={region} className="focus-agent-pins" aria-label={`Pinned Agents · ${name}`} data-focus-pin-group={group.scope}
+    style={cardWidth === undefined ? undefined : { '--focus-pin-card-width': `${cardWidth}px` } as CSSProperties}>
     <h3 className="focus-context-group__header"><FocusGroupLabel icon={Pin} label="Pinned" count={entries.length} /></h3>
     <FocusContextCards {...cards} pinGroup={group} contexts={entries.map(entry => entry.context)}
       pinPlacement={{ entries, renderPin, onOpen, onUnpin: restoreAfterRemoval }} />

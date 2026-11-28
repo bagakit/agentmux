@@ -10,8 +10,9 @@ import type { FocusLaneCounts, FocusLaneMetrics } from '../lib/focus-lane-layout
 import { resolveFocusTopicPresentation, type FocusReplyLines, type FocusTopicPresentation } from '../../../shared/focus-preferences'
 
 /** The actual scan and its settings example share grouping, state heads and Topic presentation. */
-export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, heading, pins, metrics, onGridMounted, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey, compareCards, observedGroupChange }: {
+export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, heading, pins, alignCards = false, metrics, onGridMounted, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey, compareCards, observedGroupChange }: {
   list?: boolean
+  alignCards?: boolean
   onGridMounted?: () => void
   ordinary?: readonly FocusContext[]
   pins?: ((topics?: ReadonlyMap<string, FocusTopicHeading>) => ReactNode) | undefined
@@ -30,7 +31,7 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
   const organized = Boolean(lane.collection || lane.zones)
   const groupsRef = useRef<HTMLDivElement>(null)
   const hasGrid = ordinary.length > 0
-  useLayoutEffect(() => { if (hasGrid) onGridMounted?.() }, [hasGrid, onGridMounted])
+  useLayoutEffect(() => { if (hasGrid || alignCards) onGridMounted?.() }, [hasGrid, alignCards, onGridMounted])
   // Header totals include pinned-only members. The grid and creation tree lay out ordinary rows.
   const actual = groupFocusContexts(contexts)
   const { groups, pending, scope, changes } = useFocusContextPlacements(ordinary, groupsRef, lane.id, observedGroupChange)
@@ -58,7 +59,7 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
   }
   const displayed = tree?.groups ?? groups
   const counts: FocusLaneCounts = [displayed.attention.length, displayed.working.length, displayed.results.length, displayed.idle.length]
-  const sparse = ordinary.length === 1
+  const sparse = ordinary.length === 1 && (!alignCards || list)
   function groupHeader(bucket: typeof FOCUS_BUCKETS[number], inline = false, moving = false) {
     const meta = FOCUS_BUCKET_PRESENTATION[bucket], Icon = meta.icon, grouped = actual[bucket]
     const neutral = bucket === 'idle' ? focusNeutralGroupSummary(grouped) : null
@@ -74,7 +75,7 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
       const meta = FOCUS_BUCKET_PRESENTATION[bucket], Icon = meta.icon
       return <span className="focus-context-group__header" data-bucket={bucket} title={`${meta.label} · 0`} aria-label={`${meta.label} · 0`} key={bucket}><Icon size={12} aria-hidden="true" /></span>
     })}
-  </div></div>{pins?.(organized ? topics : undefined)}{hasGrid ? <FocusPlacementScope.Provider value={scope}><FocusLaneGroups list={list} counts={counts} metrics={metrics} replyLines={replyLines} groupsRef={groupsRef}>{layout =>
+  </div></div>{pins?.(organized ? topics : undefined)}{hasGrid ? <FocusPlacementScope.Provider value={scope}><FocusLaneGroups list={list} alignCards={alignCards} counts={counts} metrics={metrics} replyLines={replyLines} groupsRef={groupsRef}>{layout =>
     FOCUS_BUCKETS.map((bucket, index) => {
       const grouped = displayed[bucket]
       if (!grouped.length) return null

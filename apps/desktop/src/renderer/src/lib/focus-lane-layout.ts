@@ -16,8 +16,15 @@ const GROUP_HEADING = 24
 const MIN_CARD_WIDTH = 180
 const MAX_CARD_WIDTH = 320
 
+/** The common card track for a project that shows complete pinned cards. */
+export function focusCardColumnWidth({ width, padding, cardGap }: FocusLaneMetrics) {
+  const available = Math.max(1, width - padding)
+  const columns = Math.max(1, Math.floor((available + cardGap) / (MIN_CARD_WIDTH + cardGap)))
+  return Math.min(MAX_CARD_WIDTH, (available - (columns - 1) * cardGap) / columns)
+}
+
 /** One bounded plan owns rows and columns; zero states live only in the title. */
-export function allocateFocusLaneColumns(counts: FocusLaneCounts, metrics: FocusLaneMetrics, previous?: PreviousLayout, list = false): FocusLaneLayout {
+export function allocateFocusLaneColumns(counts: FocusLaneCounts, metrics: FocusLaneMetrics, previous?: PreviousLayout, list = false, alignCards = false): FocusLaneLayout {
   const indices = counts.flatMap((count, index) => count > 0 ? [index] : [])
   const empty = () => counts.map(() => 0)
   const contentWidth = Math.max(1, metrics.width - metrics.padding)
@@ -35,6 +42,7 @@ export function allocateFocusLaneColumns(counts: FocusLaneCounts, metrics: Focus
       rowByBucket: counts.map((count, index) => count > 0 ? indices.indexOf(index) : -1),
       columnStart: empty(), maxRows: Math.max(0, ...counts), slots }
   }
+  const commonWidth = alignCards ? focusCardColumnWidth(metrics) : undefined
   type Candidate = FocusLaneLayout & { cost: number; rowCount: number }
   let best: Candidate | undefined
   // Four ordered states have at most eight contiguous partitions. The renderer
@@ -64,7 +72,8 @@ export function allocateFocusLaneColumns(counts: FocusLaneCounts, metrics: Focus
       for (const index of members) columns[index] = stillOptimal ? previous!.columns[index]! : Math.ceil(counts[index]! / low)
       const used = members.reduce((sum, index) => sum + columns[index]!, 0)
       const available = contentWidth - (members.length - 1) * metrics.gap
-      const cardWidth = Math.min(MAX_CARD_WIDTH, Math.max(1, (available + members.length * metrics.cardGap) / used - metrics.cardGap))
+      const rowWidth = Math.max(1, (available + members.length * metrics.cardGap) / used - metrics.cardGap)
+      const cardWidth = Math.min(commonWidth ?? MAX_CARD_WIDTH, rowWidth)
       let start = 0
       for (const index of members) {
         widths[index] = columns[index]! * cardWidth + (columns[index]! - 1) * metrics.cardGap
