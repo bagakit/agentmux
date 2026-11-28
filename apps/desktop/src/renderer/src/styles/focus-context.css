@@ -161,8 +161,9 @@
 .focus-context-group { min-width: min(100%, 180px); flex: 0 0 auto; width: min(100%, var(--focus-group-width, 180px)); }
 .focus-context-group__cards { display: grid; align-content: start; align-items: start; gap: var(--sp-1); grid-template-columns: repeat(var(--focus-card-columns, 1), minmax(0, 1fr)); }
 .focus-project-lanes__groups[data-focus-lane-layout='cards'],
-.focus-project-lanes__groups[data-focus-lane-layout='cards'] .focus-context-group__cards {
-  gap: var(--sp-4);
+.focus-project-lanes__groups[data-focus-lane-layout='cards'] .focus-context-group__cards,
+.focus-agent-pins > .focus-context-group__cards {
+  gap: var(--sp-3);
 }
 .focus-context-group__cards > :is(.focus-context, .focus-context-card) { max-width: 320px; }
 .focus-context-group[data-focus-sparse='true'] { width: min(100%, 640px); }
