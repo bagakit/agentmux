@@ -922,3 +922,38 @@ it('device row disclosure shows only its own details and leaves Remote View inde
   await dom.click('[data-cluster-host="neighbor-farm"] .cluster-machine-disclosure')
   expect(details(other).hidden).toBe(true)
 })
+
+it('opens the chosen group Runtime from Devices and retains the signed origin in Remote View', async () => {
+  const self = '1'.repeat(64), peer = '2'.repeat(64), offline = '3'.repeat(64)
+  const key = 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8='
+  const relay = { endpoint: '127.0.0.1:8444', useTls: false }
+  const endpoints = ['runtime-one', 'runtime-two'].map((runtimeId, index) => ({
+    serverId: 'group-endpoint-' + index, endpoint: { runtimeId, daemonPublicKeyB64: key }, originPeerId: peer,
+    publisherGeneration: 'publication-' + index, path: [self, peer], hops: 1, rttMs: 20, advertisedIngress: [],
+  }))
+  const original = endpoints[1]!
+  const offer = { v: 2 as const, serverId: original.serverId, daemonPublicKeyB64: key, originPeerId: peer, relay }
+  const url = connectionOfferUrl('http://127.0.0.1:8444/', offer)
+  const snapshot: MeshNetworkInspection = { ...observed, apply: { state: 'active' }, network: {
+    protocol: 1, state: 'active', identity: { peerId: self, publicKey: key, epoch: 1 }, networkId: 'group-fixture',
+    records: [], peers: [], circuits: [], routes: endpoints,
+    membership: { revision: 3, validUntil: Date.now() + 60_000, members: [self, peer, offline] },
+  } }
+  vi.mocked(api.mesh.call).mockImplementation(async method => {
+    if (method === 'mesh.inspect') return snapshot as never
+    if (method === 'mesh.group.link') return { offer, url } as never
+    return saved as never
+  })
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: original.endpoint.runtimeId, link: url })
+  await dom.render(pane(undefined, 'devices'))
+  await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Remote View for runtime-two"]')).not.toBeNull())
+  expect(dom.container.querySelector('[aria-label="Remote View for runtime-one"]')).not.toBeNull()
+  expect(dom.container.textContent).toContain('No endpoint path observed')
+  expect(open).not.toHaveBeenCalled()
+  await dom.click('[aria-label="Remote View for runtime-two"]')
+  expect(api.mesh.call).toHaveBeenCalledWith('mesh.group.link', {
+    networkId: 'group-fixture', peerId: peer, serverId: original.serverId, ...original.endpoint,
+  }, { expectedOwner: snapshot.owner })
+  expect(open).toHaveBeenCalledOnce()
+  expect(open).toHaveBeenCalledWith({ deviceLinks: [url], expectedRuntimeId: original.endpoint.runtimeId })
+})
