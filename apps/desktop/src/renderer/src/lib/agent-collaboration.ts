@@ -221,7 +221,13 @@ export function projectCollaboration(readings: readonly CollaborationReading[], 
   return originals.size ? { ...result, agents: new Map([...result.agents, ...originals]) } : result
 }
 
-/** Areas can overlap; each relation keeps one source identity through folding. */
-export function visibleCollaboration(relations: readonly CollaborationRelation[], members: ReadonlySet<string>, kinds: ReadonlySet<CollaborationRelation['kind']>, focus?: string) {
-  return relations.filter(relation => kinds.has(relation.kind) && (focus ? relation.source === focus || relation.target === focus : members.has(relation.source) || members.has(relation.target)))
+export const COLLABORATION_RELATION_KINDS = ['communication', 'creation', 'derivation', 'supervision'] as const
+
+/** Areas can overlap; each loaded relation keeps one source identity through folding. */
+export function collaborationRelationsInScope(relations: readonly CollaborationRelation[], members: ReadonlySet<string>) {
+  return relations.filter(relation => members.has(relation.source) || members.has(relation.target))
+}
+
+export function visibleCollaboration(relations: readonly CollaborationRelation[], kinds: ReadonlySet<CollaborationRelation['kind']>) {
+  return kinds.size === COLLABORATION_RELATION_KINDS.length ? relations : relations.filter(relation => kinds.has(relation.kind))
 }

@@ -142,8 +142,8 @@ const AreaNodeView = memo(function AreaNodeView({ data }: NodeProps<AreaNode>) {
 const nodeTypes = { agent: AgentNodeView, area: AreaNodeView }
 
 /** Metadata and pulses reuse geometry; physical size changes retain the current reading occurrence. */
-export function AgentCollaborationGraph({ agents, areas, relations, pulses, selection, onSelect, onOpen, identities, goals, ready = true, active = true, locate, context, onVisibleAgents, onPreviewAgent, peeked }: {
-  agents: ReadonlyMap<string, CollaborationAgent>; areas: readonly CollaborationArea[]; relations: readonly CollaborationRelation[]; pulses: readonly CollaborationPulse[]
+export function AgentCollaborationGraph({ agents, areas, relations, referenceRelations = relations, pulses, selection, onSelect, onOpen, identities, goals, ready = true, active = true, locate, context, onVisibleAgents, onPreviewAgent, peeked }: {
+  agents: ReadonlyMap<string, CollaborationAgent>; areas: readonly CollaborationArea[]; relations: readonly CollaborationRelation[]; referenceRelations?: readonly CollaborationRelation[]; pulses: readonly CollaborationPulse[]
   selection: CollaborationSelection; onSelect(selection: CollaborationSelection): void; onOpen(context: FocusContext): void
   ready?: boolean; active?: boolean; locate?: CollaborationLocate | undefined; onVisibleAgents?(ids: readonly string[]): void; onPreviewAgent?(id: string | null): void; peeked?: string | null; identities?: ReadonlyMap<string, FocusContextIdentity>; goals?: ReadonlyMap<string, FocusGoalLinks>
   context?: { name: string; onLocate(): void }
@@ -190,7 +190,7 @@ export function AgentCollaborationGraph({ agents, areas, relations, pulses, sele
     setFolded(previous => { const next = new Set(previous); for (const id of reveal) next.delete(id); return next })
   }, [active, locate, areas, folded])
 
-  const visibleIds = useMemo(() => new Set([...areas.flatMap(area => area.members), ...relations.flatMap(relation => [relation.source, relation.target])]), [areas, relations])
+  const visibleIds = useMemo(() => new Set([...areas.flatMap(area => area.members), ...referenceRelations.flatMap(relation => [relation.source, relation.target])]), [areas, referenceRelations])
   const worldAreas = useMemo(() => {
     const placed = new Set(areas.flatMap(area => area.members)), unplaced = [...visibleIds].filter(id => !placed.has(id))
     return unplaced.length ? [...areas, { id: 'unplaced-references', name: 'Unresolved references', kind: 'unplaced' as const, members: unplaced }] : areas

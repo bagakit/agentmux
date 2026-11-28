@@ -10,3 +10,7 @@ export function collaborationRelationSummary(kind: CollaborationRelation['kind']
   return { title: unconfirmed ? unconfirmed === records.length ? 'Creation unconfirmed' : 'Creation records · includes unconfirmed'
     : records.length ? 'Created' : 'Creation records', unconfirmed: unconfirmed > 0 }
 }
+
+export function collaborationRelationVisibility(loaded: number, visible: number): string {
+  return loaded === visible ? `${loaded} loaded` : `${loaded} loaded · ${visible} visible`
+}
