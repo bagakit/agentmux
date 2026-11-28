@@ -1,4 +1,4 @@
-import { autoPlacement, autoUpdate, computePosition, detectOverflow, getOverflowAncestors, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
+import { autoPlacement, autoUpdate, computePosition, detectOverflow, flip, getOverflowAncestors, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
 import { Root as DismissableLayer } from '@radix-ui/react-dismissable-layer'
 import { createContext, useContext, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -33,18 +33,27 @@ export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, hea
       const rect = anchor.getBoundingClientRect()
       const avoid = avoidOverlapWith?.getBoundingClientRect()
       const view = anchor.ownerDocument.defaultView
-      const geometry = [rect.top, rect.bottom, avoid?.top, avoid?.bottom, view?.innerHeight, view?.innerWidth].join('/')
+      // The hit area can straddle the bubble edge while the receipt is visibly beside it.
+      const centerX = (rect.left + rect.right) / 2
+      const beside = avoid && (centerX < avoid.left ? 'left' : centerX > avoid.right ? 'right' : undefined)
       const topGap = avoid ? Math.max(0, rect.top - avoid.top) : 0
       const bottomGap = avoid ? Math.max(0, avoid.bottom - rect.bottom) : 0
+      const vertical: Placement[] = topGap <= bottomGap ? ['top-end', 'bottom-end'] : ['bottom-end', 'top-end']
+      const preferences: Placement[] = beside ? [beside, ...vertical] : vertical
+      const geometry = [rect.top, rect.bottom, rect.left, rect.right, avoid?.top, avoid?.bottom, beside, view?.innerHeight, view?.innerWidth].join('/')
+      const moved = geometry !== lastAnchor
       // Long originals scroll on the chosen side. A moved anchor can choose its side again.
-      const result = await computePosition(anchor, surface, { placement, strategy: 'fixed',
+      const result = await computePosition(anchor, surface, { placement: avoid && moved ? preferences[0]! : placement, strategy: 'fixed',
         middleware: [avoid ? { name: 'offset', async fn(state) {
+          if (state.placement === 'left' || state.placement === 'right') return offset(gap).fn(state)
           const overflow = await detectOverflow(state, { ...collision, elementContext: 'reference', altBoundary: false })
           const space = Math.max(-overflow.top - topGap, -overflow.bottom - bottomGap)
           const clearance = space >= state.rects.floating.height + gap ? (state.placement.startsWith('top') ? topGap : bottomGap) : 0
           return offset(gap + clearance).fn(state)
         } } : offset(gap),
-          ...(geometry !== lastAnchor ? [autoPlacement({ ...collision, alignment: 'end', allowedPlacements: ['top-end', 'bottom-end'] })] : []), shift(collision),
+          moved && (avoid ? flip({ ...collision, crossAxis: false, fallbackPlacements: preferences.slice(1) })
+            : autoPlacement({ ...collision, alignment: 'end', allowedPlacements: vertical })),
+          shift(collision),
           size({ ...collision, apply({ availableHeight, availableWidth }) {
             if (active && version === revision) {
               surface.style.setProperty('--detail-available-height', Math.max(0, availableHeight) + 'px')
