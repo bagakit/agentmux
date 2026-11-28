@@ -16,8 +16,10 @@ import '../../../src/renderer/src/styles/index.css'
 // Real Settings and takeover components in a private document. Config is local preview data;
 // durable saves, the resource owner and agent open --derive are proved by the owning tests.
 const config = await api.config.get()
+const defaultExecutor = Object.keys(config.executors)[1] ?? Object.keys(config.executors)[0]!
 const actions = [
-  { id: 'review-this-work', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review the original Agent’s changes. Find concrete bugs and regressions, cite files and explain why each matters. Do not edit files.', executorId: Object.keys(config.executors)[1] ?? Object.keys(config.executors)[0] },
+  { id: 'review-this-work', label: 'Review this work', base: 'new-agent' as const, instruction: 'Review the original Agent’s changes. Find concrete bugs and regressions, cite files and explain why each matters. Do not edit files.',
+    executorId: defaultExecutor, allowedExecutorIds: [defaultExecutor], skipDerivePage: true },
   { id: 'try-another-approach', label: 'Try another approach', base: 'fork' as const, instruction: 'Set the current approach aside. Propose a different way to reach the same goal, then try it and compare the results.' }
 ]
 useAppStore.setState({ config: { ...config, agentDerivedActions: { actions, hidden: ['pass-on-experience'] } }, loading: false })

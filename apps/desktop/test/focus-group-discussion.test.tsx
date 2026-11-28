@@ -14,7 +14,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { moteTopic, scratchWorkspace } from './fixtures/mote-workface'
@@ -83,7 +83,8 @@ async function showGroup() {
   await click('[aria-label="Project preferences · Project"]')
   expect(document.querySelector('.mote-task-action--vertical')).not.toBeNull()
   const icons = ['object.list', 'action.inspect', 'object.notebook']
-  expect([...document.querySelectorAll('[data-mote-task-action-id] > svg')].map(icon => icon.getAttribute('data-semantic-icon'))).toEqual(icons)
+  expect([...document.querySelectorAll('[data-mote-task-action-id]:not([data-mote-task-action-id^="custom:"]) > svg')]
+    .map(icon => icon.getAttribute('data-semantic-icon'))).toEqual(icons)
 }
 
 it('opens a project preview on demand and returns to the same action without delivering a task', async () => {
@@ -256,6 +257,26 @@ it('New Agent prepares the exact non-active project Launcher with its own prompt
   for (const [id, original] of Object.entries(before.tabs)) expect(state.tabs[id]).toBe(original)
   expect(state.sessions).toBe(before.sessions); expect(launch).not.toHaveBeenCalled()
   expect(state.agentSteerQueues['main-ui']).toBeUndefined()
+})
+
+it('carries a derived Executor range with the original Focus task through Launcher persistence and admission', async () => {
+  const action = { id: 'restricted-review', label: 'Review', base: 'new-agent' as const, instruction: 'Review these Agents.',
+    sourceCount: 'multiple' as const, allowedExecutorIds: ['codex'], executorId: 'codex' }
+  await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, agentDerivedActions: { actions: [action] } } })))
+  await showGroup()
+  await chooseNewAgent()
+  await click('[data-mote-task-action-id="custom:restricted-review"]')
+  const state = useAppStore.getState()
+  const tab = Object.values(state.tabs).find(value => Object.values(value.regions).some(region => region.kind === 'launcher' &&
+    state.agentComposerDrafts[region.regionId] === action.instruction))!
+  const regionId = tab.layout.activeRegionId
+  const restored = desktopWorkbenchFromSpatial(desktopSpatialGraph(state, [mote]))
+  expect(restored.tabs[tab.id]?.regions[regionId]).toMatchObject({ kind: 'launcher', allowedExecutorIds: ['codex'], executorId: 'codex' })
+  expect(parseFocusHandoffNote(state.agentComposerNotes[regionId]!)?.selection).toMatchObject({ kind: 'members' })
+  await expect(state.launchAgent('outside-range', action.instruction, state.layouts[project.id]!.activeGroupId, { tabId: tab.id, regionId }))
+    .rejects.toThrow('does not allow the selected Executor')
+  expect(useAppStore.getState().agentComposerDrafts[regionId]).toBe(action.instruction)
+  expect(useAppStore.getState().sessions).toBe(state.sessions)
 })
 
 it('keeps the reference while editing and detaches it when replacing the Launcher draft', async () => {

@@ -101,6 +101,23 @@ it('blocks saving an action without an instruction and names the problem', async
   expect((await f.disk()).agentDerivedActions).toBeUndefined()
 })
 
+it('saves a selected Executor range and opt-in bypass on the original action', async () => {
+  const complete = { id: 'review', label: 'Review', base: 'new-agent' as const, instruction: 'Review the selected work.', executorId: 'codex' }
+  await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [complete] } })) })
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  await act(async () => row('review').click())
+  const switches = () => [...pane().querySelectorAll<HTMLInputElement>('fieldset.derived-actions__agent input[role="switch"]')]
+  expect(switches().map(input => input.checked)).toEqual([true, false])
+  await act(async () => switches()[0]!.click())
+  expect(pane().querySelectorAll('[aria-label="Allowed Executors"] input:checked')).toHaveLength(1)
+  await act(async () => switches()[1]!.click())
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...complete, allowedExecutorIds: ['codex'], skipDerivePage: true }])
+  await act(async () => switches()[0]!.click())
+  await save()
+  expect((await f.disk()).agentDerivedActions?.actions).toEqual([{ ...complete, skipDerivePage: true }])
+})
+
 it('saves the chosen source count and previews the menus where the action is available', async () => {
   const original = { id: 'review', label: 'Review', base: 'new-agent' as const, instruction: 'Read the selected work.' }
   await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [original] } })) })
