@@ -73,6 +73,20 @@ it('renders the selected screenshot once from the exact resource in the new huma
   expect(readPastedImage).not.toHaveBeenCalled()
   expect(readHistoryResource).toHaveBeenCalledTimes(1)
   expect(readHistoryResource).toHaveBeenCalledWith({ source: nativeSource, recordId: target.source.recordId, partIndex: 1, expectedReference: reference, representation: 'image' })
+  const thumbnail = body.querySelector('.md-conversation-image__thumb')
+  await draw(structuredClone(item), {}, { native: structuredClone(native), images: { readPastedImage, readHistoryResource } })
+  expect(body.querySelector('.md-conversation-image__thumb')).toBe(thumbnail)
+  expect(readHistoryResource).toHaveBeenCalledTimes(1)
+
+  const newReference = 'native-image:original-attachment'
+  const reread: AgentSessionHistoryPage = { ...native, items: native.items.map(record => ({
+    ...record, contentParts: record.contentParts.map((part, index) => index === 1 && part.kind === 'resource' ? { ...part, reference: newReference } : part)
+  })) }
+  readHistoryResource.mockImplementation(async request => ({ ...request, reference: request.expectedReference,
+    result: { status: 'read' as const, mimeType: evidence.mimeType, dataBase64: png } }))
+  await draw(structuredClone(item), {}, { native: reread, images: { readPastedImage, readHistoryResource } })
+  expect(readHistoryResource).toHaveBeenCalledTimes(2)
+  expect(readHistoryResource).toHaveBeenLastCalledWith(expect.objectContaining({ expectedReference: newReference }))
 })
 
 it.each([false, true])('the same captured speech bubble follows its own receipt without moving the body or trigger (desktop=%s)', async desktop => {
