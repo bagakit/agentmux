@@ -21,8 +21,8 @@ import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runt
 import { MobileConversationSurface } from '../src/conversation/MobileConversationSurface'
 import { deliveryOutcome } from '../src/conversation/delivery'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
-import { button, click, editor, fixture, mount, mounted, paste, plainEnter } from './conversation-fixture'
+import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { button, click, editor, fixture, mount, mounted, paste, plainEnter, waitForElement } from './conversation-fixture'
 import { activityStatus } from './activity-status-fixture'
 
 const connected = { state: 'connected' as const, message: '已连接原 Host' }
@@ -384,6 +384,97 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(editor(view.element).textContent).toBe('原草稿保持可用')
     expect(readDeviceWorkface().postureIntents).toEqual([])
     expect(f.submit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['applied', 'record'],
+    ['applied', 'projection'],
+    ['not-applied', 'record']
+  ] as const)('reports the original %s posture receipt when its device %s write fails', async (outcome, failure) => {
+    const f = fixture(), session = { ...f.sessions.get('session-original')!, providerId: 'grok' }
+    f.sessions.set(session.agentSessionId, session)
+    const apply = f.setAgentPosture.getMockImplementation()!, inspect = f.inspectAgentPosture.getMockImplementation()!
+    let receipt: PostureReceipt | undefined, observable = false
+    f.setAgentPosture.mockImplementationOnce(async input => {
+      const accepted = await apply(input)
+      receipt = outcome === 'applied' ? accepted : { ...accepted, outcome, acknowledgement: null, issue: '原 Run 拒绝此次输入。' }
+      throw new Error('Original Host reply was lost.')
+    })
+    f.inspectAgentPosture.mockImplementation(input => observable && receipt && receipt.operationId === input.operationId
+      ? Promise.resolve({ kind: 'operation', agentSessionId: input.agentSessionId, operationId: receipt.operationId, operation: receipt })
+      : inspect(input))
+    let view = await originalSurface(f, session.agentSessionId)
+    const draft = '原工作面的草稿保持可用'
+    await paste(view.element, draft)
+    const choose = async () => {
+      const item = () => document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')
+      if (!item()) {
+        const trigger = view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!
+        expect(trigger.disabled).toBe(false)
+        await click(trigger)
+      }
+      await click(await waitForElement(document, '.mobile-posture-menu__item'))
+    }
+    await choose()
+    const original = f.setAgentPosture.mock.calls[0]![0]
+    const retained = readDeviceWorkface().postureIntents
+    expect(retained?.[0]?.request).toEqual(original)
+    const status = () => Array.from(view.element.querySelectorAll('.mobile-composer-feedback [role="status"]')).map(item => item.textContent).join(' ')
+    await choose()
+    expect(status()).toContain('回执尚未确认')
+    expect(readDeviceWorkface().postureIntents).toEqual(retained)
+    await view.render(null)
+    view = await originalSurface({ ...f, client: { ...f.client } }, session.agentSessionId)
+
+    const storage = localStorage, oldHead = storage.getItem(DEVICE_WORKFACE_KEY)
+    let blocked = true
+    const write = vi.fn((key: string, value: string) => {
+      const fail = failure === 'record' ? key.startsWith(`${DEVICE_WORKFACE_KEY}/`) : key === DEVICE_WORKFACE_KEY
+      if (blocked && fail) throw new Error('设备写入暂不可用')
+      storage.setItem(key, value)
+    })
+    vi.stubGlobal('localStorage', new Proxy(storage, {
+      get(target, key) {
+        if (key === 'setItem') return write
+        const value = Reflect.get(target, key, target)
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    }))
+    try {
+      observable = true
+      await choose()
+      const result = outcome === 'applied' ? 'Mac 已确认收到原姿态输入' : '未应用'
+      expect(status()).toContain(result)
+      expect(status()).toContain(original.operationId)
+      expect(status()).toContain('本机查询记录清理尚未确认')
+      expect(status()).toContain('恢复设备存储后，再次选择同一模式')
+      expect(status()).not.toContain('回执尚未确认')
+      expect(write).toHaveBeenCalled()
+      expect(storage.getItem(DEVICE_WORKFACE_KEY)).toBe(oldHead)
+      expect(getDeviceWorkface().snapshot().record.postureIntents).toEqual(retained)
+      expect(f.setAgentPosture).toHaveBeenCalledOnce()
+
+      blocked = false
+      if (failure === 'projection') {
+        // A newly opened workface can finish publishing the committed view ahead of this UI.
+        await act(async () => {
+          const reopened = new DeviceWorkfaceStore(() => localStorage)
+          await vi.waitFor(() => expect(reopened.snapshot().record.postureIntents).toEqual([]))
+        })
+      }
+      await choose()
+      expect(status()).not.toContain('本机查询记录清理尚未确认')
+      if (outcome === 'not-applied') expect(status()).toContain('未应用')
+      expect(f.inspectAgentPosture.mock.calls.slice(1).map(([input]) => input)).toEqual(Array.from({ length: 3 }, () => ({
+        hostId: 'local', agentSessionId: session.agentSessionId, operationId: original.operationId
+      })))
+      expect(f.setAgentPosture).toHaveBeenCalledOnce()
+      expect(readDeviceWorkface().postureIntents).toEqual([])
+      expect(f.sessions.get(session.agentSessionId)).toBe(session)
+      expect(editor(view.element).textContent).toBe(draft)
+      expect(f.signalAgent).not.toHaveBeenCalled()
+      expect(f.submit).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
   })
 
   it.each(['exited', 'interrupted'] as const)('omits raw posture on an authoritatively %s Run while typed Send and draft remain usable', async process => {
