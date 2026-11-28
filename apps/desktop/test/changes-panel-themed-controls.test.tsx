@@ -73,9 +73,36 @@ it('tracked discard and untracked deletion keep their original two-step confirma
     expect(button, 'actual discard consumer').not.toBeNull(); expect(button.querySelector('use')?.getAttribute('href')).toBe(semanticIconHref(role))
     const before = discard.mock.calls.length
     await act(async () => button.click()); expect(discard).toHaveBeenCalledTimes(before)
-    expect(button.getAttribute('aria-label')).toBe(`Confirm discard ${path}`); expect(button.title).toContain('cannot be undone')
+    expect(button.getAttribute('aria-label')).toBe(`Confirm ${untracked ? 'delete untracked file' : 'discard'} ${path}`); expect(button.title).toContain('cannot be undone')
     expect(button.classList.contains('change-row__discard--armed')).toBe(true)
     await act(async () => button.click()); expect(discard).toHaveBeenLastCalledWith(workspace.id, path, untracked)
   }
   expect(discard).toHaveBeenCalledTimes(2)
+})
+
+it.each([true, false])('requires fresh consent after leaving Changes, replacement untracked=%s', async untracked => {
+  let replaced = false
+  const discard = vi.fn(async () => {})
+  const status = vi.fn(async () => {
+    const remove = replaced && untracked
+    return { kind: 'git-repository', hostId: workspace.hostId, repoPath: workspace.path, repoRelativePrefix: '', branch: 'main',
+      changes: [{ path: 'report.md', origPath: null, index: remove ? '?' : ' ', worktree: remove ? '?' : 'M',
+        staged: false, unstaged: true, untracked: remove }] }
+  })
+  window.agentmux = { git: { status, discard } } as unknown as typeof window.agentmux
+  const click = async (selector = '.change-row__discard') => act(async () => dom.container.querySelector<HTMLButtonElement>(selector)!.click())
+  await dom.render(<ChangesPanel workspace={workspace} active />)
+  await click()
+  await dom.render(<ChangesPanel workspace={workspace} active={false} />)
+  replaced = true
+  await dom.render(<ChangesPanel workspace={workspace} active />)
+  expect(status).toHaveBeenCalledTimes(2)
+  await click()
+  expect(discard).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.change-row__discard')?.textContent).toBe(untracked ? 'Delete file' : 'Discard')
+  await click('.change-row__cancel')
+  await click()
+  expect(discard).not.toHaveBeenCalled()
+  await click()
+  expect(discard).toHaveBeenCalledExactlyOnceWith(workspace.id, 'report.md', untracked)
 })

@@ -80,31 +80,6 @@ function functionBody(name: string): string | null {
   return found
 }
 
-/**
- * 某个 state 变量的每一处**读取**，各自被喂给了谁。
- *
- * 判据写成正向（「每个取值位都进了 X」）而不是反向（「`state ===` 这个形状不在场」）：记忆
- * forbidden-shape-guard-misfires——禁止形状的判据既漏（换个拼法就绕过：`!==`、`!= null`、
- * 反着写 `path === state`、`[state].includes(path)`）又误伤（本文件注释里写下那个反例就当场
- * 打红，实测中过一次）。正向判据把这两侧一起解决：拼法再多也都是「读了它」，而注释根本不是
- * 标识符，AST 里不存在。
- *
- * 排除声明处（`const [x, setX] = useState(...)` 里的绑定名）与 setter 名本身——那两个不是读取。
- * 返回每个读取位的**父节点文本**，调用方据此质询「它进的是不是那个唯一的判定」。
- */
-function readsOf(state: string, source: string, fileName = 'probe.tsx'): string[] {
-  const ast = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const out: string[] = []
-  const walk = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node.text === state && !ts.isBindingElement(node.parent)) {
-      out.push(node.parent.getText(ast))
-    }
-    ts.forEachChild(node, walk)
-  }
-  ts.forEachChild(ast, walk)
-  return out
-}
-
 const workspace: WorkspaceRecord = {
   id: 'ws-1',
   name: 'repo',
@@ -162,11 +137,9 @@ afterEach(() => {
  * 一个 `markup.toContain('disabled=""')` 分不清是谁关着，也就分不清删掉了哪一个合取项。
  */
 function disabled(markup: string, which: 'textarea' | 'submit'): boolean {
-  const head = which === 'textarea' ? '<textarea ' : '<button type="submit" '
-  const start = markup.indexOf(head)
-  expect(start, `提交区没渲染出 ${which}——判据落空了`).toBeGreaterThanOrEqual(0)
-  const openTag = markup.slice(start, markup.indexOf('>', start))
-  return openTag.includes('disabled=""')
+  const tag = markup.match(which === 'textarea' ? /<textarea\b[^>]*>/ : /<button\b[^>]*\btype="submit"[^>]*>/)?.[0]
+  expect(tag, `提交区未渲染 ${which}`).toBeDefined()
+  return tag!.includes('disabled=""')
 }
 
 /**
@@ -324,7 +297,6 @@ describe('Source Control 面板', () => {
  *     「唯一调用点传的是硬编码字面量」就是这个形状）；
  *   - 成功与失败去**两个不同**的写入口（都写 setActionError 则远端成功被画成红色横幅，而
  *     describeGitRemote 分两个形状的理由白做）；
- *   - 丢弃经 discardIntent 判，不是自己手抄一次比较（手抄的那一份与显示态各算一次必漂移）。
  */
 describe('Source Control 的写操作面接线（#206）', () => {
   it('三个远端动作都有入口，忙态条件不是恒真', () => {
@@ -520,60 +492,6 @@ describe('Source Control 的写操作面接线（#206）', () => {
     expect(markup, '没有任何远端动作跑过，却已经在页面上显示回执').not.toContain(
       GIT_REMOTE_SUCCESS.push
     )
-  })
-
-  /**
-   * 丢弃是**两步**，且那一步判定经 discardIntent，不是组件自己手抄一次比较。
-   *
-   * `discard` 对未跟踪文件在 main 侧走 `git clean --force`——从磁盘删除、无 reflog、不可撤销，
-   * 而那个按钮就挨在 Stage 旁边。所以「不可能一次点击就删掉文件」必须是一条能被质询的断言。
-   *
-   * 判据两条：
-   *   - 那次判定经 discardIntent（手抄 `armedDiscard === change.path` 在类型上合法，而它与显示态
-   *     各算一次必漂移——按钮上写着「再点一次就删」而那次点击去的是武装分支，用户永远删不掉）；
-   *   - 且**显示态与动作读同一个决定**：两处调用都在，各自一次。
-   */
-  it('丢弃经 discardIntent 判，且显示态与动作读同一个决定', () => {
-    const sites = callSites('discardIntent')
-    // 两个消费者：点击时决定「武装还是执行」，渲染时决定「这一行是不是武装态」。少一个就意味着
-    // 那一侧自己手抄了一次比较。
-    expect(
-      sites.length,
-      `discardIntent 的调用点是 ${sites.length} 个，应恰好 2 个（动作侧 + 显示侧）——` +
-        '少一个说明那一侧手抄了比较，两侧一旦漂移，按钮说的与点击做的就不是一件事'
-    ).toBe(2)
-    for (const [armed, clicked] of sites) {
-      expect(armed, `discardIntent 的第一实参是 \`${armed}\`，不是被武装的那一行`).toBe('armedDiscard')
-      expect(
-        clicked,
-        `discardIntent 的第二实参是 \`${clicked}\`，不是这一行的 path——武装态会按别的东西判`
-      ).toMatch(/\.path$/)
-    }
-    // 每一处**读**它的地方都必须是那次判定的实参。判据写成正向而不是「`armedDiscard ===` 这个
-    // 形状不在场」：那种禁止形状的判据既漏（`!==`、反着写、`[x].includes(y)` 全绕过）又误伤
-    // （本文件注释里写下那个反例就当场打红，我实测中过一次）。记忆 forbidden-shape-guard-misfires。
-    const reads = readsOf('armedDiscard', PANEL_SOURCE, 'ChangesPanel.tsx')
-    expect(reads.length, 'armedDiscard 一次都没被读到——取值器失效，下面那条是死代码').toBeGreaterThan(0)
-    for (const read of reads) {
-      expect(
-        /^discardIntent\(/.test(read),
-        `armedDiscard 在 \`${read}\` 里被直接读了，没经过 discardIntent——` +
-          '那是同一个判定的第二份手抄，两份一旦漂移，按钮说的与点击做的就不是一件事'
-      ).toBe(true)
-    }
-    // 自检：取值器认得出该拒的拼法，也认得出正确的那种。否则「没找到违规」与「认不出违规」同形。
-    // 钉整份取值结果，不是「没有一处经过判定」/「每一处都经过判定」——那两句对**空结果**恒成立，
-    // 而取值器一个读都找不到（它认不出当前写法了）比它认错形状严重得多，却正好会被它们盖住。
-    const rejected = 'const armed = armedDiscard === change.path'
-    expect(
-      readsOf('armedDiscard', rejected),
-      '取值器把一次手抄的比较也当成经过判定了——那正是它要挡的形状'
-    ).toEqual(['armedDiscard === change.path'])
-    const accepted = "const armed = discardIntent(armedDiscard, change.path) === 'discard'"
-    expect(
-      readsOf('armedDiscard', accepted),
-      '取值器认不出正确的写法——它挡的不是坏形状而是所有形状'
-    ).toEqual(['discardIntent(armedDiscard, change.path)'])
   })
 
   /**

@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   GIT_REMOTE_SUCCESS,
   describeGitRemote,
-  discardIntent,
   type GitRemoteFailureKind,
   type GitRemoteVerb
 } from '../src/renderer/src/lib/git-remote-outcome.js'
@@ -102,23 +101,5 @@ describe('远端动作的结果说成下一步', () => {
     // 每一格都无人守，而全部断言照旧全绿（记忆 name-existence-check-is-blind-to-rule-bodies）。
     // 判据是「导出的成功表的键集恰好是被遍历的那个集合」——两侧一个多一个少都红。
     expect(Object.keys(GIT_REMOTE_SUCCESS).sort()).toEqual([...VERBS].sort())
-  })
-})
-
-describe('丢弃改动不可能一次点击就发生', () => {
-  it('第一次点是武装，不是执行', () => {
-    // discard 对未跟踪文件走的是 `git clean --force`：从磁盘删除，无 reflog、无 stash、不可撤销。
-    // 而这个按钮就挨在 Stage 旁边。一次点击直接删，是这一族最贵的误触。
-    expect(discardIntent(null, 'src/a.ts')).toBe('arm')
-  })
-
-  it('同一行第二次点才执行', () => {
-    expect(discardIntent('src/a.ts', 'src/a.ts')).toBe('discard')
-  })
-
-  it('武装着 A 去点 B 是给 B 武装，不是删 B', () => {
-    // 「武装」若只按「有没有武装过」判，它就只挡住了第一次点击，挡不住点错行——用户武装了 A，
-    // 手滑点到 B，B 立刻被删。这一条把「武装是逐行的」钉住。
-    expect(discardIntent('src/a.ts', 'src/b.ts')).toBe('arm')
   })
 })
