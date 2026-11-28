@@ -1,3 +1,4 @@
+import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { defineConfig } from 'vitest/config'
 import { aliases, installedDependency, root } from '../scripts/fixtures/settings-resource-library/environment.mjs'
@@ -13,7 +14,10 @@ assert.ok(!mutant || edits[mutant])
 export default defineConfig({
   root,
   define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
-  resolve: { alias: aliases },
+  resolve: { alias: [
+    { find: '@agentmux/terminal-semantics/headless', replacement: resolve(root, 'packages/terminal-semantics/dist/headless.js') },
+    ...aliases
+  ] },
   plugins: [{
     name: 'settings-runtime-version-owner', enforce: 'pre', resolveId: installedDependency,
     transform(input, id) {
