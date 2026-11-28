@@ -117,7 +117,9 @@
     "work-settings-navigation": "apps/desktop/test/settings-work-groups.test.tsx",
     "topic-directory-access": "apps/desktop/test/settings-topic-directory.test.tsx",
     "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts",
-    "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts"
+    "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts",
+    "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
+    "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -170,7 +172,8 @@
       "focus-addressing",
       "map-reader-continuity",
       "terminal-copy-scope",
-      "borrowed-region-focus"
+      "borrowed-region-focus",
+      "recall-rosters"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -259,7 +262,9 @@
       "topic-directory-access",
       "borrowed-region-focus",
       "mote-native-restart",
-      "browser-toolbar-native-recovery"
+      "browser-toolbar-native-recovery",
+      "recall-rosters",
+      "note-editor-continuity"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
