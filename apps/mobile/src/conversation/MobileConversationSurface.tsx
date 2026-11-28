@@ -361,9 +361,12 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       const device = getDeviceWorkface()
       let operationId: string | undefined, recordId: string | null = null, applying = false
       let retry: PostureCleanupRetry | undefined
+      let intent: MobilePostureIntent | undefined
       const forget = async (id: string) => {
         try { await device.forgetPostureIntent(id, recordId); return '' }
-        catch (error) { return `本机查询记录清理尚未确认。${errorMessage(error)}` }
+        catch (error) {
+          return ` 本机查询记录清理尚未确认。${errorMessage(error)} 恢复设备存储后，再次选择同一模式可核对原回执并重试清理。`
+        }
       }
       try {
         const { record } = device.snapshot()
@@ -371,7 +374,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         // Another view can finish publishing a committed cleanup before this notice is retried.
         const retained = postureNotice?.cleanup
         if (retained?.recordId === recordId && mobilePostureIntentKey(retained.intent) === key) retry = retained
-        let intent = record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)
+        intent = record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)
           ?? retry?.intent
         if (!intent) {
           const declaration = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: { ...originalSession.run } })
@@ -401,15 +404,15 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           showResult(`原姿态操作 ${operationId} 的回执尚未确认。再次选择同一模式可查询原回执。${receipt.issue ?? ''}`, retry)
           return
         }
-        const cleanupIssue = await forget(operationId)
-        const cleanup = cleanupIssue ? ` ${cleanupIssue} 恢复设备存储后，再次选择同一模式可核对原回执并重试清理。` : ''
+        const cleanup = await forget(operationId)
         const message = receipt.outcome === 'applied'
           ? (cleanup ? `Mac 已确认收到原姿态输入（${operationId}）。${cleanup}` : null)
           : `Mac 确认原姿态操作 ${operationId} 未应用。${receipt.issue ?? ''}${cleanup}`
         showResult(message, cleanup ? { intent, recordId } : undefined)
       } catch (error) {
-        if (applying && operationId && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
-          const cleanupIssue = await forget(operationId)
+        if (applying && intent && operationId && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
+          const cleanup = await forget(operationId)
+          const retryCleanup = cleanup ? { intent, recordId } : undefined
           const latest = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: originalSession.run }).catch(() => null)
           const target = current.current
           const refusal = `Mac 拒绝了原姿态操作 ${operationId}。`
@@ -417,8 +420,8 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
               latest.target.expectedRun.runId === runId && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId &&
               mounted.current && version === postureFeedbackVersion.current) {
             setPostureCorrection({ ...target, previousDigest: activeCorrection?.previousDigest ?? choice.expectedControlDigest, control: latest.control })
-            showResult(`${refusal}原 Provider 的权限选项已更新，请从当前选项重新选择。 ${cleanupIssue}`.trim())
-          } else showResult(`${refusal}原 Provider 的权限选项已变化，当前选项未能读取。 ${cleanupIssue}`.trim())
+            showResult(`${refusal}原 Provider 的权限选项已更新。${cleanup || '请从当前选项重新选择。'}`, retryCleanup)
+          } else showResult(`${refusal}原 Provider 的权限选项已变化，当前选项未能读取。${cleanup}`, retryCleanup)
         } else if (operationId) {
           showResult(`原姿态操作 ${operationId} 的回执尚未确认。再次选择同一模式可查询原回执。 ${errorMessage(error)}`, retry)
         } else throw error
