@@ -7,11 +7,14 @@ import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import type { AgentSessionHistoryPage, AgentTimelineItem, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import type { AgentMuxClientEventPublisher } from '../../../packages/core/src/client-event-publisher'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
+import { commitCapturedMutation } from '../../../packages/core/src/captured-history'
+import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
@@ -57,6 +60,11 @@ async function plotRecord(id: string) {
   if (Number(marker!.dataset.recordCount) > 1) { const item = overlay().querySelector<HTMLElement>(`[data-record-raw-id="${id}"]`); expect(item).not.toBeNull(); await act(async () => item!.click()) }
 }
 async function textButton(text: string) { const node = [...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === text); expect(node, text).toBeDefined(); await act(async () => node!.click()) }
+async function enabledButton(text: string) {
+  const find = () => [...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === text)
+  await wait(() => expect(find()?.disabled, text).toBe(false))
+  return find()!
+}
 async function records() { await click('[aria-label="View conversation records"]'); await wait(() => expect(overlay().querySelector('[aria-label="Available conversation records"]')).not.toBeNull()) }
 async function seedCaptured(items: AgentTimelineItem[]) {
   for (const item of items) {
@@ -447,9 +455,10 @@ it('raw capacity and service failures preserve observed replies and healthy cont
   }
   expect(recordCount()).toBe(180)
   await records(); expect((await reads.mock.results[0]!.value).nextCursor).toBeTruthy(); const list = overlay().querySelectorAll('[data-conversation-record-id]'); expect(list.length).toBeGreaterThan(0); expect(list.length).toBeLessThanOrEqual(1200)
+  const refresh = await enabledButton('Refresh source')
   const before = reads.mock.calls.length
   reads.mockRejectedValueOnce(new Error('Observed history service unavailable'))
-  await textButton('Refresh source'); await wait(() => expect(overlay().textContent).toContain('Observed history service unavailable'))
+  await act(async () => refresh.click()); await wait(() => expect(overlay().textContent).toContain('Observed history service unavailable'))
   expect(overlay().querySelectorAll('[data-conversation-record-id]')).toHaveLength(list.length); expect(useAppStore.getState().sessions[0]!.processState).toBe('running')
   await act(async () => useAppStore.setState({ agentNames: { unrelated: 'Changed unrelated name' } })); expect(reads.mock.calls).toHaveLength(before + 1); healthy()
 })
@@ -474,20 +483,38 @@ it('the actual Focus consumer labels one retained Core observation without count
 it('the original Focus bounded history holder reaches captured records older than its recent snapshot using the original public source cursor',async()=>{
   await writeFile(fixture.path,'')
   const all=Array.from({length:720},(_,index)=>captured('focus-retained:'+index,'user_message',{content:'Original Focus retained input '+index,authorHuman:true,createdAt:NOW-HOUR+index}))
-  await seedCaptured(all)
-  const raw=reads
-  await render();await records();await textButton('Read earlier records')
-  for(let turn=0;turn<10&&!overlay().querySelector('[data-record-raw-id="focus-retained:0"]');turn++){
-    await wait(()=>expect([...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button=>button.textContent==='Read earlier records')?.disabled).toBe(false))
-    await textButton('Read earlier records')
-    await wait(()=>expect(overlay().textContent).not.toContain('Reading conversation records…'))
+  // These records already exist when Focus opens. Use the FileStore's writer in
+  // one private transaction to seed the history before mounting the real reader.
+  await fixture.store.readCapturedHistory(ID, { limit: 1 })
+  const db = new DatabaseSync(fixture.store.path)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    for (const item of all) commitCapturedMutation(db, { type: 'append', agentSessionId: ID, item })
+    db.exec('COMMIT')
+    rebuildCapturedOrder(db, ID)
+  } finally { db.close() }
+  const recent = await fixture.client.sessionTimeline(ID)
+  expect(recent.items.length).toBeGreaterThan(0)
+  expect(recent.items.some(item => item.id === all[0]!.id)).toBe(false)
+  await act(async () => useAppStore.setState({ timelines: { [ID]: recent } }))
+  await render()
+  await records()
+  const rows = () => overlay().querySelectorAll('[data-conversation-record-id]').length
+  await wait(() => expect(rows()).toBeGreaterThan(0))
+  for (let turn = 0; turn < 10 && !overlay().querySelector('[data-record-raw-id="focus-retained:0"]'); turn++) {
+    const earlier = await enabledButton('Read earlier records')
+    const before = rows()
+    await act(async () => earlier.click())
+    await wait(() => expect(rows()).toBeGreaterThan(before))
   }
   const oldest=overlay().querySelector<HTMLElement>('[data-record-raw-id="focus-retained:0"]')!
+  expect([...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')]
+    .map(node => node.dataset.recordRawId)).toEqual(all.map(item => item.id))
   expect(oldest).not.toBeNull();await act(async()=>oldest.click())
   expect(overlay().querySelector('.recent-focus__message-body')?.textContent).toContain('Original Focus retained input 0')
-  expect(raw.mock.calls.length).toBeGreaterThan(6)
-  expect(raw.mock.calls.every(([input])=>input.agentSessionId===ID&&input.hostId==='local'&&input.limit===100)).toBe(true)
-  expect(raw.mock.calls.some(([input])=>Boolean(input.cursor))).toBe(true)
+  expect(reads.mock.calls.length).toBeGreaterThan(6)
+  expect(reads.mock.calls.every(([input])=>input.agentSessionId===ID&&input.hostId==='local'&&input.limit===100)).toBe(true)
+  expect(reads.mock.calls.some(([input])=>Boolean(input.cursor))).toBe(true)
   expect(Number(host.querySelector<HTMLElement>('.recent-focus')!.dataset.capturedRecordCount)).toBe(720)
   healthy()
 },60000)
