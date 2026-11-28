@@ -65,7 +65,8 @@ it('compiled CLI discovers original App presentation metadata, preserves unknown
   expect(JSON.parse(inspect.stdout).result.adapters).toEqual([
     { adapterId: 'feishu', label: 'Lark', authored: null, visible: true },
     { adapterId: 'discord', label: 'Discord', authored: null, visible: true },
-    { adapterId: 'telegram', label: 'Telegram', authored: null, visible: true }])
+    { adapterId: 'telegram', label: 'Telegram', authored: null, visible: true },
+    { adapterId: 'slack', label: 'Slack', authored: null, visible: true }])
   await f.owner.update(current => ({ ...current, appearance: { ...current.appearance, channelHeaderVisibility: { 'vendor.future': false } } }))
   const before = structuredClone(f.current())
   const save = await f.cli({ expected: null, visible: false }, 'feishu')

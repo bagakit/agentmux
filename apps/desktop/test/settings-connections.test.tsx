@@ -72,7 +72,7 @@ describe('Conversation Channels settings', () => {
   it('catalog: every navigation projection has the same conversation channel contributions without authorization guesses', async () => {
     const groups = settingsNavGroups(''), connections = groups.find(group => group.id === 'conversation-channels')
     expect(groups.find(group => group.id === 'cluster')?.items.map(item => item.id), 'Cluster groups Node publication, Host connections and Remote work').toEqual(['network-node', 'hosts', 'remote-execution'])
-    expect(connections?.items.map(item => item.id), 'Conversation Channels owns only the in-app and external conversations').toEqual(['inapp-conversation', 'lark', 'discord', 'telegram'])
+    expect(connections?.items.map(item => item.id), 'Conversation Channels owns only the in-app and external conversations').toEqual(['inapp-conversation', 'lark', 'discord', 'telegram', 'slack'])
     expect(hostsSettingsModule.title).toBe('Mesh')
     expect(groups.find(group => group.id === 'cluster')?.title).toBe('Cluster')
     expect(groups.find(group => group.id === 'preferences')?.items.slice(0, 2).map(item => item.id)).toEqual(['profile', 'mobile'])
@@ -94,7 +94,7 @@ describe('Conversation Channels settings', () => {
     expect(dom.container.querySelector('[aria-labelledby="settings-overview-preferences"] [data-settings-section="mobile"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-settings-section="network-node"] .settings-overview__entry-label')?.textContent).toBe('Node')
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-conversation-channels"] [data-settings-section]')]
-      .map(node => node.dataset.settingsSection)).toEqual(['inapp-conversation', 'lark', 'discord', 'telegram'])
+      .map(node => node.dataset.settingsSection)).toEqual(['inapp-conversation', 'lark', 'discord', 'telegram', 'slack'])
     expect([...dom.container.querySelectorAll<HTMLElement>('[aria-labelledby="settings-overview-cluster"] [data-settings-section]')]
       .map(node => node.dataset.settingsSection)).toEqual(['network-node', 'hosts', 'remote-execution'])
     expect(dom.container.querySelectorAll('[data-settings-pane]')).toHaveLength(0)
