@@ -9,7 +9,8 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:portable": "node --test test/portable-host-materializer.node-test.mjs test/portable-host-peers.node-test.mjs"
   },
   "dependencies": {
     "@agentmux/cadence": "workspace:*",
