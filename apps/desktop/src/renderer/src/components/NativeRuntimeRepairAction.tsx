@@ -40,18 +40,22 @@ export function NativeRuntimeRepairAction({ tabId, regionId, agentSessionId, rec
 
   const detail = error ?? (unavailable ? view.detail : operation?.detail)
   return <div className="session-recovery-actions" data-native-runtime-repair>
-    <Button type="button" disabled={busy} onClick={() => void act()}>
-      {busy ? inspect ? 'Checking…' : 'Preparing repair…' : inspect ? 'Check Runtime repair'
-        : unavailable ? 'Select migration review…' : 'Repair local Runtime…'}
-    </Button>
-    {view.state !== 'operation' && view.sourceSchema !== undefined ? <span>Runtime state schema {view.sourceSchema}</span> : null}
+    <span className="session-recovery-actions__runtime">
+      <Button type="button" disabled={busy} onClick={() => void act()}>
+        {busy ? inspect ? 'Checking…' : 'Preparing repair…' : inspect ? 'Check Runtime repair'
+          : unavailable ? 'Select migration review…' : 'Repair local Runtime…'}
+      </Button>
+      {view.state !== 'operation' && view.sourceSchema !== undefined ? <span>Runtime state schema {view.sourceSchema}</span> : null}
+    </span>
     {error && view.state === 'available' ? <Button type="button" disabled={busy} onClick={() => void act(true)}>Select migration review…</Button> : null}
-    {operation ? <span role="status">
-      {operation.native === 'committed' ? 'Runtime repaired.' : operation.native === 'unchanged'
-        ? 'Repair did not change the original Runtime.' : 'Runtime repair result is unconfirmed.'}{' '}
-      {operation.ui === 'unknown' && operation.native === 'committed' ? 'Workspace recovery is unconfirmed. ' : ''}
-      <code>{operation.operationId}</code>
-    </span> : null}
-    {detail ? <p role="status">{detail}</p> : null}
+    {operation || detail ? <div className="session-recovery-actions__notice session-recovery-actions__runtime-detail" role="status">
+      {operation ? <>
+        {operation.native === 'committed' ? 'Runtime repaired.' : operation.native === 'unchanged'
+          ? 'Repair did not change the original Runtime.' : 'Runtime repair result is unconfirmed.'}{' '}
+        {operation.ui === 'unknown' && operation.native === 'committed' ? 'Workspace recovery is unconfirmed. ' : ''}
+        <code>{operation.operationId}</code>
+      </> : null}
+      {detail ? <div>{detail}</div> : null}
+    </div> : null}
   </div>
 }
