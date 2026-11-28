@@ -316,7 +316,8 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isFolderWorkspace, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget, type WorkspaceFolderCheck } from '../../shared/contracts'
+import { applyWorkspacePathRebind } from './lib/workspace-path-recovery'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
@@ -7364,6 +7365,35 @@ function documentMutationTail(workspaceId: string, path: string) {
 }
 
 let sourceFilesWorkbench: ReturnType<typeof createSourceFilesWorkbench> | undefined
+export async function chooseWorkspaceDirectory(workspaceId: string, document?: WorkbenchWindowDocument): Promise<boolean> {
+  const updated = await api.workspaces.rebindLocalFolder(workspaceId, document)
+  const state = useAppStore.getState()
+  if (!updated || !state.config) return false
+  state.setConfig(applyWorkspacePathRebind(state.config, updated))
+  return true
+}
+
+const folderChecks = new Map<string, Promise<WorkspaceFolderCheck>>()
+function checkWorkspaceFolder(workspaceId: string): Promise<WorkspaceFolderCheck> {
+  const state = useAppStore.getState()
+  const choice = state.workbenchSpaceSelection
+  const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
+  if (!workspace || workspace.hostId !== 'local' || !isFolderWorkspace(workspace) || isScratchWorkspaceId(workspace.id) ||
+      choice?.workspaceId === workspaceId && choice.sourceRuntimeId) return Promise.resolve({ status: 'current' })
+  const pending = folderChecks.get(workspaceId)
+  if (pending) return pending
+  const check = api.workspaces.checkLocalFolder(workspaceId).then(result => {
+    const current = useAppStore.getState()
+    if (!current.config || !configValuesEqual(workspace, current.config.workspaces.find(item => item.id === workspaceId))) return { status: 'current' } as const
+    if (result.status !== 'unconfirmed' && result.workspace && !configValuesEqual(workspace, result.workspace)) {
+      current.setConfig(applyWorkspacePathRebind(current.config, result.workspace))
+    }
+    return result
+  }).finally(() => { folderChecks.delete(workspaceId) })
+  folderChecks.set(workspaceId, check)
+  return check
+}
+
 function sourceFilesWorkbenchOwner(): ReturnType<typeof createSourceFilesWorkbench> {
   return sourceFilesWorkbench ??= createSourceFilesWorkbench({
     api: api.sourceFiles,
@@ -7719,7 +7749,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   sourceFilesInputs: emptySourceFilesInputs(),
   sshFileTargets: {},
   legacyMainNoteReferences: {},
-  resolveFilesSource: workspaceId => sourceFilesWorkbenchOwner().resolve(workspaceId),
+  resolveFilesSource: async workspaceId => {
+    const checked = await checkWorkspaceFolder(workspaceId)
+    return checked.status === 'unconfirmed' ? { status: 'unconfirmed', issue: { code: 'SPACE_DIRECTORY_CHANGED', message: checked.message } }
+      : sourceFilesWorkbenchOwner().resolve(workspaceId)
+  },
   selectCurrentFilesSource: async workspaceId => {
     const before = get().sourceFilesInputs.selections[workspaceId]
     const result = await sourceFilesWorkbenchOwner().selectCurrentSource(workspaceId)
@@ -8757,6 +8791,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         layouts: { ...current.layouts, [id]: createWorkspaceLayout(newTabGroupId()) }
       }))
     }
+    void checkWorkspaceFolder(id).catch(error => get().reportError(error))
   },
   activateWorkspaceSelection(result, reveal = true) {
     if (reveal && get().retainedSpatialFocus !== null) set({ retainedSpatialFocus: null })

@@ -137,6 +137,11 @@ const workspaceSchema = z
     kind: z.enum(WORKSPACE_KINDS),
     repoPath: z.string().min(1).optional(),
     branch: z.string().min(1).optional(),
+    folderIdentity: z.object({
+      volume: z.tuple([z.number().int().min(-2147483648).max(2147483647), z.number().int().min(-2147483648).max(2147483647)]),
+      inode: z.string().regex(/^\d{1,20}$/u),
+      birthTime: z.string().regex(/^-?\d{1,20}\.\d{9}$/u)
+    }).strict().optional(),
     closeout: z.object({ targetWorkspaceId: z.string().min(1), operationId: z.string().min(1),
       cleanup: z.literal('pending'), reason: z.string().min(1),
       retention: z.enum(['uncommitted-changes', 'git-failed', 'record-not-withdrawn']).optional() }).strict().optional()

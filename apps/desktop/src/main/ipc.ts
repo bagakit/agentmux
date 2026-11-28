@@ -355,6 +355,7 @@ import { createSpaceZoneResource } from './space-zone-resources.js'
 import type { SpaceZoneResourceInput } from '../shared/space-addresses.js'
 import { sessionSnapshotPayload } from './session-snapshot-payload.js'
 import { rebindLocalFolder } from './workspace-rebind.js'
+import { checkLocalFolder } from './workspace-folder-location.js'
 import { executeSettingsWorkspaceAddControl, registerWorkspace } from './settings-workspace-add-control.js'
 import { GitService } from './git-service.js'
 import { GhService } from './gh-service.js'
@@ -1251,6 +1252,7 @@ export async function registerIpc(args: {
     })
     return result.workspace
   })
+  handle('workspaces:checkLocalFolder', (workspaceId: string) => checkLocalFolder(workspaceId, configOwner))
   handle('workspaces:add', async (input: CreateWorkspaceInput) =>
     (await registerWorkspace(input, configOwner, id => args.runtime.executionHost(id))).workspace)
   handle('workspaces:addFromFile', async (location: FileActionLocation, input: CreateWorkspaceInput) => {

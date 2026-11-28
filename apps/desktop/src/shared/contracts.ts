@@ -161,6 +161,12 @@ export function assertUnreachableWorkspaceKind(kind: never): never {
   throw new Error(`Unhandled workspace kind: ${JSON.stringify(kind)}`)
 }
 
+export type LocalFolderIdentity = { volume: [number, number]; inode: string; birthTime: string }
+export type WorkspaceFolderCheck =
+  | { status: 'current'; workspace?: WorkspaceRecord }
+  | { status: 'updated'; workspace: WorkspaceRecord }
+  | { status: 'unconfirmed'; message: string }
+
 export type WorkspaceRecord = {
   id: string
   name: string
@@ -169,6 +175,8 @@ export type WorkspaceRecord = {
   kind: WorkspaceKind
   repoPath?: string
   branch?: string
+  /** Physical directory witness captured by the local configuration owner. */
+  folderIdentity?: LocalFolderIdentity
   /** Original execution/file resource retained after its workface is closed. */
   closeout?: { targetWorkspaceId: string; operationId: string; cleanup: 'pending'; reason: string; retention?: WorktreeRetention }
 }
@@ -1926,6 +1934,7 @@ export type AgentMuxDesktopApi = {
     chooseLocalFolder(document?: WorkbenchWindowDocument): Promise<WorkspaceRecord | null>
     /** Pick a replacement directory while preserving the existing Workspace identity. */
     rebindLocalFolder(workspaceId: string, document?: WorkbenchWindowDocument): Promise<WorkspaceRecord | null>
+    checkLocalFolder(workspaceId: string): Promise<WorkspaceFolderCheck>
     add(input: CreateWorkspaceInput): Promise<WorkspaceRecord>
     addFromFile(location: import('./source-files').FileActionLocation, expected: CreateWorkspaceInput): Promise<WorkspaceRecord>
     listBranches(workspaceId: string): Promise<WorkspaceBranchesSnapshot>

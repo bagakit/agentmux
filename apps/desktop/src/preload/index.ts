@@ -304,6 +304,7 @@ const api: AgentMuxPreloadApi = {
     appearance: (id: string) => ipcRenderer.invoke('workspaces:appearance', id),
     chooseLocalFolder: document => ipcRenderer.invoke('workspaces:chooseLocalFolder', document),
     rebindLocalFolder: (workspaceId, document) => ipcRenderer.invoke('workspaces:rebindLocalFolder', workspaceId, document),
+    checkLocalFolder: workspaceId => ipcRenderer.invoke('workspaces:checkLocalFolder', workspaceId),
     add: input => ipcRenderer.invoke('workspaces:add', input),
     addFromFile: (location, expected) => ipcRenderer.invoke('workspaces:addFromFile', location, expected),
     listBranches: (workspaceId: string) => ipcRenderer.invoke('workspaces:listBranches', workspaceId),

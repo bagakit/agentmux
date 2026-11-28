@@ -1,13 +1,16 @@
 import { mintObjectId } from '@agentmux/core/object-id'
+import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import type {
   AgentMuxControlSettingsWorkspaceAddRequest,
   AgentMuxControlResult
 } from '@agentmux/core'
-import type { WorkspaceRecord } from '../shared/contracts.js'
+import { isFolderWorkspace, isScratchWorkspaceId, type WorkspaceRecord } from '../shared/contracts.js'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import { createWorkspaceInputSchema } from './config-store.js'
 import type { ConfigOwner } from './config-owner.js'
-import { insertOrGetWorkspace } from './workspace-location.js'
+import { findWorkspaceByLocation, insertOrGetWorkspace } from './workspace-location.js'
+import { localFolderLocation, observeLocalFolder } from './workspace-folder-location.js'
+import { configValuesEqual } from '../shared/config-edit.js'
 
 function invalid(message: string): never {
   throw Object.assign(new Error(message), { code: 'INVALID_SETTING_VALUE' })
@@ -25,6 +28,7 @@ export async function registerWorkspace(
     invalid(`Invalid project: ${issues.join('; ')}.`)
   }
   const input = parsed.data
+  const location = input.hostId === 'local' ? await observeLocalFolder(input.path) : undefined
   let selectedId: string | undefined
   let changed = false
   const saved = await owner.update(current => {
@@ -36,12 +40,27 @@ export async function registerWorkspace(
     } catch {
       invalid(`Host “${input.hostId}” is unavailable. Review Hosts settings before adding this project.`)
     }
+    if (location) {
+      const atPath = findWorkspaceByLocation(current.workspaces, input.hostId, location.path)
+      if (atPath?.folderIdentity && !configValuesEqual(atPath.folderIdentity, location.folderIdentity)) {
+        invalid('This registered path now points to a different folder. Choose a new folder from the original Workspace to change its directory.')
+      }
+      const original = atPath ?? current.workspaces.find(workspace => workspace.hostId === input.hostId && !workspace.closeout &&
+        configValuesEqual(workspace.folderIdentity, location.folderIdentity))
+      if (original && isFolderWorkspace(original) && !isScratchWorkspaceId(original.id) && original.id !== NOTES_WORKSPACE_ID) {
+        const updated = localFolderLocation(original, location.path, location)
+        selectedId = updated.id
+        changed = !configValuesEqual(original, updated)
+        return changed ? { ...current, workspaces: current.workspaces.map(workspace => workspace.id === updated.id ? updated : workspace) } : current
+      }
+    }
     const insertion = insertOrGetWorkspace(current, {
       id: mintObjectId(),
       name: input.name?.trim() || input.path.split(/[\\/]/).filter(Boolean).pop() || input.path,
       hostId: input.hostId,
-      path: input.path,
-      kind: 'folder'
+      path: location?.path ?? input.path,
+      kind: 'folder',
+      ...(location ? { folderIdentity: location.folderIdentity } : {})
     })
     selectedId = insertion.workspace.id
     changed = insertion.inserted
@@ -57,6 +76,6 @@ export async function executeSettingsWorkspaceAddControl(
   owner: ConfigOwner,
   executionHost: (hostId: string) => unknown
 ): Promise<Extract<AgentMuxControlResult, { operation: 'settings.workspaces.add' }>> {
-  const { workspace: { id, ...value }, changed } = await registerWorkspace(request.input, owner, executionHost)
+  const { workspace: { id, folderIdentity: _physicalIdentity, ...value }, changed } = await registerWorkspace(request.input, owner, executionHost)
   return { operation: request.operation, item: { id, value }, changed }
 }

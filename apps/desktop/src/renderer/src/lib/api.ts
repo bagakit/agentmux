@@ -587,6 +587,7 @@ const mockApi: AgentMuxDesktopApi = {
     appearance: async () => ({ kind: 'directory', icon: null }),
     chooseLocalFolder: async () => null,
     rebindLocalFolder: async () => null,
+    checkLocalFolder: async () => ({ status: 'current' }),
     addFromFile: async (location, expected) => {
       if (location.kind === 'source') throw new Error('The original Source Files owner is unavailable in this preview.')
       const owner = mockConfig.workspaces.find(item => item.id === location.workspaceId)

@@ -13,6 +13,9 @@
 #include <unistd.h>
 
 #if defined(__APPLE__)
+#include <sys/fsgetpath.h>
+#include <sys/mount.h>
+#include <sys/param.h>
 #include <sys/stdio.h>
 #endif
 
@@ -33,6 +36,44 @@ static unsigned long long parse_identity(const char *value, const char *label) {
   }
   return parsed;
 }
+
+#if defined(__APPLE__)
+static int parse_volume_id(const char *value) {
+  char *end = NULL;
+  errno = 0;
+  long parsed = strtol(value, &end, 10);
+  if (errno || end == value || *end || parsed < INT32_MIN || parsed > INT32_MAX) {
+    errno = EINVAL;
+    fail_with_errno("parse-directory-volume");
+  }
+  return (int)parsed;
+}
+
+static void directory_location(int argc, char **argv) {
+  char path[MAXPATHLEN];
+  if (argc == 3) {
+    if (!realpath(argv[2], path)) fail_with_errno("resolve-directory");
+  } else if (argc == 5) {
+    fsid_t volume = {{parse_volume_id(argv[2]), parse_volume_id(argv[3])}};
+    if (fsgetpath(path, sizeof(path), &volume, parse_identity(argv[4], "directory inode")) < 0) {
+      fail_with_errno("locate-directory");
+    }
+  } else {
+    errno = EINVAL;
+    fail_with_errno("directory-location-arguments");
+  }
+  int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) fail_with_errno("open-directory-location");
+  struct stat info;
+  struct statfs volume;
+  if (fstat(fd, &info) || fstatfs(fd, &volume) || fcntl(fd, F_GETPATH, path) < 0) {
+    fail_with_errno("observe-directory-location");
+  }
+  printf("%d %d %llu %lld.%09ld\n%s", volume.f_fsid.val[0], volume.f_fsid.val[1],
+    (unsigned long long)info.st_ino, (long long)info.st_birthtimespec.tv_sec, info.st_birthtimespec.tv_nsec, path);
+  close(fd);
+}
+#endif
 
 static void validate_relative_path(const char *relative_path) {
   if (relative_path[0] == '\0' || relative_path[0] == '/') {
@@ -463,6 +504,9 @@ static void file_publication(int object_fd, const char *object_path, char **argv
 #include "workspace-path.inc"
 
 int main(int argc, char **argv) {
+#if defined(__APPLE__)
+  if (argc > 1 && strcmp(argv[1], "--directory-location") == 0) { directory_location(argc, argv); return 0; }
+#endif
   if (workspace_path_operation(argc, argv)) return 0;
   if (workspace_file_operation(argc, argv)) return 0;
   const int alias_swap = argc > 1 && strcmp(argv[1], "--alias-swap") == 0;

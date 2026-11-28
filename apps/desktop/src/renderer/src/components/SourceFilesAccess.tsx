@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { WorkspaceRecord } from '../../../shared/contracts'
+import { isFolderWorkspace, isScratchWorkspaceId, type WorkspaceRecord } from '../../../shared/contracts'
 import type { FileReadResource } from '@agentmux/core/files'
 import { fileExplorerContains } from '../lib/file-explorer-scope'
 import type { SourceFilesResolution } from '../../../shared/source-files'
-import { useAppStore } from '../store'
+import { chooseWorkspaceDirectory, useAppStore } from '../store'
+import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import { SurfaceState } from './SurfaceState'
 
@@ -13,6 +14,7 @@ const Info = semanticIconComponent('status.info')
 /** Selection and retained requests live in UserState; Source facts remain with their original owner. */
 export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZone }: { workspace: WorkspaceRecord; visible: boolean; objectDirectory?: string | null; objectZone?: string | undefined }) {
   const displayPath = usePathDisplay()
+  const document = useWorkbenchWindowDocument() ?? undefined
   const input = useAppStore(state => objectDirectory ? undefined : state.sourceFilesInputs.selections[workspace.id])
   const workLocation = useAppStore(state => {
     if (objectDirectory) return null
@@ -53,6 +55,8 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
   const retainedFolders = objectDirectory ? [] : Object.entries(folderRequests).filter(([, request]) => request.workspace.id === workspace.id)
   const message = issue ?? (result?.status === 'selection-required' ? result.issue?.message : input?.issue ?? (result?.status === 'unconfirmed' ? result.issue.message : null))
   const registrationUnknown = input?.registration && input.registrationStatus !== 'confirmed'
+  const chooseOriginalPath = !registrationUnknown && workspace.hostId === 'local' && isFolderWorkspace(workspace) && !isScratchWorkspaceId(workspace.id) &&
+    result?.status === 'unconfirmed' && result.issue.code === 'SPACE_DIRECTORY_CHANGED'
   const registration = result?.status === 'registration-required' && !registrationUnknown ? result.registration : null
   if ((objectDirectory || input?.locator) && !message && !retained.length && !retainedCreations.length && !retainedFolders.length && !registrationUnknown) return null
   return <div className="file-operation-service" role="status">
@@ -73,8 +77,11 @@ export function SourceFilesAccess({ workspace, visible, objectDirectory, objectZ
         {registrationUnknown ? <p>Finding the folder now does not confirm the earlier registration.</p> : null}
         {message && result?.status !== 'registration-required' ? <button type="button" className="small-button" disabled={busy} onClick={() => {
           setBusy(true)
-          void useAppStore.getState().selectCurrentFilesSource(workspace.id).then(value => { setResult(value); setIssue(null) }, cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false))
-        }}>Choose current folder</button> : null}
+          const select = chooseOriginalPath ? chooseWorkspaceDirectory(workspace.id, document).then(changed =>
+            changed ? useAppStore.getState().resolveFilesSource(workspace.id) : result)
+            : useAppStore.getState().selectCurrentFilesSource(workspace.id)
+          void select.then(value => { setResult(value); setIssue(null) }, cause => setIssue(cause instanceof Error ? cause.message : String(cause))).finally(() => setBusy(false))
+        }}>{chooseOriginalPath ? 'Choose new folder' : 'Choose current folder'}</button> : null}
       </> } : undefined} /> : null}
     {result?.status === 'selection-required' ? <details className="file-location-choices">
       <summary>Choose working location <small>· {result.registrations.length} saved positions</small></summary>

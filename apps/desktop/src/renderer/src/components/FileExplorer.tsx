@@ -25,10 +25,9 @@ import { fileActionLocation, originalNativeFileResource, sourceFileNativeHost, s
 import { isFolderWorkspace, isScratchWorkspaceId } from '../../../shared/contracts'
 import { scratchTopicIdFromDirectoryName, scratchWorkspaceFilePath } from '@agentmux/host/mote-model'
 import { api } from '../lib/api'
-import { applyWorkspacePathRebind } from '../lib/workspace-path-recovery'
 import { getFileTypeIcon } from '../lib/file-type-icons'
 import { documentKey } from '../lib/workbench-tabs'
-import { fileNavigationSelection, useAppStore } from '../store'
+import { chooseWorkspaceDirectory, fileNavigationSelection, useAppStore } from '../store'
 import { useWorkspaceResource } from '../hooks/useWorkspaceResource'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { FileNameText } from './FileNameText'
@@ -447,7 +446,6 @@ export function FileExplorer({
   const fileHostId = locator ? sourceFileNativeHost({ target: locator.mount, resource: locator.resource }) : workspace?.hostId
   const scratchRoot = locator ? locator.resource.hostId === 'local' && locator.resource.zonePath === locator.resource.workspacePath : workspace?.hostId === 'local'
   const canRename = (id: string, node: TreeNode) => canRenameFileExplorerNode(locator?.resource.workspaceId ?? id, node, scratchRoot)
-  const setConfig = useAppStore((state) => state.setConfig)
   const activePaneId = useAppStore((state) => (
     workspaceId ? state.layouts[workspaceId]?.activeGroupId : undefined
   ))
@@ -906,12 +904,7 @@ export function FileExplorer({
     ) return
     setRelinking(true)
     try {
-      const updated = await api.workspaces.rebindLocalFolder(workspaceId, dialogDocument)
-      if (!updated) return
-      const current = useAppStore.getState().config
-      if (!current) return
-      setConfig(applyWorkspacePathRebind(current, updated))
-      await refreshExplorer()
+      if (await chooseWorkspaceDirectory(workspaceId, dialogDocument)) await refreshExplorer()
     } catch (error) {
       reportError(error)
     } finally {
@@ -1240,7 +1233,10 @@ export function FileExplorer({
               <strong>{rootPath ? 'Could not read this folder' : 'Could not read workspace'}</strong>
               <span>{tree.rootError}</span>
               <div className="tree-empty__actions">
-                <button className="small-button" onClick={() => void refreshExplorer()}>Retry</button>
+                <button className="small-button" onClick={() => {
+                  const check = workspaceId && !objectDirectory ? useAppStore.getState().resolveFilesSource(workspaceId) : Promise.resolve()
+                  void check.then(() => refreshExplorer()).catch(reportError)
+                }}>Retry</button>
                 {workspace?.hostId === 'local' && !isScratchWorkspaceId(workspace.id) && isFolderWorkspace(workspace) ? (
                   <button className="small-button" disabled={relinking} onClick={() => void rebindWorkspacePath()}>
                     {relinking ? <ThemeStatusLoadingIcon animation="spin" size={12} /> : <ThemeObjectFolderOpenIcon size={12} />}
