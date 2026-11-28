@@ -43,7 +43,7 @@ it('keeps the full map world while bounding production contexts and reads to the
   await dom.render(<AgentCollaborationMap request={{ kind: 'focus', subject, name: 'Scoped task' }} onViewInFocus={() => { throw Error("Reading cannot navigate") }} onOpen={() => { throw Error('Observation cannot navigate') }} />)
   const graph = () => document.querySelector<HTMLElement>('.collaboration-map')!
   await settleCollaborationCanvas(() => {
-    expect(graph()?.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('1 connections')
+    expect(graph()?.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('Connections: 1 loaded')
     expect(graph()?.querySelector('.focus-context[data-session-id="scoped-task"]')).not.toBeNull()
     expect(graph()?.querySelector('[aria-label="Reading sources"]')).toBeNull()
   })
@@ -60,7 +60,7 @@ it('keeps the full map world while bounding production contexts and reads to the
   await settleCollaborationCanvas(() => { expect(graph()?.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('482 Agents'); expect(graph().querySelector('[aria-label="Reading sources"]')).toBeNull(); expect(graph().textContent).not.toContain('Arranging map…') })
   expect(new Set(heavy.mock.calls.map(([session]) => session.id)).size).toBeLessThan(64)
   expect(graph().querySelectorAll('.focus-context').length).toBeLessThan(64)
-  expect(graph()?.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('1 connections')
+  expect(graph()?.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('Connections: 1 loaded')
   expect(originalLatestReads()).toHaveLength(1)
   expect(new Set(vi.mocked(api.sessions.messageEvents).mock.calls.map(([reference]) => reference.agentSessionId)).size).toBeLessThan(96)
   expect(api.sessions.readMessage).not.toHaveBeenCalled(); expect(api.sessions.dispatch).not.toHaveBeenCalled()

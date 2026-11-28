@@ -60,7 +60,7 @@ it('locates the exact Focus Agent in the shared map and keeps the complete world
   expect(vi.mocked(api.sessions.messageEvents).mock.calls.every(([subject]) => subject.agentSessionId === session.id)).toBe(true)
   await click('Locate Agent in map')
   await settleCollaborationCanvas(() => {
-    expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('1 connections')
+    expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('Connections: 1 loaded')
     expect(graph()?.querySelector('.focus-context[data-session-id="graph-peer"]')).not.toBeNull()
     expect(graph()?.querySelector('.focus-context[data-session-id="graph-isolated"]')).not.toBeNull()
   })
@@ -150,14 +150,40 @@ it('offers explicit source reading, keeps failure local and leaves healthy relat
 
 it('relation controls filter the actual canvas and inspector without changing input or Session state', async () => {
   await dom.render(createElement(Fixture)); await click('Locate Agent in map')
-  await act(async () => vi.waitFor(() => expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('1 connections')))
+  const sourceButton = () => document.querySelector('[aria-label="Map sources"]')!
+  const inspector = () => graph().querySelector<HTMLElement>('[aria-label="Agent relations"]')!
+  const relationButton = () => inspector().querySelector('.collaboration-relation[data-kind="communication"]')
+  const canvasEdges = () => graph().querySelectorAll('.collaboration-connections .collaboration-edge-group--communication')
+  await settleCollaborationCanvas(() => {
+    expect(sourceButton().getAttribute('title')).toContain('Connections: 1 loaded')
+    expect(relationButton()).not.toBeNull()
+    expect(canvasEdges()).not.toHaveLength(0)
+  })
   const original = useAppStore.getState().agentComposerDrafts
+  const reads = vi.mocked(api.sessions.messageEvents).mock.calls.length
+  const heading = graph().querySelector('.collaboration-inspector__heading h3')
+  const viewport = graph().querySelector<HTMLElement>('.react-flow__viewport')!
+  const transform = viewport.style.transform
   await act(async () => document.querySelector('.focus-toolbar [aria-label="Filter map relations"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
   const toggle = document.querySelector<HTMLElement>('.collaboration-filter-menu [data-kind="communication"]')!
   await act(async () => toggle.click())
-  expect(toggle.getAttribute('aria-checked')).toBe('false'); expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('0 connections')
-  await act(async () => toggle.click())
-  expect(document.querySelector('[aria-label="Map sources"]')?.getAttribute('title')).toContain('1 connections')
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  await settleCollaborationCanvas(() => expect(canvasEdges()).toHaveLength(0))
+  expect(sourceButton().getAttribute('title')).toContain('Connections: 1 loaded · 0 visible')
+  expect(inspector().textContent).toContain('1 loaded · 0 visible')
+  expect(inspector().textContent).not.toContain('No recorded relations')
+  expect(relationButton()).toBeNull()
+  await click('Map sources')
+  expect(graph().querySelector('.collaboration-inspector')?.textContent).toContain('Connections: 1 loaded · 0 visible')
+  const back = [...graph().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back to selection')!
+  await act(async () => back.click())
+  const clear = [...inspector().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Clear relation filters')!
+  await act(async () => clear.click())
+  await settleCollaborationCanvas(() => expect(canvasEdges()).not.toHaveLength(0))
+  expect(relationButton()).not.toBeNull()
+  expect(graph().querySelector('.collaboration-inspector__heading h3')).toBe(heading)
+  expect(viewport.style.transform).toBe(transform)
+  expect(vi.mocked(api.sessions.messageEvents).mock.calls).toHaveLength(reads)
   expect(useAppStore.getState().agentComposerDrafts).toBe(original); expect(open).not.toHaveBeenCalled()
 })
 

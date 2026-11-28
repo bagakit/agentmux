@@ -24,7 +24,7 @@ it('retains folded internal originals and original cross-area direction without 
   expect([...result.internal.values()].flat().concat(result.connections.flatMap(value => value.relations))).toHaveLength(records.length)
 })
 it('applies kind filtering before folding so internal counts and grouped originals obey the same visible set', () => {
-  const filtered = visibleCollaboration(records, new Set(['a', 'b', 'c', 'd']), new Set(['creation']))
+  const filtered = visibleCollaboration(records, new Set(['creation']))
   const result = collaborationConnections(areas, filtered, new Set(['mote']))
   expect(result.internal.get('mote')).toEqual([records[1]]); expect(result.connections).toEqual([])
   const expanded = collaborationConnections(areas, filtered, new Set())

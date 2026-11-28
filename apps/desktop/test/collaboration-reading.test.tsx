@@ -7,7 +7,7 @@ import type { RuntimeEvent, SessionHistoryReference } from '../src/shared/contra
 import { api } from '../src/renderer/src/lib/api'
 import { useCollaborationReading } from '../src/renderer/src/lib/use-collaboration-reading'
 import { COLLABORATION_ACTIVITY_MS } from '../src/renderer/src/lib/collaboration-map-presentation'
-import { collaborationSubjectKey, createCollaborationProjector, projectCollaboration, visibleCollaboration, type CollaborationReading } from '../src/renderer/src/lib/agent-collaboration'
+import { collaborationSubjectKey, createCollaborationProjector, projectCollaboration, collaborationRelationsInScope, visibleCollaboration, type CollaborationReading } from '../src/renderer/src/lib/agent-collaboration'
 
 type EventOptions = Omit<AgentMuxRpcParams<'message.events'>, 'hostId' | 'participantSessionId'>
 type EventPage = AgentMuxRpcResult<'message.events'>
@@ -259,11 +259,12 @@ it('keeps same MID in different incarnations separate and keeps different Hosts 
 
 it('preserves all evidence for overlapping area and direct Focus filters without creating new identities', () => {
   const projected = projectCollaboration([source(reader, [event(1), event(2, 'second'), event(3, 'other', 'unrelated', 'peer')])], new Map())
-  const allKinds = new Set(['communication'] as const), member = collaborationSubjectKey(reader)
-  const areaA = visibleCollaboration(projected.relations, new Set([member]), allKinds)
-  const areaB = visibleCollaboration(projected.relations, new Set([member, collaborationSubjectKey(peer)]), allKinds, member)
-  expect(areaA).toHaveLength(1); expect(areaB).toHaveLength(1); expect(areaA[0]).toBe(areaB[0]); expect(areaA[0]!.evidence).toHaveLength(2)
-  expect(visibleCollaboration(projected.relations, new Set(), new Set(), member)).toEqual([])
+  const member = collaborationSubjectKey(reader)
+  const area = collaborationRelationsInScope(projected.relations, new Set([member]))
+  const visible = visibleCollaboration(area, new Set(['communication']))
+  expect(area).toHaveLength(1); expect(visible).toHaveLength(1); expect(visible[0]).toBe(area[0]); expect(area[0]!.evidence).toHaveLength(2)
+  expect(visibleCollaboration(area, new Set())).toEqual([])
+  expect(area[0]!.evidence).toHaveLength(2)
 })
 
 it('keeps foreign Runtime creation provenance unresolved instead of impersonating a Desktop Host route', () => {
