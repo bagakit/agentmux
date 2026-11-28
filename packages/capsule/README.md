@@ -5,9 +5,8 @@ a stable ID and its own fixed loopback port, so you and the Agent can open the s
 address after an app restart, a Host restart or a process crash. Pages are either
 copied into a managed, versioned store or served from an existing directory, and
 can be shown in AgentMux's Browser, where a person can answer questions the page
-asks. Agents and scripts use it through `amux capsule`
-([capsule guide](../core/guides/modules/capsule.md)); product behavior is defined
-in the [Capsule PRD](../../docs/design/behavior/local-page-hosting.md).
+asks. When Core is installed, `amux capsule --skill` explains how to create,
+open and recover a page from the command line.
 
 The package has no Core, Electron, React or Agent runtime dependency. Its portable
 entry exports domain contracts and strict wire parsers; `@agentmux/capsule/node`

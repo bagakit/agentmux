@@ -1,20 +1,14 @@
 # AgentMux system guides
 
-These Markdown files are the source of the system instructions read by people and by
-`amux`. They ship with Core and apply independently of any project's Agent instructions.
+These instructions ship with Core. A person can read the source here or ask the installed `amux` for the same guidance. They apply independently of any project's Agent instructions.
 
-- [Start here](index.md): identity, progressive discovery and the module directory.
-- [Agent Sessions](modules/agent.md), [A2A messages](modules/message.md),
-  [spaces](modules/space.md), [Browser](modules/browser.md), [Goals](modules/goal.md),
-  [Capsule pages](modules/capsule.md)
-  and the other files in [modules/](modules/) are exposed by `amux MODULE --skill`.
-- [actions/](actions/) contains longer instructions attached to the relevant help or manual,
-  including [Browser programs](actions/browser-run.md), [Agent opening](actions/agent-open.md)
-  and its [remote execution workflow](actions/remote-execution.md), and the [PMO manual](actions/mote-pmo.md).
-- [shared/](shared/) holds text with more than one real consumer, including the
-  [communication contract](shared/messaging/contract.md), short
-  [entry](shared/messaging/entry.md) and [reminder](shared/messaging/reminder.md), and
-  [Goal responsibilities](shared/goal/contract.md).
+| Task | What to read |
+| --- | --- |
+| Find the right module | `amux --skill` or the [module directory](index.md) |
+| Use a module | `amux MODULE --skill` or [modules/](modules/). Start with [Sessions](modules/agent.md), [messages](modules/message.md), [spaces](modules/space.md), [Browser](modules/browser.md), [Goals](modules/goal.md) or [Capsules](modules/capsule.md). |
+| Check a command's arguments | Run the specific command with `--help` in the target installation. |
+| Follow a longer procedure | [Browser programs](actions/browser-run.md), [opening an Agent](actions/agent-open.md), [remote execution](actions/remote-execution.md) or the [PMO manual](actions/mote-pmo.md) in [actions/](actions/). |
+| Trace reused instructions | [shared/](shared/) holds the [communication contract](shared/messaging/contract.md), its [entry](shared/messaging/entry.md) and [reminder](shared/messaging/reminder.md), and [Goal responsibilities](shared/goal/contract.md). |
 
 ## Maintaining system guides
 

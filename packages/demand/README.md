@@ -1,16 +1,11 @@
 # `@agentmux/demand`
 
-`@agentmux/demand` is the host-neutral filesystem fact store for AgentMux demands.
-It has no Electron, React, Desktop, Core, or Runtime dependency. Callers always pass
-an explicit directory; the package never treats the current working directory as a
-store root.
-The calling application chooses the store root (the Host uses `demands/` beside
-its configuration file) and passes it explicitly.
+Store demands and Goals on the filesystem from a Node.js 24+ application. Pass the store directory explicitly. Opening a store never infers a directory from the current working directory or requires Core, Desktop or a running Agent.
 
 ```ts
 import { openDemandStore } from '@agentmux/demand'
 
-const store = openDemandStore({ root: demandDataDirectory })
+const store = openDemandStore({ root: '/absolute/path/to/demands' })
 const receipt = await store.create({ title: 'Ship the editor', sessionIds: [] })
 await store.linkSession(receipt.demand.id, 'session-id')
 await store.addDecision(receipt.demand.id, {
@@ -20,6 +15,8 @@ await store.addDecision(receipt.demand.id, {
   actorId: null,
 })
 ```
+
+## Storage and durability
 
 The store is `<root>/store.json` with schema `agentmux.demand-store.v1`. Mutations
 use an in-process queue, a nonblocking kernel FD lock on a permanent
@@ -44,12 +41,17 @@ outcome is unknown is never replayed automatically: reread the same Goal and, wh
 the call carries one, the same operation before deciding. The Goal's body,
 relations, revision and operation identity are kept.
 
+## Command line
+
 The standalone `agentmux-demand` binary reads the same API. Pass `--root` (or set
 `AGENTMUX_DEMAND_ROOT`). `agentmux-demand help` prints the current verbs, options
 and safety requirements such as `delete --confirm delete`; the parser is
-[`src/cli.ts`](src/cli.ts).
+exported as `@agentmux/demand/cli`. See the [package exports](package.json).
+
 On `create`, the store assigns the ID and returns it as `demand.id` in the JSON
 response. Pass that ID to commands such as `show --id` and `update --id`.
+
+## Goal confirmation and acceptance
 
 Goals use the same durable owner. Agents submit `proposeAlignment(id, proposal)`
 and `proposeGrounding(id, proposal)`, or CLI `propose-alignment` / `propose-grounding`
@@ -69,8 +71,12 @@ A locatable evidence reference does not claim that the owner verified its conten
 Browser clients consume the pure types, parsers and readiness helpers from
 `@agentmux/demand/goals`; this subpath has no filesystem or UI dependency.
 
-The existing `sessionIds`, `assigneeSessionIds` and `supervisorSessionId` relation
-fields also accept a Source-qualified reference from `@agentmux/demand/relations`:
+## Session references
+
+The `sessionIds`, `assigneeSessionIds` and `supervisorSessionId` relation
+fields also accept a Source-qualified reference from `@agentmux/demand/relations`.
+Continuing with the store and receipt above, use the original admission and
+execution identities in place of the sample values.
 
 ```ts
 const member = {
@@ -81,7 +87,8 @@ const member = {
   },
   execution: { runtimeId: 'execution-runtime', agentSessionId: 'session-id' },
 } as const
-await store.update(goalId, { assigneeSessionIds: [member] })
+const current = await store.linkSession(receipt.demand.id, member)
+await store.update(current.demand.id, { assigneeSessionIds: [member] })
 ```
 
 An association uses `admission.kind: 'association'` and its original Source
@@ -114,5 +121,4 @@ keeps message transmission, input delivery and Run state.
 Store methods follow the same pattern: `prepareDelegation`, `preparePatrol`
 and `prepareDispatch` freeze an intent before Core is asked to send anything,
 and the matching `mark…Attempt`, `record…` and `inspect…` methods keep each
-attempt and its outcome. Behavior is defined in
-[Goals behavior](../../docs/design/behavior/goals.md).
+attempt and its outcome. A prepared intent alone does not establish delivery.

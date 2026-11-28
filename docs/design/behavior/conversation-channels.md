@@ -1,6 +1,6 @@
 # 外部对话渠道与群聊连接
 
-本文定义 Agent 对话与飞书、Discord 等外部聊天平台之间的行为合同：绑定身份、群入口与成员访问、共享范围与触发、双向交付、托管 Host 与凭据，以及群状态、诊断与恢复。Settings 中对应的模块组是 Conversation Channels（代码 group id `conversation-channels`）。对话原记录、来源、顺序与阅读归[对话模式 PRD](conversation-mode.md)；本页只定义已确认的产品约束，当前实现与消费者见[连接器能力归属](../../../packages/connectors/README.md#conversation-capability-ownership)。
+本文定义 Agent 对话与飞书、Discord 等外部聊天平台之间的行为合同：绑定身份、群入口与成员访问、共享范围与触发、双向交付、托管 Host 与凭据，以及群状态、诊断与恢复。Settings 中对应的模块组是 Conversation Channels（代码 group id `conversation-channels`）。对话原记录、来源、顺序与阅读归[对话模式 PRD](conversation-mode.md)；本页只定义已确认的产品约束，当前实现与消费者见[连接器的消费与验证](../../architecture/conversation.md#连接器的消费与验证)。
 
 [返回交互合同](../agentmux-desktop-interaction.md) · [同主题视觉](../presentation/conversation-mode.md#agent-群聊连接入口) · [对话模式 PRD](conversation-mode.md)
 

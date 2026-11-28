@@ -318,6 +318,8 @@ Core 当前经 [`CtxmuxRunAdapter.readRuntimeEndpoint`](../../packages/core/src/
 
 ## 8. 防回归测试
 
+修改成对的 xterm 发行物后，用[解析一致性测试](../../packages/core/test/terminal-semantics-parity.test.ts)比较浏览器产物与随包的 headless 入口，再用[独立安装测试](../../packages/core/test/package-consumer.integration.test.ts)核对脱离工作区补丁安装后的消费。输入向量和观察点见 [terminal-semantics](../../packages/terminal-semantics/README.md#verify-a-parser)。
+
 | 故障／风险 | 防回归测试 | 断言要点 |
 | --- | --- | --- |
 | 历史 Run 被误写输入 | `TerminalView.tsx` 的 `canControlRun` 门控（第 5.1 节） | 非 running 时输入、OSC 回复与 Resize 均不写回 |

@@ -1,8 +1,8 @@
 # 系统分层、身份与事实归属
 
-本文以当前已提交源码说明 Core、ctxmux 与客户端如何分工，以及接入时应向哪个 owner 读取事实。产品必须满足的约束归 [交互设计](../design/agentmux-desktop-interaction.md)；源码合同、工作树副本、安装包与实际运行能力分别核对。
+先按要接入的[模块](#从哪一层接入)找事实来源，再按[对象身份](#身份与位置分开)核对操作目标。涉及多端时，沿[执行与展示链路](#当前执行与展示链路)区分哪个进程执行、哪个客户端显示、断线后谁能回答原请求。
 
-对话模式的原生／captured／PTY 来源、共享呈现与 Desktop／Mobile 消费链见[对话机制与接线](conversation.md)；本页继续持有系统分层，不复制对话细则。
+本文说明源码分工。产品行为见[交互设计](../design/agentmux-desktop-interaction.md)，对话来源、阅读与投递见[对话机制与接线](conversation.md)。运行中的能力还需核对实际安装版本和服务回执。
 
 ## 从哪一层接入
 
@@ -10,10 +10,12 @@ AgentMux 的优先目标是可独立消费的本地 Agent Core；Desktop 是它�
 
 | 层或模块 | 持有的事实与职责 | 当前来源 |
 | --- | --- | --- |
-| ctxmux | 通用 Run、PTY、进程生命周期、ordered bytes、Replay、Gap 与 Attachment | [随包 artifact manifest](../../packages/core/vendor/ctxmux/darwin-arm64/manifest.json)、[Core 的唯一适配器](../../packages/core/src/ctxmux-run-adapter.ts) |
+| ctxmux | 通用 Run、PTY、进程生命周期、ordered bytes、Replay、Gap 与 Attachment | [各平台产物身份](../../packages/core/src/ctxmux-artifact-contract.json)、[Core 的唯一适配器](../../packages/core/src/ctxmux-run-adapter.ts) |
 | AgentMux Core | 持有 AgentSession、语义恢复、输入准入与回执，以及与前端无关的持久空间身份、拓扑与绑定。定义 Provider 契约并装配内置适配器 | [Client](../../packages/core/src/client.ts)、[Session Store](../../packages/core/src/agent-session-store.ts)、[Provider 契约](../../packages/core/src/agent-provider.ts)、[空间 owner](../../packages/core/src/spatial-state.ts) |
 | Provider | 解释各 Agent CLI 的原生协议，贡献启动与恢复计划、输入协议、Hook 归一化与原生历史能力 | [`@agentmux/providers` 实现](../../packages/providers/src/)、[Core 内置 Provider 装配](../../packages/core/src/providers/index.ts) |
 | `@agentmux/conversation` | 将已接受的来源记录投影为统一对话事件、关系与缺口。Core 负责来源读取和窗口管理，并调用同一投影 | [对话模块边界](conversation.md#语义流的模块边界) |
+| `@agentmux/identity` | 分配对象 ID、派生稳定身份与生成 capability token。ID 本身不授予权限 | [分配与派生](../../packages/identity/src/index.ts)、[Core 公共入口](../../packages/core/src/object-id.ts) |
+| `@agentmux/git` | Git 仓库操作、项目身份和共享类型。宿主负责选定资源和授权 | [公开入口](../../packages/git/src/index.ts)、[文件与 Git](files-and-git.md#git-仓库操作) |
 | `@agentmux/cadence` | Automation 的通用调度依赖 | [Cadence 包说明](../../packages/cadence/README.md) · [AgentMux 接入](#automation) |
 | 独立 Host | 在执行机器上准备和刷新 shell 环境，运行 Core 服务，并组合 Relay／设备、原文件／Note／Topic、Goal、后台安排及资源配置读取与观察 | [执行环境入口](../../apps/host/src/index.ts)、[Host 服务](../../apps/host/src/host.ts)、[人工输入与定时安排](conversation.md#人工输入与定时安排的交接)、[内容 owner](../../apps/host/src/content-owner.ts)、[平台服务](../../apps/host/src/macos-service.ts) |
 | Desktop Main | 宿主配置写入、原生文件适配／Git、Browser 与 Toolkit；连接原 Host 并通过 Core 公共 API 管理 Agent | [RuntimeController](../../apps/desktop/src/main/runtime-controller.ts)、[IPC 接线](../../apps/desktop/src/main/ipc.ts)、[ConfigOwner](../../apps/desktop/src/main/config-owner.ts) |
@@ -22,7 +24,7 @@ AgentMux 的优先目标是可独立消费的本地 Agent Core；Desktop 是它�
 | Core `spatial-layout` / `@agentmux/layout` | Core 持有分屏树结构、比例、几何寻址与布局 reducer 的纯代数；`@agentmux/layout` 仅重导出该公共能力，不另持有空间状态或 Session 生命周期 | [Core 代数](../../packages/core/src/spatial-layout.ts)、[重导出入口](../../packages/layout/src/index.ts) |
 | `@agentmux/demand` | Demand／Goal 的 durable 文件事实、关联、决策、目标确认和结果接受的状态 | [包说明](../../packages/demand/README.md)、[Store](../../packages/demand/src/demand-store.ts)、[Goal 类型与规则](../../packages/demand/src/goals.ts) |
 
-Core 通过 Provider 契约取得原生协议事实，通过 `CtxmuxRunAdapter` 取得通用 Run 事实。公共 API 使用 Core 定义的 Run 类型。包版本、平台、依赖与 artifact 身份见 [Core manifest](../../packages/core/package.json)、[Providers manifest](../../packages/providers/package.json) 和上表的 ctxmux manifest。具体分工见 [Provider 移植](../design/behavior/agent-capabilities-and-messaging.md#provider-能力对齐与移植边界)、[Session 恢复架构](agent-session-recovery.md)和[对话输入接线](conversation.md#输入与-mailbox)。
+Core 通过 Provider 契约取得原生协议事实，通过 `CtxmuxRunAdapter` 取得通用 Run 事实。公共 API 使用 Core 定义的 Run 类型。包版本、平台、依赖与 artifact 身份见 [Core manifest](../../packages/core/package.json)、[Providers manifest](../../packages/providers/package.json) 和上表的 ctxmux 产物清单。具体分工见 [Provider 移植](../design/behavior/agent-capabilities-and-messaging.md#provider-能力对齐与移植边界)、[Session 恢复架构](agent-session-recovery.md)和[对话输入接线](conversation.md#输入与-mailbox)。
 
 共享 UI 由 `ClientUiProvider` 接收显式平台适配器，注入剪贴板错误报告、overlay 目标、编辑器焦点登记及身份／图标呈现；文件打开、导航、图片 IO、发送／排队／中断与结构化回答沿组件 props 回到宿主。Desktop 的实际入口是 [`DesktopClientUiProvider`](../../apps/desktop/src/renderer/src/components/DesktopClientUiProvider.tsx) 和 [Renderer main](../../apps/desktop/src/renderer/src/main.tsx)。`client-ui` 不持有 Runtime client、Provider adapter、Session Store 或会话日志；Core 不依赖它、React 或 Electron，原事实 owner 与工作面焦点仍各归其层。
 

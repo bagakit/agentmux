@@ -513,6 +513,23 @@ Desktop 的 [`desktop-host`](../../apps/desktop/src/main/desktop-host.ts) 启动
 
 外部来源的弱读取各自使用 15 秒的观察窗，不给整段区间或整个启动套总时限：入站前文的每次只读资源读取（[durable-ingress.ts](../../packages/connectors/src/durable-ingress.ts)）、飞书 adapter 的每次读取观察与接收器握手（[adapters/feishu/index.ts](../../packages/connectors/src/adapters/feishu/index.ts) 的 `READ_OBSERVATION_MS`、`RECEIVER_HANDSHAKE_MS`）、Discord 的每页历史读取（[adapters/discord/history.ts](../../packages/connectors/src/adapters/discord/history.ts)）。观察窗到期只结束这一次观察；行为边界见[上下文与输入承载](../design/behavior/conversation-channels.md#上下文与输入承载)。
 
+### 连接器的消费与验证
+
+按消息经过的边界核对实现与测试。产品约束见[共同来源与双向交付](../design/behavior/conversation-channels.md#共同来源与双向交付)，接口与授权见 [Connection 协议](../specs/connection-protocol.md)，适配器支持范围见[连接器说明](../../packages/connectors/README.md#conversation-capability-ownership)。[Telegram 验证脚本](../../packages/connectors/scripts/verify-telegram-channel.mjs)覆盖本地协议、CLI 与 Settings，真实账号及平台呈现需单独验证。
+
+| 边界 | 实现与调用者 | 消费测试 |
+| --- | --- | --- |
+| 原生入站、作者与输入 | [Durable ingress](../../packages/connectors/src/durable-ingress.ts), Core input and the Binding/Grant owners | [Feishu post intake](../../packages/connectors/test/feishu-post-intake-consumer.test.ts), [Discord channel](../../packages/connectors/test/discord-channel.test.ts) |
+| 共享对话、来源资格与防回声 | [Publication content](../../packages/connectors/src/publication-content.ts) reads the Core conversation; [PublicationHost](../../packages/connectors/src/publication-host.ts) keeps each audience and effect | [Conversation completeness](../../packages/connectors/test/group-conversation-completeness-consumer.test.ts) |
+| 客户端资料展示 | [Channel metadata](../../packages/connectors/README.md#channel-display-metadata), the shared [profile hook](../../apps/desktop/src/renderer/src/lib/use-connector-room-name.ts) and [avatar component](../../packages/client-ui/src/components/ChannelProfileAvatar.tsx); each client owns its image policy | [Profile refresh](../../apps/desktop/test/connector-profile-refresh.test.tsx) |
+| 作者公开信息 | [Speaker projection](../../packages/connectors/src/publication-speaker.ts) and adapter rendering | [Human author](../../apps/host/test/author-profile-publication-consumer.test.ts), [A2A](../../packages/connectors/test/a2a-publication-consumer.test.ts) |
+| App 图片附件 | [Composer attachment producer](../../apps/desktop/src/renderer/src/lib/use-composer-attachments.ts), the Core input resource and [input image publication](../../packages/connectors/src/publication-input-images.ts) | [App image recovery](../../packages/core/test/vitest.input-image-recovery.config.mts), [input resource cases](../../apps/host/test/input-image-publication-consumer.test.ts) |
+| 已记录图片、文件与图表 | The recorded Core resource and [durable publication](../../packages/connectors/README.md#durable-publication); adapter upload and message receipts | [Recorded image](../../packages/connectors/test/recorded-image-publication-consumer.test.ts), [recorded file](../../packages/connectors/test/recorded-file-publication-consumer.test.ts) |
+| 问题、权限与反馈 | Core question and interaction responders with independent grants; adapter actions and the Outbox | [Question actions](../../packages/connectors/test/feishu-question-actions.test.ts), [permission actions](../../packages/connectors/test/feishu-permission-actions.test.ts), [query feedback](../../packages/connectors/test/feishu-query-feedback.test.ts) |
+| 答复指标与持久效果 | Source turn metrics, [reply metadata](../../packages/connectors/src/publication-reply-metadata.ts), the [Outbox](../../packages/connectors/README.md#durable-publication) | [Reply metadata](../../packages/connectors/test/publication-reply-metadata-consumer.test.ts), [reply footer](../../packages/connectors/test/feishu-reply-footer.test.ts), [worker](../../packages/connectors/test/publication-worker-consumer.test.ts) |
+
+两个 SDK 补丁只在采用工作区依赖配置时生效。[飞书补丁](../../patches/@larksuiteoapi__node-sdk@1.76.0.patch)保留等待 pong 的超时检测，[Discord 补丁](../../patches/@discordjs__ws@2.0.4.patch)为分片连接注入代理。独立安装连接器时需核对实际 SDK 行为。
+
 ### 公共消费者与证据范围
 
 [`AgentMuxRpcService`](../../packages/core/src/public-rpc-service.ts) 把 `agent.conversation.inspect`／checkpoint／changes／watch／release 接到统一的 Core owner；[Hosted 合同](../../packages/core/src/hosted-client-contract.ts)、本地 SDK 与 [CLI 命令树](../../packages/core/src/agentmux-cli-commands.ts) 消费同一类型与严格 codec。`agent.history` 与资源 API 保留各自的读取职责，GUI 不需要绕行 CLI。

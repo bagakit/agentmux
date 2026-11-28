@@ -1,15 +1,14 @@
 # Official schedules
 
-`@agentmux/official-schedules/catalog.json` is the official declarative Schedule plugin catalog.
-The default Host loads it from this package. The plugin ID `agentmux.builtins` is reserved
-for that bundled source. External releases use the same JSON format and their own unique
-plugin ID. See the [schedule guide](../core/guides/modules/schedule.md#discover-and-subscribe)
-for Host configuration and refresh.
+The default Host loads the built-in Schedule definitions from [catalog.json](catalog.json). To read the same catalog in a Node.js ESM application, import the [exported resource](package.json).
 
-Edit a definition in `definitions.json` and its task in `official-schedules.amux.prompt.md`.
-The existing AMUX compiler produces the exact prompts exposed by Core and the portable JSON.
-Run `node packages/core/scripts/generate-amux-protocols.mjs` from the workspace root to rebuild them.
-The resource package can be packed independently with `pnpm --filter @agentmux/official-schedules pack`.
+```js
+import catalog from '@agentmux/official-schedules/catalog.json' with { type: 'json' }
+
+for (const plugin of catalog) console.log(plugin.id, plugin.version)
+```
+
+The plugin ID `agentmux.builtins` is reserved for the bundled source. External releases use the same JSON format with their own unique plugin ID. In an AgentMux environment, use `amux schedule --skill` for Host configuration and refresh.
 
 RSI changes can advance the affected schedule's own version. Compare the old and proposed catalog
 definitions using the same bounded inputs. Retain both resource artifacts and their exact definition

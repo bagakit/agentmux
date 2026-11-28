@@ -16,6 +16,10 @@ The private LaunchServices verification in `package-macos.mjs` gives launch, the
 
 The App and standalone runtime Core reuse the dependency graph owner in `scripts/package-dependencies.mjs`, including physical peer contexts. The App's Core graph includes installed dependencies and the Linux x64 native optionals selected by the lockfile for portable extraction. Main roots keep their own installed dependency scope. The planner resolves roots and sibling slots before copying, preserves shared peer objects, and rejects a candidate whose graph cannot be represented correctly. Host-native execution evidence does not qualify another target's native dependencies.
 
+### Standalone Linux distribution
+
+To build the self-contained Linux x64 archive, build Core first. Then run `node scripts/linux-release/build.mjs --out DIR` from `packages/core`. The [release builder](../../packages/core/scripts/linux-release/build.mjs) produces a tarball and its SHA-256 file. Hand off the exact distribution paths in the CLI result's `artifacts` field. The CLI uses the [shared retention policy](../guides/macos-packaging.md#产物的自动收尾). Calling `buildLinuxRelease()` directly only writes the requested output. The [Core install guide](../../packages/core/README.md#免装-node-的-linux-x64-发布包) covers target requirements and startup.
+
 ## Package artifact lifetimes
 
 [The installer](../../apps/desktop/scripts/package-macos.mjs) creates an exclusive stage and records its object identity. On copy/signature/pre-cutover failure it reclaims that object only while the original signed source still matches its package, executable and signature seals. Cleanup observations do not qualify installation. Explicitly adopted stages and candidates retained after cutover or rollback remain available for continuation; diagnostics preserve the original operation result.

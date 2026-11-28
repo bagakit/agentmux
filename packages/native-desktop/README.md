@@ -1,6 +1,6 @@
 # AgentMux 原生层
 
-`@agentmux/native-desktop` 让 AgentMux 观察和操作 macOS：列出应用、窗口和显示器，读取窗口的辅助功能（AX）树，点击、输入、按键、滚动和拖拽，截取屏幕与窗口，读写剪贴板。系统能力由独立的 `AgentMux Native.app`（`dev.agentmux.native`）持有；本包提供不依赖 Electron 的 Node 客户端，以及与框架无关的页面 PNG 端口。宿主传入准确的应用路径，原生进程在第一次系统请求时才启动。它不持有 Agent Session、Run、PTY 或 Browser 导航。Agent 通过 `amux native` 使用这些能力，见 [`native` 指南](../core/guides/modules/native.md)。
+`@agentmux/native-desktop` 让 AgentMux 观察和操作 macOS：列出应用、窗口和显示器，读取窗口的辅助功能（AX）树，点击、输入、按键、滚动和拖拽，截取屏幕与窗口，读写剪贴板。系统能力由独立的 `AgentMux Native.app`（`dev.agentmux.native`）持有；本包提供不依赖 Electron 的 Node 客户端，以及与框架无关的页面 PNG 端口。宿主传入准确的应用路径，原生进程在第一次系统请求时才启动。它不持有 Agent Session、Run、PTY 或 Browser 导航。Agent 通过 `amux native` 使用这些能力，用法见 `amux native --skill`。
 
 ```ts
 import { NativeDesktop, capturePageImage } from '@agentmux/native-desktop'
@@ -38,12 +38,10 @@ const image = await capturePageImage({ capture: async () => ({ png: await origin
 - **截图像素与窗口列表同源。** macOS 14+ 的每次 `captureDisplays` 只枚举一次 `SCShareableContent`，所有显示器共用同一份按 `SCWindow.owningApplication.processID` 得到的过滤列表。included 只排除 helper；excluded 排除 helper 和准确的 `--parent-pid` host，包含 panel 与其他可捕获窗口，不误排其他 PID，也不需要先隐藏或淡出 host。窗口元数据仍只列 normal layer，并应用同一组 owner 过滤。macOS 12/13 的 CoreGraphics included 可正常抓取；excluded 遇到某块屏上有可见 host 时，该屏返回 `host_window_exclusion_unavailable`，不含 host 的屏仍可使用，绝不会把仍含 host 的 CoreGraphics 像素标成 excluded。窗口列表查询失败代表 host 可见性未知：excluded 在抓图前返回 `window_list_unavailable`，included 不受影响。
 - **阶段耗时可校验。** 原生顶层 `timing` 含 `contentMs`、`windowListMs`、`responseSerializationMs`、`totalMs`，每块屏（包括失败屏）含 `captureMs`、`pngMs`、`base64Ms`、`totalMs`，成功和失败阶段都记录实际耗时；Node 返回时补充 `lazyConnectionMs`、`socketReadMs`、`jsonParseMs`、`requestMs`、`validationMs`。已复用连接时 lazy 为 0，读取与解析分别测量实际 NDJSON 缓冲／UTF-8 解码和 `JSON.parse`／envelope 解码，不从 `requestMs` 派生。原生 `writeJSON` 只对完整响应做一次 JSON 编码，以一个结构标记替换写回实测序列化耗时，不为计时再次编码像素负载。顶层和逐屏 timing 都是闭合形状：只允许上述键，所有值必须是 0–150000 ms 的有限数值，缺失、额外键或损坏（包括字符串、嵌套对象、路径、草稿或像素）会以 `invalid_display_frames` 在任何 timing 展开或返回前拒绝。计时诊断不含像素、路径或草稿文本。
 
-PNG 使用与 Desktop 相同的上限：18 MiB、单边 16384 像素、总计 32M 像素，页面热路径上不重新编码。长期行为见[原生层行为合同](../../docs/design/behavior/native-desktop.md)。
+PNG 使用与 Desktop 相同的上限：18 MiB、单边 16384 像素、总计 32M 像素，页面热路径上不重新编码。
 
 ## 连接与构建
 
 `NativeConnection` 连接当前用户的私有 Unix socket，用一次性 token 并核对原生端的准确父进程完成认证。宿主自动连接时经 LaunchServices 启动应用；独立开发可以显式传 `executablePath`，没有任意命令或 shell 参数入口。
 
-构建原生层需要 macOS 上的 Xcode 或 Command Line Tools，以及 Swift 6 工具链（`macos/Package.swift` 声明 `swift-tools-version: 6.0`，最低部署目标 macOS 12）。`node scripts/build-macos.mjs --configuration debug --bare` 只构建开发用的裸程序；release 构建输出 `AgentMux Native.app`，两种 profile 互不替代。构建脚本只组装未签名的 app，签名由 Desktop 打包统一完成；构建回执只证明构建结果，不证明系统授权。开发与正式入口、签名身份见[原生层机制](../../docs/architecture/native-desktop.md)。
-
-验证分层、各命令能证明什么以及尚未完成的真机证据，见[原生层验证](../../docs/testing/native-desktop.md)。
+构建原生层需要 macOS 上的 Xcode 或 Command Line Tools，以及 Swift 6 工具链（`macos/Package.swift` 声明 `swift-tools-version: 6.0`，最低部署目标 macOS 12）。`node scripts/build-macos.mjs --configuration debug --bare` 只构建开发用的裸程序；release 构建输出 `AgentMux Native.app`，两种 profile 互不替代。构建脚本只组装未签名的 app，签名由 Desktop 打包统一完成；构建回执只证明构建结果，不证明系统授权。开发验证可参考[随包说明](macos/Verification/README.md)。真实权限与操作结果需在目标机器上用实际应用身份核对。

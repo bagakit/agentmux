@@ -1,17 +1,22 @@
 # @agentmux/diagnostic-evidence
 
-Portable TypeScript evidence contracts and bounded queries. No runtime dependencies, storage, collectors, UI, Node APIs or domain-specific payloads.
+Run bounded queries against an existing evidence source. This portable TypeScript package has no runtime dependencies. A service supplies a typed reader and shares a single query instance across requests.
 
 ```ts
 import { DiagnosticEvidenceQuery, type DiagnosticEvidenceReader }
   from '@agentmux/diagnostic-evidence'
+
+type Target = { domain: 'jobs', jobId: string }
+type Data = { stage: string }
+const query = new DiagnosticEvidenceQuery()
+
+export function inspectJob(reader: DiagnosticEvidenceReader<Target, Data>, jobId: string) {
+  return query.inspect({ domain: 'jobs', jobId }, reader, {
+    budget: { maxDepth: 0 }
+  })
+}
 ```
 
-Implement an ordinary typed reader over your existing owner and reuse one query per service. Supply explicit related targets/relations when original evidence supports them. Cancellation ends this observation; unresolved owner IO retains its in-flight slot. Original records, authority, safe projection, raw retention and domain semantics remain with their owners.
+Implement `reader.read(target, { signal, maxBytes })` against the original store. The reader controls access, safe projection and retention. Return the original record reference when available. Without a record, keep `recordRef` null. Supply `related` and `relations` only when the source supports those links.
 
-- [Protocol](../../docs/specs/diagnostic-evidence-protocol.md)
-- [Integration guide](../../docs/guides/diagnostic-evidence-integration.md)
-- [Design and ownership](../../docs/design/diagnostic-evidence.md)
-- [Public types](src/protocol.ts) and [query](src/query.ts)
-
-AgentMux assembles its domain readers in Core and exposes `system.diagnostics.inspect` / `amux system diagnostics inspect`. The portable package alone does not collect evidence, start sampling or implement a business domain.
+Check the report's `completeness` and `issues` alongside `reads`. Cancellation ends the observation. An unresolved read keeps its in-flight slot until the underlying operation settles. The package neither stores records nor starts sampling. See the [public exports](package.json) for the installed declarations.

@@ -10,6 +10,8 @@
 
 Clients only own their connections. Closing Desktop or disconnecting a phone releases that client's readers; the Host and the Agent Runs keep going.
 
+For external chat, [Host composition](src/connections.ts) supplies the [credential store](credential-storage.md), [external input checks](src/external-input-authority.ts) and [egress routing](src/connection-egress.ts). See [channel configuration](../../docs/design/behavior/settings-and-observation.md#外部对话应用接入) for the Settings controls and [connector consumers](../../docs/architecture/conversation.md#连接器的消费与验证) for the delivery path.
+
 ## Starting the Host
 
 The compiled entry is `apps/host/dist/index.js` (`pnpm --filter @agentmux/host build`). The trusted launcher passes the namespace through environment variables; the Host never infers one from the cwd or from another path.
