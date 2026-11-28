@@ -78,6 +78,7 @@ it('lets a same-Run authoritative interruption replace pending provenance despit
   expect(container.querySelector('[aria-label="Disconnected projects"]')).toBeNull()
   expect(row()!.getAttribute('aria-label')).toContain('Recovery unconfirmed')
   expect(container.querySelector('[data-recovery="unconfirmed"]')?.getAttribute('title')).toContain('was interrupted')
+  expect(row()!.querySelector('[data-semantic-icon="status.resume-pending"]')).toBeNull()
 })
 it('does not let a wrong Host, old Run or older process observation clear the retained projection', async () => {
   await render(); const original = useAppStore.getState().sessions[0]
@@ -219,4 +220,7 @@ it.each(['card', 'list'] as const)('keeps the original Result and a separate pen
   expect(choose).toHaveBeenCalledWith(target.id, expect.anything())
   const updated = project({ ...state, sessions: [{ ...session, continuity: { ...continuation, kind: 'starting' } }] }).contexts[0]!
   expect(updated).toMatchObject({ bucket: 'results', stateLabel: 'Result', recovery: 'restoring' })
+  await act(async () => root.render(<FocusContextRow context={updated} selected={false} onSelect={choose} list={layout === 'list'} />))
+  expect(container.querySelector('[data-recovery="restoring"]')).not.toBeNull()
+  expect(container.querySelector('[data-semantic-icon="status.resume-pending"]')).toBeNull()
 })
