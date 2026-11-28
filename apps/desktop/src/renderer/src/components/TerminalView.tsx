@@ -1133,7 +1133,6 @@ function TerminalViewOwner({
     let readySinceAt: number | null = null
     let replayingContinuation = true
     let historicalOutputDepth = 0
-    let mergingRefresh = false
     let continuationKnown = false
     const acceptsCurrentInput = (): boolean =>
       !readOnlyRef.current && terminalAcceptsInput({
@@ -1248,9 +1247,9 @@ function TerminalViewOwner({
     let continuationObservation: { type: AgentMuxRunAttachment['terminal']['type']; reason?: TerminalContinuationAbsence['reason'] } | null = null
     let recordedContinuationAbsence: TerminalContinuationAbsence | null = null
     let historyPolicyPending = false
-    let outputTail = Promise.resolve()
     const liveOutputQueue = new TerminalLiveOutputQueue()
     let liveDrain: Promise<void> | null = null
+    let liveDrainBoundary: { throughByte: number; resizeRevision: number } | 'refresh-merge' | null = null
     const pending: RuntimeEvent[] = []
     let pendingBytes = 0
     let latestObservedOutputBytes = session.latestOutputBytes
@@ -1696,12 +1695,15 @@ function TerminalViewOwner({
         first.snapshot.run.latestOutputBytes >= unconfirmedLiveWriteThrough
     }
 
+    const liveDrainAtBoundary = (): boolean => liveDrainBoundary === 'refresh-merge' ||
+      (liveDrainBoundary !== null && cursor >= liveDrainBoundary.throughByte && resizeRevision >= liveDrainBoundary.resizeRevision)
+
     const drainLiveOutput = async (): Promise<void> => {
       // Let same-turn IPC events accumulate so xterm sees one visual write instead of one write
       // per RuntimeEvent. The loop remains bounded and yields between batches when output is large.
       await yieldTerminalWork()
       let geometrySteps = 0
-      while (!disposed && liveOutputQueue.length > 0 && liveOutputCanDrain()) {
+      while (!disposed && !liveDrainAtBoundary() && liveOutputQueue.length > 0 && liveOutputCanDrain()) {
         const taken = liveOutputQueue.take()
         if (taken.snapshot) {
           const { snapshot } = taken.snapshot
@@ -1802,8 +1804,8 @@ function TerminalViewOwner({
       }
       // The bounded startup queue can retain only geometry after dropping its byte prefix.
       // Leading owner sizes have now landed even when no live byte batch remains.
-      if (!disposed && unconfirmedLiveWriteThrough === null && droppedPendingThrough > cursor) await backfillRetainedOutput(droppedPendingThrough)
-      if (liveGapRedrawPending && canControlRunRef.current && !disposed) {
+      if (!disposed && !liveDrainAtBoundary() && unconfirmedLiveWriteThrough === null && droppedPendingThrough > cursor) await backfillRetainedOutput(droppedPendingThrough)
+      if (liveGapRedrawPending && canControlRunRef.current && !disposed && !liveDrainAtBoundary()) {
         liveGapRedrawPending = false
         try {
           const redrawn = await viewport.requestContentRedraw()
@@ -1822,25 +1824,48 @@ function TerminalViewOwner({
       if (output) {
         liveOutputQueue.admit(output)
       }
-      if (liveDrain || mergingRefresh || !liveOutputCanDrain()) return
-      const drain = drainLiveOutput()
-      liveDrain = drain
-      const finished = drain.catch((error) => {
+      if (liveDrain || liveDrainAtBoundary() || !liveOutputCanDrain()) return
+      const drain = drainLiveOutput().catch((error) => {
         if (disposed) return
         readingCutKnown = continuationKnown = false
         incidents?.capture('terminal-continuation-unavailable', 'observation-unavailable', error)
         setAttachmentFailure({ step: 'Applying this Region’s live output',
           message: presentError(error).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ') })
       })
-      // Refresh waits for prior parser work to finish, then reads the original Run at its own cut.
-      outputTail = finished
-      void finished.finally(() => {
-        if (liveDrain !== drain) return
+      liveDrain = drain
+      void drain.finally(() => {
         liveDrain = null
         // A late event can arrive in the same turn the drain observes an empty queue. Keep the
         // queue live without turning it into a second output owner.
-        if (!disposed && liveOutputQueue.length > 0) scheduleLiveOutputDrain()
+        resumeLiveOutputDrain()
       }).catch(() => {})
+    }
+    const resumeLiveOutputDrain = (): void => {
+      if (liveOutputQueue.length > 0 || (liveGapRedrawPending && canControlRunRef.current)) scheduleLiveOutputDrain()
+    }
+    const drainAcceptedLiveOutput = async (): Promise<void> => {
+      if (!liveDrain) return
+      // Capture only work already admitted to this Region. The current drain also owns any
+      // batch it has taken out of the queue whose parser callback has yet to confirm it.
+      const boundary = { throughByte: Math.max(cursor, droppedPendingThrough), resizeRevision }
+      for (const item of liveOutputQueue) {
+        if ('snapshot' in item) {
+          boundary.throughByte = Math.max(boundary.throughByte, item.snapshot.run.latestOutputBytes)
+          boundary.resizeRevision = Math.max(boundary.resizeRevision, item.snapshot.resizeRevision)
+        } else if ('size' in item) {
+          boundary.throughByte = Math.max(boundary.throughByte, item.throughByte)
+          boundary.resizeRevision = Math.max(boundary.resizeRevision, item.resizeRevision)
+        } else {
+          boundary.throughByte = Math.max(boundary.throughByte, item.endByte)
+        }
+      }
+      liveDrainBoundary = boundary
+      try {
+        await observeRead(liveDrain, observationLifetime.signal)
+      } finally {
+        liveDrainBoundary = null
+        resumeLiveOutputDrain()
+      }
     }
     const accept = (event: RuntimeEvent): void => {
       const output = outputForSession(event, session)
@@ -2085,7 +2110,7 @@ function TerminalViewOwner({
             if (!disposed && revision === sessionRefreshRevision) setSessionRefreshFailure(error instanceof Error ? error.message : String(error))
           })
         }
-        await observeRead(outputTail, observationLifetime.signal)
+        await drainAcceptedLiveOutput()
         if (disposed) return
         const requestedByte = cursor
         const requestedRevision = resizeRevision
@@ -2130,8 +2155,8 @@ function TerminalViewOwner({
         if (preserve) {
           // Only the merge owns the parser. The original stream keeps running
           // throughout the request, including protocol replies to live bytes.
-          mergingRefresh = true
-          await observeRead(outputTail, observationLifetime.signal)
+          liveDrainBoundary = 'refresh-merge'
+          if (liveDrain) await observeRead(liveDrain, observationLifetime.signal)
           if (disposed) return
           const bytes = result.session.latestOutputBytes
           const behind = bytes < cursor || result.resizeRevision < resizeRevision
@@ -2216,11 +2241,11 @@ function TerminalViewOwner({
             for (const event of pending.splice(0)) accept(event)
             // Even a queue consisting only of later size observations can have omitted output.
             if (liveOutputQueue.length > 0 || droppedPendingThrough > cursor) scheduleLiveOutputDrain()
-            await outputTail
+            await drainAcceptedLiveOutput()
           },
           redrawCurrentScreen: async () => {
             const redrawn = await viewport.requestContentRedraw()
-            await outputTail
+            await drainAcceptedLiveOutput()
             return redrawn
           },
           onRedrawError: (error) => console.warn('[terminal] failed to redraw after replay gap', error),
@@ -2262,8 +2287,8 @@ function TerminalViewOwner({
           reveal(false, false)
         }
       } finally {
-        mergingRefresh = false
-        if (!disposed && readyForLiveOutput && liveOutputQueue.length) scheduleLiveOutputDrain()
+        liveDrainBoundary = null
+        if (readyForLiveOutput) resumeLiveOutputDrain()
       }
     }
     let operation: Promise<void> | null = null
