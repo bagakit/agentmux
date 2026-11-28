@@ -541,10 +541,15 @@ function sessionOnlyTab(tab: WorkbenchTab): WorkbenchTab | null {
  */
 function keepTabsInLayout(
   layout: WorkspaceLayout,
-  tabs: PersistedWorkbench['tabs']
+  tabs: PersistedWorkbench['tabs'],
+  previous?: WorkspaceLayout
 ): WorkspaceLayout {
   let next = reconcilePersistedLayout(layout)
-  for (const group of next.groups) {
+  for (const [index, group] of next.groups.entries()) {
+    // Selection keeps the immutable order. Only the previous *output* proves that
+    // every member survived filtering against these Tabs; removeTab replaces it.
+    const checked = previous?.groups[index]
+    if (checked && checked.id === group.id && checked.tabOrder === group.tabOrder) continue
     for (const tabId of group.tabOrder) {
       if (!Object.hasOwn(tabs, tabId)) next = removeTab(next, group.id, tabId)
     }
@@ -573,11 +578,12 @@ export function projectPersistedWorkbench(input: PersistedWorkbench): PersistedW
 export function projectPersistedLayouts(tabs: PersistedWorkbench['tabs'], layouts: PersistedWorkbench['layouts'],
   previous?: PersistedWorkbench): PersistedWorkbench['layouts'] {
   return Object.fromEntries(
-    Object.entries(layouts).map(([workspaceId, layout]) => [
-      workspaceId,
-      previous?.tabs === tabs && previous.layouts[workspaceId] === layout
-        ? layout : normalizePersistedLayout(keepTabsInLayout(layout, tabs))
-    ])
+    Object.entries(layouts).map(([workspaceId, layout]) => {
+      const checked = previous?.tabs === tabs && Object.hasOwn(previous.layouts, workspaceId)
+        ? previous.layouts[workspaceId] : undefined
+      return [workspaceId, checked === layout
+        ? layout : normalizePersistedLayout(keepTabsInLayout(layout, tabs, checked))]
+    })
   )
 }
 
