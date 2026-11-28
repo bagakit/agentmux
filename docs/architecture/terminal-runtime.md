@@ -97,6 +97,8 @@ discovery 的等待计入 Main 的 `host-call` 与总输入耗时，parent 关�
 
 本机 Host 的启动探测属于物理连接建立。[Desktop connector](../../apps/desktop/src/main/desktop-host.ts) 把服务准备注入 [RPC client](../../packages/core/src/public-rpc-client.ts) 的 `prepareUnixConnection`；同一 Unix 通道的 `ready` 同时覆盖准备与连接，后续请求、订阅和显式 owner discovery 复用该通道，不重复探测 socket。通道关闭后，新通道重新准备；没有健康状态缓存或定时探测。这个本地 SDK 注入点不进入 wire，也不替代上表的 Native 准入和每次操作的身份检查。
 
+Hosted 原生终端输入在首次使用时为原 Host 建立一条独立的 Unix 通道，键盘、粘贴及协议回复共享该通道。订阅、Replay 与普通读取继续走原通道。owner 身份及 Run 授权在同一个 Host 服务核对，原生输入顺序仍归 Core 和 Native，传输只隔离物理背压。
+
 取消单个 reader 只结束它自己的等待；共享通道的准备由通道生命周期持有，RPC client 释放后，迟到的准备不能再打开 socket。需要设备授权的 forwarding 使用独立认证连接，每条物理连接单独准备，不混入普通共享通道。准备或连接失败不自动重发请求，已派发而结果未知的请求保持原身份。平台服务的启动由 Desktop 的服务 owner 管理，释放 reader 不停止健康 Host。
 
 一次 GUI 终端附着的实际链路：
