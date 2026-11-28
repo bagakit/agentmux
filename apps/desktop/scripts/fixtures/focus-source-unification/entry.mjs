@@ -1,3 +1,4 @@
+import { agentOperationKey } from '../../../src/renderer/src/lib/agent-operation'
 import { createElement } from 'react'
 import { createClientUiRoot as createRoot } from '../../../test/helpers/client-ui-render'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -353,6 +354,42 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
  }
  if (window.__focusCreationScene) window.taskLayoutProof.refreshCreationHosts = () => {
   useAppStore.setState(state => ({ config: { ...state.config, hosts: [...state.config.hosts] } }))
+ }
+}
+if (window.__focusForkFeedbackScene) {
+ const operationId = 'retained-fork', childId = 'fork-child', calls = []
+ const source = { hostId: 'local', agentSessionId: 'working' }
+ const original = useAppStore.getState().executeControl
+ useAppStore.setState({ executeControl: async request => {
+  if (request.operation !== 'space.inspect' || request.target?.requestId !== operationId) return original(request)
+  calls.push(['space', request.target.requestId])
+  return { operation: 'space.inspect', request: { requestId: operationId, known: false, report: null } }
+ } })
+ api.sessions.resolveCreationSessionId = async (host, request) => {
+  calls.push(['resolve', host, request])
+  if (host !== 'local' || request !== operationId) throw Error('Mismatched original Fork identity')
+  return childId
+ }
+ api.sessions.creation = async (host, id) => {
+  calls.push(['creation', host, id])
+  if (host !== 'local' || id !== childId) throw Error('Mismatched created Agent')
+  return { kind: 'agent', hostId: host, agentSessionId: childId, forkedFrom: source,
+   creation: { createOperationId: operationId, persistence: 'confirmed', initialPrompt: 'not-requested' } }
+ }
+ const key = agentOperationKey({ kind: 'fork', subject: source, operationId })
+ let retained
+ window.forkFeedbackProof = {
+  calls,
+  held: () => useAppStore.getState().agentOperations[key],
+  show(visible) {
+   const state = useAppStore.getState(), operations = { ...state.agentOperations }
+   if (visible) operations[key] = retained ?? {
+    kind: 'fork', subject: source, operationId, phase: 'unconfirmed', startedAt: now,
+    admittedReference: true, receiptRead: 'needed',
+   }
+   else { retained = operations[key]; delete operations[key] }
+   useAppStore.setState({ agentOperations: operations })
+  },
  }
 }
 if (window.__focusCardRelationsScene) prepareCardRelations({ api, useAppStore, now, runtimeId: reference.runtimeId })

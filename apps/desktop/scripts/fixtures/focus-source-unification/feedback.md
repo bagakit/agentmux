@@ -11,3 +11,7 @@ Normal and narrow windows in light and dark themes retain the first-level check/
 The neighboring card with only a legacy read reference stays clear of active feedback. Open its Agent information and Source tab to find the folded legacy history. Capture the short pre-dispatch failure, exact read-only check, folded technical details and full copyable operation ID in wide dark and narrow light layouts.
 
 The capture only records evidence. An independent reviewer must actually view every final complete PNG and write the required changes and images read. Necessary proof is retained; isolated process data, compiled bundle and native-reader resources are removed when no owned process remains.
+
+## Fork receipt in Focus
+
+Run `node apps/desktop/scripts/capture-focus-source-unification.mjs --evidence <private-directory> --fork-feedback` for the [Focus feedback presentation](../../../../../docs/design/presentation/session-recovery.md#agent-卡片的操作动效). The real Focus Cards and List share an original Fork whose Space receipt is unavailable and whose exact Core creation is confirmed through typed preview IO. The scene checks that the existing row keeps its height, the 22px icon opens the same detail on hover and keyboard activation, the pointer can enter and use the detail, and Escape closes it in wide dark and narrow light windows. It counts original receipt reads across both views and checks that Runs and drafts stay the same. The separate `--addressing` scene verifies Focus layout and draft restoration in a second Electron process.

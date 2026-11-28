@@ -11,6 +11,12 @@ const waitToRelease = {
   after: "    const complete = undefined as ReturnType<Props['release']>\n    void submit(submission).then(applied => { setDismissed(true); release()?.(applied === true) }, error => {"
 }
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'fork-ignore-creation-receipt': { file: 'lib/agent-operation-feedback.ts',
+    before: "updateAgentOperation(operation, { phase: 'partial', confirmedForkChildId: childId,",
+    after: "updateAgentOperation(operation, { phase: 'unconfirmed'," },
+  'fork-accept-unrelated-source': { file: 'lib/agent-operation-feedback.ts',
+    before: 'child.forkedFrom?.agentSessionId === operation.subject.agentSessionId &&',
+    after: '' },
   'unscoped-operation-read': { file: 'lib/use-observed-app-store.ts', before: "agentOperation: ['agentOperations']", after: "agentOperation: ['agentOperations', 'sessions']" },
   'stop-details-trap-escape': { file: 'components/AgentOperationFeedback.tsx', before: '<Dialog.Content ref={attach}',
     after: '<Dialog.Content onEscapeKeyDown={event => event.preventDefault()} ref={attach}' },

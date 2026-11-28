@@ -8,7 +8,7 @@ import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
-import { agentOperationKey, beginAgentOperation, inspectAgentOperation, settleAgentCreation, submitSessionRestart, updateAgentOperation, type AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation-feedback'
+import { agentOperationKey, beginAgentOperation, checkRetainedFork, inspectAgentOperation, settleAgentCreation, submitSessionRestart, updateAgentOperation, type AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation-feedback'
 import * as operationReferences from '../src/renderer/src/lib/agent-operation'
 import { agentOperationsForSubject, persistedAgentOperations, restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { stopSessionInBackground } from '../src/renderer/src/lib/session-stop-background'
@@ -356,6 +356,83 @@ it('an open compact result survives sibling decoration completion until its last
   expect(cardTrigger.getAttribute('aria-expanded')).toBe('true')
   expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]?.report).toBe(report)
   await act(async () => { cardTrigger.click() })
-  expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]).toBeUndefined()
+  const state = useAppStore.getState()
+  expect(state.agentOperations[agentOperationKey(fork)]).toMatchObject({ phase: 'succeeded', feedbackDismissed: true })
+  expect(persistedAgentOperations(state.agentOperations)).toEqual({})
+  expect(beginAgentOperation({ ...fork, phase: 'unconfirmed' })).toMatchObject({ phase: 'succeeded' })
+  expect(container.querySelectorAll('[data-operation-action="details"]')).toHaveLength(0)
   expect(useAppStore.getState().sessions).toEqual([session])
+})
+
+const retainedFork = (operationId: string): Extract<Operation, { kind: 'fork' }> =>
+  ({ kind: 'fork', operationId, subject, phase: 'unconfirmed', startedAt: 1, admittedReference: true, receiptRead: 'needed' })
+
+function originalForkCreation(fork: ReturnType<typeof retainedFork>, other = {}) {
+  return {
+    kind: 'agent', hostId: subject.hostId, agentSessionId: 'fork-child',
+    forkedFrom: { agentSessionId: subject.agentSessionId },
+    creation: { createOperationId: fork.operationId, initialPrompt: 'not-requested' },
+    ...other,
+  } as Awaited<ReturnType<typeof api.sessions.creation>>
+}
+
+it('reads one retained Fork across two consumers and confirms creation independently of placement', async () => {
+  const fork = retainedFork('exact-fork')
+  const execute = vi.fn<typeof initial.executeControl>().mockResolvedValue({
+    operation: 'space.inspect', request: { requestId: fork.operationId, known: false, report: null },
+  } as Awaited<ReturnType<typeof initial.executeControl>>)
+  useAppStore.setState({ executeControl: execute })
+  const resolve = vi.spyOn(api.sessions, 'resolveCreationSessionId').mockResolvedValue('fork-child')
+  const creation = vi.spyOn(api.sessions, 'creation').mockResolvedValue(originalForkCreation(fork))
+  beginAgentOperation(fork)
+  await act(async () => {
+    checkRetainedFork(fork)
+    checkRetainedFork(fork)
+    await inspectAgentOperation(fork)
+  })
+  await act(async () => root.render(<AgentOperationFeedback subject={subject} compact="focus-fork" />))
+  expect(container.querySelector('button')?.getAttribute('aria-label')).toContain('Fork 已创建 · 原操作待核对')
+  expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: 'space.inspect', target: { requestId: fork.operationId } }))
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(subject.hostId, fork.operationId)
+  expect(creation).toHaveBeenCalledExactlyOnceWith(subject.hostId, 'fork-child')
+  const state = useAppStore.getState()
+  expect(state.agentOperations[agentOperationKey(fork)]).toMatchObject({ phase: 'partial', confirmedForkChildId: 'fork-child' })
+  expect(state.sessions).toEqual([session])
+  expect(persistedAgentOperations(state.agentOperations)).toEqual({})
+})
+
+it.each([
+  { forkedFrom: { agentSessionId: 'different-source' } },
+  { hostId: 'different-host' },
+  { creation: { createOperationId: 'different-operation' } },
+  { creation: { createOperationId: 'bound-fork', persistence: 'unconfirmed' } },
+])('keeps the Fork unconfirmed when creation does not prove the original: %j', async wrong => {
+  const fork = retainedFork('bound-fork')
+  useAppStore.setState({ executeControl: vi.fn<typeof initial.executeControl>().mockResolvedValue({
+    operation: 'space.inspect', request: { requestId: fork.operationId, known: false, report: null },
+  } as Awaited<ReturnType<typeof initial.executeControl>>) })
+  vi.spyOn(api.sessions, 'resolveCreationSessionId').mockResolvedValue('fork-child')
+  vi.spyOn(api.sessions, 'creation').mockResolvedValue(originalForkCreation(fork, wrong))
+  beginAgentOperation(fork)
+  await act(async () => inspectAgentOperation(fork))
+  expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]).toMatchObject({ phase: 'unconfirmed' })
+  expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]).not.toHaveProperty('confirmedForkChildId')
+})
+
+it('a late legacy receipt cannot overwrite a newer complete Fork observation', async () => {
+  const fork = retainedFork('late-fork')
+  let finish!: (value: Awaited<ReturnType<typeof api.sessions.creation>>) => void
+  const creation = vi.spyOn(api.sessions, 'creation').mockImplementation(() => new Promise(resolve => { finish = resolve }))
+  vi.spyOn(api.sessions, 'resolveCreationSessionId').mockResolvedValue('fork-child')
+  useAppStore.setState({ executeControl: vi.fn<typeof initial.executeControl>().mockResolvedValue({
+    operation: 'space.inspect', request: { requestId: fork.operationId, known: false, report: null },
+  } as Awaited<ReturnType<typeof initial.executeControl>>) })
+  beginAgentOperation(fork)
+  const pending = inspectAgentOperation(fork)
+  await vi.waitFor(() => expect(creation).toHaveBeenCalled())
+  const report = { requestId: fork.operationId, outcome: 'opened', issues: [] } as unknown as NonNullable<Operation['report']>
+  settleAgentCreation(fork, report)
+  finish(originalForkCreation(fork))
+  await pending
+  expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]).toMatchObject({ phase: 'succeeded', report })
 })

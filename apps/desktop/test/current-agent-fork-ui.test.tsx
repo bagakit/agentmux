@@ -178,7 +178,7 @@ it('allows inspection during pending creation and fences a late unknown read beh
   expect(document.body.textContent).toContain('new-session')
   const check = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(item => item.textContent === 'Check fork operation')!
   expect(check.getAttribute('aria-disabled')).toBe('true')
-  await act(async () => finishInspection({ operation: 'space.inspect', request: { known: true, report: null } }))
+  await act(async () => finishInspection({ operation: 'space.inspect', request: { requestId: currentReport().requestId, known: true, report: null } }))
   expect(document.body.textContent).toContain('Fork opened')
   expect(document.body.textContent).toContain('new-session')
   expect(execute.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1)
@@ -189,7 +189,7 @@ it('keeps an inspected opened receipt when the pending creation response is late
   execute.mockImplementation(request => {
     if (request.operation === 'agent.open') return new Promise((_resolve, reject) => { loseCreation = reject })
     return Promise.resolve(request.target.requestId
-      ? { operation: 'space.inspect', request: { known: true, report: currentReport() } }
+      ? { operation: 'space.inspect', request: { requestId: request.target.requestId, known: true, report: currentReport() } }
       : { operation: 'space.inspect', catalog: catalog() })
   })
   await render(); await click('Fork current conversation…'); await choose('right'); await reopenMenu(); await click('Check fork operation')
@@ -206,7 +206,7 @@ it('keeps an inspected opened receipt when the older creation reply later report
   execute.mockImplementation(request => {
     if (request.operation === 'agent.open') return new Promise(resolve => { finishCreation = resolve })
     return Promise.resolve(request.target.requestId
-      ? { operation: 'space.inspect', request: { known: true, report: currentReport() } }
+      ? { operation: 'space.inspect', request: { requestId: request.target.requestId, known: true, report: currentReport() } }
       : { operation: 'space.inspect', catalog: catalog() })
   })
   await render(); await click('Fork current conversation…'); await choose('right'); await reopenMenu(); await click('Check fork operation')
@@ -372,7 +372,7 @@ it('an inspected partial receipt preserves the created child when the older disp
   let finishCreation!: (value: unknown) => void
   execute.mockImplementation(request => request.operation === 'agent.open'
     ? new Promise(resolve => { finishCreation = resolve })
-    : Promise.resolve(request.target.requestId ? { operation:'space.inspect', request:{ known:true,
+    : Promise.resolve(request.target.requestId ? { operation:'space.inspect', request:{ requestId:request.target.requestId, known:true,
       report:currentReport({ outcome:'partial', issues:[{ step:'save', code:'SAVE_UNCONFIRMED', message:'Placement save unconfirmed.', recovery:'Check original operation.' }] }) } }
       : { operation:'space.inspect', catalog:catalog() }))
   await render(); await click('Fork current conversation…'); await choose('right')
@@ -405,7 +405,7 @@ it.each(['opened', 'retired'] as const)('the real Region header consumes a card-
   const source = session()
   execute.mockImplementation(async request => request.operation === 'agent.open'
     ? { ...opened, requestId:request.requestId, outcome:'unknown', agent:null, to:null }
-    : request.target.requestId ? { operation:'space.inspect', request:{ known:true, report:currentReport({ outcome, ...(outcome === 'retired' ? { to:null } : {}) }) } }
+    : request.target.requestId ? { operation:'space.inspect', request:{ requestId:request.target.requestId, known:true, report:currentReport({ outcome, ...(outcome === 'retired' ? { to:null } : {}) }) } }
       : { operation:'space.inspect', catalog:catalog() })
   function HeaderSurface() {
     const actions = useAgentCurrentForkControls({ session:source, linkOrigin:origin, readOnly:false })
@@ -438,7 +438,7 @@ it('a newer inspection retires an opened Fork receipt while keeping the original
   await render(); await click('Fork current conversation…'); await choose('right'); await reopenMenu()
   expect(document.body.textContent).toContain('Fork opened')
   const originalId = execute.mock.calls.find(([request]) => request.operation === 'agent.open')![0].requestId
-  execute.mockResolvedValueOnce({ operation:'space.inspect', request:{ known:true, report:currentReport({ outcome:'retired', to:null }) } })
+  execute.mockResolvedValueOnce({ operation:'space.inspect', request:{ requestId:currentReport().requestId, known:true, report:currentReport({ outcome:'retired', to:null }) } })
   await click('Check fork operation')
   expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ operation:'space.inspect', target:{ requestId:originalId } })
   expect(forkOperation()).toMatchObject({ phase:'retired', operationId:originalId, report:{ outcome:'retired', agent:{ agentSessionId:'new-session', runId:'new-run' }, to:null } })
@@ -451,7 +451,7 @@ it('all Fork-based menu actions expose the same unsettled operation and unlock a
   const derived = { id:'retry', label:'Try another approach', instruction:'Try another design.' }
   let finishCreation!: (value:unknown) => void
   execute.mockImplementation(request => request.operation === 'agent.open' ? new Promise(resolve => { finishCreation = resolve })
-    : Promise.resolve(request.target.requestId ? { operation:'space.inspect', request:{ known:true, report:currentReport() } }
+    : Promise.resolve(request.target.requestId ? { operation:'space.inspect', request:{ requestId:request.target.requestId, known:true, report:currentReport() } }
       : { operation:'space.inspect', catalog:catalog() }))
   await act(async () => root.render(<Surface derived={derived} />)); await reopenMenu()
   await click('Fork current conversation…'); await choose('right'); await reopenMenu()
@@ -475,7 +475,7 @@ it('all Fork-based menu actions expose the same unsettled operation and unlock a
 it('retired Fork results stay static and preserve the source when an older opened reply arrives', async () => {
   let finishCreation!: (value: unknown) => void
   execute.mockImplementation(request => request.operation === 'agent.open' ? new Promise(resolve => { finishCreation = resolve })
-    : Promise.resolve(request.target.requestId ? { operation:'space.inspect', request:{ known:true,
+    : Promise.resolve(request.target.requestId ? { operation:'space.inspect', request:{ requestId:request.target.requestId, known:true,
       report:currentReport({ outcome:'retired', to:null }) } } : { operation:'space.inspect', catalog:catalog() }))
   await render(); await click('Fork current conversation…'); await choose('right')
   const originalOperation = forkOperation()!
@@ -495,7 +495,7 @@ it('an older operation cannot overwrite a later explicitly confirmed Fork intent
   let finishOlder!: (value: unknown) => void
   execute.mockImplementation(request => {
     if (request.operation !== 'agent.open') return Promise.resolve(request.target.requestId
-      ? { operation:'space.inspect', request:{ known:true, report:{ ...opened, requestId:request.target.requestId } } }
+      ? { operation:'space.inspect', request:{ requestId:request.target.requestId, known:true, report:{ ...opened, requestId:request.target.requestId } } }
       : { operation:'space.inspect', catalog:catalog() })
     if (execute.mock.calls.filter(([value]) => value.operation === 'agent.open').length === 1) return new Promise(resolve => { finishOlder = resolve })
     return Promise.resolve({ ...opened, requestId:request.requestId, agent:{ agentSessionId:'second-child', runId:'second-run' } })
