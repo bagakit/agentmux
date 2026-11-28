@@ -251,7 +251,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
   })), { agentSessionId: sid })
   try {
     const f = fixture()
-    const reference = { hostId: 'local', agentSessionId: sid, processDetails: 'deferred' as const, maxBytes: 4 * 1024 * 1024, limit: 100 }
+    const reference = { hostId: 'local', agentSessionId: sid, processDetails: 'outline' as const, maxBytes: 4 * 1024 * 1024, limit: 100 }
     const read = native.client.readAgentConversation.bind(native.client)
     async function frame(cursor?: string) {
       let assembly: Parameters<typeof consumeConversationWindowPage>[1]
@@ -267,7 +267,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     const opening = full.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
     if (opening?.continuation) full = await frame(opening.continuation)
     for (let page = 1; page < 12; page++) full = await frame(full.window.navigation.older!)
-    expect(full.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(1200)
+    expect(full.outline?.reduce((count, row) => count + (row.kind === 'group' ? row.group.recordCount : row.unit.records.length), 0)).toBe(1200)
 
     let openingView = full.window.view
     const requests: Array<Parameters<typeof read>[0]> = []
