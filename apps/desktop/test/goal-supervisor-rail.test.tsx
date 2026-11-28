@@ -10,6 +10,7 @@ import { GoalSupervisorRail } from '../src/renderer/src/components/GoalSuperviso
 // The existing identity renderer and presentation context are leaves of this slice.
 // The mounted rail must supply the exact original Host; whole-workbench integration owns their reads.
 vi.mock('../src/renderer/src/components/GoalContinuationControl', () => ({
+  GoalContinuationControl: () => null,
   GoalContinuationAgent: ({ agentSessionId, hostId }: { agentSessionId: unknown; hostId?: string }) =>
     <strong data-original-supervisor-host={hostId} data-original-supervisor-reference={JSON.stringify(agentSessionId)}>{hostId === 'source-host' ? 'Original Supervisor name' : 'Other Host name'}</strong>
 }))
@@ -37,6 +38,19 @@ beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); container = 
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() })
 
 describe('Goal Supervisor reading rail', () => {
+  it('reads the revision explanation from the exact coordination record', async () => {
+    const demand = goal()
+    const explanation = { reason: 'The stop receipt covers delivery only.', evidence: ['checks/stop.json@a19'], decisionNeeded: 'May we run a second host?' }
+    demand.plan!.history[0]!.explanation = explanation
+    await render(demand)
+    const entry = container.querySelector('[data-goal-coordination="plan:plan-operation"]')!
+    expect(entry.querySelector('summary')?.textContent).toBe('Plan revised · revision 1')
+    expect(entry.querySelector('details p')?.textContent?.split('\n')).toEqual([
+      explanation.reason, 'Evidence · checks/stop.json@a19', 'Decision needed · May we run a second host?',
+    ])
+    expect(container.querySelector('[data-goal-coordination="delegation:old-attempt"]')?.textContent).not.toContain(explanation.reason)
+  })
+
   it('passes only a uniquely witnessed original Host to the existing name/avatar renderer', async () => {
     const demand = goal()
     await render(demand)
@@ -88,7 +102,7 @@ describe('Goal Supervisor reading rail', () => {
     expect(container.querySelector('[data-goal-coordination="report:current-attempt"]')?.textContent).toContain('Agent worker · Host worker-host')
     expect(container.textContent).toContain('Device requesting-device')
     expect(container.textContent).toContain('Device collecting-device')
-    expect(container.querySelector('[data-goal-coordination="patrol-report:patrol-operation"]')?.textContent).toContain('Inspection reported · not applied')
+    expect(container.querySelector('[data-goal-coordination="patrol-report:patrol-operation"]')?.textContent).toContain('Supervisor report · not applied')
     expect(container.querySelector('[data-goal-coordination="patrol-report:patrol-operation"] .goal-supervisor-rail__author')?.textContent).toBe('Agent reporting-agent')
     expect(container.textContent).toContain('Recorded actor decision-writer')
     expect(container.textContent).toContain('Agent plan-author · Host plan-host · Runtime plan-runtime')

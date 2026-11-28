@@ -20,6 +20,37 @@ async function fixture() {
   return { owner, goalId, node: published.plan.nodes[0] as typeof node, revision, read }
 }
 
+it('preserves the revision explanation across the public CLI, replay and an owner restart', async () => {
+  const { owner, goalId, node, read } = await fixture()
+  const explanation = { reason: 'The stop receipt covers delivery only.', evidence: ['checks/stop.json@a19'], decisionNeeded: 'May we run a second host?' }
+  const revision = { operationId: 'explain-revision', expectedRevision: 1, alignmentRevision: 1, nodes: [node], explanation }
+  const revise = ['goal', 'plan', 'revise', '--input', '-']
+  const published = await owner.call('supervisor', revise, { goalId, revision })
+  expect(published.plan.history[0]).not.toHaveProperty('explanation')
+  expect(published.plan.history[1]).toMatchObject({ operationId: revision.operationId, explanation })
+  expect(published.plan.history[1]).not.toHaveProperty('changedNodes')
+  expect((await owner.call('supervisor', revise, { goalId, revision })).plan.history).toEqual(published.plan.history)
+  const changed = await owner.cli('supervisor', revise, { goalId, revision: { ...revision, explanation: { reason: 'A different finding.' } } })
+  expect(changed.code).not.toBe(0)
+  expect(changed.stdout + changed.stderr).toContain('different content')
+
+  const append = ['goal', 'plan', 'append', '--goal', goalId, '--alignment-revision', '1', '--operation-id', 'followup', '--input', '-']
+  const input = { nodes: [{ ...node, id: 'new-check', dependsOn: [node.id] }], explanation: { reason: 'Add the missing check.' } }
+  await owner.call('supervisor', append, input)
+  await owner.stop()
+  await owner.start()
+  const restored = await read()
+  expect(restored.plan.history.map((entry: { explanation?: unknown }) => entry.explanation)).toEqual([undefined, explanation, input.explanation])
+  expect(restored.planState.nodes.map((n: { state: string }) => n.state)).toEqual(['ready', 'waiting'])
+  expect(restored.plan.reviews).toHaveLength(0)
+
+  const tooMany = await owner.cli('supervisor', revise, { goalId, revision: { ...revision, operationId: 'too-many', expectedRevision: 3,
+    explanation: { reason: 'Diagnostic report', evidence: Array(9).fill('log') } } })
+  expect(tooMany.code).not.toBe(0)
+  expect(tooMany.stdout + tooMany.stderr).toContain('eight evidence')
+  expect((await read()).plan.history).toEqual(restored.plan.history)
+})
+
 it('wakes the idle Supervisor for an exact actionable goal without a manual loop', async () => {
   const { owner, goalId, node, read } = await fixture()
   let occupation: 'clear' | 'occupied' | 'unknown' = 'occupied'

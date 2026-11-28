@@ -1,5 +1,5 @@
 import { goalTickets } from './helpers/goal-tickets.js'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -39,6 +39,28 @@ beforeEach(async () => {
   await revise('plan-1')
 })
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+it('stores a revision explanation once with bounded growth even with unrelated Goal content', async () => {
+  const explanation = { reason: 'A check at the delivery version needs follow-up.', evidence: ['results/check.txt@abc123'] }
+  const increments = []
+  for (const size of [100, 100_000]) {
+    await seedStoredDemand(store, { id: `unrelated-${size}`, title: 'x'.repeat(size), status: 'in_progress' })
+    const save = async (suffix: string, withExplanation: boolean) => {
+      const before = (await stat(store.storePath)).size
+      const previous = (await store.get('goal'))!.plan!
+      await store.revisePlan('goal', { operationId: `check-${size}-${suffix}`, alignmentRevision: 1, expectedRevision: previous.revision,
+        nodes: previous.nodes, ...(withExplanation ? { explanation } : {}) }, author)
+      return (await stat(store.storePath)).size - before
+    }
+    const ordinary = await save('a', false), explained = await save('b', true)
+    increments.push(explained - ordinary)
+  }
+  expect(increments[0]).toBeGreaterThan(Buffer.byteLength(explanation.reason))
+  expect(increments[0]).toBeLessThan(512)
+  expect(increments[1]).toBe(increments[0])
+  const reopened = await openDemandStore({ root }).get('goal')
+  expect(reopened!.plan!.history.filter(entry => entry.explanation).map(entry => entry.explanation)).toEqual([explanation, explanation])
+})
 
 it.each(['nodes', 'expectedRevision', 'alignmentRevision'] as const)('a revision replay refuses changed %s without altering the saved plan', async field => {
   const before = (await store.get('goal'))!
