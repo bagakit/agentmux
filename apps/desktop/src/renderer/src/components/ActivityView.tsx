@@ -270,6 +270,8 @@ export function ActivityView({
   const physicalScrollRef = useRef<ScrollGeometry | null>(null)
   const [rulerWindow, setRulerWindow] = useState<RulerWindow>('24h')
   const presentation = useRef<ConversationPresentationController | null>(null)
+  const consumerDocument = useWorkbenchDocument()
+  const documentVisible = useWorkbenchDocumentVisibility(consumerDocument)
   const readingWindow = useSessionConversationWindow(conversationReading, (frame, intent, beforeRecordId) => {
     const paging = intent === 'earlier' || intent === 'newer'
     if (paging || intent === 'record') followRef.current = { ...followRef.current, following: false }
@@ -280,7 +282,7 @@ export function ActivityView({
       followRef.current = { ...followRef.current, following: true }
     }
     return true
-  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following)
+  }, RULER_WINDOWS[rulerWindow], feedEl?.ownerDocument ?? null, () => followRef.current.following, documentVisible)
   function readEarlierRecords(): void {
     readAhead.cancel()
     followRef.current = { ...followRef.current, following: false }
@@ -344,8 +346,6 @@ export function ActivityView({
   const capturedItems = readingWindow.captured
   const items = capturedItems ?? []
   const readingEnabled = conversationReading?.enabled !== false
-  const consumerDocument = useWorkbenchDocument()
-  const documentVisible = useWorkbenchDocumentVisibility(consumerDocument)
   const readingActive = conversationReading?.enabled === true && documentVisible && conversationReading.consumer?.visible !== false &&
     conversationReading.consumer?.activityShown !== false
   useEffect(() => { onReadingSpeakers?.(speakerOwner, readingActive ? readingSpeakers : null) }, [onReadingSpeakers, speakerOwner, readingSpeakers, readingActive])

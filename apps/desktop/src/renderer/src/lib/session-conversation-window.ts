@@ -77,7 +77,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   beforeCommit: (frame: ReturnType<typeof projectConversationWindow>, intent: ConversationReadingIntent, beforeRecordId?: string) => boolean,
   coverageDuration = 24 * 3_600_000,
   coverageDocument: Document | null = typeof document === 'undefined' ? null : document,
-  followingTail?: () => boolean) {
+  followingTail?: () => boolean, documentVisible = true) {
   const presentationIntent = useRef(0)
   const boundary = useRef<string | null>(null)
   const intent = useRef<ConversationReadingIntent>('seed')
@@ -100,7 +100,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     if (reading?.enabled && pendingRange && pendingRangeProjection && beforeCommit(pendingRangeProjection, rangeSnapshot ? 'newer' : 'seed')) pendingRange.accept()
   }
   useLayoutEffect(admitRange, [reading?.enabled, pendingRange])
-  const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true && !range, {
+  const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, documentVisible && reading?.enabled === true && !range, {
     processDetails: 'outline', retainLatest: true,
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep

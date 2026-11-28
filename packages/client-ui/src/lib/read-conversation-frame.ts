@@ -1,6 +1,15 @@
 import { consumeConversationWindowPage, type AgentConversationReadPage,
   type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 
+/** Exact continuation of the other source when an opening has no body. */
+export function firstContentCursor(snapshot: ConversationWindowSnapshot | null | undefined) {
+  if (!snapshot || snapshot.window.itemCount) return
+  for (const source of snapshot.coverage) {
+    const cursor = source.current === 'partial' && source.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+    if (cursor) return cursor
+  }
+}
+
 /** Finish one wire transfer before the reader considers another source, view or direction. */
 export async function readConversationFrame<Page extends AgentConversationReadPage>(
   readPage: (cursor: string | undefined) => Promise<Page>,

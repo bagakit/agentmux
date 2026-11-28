@@ -1,0 +1,89 @@
+import { CONVERSATION_MAX_READ_BYTES, conversationSourceKey, requestRelativeConversationView,
+  type ConversationRef, type ConversationWindowSnapshot, type ConversationTimelineReadInput } from '@agentmux/core/conversation'
+import { firstContentCursor, readConversationFrame } from './read-conversation-frame.js'
+import type { ConversationViewClient } from './use-conversation-view.js'
+
+export function sameConversationReadingScope(original: ConversationWindowSnapshot, candidate: ConversationWindowSnapshot,
+  allowUnboundCaptured = false): boolean {
+  return original.hostId === candidate.hostId && original.sourceHostId === candidate.sourceHostId &&
+    original.agentSessionId === candidate.agentSessionId && original.scope.sources.length === candidate.scope.sources.length &&
+    original.scope.sources.every(source => candidate.scope.sources.some(next => conversationSourceKey(next) === conversationSourceKey(source) ||
+      allowUnboundCaptured && source.kind === 'captured' && source.epoch === undefined && next.kind === 'captured'))
+}
+
+// An exact native anchor can leave captured history unopened. Its separate
+// latest view may open that source, but cannot replace any confirmed epoch.
+const preparedScope = (original: ConversationWindowSnapshot, candidate: ConversationWindowSnapshot) =>
+  sameConversationReadingScope(original, candidate, original.window.anchor?.record.source.kind === 'native')
+
+/** An independent reading position. Until adopted it owns no visible frame or source observer. */
+export function prepareConversationLatest({ client, reference, limit, processDetails, inputProjection, hold, failed, settled }: {
+  client: ConversationViewClient
+  reference: ConversationRef
+  limit: number
+  processDetails: NonNullable<ConversationTimelineReadInput['processDetails']>
+  inputProjection: ConversationTimelineReadInput['inputProjection']
+  hold(frame: ConversationWindowSnapshot['window']): () => void
+  failed(error: unknown): void
+  settled(): void
+}) {
+  let prepared: { snapshot: ConversationWindowSnapshot; release(): void } | undefined
+  let pending: AbortController | undefined
+  let observedRevision = -1
+  const clear = () => {
+    pending?.abort()
+    pending = undefined
+    prepared?.release()
+    prepared = undefined
+    observedRevision = -1
+  }
+  const read = (original: ConversationWindowSnapshot, revision: number) => {
+    if (prepared && !preparedScope(original, prepared.snapshot)) clear()
+    if (pending || revision === observedRevision) return
+    const controller = new AbortController(), { signal } = controller
+    pending = controller
+    observedRevision = revision
+    const native = original.scope.sources.find(source => source.kind === 'native')
+    const base = prepared?.snapshot
+    const options = { ...reference, limit, processDetails, maxBytes: CONVERSATION_MAX_READ_BYTES }
+    let releaseResponse: (() => void) | undefined
+    const readPage = async (cursor: string | undefined) => {
+      const page = base?.window.view ? await client.readConversationChanges({ ...options,
+        view: requestRelativeConversationView(base.window.view), checkpoint: base.window.checkpoint, ...(cursor ? { cursor } : {}) }, { signal })
+        : await client.readAgentConversation({ ...options, retainLatest: true, ...(inputProjection ? { inputProjection } : {}),
+          ...(native ? { nativeSource: { providerId: native.providerId, nativeSessionId: native.nativeSessionId } } : {}),
+          ...(cursor ? { cursor } : {}) }, { signal })
+      if (page.update !== 'unchanged') {
+        const release = hold(page.window)
+        releaseResponse?.()
+        releaseResponse = release
+      }
+      signal.throwIfAborted()
+      return page
+    }
+    const readLatest = async () => {
+      const frame = await readConversationFrame(readPage, { base: base ?? null })
+      const cursor = !base ? firstContentCursor(frame.snapshot) : undefined
+      return cursor ? readConversationFrame(readPage, { cursor }) : frame
+    }
+    void readLatest().then(({ page, snapshot }) => {
+      if (signal.aborted || page.update === 'unchanged' || !preparedScope(original, snapshot) ||
+          snapshot.window.anchor || snapshot.window.navigation.newer || !snapshot.units.length ||
+          snapshot.coverage.some(source => source.current === 'unavailable')) return
+      prepared?.release()
+      prepared = { snapshot, release: hold(snapshot.window) }
+      if ('more' in page && page.more) observedRevision = -1
+    }).catch(error => {
+      if (!signal.aborted) failed(error)
+    }).finally(() => {
+      releaseResponse?.()
+      if (pending === controller) {
+        pending = undefined
+        settled()
+      }
+    })
+  }
+  return { read, clear, get(original: ConversationWindowSnapshot) {
+    return prepared && preparedScope(original, prepared.snapshot) ? prepared.snapshot : undefined
+  } }
+}

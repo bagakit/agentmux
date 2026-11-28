@@ -1,7 +1,8 @@
 import { conversationGroupReader, type OpenConversationGroup } from './read-conversation-group.js'
-import { readConversationFrame } from './read-conversation-frame.js'
+import { firstContentCursor, readConversationFrame } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
+import { prepareConversationLatest, sameConversationReadingScope } from './conversation-latest-preparation.js'
 import { readConversationProcessDetail, type ConversationProcessDetailReader } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -34,7 +35,7 @@ export type ConversationReadProgress = (sourceRead: ConversationSourceRead | nul
 type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
 type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean; directional?: boolean | undefined }
-type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; directional?: boolean; yieldLiveSource?: true; progress?: ConversationReadProgress; sourceSupplement?: {
+type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; directional?: boolean; yieldLiveSource?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -75,14 +76,6 @@ function diagnosticErrorReason(error: unknown): ReadingDiagnosticReason {
   } catch { /* A diagnostic explanation cannot replace the original error. */ }
   return 'unknown'
 }
-/** Exact continuation of the other source when the accepted opening has no body. */
-function firstContentCursor(snapshot: ConversationWindowSnapshot | null | undefined) {
-  if (!snapshot || snapshot.window.itemCount) return
-  for (const source of snapshot.coverage) {
-    const cursor = source.current === 'partial' && source.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
-    if (cursor) return cursor
-  }
-}
 export function conversationAwaitingFirstContent(snapshot: ConversationWindowSnapshot | null | undefined): boolean {
   return Boolean(firstContentCursor(snapshot))
 }
@@ -96,10 +89,8 @@ function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
 
 function continuesOriginalScope(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot, allowOpening: boolean): boolean {
   if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return false
-  return prior.scope.sources.length === next.scope.sources.length &&
-    (next.scope.sources.every(source => prior.scope.sources.some(original => conversationSourceKey(source) === conversationSourceKey(original))) ||
-      allowOpening && next.window.revision > prior.window.revision &&
-      conversationOpeningRefinesScope(prior.window.checkpoint.frontier, next.window.checkpoint.frontier))
+  return sameConversationReadingScope(prior, next) || allowOpening && prior.scope.sources.length === next.scope.sources.length &&
+    next.window.revision > prior.window.revision && conversationOpeningRefinesScope(prior.window.checkpoint.frontier, next.window.checkpoint.frontier)
 }
 
 function reopenedEpochCursor(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): string | undefined {
@@ -212,6 +203,18 @@ export function useConversationView(client: ConversationViewClient | null, refer
       ? { ...value, loading: true, operation: parked ? 'resume' : 'latest', sourceRead: null } : { ...empty(), loading: true, operation: 'latest' })
     const signal = current.controller.signal
     const alive = () => owner.current === current && !signal.aborted
+    const latest = retainLatest ? prepareConversationLatest({ client, reference: ref,
+      limit: options.limit ?? 100, processDetails, inputProjection,
+      hold: window => custody(client, ref, window),
+      failed: error => {
+        note({ phase: 'read-failed', operation: 'latest', reason: diagnosticErrorReason(error) })
+        flush('failure')
+      }, settled: () => prepareLatestWhileReadingHistory()
+    }) : undefined
+    function prepareLatestWhileReadingHistory() {
+      if (alive() && current.historical && !current.inFlight && !current.held && current.snapshot)
+        latest?.read(current.snapshot, current.invalidations)
+    }
     const pendingLiveSources = new Map<string, LiveSource>()
     let resumeInterruptedCatchUp = false
     const reportObservationError = (observationError: Error | null) => setState(value => ({ ...value, observationError: observationError ?? sourceNotice }))
@@ -250,10 +253,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
         }
       }
       if (canYieldBackfill()) { void read('changes'); return }
-      const reason = current.inFlight ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical ? 'historical' : null
+      const reason = current.inFlight ? 'in-flight' : current.timer ? 'coalesced' : current.held ? 'held' : current.historical && !latest ? 'historical' : null
       if (reason) { deferred('changes', reason); return }
       current.timer = setTimeout(() => {
         current.timer = null
+        if (current.historical) { prepareLatestWhileReadingHistory(); return }
         let liveSource: LiveSource | undefined
         for (const [sourceKey, queued] of pendingLiveSources) {
           pendingLiveSources.delete(sourceKey)
@@ -489,6 +493,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       const prior = current.snapshot
       const priorHistorical = current.historical, priorPending = current.pending, priorRetained = retained.current
       const { latestOfAcceptedSource, liveSource, ...wireSelection } = selection
+      const preparedLatest = kind === 'latest' && latestOfAcceptedSource && prior ? latest?.get(prior) : undefined
       const openingCursor = kind === 'changes' && !liveSource ? firstContentCursor(prior) : undefined
       const retainedLatest = latestOfAcceptedSource ? prior?.window.navigation.latest : undefined
       const originalScope = latestOfAcceptedSource ? committed.current.snapshot?.scope : prior?.scope
@@ -544,6 +549,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
         const releaseComplete = () => {
           releaseResponse?.(); releaseResponse = undefined
         }
+        if (preparedLatest) releaseResponse = custody(client, ref, preparedLatest.window)
+        if (kind === 'latest' && !selection.record && !selection.anchor) latest?.clear()
         const discoverCurrent = !latestOfAcceptedSource && kind === 'latest' && !wireSelection.nativeSource && !request.record && !request.anchor
         const openCurrentSource = (): CurrentSourceObservation => {
           // The original current observation owns discovery, including a
@@ -611,7 +618,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
             note({ phase: 'read-page', attemptId: attempt.id, operation: kind, sourceHostId: page.sourceHostId, itemCount: page.items.length })
           } })
           let more = false
-          for (;;) {
+          if (preparedLatest) {
+            complete = preparedLatest
+            frameSources.current.set(complete, { client, reference: ref })
+          }
+          while (!complete) {
             let result: Awaited<ReturnType<typeof readFrame>>
             try { result = await readFrame() }
             catch (error) { recoverBase(error); continue }
@@ -685,6 +696,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           current.snapshot = complete
           const wasHistorical = current.historical
           current.historical = Boolean(complete.window.anchor || complete.window.navigation.newer)
+          if (!current.historical) latest?.clear()
           // Preloading older pages does not close a still-retained source head.
           // Returning from an evicted-head window must catch up its original cut.
           if (wasHistorical && !current.historical) current.dirty = true
@@ -787,7 +799,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // still owns reading position, selection and the displayed frame.
           if (code === 'AGENT_CONVERSATION_VIEW_EXPIRED' && !current.historical) {
             retryOperation.current = { client, key, kind: 'reopen', selection: {} }
-            reopenExpired = kind === 'resume'
+            reopenExpired = kind === 'resume' || readOptions.reactivating === true
             if (readOptions.yieldLiveSource && liveSource) {
               pendingLiveSources.set(conversationSourceKey(liveSource), liveSource)
               current.dirty = true
@@ -815,6 +827,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           current.inFlight = null
           current.attempt = null
           setState(value => ({ ...value, loading: false, settledReads: value.settledReads + 1, operation: null, sourceRead: null }))
+          prepareLatestWhileReadingHistory()
           if (resumeAfterYield) void read('resume')
           else if (reopenExpired) void read('reopen', {}, false, { background: true })
           else if (!prior && kind === 'latest' && current.snapshot === complete && firstContentCursor(complete)) void read('changes')
@@ -830,7 +843,15 @@ export function useConversationView(client: ConversationViewClient | null, refer
     nextActiveRead.current = null
     if (explicit?.client === client && explicit.key === key) void read(explicit.kind, explicit.selection, explicit.recoverObservation,
       { explicit: true, directional: explicit.directional === true })
-    else void read(parked ? 'resume' : 'latest')
+    else if (parked?.snapshot.window.view && !current.historical && !current.held) {
+      // The accepted cut is already readable. A fresh delta and observation can
+      // start independently. The watch still closes any gap after this read.
+      void read('changes', {}, false, { reactivating: true })
+      void openFirstViewWatch(parked.snapshot, String(attempts), undefined)
+    } else {
+      prepareLatestWhileReadingHistory()
+      void read(parked ? 'resume' : 'latest')
+    }
     return () => {
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
         current.attempt.superseded = true
@@ -839,6 +860,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (current.handle && current.diagnosticWatchId) note({ phase: 'watch-closed', watchId: current.diagnosticWatchId, reason: 'disposed', ...current.observed?.frame })
       note({ phase: 'consumer-ended', reason: 'disposed' }); flush('release')
       current.pending?.admission?.cancel()
+      latest?.clear()
       current.controller.abort(); if (current.timer) clearTimeout(current.timer); if (current.retryTimer) clearTimeout(current.retryTimer)
       current.handle?.dispose()
       if (owner.current === current) owner.current = null
