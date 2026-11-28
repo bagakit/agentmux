@@ -74,7 +74,7 @@ export async function readSourceConversationRecap(port: ConversationReadApi, age
   try {
     for (;;) {
       signal.throwIfAborted()
-      const page = await port.readAgentConversation({ hostId: 'local', agentSessionId, limit: 3, maxBytes: 64 * 1024, processDetails: 'deferred',
+      const page = await port.readAgentConversation({ hostId: 'local', agentSessionId, background: true, limit: 3, maxBytes: 64 * 1024, processDetails: 'deferred',
         ...(cursor ? { cursor } : {}) }, { signal })
       view = page.window.view ?? page.window.replay ?? view
       const consumed = consumeConversationWindowPage(page, pending)

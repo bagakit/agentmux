@@ -37,7 +37,7 @@ export function createPublicationConversationPort(clients: () => readonly { host
     },
     inspect: async (input, signal) => {
       const client = original(input.hostId)
-      return await readRoutedConversation(input, request => client.readAgentConversation(request, { signal }),
+      return await readRoutedConversation(input, request => client.readAgentConversation({ ...request, background: true }, { signal }),
         view => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view }), signal)
     },
     observe: async (reference, listener, signal) => {

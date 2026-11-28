@@ -605,10 +605,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
           const readFrame = () => readConversationFrame(async cursor => {
             const options = { signal: requestSignal }
-            const page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
+            // Earlier can adopt a backfill between pages. Keep the in-flight page and use the current intent for each continuation.
+            const scheduling = (kind === 'older' ? attempt.background : readOptions.background) ? { background: true as const } : {}
+            const page = recovery === 'replay' ? await client.readAgentConversation({ ...ref, ...scheduling, view: replayView!, limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
               ...(prior?.processDetails ? { processDetails: prior.processDetails } : {}), ...(cursor ? { cursor } : {}) }, options)
               : change ? await client.readConversationChanges({ ...change, ...(cursor ? { cursor } : {}) }, options)
-              : await client.readAgentConversation({ ...request, ...(cursor ? { cursor, limit } : {}) }, options)
+              : await client.readAgentConversation({ ...request, ...scheduling, ...(cursor ? { cursor, limit } : {}) }, options)
             if (page.update !== 'unchanged') {
               const nextLease = custody(client, ref, page.window)
               releaseResponse?.(); releaseResponse = nextLease

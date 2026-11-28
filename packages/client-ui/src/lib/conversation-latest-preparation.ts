@@ -50,7 +50,7 @@ export function prepareConversationLatest({ client, reference, limit, processDet
     const readPage = async (cursor: string | undefined) => {
       const page = base?.window.view ? await client.readConversationChanges({ ...options,
         view: requestRelativeConversationView(base.window.view), checkpoint: base.window.checkpoint, ...(cursor ? { cursor } : {}) }, { signal })
-        : await client.readAgentConversation({ ...options, retainLatest: true, ...(inputProjection ? { inputProjection } : {}),
+        : await client.readAgentConversation({ ...options, background: true, retainLatest: true, ...(inputProjection ? { inputProjection } : {}),
           ...(native ? { nativeSource: { providerId: native.providerId, nativeSessionId: native.nativeSessionId } } : {}),
           ...(cursor ? { cursor } : {}) }, { signal })
       if (page.update !== 'unchanged') {
