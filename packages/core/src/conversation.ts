@@ -241,7 +241,7 @@ export { conversationValuesEqual, conversationRevision, conversationContentRevis
   conversationSourceKey, conversationTailComesAfter, conversationInvocationFacts, conversationInvocationMembers,
   conversationSameEventTarget, conversationEventCoalesces, conversationInputKey, conversationInputIdentity, conversationInputWitnessTurn, conversationInputWitnessKey,
   conversationNativeInputWitness, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationRecordAnchors,
-  projectConversationStream, conversationCoverageWithDiagnostics } from './conversation-stream.js'
+  projectConversationStream, conversationCoverageWithDiagnostics, isCapturedProcessDetailGap } from './conversation-stream.js'
 export { projectConversationTimeline } from './conversation-timeline.js'
 export * from './conversation-author.js'
 

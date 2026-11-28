@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { conversationRecordId, type ConversationItemRef, type ConversationSourceRef, type ConversationTimeline, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { conversationRecordId, isCapturedProcessDetailGap, type ConversationItemRef, type ConversationSourceRef, type ConversationTimeline, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import type { ConversationProcessDetailReader } from '../lib/read-conversation-process-detail.js'
 import { Button } from './Button.js'
@@ -32,12 +32,12 @@ export function ConversationCoverage({ coverage, record, summary, onLocate, orig
     {rows.map((row, index) => <div key={index} data-coverage-source={JSON.stringify(row.source)}>
       {!record ? <p>{sourceLabel(row.source)} · Origin: {row.origin} · Earlier: {row.earlier} · Current: {row.current}</p> : null}
       {row.gaps.map((gap, n) => {
-        const exactOriginal = gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && gap.continuation
-        return <div key={exactOriginal ? JSON.stringify([gap.record, exactOriginal]) : n} data-conversation-gap={gap.code}>
-          {exactOriginal && original && gap.record
-            ? <ProcessGapOriginal reader={original} record={gap.record} continuation={exactOriginal} />
+        const detail = isCapturedProcessDetailGap(gap) ? gap : undefined
+        return <div key={detail ? JSON.stringify([detail.record, detail.continuation]) : n} data-conversation-gap={gap.code}>
+          {detail && original
+            ? <ProcessGapOriginal reader={original} record={detail.record} continuation={detail.continuation} />
             : <p><code>{gap.code}</code> · {gap.message}</p>}
-          {gap.record && (!exactOriginal || !original) ? <><code data-conversation-gap-reference>{JSON.stringify(gap.record)}</code>{onLocate && !exactOriginal ? <button type="button" onClick={() => {
+          {gap.record && (!detail || !original) ? <><code data-conversation-gap-reference>{JSON.stringify(gap.record)}</code>{onLocate && !detail ? <button type="button" onClick={() => {
             void onLocate(gap.record!).then(result => setFeedback(result.kind === 'located' ? 'Original record located.' : result.kind === 'unavailable' ? result.message : null))
           }}>Locate original record</button> : null}</> : null}
         </div>

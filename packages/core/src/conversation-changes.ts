@@ -7,7 +7,7 @@ import { rpcRecord } from './rpc-data.js'
 import { normalizeSessionHistoryPage } from './session-history.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js'
 import { parseConversationProvenance } from './conversation-provenance.js'
-import { conversationRecordId, conversationRevision, conversationValuesEqual, conversationRecordRole, conversationEventAuthor, conversationEventPrimary, conversationSourceKey, conversationInvocationMembers, conversationRecordRelations, conversationSameEventTarget, conversationRecordAnchors, conversationEventCoalesces, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationNativeInputWitness, conversationInputKey, withinConversationGapBudget,
+import { conversationRecordId, conversationRevision, conversationValuesEqual, conversationRecordRole, conversationEventAuthor, conversationEventPrimary, conversationSourceKey, conversationInvocationMembers, conversationRecordRelations, conversationSameEventTarget, conversationRecordAnchors, conversationEventCoalesces, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationNativeInputWitness, conversationInputKey, isCapturedProcessDetailGap, withinConversationGapBudget,
   type ConversationEvent, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationTimeline } from './conversation-stream.js'
 import { parseNativeConversationCheckpoint, parseConversationRef, type NativeConversationCheckpoint } from './session-history-changes.js'
 import type { ConversationRef, ConversationItemRef } from './conversation.js'
@@ -210,7 +210,7 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
   const detailChunk = !page.window.complete && !page.items.length
     ? page.coverage.find(source => source.source.kind === 'captured')?.gaps : undefined
   let detailGaps = pending?.detailGaps
-  if (detailChunk?.length && detailChunk.every(gap => gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && gap.continuation)) {
+  if (detailChunk?.length && detailChunk.every(isCapturedProcessDetailGap)) {
     detailGaps = [...detailGaps ?? [], ...detailChunk]
     if (detailGaps.length > CONVERSATION_MAX_WINDOW_RECORDS || bytes(detailGaps) > CONVERSATION_MAX_UNIT_BYTES) return bad('The selected detail references exceed the bounded window.')
   }

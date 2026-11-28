@@ -8,7 +8,7 @@ import { AgentMuxError } from './errors.js'
 import { capturedBodyGaps, capturedOrderPending, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
 import { CAPTURE_ORDER_UNAVAILABLE, type CapturedOrderPosition } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
-import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, withinConversationGapBudget, conversationInputAdoptionEdges,
+import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputAdoptionEdges,
   type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
@@ -257,7 +257,7 @@ function withCapturedOrderingGap(source: ConversationSourceCoverage, bodyGap: Co
   // Preserve the final slot reserved for the aggregate body gap.
   const bodySlot = bodyGap !== undefined && same(gaps.at(-1), bodyGap) ? 1 : 0
   gaps.splice(gaps.length - bodySlot, 0, capturedOrderingGap)
-  const ordinaryGaps = gaps.filter(gap => !isProcessBudgetGap(gap))
+  const ordinaryGaps = gaps.filter(gap => !isCapturedProcessDetailGap(gap))
   return { ...source, current: 'partial', gaps: withinConversationGapBudget('captured', ordinaryGaps) ? gaps : source.gaps }
 }
 function unavailable(source: ConversationSourceRef, error: unknown, from?: string): ConversationSourceCoverage {
@@ -398,17 +398,13 @@ function processReadGaps(ref: ConversationRef, page: CapturedConversationPage, i
   })
 }
 
-function isProcessBudgetGap(gap: ConversationSourceCoverage['gaps'][number]) {
-  return gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && !!gap.continuation
-}
-
 /** A detail reference belongs to its selected physical page. Peers witness that the page is
  * still retained. A page containing only gaps uses the same capacity and exact revisit rules. */
 function retainProcessGapPages(loaded: LoadedBatch, rows: readonly ConversationReadRecord[], previous: readonly ProcessGapPage[] = []) {
   const at = loaded.batch.coverage.findIndex(source => source.source.kind === 'captured')
   const source = loaded.batch.coverage[at]
   if (!source) return
-  const selected = source.gaps.filter(isProcessBudgetGap)
+  const selected = source.gaps.filter(isCapturedProcessDetailGap)
   if (!selected.length && !previous.length) return
   const peers = loaded.rows.filter(row => row.order.kind === 'captured-stream').map(row => row.id)
   const pages: ProcessGapPage[] = selected.length ? [{ peers, gaps: selected }] : []
@@ -1610,7 +1606,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const prior = view.accepted
         // The accepted cut is identical. Keep its historical extent and compare
         // the source observations from this tail read.
-        if (prior && !prior.frame.batch.coverage.some(entry => entry.gaps.some(isProcessBudgetGap)) && loaded.batch.coverage.every(current => {
+        if (prior && !prior.frame.batch.coverage.some(entry => entry.gaps.some(isCapturedProcessDetailGap)) && loaded.batch.coverage.every(current => {
           const accepted = prior.frame.batch.coverage.find(source => same(source.source, current.source))
           return accepted && accepted.origin === current.origin && same(accepted.gaps, current.gaps) &&
             (accepted.current === current.current || accepted.current === 'partial' && current.current === 'complete-through-cut' && !current.gaps.length)
@@ -1821,7 +1817,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     const append = (entry: ConversationUnitEntry, entrySize: number) => { itemsBytes += entrySize; items.push(entry) }
     let index = state.batch!.index, offset = state.batch!.offset
     const captured = snapshot.coverage.find(source => source.source.kind === 'captured')
-    const details = captured?.gaps.filter(isProcessBudgetGap)
+    const details = captured?.gaps.filter(isCapturedProcessDetailGap)
     if (captured && details?.length && (state.detailOffset !== undefined ||
         !withinConversationGapBudget('captured', captured.gaps) ||
         Buffer.byteLength(JSON.stringify(result(units.length, 0, []))) > budgetBytes / 2)) {
@@ -1830,7 +1826,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const from = state.detailOffset ?? 0
       const withGaps = (gaps: ConversationSourceCoverage['gaps']) =>
         snapshot.coverage.map(source => source === captured ? { ...source, gaps } : source)
-      wireCoverage = withGaps(captured.gaps.filter(gap => !isProcessBudgetGap(gap)))
+      wireCoverage = withGaps(captured.gaps.filter(gap => !isCapturedProcessDetailGap(gap)))
       if (from < details.length) {
         let low = 0, high = Math.min(100, details.length - from)
         while (low < high) {
@@ -2037,7 +2033,7 @@ export function forwardConversationPage<T extends AgentConversationReadPage>(pag
         ...(page.window.navigation.latest ? { latest: wrap(page.window.navigation.latest) } : {}),
         ...(page.window.navigation.available ? { available: { older: page.window.navigation.available.older ? wrap(page.window.navigation.available.older) : null,
           newer: page.window.navigation.available.newer ? wrap(page.window.navigation.available.newer) : null } } : {}) }, checkpoint: { ...page.window.checkpoint, hostId: input.hostId } },
-    coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation, isProcessBudgetGap(gap) ? 'detail' : undefined) } : gap) })),
+    coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation, isCapturedProcessDetailGap(gap) ? 'detail' : undefined) } : gap) })),
     ...('checkpoint' in page ? { checkpoint: { ...(page as unknown as ConversationChangesPage).checkpoint, hostId: input.hostId } } : {}) }
 }
 /** The same original read is reduced to fit its exact final route envelope. No

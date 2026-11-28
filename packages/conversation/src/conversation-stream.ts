@@ -54,6 +54,11 @@ export type ConversationSourceCoverage = {
   current: 'complete-through-cut' | 'partial' | 'unavailable' | 'unsupported'
   gaps: readonly { code: string; message: string; record?: ConversationItemRef; continuation?: string }[]
 }
+type ConversationGap = ConversationSourceCoverage['gaps'][number]
+/** Identify a published continuation to the original captured process detail. */
+export function isCapturedProcessDetailGap(gap: ConversationGap): gap is ConversationGap & { record: ConversationItemRef; continuation: string } {
+  return gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && !!gap.continuation
+}
 /** Preserve 100 original gaps; only captured coverage has one final body-gap slot. */
 export function withinConversationGapBudget(sourceKind: string, gaps: readonly unknown[]): boolean {
   if (gaps.length <= 100) return true
