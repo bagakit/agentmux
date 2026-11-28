@@ -45,6 +45,16 @@
 
 目录封存摘要由安装器的 [`sealColdRuntimeDirectory`](../../apps/desktop/scripts/package-cold-runtime-conversion.mjs) 对已停机、持锁的原库和验证后的转换库分别生成。正式安装在同一事务中交换目录，并把旧库保留在评审中所选的同级目录。回执记录旧库位置及实际启动的 Runtime 身份。首次允许候选接收工作前的交换失败可回切。候选已经可能接收新操作时，若启动结果未确认，则保留两份库和两个包供原事务核对。
 
+在 macOS arm64 上，从已安装测试依赖的仓库根目录运行[隔离冷转换测试](../../apps/desktop/test/package-install-cold-conversion.test.ts)，可复现转换、提交和回切。两个变量分别指向原版和候选的完整 `darwin-arm64` 制品目录，内含同源的 daemon、SDK 与 manifest。原制品可从对应 AgentMux 提交的 [vendor 目录](../../packages/core/vendor/ctxmux/darwin-arm64/manifest.json)取出。源库资格以候选 `ctxmuxd convert-state` 的原始回执核对。版本页的 wire protocol 号码不能判断磁盘格式。
+
+```sh
+AGENTMUX_TEST_COLD_OLD_ARTIFACT="$old_artifact" \
+AGENTMUX_TEST_COLD_NEW_ARTIFACT="$candidate_artifact" \
+node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/test/package-install-cold-conversion.test.ts
+```
+
+两份制品都提供时用例才运行。测试在临时目录内以真实旧版 Native 生成数据，再经原安装器运行候选 Native，核对原 Runtime ID、Run ID、回放和失败保全。GUI 与 Semantic Host 用测试替身，Desktop 工作面与 Provider Session 的原身份恢复沿[恢复验收](../design/behavior/session-recovery.md#更新安装与恢复验收)单独验证。
+
 `--cold-runtime` 仅用于明确选择全新 Runtime 的完整安装。安装器两次核对所选监听已停止且状态目录为空或尚未创建。目录里已有文件、监听恢复或观察不明时，保留现场并停在替换前。现有状态的跨格式升级沿上段迁移验收，普通同代更新仍用原入口。
 
 安装预检沿正式启动使用的登录会话解析 Runtime 地址。冷替换开始启动候选后，如果激活结果不明，保留两个 App 和现场，按结果回执核对目标库及 daemon，再决定恢复动作。
