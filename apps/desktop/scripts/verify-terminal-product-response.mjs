@@ -13,7 +13,7 @@ import { verifyActiveReading } from './fixtures/terminal-product-response/active
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
-import { measureConversationNavigation } from './fixtures/terminal-product-response/chat-navigation.mjs'
+import { measureConversationNavigation, readReplySources } from './fixtures/terminal-product-response/chat-navigation.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
@@ -68,8 +68,9 @@ async function waitFor(label, observe, budget = 12000) {
   throw new Error('Timed out observing ' + label)
 }
 
-async function click(selector) {
+async function click(selector, stopWhen = 'false') {
   const point = await waitFor(selector, () => renderer.evaluate(`(() => {
+    if (${stopWhen}) return 'stopped'
     const shown = [...document.querySelectorAll(${JSON.stringify(selector)})].filter(element => {
       const box = element.getBoundingClientRect()
       return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
@@ -78,9 +79,11 @@ async function click(selector) {
     const box = shown[0].getBoundingClientRect()
     return {x: box.x + box.width / 2, y: box.y + box.height / 2}
   })()`))
+  if (point === 'stopped') return false
   for (const type of ['mousePressed', 'mouseReleased']) {
     await renderer.call('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...point })
   }
+  return true
 }
 
 async function openTerminal(shellCommand) {
@@ -462,9 +465,14 @@ try {
       assert.equal(displayed?.control.run.runId, runId, 'The original Session still binds its original Run')
       return sdk.status(runId)
     }
+    const readSources = async () => {
+      const history = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } })
+      try { return await readReplySources(history, receipt.chat) }
+      finally { await history.dispose() }
+    }
     await withBackgroundOutput(background, sdk, async started => {
       await measureConversationNavigation({ renderer, click, waitFor,
-        opened: { ...receipt.chat, leaveConversation: bringBackTerminal }, readRun: readChatRun,
+        opened: { ...receipt.chat, leaveConversation: bringBackTerminal }, readRun: readChatRun, readSources,
         receipt: receipt.chat.navigation,
       })
       receipt.chat.backgroundPtyBytesDuringNavigation = (await sdk.status(background.runId)).latest_output_bytes - started.latest_output_bytes

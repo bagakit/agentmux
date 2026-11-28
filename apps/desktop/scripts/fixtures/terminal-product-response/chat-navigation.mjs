@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import { activate } from '../settings-cli/desktop.mjs'
 
 // Runs only in the private packaged Desktop. All times use the same Renderer clock.
-function watchConversation(entry, region, expectedDrafts) {
+function watchConversation(entry, region, key, expectedDrafts) {
   const visible = element => element?.checkVisibility({
     visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true
   }) && !element.closest('[hidden],[inert]')
@@ -16,49 +17,83 @@ function watchConversation(entry, region, expectedDrafts) {
   }
   const findText = () => {
     const activity = target('[data-agent-surface-mode="activity"] .activity-feed')
-    if (!activity) return false
+    const found = {}
+    if (!activity) return found
     const nodes = document.createTreeWalker(activity, NodeFilter.SHOW_TEXT)
     for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
       if (!node.data.includes('Background conversation record ') || !visible(node.parentElement)) continue
+      const preview = node.parentElement.closest('.conversation-reply-observation__preview')
+      const owner = node.parentElement.closest(preview ? '[data-captured-reply-observation]' : '.log-turn[data-message-source-key]')
+      const kind = preview ? 'preview' : 'body'
+      if (!owner?.dataset.messageSourceKey || found[kind]) continue
       const range = new Range()
       for (const match of node.data.matchAll(/Background conversation record \d+\./g)) {
         range.setStart(node, match.index)
         range.setEnd(node, match.index + match[0].length)
         if ([...range.getClientRects()].some(box => box.width && box.height &&
           node.parentElement.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)))) {
-          return node.parentElement.closest('.conversation-reply-observation__preview') ? 'captured-preview' : 'body'
+          found[kind] = JSON.parse(owner.dataset.messageSourceKey)
+          break
         }
       }
     }
-    return false
+    return found
   }
   const controller = new AbortController()
   const { signal } = controller
-  const initial = { readable: Boolean(findText()), editable: Boolean(editor()) }
+  const initial = { readable: Object.keys(findText()).length > 0, editable: Boolean(editor()) }
   let timing
   let frame
   let inputFrame
+  const observed = () => region + ' [data-captured-reply-observation][data-message-source-key="' +
+    CSS.escape(JSON.stringify(timing.preview)) + '"]'
+  const disclosureEvents = []
+  let tracing = false
+  for (const type of ['pointerdown', 'pointerup', 'click']) {
+    window.addEventListener(type, event => {
+      if (!tracing || !event.isTrusted) return
+      const toggle = document.querySelector(observed() + ' .conversation-reply-observation__toggle')
+      disclosureEvents.push({ type, x: event.clientX, y: event.clientY, target: event.target.getAttribute('class'),
+        onToggle: toggle?.contains(event.target), box: toggle?.getBoundingClientRect().toJSON() })
+    }, { capture: true, signal })
+  }
   window.addEventListener('click', event => {
-    if (timing || !event.isTrusted || !event.target.closest(entry)) return
+    if (!event.isTrusted) return
+    if (timing) {
+      const toggle = event.target.closest(region + ' .conversation-reply-observation__toggle[aria-expanded="false"]')
+      if (toggle && toggle.closest('[data-captured-reply-observation]').dataset.messageSourceKey === JSON.stringify(timing.preview)) {
+        timing.expandAt = event.timeStamp
+      }
+      if (timing.expandAt !== undefined && event.target.closest(observed() + ' .conversation-progressive-body__placeholder button')) {
+        timing.showAt = event.timeStamp
+      }
+      return
+    }
+    if (!event.target.closest(entry)) return
     timing = { clickAt: event.timeStamp, clickHandledAt: performance.now() }
     function observeFrame() {
-      if (timing.readableAt === undefined) {
-        const source = findText()
-        if (source) { timing.readableAt = performance.now(); timing.readableSource = source }
+      if (!timing.body) {
+        for (const [kind, source] of Object.entries(findText())) {
+          if (timing[kind]) continue
+          timing[kind] = source
+          timing[kind + 'At'] = performance.now()
+        }
       }
       if (timing.editableAt === undefined && editor()) timing.editableAt = performance.now()
-      if (timing.readableAt === undefined || timing.editableAt === undefined) frame = requestAnimationFrame(observeFrame)
+      if (!timing.body || timing.editableAt === undefined) frame = requestAnimationFrame(observeFrame)
     }
     frame = requestAnimationFrame(observeFrame)
   }, { capture: true, signal })
   const isEditorEvent = event => event.isTrusted && editor()?.contains(event.target)
   window.addEventListener('keydown', event => {
-    if (timing && event.key.length === 1 && isEditorEvent(event)) timing.keyAt ??= event.timeStamp
+    if (timing && event.key === key && isEditorEvent(event)) timing.keyAt ??= event.timeStamp
   }, { capture: true, signal })
   window.addEventListener('input', event => {
-    if (timing?.keyAt !== undefined && isEditorEvent(event) && timing.inputAt === undefined) {
+    if (timing?.keyAt !== undefined && event.data === key && isEditorEvent(event) && timing.inputAt === undefined) {
+      timing.inputAt = performance.now()
       function observeDraft() {
-        if (expectedDrafts.includes(editor()?.textContent)) timing.inputAt = performance.now()
+        const text = editor()?.textContent
+        if (expectedDrafts.includes(text)) { timing.draftAt = performance.now(); timing.draft = text }
         else inputFrame = requestAnimationFrame(observeDraft)
       }
       inputFrame = requestAnimationFrame(observeDraft)
@@ -68,44 +103,148 @@ function watchConversation(entry, region, expectedDrafts) {
     initial,
     timing: () => timing,
     text: () => editor()?.textContent,
+    toggle() {
+      tracing = true
+      return observed() + ' .conversation-reply-observation__toggle[aria-expanded="false"]'
+    },
+    disclosure() {
+      const placeholder = observed() + ' .conversation-progressive-body__placeholder button'
+      return { placeholder: visible(document.querySelector(placeholder)) ? placeholder : null, timing, disclosureEvents }
+    },
     dispose() { controller.abort(); cancelAnimationFrame(frame); cancelAnimationFrame(inputFrame) },
   }
 }
 
-export async function measureConversationNavigation({ renderer, click, waitFor, opened, readRun, receipt }) {
+// Query only after the two original clicks, so this cannot warm the first visit.
+export async function readReplySources(history, { hostId, sessionId }) {
+  const started = performance.now()
+  const sources = []
+  for (const source of ['captured', 'native']) {
+    const input = { hostId, agentSessionId: sessionId, source, kind: 'text', query: 'Background conversation record 99.' }
+    let page
+    try { page = await history.call('agent.history', input) }
+    catch (error) { sources.push({ source, error: error.message, keys: [] }); continue }
+    assert.deepEqual([page.hostId, page.agentSessionId, page.source], [hostId, sessionId, source])
+    const keys = []
+    for (const { item } of page.items) {
+      if (source === 'captured' && item.kind === 'assistant_message') {
+        assert.equal(item.agentSessionId, sessionId)
+        keys.push([sessionId, source, item.id])
+      } else if (source === 'native' && item.kind === 'assistant-message') {
+        keys.push([sessionId, source, page.nativeSource.providerId, page.nativeSource.nativeSessionId, item.id])
+      }
+    }
+    sources.push({ source, revision: page.revision, keys })
+  }
+  return { elapsedMs: performance.now() - started, sources }
+}
+
+export function navigationSample(sample, sessionId, readiness) {
+  const { clickAt, previewAt, bodyAt, expandAt, keyAt, inputAt, draftAt } = sample
+  assert.ok([clickAt, sample.clickHandledAt, sample.editableAt, keyAt, inputAt, draftAt].every(Number.isFinite),
+    'Expected click, editor, key, input and draft observations')
+  assert.ok(clickAt <= keyAt && keyAt <= inputAt && inputAt <= draftAt, 'Expected the trusted key, input and draft frame in order')
+  const previewFirst = previewAt !== undefined && (bodyAt === undefined || previewAt < bodyAt)
+  const first = previewFirst ? previewAt : bodyAt
+  assert.ok(Number.isFinite(first) && first >= clickAt, 'Expected a visible record on the original route')
+  for (const [record, timestamp] of [[sample.preview, previewAt], [sample.body, bodyAt]]) {
+    if (!record && timestamp === undefined) continue
+    assert.ok(Array.isArray(record) && Number.isFinite(timestamp), 'Missing reply identity or frame time')
+    assert.equal(record[0], sessionId, 'Visible reply belongs to another Session')
+    if (readiness) assert.ok(readiness.sources.some(source => source.keys.some(key =>
+      JSON.stringify(key) === JSON.stringify(record))), 'Revisit requires the exact reply in the original history before navigation')
+  }
+  if (expandAt !== undefined) {
+    assert.ok(expandAt >= previewAt && bodyAt >= expandAt, 'Explicit expansion must reveal the original body')
+    assert.deepEqual(sample.body, sample.preview, 'Expansion revealed another record')
+  }
+  return {
+    clickEventToCaptureMs: sample.clickHandledAt - clickAt,
+    readableMs: first - clickAt, readableSource: previewFirst ? 'captured-preview' : 'body',
+    previewMs: previewAt === undefined ? null : previewAt - clickAt, preview: sample.preview ?? null,
+    bodyMs: bodyAt === undefined || expandAt !== undefined ? null : bodyAt - clickAt, body: sample.body ?? null,
+    expansionToBodyMs: expandAt === undefined ? null : bodyAt - expandAt,
+    showBodyToFrameMs: sample.showAt === undefined ? null : bodyAt - sample.showAt,
+    editableMs: sample.editableAt - clickAt,
+    navigationClickToScriptedInputMs: draftAt - clickAt,
+    keyToInputMs: inputAt - keyAt, keyToDraftFrameMs: draftAt - keyAt,
+  }
+}
+
+export function verifyRevisits(receipt) {
+  for (const route of [receipt.focus, receipt.revisit.focus, receipt.revisit.space]) {
+    assert.ok(!route.mouseFailure, route.mouseFailure)
+    assert.ok(!route.disclosureFailure, route.disclosureFailure?.message)
+    assert.ok(route.body && (Number.isFinite(route.bodyMs) || Number.isFinite(route.expansionToBodyMs)),
+      'A reply preview alone cannot certify a readable body')
+  }
+}
+
+export async function measureConversationNavigation({ renderer, click, waitFor, opened, readRun, readSources, receipt }) {
   const { sessionId, tabId, regionId } = opened
   const original = await readRun()
-  assert.ok(original.pid > 0)
-  for (const [route, entry, key] of [
-    ['space', `button.workbench-tab[data-workbench-tab-id="${tabId}"]`, 'a'],
-    ['focus', `button.focus-context[data-session-id="${sessionId}"]`, 'b'],
-  ]) {
+  assert.ok(original.pid > 0 && original.id === opened.runId && original.state.type === 'running')
+  async function reveal(route, result) {
+    const toggle = await renderer.evaluate('chatNavigation.toggle()')
+    const clicked = await click(toggle, 'chatNavigation.timing().body')
+    const mouse = await renderer.evaluate('chatNavigation.disclosure()')
+    result.mouse = mouse.disclosureEvents
+    if (clicked === false) {
+      assert.ok(mouse.timing.body && mouse.timing.expandAt === undefined && !mouse.disclosureEvents.length,
+        'Only a body observed before any pointer event can replace the disclosure')
+      return mouse.timing
+    }
+    if (mouse.timing.expandAt === undefined) {
+      result.mouseFailure = 'No trusted click reached the original disclosure'
+      assert.ok(!mouse.timing.body, result.mouseFailure)
+      result.diagnosticInput = 'Enter'
+      await activate(renderer, '[...document.querySelectorAll(' + JSON.stringify(toggle) + ')]')
+    }
+    const shown = mouse.timing.body ? mouse : await waitFor(`${route}: original expanded body`, async () => {
+      const state = await renderer.evaluate('chatNavigation.disclosure()')
+      return (state.timing.body || state.placeholder) && state
+    })
+    if (!shown.timing.body) await click(shown.placeholder)
+    const expanded = shown.timing.body ? shown.timing : await waitFor(`${route}: original body after reveal`, () =>
+      renderer.evaluate('(() => { const s = chatNavigation.timing(); return s?.body && s })()'))
+    assert.ok(Number.isFinite(expanded.expandAt), 'Expected a trusted click on the matching disclosure')
+    return expanded
+  }
+
+  let draft = ''
+  async function visit(route, key, output, readiness) {
+    const entry = route === 'focus' ? `button.focus-context[data-session-id="${sessionId}"]` : `button.workbench-tab[data-workbench-tab-id="${tabId}"]`
     if (route === 'focus') await click('button.surface-navigation__focus')
     const region = `[data-workbench-region-id="${regionId}"]`
-    const expectedDrafts = route === 'space' ? ['a'] : ['ab', 'ba']
+    const expectedDrafts = Array.from({ length: draft.length + 1 }, (_, i) => draft.slice(0, i) + key + draft.slice(i))
     const initial = await renderer.evaluate(`(globalThis.chatNavigation = (${watchConversation})(
-      ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(expectedDrafts)})).initial`)
+      ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(key)}, ${JSON.stringify(expectedDrafts)})).initial`)
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
       await renderer.evaluate('productResponseWindow.start()')
       await click(entry)
       await waitFor(`${route}: original Composer editable`, () => renderer.evaluate('chatNavigation.timing()?.editableAt'))
-      assert.equal(await renderer.evaluate('chatNavigation.text()'), route === 'space' ? '' : 'a', `${route}: same draft owner`)
+      assert.equal(await renderer.evaluate('chatNavigation.text()'), draft, `${route}: same draft owner`)
       await click(region + ' .tiptap[contenteditable="true"]')
       const code = `Key${key.toUpperCase()}`
       const windowsVirtualKeyCode = key.toUpperCase().charCodeAt(0)
       await renderer.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key })
       await renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode })
-      const sample = await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
-        '(() => { const sample = chatNavigation.timing(); return sample?.readableAt && sample.inputAt && sample })()'))
-      receipt[route] = {
-        clickEventToCaptureMs: sample.clickHandledAt - sample.clickAt,
-        readableMs: sample.readableAt - sample.clickAt,
-        readableSource: sample.readableSource,
-        editableMs: sample.editableAt - sample.clickAt,
-        navigationClickToScriptedInputMs: sample.inputAt - sample.clickAt,
-        keyToDraftFrameMs: sample.inputAt - sample.keyAt,
-        renderer: await renderer.evaluate('productResponseWindow.stop()'),
+      await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
+        '(() => { const s = chatNavigation.timing(); return (s?.preview || s?.body) && s.draftAt })()'))
+      const metrics = await renderer.evaluate('productResponseWindow.stop()')
+      // A native body can replace the preview while the metrics cross CDP.
+      const sample = await renderer.evaluate('chatNavigation.timing()')
+      draft = sample.draft
+      output[route] = { ...navigationSample(sample, sessionId, readiness), renderer: metrics }
+      // Preserve both first clicks. Measure any subsequent disclosure separately.
+      if ((route === 'focus' || readiness) && !sample.body) {
+        try {
+          const expanded = await reveal(route, output[route])
+          Object.assign(output[route], navigationSample(expanded, sessionId, readiness))
+        } catch (error) {
+          output[route].disclosureFailure = { message: error.message, state: await renderer.evaluate('chatNavigation.disclosure()') }
+        }
       }
       const current = await readRun()
       assert.deepEqual([current.id, current.pid, current.state.type], [original.id, original.pid, 'running'], `${route}: original Run and process`)
@@ -115,4 +254,11 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
       await renderer.evaluate('chatNavigation.dispose()')
     }
   }
+  await visit('space', 'a', receipt)
+  await visit('focus', 'b', receipt)
+  receipt.beforeRevisit = { ...await readSources(), explicitlyExpanded: receipt.focus.expansionToBodyMs !== null }
+  receipt.revisit = {}
+  await visit('focus', 'c', receipt.revisit, receipt.beforeRevisit)
+  await visit('space', 'd', receipt.revisit, receipt.beforeRevisit)
+  verifyRevisits(receipt)
 }
