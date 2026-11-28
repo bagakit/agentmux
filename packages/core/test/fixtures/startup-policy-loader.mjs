@@ -20,9 +20,9 @@ export async function load(url, context, next) {
   const legacy = file.endsWith('/continuity-attempt.ts') && process.env.AGENTMUX_STATE_DIRECTORY &&
     existsSync(join(process.env.AGENTMUX_STATE_DIRECTORY, 'legacy-projection'))
   if (legacy) {
-    const anchor = 'admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,'
+    const anchor = '} else if (!nativeConversationAbsent) admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,'
     if (code.split(anchor).length !== 2) throw Error('Expected the original legacy admission producer once')
-    code = code.replace(anchor, 'admission = agentContinuityAdmission({ session: ports.events.projectSession(current), trigger: receipt.trigger, policy,')
+    code = code.replace(anchor, '} else if (!nativeConversationAbsent) admission = agentContinuityAdmission({ session: ports.events.projectSession(current), trigger: receipt.trigger, policy,')
   }
   const hash = value => createHash('sha256').update(value).digest('hex')
   const fact = { file, pid: process.pid, originalSHA256: hash(source), loadedSHA256: hash(code), legacy: Boolean(legacy),

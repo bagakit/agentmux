@@ -63,7 +63,8 @@ export async function headlessFixture(options: { cli?: boolean; memoryStore?: bo
     HOME: join(root, 'home'), AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: stateDirectory,
     ...(options.memoryStore ? { AGENTMUX_TEST_MEMORY_STORE: '1' } : {}),
     AGENTMUX_AGENT_SESSION_STORE: storePath, AGENTMUX_MESSAGE_QUEUE_PATH: join(stateDirectory, 'messages.ndjson') }
-  const artifact = resolve(import.meta.dirname, '../../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd')
+  const artifact = process.env.AGENTMUX_TEST_CTXMUX_DAEMON_ENTRY
+    ?? resolve(import.meta.dirname, '../../vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd')
   let daemon = spawn(artifact, ['--socket', join(runtimeDirectory, 'ctxmux.sock'), '--state-dir', join(stateDirectory, 'ctxmux'), '--readiness-fd', '3'],
     { env, stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
   let daemonErrors = ''; daemon.stderr!.on('data', data => { daemonErrors += String(data) })

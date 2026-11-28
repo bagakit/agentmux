@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js';
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
 import { normalizeAgentContinuityPolicy } from '../src/agent-session-recovery/continuity-contract.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { frontendRecoveryFixture } from './helpers/frontend-recovery-fixture.js'
@@ -53,7 +54,8 @@ it('a healthy original frontend can record its new startup more than once after 
   expect(after.run).toMatchObject({ runId: f.before.run.runId, pid: f.before.run.pid, state: 'running' })
   const saved = (await f.store.readMetadata(original.agentSessionId))!
   expect(saved.nativeActor?.actorId).toBe(original.nativeActor?.actorId)
-  expect(saved.continuityOperations!['old-policy']).toEqual(old)
+  expect(saved.continuityOperations?.['old-policy']).toBeUndefined()
+  expect((await f.store.readMetadataForContinuity(original.agentSessionId, 'old-policy')).archivedObservation).toEqual(old)
   expect(saved.continuity?.operationId).toBe('fresh-frontend-startup')
   expect(saved.continuity?.kind).toBe('reattachable')
   expect(await f.starts()).toHaveLength(2)
@@ -108,7 +110,12 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
   expect(current.session.nativeHandle).toEqual(f.original.nativeHandle)
   expect(current.run).toMatchObject({ state: 'running' }); expect(current.run.runId).not.toBe(f.original.run.runId)
   const stored = (await f.store.readMetadata(f.original.agentSessionId))!
-  expect(stored.continuityOperations!['legacy-startup']).toEqual(f.journal)
+  expect(stored.continuityOperations?.['legacy-startup']).toBeUndefined()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.scope.socketPath } })
+  try {
+    const inspection = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: f.original.agentSessionId } })
+    expect(inspection.session.continuityOperations!['legacy-startup']).toEqual(f.journal)
+  } finally { await rpc.dispose() }
   expect(stored.continuityOperations!['fresh-startup']).toMatchObject({ kind: 'resumed', previousRun: f.original.run,
     newRun: stored.run, supervision: { attemptCount: 1, attemptLimit: 1 }, recoveryInputs: { reminder: '', continuation: '' } })
   await until(() => rows(f.launches), value => value.length === 2, 'one candidate resume')
@@ -126,10 +133,20 @@ it.each(['working', 'done'] as const)('a fresh %s startup consumes the retained 
 
 it.each(['manual', 'expired'] as const)('a fresh startup retains the current %s policy boundary without launching', async boundary => {
   const f = await legacyHost()
-  const result = await f.sdk.ensureAgentContinuity({ ...f.request, policy: { ...policy,
-    ...(boundary === 'manual' ? { activeRecovery: 'manual' as const } : { confirmedIdleWindowMs: 0 }) } })
+  const request = { ...f.request, policy: { ...policy,
+    ...(boundary === 'manual' ? { activeRecovery: 'manual' as const } : { confirmedIdleWindowMs: 0 }) } }
+  const result = await f.sdk.ensureAgentContinuity(request)
   expect(result).toMatchObject({ kind: 'pending', reason: boundary === 'manual' ? 'active-manual' : 'idle-window-expired' })
-  expect((await f.store.readMetadata(f.original.agentSessionId))!.continuityOperations!['legacy-startup']).toEqual(f.journal)
+  expect((await f.store.readMetadataForContinuity(f.original.agentSessionId, 'legacy-startup')).archivedObservation).toEqual(f.journal)
+  const repeated = await f.sdk.ensureAgentContinuity({ ...request, operationId: 'same-startup-observed-again' })
+  expect(repeated.continuity?.operationId).toBe(result.continuity?.operationId)
+  expect((await f.store.readMetadata(f.original.agentSessionId))!.continuityOperations?.['same-startup-observed-again']).toBeUndefined()
+  const originalControl = { agentSessionId: f.original.agentSessionId, expectedRun: f.original.run,
+    intentOperationId: 'legacy-startup', operationId: 'cancel-original-archived-intent', action: 'cancel' as const }
+  const cancelled = await f.sdk.controlAgentContinuity(originalControl)
+  expect(cancelled.receipt.outcome).toBe('cancelled')
+  expect((await f.store.readMetadataForContinuity(f.original.agentSessionId, 'legacy-startup')).archivedObservation).toBeNull()
+  expect((await f.sdk.controlAgentContinuity(originalControl)).receipt).toEqual(cancelled.receipt)
   expect(await rows(f.launches)).toHaveLength(1)
 }, 40_000)
 
