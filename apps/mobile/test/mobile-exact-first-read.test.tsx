@@ -9,7 +9,8 @@ import { getDeviceWorkface, emptyDeviceWorkface } from '../src/recovery/device-w
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
-import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
+import { generateKeyPair } from '@agentmux/relay/e2ee'
+import { fileUploadRevision } from '@agentmux/core/files'
 import type { ConnectionOffer } from '@agentmux/relay/offer'
 
 const ports = vi.hoisted(() => ({ pair: null as { publicKey: Uint8Array; secretKey: Uint8Array } | null,
@@ -94,7 +95,7 @@ it('a paired mobile cold open uses the saved backup after the primary loses its 
   const paired = await mountConnection(offer)
   const { owner: { runtimeId } } = await f.local.call('runtime.owner.identity', {})
   await wait(() => expect(owner.snapshotIdentity().host).toEqual({ origin: location.origin, hostId: offer.serverId,
-    runtimeId, devicePublicKeyB64: exportPublicKey(keyPair.publicKey) }))
+    runtimeId, deviceKeyFingerprint: fileUploadRevision(keyPair.publicKey) }))
   expect(f.requests.filter(row => row.frame.method === 'device.hello')).toHaveLength(1)
   await paired()
 
@@ -131,7 +132,7 @@ it('the mobile cold entry keeps the original device when its stored credential d
   const record = getDeviceWorkface()
   const { owner: { runtimeId } } = await f.local.call('runtime.owner.identity', {})
   await record.replaceBackup({ ...emptyDeviceWorkface(), host: { origin: location.origin, hostId: original.serverId,
-    runtimeId, devicePublicKeyB64: exportPublicKey(f.options.keyPair.publicKey) } })
+    runtimeId, deviceKeyFingerprint: fileUploadRevision(f.options.keyPair.publicKey) } })
   localStorage.setItem('agentmux.connection-offer.v2', JSON.stringify(original))
   ports.pair = generateKeyPair()
   const before = f.handshakes()
@@ -148,7 +149,7 @@ it.each(['while opening', 'after admission'] as const)('the mobile cold entry do
   ports.pair = keyPair
   const workface = getDeviceWorkface()
   const pair = await mountConnection(offer)
-  await wait(() => expect(workface.snapshotIdentity().host?.devicePublicKeyB64).toBe(exportPublicKey(keyPair.publicKey)))
+  await wait(() => expect(workface.snapshotIdentity().host?.deviceKeyFingerprint).toBe(fileUploadRevision(keyPair.publicKey)))
   await pair()
   const original = workface.recordIdentity(), arrived = held(), proceed = held()
   const publications: Array<AgentMuxHostedClient | null> = []
