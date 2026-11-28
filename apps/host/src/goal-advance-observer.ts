@@ -21,12 +21,12 @@ export type GoalAdvancePort = {
   inputEpoch(hostId: string): Promise<string | undefined>
   reportInbox?: GoalReportInbox
 }
-const advanceSteps: Record<AdvanceScope['first']['kind'], string> = {
-  assign: 'Check for existing delivery, then name an executor or open claim on this ready Ticket.',
-  dispatch: 'Check for existing delivery, then dispatch this ready Ticket to its recorded executor.',
-  rework: 'Read the original review and coordinate rework in this Ticket’s thread.',
-  collect: 'Read the original report and collect its exact reply with amux goal collect.',
-  review: 'Check for an existing reviewer receipt, then arrange independent review of the exact collected delivery if needed.',
+const advanceSteps: Record<AdvanceScope['first']['kind'], { title: string; instruction: string }> = {
+  assign: { title: 'Assign Ticket', instruction: 'Check for existing delivery, then name an executor or open claim on this ready Ticket.' },
+  dispatch: { title: 'Dispatch Ticket', instruction: 'Check for existing delivery, then dispatch this ready Ticket to its recorded executor.' },
+  rework: { title: 'Coordinate rework', instruction: 'Read the original review and coordinate rework in this Ticket’s thread.' },
+  collect: { title: 'Collect report', instruction: 'Read the original report and collect its exact reply with amux goal collect.' },
+  review: { title: 'Review delivery', instruction: 'Check for an existing reviewer receipt, then arrange independent review of the exact collected delivery if needed.' },
 }
 
 export type GoalAdvanceQualification = { idleKey: string; signal: AbortSignal; target: string; reportAttempt?: string }
@@ -215,11 +215,14 @@ export class GoalAdvanceObserver {
     }
     const epoch = await port.inputEpoch(hostId)
     const links = await port.links(goal, action.nodeId)
+    const step = advanceSteps[action.kind]
+    const title = goal.plan?.nodes.find(node => node.id === action.nodeId)?.title ?? goal.title
     const note = renderAmuxProtocol('goal-task', 'advance', { ...links, operation: operationId,
+      headline: step.title + ' · ' + title.replace(/\s+/gu, ' ').trim(),
       alignment: String(scope.alignmentRevision), plan: String(scope.planRevision),
       basis: action.attempt ? 'Original attempt ' + action.attempt + (typeof action.basis === 'string' ? ', delivery ' + action.basis : '')
         : 'The original plan records this Ticket as ready.',
-      step: advanceSteps[action.kind] })
+      step: step.instruction })
     signal.throwIfAborted()
     const prepared = await this.demands.preparePatrol(goalId, { purpose: 'advance', recipientHostId: hostId, operationId, expectedScope: scope.scope,
       supervisorAgentSessionId: scope.supervisorSessionId, executions: [],

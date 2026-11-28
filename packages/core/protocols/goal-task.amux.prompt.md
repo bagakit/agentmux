@@ -211,6 +211,8 @@ Use amux goal --skill and read the original Goal and current Ticket plan. Check 
 ## advance
 
 ~~~text
+{{headline}}
+
 The original Goal still has work you can advance as its Supervisor.
 Goal {{goal}}
 Confirmed proposal {{alignment}}, plan revision {{plan}}
