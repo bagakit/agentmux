@@ -729,7 +729,10 @@ async function relaunchInstalledApplication(appPath, environment = {}) {
   // LaunchServices supplies the login session's environment. The installing
   // shell may belong to an Agent or a staging volume that is about to unmount.
   const runtimeVariables = Object.entries(environment).flatMap(([name, value]) => ['--env', `${name}=${value}`])
-  await run('/usr/bin/open', [...runtimeVariables, '-a', appPath], { capture: false, timeoutMs: 60_000, env: {} })
+  // This installer already owns the Native decision, including UI-only and rollback.
+  // A launch argument expires with this GUI and cannot affect the next ordinary startup.
+  await run('/usr/bin/open', [...runtimeVariables, '-a', appPath, '--args', '--agentmux-install-activation'],
+    { capture: false, timeoutMs: 60_000, env: {} })
   const deadline = Date.now() + 60_000
   let pids = []
   while (Date.now() < deadline) {
