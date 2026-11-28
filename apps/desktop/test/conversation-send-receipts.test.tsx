@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage, AgentSessionHistoryResourceRequest, AgentTimelineItem } from '@agentmux/core'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { renderHumanMessage } from '../../../packages/core/src/agent-message-render.js'
+import { createNativeInputCorrelation } from '../../../packages/core/src/native-input-correlation.js'
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { StaticConversationView as ConversationView, StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
@@ -46,6 +47,30 @@ const disclosure = () => receipt().querySelector<HTMLDetailsElement>(':scope > d
 const linkedMark = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
 const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-receipt], .log-turn[data-message-id="captured:original-send"]')!
 const receiptDetail = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!
+
+it('shows differing native content in the same original message receipt', async () => {
+  const item = submission('unknown')
+  const key = item.inputRef!, turnId = 'original-turn', different = 'Different text saved by the Provider'
+  const native = page(different)
+  Object.assign(native.items[0]!, { turnId, conversation: { inputContentDifference: key,
+    nativeInput: { source: nativeSource, semanticItemId: target.source.recordId, turnId, clientCorrelation: createNativeInputCorrelation(key) } } })
+  await draw(item, { conversationShowSendReceipts: false }, { native })
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+  expect(message().textContent).toContain('The complete submitted message.')
+  expect(element.textContent).not.toContain(different)
+  expect(linkedMark().hidden).toBe(false)
+  expect(linkedMark().textContent).toContain('内容有差异')
+  expect(linkedMark().getAttribute('aria-label')).toContain('送达 Agent 未确认')
+  await act(async () => linkedMark().click())
+  await act(async () => receiptDetail().click())
+  const panel = receipt().querySelector('[role="dialog"][aria-label="记录详情"]')!
+  const summary = Array.from(panel.querySelectorAll('summary')).find(node => node.textContent === '原生记录与发送内容有差异')!
+  expect(summary).toBeDefined()
+  expect(panel.textContent).not.toContain(different)
+  await act(async () => { summary.parentElement!.setAttribute('open', ''); summary.parentElement!.dispatchEvent(new Event('toggle')) })
+  expect(panel.textContent).toContain(different)
+  expect(panel.querySelector('.log-turn')).toBeNull()
+})
 
 it('keeps the admitted file references on the original bubble even with ordinary receipts hidden', async () => {
   const originalItem = submission('admitted')

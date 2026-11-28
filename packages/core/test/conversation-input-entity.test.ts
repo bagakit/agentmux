@@ -15,6 +15,8 @@ import { projectSessionInputs } from '../src/session-inputs.js'
 import { consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
@@ -95,7 +97,7 @@ async function fixture({ textCarrier = false, selectedImage = false, nativeImage
   const changes = (prior: ConversationWindowSnapshot) => complete(input => rpc.call('agent.conversation.changes', {
     ...input, view: prior.window.view!, checkpoint: prior.window.checkpoint
   }), { ...reference, limit: 100 })
-  return { ...f, rpc, reference, key, captured, native, read, changes, wire, messageId }
+  return { ...f, rpc, endpoint: 'unix:' + server.path, reference, key, captured, native, read, changes, wire, messageId }
 }
 
 it('authorizes only exact AMUX text in the original source and withdraws a duplicate witness', async () => {
@@ -201,6 +203,13 @@ it.each(['edited-text', 'missing-attachment'] as const)('groups %s using the str
   const grouped = groups.find(group => group.messages.length === 2)
   expect(grouped?.primary?.source.kind).toBe('captured')
   expect(grouped?.nativeAdmitted).toBeUndefined()
+  if (difference === 'edited-text') {
+    const cli = await runSourceObjectCli(['--endpoint', f.endpoint, 'agent', 'history', '--host', f.reference.hostId,
+      '--session', f.key.agentSessionId, '--source', 'native', '--kind', 'user-message'], objectCliEnvironment(f.root))
+    expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+    const result = JSON.parse(cli.stdout).result
+    expect(result.userMessages).toEqual(nativeHistory.userMessages)
+  }
 })
 
 it('keeps claim lookups fixed when a fresh Reader view includes more unrelated native inputs', async () => {

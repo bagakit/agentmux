@@ -41,7 +41,8 @@ const changes: Record<string, [string, string]> = {
   'ignore-linked-location': ['if (!reveal) return', 'if (true) return'],
   'repeat-terminal-label': ["label: inputStatus['terminal-confirmed'], unconfirmed: true", "label: inputStatus['terminal-confirmed'], brief: '已送入终端', unconfirmed: true"],
   'separate-primary-input': ["item.inputRef?.kind === 'prompt' && speaker?.role === 'human'", 'false'],
-  'ignore-document-visibility': ["animation={visible ? 'orbit' : 'none'}", 'animation="orbit"']
+  'ignore-document-visibility': ["animation={visible ? 'orbit' : 'none'}", 'animation="orbit"'],
+  'confirm-differing-content': ["source.original.kind === 'native' && !source.original.item.conversation?.inputContentDifference", "source.original.kind === 'native'"]
 }
 const mutation = process.env.AGENTMUX_SEND_RECEIPT_MUTATION
 if (mutation && !changes[mutation]) throw new Error('Unknown send receipt mutation: ' + mutation)
@@ -49,7 +50,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
   name: 'send-receipt-effective-source', enforce: 'pre', transform(source, id) {
     const path = relative(root, id.split('?')[0]!)
     if (![policy, component, captured, mark, speaker, linked, actions, native, message, raw, popover, sources].includes(path)) return
-    const target = mutation === 'separate-primary-input' ? captured : ['ignore-document-visibility', 'hide-unconfirmed-state'].includes(mutation ?? '') ? mark
+    const target = mutation === 'separate-primary-input' || mutation === 'confirm-differing-content' ? captured : ['ignore-document-visibility', 'hide-unconfirmed-state'].includes(mutation ?? '') ? mark
       : mutation === 'discard-dialog-passages' ? actions
       : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
       : mutation === 'collapse-partial-native' || mutation === 'inline-native-receipt-evidence' ? native : ['remove-original-actions', 'duplicate-framed-screenshot'].includes(mutation ?? '') ? message
