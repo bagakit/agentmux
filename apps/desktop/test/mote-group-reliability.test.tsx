@@ -422,6 +422,64 @@ it('keeps fresh stored messages and original recipient milestones independent of
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
 })
 
+it.each([1, 60])('queries only the live delivery with %i completed messages in the original public history', async count => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const delivery = { moteId: 'member', operationId: 'original-delivery', status: 'accepted' as const }
+  const waiting: MoteGroupMessage = { id: 'waiting', groupId: group.id, sequence: count + 1, createdAt: 1, body: 'Original question',
+    author: { kind: 'human', id: 'viewer' }, deliveries: [delivery] }
+  const saved = Array.from({ length: count }, (_, index): MoteGroupMessage => ({
+    ...waiting, id: `saved-${index}`, sequence: index + 1,
+    deliveries: [{ ...delivery, operationId: `sent-${index}`, read: true, turn: 'completed' }],
+  }))
+  const finished = { ...waiting, deliveries: [{ ...delivery, read: true as const, turn: 'completed' as const }] }
+  let history = [...saved, waiting]
+  const rpc = vi.fn(async (_method, input) => ({ group, viewerId: 'viewer', nextBeforeSequence: null,
+    messages: input.messageId ? [finished] : history }))
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  const liveRequests = () => rpc.mock.calls.filter(([, input]) => input.receiptProjection !== 'stored').map(([, input]) => input)
+  for (const _tick of [1, 2, 3]) await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(liveRequests()).toEqual([{ groupId: group.id, messageId: waiting.id }])
+  const button = container.querySelector<HTMLButtonElement>('[data-group-message-id="waiting"] .mote-group__progress')!
+  expect(button.getAttribute('aria-label')).toContain('已读')
+  history = [...history, { ...waiting, id: 'new-public-post', sequence: count + 2, deliveries: [] }]
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(container.querySelector('[data-group-message-id="new-public-post"]')).not.toBeNull()
+  expect(liveRequests()).toHaveLength(1)
+  await act(async () => button.click())
+  expect(liveRequests()).toEqual([{ groupId: group.id, messageId: waiting.id }, { groupId: group.id, messageId: waiting.id }])
+})
+
+it('shares in-flight observation and keeps the confirmed original turn through an older snapshot', async () => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const delivery = { moteId: 'member', operationId: 'same-delivery', status: 'accepted' as const }
+  const origin: MoteGroupMessage = { id: 'same-message', groupId: group.id, sequence: 1, createdAt: 1,
+    author: { kind: 'human', id: 'viewer' }, body: 'Original question', deliveries: [delivery] }
+  const completed = { ...origin, deliveries: [{ ...delivery, read: true as const, turn: 'completed' as const }] }
+  const working = { ...origin, deliveries: [{ ...delivery, turn: 'working' as const }] }
+  const first = Promise.withResolvers<MoteGroupMessage>()
+  let live = 0
+  const rpc = vi.fn(async (_method, input) => ({
+    group, viewerId: 'viewer', nextBeforeSequence: null,
+    messages: [input.messageId ? ++live === 1 ? await first.promise : working : origin],
+  }))
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} />))
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  const details = container.querySelector<HTMLButtonElement>('.mote-group__progress')!
+  await act(async () => details.click())
+  expect(live).toBe(1)
+  await act(async () => first.resolve(completed))
+  expect(details.getAttribute('aria-label')).toContain('已读')
+  await act(async () => details.click())
+  await act(async () => details.click())
+  expect(live).toBe(2)
+  expect(details.getAttribute('aria-label')).toContain('已读')
+  expect(details.getAttribute('aria-label')).not.toContain('处理中')
+})
+
 it('releases a definitively refused revision through the desktop error envelope and uses a fresh request only after confirmation', async () => {
   const { root, container, button } = mount()
   const reload = vi.fn()

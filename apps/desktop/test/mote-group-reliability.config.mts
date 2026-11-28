@@ -34,6 +34,9 @@ const mutations = {
     "import { ConversationSpeechCard as OriginalSpeechCard } from './ConversationMessageCard.js'\nfunction ConversationSpeechCard({ renderBody }: Parameters<typeof OriginalSpeechCard>[0]) { return renderBody() }"],
   'reply-to-another-group-message': ['MoteGroupConversation.tsx', 'edit({ ...value, replyToMessageId: message.id })',
     'edit({ ...value, replyToMessageId: messages[0]?.id ?? message.id })'],
+  'poll-settled-group-deliveries': ['MoteGroupConversation.tsx', 'delivery.status !== \'failed\' && !isSettledTurn(delivery.turn) && !replies?.has(delivery.moteId)',
+    'true'],
+  'regress-confirmed-group-turn': ['MoteGroupConversation.tsx', 'isSettledTurn(previous.turn) && !isSettledTurn(current.turn) ? previous.turn : current.turn', 'current.turn'],
   'wrong-group-attachment-root': ['MoteGroupFiles.tsx', 'resource.zoneId !== target.zoneId', 'false'],
 } as const
 const mutation = variant ? mutations[variant as keyof typeof mutations] : undefined
