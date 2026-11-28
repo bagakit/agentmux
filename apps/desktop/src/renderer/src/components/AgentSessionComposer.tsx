@@ -372,11 +372,9 @@ export function AgentSessionComposer({
   const setPosture = useAppStore.getState().setPosture
   const setConfiguration = useAppStore.getState().setConfiguration
   const reportError = useAppStore.getState().reportError
-  // One decision answers three questions the old `availability + isWorking` pair conflated: can the user
-  // type, does the surface permit a submit (true while working — that IS steer), and is the primary button
-  // Send or Stop.
+  // Draft editing can stay available before the original Agent is confirmed.
   const submitMode = source && !session
-    ? { canType: true, canSubmit: false, primaryAction: 'send' as const, placeholder: 'Original Agent is unconfirmed. Your draft and file tools remain available.' }
+    ? { canType: true, canSubmit: false, workingTurn: false, placeholder: 'Original Agent is unconfirmed. Your draft and file tools remain available.' }
     : composerSubmitMode(session, disabled || readOnly)
   const completion = useComposerCandidates({ scope: JSON.stringify([draftOwner, sessionId, session?.hostId, workspace?.id, session?.kind === 'agent' ? session.providerId : null, source?.inputReading?.conversation.identity]),
     active: visible && submitMode.canType, config, resourceWorkspace: workspace, runtimeWorkspace, resourceIssue: resource.issue,
@@ -453,10 +451,6 @@ export function AgentSessionComposer({
   }
 
   function queue(): void {
-    if (moteMain && moteComposer?.active && submitMode.primaryAction !== 'stop' && !(session?.kind === 'agent' && session.pendingInteraction)) {
-      submit()
-      return
-    }
     if (!acceptsMoteMainInput()) return
     const original = readDraft()
     const { text: value, inputImages } = expandComposerInput(original.text)
@@ -671,7 +665,7 @@ export function AgentSessionComposer({
             : session.processState !== 'running' || session.status.state === 'disconnected'
               ? 'Send to restore this Session.' : 'Send a message to this Session.'}
         onSelect={sendStatusPrompt} resultReview={resultReview} /> : null}
-      contextUsage={<AgentContextUsage visible={visible} source={session?.kind === 'agent' ? JSON.stringify([session.hostId, session.id, session.providerId, session.control.run.runId]) : sessionId} usage={session?.kind === 'agent' ? session.turnUsage : undefined} contextWindowUsage={session?.kind === 'agent' ? session.contextWindowUsage : undefined} />}
+      contextUsage={<AgentContextUsage visible={visible} source={session?.kind === 'agent' ? JSON.stringify([session.hostId, session.id, session.providerId, session.control.run.runId]) : sessionId} usage={session?.kind === 'agent' ? session.turnUsage : undefined} contextWindowUsage={session?.kind === 'agent' ? session.contextWindowUsage : undefined} conversation={session?.kind === 'agent' ? session.control : undefined} />}
       {...(workspace || runtimeWorkspace ? { onActivateSemanticReference: (reference: ComposerSemanticReference) => {
         if (reference.kind === 'agent') { void api.ui.openObjectLink(reference.reference).catch(reportError); return }
         const target = reference.kind === 'file' ? workspace : runtimeWorkspace
@@ -696,22 +690,17 @@ export function AgentSessionComposer({
         moteWorkface.mainService.hostId === session.control.hostId && moteWorkface.mainService.agentSessionId === session.control.agentSessionId &&
         moteWorkface.mainService.runId === session.control.run.runId ? moteWorkface.mainService.composerHint
           : liveTerminalSend && submitMode.canSubmit ? 'Message the Agent through its terminal…' : submitMode.placeholder}
-      primaryAction={submitMode.primaryAction}
-      {...(requestPending && !nativeQueuePending ? { submitLabel: SEND_AFTER_REQUEST_ENDS }
+      {...(requestPending ? { submitLabel: nativeQueuePending ? 'Send to the Agent’s message queue' : SEND_AFTER_REQUEST_ENDS }
         : liveTerminalSend ? { submitLabel: 'Send to terminal' } : {})}
-      {...(liveTerminalSend && submitMode.primaryAction === 'stop' ? {
+      {...(liveTerminalSend && submitMode.workingTurn ? {
         submitHint: 'Cmd/Ctrl+Enter sends to the terminal. Enter queues in AgentMux.'
       } : {})}
       onHistoryRecall={historyRecall}
       {...(historyPhase ? { historyNavigation: historyPhase } : {})}
       {...(activeFile ? { activeFile } : {})}
       onChange={(value) => setAgentComposerDraft(ownerKey, value, moteDraftKey)}
-      // Interrupt follows `primaryAction`, never `canSubmit`: composer-submit-mode.ts answers "is a turn in
-      // flight" and "may Enter submit" separately, so Stop stays wired whatever the submit axis says,
-      // including while a request card is up. Core's interrupt path (client.signalAgent → kernel.interrupt)
-      // has no pendingInteraction or processState gate, so withholding it here would take away a capability
-      // the runtime still honours (RED-LINES.md 判定流程 question 2).
-      {...(submitMode.primaryAction === 'stop' ? { onInterrupt: () => { void (source ? interrupt(ownerKey, source.target) : interrupt(ownerKey)) } } : {})}
+      // Core’s interrupt operation remains available independently of draft submission and pending requests.
+      {...(submitMode.workingTurn ? { onInterrupt: () => { void (source ? interrupt(ownerKey, source.target) : interrupt(ownerKey)) } } : {})}
       // Resource helpers edit the existing draft, including while a request is pending.
       // Submission eligibility stays with Core; it does not disable local drafting.
       {...(submitMode.canType ? {
@@ -739,8 +728,9 @@ export function AgentSessionComposer({
         session.processState === 'running' && session.status.state !== 'disconnected'
         ? { postureTool: <PosturePicker control={postureControl} disabled={!submitMode.canType}
             onSet={modeId => { void setPosture(session.control, postureChoice(session.providerId, postureControl, modeId)).catch(() => {}) }} /> } : {})}
-      {...(session?.kind === 'agent' && (moteDraftKey || text.trim()) && (session.pendingInteraction || submitMode.primaryAction === 'stop') ? {
-        onQueue: () => queue()
+      {...((moteDraftKey || text.trim()) && (requestPending || submitMode.workingTurn) ? {
+        onQueue: queue,
+        ...(!requestPending || nativeQueuePending ? { queueLabel: 'Queue for later' } : {})
       } : {})}
     />
     </>

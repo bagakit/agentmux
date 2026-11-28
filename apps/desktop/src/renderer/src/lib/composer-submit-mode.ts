@@ -1,25 +1,10 @@
 import type { SessionSnapshot } from '../../../shared/contracts'
 
-/**
- * The three questions the Composer must keep apart. Conflating them into one `!isWorking` boolean is the
- * bug this module exists to kill: today a single flag decides both "does Enter submit" and "is the primary
- * action Send or Stop", so a running Agent — which can be *both* steered and stopped — could only be
- * stopped.
- *
- * - `canType`     — is the draft editable, including local insertions from other workfaces?
- * - `canSubmit`   — does the surface permit a submit attempt? True while `working`, so a mid-turn steer
- *                   goes out, and true while a request card is pending: the caller queues that submit
- *                   until the request ends instead of taking Send away. Whether the draft
- *                   is non-empty is a separate UI concern the Composer ANDs in — this answers session state
- *                   only. It never predicts whether Core will *accept* the prompt (codex may fail-closed
- *                   mid-turn); it answers "does the interface allow submitting", delivery stays Core's call.
- * - `primaryAction` — Send or Stop. `stop` while `working`, independent of `canSubmit`: a turn in flight
- *                   must always be interruptible, and that is a different question from whether Enter sends.
- */
+/** Session facts consumed by the Composer. Core owns admission and delivery. */
 export type ComposerSubmitMode = {
   canType: boolean
   canSubmit: boolean
-  primaryAction: 'send' | 'stop'
+  workingTurn: boolean
   placeholder: string
 }
 
@@ -41,10 +26,10 @@ export function composerSubmitMode(
 ): ComposerSubmitMode {
   // No Agent yet, or a caller forcing the surface shut: nothing to type into, nothing to send or stop.
   if (!session || session.kind !== 'agent' || forceDisabled) {
-    return { canType: false, canSubmit: false, primaryAction: 'send', placeholder: 'Agent is connecting…' }
+    return { canType: false, canSubmit: false, workingTurn: false, placeholder: 'Agent is connecting…' }
   }
   if (session.status.state === 'disconnected') {
-    return { canType: true, canSubmit: true, primaryAction: 'send', placeholder: 'Send to restore this Agent…' }
+    return { canType: true, canSubmit: true, workingTurn: false, placeholder: 'Send to restore this Agent…' }
   }
   if (session.processState !== 'running') {
     // Core has already answered this Session's recovery with a final fact: there is no native
@@ -52,9 +37,9 @@ export function composerSubmitMode(
     // kept while the surface's one primary action starts a new conversation (RED-LINES question 1:
     // the ended Run has no resumable capability left to take away).
     if (session.status.continuity === 'unavailable' && session.status.continuityReason === 'native-conversation-absent') {
-      return { canType: true, canSubmit: false, primaryAction: 'send', placeholder: 'Your draft is kept. Start a new conversation above to continue.' }
+      return { canType: true, canSubmit: false, workingTurn: false, placeholder: 'Your draft is kept. Start a new conversation above to continue.' }
     }
-    return { canType: true, canSubmit: true, primaryAction: 'send', placeholder: 'Send to restore this Agent…' }
+    return { canType: true, canSubmit: true, workingTurn: false, placeholder: 'Send to restore this Agent…' }
   }
   // Deliberately NO `state === 'error'` gate here. A running process whose live OUTPUT channel died
   // (RECONNECT_REATTACH_FAILED, a vanished-handshake run) and one that merely emitted a live-channel
@@ -70,15 +55,13 @@ export function composerSubmitMode(
   // composer. Deliberately not Resume: on a running Run it returns `reattachable` and never calls attach.
   // The mapping lives in service-window-notice.ts (`terminalOutputChannel.reason === 'reattach-failed'`);
   // this file only decides the composer axes, and deliberately stays out of the notice's wording.
-  // `working` drives both axes but answers two questions: Stop stays the primary action AND Enter still
-  // submits. Only while working is Stop offered; an idle-running Agent's primary action is Send.
-  const primaryAction = session.status.state === 'working' ? 'stop' : 'send'
+  const workingTurn = session.status.state === 'working'
   // A pending question or permission is a timing fact, not a reason to take Send away. The surface still
   // submits; the store queues that intent unbound until Core settles the exact request. Core's
   // AGENT_INTERACTION_PENDING refusal stays the protocol boundary (RED-LINES question 2: a disabled
   // button here guarded nothing — bare Enter already queued the same message).
   if (session.pendingInteraction) {
-    return { canType: true, canSubmit: true, primaryAction, placeholder: 'Answer the Agent request in its card; messages here send after it ends…' }
+    return { canType: true, canSubmit: true, workingTurn, placeholder: 'Answer the Agent request in its card; messages here send after it ends…' }
   }
-  return { canType: true, canSubmit: true, primaryAction, placeholder: 'Ask, steer, or paste a command…' }
+  return { canType: true, canSubmit: true, workingTurn, placeholder: 'Ask, steer, or paste a command…' }
 }

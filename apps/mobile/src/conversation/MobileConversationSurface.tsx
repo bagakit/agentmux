@@ -278,7 +278,6 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const session = reading.session
   const isWorking = Boolean(session && (currentActivity || retainedActivity?.state === 'working'))
   const hasDraftText = Boolean(draft.trim())
-  const hasDraftContent = hasDraftText || hasPendingAttachments
   const providerCapabilities = (() => {
     try {
       if (client?.sessionObservation?.().state === 'unconfirmed') return {}
@@ -828,15 +827,14 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
             onCommandsOpenChange={setCommandMenuOpen} commandsLoading={mobileCommands.loading}
             commandsIssue={mobileCommands.issue} retryCommands={mobileCommands.retry}
             skills={<MobileSkillsPicker client={client} session={session} agentSessionId={agentSessionId} scope={JSON.stringify([historyScope, session?.providerId, session?.workspacePath, session?.run.runId])}
-              connected={connection.state === 'connected' && !reading.disconnected} visible={visible} onSelect={item => { void insertSuggestion(item) }} />}
-            {...(isWorking && available && hasDraftContent ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})} />}
+              connected={connection.state === 'connected' && !reading.disconnected} visible={visible} onSelect={item => { void insertSuggestion(item) }} />} />}
           {...(postureControl && session && available && reading.activity?.process !== 'exited' && reading.activity?.process !== 'interrupted' ? { postureTool:
             <MobilePosturePicker key={JSON.stringify([historyScope, runId, postureControl.id])}
               control={postureControl} disabled={!available} onSet={modeId => { void changePosture(postureChoice(session.providerId, postureControl, modeId)) }} />
           } : {})}
           {...(postureControl && available && !reading.activity ? { feedback: <MobileNotice identity={[session?.run.runId]} className="composer-feedback" role="status">运行状态未确认，模式切换以 Mac 的结果为准。</MobileNotice> } : {})}
-          primaryAction={isWorking && !hasDraftContent ? 'stop' : 'send'}
           {...(isWorking && available ? { onInterrupt: () => { void interruptCurrentTurn() } } : {})}
+          {...(isWorking && available && !reading.session?.pendingInteraction ? { queueLabel: 'Queue for later' } : {})}
           value={draft} disabled={false} placeholder={connection.state !== 'connected' || reading.disconnected ? '离线草稿' : conversationStatus.metadata.state === 'retired' || conversationStatus.metadata.state === 'deleted' ? '保留一份草稿' : '发消息'}
           hasPendingContent={hasPendingAttachments}
           onChange={setDraft} {...(conversationStatus.metadata.state !== 'retired' && conversationStatus.metadata.state !== 'deleted' && attempt?.phase !== 'sending' && !preparing ? {

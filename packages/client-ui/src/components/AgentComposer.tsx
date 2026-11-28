@@ -5,6 +5,7 @@ import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import { ComposerCompletionEditor, type ComposerCompletionProps } from './ComposerCompletionEditor.js'
 export type { ComposerSuggestion } from '../lib/composer-completion.js'
 import { ComposerReferenceTool } from './ComposerReferenceTool.js'
+import * as DropdownMenu from './DropdownMenu.js'
 import type { ReadPastedImage } from './ConversationImage.js'
 import type { ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
 
@@ -28,12 +29,10 @@ export type AgentComposerProps = ComposerCompletionProps & {
   identity?: ReactNode
   onActivateSemanticReference?: (reference: ComposerSemanticReference) => void
   tools?: ReactNode | ((references: ReactNode) => ReactNode)
-  // Which action the primary button performs. `stop` while a turn is in flight, `send` otherwise. This is
-  // a SEPARATE question from whether Enter submits: a working Agent shows Stop yet still takes a steer, so
-  // this must not gate the Enter handler — that was the bug where one `isWorking` flag did both jobs.
-  primaryAction?: 'send' | 'stop'
   // Accessible name for Send when its timing differs, e.g. it waits for a pending Agent request.
   submitLabel?: string
+  // Supplied when the host offers a visibly distinct queue action beside Send.
+  queueLabel?: string
   submitHint?: string
   feedback?: ReactNode
   postureTool?: ReactNode
@@ -82,8 +81,8 @@ export function AgentComposer({
   completionConfig,
   onCompletionQuery,
   completionFeedback,
-  primaryAction = 'send',
-  submitLabel = 'Send',
+  submitLabel,
+  queueLabel,
   submitHint,
   feedback,
   postureTool,
@@ -103,7 +102,8 @@ export function AgentComposer({
   promptKeywords = []
 }: AgentComposerProps) {
   const hasContent = Boolean(value.trim()) || hasPendingContent
-  const canSubmit = !disabled && !preparingImage && Boolean(onSubmit) && hasContent
+  const canSubmit = !disabled && !preparingImage && !!onSubmit && hasContent
+  const sendLabel = submitLabel ?? 'Send'
   const referenceTools = <>
           {onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
             label="Reference files for the Agent to read" /> : null}
@@ -121,19 +121,27 @@ export function AgentComposer({
             </button>
           ) : null}
   </>
-  const primaryButton = (
-    <button
-      type="button"
-      className={`composer-send${primaryAction === 'stop' ? ' composer-send--working' : ''}`}
-      disabled={primaryAction === 'stop' ? disabled || !onInterrupt : !canSubmit}
-      onClick={primaryAction === 'stop' ? onInterrupt : onSubmit}
-      aria-label={primaryAction === 'stop' ? 'Interrupt the current turn' : submitLabel}
-      title={primaryAction === 'stop' ? 'Interrupt the current reply — keep this session' : submitLabel}
-    >
-      <SemanticIcon name={primaryAction === 'stop' ? 'conversation.interrupt-turn' : 'conversation.send-draft'}
-        size={16} aria-hidden="true" />
-    </button>
-  )
+  const interruptButton = onInterrupt ? <button type="button" className="composer-send composer-send--working"
+    disabled={disabled} onClick={onInterrupt} aria-label="Interrupt the current turn" title="Interrupt the current reply. Keep this session.">
+    <SemanticIcon name="conversation.interrupt-turn" size={16} aria-hidden="true" />
+  </button> : null
+  const sendButton = !onInterrupt || hasContent ? <button type="button" className="composer-send"
+    disabled={!canSubmit} onClick={onSubmit} aria-label={sendLabel} title={submitLabel ?? (onInterrupt ? 'Send now' : sendLabel)}>
+    <SemanticIcon name="conversation.send-draft" size={16} aria-hidden="true" />
+  </button> : null
+  const sendOptions = queueLabel && onQueue && canSubmit ? <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Trigger asChild>
+      <button type="button" className="composer-send composer-send--options" aria-label="Send options" title="Send options">
+        <SemanticIcon name="control.select-open" size={14} aria-hidden="true" />
+      </button>
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content align="end" side="top" sideOffset={4}>
+        <DropdownMenu.Item onSelect={onSubmit}>{submitLabel ?? 'Send now'}</DropdownMenu.Item>
+        <DropdownMenu.Item onSelect={onQueue}>{queueLabel}</DropdownMenu.Item>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root> : null
 
   return (
     <>
@@ -158,9 +166,7 @@ export function AgentComposer({
         {...(onSuggestionApplied ? { onSuggestionApplied } : {})}
         {...(suggestionListLabel ? { suggestionListLabel } : {})}
         onKeyDown={(event, caret, selectionEmpty, suggestionsOpen) => {
-          // No !isWorking guard: a running Agent can be steered. Enter submits whenever the surface allows
-          // a submit and there is text; delivery (and codex's mid-turn refusal) is Core's call, not the
-          // renderer's. Stop stays a click on the button, so mid-turn Enter never risks an accidental stop.
+          // Enter and Cmd/Ctrl+Enter reuse the host’s queue and submit intents. Interrupt has its own control.
           // IME candidate confirmation also arrives as Enter. Let the IME commit first; otherwise the
           // composer submits the pre-conversion draft and the user sees missing/replaced characters in
           // the Agent conversation (#609). 判据必须走 SSOT 的四路谓词：此前这里手抄了两路
@@ -219,11 +225,11 @@ export function AgentComposer({
               {identity}{configurationTool}{contextUsage}
             </div>
           ) : null}
-          {mailbox ? (
+          {mailbox || (interruptButton && sendButton) || sendOptions ? (
             <div className="composer__delivery-actions" role="group" aria-label="Message actions">
-              {mailbox}{primaryButton}
+              {mailbox}{interruptButton}{sendOptions}{sendButton}
             </div>
-          ) : primaryButton}
+          ) : interruptButton ?? sendButton}
         </div>
       </div>
       {feedback}
