@@ -27,6 +27,11 @@ jobs:
           node-version: 24.14.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Survey cold opening under pressure
+        if: runner.os == 'macOS'
+        run: |
+          pnpm --filter @agentmux/identity build
+          node apps/desktop/scripts/verify-browser-profile-survey-workface.mjs --case survey-opening-latency
       - name: Check module quality gates
         run: |
           node --test scripts/verify-quality-gates.node-test.mjs apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs
