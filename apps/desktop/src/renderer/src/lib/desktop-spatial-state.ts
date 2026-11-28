@@ -2,7 +2,7 @@ import type { AgentMuxSpatialGraph, AgentMuxSpatialState, AgentMuxSpatialCommit,
 import { retainAdmittedAgentIdentity } from '@agentmux/core/spatial-graph';
 import { retainFolderDirectoryIdentity } from '@agentmux/core/space-folder-resources';
 import { reconcileSpatialGraphs, sameSpatialValue, type SpatialConflict, type SpatialMerge } from './spatial-merge';
-import { spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
+import { observedSpatialSpaces, spatialSources, type SpaceZoneBindings } from '../../../shared/space-addresses';
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model';
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control';
 import { categoriesFromSpatial, categoryResource } from '@agentmux/host/topic-categories';
@@ -128,21 +128,33 @@ export function desktopSpatialGraph(state: SpatialWorkbench, topics: readonly Sc
   }
   return graph;
 }
+function zoneContentIndex(graph: AgentMuxSpatialGraph) {
+  const spaces = new Map(graph.spaces.map((space, order) => [space.spaceId, { space, order }]));
+  const memberships = new Map<string, AgentMuxSpatialGraph['bindings']>();
+  for (const binding of graph.bindings) {
+    const known = memberships.get(binding.zoneId);
+    if (known) known.push(binding);
+    else memberships.set(binding.zoneId, [binding]);
+  }
+  return { spaces, memberships };
+}
+
 /** One reading of which Space and Topic a Zone holds, shared by Zone bindings and the Tabs placed in it. */
-function zoneContent(graph: AgentMuxSpatialGraph, zoneId: string) {
+function zoneContent(graph: AgentMuxSpatialGraph, index: ReturnType<typeof zoneContentIndex>, zoneId: string) {
   const original = graph.resources[zoneKey(zoneId)];
   const origin = original && typeof original === 'object' && !Array.isArray(original) ? original : null;
-  const relationships = graph.bindings.filter(binding => binding.zoneId === zoneId);
+  const relationships = index.memberships.get(zoneId) ?? [];
   const declaredSpaceId = typeof origin?.spaceId === 'string' ? origin.spaceId : null;
   const spaceId = declaredSpaceId ?? (relationships.length === 1 ? relationships[0]!.spaceId : null);
   if (!spaceId)
     return null;
-  const originalSpace = graph.spaces.find(space => space.spaceId === spaceId);
+  const originalSpace = index.spaces.get(spaceId)?.space;
   const topicId = typeof origin?.topicId === 'string' ? origin.topicId : originalSpace?.topicId;
   return { spaceId, declaredSpaceId, origin, originalSpace, topicId, relationships };
 }
 export function desktopWorkbenchFromSpatial(graph: AgentMuxSpatialGraph, onUnavailable?: (tabId: string) => void): PersistedWorkbench {
   const tabs: PersistedWorkbench['tabs'] = {};
+  const index = zoneContentIndex(graph);
   for (const fact of graph.tabs) {
     const metadata = graph.resources[tabKey(fact.tabId)], layout = graph.tabLayouts[fact.tabId];
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || !layout) {
@@ -165,7 +177,7 @@ export function desktopWorkbenchFromSpatial(graph: AgentMuxSpatialGraph, onUnava
       onUnavailable?.(fact.tabId);
       continue;
     }
-    const content = fact.zoneId === null ? null : zoneContent(graph, fact.zoneId);
+    const content = fact.zoneId === null ? null : zoneContent(graph, index, fact.zoneId);
     const descriptor = metadata.space && typeof metadata.space === 'object' && !Array.isArray(metadata.space) ? metadata.space : null;
     // Core's exact Tab→Zone survives older host descriptors. Multiple display bindings
     // never select an arbitrary Space; the original resource context remains separate.
@@ -182,8 +194,10 @@ export function desktopWorkbenchFromSpatial(graph: AgentMuxSpatialGraph, onUnava
 }
 export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?: Pick<import('../../../shared/contracts').AppConfig, 'workspaces'> | null): SpaceZoneBindings {
   const result: SpaceZoneBindings = {};
+  const index = zoneContentIndex(graph);
+  const observed = new Set(index.spaces.keys());
   for (const zone of graph.zones) {
-    const content = zoneContent(graph, zone.zoneId);
+    const content = zoneContent(graph, index, zone.zoneId);
     if (!content)
       continue;
     const { spaceId, origin, originalSpace, topicId, relationships } = content;
@@ -197,6 +211,10 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
         workspace?.hostId === zone.hostId && workspace.path === zone.directoryPath ||
         origin.workspacePath === undefined && zone.kind === 'directory' && originalSpace?.hostId === zone.hostId && originalSpace.directoryPath === zone.directoryPath);
     const { zoneId: _, workspaceId: __, ...resource } = zone;
+    const spaces = relationships.flatMap(binding => {
+      const space = index.spaces.get(binding.spaceId);
+      return space ? [space] : [];
+    }).sort((left, right) => left.order - right.order);
     result[zone.zoneId] = { spaceId, workspaceId: zone.workspaceId,
       ...(originalKind === 'topic' || originalKind === 'mote' ? { contentKind: originalKind } : {}),
       ...(topicId ? { topicId } : {}),
@@ -204,7 +222,8 @@ export function desktopBindingsFromSpatial(graph: AgentMuxSpatialGraph, config?:
         : !followsWorkspace && typeof origin?.directoryPath === 'string' ? { directoryPath: origin.directoryPath } : {}),
       ...(followsWorkspace ? { workspacePath: zone.directoryPath! } : {}),
       resource,
-      relations: Object.fromEntries(graph.spaces.map(s => [s.spaceId, relationships.some(b => b.spaceId === s.spaceId)])) };
+      relations: Object.fromEntries(spaces.map(({ space }) => [space.spaceId, true])),
+      [observedSpatialSpaces]: observed };
   }
   return result;
 }

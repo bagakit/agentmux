@@ -27,14 +27,7 @@ export function topicSpatialAddress(config: AppConfig | null, topic: ScratchTopi
   if (!workspace) return null
   const source = originalTopicAddress(workspace, topic, bindings)
   if (!source) return null
-  const { spaceId: contentId, zoneId } = source
-  const original = bindings[zoneId]
-  if (original?.contentKind === 'mote' || original?.contentKind !== 'topic' && !isKnowledgeTopic(topic) || !categories.length) return { spaceId: contentId, zoneId }
-  const relationships = bindings[zoneId]?.relations
-  if (original?.topicId !== topic.id && !categories.some(category => relationships?.[category.spaceId] === true)) return { spaceId: contentId, zoneId }
-  const selected = categories.find(category => relationships?.[category.spaceId] === true) ??
-    categories.find(category => category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID && relationships?.[category.spaceId] !== false)
-  return selected ? { spaceId: selected.spaceId, zoneId } : null
+  return topicDisplayAddress(source, topic, bindings[source.zoneId], categoryOrder(categories))
 }
 
 /** Resolve execution resources independently of every display Space and current focus. */
@@ -66,9 +59,13 @@ export type SpaceZoneBinding = {
   /** Read projection of the Core Zone, not a second durable resource descriptor. */
   resource?: Omit<AgentMuxZoneFact, 'zoneId' | 'workspaceId'>
   contentKind?: 'topic' | 'mote'
-  /** Current effective relations on this same durable record. */
+  /** Confirmed memberships and explicit edits on this same durable record. */
   relations?: Record<string, boolean>
+  /** Runtime-only scope of the Core observation, shared by all projected Zones. */
+  [observedSpatialSpaces]?: ReadonlySet<string>
 }
+// The scope belongs to the live Core projection and never enters the preference file.
+export const observedSpatialSpaces = Symbol('observedSpatialSpaces')
 export type SpaceZoneBindings = Record<string, SpaceZoneBinding>
 /** Original spatial admissions and bounded follow-up input; layout, Session and delivery facts keep their existing owners. */
 export type SpatialRequestBinding = {
@@ -122,13 +119,50 @@ export type SpaceZoneResourceResult = {
   issue?: { code: string; message: string }
 }
 
+export function spaceZoneMembership(binding: SpaceZoneBinding | undefined, spaceId: string): boolean | undefined {
+  return binding?.relations?.[spaceId] ?? (binding?.[observedSpatialSpaces]?.has(spaceId) ? false : undefined)
+}
+
+function categoryOrder(categories: readonly TopicCategory[]) {
+  const rank = new Map<string, number>()
+  const unclassified: string[] = []
+  for (const category of categories) {
+    if (!rank.has(category.spaceId)) rank.set(category.spaceId, rank.size)
+    if (category.categoryId === UNCLASSIFIED_TOPIC_CATEGORY_ID) unclassified.push(category.spaceId)
+  }
+  return { rank, unclassified }
+}
+
+function firstLinkedCategory(rank: ReadonlyMap<string, number>, relations: SpaceZoneBinding['relations']): string | undefined {
+  let bestRank = Infinity
+  let bestSpace: string | undefined
+  for (const [spaceId, linked] of Object.entries(relations ?? {})) {
+    if (linked !== true) continue
+    const index = rank.get(spaceId)
+    if (index === undefined || index >= bestRank) continue
+    bestRank = index
+    bestSpace = spaceId
+  }
+  return bestSpace
+}
+
+function topicDisplayAddress(source: NonNullable<ReturnType<typeof originalTopicAddress>>, topic: ScratchTopicSnapshot,
+  binding: SpaceZoneBinding | undefined, order: ReturnType<typeof categoryOrder>): typeof source | null {
+  if (binding?.contentKind === 'mote' || binding?.contentKind !== 'topic' && !isKnowledgeTopic(topic) || !order.rank.size) return source
+  const linked = firstLinkedCategory(order.rank, binding?.relations)
+  if (binding?.topicId !== topic.id && linked === undefined) return source
+  const spaceId = linked ?? order.unclassified.find(id => spaceZoneMembership(binding, id) !== false)
+  return spaceId === undefined ? null : { spaceId, zoneId: source.zoneId }
+}
+
 /** Initial display memberships are derived only from these two inputs. */
 export function spatialCategorySeeds(bindings: SpaceZoneBindings, categories: readonly TopicCategory[]): Map<string, string | null> {
   const result = new Map<string, string | null>()
+  if (!categories.length) return result
+  const { rank } = categoryOrder(categories)
   for (const binding of Object.values(bindings)) {
-    if (!binding.topicId || binding.contentKind === 'mote' || !categories.length || binding.relations?.[binding.spaceId] === true) continue
-    const category = categories.find(category => binding.relations?.[category.spaceId] === true)
-    result.set(binding.spaceId, category?.spaceId ?? null)
+    if (!binding.topicId || binding.contentKind === 'mote' || binding.relations?.[binding.spaceId] === true) continue
+    result.set(binding.spaceId, firstLinkedCategory(rank, binding.relations) ?? null)
   }
   return result
 }
@@ -206,6 +240,7 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
       hostId: scratch.hostId, directoryPath: scratch.path, projectId: null })
     addZone(homeZoneId(container), scratch.id, container, scratch.path)
     for (const category of categories) spaces.set(category.spaceId, categorySpaceFact(category))
+    const order = categoryOrder(categories)
     for (const topic of topics) {
       const source = originalTopicAddress(scratch, topic, bindings)
       if (!source) continue
@@ -213,7 +248,7 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
       const path = bindings[zoneId]?.directoryPath ?? scratchTopicPhysicalPath(scratch, topic)
       const knownKind = bindings[zoneId]?.contentKind
       const kind = knownKind ?? (!isKnowledgeTopic(topic) ? 'mote' : topic.readError ? 'container' : 'topic')
-      const address = topicSpatialAddress(config, topic, bindings, categories)
+      const address = topicDisplayAddress(source, topic, bindings[zoneId], order)
       // The Host has confirmed the original Mote directory even if a document within it could not be read.
       const originalMoteDirectory = kind === 'mote' && topic.identityDirectoryPath && topic.physicalDirectoryPath
       if (kind === 'topic' && categories.length && address?.spaceId !== spaceId) {
@@ -230,12 +265,12 @@ export function spatialSources(config: AppConfig | null, topics: readonly Scratc
   for (const tab of retained) addZone(tab.space.zoneId, tab.workspaceId, tab.space.spaceId, bindings[tab.space.zoneId]?.directoryPath)
   const relations: AgentMuxSpaceBindingFact[] = []
   for (const [zoneId, members] of seeds) {
-    for (const [spaceId, linked] of Object.entries(bindings[zoneId]?.relations ?? {})) {
-      if (categoryByContent.has(spaceId)) continue
-      if (linked === true) members.add(spaceId)
-      else if (linked === false) members.delete(spaceId)
+    const binding = bindings[zoneId]
+    for (const [spaceId, linked] of Object.entries(binding?.relations ?? {})) {
+      if (linked === true && !categoryByContent.has(spaceId)) members.add(spaceId)
     }
     for (const spaceId of members) {
+      if (!categoryByContent.has(spaceId) && spaceZoneMembership(binding, spaceId) === false) continue
       // This is the original durable Space identity, not a resource-location inference.
       if (!spaces.has(spaceId)) {
         let identity: unknown
