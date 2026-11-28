@@ -92,7 +92,7 @@ describe('Hosted independent public output observer', () => {
       evidence: expect.objectContaining({ outputByteRange: { startByte: 4, endByte: 5 } }) })])
     expect(global).toEqual([])
     expect(f.readers[0]!.params).toEqual({ agentSessionId: f.original.session.agentSessionId, afterByte: 0, follow: true })
-    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [] }])
+    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }])
     await observation.close(); await client.dispose()
   })
 
@@ -114,7 +114,7 @@ describe('Hosted independent public output observer', () => {
     expect(observation.attachment.terminal).not.toBe(terminal)
     expect(events).toEqual([])
     expect(f.readers[0]!.params).toEqual({ agentSessionId: f.original.session.agentSessionId, afterByte: 0, follow: true })
-    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [] }])
+    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }])
     await observation.close(); await client.dispose()
   })
 
@@ -137,7 +137,7 @@ describe('Hosted independent public output observer', () => {
       expect.objectContaining({ type: 'terminal-output', dataBytes: Uint8Array.of(67) })
     ])
     expect(f.readers.map(reader => reader.dispose.mock.calls.length)).toEqual([1, 1, 0])
-    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [] }, { method: 'runtimeProjection', args: [] }])
+    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }, { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }])
     await readB.close(); await readC.close(); await second.dispose()
     expect(f.readers.map(reader => reader.dispose.mock.calls.length)).toEqual([1, 1, 1])
   })
@@ -177,7 +177,7 @@ describe('Hosted independent public output observer', () => {
     expect(events).toEqual([])
     expect(f.readers[0]!.dispose).toHaveBeenCalledTimes(1)
     expect(f.readers[0]!.handlers.signal?.aborted).toBe(true)
-    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [] }])
+    expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }])
   })
 
   it('reports a confirmed output process end and treats transport loss as unknown without retiring the retained Session', async () => {
@@ -213,7 +213,7 @@ describe('Hosted independent public output observer', () => {
         await rejection
         expect(f.readers[0]!.dispose).toHaveBeenCalledTimes(1)
         expect(client.agentSessions()).toEqual([f.original.session])
-        expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [] }])
+        expect(f.business()).toEqual([{ method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }])
       } finally { await client.dispose() }
     }
   })

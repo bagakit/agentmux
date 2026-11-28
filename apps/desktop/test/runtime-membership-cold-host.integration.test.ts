@@ -1,16 +1,19 @@
 import { EventEmitter } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, AgentMuxFileAgentSessionStore, AgentProviderRegistry, connectAgentMuxRpc, defaultAgentMuxControlSocketPath,
   type AgentMuxAgentSession, type AgentMuxClientEvent } from '@agentmux/core'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
+import { runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { startAgentMuxHost } from '../../host/src/host.js'
 import { RuntimeController } from '../src/main/runtime-controller.js'
 import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { connectDesktopAgentMuxHost } from '../src/main/desktop-host.js'
-import type { AppConfig, RuntimeEvent } from '../src/shared/contracts.js'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
+import { createWorkspaceLayout } from '@agentmux/core/spatial-layout'
+import { SAVED_TERMINAL_READ_STEP, type AppConfig, type RuntimeEvent } from '../src/shared/contracts.js'
 import type { WebContents } from 'electron'
 
 vi.mock('electron', async () => { const { fixturePath: privateMembershipFixturePath } = await import("../../../test/fixture-values.mjs"); return { app: { getPath: () => privateMembershipFixturePath('unused-private-cold-membership') } } })
@@ -22,6 +25,7 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Private cold membership cleanup failed')
 })
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done }); return { promise, resolve } }
+type NativeSummary = { id: string; state: { type: string } }
 
 it('cold actual Host/Main delivers original Agent and Terminal attachments before recovery and with a retained unconfirmed sibling reply', async () => {
   const scope = await headlessFixture(); cleanup.push(scope.cleanup)
@@ -75,6 +79,20 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
     args: [outputCli, 'private-raw'], env: { PRIVATE_COLD_OUTPUT_FILE: rawOutput }, cols: 80, rows: 24 })
   const retired = await previous.createTerminal({ workspacePath: scope.root, command: process.execPath,
     args: ['-e', 'process.stdin.resume()'], cols: 80, rows: 24 })
+  const marker = 'private-saved-terminal-from-previous-owner'
+  const saved = await previous.createTerminal({ workspacePath: scope.root, command: '/bin/echo', args: [marker] })
+  const unplaced = await previous.createTerminal({ workspacePath: scope.root, command: '/bin/echo', args: ['private-unplaced-history'] })
+  for (const run of [saved, unplaced]) await until(() => previous.runtimeSubject({ kind: 'terminal-run', runId: run.runId }),
+    subject => subject.run.state === 'exited', 'original retained Terminal exit before owner restart')
+  const spatial = new AgentMuxSpatialStateStore()
+  await spatial.commit({ expectedRevision: 0, graph: {
+    spaces: [], bindings: [], zones: [{ zoneId: 'private-cold-zone', workspaceId: 'private-cold-workspace', kind: 'directory', hostId: 'local', directoryPath: scope.root, branch: null }],
+    tabs: [{ tabId: 'private-cold-tab', zoneId: 'private-cold-zone', workspaceId: 'private-cold-workspace', name: null, regionIds: ['private-cold-terminal'] }],
+    regions: [{ regionId: 'private-cold-terminal', tabId: 'private-cold-tab', kind: 'terminal', agentSessionId: null,
+      runId: saved.runId, execution: { hostId: 'local', cwd: scope.root } }],
+    layouts: { 'private-cold-workspace': createWorkspaceLayout('private-cold-group', ['private-cold-tab']) },
+    tabLayouts: { 'private-cold-tab': { root: { type: 'leaf', regionId: 'private-cold-terminal' }, activeRegionId: 'private-cold-terminal' } }, resources: {}
+  } })
   const before = await previous.statusAgent(uncertain.agentSessionId)
   const healthyBefore = await previous.statusAgent(healthy.agentSessionId)
   const targets = [
@@ -106,6 +124,10 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
   expect(host.client.agentSessions()).toEqual([]) // Strong cold-load oracle: registry.load has not run.
   const kernel = (host.client as unknown as { kernel: {
     input: (...args: unknown[]) => Promise<unknown>; startPrepared: (...args: unknown[]) => Promise<unknown>; hasAttachment(runId: string): boolean
+    runtime: { capabilities: Record<string, number> }
+    requireClient(): { list(): Promise<NativeSummary[]>; listLive?(): Promise<NativeSummary[]>;
+      listPage(after?: string | null, limit?: number | null): Promise<{ runs: readonly NativeSummary[]; nextCursor: string | null }>;
+      status(runId: string): Promise<unknown> }
   } }).kernel
   const input = vi.spyOn(kernel, 'input'), start = vi.spyOn(kernel, 'startPrepared')
   const events: AgentMuxClientEvent[] = []
@@ -136,15 +158,65 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
         control: { kind: 'agent', hostId: 'local', agentSessionId: session.agentSessionId, run: session.run } })
     }
     expect(snapshot.sessions.find(session => session.id === raw.runId)?.kind).toBe('terminal')
+    expect(snapshot.sessions.find(session => session.id === saved.runId)).toMatchObject({ kind: 'terminal', processState: 'exited',
+      control: { kind: 'terminal', hostId: 'local', run: { runId: saved.runId } } })
+    expect(snapshot.sessions.some(session => session.id === unplaced.runId)).toBe(false)
     expect(snapshot.sessions.some(session => session.id === retired.runId)).toBe(false)
     expect(snapshot.sessions.some(session => session.id === 'private-foreign-metadata')).toBe(false)
   }
+  const readSavedTerminals = () => spatial.readTerminalRunIds()
+  expect(await readSavedTerminals()).toEqual(new Map([['local', [saved.runId]]]))
+  const native = kernel.requireClient(), listPage = native.listPage.bind(native), readStatus = native.status.bind(native)
+  const unrelatedPrefix = 'private-unrelated-history-', template = await readStatus(unplaced.runId) as Record<string, unknown>
+  const unrelated = Array.from({ length: 2_048 }, (_, i) => ({ id: `${unrelatedPrefix}${i}`, state: { type: 'exited' } }))
+  const directory = vi.spyOn(native, 'list')
+  const historyPages = vi.spyOn(native, 'listPage').mockImplementation(async (after, limit) => {
+    const page = await listPage(after, limit)
+    return after == null ? { ...page, runs: [...page.runs, ...unrelated] } : page
+  })
+  const live = native.listLive && vi.spyOn(native, 'listLive')
+  const status = vi.spyOn(native, 'status').mockImplementation(async runId => runId.startsWith(unrelatedPrefix)
+    ? { ...template, id: runId } : await readStatus(runId))
   const opening = await Promise.race([
-    controller.snapshot(config).then(snapshot => ({ snapshot })),
+    controller.snapshot(config, undefined, readSavedTerminals).then(snapshot => ({ snapshot })),
     sessionObservation.promise.then(() => ({ snapshot: null }))
   ])
   expect(opening.snapshot, 'membership must not start or wait for full Session recovery').not.toBeNull()
+  expect(status).toHaveBeenCalledTimes(4)
+  expect(new Set(status.mock.calls.map(([runId]) => runId))).toEqual(new Set([uncertain.run.runId, healthy.run.runId, raw.runId, saved.runId]))
+  expect(directory).not.toHaveBeenCalled()
+  if (kernel.runtime.capabilities['native.list_live'] === 1) {
+    expect(live).toHaveBeenCalledOnce()
+    expect(historyPages).not.toHaveBeenCalled()
+    expect((await live!.mock.results[0]!.value).map((run: NativeSummary) => run.id).sort())
+      .toEqual([uncertain.run.runId, healthy.run.runId, raw.runId, retired.runId].sort())
+  } else {
+    expect(historyPages).toHaveBeenCalled()
+    if (live) expect(live).not.toHaveBeenCalled()
+  }
   assertMembers(opening.snapshot!)
+  directory.mockRestore(); historyPages.mockRestore(); status.mockRestore(); live?.mockRestore()
+  const retainedOutput = await host.client.readRunReplay({ runId: saved.runId }, 0, 'raw')
+  expect(retainedOutput.run).toMatchObject({ runId: saved.runId, state: 'exited' })
+  expect(Buffer.concat(retainedOutput.replay.map(chunk => chunk.dataBytes)).toString('utf8')).toContain(marker)
+  expect((await host.client.listRuns()).find(run => run.runId === unplaced.runId)?.state).toBe('exited')
+  const directoryCli = await runCompiledObjectCli(['--endpoint', `unix:${defaultAgentMuxControlSocketPath()}`, 'terminal', 'ls', '--host', 'local'], scope.env)
+  expect(directoryCli.code, directoryCli.stdout + directoryCli.stderr).toBe(0)
+  expect(directoryCli.stdout).toContain(unplaced.runId)
+  expect(directoryCli.stdout).not.toContain(uncertain.run.runId)
+  const originalWorkbench = await readFile(spatial.path, 'utf8')
+  await writeFile(spatial.path, '{')
+  const degradedIndex = await controller.snapshot(config, undefined, readSavedTerminals)
+  expect(degradedIndex.observedHostIds).toEqual(['local'])
+  expect(degradedIndex.sessions.filter(session => session.processState === 'running').map(session => session.id).sort())
+    .toEqual([uncertain.agentSessionId, healthy.agentSessionId, raw.runId].sort())
+  expect(degradedIndex.runtimeEndpointWarnings).toContainEqual(expect.objectContaining({ hostId: 'local', scope: 'observation',
+    availability: 'connected', code: 'SPATIAL_STATE_READ_UNCONFIRMED', step: SAVED_TERMINAL_READ_STEP }))
+  expect(await readFile(spatial.path, 'utf8')).toBe('{')
+  await writeFile(spatial.path, originalWorkbench)
+  const repairedIndex = await controller.snapshot(config, undefined, readSavedTerminals)
+  assertMembers(repairedIndex)
+  expect(repairedIndex.runtimeEndpointWarnings?.some(warning => warning.step === SAVED_TERMINAL_READ_STEP)).toBe(false)
   const coldProjection = await host.client.runtimeProjection()
   for (const [session, known] of [[uncertain, before], [healthy, healthyBefore]] as const) {
     expect(coldProjection.subjects.find(subject => subject.run.runId === session.run.runId)?.run.pid).toBe(known.run.pid)
@@ -249,8 +321,8 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
     event.session.terminalCapability?.reason === 'handshake-unconfirmed')).toBe(true)
   const attempted = input.mock.calls.length
   expect(attempted).toBe(0)
-  assertMembers(await controller.snapshot(config))
-  assertMembers(await controller.snapshot(config))
+  assertMembers(await controller.snapshot(config, undefined, readSavedTerminals))
+  assertMembers(await controller.snapshot(config, undefined, readSavedTerminals))
   expect(input).toHaveBeenCalledTimes(attempted) // Reading membership never retries terminal input.
   await attachOriginals('degraded')
   expect(host.client.runtimeIdentity()).toEqual(nativeBefore)
@@ -482,9 +554,9 @@ it('Main consumes an original owner resume completed during its delayed metadata
   vi.spyOn(store, 'loadMetadata').mockImplementationOnce(async () => {
     const old = await read(); entered.resolve(); await release.promise; return old
   })
-  const kernel = (host.client as unknown as { kernel: { list: () => Promise<unknown> } }).kernel
+  const kernel = (host.client as unknown as { kernel: { list: (...args: unknown[]) => Promise<unknown> } }).kernel
   const list = kernel.list.bind(kernel)
-  vi.spyOn(kernel, 'list').mockImplementationOnce(async () => { nativeEntered.resolve(); await release.promise; return await list() })
+  vi.spyOn(kernel, 'list').mockImplementationOnce(async (...args) => { nativeEntered.resolve(); await release.promise; return await list(...args) })
   const reading = controller.snapshot(config)
   await Promise.all([entered.promise, nativeEntered.promise])
   const resumed = await host.client.resumeAgent({ agentSessionId: original.agentSessionId,

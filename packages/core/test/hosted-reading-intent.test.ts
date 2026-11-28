@@ -120,9 +120,9 @@ describe('Hosted desired reading intent', () => {
     expect(events.filter(event => event.type === 'connection-state')).toEqual([])
     expect(client.runtimeOwnerIdentity()).toMatchObject({ runtimeId: 'original-runtime', ownerInstanceId: 'restarted-owner', availability: 'connected' })
     expect(f.calls).toEqual([
-      { method: 'runtimeProjection', args: [] }, { method: 'attachTerminal', args: ['retained-run', 2, 'terminal'] },
+      { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] }, { method: 'attachTerminal', args: ['retained-run', 2, 'terminal'] },
       // Only the confirmed owner opens the reader for the same desired Run and cursor.
-      { method: 'runtimeProjection', args: [] },
+      { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: ['retained-run'] }] },
       { method: 'refreshRunAttachment', args: [{ runId: 'retained-run' }, 4, 'terminal'] }
     ])
     await client.dispose()
@@ -198,12 +198,12 @@ describe('Hosted desired reading intent', () => {
     await expect(client.releaseRunAttachment({ runId: 'closed-run' })).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
     f.disconnect(true); await client.connect()
     expect(f.calls).toEqual([
-      { method: 'runtimeProjection', args: [] },
+      { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] },
       { method: 'attachTerminal', args: ['closed-run', 0, 'raw'] },
       { method: 'attachTerminal', args: ['retained-run', 2, 'terminal'] },
       { method: 'releaseRunAttachment', args: [{ runId: 'closed-run' }] },
       { method: 'refreshRunAttachment', args: [{ runId: 'retained-run' }, 4, 'terminal'] },
-      { method: 'runtimeProjection', args: [] }
+      { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: ['retained-run'] }] }
     ])
     expect(events.filter(event => event.type === 'terminal-snapshot')).toEqual([
       { type: 'terminal-snapshot', ...attachment('retained-run'), afterByte: 4 }
@@ -227,15 +227,15 @@ describe('Hosted desired reading intent', () => {
     await vi.waitFor(() => expect(sessionObservationStates(events)).toEqual(['unavailable', 'ready']))
     expect(events.filter(event => event.type === 'connection-state')).toEqual([])
     expect(events.filter(event => event.type === 'terminal-snapshot')).toEqual([])
-    expect(f.calls).toEqual([
-      { method: 'runtimeProjection', args: [] },
+    expect(f.calls.filter(call => call.method !== 'releaseRunAttachment')).toEqual([
+      { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] },
       { method: 'attachTerminal', args: ['closed-run', 0, 'terminal'] },
       { method: 'refreshRunAttachment', args: [{ runId: 'closed-run' }, 4, 'terminal'] },
-      { method: 'runtimeProjection', args: [] }
+      { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: ['closed-run'] }] }
     ])
     f.disconnect(); await client.connect()
     expect(f.behavior.refresh).toHaveBeenCalledTimes(1)
-    expect(f.calls.at(-1)).toEqual({ method: 'runtimeProjection', args: [] })
+    expect(f.calls.at(-1)).toEqual({ method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] })
     await client.dispose()
   })
 })

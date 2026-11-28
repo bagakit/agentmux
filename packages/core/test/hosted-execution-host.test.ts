@@ -138,10 +138,15 @@ describe('HostedExecutionHost through the real Core and official ctxmux', () => 
     const { scope, client, host } = await fixture()
     const healthy = await client.createTerminal({ workspacePath: scope.root, command: '/bin/sh', args: ['-c', 'sleep 60'] })
     const remove = vi.spyOn(client, 'removeTerminal')
+    const subject = vi.spyOn(client, 'runtimeSubject'), directory = vi.spyOn(client, 'listRuns')
     for (const attempt of [1, 2, 3]) {
       await expect(host.run('/bin/sh', ['-c', 'sleep 60'], { timeoutMs: 1_500 })).rejects.toMatchObject({ code: 'COMMAND_TIMEOUT' })
       void attempt
     }
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(3))
+    expect(directory).not.toHaveBeenCalled()
+    expect(new Set(subject.mock.calls.map(([target]) => target.kind === 'terminal-run' ? target.runId : null)))
+      .toEqual(new Set(remove.mock.calls.map(([run]) => run.runId)))
     await until(() => client.listRuns(), runs => runs.length === 1, 'timed-out own Runs removed')
     expect((await client.listRuns())[0]).toMatchObject({ runId: healthy.runId, state: 'running' })
     expect(remove).toHaveBeenCalledTimes(3)
@@ -188,7 +193,7 @@ describe('HostedExecutionHost while a native receipt is pending', () => {
       writeTerminal: vi.fn(async (_run: AgentMuxRun, input: { data: string; expectedByte: number }) => { entered(); await pending; return { acceptedThroughByte: input.expectedByte + Buffer.byteLength(input.data) } }),
       stopTerminal: vi.fn(async () => { if (unknown === 'stop') throw new AgentMuxError('The original stop receipt is unconfirmed.', 'CONTROL_CONNECTION_FAILED'); if (unknown !== 'end') run.state = 'exited' }),
       releaseRunAttachment: vi.fn(async () => {}), removeTerminal: vi.fn(async () => {}),
-      listRuns: vi.fn(async () => [run]), runtimeIdentity: () => ({ instanceId: 'original-owner' }),
+      runtimeSubject: vi.fn(async () => ({ kind: 'terminal', run })), runtimeIdentity: () => ({ instanceId: 'original-owner' }),
       onRunEvent: vi.fn((_runId: string, listener: (event: AgentMuxClientEvent) => void) => { receive = listener; return () => { receive = undefined } }),
       onStatusEvent: vi.fn(() => () => {}), dispose: vi.fn(async () => {})
     }

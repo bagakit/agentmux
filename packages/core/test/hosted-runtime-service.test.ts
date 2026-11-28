@@ -883,7 +883,7 @@ describe('semantic Host observation consumers', () => {
     await client.submitAgentPrompt(prompt)
     expect(bridge.calls).toEqual([
       { method: 'runtime.owner.identity', params: {}, signal: expect.any(AbortSignal) },
-      { method: 'runtime.invoke', params: { fence, consumerId: expect.any(String), invocation: { method: 'runtimeProjection', args: [] } }, signal: expect.any(AbortSignal) },
+      { method: 'runtime.invoke', params: { fence, consumerId: expect.any(String), invocation: { method: 'runtimeProjection', args: [{ retainedTerminalRunIds: [] }] } }, signal: expect.any(AbortSignal) },
       { method: 'runtime.invoke', params: { fence, consumerId: expect.any(String), invocation: { method: 'submitAgentPrompt', args: [{ agentSessionId: prompt.agentSessionId,
         operationId: prompt.operationId, expectedRun: prompt.expectedRun, afterSubmissionId: prompt.afterSubmissionId, prompt: prompt.prompt }] } }, signal: expect.any(AbortSignal) }
     ])

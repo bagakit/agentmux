@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { AgentMuxError } from '../src/errors.js'
 import { expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
+import type { AgentMuxClientEvent } from '../src/types.js'
 import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { connectHostedAgentMux } from '../src/hosted-client.js'
 import type { AgentMuxHostedRpcPort } from '../src/hosted-client-contract.js'
@@ -9,7 +10,34 @@ import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { hostedTestOwner, hostedTestFence } from './helpers/hosted-runtime-port.js'
 
-it('original healthy Run input remains available while an unrelated Session write delays reconnect observation', async () => {
+it('cold semantic recovery observes exact original Runs while unrelated history and one uncertain Run remain retained', async () => {
+  const h = await rpcOwnerFixture(['confirmed', 'uncertain']), inner = h.client as any
+  Object.assign(inner.hookServer, { port: 0 })
+  const list = vi.fn(async () => Array.from({ length: 2_048 }, (_, i) => ({ id: `unrelated-history-${i}`, state: { type: 'exited' } })))
+  const status = vi.fn(async (id: string) => {
+    if (id === 'run-uncertain') throw new AgentMuxError('Original process observation unavailable.', 'CTXMUX_io')
+    return { id, state: { type: 'interrupted', reason: 'daemon-restart' }, spec: { cwd: h.root, env: {} }, pid: null,
+      current_size: null, native_service: null, latest_output_bytes: 3, first_available_byte: 0, applied_input_bytes: 0 }
+  })
+  inner.connected = false
+  inner.runPids.set('observed-terminal-without-pid', null)
+  vi.spyOn(inner.kernel, 'requireClient').mockReturnValue({ list, status })
+  const events: AgentMuxClientEvent[] = []
+  h.client.onEvent(event => events.push(event))
+  try {
+    await h.client.connect()
+    expect(list).not.toHaveBeenCalled()
+    expect(status.mock.calls.map(([id]) => id).sort()).toEqual(['observed-terminal-without-pid', 'run-confirmed', 'run-uncertain'])
+    expect(inner.endedRuns.has('observed-terminal-without-pid')).toBe(true)
+    expect(inner.endedRuns.has('run-confirmed')).toBe(true)
+    expect(inner.endedRuns.has('run-uncertain')).toBe(false)
+    expect(h.client.agentSession('uncertain').run).toEqual({ runId: 'run-uncertain' })
+    expect(events).toContainEqual(expect.objectContaining({ type: 'agent-error', code: 'AGENT_RUN_OBSERVATION_UNCONFIRMED',
+      agentSessionId: 'uncertain', evidence: expect.objectContaining({ run: { runId: 'run-uncertain' } }) }))
+  } finally { await h.close(); vi.restoreAllMocks() }
+})
+
+it('original healthy Terminal input remains available while an unrelated Session write delays reconnect observation', async () => {
   const h = await rpcOwnerFixture(['slow', 'healthy']), inner = h.client as any
   Object.assign(inner.hookServer, { port: 0 })
   let release!: () => void, entered = false
@@ -22,15 +50,15 @@ it('original healthy Run input remains available while an unrelated Session writ
   inner.kernel.connect = vi.fn(async () => {})
   inner.kernel.list = vi.fn(async () => [])
   inner.kernel.identity = () => ({ buildIdentity: 'isolated', protocolVersion: 1, daemonInstanceId: 'original-daemon' })
-  inner.kernel.input = vi.fn(async () => ({ run: { acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
+  inner.kernel.input = vi.fn(async (runId: string) => ({ run: { runId, acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
   let settled = false
   const connect = h.client.connect().finally(() => { settled = true })
   try {
     await vi.waitFor(() => expect(load).toHaveBeenCalledOnce())
     expect(settled).toBe(false)
-    await expect(h.client.writeTerminal({ runId: 'run-healthy' }, { ownerInstanceId: 'original-daemon', operationId: 'original-input', expectedByte: 0, data: 'x' }))
-      .resolves.toMatchObject({ runId: 'run-healthy', acceptedThroughByte: 1 })
-    expect(inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-healthy', { ownerInstanceId: 'original-daemon', operationId: 'original-input', expectedByte: 0, data: 'x' })
+    await expect(h.client.writeTerminal({ runId: 'original-terminal' }, { ownerInstanceId: 'original-daemon', operationId: 'original-input', expectedByte: 0, data: 'x' }))
+      .resolves.toMatchObject({ runId: 'original-terminal', acceptedThroughByte: 1 })
+    expect(inner.kernel.input).toHaveBeenCalledExactlyOnceWith('original-terminal', { ownerInstanceId: 'original-daemon', operationId: 'original-input', expectedByte: 0, data: 'x' })
     expect(h.client.agentSessions().map(session => session.agentSessionId)).toEqual(['slow', 'healthy'])
   } finally { release(); await writer; await connect; await h.close(); vi.restoreAllMocks() }
 })
@@ -38,7 +66,7 @@ it('original healthy Run input remains available while an unrelated Session writ
 it('Hosted confirms only transport for exact input after store observation failure and preserves owner fences', async () => {
   const core = new AgentMuxClient({ store: new AgentMuxMemoryAgentSessionStore() })
   let connected = false
-  const input = vi.fn(async () => ({ run: { acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
+  const input = vi.fn(async (runId: string) => ({ run: { runId, acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
   const kernel = { connect: vi.fn(async () => { connected = true }), isConnected: () => connected,
     disconnect: async () => { connected = false }, resetConnection: () => { connected = false },
     onEvent: () => () => {}, onError: () => () => {}, onConnectionLost: () => () => {}, onConnectionAvailable: () => () => {}, input,
@@ -126,7 +154,7 @@ it('the real Hosted SDK admits original transport input while independent Sessio
   inner.connected = false
   inner.kernel.connect = vi.fn(async () => {})
   inner.kernel.list = vi.fn(async () => [])
-  inner.kernel.input = vi.fn(async () => ({ run: { acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
+  inner.kernel.input = vi.fn(async (runId: string) => ({ run: { runId, acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } }))
   inner.kernel.identity = () => ({ buildIdentity: 'isolated', protocolVersion: 1, daemonInstanceId: 'original-daemon' })
   const service = new AgentMuxHostedRuntimeService(core, null, () => hostedTestOwner(core))
   const port = {
@@ -149,10 +177,10 @@ it('the real Hosted SDK admits original transport input while independent Sessio
     void admission.catch(() => {})
     await vi.waitFor(() => expect(admitted).toBe(true))
     await admission
-    await expect(sdk.writeTerminal({ runId: 'run-retained' }, { ownerInstanceId: 'original-daemon', operationId: 'original-sdk-input', expectedByte: 0, data: 'x' }))
-      .resolves.toMatchObject({ runId: 'run-retained', acceptedThroughByte: 1 })
+    await expect(sdk.writeTerminal({ runId: 'original-terminal' }, { ownerInstanceId: 'original-daemon', operationId: 'original-sdk-input', expectedByte: 0, data: 'x' }))
+      .resolves.toMatchObject({ runId: 'original-terminal', acceptedThroughByte: 1 })
     expect(load).toHaveBeenCalledOnce()
-    expect(inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-retained', { ownerInstanceId: 'original-daemon', operationId: 'original-sdk-input', expectedByte: 0, data: 'x' })
+    expect(inner.kernel.input).toHaveBeenCalledExactlyOnceWith('original-terminal', { ownerInstanceId: 'original-daemon', operationId: 'original-sdk-input', expectedByte: 0, data: 'x' })
     expect(sdk.agentSession('retained').run.runId).toBe('run-retained')
   } finally { release(); await opening.catch(() => {}); await admission?.catch(() => {}); await sdk.dispose(); await service.dispose(); await h.close(); vi.restoreAllMocks() }
 })

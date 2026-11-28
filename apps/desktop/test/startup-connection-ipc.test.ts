@@ -3,9 +3,10 @@ import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { EventEmitter } from 'node:events'
 import { afterAll, expect, it, vi } from 'vitest'
-import { rm } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { BrowserWindow } from 'electron'
-import type { AgentMuxPreloadApi } from '../src/shared/contracts'
+import { RUNTIME_BINDING_SAVE_STEP, SAVED_TERMINAL_READ_STEP, type AgentMuxPreloadApi } from '../src/shared/contracts'
 import { localRuntimeConnector } from './helpers/local-runtime-connector'
 
 const bridge = await vi.hoisted(async () => {
@@ -159,4 +160,33 @@ it('actual preload and registered Main IPC preserve the original posture inspect
       ['agent.posture.inspect', { ...original, operationId }]
     ])
   } finally { if (dispose) await dispose(); else await controller.dispose() }
+})
+
+it('actual preload and Main keep healthy Runtime membership available when the saved Terminal index cannot be read', async () => {
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
+  const run = { kind: 'terminal', runId: 'original-live-terminal', nativeService: null, workspacePath: bridge.directory, pid: 421,
+    providerId: null, executorId: null, agentSessionId: null, state: 'running', cols: 80, rows: 24, observedAt: 1,
+    acceptedInputBytes: 0, latestOutputBytes: 4 }
+  const client = { providers: new AgentProviderRegistry(), connectRuntime: vi.fn(), dispose: vi.fn(), onEvent: () => () => {},
+    agentSessions: () => [], runtimeIdentity: () => ({ ownership: 'owned' }), runtimeProjection: vi.fn(async () => ({ hostId: 'local',
+      subjects: [{ subjectId: 'terminal:local:original-live-terminal', kind: 'terminal', hostId: 'local', workspacePath: bridge.directory, run }] })) }
+  controller.commit({ hosts: [{ id: 'local', config: { id: 'local', kind: 'local', label: 'Local' },
+    client: client as unknown as AgentMuxClient, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
+    removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
+  controller.reportBindingSaveFailure({ runtimeBindings: new Map([['local', 'original-runtime']]) }, new Error('Independent binding write failed'))
+  const path = join(bridge.directory, 'spatial-state.json')
+  let dispose: (() => Promise<void>) | undefined
+  try {
+    dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+    await writeFile(path, '{')
+    const result = await bridge.api!.sessions.snapshot('local')
+    expect(client.runtimeProjection).toHaveBeenCalledExactlyOnceWith({ retainedTerminalRunIds: [] })
+    expect(result.observedHostIds).toEqual(['local'])
+    expect(result.sessions).toContainEqual(expect.objectContaining({ id: run.runId, processState: 'running' }))
+    expect(result.runtimeEndpointWarnings).toEqual(expect.arrayContaining([
+      expect.objectContaining({ hostId: 'local', step: SAVED_TERMINAL_READ_STEP, scope: 'observation', availability: 'connected', code: 'SPATIAL_STATE_READ_UNCONFIRMED' }),
+      expect.objectContaining({ hostId: 'local', step: RUNTIME_BINDING_SAVE_STEP, message: 'Independent binding write failed' })
+    ]))
+    expect(await readFile(path, 'utf8')).toBe('{')
+  } finally { await rm(path, { force: true }); if (dispose) await dispose(); else await controller.dispose() }
 })
