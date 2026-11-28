@@ -4,8 +4,16 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { AutomationQueue } from '@agentmux/cadence'
+import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
+import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
+import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
+import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../../../packages/core/src/agent-session-recovery/continuity-contract.js'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
+import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
+import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
 
 it('executes unrelated Mote schedules while their neighbor is held', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amux-target-'))
@@ -61,4 +69,90 @@ it('serializes one destination across a cancelled waiter and lets other destinat
     expect(calls).toEqual(['first', 'other'])
   } finally { head.resolve(); await Promise.all([first, second, third]) }
   expect(calls).toEqual(['first', 'other', 'third'])
+})
+
+it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles the original Thread occurrence after a %s Run change', async state => {
+  const nativeHandle = { kind: 'provider' as const, providerId: 'grok', sessionId: 'original-native' }
+  const executor = { providerId: 'grok', executorId: 'grok' }
+  const f = await rpcOwnerFixture(['worker'], undefined, () => ({ ...executor, nativeHandle }))
+  vi.spyOn(f.client, 'listHostExecutors').mockResolvedValue({ runtimeId: 'fixture-runtime', executors: [{ ...executor,
+    label: 'Grok', command: 'grok', source: 'provider-default', configRevision: 'default', availability: 'available' }] })
+  const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
+  const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  let now = 10_000
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
+    throw Error('Thread work must use its saved input owner')
+  }, () => now)
+  manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
+    resource: async () => ({ path: f.root, executors: () => [executor.executorId] }), launch: async () => 'worker' }))
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await manager.start()
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const { schedule } = await rpc.call('schedule.create', { operationId: 'daily-work', everyMs: 60_000, prompt: 'Frozen scheduled work',
+      mote: { target: { spaceId: 'mote', zoneId: 'zone', expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } } } })
+    const originalRun = { runId: 'run-worker' }, due = schedule.nextCheckAt, scheduleId = schedule.loopId
+    const operationId = `scheduled/${scheduleId}/${due}`
+    const key = { kind: 'prompt' as const, agentSessionId: 'worker', expectedRun: originalRun, submissionId: moteScheduleInputOperationId(scheduleId, due) }
+    const submit = vi.spyOn(f.client, 'submitAgentPrompt').mockImplementationOnce(async input => {
+      // Stop at an actual durable Core boundary, as when a Host loses its original observer.
+      expect(input).toMatchObject({ agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId })
+      if (state === 'unsaved') throw Error('Host saved the occurrence before Core accepted custody')
+      const entry = (await queue.savePromptInput({ key, admissionIntent: { kind: 'session-conversation', expectedRun: originalRun }, execution: 'immediate',
+        environment: { ...executor, nativeHandle }, source: { kind: 'prompt', prompt: input.prompt, agentMuxNote: input.agentMuxNote, authorHuman: false } }))!
+      if (state === 'handed-off') expect(await queue.authorizeInputDispatch(entry.control.ref)).not.toBeNull()
+      return (await f.client.inspectAgentInput({ key }))!
+    })
+    now = due
+    await manager.check(now, scheduleId)
+    const held = (await rpc.call('schedule.inspect', { operationId })).schedule
+    expect(held).toMatchObject({ nextCheckAt: due, lastOutcome: 'unknown' })
+    expect(submit, held?.lastDecision).toHaveBeenCalledOnce()
+    const first = await f.client.inspectAgentInput({ key })
+    if (state === 'unsaved') expect(first).toBeNull()
+    else expect(first, held?.lastDecision).toMatchObject({ key, status: state === 'handed-off' ? 'unknown' : 'waiting' })
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+
+    const old = (await f.store.readMetadata('worker'))!, run = { runId: 'recovered-worker' }
+    const continuity: AgentMuxContinuityOperation = { operationId: 'semantic-resume-worker', agentSessionId: 'worker', trigger: 'manual',
+      policy: DEFAULT_AGENT_CONTINUITY_POLICY, previousRun: old.run, newRun: run, nativeTarget: nativeHandle,
+      admittedAt: now, observedAt: now, rechecks: 0, kind: 'resumed', reason: 'run-ended', evidence: { kind: 'run-ended', state: 'exited', observedAt: now } }
+    await f.store.compareAndSwap(old, { ...old, run, retiredRuns: [...old.retiredRuns, old.run], updatedAt: Math.max(old.updatedAt, now),
+      nativeBinding: { source: 'native-hook', run, observedAt: now }, ...(state === 'unproven' ? {} : { continuity,
+        continuityOperations: { ...old.continuityOperations, [continuity.operationId]: continuity },
+        continuityExecutors: { [continuity.operationId]: { source: 'provider', ...executor } } }) })
+    await f.inner.registry.load('local')
+    now += 5_000
+    await manager.check(now, scheduleId)
+    const rechecked = (await rpc.call('schedule.inspect', { scheduleId })).schedule
+    if (state === 'unproven') await vi.waitFor(async () => expect((await f.client.inspectAgentInput({ key }))?.control.waiting, rechecked?.lastDecision).toMatchObject({ reason: 'session-resume-needed' }))
+    if (state === 'unproven' || state === 'handed-off') {
+      expect((await rpc.call('schedule.inspect', { scheduleId })).schedule).toMatchObject({ nextCheckAt: due, lastOutcome: 'unknown' })
+      expect(f.inner.kernel.input).not.toHaveBeenCalled()
+      expect(submit).toHaveBeenCalledOnce()
+      return
+    }
+    await vi.waitFor(async () => {
+      const receipt = await f.client.inspectAgentInput({ key })
+      expect(receipt, receipt?.control.waiting?.failure?.message ?? rechecked?.lastDecision).toMatchObject({ key, status: 'terminal-confirmed' })
+    })
+    now += 5_000
+    await manager.check(now, scheduleId)
+    const result = await runSourceObjectCli(['--endpoint', 'unix:' + server.path, 'schedule', 'inspect', '--data', '-'],
+      objectCliEnvironment(f.root), JSON.stringify({ scheduleId }))
+    expect(result.code, result.stdout + result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout).result.schedule).toMatchObject({ lastOccurrenceAt: due, nextCheckAt: due + 60_000, lastOutcome: 'sent' })
+    const history = await rpc.call('schedule.history', { scheduleId, from: due, to: now + 1 })
+    expect(history.entries).toMatchObject([{ agentSessionId: 'worker', runId: run.runId, operationId: key.submissionId, delivery: 'terminal-confirmed' }])
+    expect(f.inner.kernel.input).toHaveBeenCalledExactlyOnceWith(run.runId, expect.objectContaining({ data: expect.stringContaining('Frozen scheduled work') }))
+    expect(submit).toHaveBeenCalledTimes(state === 'unsaved' ? 2 : 1)
+  } finally {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    plan.mockRestore()
+    await f.close()
+  }
 })

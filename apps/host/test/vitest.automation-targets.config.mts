@@ -2,6 +2,10 @@ import { defineConfig } from 'vitest/config'
 import source from './restored-future-input.config.mts'
 
 const mutations: Record<string, { file: string; anchor: string; replacement: string }> = {
+  'lock-thread-to-original-run': { file: 'apps/host/src/mote-schedule-threads.ts',
+    anchor: ', scheduledThreadContinuation: true as const', replacement: '' },
+  'skip-thread-resume-proof': { file: 'packages/core/src/client.ts',
+    anchor: 'return eligible && sameSelectedSource && expected.providerId', replacement: 'return scheduledThreadContinuation || eligible && sameSelectedSource && expected.providerId' },
   'shared-mote-target': { file: 'apps/host/src/continuous-progress-loop-manager.ts',
     anchor: "return ['mote-schedule-thread', loop.hostId, loop.loopId]", replacement: "return ['mote-schedule-thread', loop.hostId]" },
   'fixed-supervisor-run': { file: 'apps/host/src/goal-loop-execution.ts',
