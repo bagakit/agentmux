@@ -1437,6 +1437,40 @@ async function multipleUnreadRevisions(processDetails) {
   })
 }
 
+async function unreadCanonicalRevision(processDetails) {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    const target = 'unread-native-q'
+    await writeNative(root, [['N', now + 50]])
+    const original = reply('A', now + 100)
+    await store.applyTimelineMutation({ ...original, item: { ...original.item, conversation: {
+      sameEvent: { ...reference, source: { kind: 'native', providerId: 'claude', nativeSessionId: 'mixed-order', recordId: target } }
+    } } })
+    await capture(store, 'B', now)
+    await capture(store, 'H', now + 200)
+    prepare(db)
+    const options = { ...reference, inputProjection: 'committed', limit: 1, processDetails }
+    const expected = ['H', 'N', 'B', target]
+    assert.deepEqual(ids(await settledOrder(client, { ...options, limit: 4 })), expected)
+    const head = await settledOrder(client, options)
+    assert.deepEqual(ids(head), ['H', 'N'])
+    const edit = await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: 'A', title: 'Updated A', updatedAt: now + 300 })
+    let page = await complete(client, { ...options, view: head.window.view, checkpoint: head.window.checkpoint }, 'readConversationChanges')
+    assert(page.items.some(entry => entry.item.event.reference.source.recordId === target))
+    for (let n = 0; n < 4 && page.window.navigation.older; n++)
+      page = await settledOrder(client, { ...options, cursor: page.window.navigation.older })
+    assert.equal(page.window.navigation.older, null)
+    assert.deepEqual(ids(page), expected)
+    assert.deepEqual(ids(await settledOrder(client, { ...options, limit: 4 })), expected)
+    const accepted = page.items.find(entry => entry.item.event.reference.source.recordId === target).item
+    assert.equal(accepted.records[0].revision, edit.position.revision)
+    assert.equal(accepted.records[0].original.item.title, 'Updated A')
+    assert(accepted.event.diagnostics.some(diagnostic => diagnostic.code === 'CONVERSATION_ANCHOR_UNREAD'))
+    assert.equal(lastSource(page).sequence, edit.position.sequence)
+    console.log(JSON.stringify({ proof: 'unread-canonical-revision', details: processDetails ?? 'plain', order: ids(page) }))
+  }, true)
+}
+
 async function proveFrozenPrefixes() {
   for (const details of [undefined, 'outline']) {
     await frozenPrefixes(details)
@@ -1624,6 +1658,9 @@ const scenarios = new Map([
   ['navigation-holes', proveDirectionalNavigation],
   ['frozen-prefix', proveFrozenPrefixes],
   ['restored-prefix', restoredCapturedPrefix],
+  ['unread-canonical', async () => {
+    for (const details of [undefined, 'outline']) await unreadCanonicalRevision(details)
+  }],
   ['unread-revision', async () => {
     await evictedCapturedRevision()
     for (const details of [undefined, 'outline']) {
