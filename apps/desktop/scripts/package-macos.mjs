@@ -1038,6 +1038,10 @@ export async function installApplication(appPath, { intent = installIntent, home
       }
     }
     await run('codesign', ['--verify', '--deep', '--strict', next], { capture: true })
+    // Directory identities constrain only a possible rollback. Failure to observe one
+    // does not make an otherwise qualified installation depend on cleanup evidence.
+    const originalDirectory = previouslyInstalled ? await lstat(destination).catch(() => null) : null
+    const candidateDirectory = await lstat(next).catch(() => null)
     let runtimeUpgrade = null, uiRuntime = null, before = null, semanticHost = null
     let native = { status: 'unchanged' }
     let previousScope = await scopedProcesses(currentPath)
@@ -1163,22 +1167,83 @@ export async function installApplication(appPath, { intent = installIntent, home
         }
         throw error
       }
+      // The caller decides whether rollback is still authorized. A cold conversion
+      // can enter only while both state locks remain held, before admitting a writer.
+      async function restoreOriginal(result, runtimePlan) {
+        const { ui } = result
+        ui.path = destination
+        if (before && runtimeUpgrade) {
+          ui.continuity = { before, after: null }
+          ui.continuityBaseline = 'outgoing-preflight'
+        }
+        let recoveryStage = 'observe-candidate-processes'
+        try {
+          assert((await processIdsForApplication(destination)).length === 0,
+            'The candidate GUI is still present. Both applications were kept.')
+          if (coldPlan?.swapped) {
+            recoveryStage = 'restore-original-runtime-state'
+            const { exchangeColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
+            await exchangeColdRuntimeState(coldPlan)
+          }
+          if (runtimePlan) {
+            recoveryStage = 'confirm-original-ui-runtime'
+            await confirmUiRuntime(runtimePlan)
+          }
+          recoveryStage = 'recheck-candidate-processes'
+          assert((await processIdsForApplication(destination)).length === 0,
+            'The candidate GUI appeared during recovery. Both applications were kept.')
+          recoveryStage = 'restore-original-app-directory'
+          const sameDirectory = (actual, expected) => actual?.isDirectory() &&
+            actual.dev === expected?.dev && actual.ino === expected.ino
+          if (!sameDirectory(await lstat(previousInstall).catch(() => null), originalDirectory)) {
+            result.previousLastKnownPath = previousInstall
+            result.previous = null
+            throw new Error('The retained original application could not be confirmed. The canonical application was kept.')
+          }
+          if (!sameDirectory(await lstat(destination).catch(() => null), candidateDirectory)) {
+            result.candidateLastKnownPath = destination
+            result.candidate = null
+            throw new Error('The canonical application could not be confirmed. Both directories were kept.')
+          }
+          const requireNative = createRequire(typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined'
+            ? new URL('../../../packages/core/package.json', import.meta.url) : import.meta.resolve('@agentmux/core'))
+          const { swapSync } = requireNative('fs-native-extensions')
+          swapSync(destination, previousInstall)
+          result.candidate = previousInstall
+          result.previous = destination
+          if (coldPlan) {
+            recoveryStage = 'release-original-runtime-state'
+            await closeRuntimeUpgrade(coldPlan)
+          }
+          if (quitOutcome.wasRunning) {
+            recoveryStage = 'relaunch-original-app'
+            await launch(destination)
+            recoveryStage = 'observe-original-workbench'
+            const activation = await awaitUiActivation(destination, before, runtimePlan)
+            if (runtimeUpgrade) ui.continuity = { before, after: activation.observation }
+          }
+          ui.status = 'restored'
+        } catch (recoveryError) {
+          if (coldPlan?.swapped || recoveryStage === 'restore-original-runtime-state')
+            result.native = { status: 'unknown', previousStateDirectory: coldPlan.staged, error: recoveryError.message }
+          ui.recoveryFailure = { stage: recoveryStage, reason: recoveryError.message }
+          if (recoveryError.uiContinuity) ui.continuity = recoveryError.uiContinuity
+        }
+      }
+
       if (runtimeUpgrade && !coldPlan) {
         const handoff = await finishRuntimeUpgrade(runtimeUpgrade, destination, before)
         process.stdout.write(`runtime_handoff=${JSON.stringify(handoff)}\n`)
-        native = { status: handoff.status === 'upgraded' ? 'committed' : handoff.status === 'old-confirmed' ? 'unchanged' : 'unknown', handoff }
-        if (handoff.status === 'old-confirmed') {
-          // The handoff was never signalled and the old owner and Runs were confirmed.
-          assert(previousInstall, 'The original application is unavailable for the confirmed old Runtime.')
-          await rename(destination, next)
-          await rename(previousInstall, destination)
-          await launch(destination)
-          await awaitUiActivation(destination, before, { ...runtimeUpgrade, newSdk: runtimeUpgrade.oldSdk })
-          throw Object.assign(new Error(`Runtime upgrade failed; the original application and healthy Runtime are restored: ${handoff.error}`),
-            { transaction: { intent, ui: { status: 'restored', error: handoff.error }, native } })
+        const oldConfirmed = handoff.status === 'old-confirmed' && handoff.signalSent === false
+        native = { status: handoff.status === 'upgraded' ? 'committed' : oldConfirmed ? 'unchanged' : 'unknown', handoff }
+        if (handoff.status !== 'upgraded') {
+          const result = { intent, ui: { status: 'unknown', path: destination, error: handoff.error,
+            failure: { stage: 'runtime-handoff', reason: handoff.error } }, native, candidate: destination, previous: previousInstall }
+          if (oldConfirmed) await restoreOriginal(result, { ...runtimeUpgrade, newSdk: runtimeUpgrade.oldSdk })
+          const outcome = result.ui.status === 'restored' ? 'The original application was restored.' :
+            'Application recovery is unconfirmed. Check the retained applications and Runtime before retrying.'
+          throw Object.assign(new Error(`Runtime handoff failed: ${handoff.error}. ${outcome}`), { transaction: result })
         }
-        assert(handoff.status === 'upgraded',
-          `Runtime handoff is unknown; candidate and previous application are retained. No new GUI was started: ${handoff.error}`)
         if (handoff.ownerReceiptError) process.stderr.write(`Runtime upgraded; ownership receipt could not be saved: ${handoff.ownerReceiptError}\n`)
       }
       process.stdout.write(`installed_app=${destination}\n`)
@@ -1193,6 +1258,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       try {
         launchBaseline = await scopedProcesses(destination)
         if (coldPlan) {
+          stage = 'exchange-cold-runtime-state'
           const { exchangeColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
           await exchangeColdRuntimeState(coldPlan)
           native = { status: 'unknown', reason: 'Cold Runtime activation has not been confirmed.',
@@ -1215,57 +1281,11 @@ export async function installApplication(appPath, { intent = installIntent, home
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
         if (coldPlan && !coldStateMayAcceptWork) {
-          try {
-            if (coldPlan.swapped) {
-              const { exchangeColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
-              await exchangeColdRuntimeState(coldPlan)
-            }
-            await rename(destination, next)
-            await rename(previousInstall, destination)
-            await closeRuntimeUpgrade(coldPlan)
-            if (quitOutcome.wasRunning) {
-              await launch(destination)
-              await awaitUiActivation(destination, before, null)
-            }
-            result.ui = { status: 'restored', path: destination, error: error.message }
-          } catch (restoreError) {
-            result.native = { status: 'unknown', previousStateDirectory: coldPlan.staged, error: restoreError.message }
-            throw Object.assign(new AggregateError([error, restoreError], 'The original cold installation rollback is unconfirmed.'), { transaction: result })
-          }
-          throw Object.assign(error, { transaction: result })
-        }
-        // An unobserved GUI cannot be force-quit or treated as safely rolled back.
-        if (before && !coldReplacement && native.status !== 'committed' && previousInstall) {
           result.ui.failure = { stage, reason: error.message }
-          let recoveryStage = 'observe-candidate-processes'
-          try {
-            if ((await processIdsForApplication(destination)).length === 0) {
-              if (uiRuntime) {
-                // Keep the canonical App in place throughout the Runtime read. A delayed launch can finish meanwhile.
-                recoveryStage = 'confirm-original-ui-runtime'
-                await confirmUiRuntime(uiRuntime)
-                recoveryStage = 'recheck-candidate-processes'
-                assert((await processIdsForApplication(destination)).length === 0,
-                  'The candidate GUI appeared during Runtime confirmation. Both application images were kept.')
-              }
-              // Exchange both names in one filesystem operation. If the retained
-              // image moved or the swap fails, the candidate is still launchable.
-              recoveryStage = 'restore-original-app-directory'
-              const requireNative = createRequire(typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined'
-                ? new URL('../../../packages/core/package.json', import.meta.url) : import.meta.resolve('@agentmux/core'))
-              const { swapSync } = requireNative('fs-native-extensions')
-              swapSync(destination, previousInstall)
-              result.candidate = previousInstall
-              result.previous = destination
-              recoveryStage = 'relaunch-original-app'
-              await launch(destination)
-              recoveryStage = 'observe-original-workbench'
-              await awaitUiActivation(destination, before, uiRuntime)
-              result.ui.status = 'restored'
-            }
-          } catch (recoveryError) {
-            result.ui.recoveryFailure = { stage: recoveryStage, reason: recoveryError.message }
-          }
+          await restoreOriginal(result, null)
+        } else if (before && !coldReplacement && native.status !== 'committed' && previousInstall) {
+          result.ui.failure = { stage, reason: error.message }
+          await restoreOriginal(result, uiRuntime)
         }
         throw Object.assign(error, { transaction: result })
       }
@@ -1307,7 +1327,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         const { changedWorkbenchFields, ...continuity } = error.uiContinuity
         error.transaction.ui.continuity = continuity
         if (changedWorkbenchFields) error.transaction.ui.changedWorkbenchFields = changedWorkbenchFields
-      } else if (before && native.handoff?.status === 'unknown') {
+      } else if (before && native.handoff && native.status === 'unknown') {
         // Runtime handoff can interrupt installation before any new GUI is launched.
         // Later inspection needs this installer's own preflight, with no invented after sample.
         error.transaction.ui.continuity = { before, after: null }
