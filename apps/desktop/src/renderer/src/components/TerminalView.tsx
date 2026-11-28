@@ -1132,7 +1132,7 @@ function TerminalViewOwner({
     let readySinceAt: number | null = null
     let replayingContinuation = true
     let historicalOutputDepth = 0
-    let observationPending = false
+    let mergingRefresh = false
     let continuationKnown = false
     const acceptsCurrentInput = (): boolean =>
       !readOnlyRef.current && terminalAcceptsInput({
@@ -1821,7 +1821,7 @@ function TerminalViewOwner({
       if (output) {
         liveOutputQueue.admit(output)
       }
-      if (liveDrain || observationPending || !liveOutputCanDrain()) return
+      if (liveDrain || mergingRefresh || !liveOutputCanDrain()) return
       const drain = drainLiveOutput()
       liveDrain = drain
       const finished = drain.catch((error) => {
@@ -2064,6 +2064,9 @@ function TerminalViewOwner({
       // Freeze the old state before refreshSession or any output connection replacement runs.
       const refreshOccurrence = refresh ? incidents?.capture('terminal-refresh', 'refresh-requested', undefined,
         automatic ? initialFailureOccurrence : undefined) : undefined
+      const completeRefresh = () => {
+        if (refresh && !disposed) incidents?.capture('terminal-refresh', 'refresh-completed', undefined, refreshOccurrence ?? null)
+      }
       const preserve = refresh && readyForLiveOutput
       let applyingReplay = false
       try {
@@ -2083,7 +2086,8 @@ function TerminalViewOwner({
         }
         await observeRead(outputTail, observationLifetime.signal)
         if (disposed) return
-        observationPending = refresh
+        const requestedByte = cursor
+        const requestedRevision = resizeRevision
         const region = readingRegion()
         if (!refresh && region) {
           // A reading preference is optional. The existing reveal deadline also
@@ -2100,7 +2104,7 @@ function TerminalViewOwner({
         const requestedPosition = region ? terminalRegionReadPosition(region, readingSource) : undefined
         const readingRequest = !refresh && region ? { kind: 'terminal-read' as const, ...(requestedPosition ? { position: requestedPosition } : {}) } : undefined
         const observeAttachment = (request: typeof readingRequest) => observeTerminalAttachment(refresh
-          ? sessions.refreshAttachment(session.control, attachmentId, cursor)
+          ? sessions.refreshAttachment(session.control, attachmentId, requestedByte)
           : request ? sessions.attach(session.control, 0, request) : sessions.attach(session.control, 0),
         observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
         let readingUnavailable = false
@@ -2122,6 +2126,23 @@ function TerminalViewOwner({
         incidents?.mark('attach-received')
         if (result.terminal.type === 'not-requested') throw new Error('The Runtime did not provide the requested terminal representation.')
         const restored = result.terminal.type === 'basic-vt'
+        if (preserve) {
+          // Only the merge owns the parser. The original stream keeps running
+          // throughout the request, including protocol replies to live bytes.
+          mergingRefresh = true
+          await observeRead(outputTail, observationLifetime.signal)
+          if (disposed) return
+          const bytes = result.session.latestOutputBytes
+          const behind = bytes < cursor || result.resizeRevision < resizeRevision
+          const ahead = bytes > cursor || result.resizeRevision > resizeRevision
+          if (behind && ahead) {
+            throw new Error('The refreshed output cannot be ordered against the current terminal size. The live stream is kept.')
+          }
+          // At the same position a valid checkpoint can still supply missing
+          // history. An older gap cannot invalidate bytes already seen live.
+          const advanced = cursor > requestedByte || resizeRevision > requestedRevision
+          if (behind || (!ahead && advanced && !restored)) return completeRefresh()
+        }
         const hasReplay = restored || result.replay.some((chunk) => chunk.dataBytes.byteLength > 0)
         if (!preserve && !restored && result.currentSize) {
           viewport.acceptOwnerSize(result.currentSize)
@@ -2129,7 +2150,7 @@ function TerminalViewOwner({
         }
         setReplaySizeUnknown(hasReplay && !restored && result.currentSize === null)
         if (result.terminal.type === 'unknown' || result.terminal.type === 'unavailable') setContinuationAbsence(result.terminal)
-        if (result.gap && !restored) {
+        if (result.gap && !restored && result.gap.firstAvailableByte > cursor) {
           if (!gapIncidentActive) incidents?.capture('terminal-output-gap', 'output-gap')
           gapIncidentActive = true
           setReplayGap(true)
@@ -2164,8 +2185,7 @@ function TerminalViewOwner({
           // The live buffer already tracks scrolling and preserveResizeReading
           // follows its cells through reflow. A pre-request row can now be stale.
           reveal()
-          if (refresh) incidents?.capture('terminal-refresh', 'refresh-completed', undefined, refreshOccurrence ?? null)
-          return
+          return completeRefresh()
         }
         refreshHistoryBoundary(terminal)
         if (continued && !readingRestored) restoreReading()
@@ -2208,7 +2228,7 @@ function TerminalViewOwner({
             console.warn('[terminal] live viewport recovery degraded', error)
           }
         })
-        if (!disposed && refresh) incidents?.capture('terminal-refresh', 'refresh-completed', undefined, refreshOccurrence ?? null)
+        completeRefresh()
         if (!disposed && automatic) incidents?.capture('terminal-recovered', 'observation-restored', undefined, initialFailureOccurrence)
         if (!disposed && !refresh && attachDeadlineOccurrence) {
           incidents?.capture('terminal-recovered', 'observation-restored', undefined, attachDeadlineOccurrence)
@@ -2241,7 +2261,7 @@ function TerminalViewOwner({
           reveal(false, false)
         }
       } finally {
-        observationPending = false
+        mergingRefresh = false
         if (!disposed && readyForLiveOutput && liveOutputQueue.length) scheduleLiveOutputDrain()
       }
     }
@@ -2250,14 +2270,18 @@ function TerminalViewOwner({
       if (operation) return operation
       initialRecovery?.pause()
       setRefreshingObservation(true)
+      const overdue = { step: 'Refreshing this Region’s observation',
+        message: 'The observation reply is still pending. Current Run availability and input delivery are unconfirmed.' }
       const waiting = setTimeout(() => {
-        if (!disposed) setAttachmentFailure({ step: 'Refreshing this Region’s observation',
-          message: 'The observation reply is still pending. Current Run availability and input delivery are unconfirmed.' })
+        if (!disposed) setAttachmentFailure(overdue)
       }, TERMINAL_REVEAL_DEADLINE_MS)
       const current = attach(true, automatic).finally(() => {
         clearTimeout(waiting)
         if (operation === current) operation = null
-        if (!disposed) setRefreshingObservation(false)
+        if (!disposed) {
+          setRefreshingObservation(false)
+          setAttachmentFailure(failure => failure === overdue ? null : failure)
+        }
         initialRecovery?.settled()
       })
       operation = current
