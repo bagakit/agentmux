@@ -43,7 +43,7 @@ import { parseMetricsObservation } from './metrics.js'
 import { parseToolkitSnapshot } from './toolkit.js'
 import { classifyReplayGap } from './ctxmux-replay-gap.js'
 import { decodeHostedValue, parseHostedRuntimeOwnerIdentity, parseHostedTransferChunk } from './hosted-value.js'
-import { AGENTMUX_HOSTED_RPC_METHODS, type AgentMuxRuntimeFence } from './hosted-client-contract.js'
+import { AGENTMUX_HOSTED_RPC_METHODS, type AgentMuxHostedRpcTraffic, type AgentMuxRuntimeFence } from './hosted-client-contract.js'
 import type { RemoteTransportObservation } from './remote-transport-observation.js'
 import { parseTerminalContinuation } from './terminal-continuation.js'
 import { parseRpcControlFailure } from './public-rpc-frame.js'
@@ -81,7 +81,7 @@ export interface AgentMuxRpcClient {
     options: AgentMuxRpcSubscriptionOptions<M>): Promise<AgentMuxRpcSubscription>
   dispose(): Promise<void>
 }
-export type AgentMuxRpcCallOptions = { signal?: AbortSignal; credentials?: AgentMuxRpcCredentials; runtimeFence?: AgentMuxRuntimeFence; forwarding?: RpcForwardingSource; traffic?: 'terminal-input' }
+export type AgentMuxRpcCallOptions = { signal?: AbortSignal; credentials?: AgentMuxRpcCredentials; runtimeFence?: AgentMuxRuntimeFence; forwarding?: RpcForwardingSource; traffic?: AgentMuxHostedRpcTraffic }
 /** The original CLI caller claim and capability travel together; absence never repairs a partial claim. */
 export function agentMuxRpcEnvironmentCredentials(env: Readonly<Record<string, string | undefined>> = process.env): AgentMuxRpcCredentials | undefined {
   const agentSessionId = env.AGENTMUX_AGENT_SESSION_ID, capability = env.AGENTMUX_AGENT_CAPABILITY
@@ -353,7 +353,7 @@ function streamEvent(method: AgentMuxRpcStreamMethod, value: unknown, initial: u
   throw new AgentMuxError('Reader received an event from another domain.', 'CONTROL_PROTOCOL_ERROR')
 }
 type RpcRoute = { endpoint: AgentMuxRpcEndpoint; stdio?: AgentMuxRpcRemoteTransport; closedRemote?: RemoteTransportObservation;
-  unix?: AgentMuxRpcStreamTransport; unixInput?: AgentMuxRpcStreamTransport; relay?: AgentMuxRpcRelayClient }
+  unix?: AgentMuxRpcStreamTransport; unixInput?: AgentMuxRpcStreamTransport; unixPrompt?: AgentMuxRpcStreamTransport; relay?: AgentMuxRpcRelayClient }
 // Local transport provenance is intentionally not accepted from wire error fields.
 // It grants only original-operation reconciliation, never authority to replay input.
 const unconfirmedReplies = new WeakSet<object>()
@@ -516,9 +516,9 @@ class RpcClient implements AgentMuxRpcClient {
             opening = route.stdio.open(payload, receive, end, controller.signal, () => { sharedDispatch = 'dispatched'; armDeadline() },
               { cancelOpening: true, ...(typeof runtimeId === 'string' && runtimeId ? { runtimeId } : {}) })
           } else if (route.endpoint.transport === 'unix' && !(options.forwarding ?? this.forwarding)) {
-            // One ordered input writer per local Host connection. A retained
-            // output reader may back up its socket in either direction.
-            const lane = options.traffic === 'terminal-input' ? 'unixInput' : 'unix'
+            // Each carrier serves every Session on this route. Observations can
+            // back up either direction, and large prompts must not delay typing.
+            const lane = options.traffic === 'terminal-input' ? 'unixInput' : options.traffic === 'prompt-input' ? 'unixPrompt' : 'unix'
             if (!route[lane]) {
               const socket = new Socket(), lifetime = new AbortController(), path = route.endpoint.path
               let connected = false
@@ -633,7 +633,7 @@ class RpcClient implements AgentMuxRpcClient {
     } catch (error) { await dispose(); throw error }
   }
   async dispose(): Promise<void> { if (this.closed) return; this.closed = true
-    for (const route of [this.route, ...this.candidates]) { route.stdio?.dispose(); route.unix?.dispose(); route.unixInput?.dispose(); route.relay?.dispose() }
+    for (const route of [this.route, ...this.candidates]) { route.stdio?.dispose(); route.unix?.dispose(); route.unixInput?.dispose(); route.unixPrompt?.dispose(); route.relay?.dispose() }
     this.candidates.clear()
     await Promise.all([...this.readers].map(reader => reader.dispose())); this.readers.clear() }
 }

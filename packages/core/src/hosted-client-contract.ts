@@ -370,12 +370,15 @@ export type AgentMuxHostedOutputRpcPort = {
     handlers: AgentMuxRpcSubscriptionOptions<'agent.output'>): Promise<AgentMuxHostedSubscription>
 }
 
+/** Local transport selection only. Never serialized or used to authorize a request. */
+export type AgentMuxHostedRpcTraffic = 'terminal-input' | 'prompt-input'
+
 /** The existing RPC client implements this transport-only port. */
 export type AgentMuxHostedRpcPort = AgentMuxHostedOutputRpcPort & {
   /** Local composition only, deliberately not a delegated Runtime method. */
   remoteTransportObservation?(): import('./remote-transport-observation.js').RemoteTransportObservation | null
   call<M extends Exclude<AgentMuxHostedRuntimeMethod, AgentMuxHostedStreamMethod>>(method: M,
-    params: AgentMuxHostedRuntimeParameterMap[M], options?: { signal?: AbortSignal; traffic?: 'terminal-input' }): Promise<AgentMuxHostedRuntimeResultMap[M]>
+    params: AgentMuxHostedRuntimeParameterMap[M], options?: { signal?: AbortSignal; traffic?: AgentMuxHostedRpcTraffic }): Promise<AgentMuxHostedRuntimeResultMap[M]>
   subscribe<M extends AgentMuxHostedStreamMethod>(method: M, params: AgentMuxHostedRuntimeParameterMap[M], handlers: {
     onInitial(value: AgentMuxHostedStreamInitial<M>): void
     onEvent(value: AgentMuxHostedStreamEvent): void

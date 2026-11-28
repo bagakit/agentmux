@@ -39,7 +39,8 @@
       "native-mesh-space-directory",
       "cold-startup-predecessor-recheck",
       "reconnect-observation",
-      "source-member-identity"
+      "source-member-identity",
+      "local-input-reader-isolation"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -61,8 +62,9 @@
     "memory": [
       "reader-release",
       "independent-live-conversation",
-      "native-receipt-lifetime"
+      "native-receipt-lifetime",
+      "local-input-reader-isolation"
     ]
   },
-  "revision": "b6ae928be362ef7bf7774f717ec67be92fddb87a8301592144966f0598758841"
+  "revision": "a421b7ea4ce60718670d8d57cb958a1b7f4d939d4a8a8d8a042c853094d54a78"
 }

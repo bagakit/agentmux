@@ -28,7 +28,7 @@ import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import type { AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxAgentSession, AgentMuxRunAttachment, AgentMuxRunRef,
   AgentSessionHistoryObservation, AgentSessionHistoryObservationHandle, AgentSessionHistoryObservationOptions } from './types.js'
 import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, type AgentMuxRuntimeOwnerIdentity, type AgentMuxHostedClient, type AgentMuxHostedRpcPort,
-  type AgentMuxHostedBootstrap, type AgentMuxHostedMethod, type AgentMuxHostedInvocation,
+  type AgentMuxHostedBootstrap, type AgentMuxHostedMethod, type AgentMuxHostedInvocation, type AgentMuxHostedRpcTraffic,
   type AgentMuxHostedSubscription, type AgentMuxRuntimeFence, type AgentMuxHostedForwardRpc, type AgentMuxHostedSubscribeRpc,
   type AgentMuxHostedAttachmentTarget, type AgentMuxHostedRelayRecheck, type AgentMuxHostedStreamValue } from './hosted-client-contract.js'
 import { decodeHostedValue, encodeHostedValue, AgentMuxHostedTransferReader, parseHostedBootstrap, parseHostedMessageQueuePath, parseHostedAgentSessionRead, parseHostedRuntimeOwnerIdentity, parseHostedNativeConnection, parseHostedMessageEvent } from './hosted-value.js'
@@ -302,10 +302,13 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       const options = args[0] as { signal?: AbortSignal } | undefined
       if (isAbortSignal(options?.signal)) { signal = options.signal; wireArgs = [] }
     }
+    let traffic: AgentMuxHostedRpcTraffic | undefined
+    if (method === 'writeAgent' || method === 'pasteAgent' || method === 'writeTerminal' || method === 'writeTerminalBytes') traffic = 'terminal-input'
     // Cancellation belongs to the exact SDK field. Ordinary data, including env.signal,
     // crosses unchanged; the value codec never classifies fields by their names.
     if (method === 'submitAgentPrompt') {
       const input = args[0] as Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
+      if (input.admissionIntent && input.authorHuman === true) traffic = 'prompt-input'
       if (isAbortSignal(input.signal)) {
         const { signal: cancellation, ...value } = input
         signal = cancellation; wireArgs = [value, ...args.slice(1)]
@@ -319,10 +322,9 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       }
     }
     const invocationOwner = controlOwner
-    const terminalInput = method === 'writeAgent' || method === 'pasteAgent' || method === 'writeTerminal' || method === 'writeTerminalBytes'
     const response = await rpc.call('runtime.invoke', { consumerId, fence: fence(),
       invocation: encodeHostedValue({ method, args: wireArgs }) as AgentMuxHostedInvocation }, {
-      signal: observationSignal(signal), ...(terminalInput && { traffic: 'terminal-input' as const })
+      signal: observationSignal(signal), ...(traffic && { traffic })
     }).catch(error => {
       // A definite owner refusal only prepares discovery for a later independent
       // intent. Never replay this invocation, or let an old refusal revoke a newer
