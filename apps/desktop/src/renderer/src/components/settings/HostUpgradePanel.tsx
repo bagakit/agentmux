@@ -51,6 +51,7 @@ function ReadTime({ at, label = 'Read' }: { at: number; label?: string }) {
  * is kept. Confirming applies exactly this reviewed admission. */
 function NativeReplacementReview({ review, busy, onConfirm, onCancel }: { review: Review; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   const plan = review.check.nativeReplacement!, label = review.input.label, ending = plan.ending.length
+  const [showRuns, setShowRuns] = useState(false)
   const cancel = useRef<HTMLButtonElement>(null)
   useEffect(() => { cancel.current?.focus() }, [])
   const current = review.check.current.state === 'available' ? review.check.current.native.protocolVersion : undefined
@@ -62,6 +63,15 @@ function NativeReplacementReview({ review, busy, onConfirm, onCancel }: { review
       <div><dt>Running processes that end</dt><dd data-upgrade-ending>{endingSummary(plan.ending)}</dd></div>
       <div><dt>Kept</dt><dd>Sessions with their history and output, and the Runtime identity</dd></div>
     </dl> : <p data-upgrade-ending>No processes are running on {label}, so nothing ends. Sessions, their history and the Runtime identity are kept.</p>}
+    {ending > 0 && <details className="host-upgrade__details" onToggle={event => setShowRuns(event.currentTarget.open)}>
+      <summary>Processes that will end <DownIcon size={13} /></summary>
+      {showRuns && <div className="host-upgrade__diagnostics">
+        <dl className="host-upgrade__facts">{plan.ending.map(({ runId, agentSessionId }) => <div key={runId}>
+          <dt>{agentSessionId === null ? 'Terminal' : 'Agent Session'}</dt>
+          <dd>{agentSessionId !== null && <code>{agentSessionId}</code>}<span>Run <code>{runId}</code></span></dd>
+        </div>)}</dl>
+      </div>}
+    </details>}
     <p>A copy of the Native state is saved on {label} before the restart.</p>
     <div className="host-upgrade__actions">
       <Button ref={cancel} type="button" data-upgrade-cancel disabled={busy} onClick={onCancel}>Cancel</Button>
