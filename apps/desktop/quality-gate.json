@@ -116,7 +116,8 @@
     "device-access-direction": "apps/desktop/test/mesh-device-access-ui.test.tsx",
     "work-settings-navigation": "apps/desktop/test/settings-work-groups.test.tsx",
     "topic-directory-access": "apps/desktop/test/settings-topic-directory.test.tsx",
-    "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts"
+    "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts",
+    "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts"
   },
   "coverage": {
     "performance": [
@@ -257,7 +258,8 @@
       "work-settings-navigation",
       "topic-directory-access",
       "borrowed-region-focus",
-      "mote-native-restart"
+      "mote-native-restart",
+      "browser-toolbar-native-recovery"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -272,5 +274,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "df969b3267cbe1873a32ecb58918f7330598f040b2656184d29f8ba9b6f10c1d"
+  "revision": "79f06bd8627cc159861cf7938c6d747af62066ae24022c5349ba210ade791f86"
 }
