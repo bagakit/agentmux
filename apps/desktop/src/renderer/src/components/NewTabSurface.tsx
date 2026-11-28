@@ -196,7 +196,7 @@ export function NewTabSurface({
   const promptDisplayText = useMemo(() => parseComposerDraft(prompt).map(part =>
     'text' in part ? part.text : part.reference.label).join(''), [prompt])
   const [optionsExpanded, setOptionsExpanded] = useState(false)
-  const [fileReferencesOpen, setFileReferencesOpen] = useState(false)
+  const [fileReferencesScope, setFileReferencesScope] = useState<string | null>(null)
   useEffect(() => { if (!motionActive) setOptionsExpanded(false) }, [motionActive])
   const sourceSlot = tabId && regionId ? { kind: 'region' as const, tabId, regionId }
     : focusProject && sourceExecution ? { kind: 'new-work' as const, zoneId: sourceExecution.target.zoneId, launcherId } : undefined
@@ -367,33 +367,19 @@ export function NewTabSurface({
   const draftOptions = selectedProviderId ? optionsByProvider[selectedProviderId] ?? EMPTY_LAUNCH_OPTION_SELECTION : EMPTY_LAUNCH_OPTION_SELECTION
   const executionRuntimeId = usesHostInventory ? inventory?.result?.runtimeId : undefined
   const executorRevision = selectedExecutor?.executorRevision
-  const toolsScope = JSON.stringify([regionId, workspace?.id, workspace?.hostId, workspace?.path, selectedProviderId,
+  const resourceScope = JSON.stringify([launcherId, workspace?.id, workspace?.hostId, workspace?.path])
+  const toolsScope = JSON.stringify([resourceScope, selectedProviderId,
     displayedExecutorId, executorRevision, executionRuntimeId, sourceExecution])
-  useEffect(() => { setFileReferencesOpen(false) }, [toolsScope, motionActive])
+  useEffect(() => { setFileReferencesScope(null) }, [resourceScope, motionActive])
   const feedback = useComposerFeedback(toolsScope)
   const readLaunchSkills = useCallback(async () => {
     if (!displayedExecutorId || !selectedProviderId) throw Error('Choose the original Agent execution target to read Skills.')
-    if (sourceMode) {
-      if (!sourceExecution || !executorRevision) throw Error('The original Source Executor is unavailable for Skills discovery.')
-      const sourceRuntimeId = sourceExecution.target.reference.runtimeId
-      const coordinator = sourceExecution.kind === 'source-coordinator' ? sourceExecution.coordinator : undefined
-      const agent = sourceExecution.kind === 'source-coordinator' ? undefined : sourceExecution.agentTarget
-      const target = coordinator ? { hostId: coordinator.hostId, expectedRuntimeId: coordinator.runtimeId }
-        : { hostId: sourceExecution.target.hostId, expectedRuntimeId: sourceRuntimeId }
-      const page = await api.spaceMounts.call('skills', { ...target, selection: {
-        hostId: agent?.hostId ?? 'local', expectedRuntimeId: agent?.runtimeId ?? target.expectedRuntimeId,
-        executorId: displayedExecutorId, executorRevision,
-        workspacePath: coordinator ? coordinator.homeDirectory : agent?.runtimeId === sourceRuntimeId ? sourceExecution.project.path : null,
-        ...(agent?.adoptedRoute ? { adoptedRoute: agent.adoptedRoute } : {})
-      } })
-      if (page.providerId !== selectedProviderId) throw Error('The original Executor Provider changed. Reselect it to read Skills.')
-      return page.skills
-    }
+    if (sourceMode) return sourceLauncher.readSkills(displayedExecutorId, selectedProviderId, executorRevision)
     if (!agentWorkspace) throw Error('The original Agent execution workspace is unavailable.')
     return api.ui.listWorkspaceSkills(agentWorkspace.id, { hostId: agentWorkspace.hostId, workspacePath: agentWorkspace.path,
       executorId: displayedExecutorId, providerId: selectedProviderId, ...(executorRevision ? { executorRevision } : {}),
       ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
-  }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceExecution])
+  }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceLauncher.readSkills])
   const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
     originalSkills: readLaunchSkills,
     providerId: selectedProviderId, commands: sourceMode ? [] : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands ?? [], insertion: insertionRef })
@@ -482,7 +468,7 @@ export function NewTabSurface({
   const dialogDocument = useWorkbenchWindowDocument() ?? undefined
   const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: workspace?.path,
     disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
-    onRemoteFiles: () => setFileReferencesOpen(true) })
+    onRemoteFiles: () => setFileReferencesScope(resourceScope) })
 
   // 「现在能不能启动」判一次，主按钮的 disabled 与 Cmd/Ctrl+Enter 那条路共用它。手抄两份时两条路会对
   // 同一概念判得不一样，症状是按钮灰着而键盘照旧发车（或反过来）。
@@ -759,8 +745,8 @@ export function NewTabSurface({
       } }} actions={<Button type="button" disabled={inventory.state === 'checking'}
         onClick={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }}>{inventory.state === 'checking' ? 'Checking…' : 'Check again'}</Button>} /> : sections.agents !== 'hidden' ? <LauncherAvailabilityNotice executor={selectedExecutor}
         checking={selectedExecutor?.detection?.state === 'checking'} retrying={retryingAvailability} onCheck={() => { if (agentWorkspace) void checkAgents(agentWorkspace.hostId) }} /> : null}
-      {fileReferencesOpen && workspace && motionActive ? <ComposerFileReferences key={toolsScope} workspace={workspace} hostLabel={host?.label}
-        onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesOpen(false)} /> : null}
+      {fileReferencesScope === resourceScope && workspace && motionActive ? <ComposerFileReferences key={resourceScope} workspace={workspace} hostLabel={host?.label}
+        onSelect={path => { void attachments.referencePaths([path]) }} onClose={() => setFileReferencesScope(null)} /> : null}
       {regionId ? <AgentLifecycleFeedback owner={{ regionId }} visible={visible} busy={busyKind !== null} retry={launchFromLauncher} /> : null}
       {error ? <div className="surface-inline-error" role="alert">{error}</div> : null}
       <LauncherSecondarySurfaces workspace={workspace} tabGroupId={tabGroupId} launcherRef={launcherRef} launcherId={launcherId}

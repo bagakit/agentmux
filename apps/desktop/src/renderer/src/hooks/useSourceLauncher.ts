@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { AgentMuxSpaceAgentTarget } from '@agentmux/core'
 import type { AgentOpenDescription } from '@agentmux/core/agent-open-contract'
 import type { AgentMuxHostExecutorInventory } from '@agentmux/core/executor-contract'
 import { configValuesEqual } from '../../../shared/config-edit'
@@ -9,10 +10,20 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 
 /** Visible selected-source reads only. Declarations never imply Native qualification. */
 export function useSourceLauncher(selection: LauncherSourceExecution | undefined, active: boolean) {
-  const sourceKey = JSON.stringify(selection ? [selection.target.hostId, selection.target.reference.runtimeId] : null)
+  const execution = useMemo(() => {
+    if (!selection) return undefined
+    const source = { hostId: selection.target.hostId, expectedRuntimeId: selection.target.reference.runtimeId }
+    if (selection.kind === 'source-coordinator') {
+      const { hostId, runtimeId, homeDirectory } = selection.coordinator
+      const agentTarget: AgentMuxSpaceAgentTarget = { hostId: 'local', runtimeId }
+      return { source, carrier: { hostId, expectedRuntimeId: runtimeId }, agentTarget, workspacePath: homeDirectory }
+    }
+    const { agentTarget } = selection
+    return { source, carrier: source, agentTarget, workspacePath: agentTarget.runtimeId === source.expectedRuntimeId ? selection.project.path : null }
+  }, [selection])
+  const sourceKey = JSON.stringify(execution?.source ?? null)
   const reach = selection?.kind === 'source-coordinator'
-  const targetKey = JSON.stringify(reach ? selection.coordinator : selection?.agentTarget)
-  const targetScope = JSON.stringify([sourceKey, targetKey])
+  const targetScope = JSON.stringify([execution?.carrier, execution?.agentTarget])
   const [contractRead, setDescription] = useState<{ key: string; value: AgentOpenDescription }>(), [contractError, setContractIssue] = useState<{ key: string; message: string }>()
   const [inventoryRead, setInventory] = useState<{ key: string; value: AgentMuxHostExecutorInventory }>(), [inventoryError, setInventoryIssue] = useState<{ key: string; message: string }>()
   const [selectedRead, setSelectedInventory] = useState<{ key: string; value: AgentMuxHostExecutorInventory }>(), [selectedError, setSelectedIssue] = useState<{ key: string; message: string }>()
@@ -28,9 +39,9 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
   const inventoryState = !selection || !active ? 'idle' : inventory ? 'ready' : inventoryIssue ? 'unavailable' : 'pending'
   useEffect(() => {
     setDescription(undefined); setContractIssue(undefined)
-    if (!active || !selection) return
-    const controller = new AbortController(), source = { hostId: selection.target.hostId, expectedRuntimeId: selection.target.reference.runtimeId }
-    void api.spaceMounts.call('describe', source, controller.signal).then(value => {
+    if (!active || !execution) return
+    const controller = new AbortController()
+    void api.spaceMounts.call('describe', execution.source, controller.signal).then(value => {
       if (controller.signal.aborted) return
       if (value.sourceIssue) { setContractIssue({ key: sourceKey, message: value.sourceIssue.message }); return }
       setDescription({ key: sourceKey, value })
@@ -39,38 +50,46 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
     return () => controller.abort()
   }, [active, sourceKey, refresh])
   function read(selected?: string, signal?: AbortSignal) {
-    if (!selection) throw Error('Choose the original project and Agent target.')
-    const source = { hostId: selection.target.hostId, expectedRuntimeId: selection.target.reference.runtimeId }
+    if (!execution) throw Error('Choose the original project and Agent target.')
+    const { carrier, agentTarget } = execution
     const executor = selected === undefined ? {} : { executorId: selected }
-    if (selection.kind === 'source-coordinator') return api.spaceMounts.call('executors', {
-      hostId: selection.coordinator.hostId, expectedRuntimeId: selection.coordinator.runtimeId, agentHostId: 'local', ...executor }, signal)
-    return selection.agentTarget.adoptedRoute
-      ? api.spaceMounts.call('routeExecutors', { ...source, agentTarget: { ...selection.agentTarget, adoptedRoute: selection.agentTarget.adoptedRoute }, ...executor }, signal).then(reply => {
-        if (!configValuesEqual(reply.agentTarget, selection.agentTarget)) throw Error('The original execution route changed. Your selection and draft are retained.')
+    return agentTarget.adoptedRoute
+      ? api.spaceMounts.call('routeExecutors', { ...carrier, agentTarget: { ...agentTarget, adoptedRoute: agentTarget.adoptedRoute }, ...executor }, signal).then(reply => {
+        if (!configValuesEqual(reply.agentTarget, agentTarget)) throw Error('The original execution route changed. Your selection and draft are retained.')
         return reply.inventory
       })
-      : api.spaceMounts.call('executors', { ...source, agentHostId: selection.agentTarget.hostId, ...executor }, signal)
+      : api.spaceMounts.call('executors', { ...carrier, agentHostId: agentTarget.hostId, ...executor }, signal)
   }
+  const readSkills = useCallback(async (executorId: string, providerId: string, executorRevision: string | undefined) => {
+    if (!execution || !executorRevision) throw Error('The original Source Executor is unavailable for Skills discovery.')
+    const { carrier, agentTarget, workspacePath } = execution
+    const page = await api.spaceMounts.call('skills', { ...carrier, selection: {
+      hostId: agentTarget.hostId, expectedRuntimeId: agentTarget.runtimeId, workspacePath, executorId, executorRevision,
+      ...(agentTarget.adoptedRoute ? { adoptedRoute: agentTarget.adoptedRoute } : {})
+    } })
+    if (page.providerId !== providerId) throw Error('The original Executor Provider changed. Reselect it to read Skills.')
+    return page.skills
+  }, [execution])
   useEffect(() => {
     setInventory(undefined); setInventoryIssue(undefined)
-    if (!active || !selection) return
+    if (!active || !execution) return
     const controller = new AbortController()
     void read(undefined, controller.signal).then(value => {
-      if (value.runtimeId !== (selection.kind === 'source-coordinator' ? selection.coordinator.runtimeId : selection.agentTarget.runtimeId)) throw Error('The original Agent Runtime changed. Your draft and saved target are retained.')
+      if (value.runtimeId !== execution.agentTarget.runtimeId) throw Error('The original Agent Runtime changed. Your draft and saved target are retained.')
       if (!controller.signal.aborted) setInventory({ key: targetScope, value })
     }).catch(error => { if (!controller.signal.aborted) setInventoryIssue({ key: targetScope, message: presentError(error) }) })
     return () => controller.abort()
-  }, [active, sourceKey, targetKey, refresh])
+  }, [active, targetScope, refresh])
   useEffect(() => {
     setSelectedInventory(undefined); setSelectedIssue(undefined)
-    if (!active || !selection || !executorId) return
+    if (!active || !execution || !executorId) return
     const controller = new AbortController()
     void read(executorId, controller.signal).then(value => {
-      if (value.runtimeId !== (selection.kind === 'source-coordinator' ? selection.coordinator.runtimeId : selection.agentTarget.runtimeId)) throw Error('The selected declaration belongs to another Agent Runtime. The original input is retained.')
+      if (value.runtimeId !== execution.agentTarget.runtimeId) throw Error('The selected declaration belongs to another Agent Runtime. The original input is retained.')
       if (!controller.signal.aborted) setSelectedInventory({ key: selectedScope, value })
     }).catch(error => { if (!controller.signal.aborted) setSelectedIssue({ key: selectedScope, message: presentError(error) }) })
     return () => controller.abort()
-  }, [active, sourceKey, targetKey, executorId, refresh])
+  }, [active, targetScope, executorId, refresh])
   const selected = selectedInventory?.executors.find(item => item.executorId === executorId)
   const executors = useMemo<ExecutorChoice[]>(() => {
     const entries = inventory?.executors ?? []
@@ -83,7 +102,7 @@ export function useSourceLauncher(selection: LauncherSourceExecution | undefined
         ...(item.cause ? { cause: item.cause, detail: `${item.cause.code}: ${item.cause.message}` } : {}),
       } }))
   }, [inventory, selected])
-  return { executors, executorId, selected, description, inventoryState, inventoryIssue,
+  return { executors, executorId, selected, description, inventoryState, inventoryIssue, readSkills,
     issue: (contractError && contractError.key === sourceKey ? contractError.message : undefined) ?? (selectedError && selectedError.key === selectedScope ? selectedError.message : undefined),
     ready: !!selected && (reach ? description?.contracts.externalAssociation !== null : description?.contracts.ordinaryLaunch !== null) && selected.creationContract?.ordinaryLaunch === 1,
     refresh: () => setRefresh(value => value + 1) }
