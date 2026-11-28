@@ -12,8 +12,8 @@ afterEach(async () => {
   vi.unstubAllEnvs()
 })
 
-async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>) {
-  const people = ['supervisor', 'draft', 'free']
+async function work(remote?: Awaited<ReturnType<typeof crossHostOwner>>, slow: string[] = []) {
+  const people = ['supervisor', ...slow, 'draft', 'free']
   const host = await crossHostOwner(cleanup, 'progress', remote ? ['supervisor', 'free'] : [...people, 'unrelated'])
   if (remote) {
     host.routes([{ hostId: 'other', client: remote.reader }])
@@ -161,4 +161,31 @@ it('waits on a new draft before retrying an unsubmitted operation and keeps requ
   const rework = await send({ ...next, expectedRevision: current.plan!.revision, operationId: 'rework' })
   expect(rework.delegations.at(-1)).toMatchObject({ workerAgentSessionId: original.workerAgentSessionId,
     threadId: original.threadId, text: expect.stringContaining('Restore the missing section') })
+})
+
+it('continues to an available worker when the first group of status reads never answers', async () => {
+  const slow = ['a', 'b', 'c', 'd']
+  const { host, send, input, reads } = await work(undefined, slow)
+  const core = host.client(), status = core.statusAgent.bind(core)
+  const observed = new Set<string>()
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const spy = vi.spyOn(core, 'statusAgent').mockImplementation(async (id, ...args) => {
+    if (slow.includes(id)) {
+      observed.add(id)
+      await pending
+    }
+    return await status(id, ...args)
+  })
+  try {
+    const result = await send(input(1))
+    expect(observed).toEqual(new Set(slow))
+    expect(result.delegations).toHaveLength(1)
+    expect(result.delegations[0]).toMatchObject({ workerAgentSessionId: 'free', linkedAt: expect.any(Number) })
+    expect(reads.some(id => slow.includes(id))).toBe(false)
+    expect(host.native.stop).not.toHaveBeenCalled()
+  } finally {
+    spy.mockRestore()
+    release()
+  }
 })
