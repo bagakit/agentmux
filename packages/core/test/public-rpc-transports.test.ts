@@ -13,7 +13,7 @@ import { AgentMuxControlServer, agentMuxRpcHttpOptions } from '../src/public-rpc
 import { connectAgentMuxRpc as SourceConnect, agentMuxRpcEndpoint, agentMuxRpcSshArguments } from '../src/public-rpc-client.js'
 import { AgentMuxRpcLines, AgentMuxRpcDispatcher, type AgentMuxRpcConnection } from '../src/public-rpc-wire.js'
 import { AgentMuxRpcService } from '../src/public-rpc-service.js'
-import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, parseRpcOpeningCancel } from '../src/public-rpc-frame.js'
+import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, encodeRpcFrame, parseRpcOpeningCancel } from '../src/public-rpc-frame.js'
 import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxRpcRemoteTransport } from '../src/rpc-remote-transport.js'
 import { AgentMuxRpcStreamTransport } from '../src/rpc-stream-transport.js'
@@ -299,8 +299,18 @@ describe('one public JSON-RPC service over bounded transports', () => {
     complete({ runOperation: null, gap: null, dispose: disposed }); await vi.waitFor(() => expect(disposed).toHaveBeenCalledOnce())
     expect(events).not.toHaveBeenCalled(); await client.dispose()
   })
+  it('budgets UTF-8 RPC bytes up to the last JSON byte, excluding the line delimiter', () => {
+    const prefix = 'x'.repeat(AGENTMUX_RPC_MAX_MESSAGE_BYTES - 5)
+    // Two JSON quotes and one three-byte character fill the remaining five bytes.
+    expect(encodeRpcFrame(prefix + '网').bytes.byteLength).toBe(AGENTMUX_RPC_MAX_MESSAGE_BYTES + 1)
+    expect(() => encodeRpcFrame(prefix + '网a')).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+    expect(() => encodeRpcFrame(undefined)).toThrow(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
+  })
+
   it('strictly decodes UTF-8 across chunks and rejects both incomplete EOF forms', () => {
-    const bytes = Buffer.from('{"jsonrpc":"2.0","method":"中文"}\n'), found: unknown[] = [], decoder = new AgentMuxRpcLines()
+    const frame = encodeRpcFrame({ jsonrpc: '2.0', method: '中文' })
+    const bytes = new Uint8Array(frame.bytes), found: unknown[] = [], decoder = new AgentMuxRpcLines()
+    expect(new TextDecoder().decode(bytes)).toBe(frame.text)
     for (const byte of bytes) decoder.accept(Uint8Array.from([byte]), value => { found.push(value) })
     expect(found).toEqual([{ jsonrpc: '2.0', method: '中文' }]); decoder.end()
     for (const source of ['{"jsonrpc":"2.0"}', '{"jsonrpc":']) {
