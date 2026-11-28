@@ -196,14 +196,22 @@ it('keeps the native pagination anchor before trailing captured details when ope
   expect(host.querySelectorAll('.wf-card--observation')).toHaveLength(1)
 })
 
-it('splits only on accurate native turns, real speech and the original History boundary', async () => {
+it('splits on native turns and speech while a History marker stays in the original process', async () => {
   const page = { ...originalPage(), items: [native('a', _historyFixtureEpoch(0, 0, 100), 'activity', 'turn-a'), native('b', _historyFixtureEpoch(0, 0, 200), 'activity', 'turn-b'),
     native('input', _historyFixtureEpoch(0, 0, 250), 'user-message'), native('c', _historyFixtureEpoch(0, 0, 300), 'activity', 'turn-b'), native('d', _historyFixtureEpoch(0, 0, 400), 'activity', 'turn-b')] }
   await act(async () => root.render(<ConversationView page={page} sessionId={sid} recordBoundary={{ beforeRecordId: 'd', content: <p role="separator">Original History boundary</p> }}
     renderProcess={props => <NativeProcessObservation {...props} compact />} />))
-  expect([...host.querySelectorAll('[data-conversation-process-members]')].map(node => processNativeRecordIds(node))).toEqual([['a'], ['b'], ['c'], ['d']])
+  const groups = [...host.querySelectorAll<HTMLElement>('[data-conversation-process-members]')]
+  expect(groups.map(processNativeRecordIds)).toEqual([['a'], ['b'], ['c', 'd']])
   expect(bodies()).toEqual(['Original native input'])
-  expect(host.querySelector('[role="separator"]')!.textContent).toBe('Original History boundary')
+  const process = groups[2]!
+  expect(process.querySelector('[role="separator"]')?.textContent).toBe('Original History boundary')
+  const header = process.querySelector<HTMLButtonElement>('.wf-head')!
+  expect(header.getAttribute('aria-expanded')).toBe('false')
+  await click(header)
+  const entries = [...process.querySelectorAll<HTMLElement>('[data-native-record-id], [role="separator"]')]
+  expect(entries.map(entry => entry.dataset.nativeRecordId ?? entry.textContent)).toEqual(['c', 'Original History boundary', 'd'])
+  expect(host.querySelectorAll('[role="separator"]')).toHaveLength(1)
 })
 
 it('locates an original captured process record through the existing disclosure instead of reporting a loaded lazy step missing', async()=>{

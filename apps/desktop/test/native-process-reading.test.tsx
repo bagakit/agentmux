@@ -145,7 +145,11 @@ it('keeps agent activity and unknown collaboration honest and readable', async (
   expect(activity.querySelector('.wf-native-process__prompt')).toBeNull()
   const unknown = await open('unknown-call')
   expect(unknown.textContent).toContain('Recorded collaboration')
-  expect(unknown.textContent).toContain('Status not recorded')
+  const source = [...unknown.querySelectorAll('details')].find(details => details.querySelector('summary')?.textContent === 'Recorded source')!
+  expect(source).toBeDefined()
+  await act(async () => { source.open = true; source.dispatchEvent(new Event('toggle')) })
+  const status = [...source.querySelectorAll('dt')].find(term => term.textContent === 'Recorded status')
+  expect(status?.nextElementSibling?.textContent).toBe('Status not recorded')
   const button = unknown.querySelector<HTMLButtonElement>('.wf-agent__button')!
   await act(async () => button.click())
   expect(unknown.textContent).toContain('State not recorded')
