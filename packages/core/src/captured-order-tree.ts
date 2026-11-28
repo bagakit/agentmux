@@ -1,0 +1,206 @@
+import type { DatabaseSync, StatementSync } from 'node:sqlite'
+
+export const capturedOrderTreeSchema = `
+ CREATE TABLE IF NOT EXISTS captured_order_tree_nodes (
+  node_id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, epoch TEXT NOT NULL,
+  lane TEXT NOT NULL, position INTEGER NOT NULL, first_sequence INTEGER NOT NULL,
+  record_id TEXT NOT NULL, recorded_at REAL, left_id INTEGER, right_id INTEGER, height INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS captured_order_tree_session ON captured_order_tree_nodes(session_id,node_id);`
+
+export type CapturedOrderRoot = number | null
+export type CapturedOrderMember = {
+  lane: string
+  position: number
+  first_sequence: number
+  record_id: string
+  recorded_at: number | null
+}
+type OrderKey = Pick<CapturedOrderMember, 'lane' | 'position' | 'first_sequence'>
+type Floor = readonly [position: number, firstSequence: number]
+type Ref = CapturedOrderRoot | Draft
+type Draft = { member: CapturedOrderMember; left: Ref; right: Ref; height: number }
+type Stored = CapturedOrderMember & { left_id: CapturedOrderRoot; right_id: CapturedOrderRoot; height: number }
+
+function compareLanes(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function compareKeys(left: OrderKey, right: OrderKey): number {
+  return compareLanes(left.lane, right.lane) || left.position - right.position || left.first_sequence - right.first_sequence
+}
+
+/** An immutable AVL. Publish returned roots in the caller's projection transaction. */
+export class CapturedOrderTree {
+  private readonly db: DatabaseSync
+  private readonly id: string
+  private readonly epoch: string
+  private readonly read
+  private write?: StatementSync
+
+  constructor(db: DatabaseSync, id: string, epoch: string) {
+    this.db = db
+    this.id = id
+    this.epoch = epoch
+    this.read = db.prepare(`SELECT lane,position,first_sequence,record_id,recorded_at,left_id,right_id,height
+      FROM captured_order_tree_nodes WHERE node_id=? AND session_id=? AND epoch=?`)
+  }
+
+  /** Seed a root with one node per member. Published roots are retained by the caller. */
+  rebuild(members: Iterable<CapturedOrderMember>): CapturedOrderRoot {
+    const sorted = [...members].sort(compareKeys)
+    for (let i = 1; i < sorted.length; i++) {
+      if (compareKeys(sorted[i - 1]!, sorted[i]!) === 0) throw new Error('Duplicate original captured sort key.')
+    }
+    const build = (start: number, end: number): { id: CapturedOrderRoot; height: number } => {
+      if (start === end) return { id: null, height: 0 }
+      const middle = Math.floor((start + end) / 2)
+      const left = build(start, middle)
+      const right = build(middle + 1, end)
+      const height = 1 + Math.max(left.height, right.height)
+      return { id: this.store(sorted[middle]!, left.id, right.id, height), height }
+    }
+    return build(0, sorted.length).id
+  }
+
+  insert(root: CapturedOrderRoot, member: CapturedOrderMember, replace?: OrderKey): number {
+    const insertAt = (ref: Ref): Ref => {
+      if (ref === null) return { member, left: null, right: null, height: 1 }
+      const node = this.node(ref)
+      const order = compareKeys(member, node.member)
+      if (order === 0) {
+        if (member.record_id !== node.member.record_id) throw new Error('Duplicate original captured sort key.')
+        return member.recorded_at === node.member.recorded_at ? ref : { ...node, member }
+      }
+      const left = order < 0 ? insertAt(node.left) : node.left
+      const right = order > 0 ? insertAt(node.right) : node.right
+      return left === node.left && right === node.right ? ref : this.balance(node.member, left, right)
+    }
+    const remaining = replace ? this.remove(root, replace) : root
+    if (replace && remaining === root) throw new Error('The original captured sort key to replace is unavailable.')
+    return this.persist(insertAt(remaining))!
+  }
+
+  private remove(root: CapturedOrderRoot, key: OrderKey): Ref {
+    const removeMinimum = (node: Draft): { member: CapturedOrderMember; rest: Ref } => {
+      if (node.left === null) return { member: node.member, rest: node.right }
+      const { member, rest } = removeMinimum(this.node(node.left))
+      return { member, rest: this.balance(node.member, rest, node.right) }
+    }
+    const remove = (ref: Ref): Ref => {
+      if (ref === null) return null
+      const node = this.node(ref)
+      const order = compareKeys(key, node.member)
+      if (order === 0) {
+        if (node.left === null || node.right === null) return node.left ?? node.right
+        const { member, rest } = removeMinimum(this.node(node.right))
+        return this.balance(member, node.left, rest)
+      }
+      const left = order < 0 ? remove(node.left) : node.left
+      const right = order > 0 ? remove(node.right) : node.right
+      return left === node.left && right === node.right ? ref : this.balance(node.member, left, right)
+    }
+    return remove(root)
+  }
+
+  lanes(root: CapturedOrderRoot): string[] {
+    const lanes: string[] = []
+    for (;;) {
+      let candidate: string | undefined
+      const after = lanes.at(-1)
+      let ref: Ref = root
+      while (ref !== null) {
+        const node = this.node(ref)
+        if (after === undefined || compareLanes(node.member.lane, after) > 0) {
+          candidate = node.member.lane
+          ref = node.left
+        } else ref = node.right
+      }
+      if (candidate === undefined) return lanes
+      lanes.push(candidate)
+    }
+  }
+
+  /** Iterate in descending original order below this lane's exclusive floor. */
+  *tail(root: CapturedOrderRoot, lane: string, before?: Floor): IterableIterator<CapturedOrderMember> {
+    const path: Draft[] = []
+    let ref: Ref = root
+    while (ref !== null || path.length > 0) {
+      while (ref !== null) {
+        const node = this.node(ref)
+        const order = compareLanes(node.member.lane, lane)
+        const belowFloor = before === undefined || (node.member.position - before[0] || node.member.first_sequence - before[1]) < 0
+        if (order < 0) ref = node.right
+        else if (order > 0 || !belowFloor) ref = node.left
+        else {
+          path.push(node)
+          ref = node.right
+        }
+      }
+      const next = path.pop()
+      if (next === undefined) return
+      yield next.member
+      ref = next.left
+    }
+  }
+
+  private node(ref: Exclude<Ref, null>): Draft {
+    if (typeof ref !== 'number') return ref
+    const row = this.read.get(ref, this.id, this.epoch) as Stored | undefined
+    if (!row) throw new Error('An original captured ordering node is unavailable.')
+    const { left_id, right_id, height, ...member } = row
+    const child = (id: number | null) => id === null || (Number.isSafeInteger(id) && id > 0 && id < ref)
+    if (!child(left_id) || !child(right_id) || !Number.isSafeInteger(height) || height < 1)
+      throw new Error('An original captured ordering node has invalid links.')
+    return { member, left: left_id, right: right_id, height }
+  }
+
+  private height(ref: Ref): number {
+    return ref === null ? 0 : this.node(ref).height
+  }
+
+  private draft(member: CapturedOrderMember, left: Ref, right: Ref): Draft {
+    return { member, left, right, height: 1 + Math.max(this.height(left), this.height(right)) }
+  }
+
+  private rotateLeft(member: CapturedOrderMember, left: Ref, right: Draft): Draft {
+    return this.draft(right.member, this.draft(member, left, right.left), right.right)
+  }
+
+  private rotateRight(member: CapturedOrderMember, left: Draft, right: Ref): Draft {
+    return this.draft(left.member, left.left, this.draft(member, left.right, right))
+  }
+
+  private balance(member: CapturedOrderMember, left: Ref, right: Ref): Draft {
+    const leftHeight = this.height(left)
+    const rightHeight = this.height(right)
+    const difference = leftHeight - rightHeight
+    if (difference > 1) {
+      let child = this.node(left!)
+      if (this.height(child.right) > this.height(child.left)) child = this.rotateLeft(child.member, child.left, this.node(child.right!))
+      return this.rotateRight(member, child, right)
+    }
+    if (difference < -1) {
+      let child = this.node(right!)
+      if (this.height(child.left) > this.height(child.right)) child = this.rotateRight(child.member, this.node(child.left!), child.right)
+      return this.rotateLeft(member, left, child)
+    }
+    return { member, left, right, height: 1 + Math.max(leftHeight, rightHeight) }
+  }
+
+  private store(member: CapturedOrderMember, left: CapturedOrderRoot, right: CapturedOrderRoot, height: number): number {
+    this.write ??= this.db.prepare(`INSERT INTO captured_order_tree_nodes
+      (session_id,epoch,lane,position,first_sequence,record_id,recorded_at,left_id,right_id,height)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`)
+    const result = this.write.run(this.id, this.epoch, member.lane, member.position, member.first_sequence,
+      member.record_id, member.recorded_at, left, right, height)
+    const id = Number(result.lastInsertRowid)
+    if (Number(result.changes) !== 1 || !Number.isSafeInteger(id) || id < 1)
+      throw new Error('The original captured ordering node write is unconfirmed.')
+    return id
+  }
+
+  private persist(ref: Ref): CapturedOrderRoot {
+    if (ref === null || typeof ref === 'number') return ref
+    return this.store(ref.member, this.persist(ref.left), this.persist(ref.right), ref.height)
+  }
+}

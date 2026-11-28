@@ -187,7 +187,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item, retire ? head.sequence : undefined)
-  afterCommit?.(() => advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item))
+  afterCommit?.(() => advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item, previous))
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
 }
@@ -226,16 +226,16 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
     return { cut, rows, limit, epoch: stream.epoch, nextOrderBefore: ordered?.next }
   }
   let from: string, where: string, parameters: Array<number | string>
-  if (ordered) {
+  if (order && ordered) {
     // Both projections materialize only these selected members at the body cut.
     from = `json_each(?) member CROSS JOIN captured_record_versions v
       ON v.session_id=? AND v.epoch=? AND v.sequence=(SELECT MAX(x.sequence) FROM captured_record_versions x
         WHERE x.session_id=? AND x.epoch=? AND x.record_id=json_extract(member.value,'$[0]') AND x.sequence<=?)
       CROSS JOIN captured_record_heads h ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
         AND h.first_sequence=json_extract(member.value,'$[1]')`
-    where = '1 ORDER BY CAST(member.key AS INTEGER)'
+    where = 'h.first_sequence<=? ORDER BY CAST(member.key AS INTEGER)'
     parameters = [JSON.stringify(ordered.records.map(member => [member.record_id, member.first_sequence])),
-      id, stream.epoch, id, stream.epoch, cut]
+      id, stream.epoch, id, stream.epoch, cut, order.through]
   } else if (input.afterSequence !== undefined) {
     from = 'captured_record_versions v JOIN captured_record_heads h USING(session_id,epoch,record_id)'
     where = 'v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence LIMIT ?'
