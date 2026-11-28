@@ -185,8 +185,9 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 
 /* The event keeps its identity, receipt and reading actions in one compact heading. */
 .log-turn[data-conversation-event-kind] {
+  --event-ink: var(--text-3);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto;
+  grid-template-rows: auto;
   gap: 2px;
   width: fit-content; max-width: min(calc(100% - var(--sp-4)), 72ch);
   margin: var(--sp-1) var(--sp-2); padding: 3px var(--sp-2) 6px;

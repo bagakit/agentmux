@@ -284,11 +284,13 @@ export function ConversationMessage({
     (recordedSpeaker?.role === 'human' || recordedSpeaker?.role === 'unknown' && inputSource?.kind === 'native')
   const wholeQuoteText = quoteEligible && parts[0]?.kind === 'text' && !parts[0].readingRange ? firstText : undefined
   const quote = useMemo(() => wholeQuoteText === undefined ? null : parseConversationQuote(wholeQuoteText), [wholeQuoteText])
+  const isContinuation = triggerCard === 'continuation' && parts.length === 1
   const prefix = useMemo(() => {
-    if (quote || contentBoundary !== 'wire' || hasQuestionAnswers || firstText === undefined) return null
+    if (quote || contentBoundary !== 'wire' && !isContinuation || hasQuestionAnswers || firstText === undefined) return null
     const parsed = referenceEvidence ?? parseAgentMuxMessagePrefix(firstText)
+    if (isContinuation && contentBoundary !== 'wire' && parsed?.protocol?.id !== 'continue') return null
     return a2aNotificationId && parsed?.kind !== 'references' ? null : parsed
-  }, [quote, contentBoundary, hasQuestionAnswers, a2aNotificationId, firstText, referenceEvidence])
+  }, [quote, contentBoundary, isContinuation, hasQuestionAnswers, a2aNotificationId, firstText, referenceEvidence])
   const moteNotice = useMemo(() => isSystemContext && a2aNotificationId && contentBoundary === 'wire' && firstText !== undefined
     ? parseMoteInputNotice(firstText) : null, [isSystemContext, a2aNotificationId, contentBoundary, firstText])
   const a2aReferenceScope = a2aNotificationId ? itemRef : undefined
@@ -327,9 +329,10 @@ export function ConversationMessage({
     : body
   const eventFace = triggerCard ? conversationTriggerAppearance[triggerCard] : isSystemContext && !primaryNotice && !moteNotice
     ? { title: '系统通知', icon: 'object.notifications' as const } : undefined
-  const eventProtocol = triggerCard && prefix?.declaredTrigger === triggerCard ? prefix : undefined
+  const continuationMarker = isContinuation && prefix?.protocol?.id === 'continue'
+  const eventProtocol = triggerCard && (continuationMarker || prefix?.declaredTrigger === triggerCard) ? prefix : undefined
   const eventText = eventFace ? (triggerCard && prefix ? prefix.body : firstText)?.trim() : undefined
-  const foldEvent = Boolean(eventFace && hasContent && (parts.length !== 1 || !eventText || eventText.length > 160 ||
+  const foldEvent = Boolean(eventFace && hasContent && !continuationMarker && (parts.length !== 1 || !eventText || eventText.length > 160 ||
     eventText.includes('\n') || !triggerCard && prefix))
   const eventPreview = foldEvent ? prefix?.kind === 'references' ? '引用了 ' + prefix.references.length + ' 封原信'
     : prefix?.protocol ? prefix.protocol.id ? AMUX_PROTOCOL_DEFINITIONS[prefix.protocol.id].title : prefix.protocol.tag
@@ -516,8 +519,9 @@ export function ConversationMessage({
           <ConversationProtocolOriginal label="查看原文" raw={firstText} />
         </section>
       </ConversationProtocolButton> : null}
-      {eventProtocol && firstText !== undefined ? <ConversationProtocolButton identity={eventProtocol}>
-        <ConversationProtocolOriginal label="查看原文" raw={firstText} />
+      {eventProtocol && firstText !== undefined ? <ConversationProtocolButton identity={eventProtocol} attachToEvent={continuationMarker}>
+        {continuationMarker ? <pre className="conversation-protocol__event-wire">{firstText}</pre>
+          : <ConversationProtocolOriginal label="查看原文" raw={firstText} />}
       </ConversationProtocolButton> : null}
       {headerDeclarations ? <ConversationDeclarations contexts={headerDeclarations} /> : null}
     </span> : null,
@@ -596,7 +600,8 @@ export function ConversationMessage({
         {status === 'streaming' || status === 'failed' || status === 'unverified' ? <div className="conversation-a2a-originals__pending" role="status">通知 · {card.badges}</div> : null}
       </> : nativeCollaboration ? <SubagentReportCard {...card} identity={readingIdentity} collaboration={nativeCollaboration} located={located}
         preview={collaborationPreview} hasResources={collaborationHasResources} emptyText={!collaborationPreview && parts.every(part => part.kind === 'text')} />
-        : eventFace ? <ConversationEventCard {...card} {...eventFace} identity={readingIdentity} summary={eventPreview} fold={foldEvent} reveal={located} receipt={bubbleSubmissions} />
+        : eventFace ? <ConversationEventCard {...card} {...eventFace} identity={readingIdentity} summary={eventPreview} fold={foldEvent} reveal={located} receipt={bubbleSubmissions}
+          renderBody={continuationMarker ? undefined : card.renderBody} />
         : readingSubmission ? <ConversationRecordContent {...card} time={null} bodyFirst />
         : embeddedContent ? <ConversationRecordContent {...card} bodyFirst={replySnapshot} />
         : <ConversationSpeechCard {...card} bodyFirst={bodyFirst} person={person} senderIdentity={unverifiedEnvelope || detailsOnlyMetadata ? null : senderIdentity} sender={

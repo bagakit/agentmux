@@ -12,7 +12,8 @@ export type ConversationRecord = AgentConversationRecord & { speaker?: Conversat
 export const conversationTriggerAppearance = {
   heartbeat: { title: 'Mote 心跳', icon: 'object.schedule' },
   calendar: { title: '日历安排', icon: 'object.schedule' },
-  automation: { title: '自动继续', icon: 'object.automation' }
+  automation: { title: '自动继续', icon: 'object.automation' },
+  continuation: { title: '恢复后继续', icon: 'object.notifications' }
 } as const
 
 /** A confirmed platform trigger is a reading face for an input with no recorded speaker. */

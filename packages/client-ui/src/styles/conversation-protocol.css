@@ -173,3 +173,11 @@
 .conversation-quote__toggle:hover, .conversation-quote__toggle:focus-visible { background: var(--surface-2); color: var(--text); }
 .conversation-quote__toggle svg { transform: rotate(90deg); }
 .conversation-quote__toggle[aria-expanded='true'] svg { transform: rotate(-90deg); }
+.conversation-protocol__event-wire {
+  margin: 0;
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  background: var(--surface-0);
+  font-size: var(--fs-micro);
+}

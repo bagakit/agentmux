@@ -7,9 +7,10 @@ import { SemanticIcon } from '../theme/icons.js'
 const ReadingPaneAnchor = createContext<HTMLElement | null>(null)
 
 /** The native top layer escapes clipping while the inspector stays attached to its message. */
-export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, heading, id, onClose, initialFocus, children }: {
+export function ConversationDetailPopover({ anchor, avoidOverlapWith, attachToOwner, title, heading, id, onClose, initialFocus, children }: {
   anchor: HTMLElement; title: string; heading?: ReactNode; id: string; onClose(): void; children: ReactNode
   avoidOverlapWith?: HTMLElement | null
+  attachToOwner?: boolean
   initialFocus?(surface: HTMLElement): HTMLElement | null
 }) {
   const paneAnchor = useContext(ReadingPaneAnchor)
@@ -27,6 +28,8 @@ export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, hea
     const collision = { padding: 8, altBoundary: true, ...(paneAnchor ? {
       boundary: getOverflowAncestors(paneAnchor).filter((node): node is Element => 'nodeType' in node && node.nodeType === 1),
     } : {}) }
+    const owner = attachToOwner ? avoidOverlapWith : null
+    const reference = owner ?? anchor
     const place = async () => {
       const version = ++revision
       const gap = 5
@@ -39,12 +42,12 @@ export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, hea
       const topGap = avoid ? Math.max(0, rect.top - avoid.top) : 0
       const bottomGap = avoid ? Math.max(0, avoid.bottom - rect.bottom) : 0
       const vertical: Placement[] = topGap <= bottomGap ? ['top-end', 'bottom-end'] : ['bottom-end', 'top-end']
-      const preferences: Placement[] = beside ? [beside, ...vertical] : vertical
-      const geometry = [rect.top, rect.bottom, rect.left, rect.right, avoid?.top, avoid?.bottom, beside, view?.innerHeight, view?.innerWidth].join('/')
+      const preferences: Placement[] = owner ? ['right-start', 'bottom-start', 'top-start'] : beside ? [beside, ...vertical] : vertical
+      const geometry = [rect.top, rect.bottom, rect.left, rect.right, avoid?.top, avoid?.bottom, avoid?.right, beside, view?.innerHeight, view?.innerWidth].join('/')
       const moved = geometry !== lastAnchor
       // Long originals scroll on the chosen side. A moved anchor can choose its side again.
-      const result = await computePosition(anchor, surface, { placement: avoid && moved ? preferences[0]! : placement, strategy: 'fixed',
-        middleware: [avoid ? { name: 'offset', async fn(state) {
+      const result = await computePosition(reference, surface, { placement: avoid && moved ? preferences[0]! : placement, strategy: 'fixed',
+        middleware: [avoid && !owner ? { name: 'offset', async fn(state) {
           if (state.placement === 'left' || state.placement === 'right') return offset(gap).fn(state)
           const overflow = await detectOverflow(state, { ...collision, elementContext: 'reference', altBoundary: false })
           const space = Math.max(-overflow.top - topGap, -overflow.bottom - bottomGap)
@@ -81,12 +84,12 @@ export function ConversationDetailPopover({ anchor, avoidOverlapWith, title, hea
     for (let node: Element | null = anchor; node; node = node.parentElement) {
       observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'style', 'class'], childList: true })
     }
-    const stop = autoUpdate(anchor, surface, () => { void place() })
+    const stop = autoUpdate(reference, surface, () => { void place() })
     return () => {
       active = false; stop(); observer.disconnect()
       if (surface.isConnected) surface.hidePopover?.()
     }
-  }, [anchor, avoidOverlapWith, paneAnchor])
+  }, [anchor, avoidOverlapWith, attachToOwner, paneAnchor])
   function closeWithFocus() { onClose(); anchor.focus({ preventScroll: true }) }
   return <DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); if (!isImeOwnedKeyboardEvent(event)) closeWithFocus() }}
     onInteractOutside={event => {

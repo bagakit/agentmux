@@ -8,12 +8,15 @@ export function isAmuxTriggerKind(value: unknown): value is AmuxTriggerKind {
   return AMUX_TRIGGER_KINDS.some(kind => kind === value)
 }
 
-export function formatAmuxTriggerNote(kind: AmuxTriggerKind, note: string): string {
+type AmuxNoteTrigger = Exclude<AmuxTriggerKind, 'continuation'>
+
+export function formatAmuxTriggerNote(kind: AmuxNoteTrigger, note: string): string {
   return renderAmuxProtocol('trigger', 'note', { kind, note })
 }
 
-export function readAmuxTriggerNote(text: string): { kind: AmuxTriggerKind; note: string } | undefined {
+export function readAmuxTriggerNote(text: string): { kind: AmuxNoteTrigger; note: string } | undefined {
   for (const kind of AMUX_TRIGGER_KINDS) {
+    if (kind === 'continuation') continue
     const header = formatAmuxTriggerNote(kind, '')
     if (text.startsWith(header)) return { kind, note: text.slice(header.length) }
   }

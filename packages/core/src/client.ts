@@ -146,7 +146,7 @@ import { AgentSessionObservationRetries, sessionObservationSource,
   type SessionObservationKind, type SessionObservationTarget } from './session-observation-retry.js'
 import { normalizeMessageChannel } from './message-origin.js'
 import { normalizeOperationDevice } from './operation-device.js'
-import { readAmuxTriggerNote, type AmuxTriggerKind } from './amux-protocol-definition.js'
+import { AMUX_CONTINUE_MARKER, readAmuxTriggerNote, type AmuxTriggerKind } from './amux-protocol-definition.js'
 import { composeAgentLaunchPrompt, composeAgentPrompt } from './agent-outbound-message.js';
 import { parseBrowserInputContext, parseBrowserInputContextSource } from './browser-input-context.js'
 import { parseAgentInputContextCaptureReference, type AgentInputContextCaptureProof } from './agent-input-context-capture.js'
@@ -9902,7 +9902,8 @@ export class AgentMuxClient {
       if (delivered === undefined) throw new AgentMuxError('Original message source facts are unconfirmed; the Agent and original Input are kept.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
       stage('receipt')
       const automatic = input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined || restoredFrom !== undefined
-      const declaredTrigger = automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined
+      const declaredTrigger = inputControl?.recoveryInput && delivered.userContent === AMUX_CONTINUE_MARKER ? 'continuation'
+        : automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined
       await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', inputControl?.sourceKey ?? inputKey, undefined, declaredTrigger)
     } finally { releasePreparationObservation?.() }
   }

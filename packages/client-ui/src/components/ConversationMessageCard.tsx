@@ -45,9 +45,9 @@ export function ConversationRecordContent({ badges, time, actions, feedback, det
 
 /** One timeline event. Only additional original content earns a disclosure. */
 export function ConversationEventCard({ identity, title, icon, summary, fold, reveal, renderBody,
-  badges, time, receipt, actions, feedback, details, metadata }: MessageCardSlots & MessageCardBody & {
+  badges, time, receipt, actions, feedback, details, metadata }: MessageCardSlots & {
   identity: object; title: string; icon: 'object.notifications' | 'object.schedule' | 'object.automation'
-  summary: string | undefined; fold: boolean; reveal: boolean; receipt: ReactNode
+  summary: string | undefined; fold: boolean; reveal: boolean; receipt: ReactNode; renderBody?: MessageCardBody['renderBody'] | undefined
 }) {
   const [expanded, setExpanded] = useState<{ identity: object; open: boolean; presented: boolean } | null>(null)
   const open = expanded?.identity === identity && expanded.open
@@ -62,16 +62,16 @@ export function ConversationEventCard({ identity, title, icon, summary, fold, re
       {actions || details ? <div className="log-turn__event-actions">{actions}{details}</div> : null}
       {badges}{feedback}
     </div>
-    <div className="log-turn__event-reading">
+    {summary || fold || renderBody ? <div className="log-turn__event-reading">
       {!open && summary ? <p className="log-turn__system-summary">{summary}</p> : null}
       {fold ? <div id={contentId} className="log-turn__system-body" hidden={!open} inert={!open}>
-        {open || expanded?.identity === identity && expanded.presented ? renderBody() : null}
-      </div> : renderBody()}
+        {open || expanded?.identity === identity && expanded.presented ? renderBody?.() : null}
+      </div> : renderBody?.()}
       {fold ? <button type="button" className="log-turn__system-toggle" aria-expanded={open} aria-controls={contentId}
         onClick={() => setExpanded({ identity, open: !open, presented: true })}>
         {open ? '收起原文' : '展开原文'}<SemanticIcon name="navigation.disclosure" size={11} aria-hidden="true" />
       </button> : null}
-    </div>
+    </div> : null}
     {metadata}
   </>
 }
