@@ -4839,12 +4839,12 @@ export class AgentMuxClient {
       (options.refreshNativeSource === true && options.cursor !== undefined)) {
       throw new AgentMuxError('History page requires a finite limit from 1 to 100 and an opaque cursor.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
     }
-    const continuation = purpose === 'conversation' && options.cursor !== undefined
-    if (!continuation && this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT) {
+    const providerBusy = this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT
+    if (providerBusy && purpose !== 'conversation') {
       throw new AgentMuxError('History reading is busy; retry after the current page finishes.', 'AGENT_SESSION_HISTORY_BUSY')
     }
     options.signal?.throwIfAborted()
-    const lifetime = continuation && this.providerReads.size >= PROVIDER_READ_MAX_CONCURRENT
+    const lifetime = providerBusy
       ? await this.awaitProviderHistorySlot(agentSessionId, options.signal)
       : this.providerReadLifetime('history', agentSessionId)
     const { controller, read } = lifetime
@@ -5252,7 +5252,7 @@ export class AgentMuxClient {
     }
   }
 
-  /** A continuation already has an original cursor. Admit it on physical release without reissuing it. */
+  /** Admit the original conversation page on physical release without reissuing it. */
   private awaitProviderHistorySlot(agentSessionId: string, signal?: AbortSignal): Promise<ReturnType<AgentMuxClient['providerReadLifetime']>> {
     return new Promise((resolve, reject) => {
       const waiter = new AbortController()

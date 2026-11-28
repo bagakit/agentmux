@@ -14,7 +14,8 @@
     "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
     "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
     "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts",
-    "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts"
+    "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts",
+    "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts"
   },
   "coverage": {
     "performance": [
@@ -23,13 +24,15 @@
       "input-image-io",
       "input-entity-adoption",
       "mesh-domain-independent-reads",
-      "independent-live-conversation"
+      "independent-live-conversation",
+      "conversation-opening-under-load"
     ],
     "fluency": [
       "exact-frontstage-response",
       "local-input-reader-isolation",
       "mesh-domain-adoption-and-recovery",
-      "independent-live-conversation"
+      "independent-live-conversation",
+      "conversation-opening-under-load"
     ],
     "disk": [
       "persistent-write-cost",
@@ -40,5 +43,5 @@
       "independent-live-conversation"
     ]
   },
-  "revision": "0c4e3cefd703b684325b76399752b59388d16d8756fe4e06d4e27e18d4f9602b"
+  "revision": "d52aed81b311e87de5e0ace2e549c9aa24c781fdfcb1b20766af0eabad009c85"
 }
