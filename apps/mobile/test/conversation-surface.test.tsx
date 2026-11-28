@@ -369,7 +369,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect([...view.element.querySelectorAll<HTMLButtonElement>('[data-request-id="request-original"] button:not(.mobile-notice__dismiss)')]
       .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([
         { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true },
-        { label: '原选项', disabled: true }, { label: '拒绝原请求', disabled: true }
+        { label: '原选项 仅本次', disabled: true }, { label: '拒绝原请求 仅本次', disabled: true }
       ])
     await click(button(view.element, '原选项'))
     expect(f.respond).toHaveBeenCalledOnce()
@@ -449,7 +449,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(restored.element.textContent).toContain('重启前的答复还没确认送达')
     expect([...restored.element.querySelectorAll<HTMLButtonElement>('[data-request-id="request-original"] button:not(.mobile-notice__dismiss)')]
       .map(item => ({ label: item.textContent, disabled: item.disabled }))).toEqual([
-        { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true }, { label: '原答复', disabled: true }
+        { label: '查询答复结果', disabled: false }, { label: '取消', disabled: true }, { label: '原答复 仅本次', disabled: true }
       ])
     await click(button(restored.element, '原答复'))
     expect(f.respond).toHaveBeenCalledOnce()
