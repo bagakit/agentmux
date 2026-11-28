@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import type { AgentMuxAgentRuntimeStatus } from "../src/client-contract.js";
 import { agentSessionMatches, agentSessionStatus } from '../src/rpc-agent-filter.js'
@@ -43,13 +41,5 @@ describe('pmo sessions status filter', () => {
     expect(agentSessionMatches(older, { sessionId: 'a', status: 'running', since: 1000 })).toBe(false)
     expect(agentSessionMatches(newer, { sessionId: 'b' })).toBe(false)
     expect(agentSessionMatches(newer, { status: 'exited' })).toBe(false)
-  })
-
-  it('生产代码真的调用了这个谓词，而不是留一份平行实现', async () => {
-    const source = await readFile(fileURLToPath(new URL('../src/public-rpc-service.ts', import.meta.url)), 'utf8')
-    expect(source).toContain('agentSessionMatches(item, { sessionId: filters.agentSessionId')
-    // 幽灵字段的 cast 必须已消失——它是这条 bug 的标记物。
-    expect(source).not.toContain('processState?: string')
-    expect(source).not.toContain('as unknown as { processState')
   })
 })

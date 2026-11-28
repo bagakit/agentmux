@@ -56,6 +56,9 @@ it.each([{ ids: [] }, { ids: ['caller', 'peer-a', 'peer-b'] }])('reads the origi
   await expect(h.hosted.readAgentMessageQueuePath()).resolves.toBe(h.client.agentMessageQueuePath())
   expect(h.reads).toHaveBeenCalledTimes(1)
   expect(h.connect).not.toHaveBeenCalled(); expect(h.connectRuntime).not.toHaveBeenCalled()
+  h.inner.kernel.status = vi.fn(async (id: string) => id === 'run-peer-b'
+    ? { ...h.run(id), state: { type: 'exited' as const, code: 0, signal: null } }
+    : h.run(id))
   const args = ['agent', 'ls', '--provider', 'codex', '--status', 'running']
   const listing = (async (): Promise<AgentMuxRpcResult<'agent.ls'>> => {
     if (cliEntry) {
@@ -72,7 +75,11 @@ it.each([{ ids: [] }, { ids: ['caller', 'peer-a', 'peer-b'] }])('reads the origi
     return await h.rpc.call('agent.ls', parsed.params)
   })()
   await expect(listing).resolves.toMatchObject({ errors: [], nextCursor: null })
-  expect((await listing).sessions.map(entry => entry.session.agentSessionId)).toEqual(ids)
+  expect((await listing).sessions.map(entry => entry.session.agentSessionId)).toEqual(ids.filter(id => id !== 'peer-b'))
+  const exited = await h.rpc.call('agent.ls', { agentSessionId: 'peer-b', status: 'exited' })
+  expect(exited.errors).toEqual([])
+  expect(exited.sessions.map(entry => ({ id: entry.session.agentSessionId, run: entry.session.run.runId, process: entry.observation.process })))
+    .toEqual(ids.includes('peer-b') ? [{ id: 'peer-b', run: 'run-peer-b', process: 'exited' }] : [])
   expect(() => h.hosted.agentMessageQueuePath()).toThrow(incompleteCatalog)
   expect(h.inner.kernel.input).not.toHaveBeenCalled(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
