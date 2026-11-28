@@ -1,0 +1,198 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
+import type { MeshNetworkInspection, MeshNetworkParams, MeshNetworkSettings } from '@agentmux/core/mesh-network'
+import { meshDomainSettingsField } from '../src/renderer/src/components/SettingsNavigation'
+import { MeshNetworkSettings as Editor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
+import { api } from '../src/renderer/src/lib/api'
+import { meshDraftForRuntime } from '../src/renderer/src/lib/mesh-settings-draft'
+import { useAppStore } from '../src/renderer/src/store'
+import { composerDOM } from './helpers/composer-dom-fixture'
+
+const dom = composerDOM()
+const owner = { runtimeId: 'original-work', ownerInstanceId: 'original-owner' }
+const identity = { peerId: '0'.repeat(64), publicKey: 'receiver-peer-key', epoch: 1 }
+const networkId = 'studio-mesh'
+const authorityPublicKey = 'studio-authority'
+const candidate = { networkId, authorityPublicKey, peerId: '1'.repeat(64), epoch: 1, revision: 4, runtimeId: 'first-original-runtime',
+  displayName: 'Studio', clientPublicKey: 'first-device-key', keyFingerprint: 'a'.repeat(64) }
+const sameName = { ...candidate, peerId: '2'.repeat(64), runtimeId: 'second-original-runtime', clientPublicKey: 'second-device-key', keyFingerprint: 'b'.repeat(64) }
+const saved: MeshNetworkSettings = { owner, revision: 'r1', identity, operation: null,
+  configuration: { role: 'participant', networkId, group: { authorityPublicKey }, members: [], peers: [], advertisedIngress: [], publishers: [],
+    endpointAccess: { allowedClientKeys: ['already-approved-key'] } } }
+type Configure = MeshNetworkParams['settings.mesh.configure']
+
+function observation({ candidates = false, revision = 'r1', activeRevision = revision, observedAt = 1 }: {
+  candidates?: boolean; revision?: string; activeRevision?: string; observedAt?: number
+} = {}): MeshNetworkInspection {
+  return { owner, identity, observedAt, source: 'managed', desiredRevision: revision, activeRevision,
+    apply: { state: revision === activeRevision ? 'active' : 'starting' }, gateway: { state: 'disabled' } as never,
+    endpoint: { state: 'available', offer: { serverId: 'receiver-work' } as never }, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true },
+    network: { protocol: 1, state: 'active', networkId, identity, records: [], peers: [], routes: [], circuits: [],
+      membership: { revision: 5, validUntil: 20, members: [identity.peerId, candidate.peerId, sameName.peerId] },
+      ...(candidates ? { deviceAccessCandidates: [candidate, sameName] } : {}) } }
+}
+
+let dispose: (() => void) | undefined
+beforeAll(async () => { dispose = await useAppStore.getState().initialize() })
+afterAll(() => dispose?.())
+beforeEach(() => { useAppStore.setState({ meshSettingsDrafts: {}, meshGatewayRuntimeId: null }) })
+
+async function click(label: string, scope: ParentNode = dom.container) {
+  const button = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent === label)
+  expect(button?.disabled, label).toBe(false)
+  await act(async () => button!.click())
+}
+
+async function openDeviceSection() {
+  const section = dom.container.querySelector<HTMLDetailsElement>('[data-settings-field="mesh-device-approval"]')!
+  await act(async () => {
+    section.open = true
+    section.dispatchEvent(new Event('toggle'))
+  })
+}
+
+function candidateRow(peerId: string): HTMLElement {
+  const row = [...dom.container.querySelectorAll<HTMLElement>('.mesh-device-approval-list li')].find(item => item.textContent!.includes(peerId))
+  expect(row, dom.container.textContent ?? '').toBeDefined()
+  return row!
+}
+
+function draft(domain?: string) { return meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, owner.runtimeId, domain) }
+
+it('loads candidates only on demand and approves one same-name device with a current, single-key save', async () => {
+  let state = { ...saved, domain: networkId }
+  let current = observation()
+  const latest = { ...state, revision: 'r2', configuration: { ...saved.configuration,
+    advertisedIngress: [{ endpoint: 'new.example:8444', useTls: true }] } }
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.networks') return { owner, originalDomain: 'other-mesh', networks: [] } as never
+    if (method === 'mesh.inspect') return ('deviceAccess' in params && params.deviceAccess ? observation({ candidates: true }) : current) as never
+    if (method === 'settings.mesh.configure') {
+      const command = params as Configure
+      expect(draft(networkId)?.pending).toMatchObject({ phase: 'in-flight', operationId: command.operationId, submitted: command.configuration,
+        deviceApproval: { peerId: sameName.peerId, runtimeId: sameName.runtimeId, keyFingerprint: sameName.keyFingerprint } })
+      state = { ...latest, configuration: command.configuration, revision: 'r3' }
+      current = observation({ revision: 'r3', activeRevision: 'r2', observedAt: 2 })
+      return { settings: state, diskDurability: 'confirmed' } as never
+    }
+    return state as never
+  })
+  await dom.render(<Editor active operatorRequest={{ section: 'network-node', field: meshDomainSettingsField(networkId) }} />)
+  const networkCalls = () => call.mock.calls.filter(entry => entry[0] === 'mesh.inspect')
+  expect(networkCalls().length).toBeGreaterThan(0)
+  expect(networkCalls().every(entry => !('deviceAccess' in entry[1]))).toBe(true)
+  await openDeviceSection()
+  expect(networkCalls().filter(entry => 'deviceAccess' in entry[1])).toEqual([
+    ['mesh.inspect', { domain: networkId, deviceAccess: true }, expect.objectContaining({ expectedOwner: owner })]
+  ])
+  const row = candidateRow(candidate.peerId)
+  expect(row.querySelector('.mesh-device-approval-key')?.textContent).toContain('aaaaaaaaaaaa…aaaaaaaa')
+  const technical = row.querySelector('details')!
+  expect(technical.open).toBe(false)
+  await act(async () => { technical.open = true })
+  expect(technical.textContent).toContain(candidate.keyFingerprint)
+  expect(technical.textContent).toContain(candidate.clientPublicKey)
+  expect(technical.textContent).toContain(candidate.runtimeId)
+  await click('Review access for Studio', candidateRow(sameName.peerId))
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Studio → This device')
+  expect(dialog.textContent).toContain(sameName.keyFingerprint)
+  expect(dialog.textContent).not.toContain(candidate.keyFingerprint)
+  expect(call.mock.calls.some(entry => entry[0] === 'settings.mesh.configure')).toBe(false)
+  state = latest
+  await click('Allow access', dialog)
+  expect(call.mock.calls.filter(entry => entry[0] === 'settings.mesh.inspect').at(-1))
+    .toEqual(['settings.mesh.inspect', { domain: networkId, observationOnly: true }, expect.objectContaining({ expectedOwner: owner })])
+  const key = sameName.clientPublicKey
+  expect(call.mock.calls.filter(entry => entry[0] === 'settings.mesh.configure')).toEqual([
+    ['settings.mesh.configure', { domain: networkId, expectedRevision: latest.revision, operationId: expect.any(String),
+      configuration: { ...latest.configuration, endpointAccess: { allowedClientKeys: ['already-approved-key', key] } },
+      deviceApproval: { authorityPublicKey, peerId: sameName.peerId, epoch: sameName.epoch, revision: sameName.revision,
+        runtimeId: sameName.runtimeId, keyFingerprint: sameName.keyFingerprint } }, expect.objectContaining({ expectedOwner: owner })]
+  ])
+  expect(draft(networkId)?.pending).toBeUndefined()
+  expect(candidateRow(candidate.peerId).textContent).toContain('Approval required')
+  expect(candidateRow(sameName.peerId).textContent).toContain('Allowed · applying')
+  current = observation({ revision: 'r3', observedAt: 3 })
+  await dom.click('.mesh-network-heading button')
+  expect(candidateRow(sameName.peerId).textContent).toContain('Allowed · active')
+})
+
+it('retains the authored draft and inspects the same operation after a lost save reply', async () => {
+  let confirmed: MeshNetworkSettings | undefined
+  let pending: Configure | undefined
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.inspect') return observation({ candidates: 'deviceAccess' in params && params.deviceAccess === true }) as never
+    if (method === 'settings.mesh.configure') {
+      pending = params as Configure
+      throw new Error('Original device approval reply was lost')
+    }
+    if (method === 'settings.mesh.inspect' && 'operationId' in params && params.operationId) return (confirmed ?? saved) as never
+    return saved as never
+  })
+  await dom.render(<Editor active />)
+  const input = dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Mesh device public keys"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'keep-my-manual-draft')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await openDeviceSection()
+  await click('Review access for Studio', candidateRow(candidate.peerId))
+  await click('Allow access', document.querySelector<HTMLElement>('[role="dialog"]')!)
+  expect(draft()?.pending).toMatchObject({ operationId: pending!.operationId, phase: 'unknown', deviceApproval: { keyFingerprint: candidate.keyFingerprint } })
+  expect(draft()?.form.clientKeys).toBe('keep-my-manual-draft')
+  expect(pending?.configuration.endpointAccess.allowedClientKeys).toEqual(['already-approved-key', candidate.clientPublicKey])
+  confirmed = { ...saved, revision: 'r2', configuration: pending!.configuration,
+    operation: { operationId: pending!.operationId, expectedRevision: 'r1', revision: 'r2', status: 'confirmed', updatedAt: 2 } }
+  await click('Inspect original save')
+  expect(call.mock.calls.filter(entry => entry[0] === 'settings.mesh.configure')).toHaveLength(1)
+  expect(call.mock.calls.filter(entry => entry[0] === 'settings.mesh.inspect' && 'operationId' in entry[1]).map(entry => entry[1]))
+    .toEqual([{ operationId: pending!.operationId }, { operationId: pending!.operationId }])
+  expect(draft()?.form.clientKeys).toBe('keep-my-manual-draft')
+  expect(draft()?.pending).toBeUndefined()
+  expect(dom.container.textContent).toContain('Original device approval saved')
+})
+
+it('offers a fresh verification after an unavailable read without making an approval request', async () => {
+  let available = false
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method !== 'mesh.inspect') return saved as never
+    const targeted = 'deviceAccess' in params && params.deviceAccess === true
+    if (targeted && !available) throw new Error('The original observation is unavailable')
+    return { ...observation({ candidates: targeted }), endpoint: { state: 'unavailable' } } as never
+  })
+  await dom.render(<Editor active />)
+  await openDeviceSection()
+  expect(dom.container.textContent).toContain('Couldn’t verify devices in this observation')
+  expect(dom.container.querySelector('.mesh-device-approval-list')).toBeNull()
+  expect(dom.container.querySelector('[aria-label="Mesh device public keys"]')).toBeInstanceOf(HTMLTextAreaElement)
+  available = true
+  await click('Read devices again')
+  expect(candidateRow(candidate.peerId).textContent).toContain('Approval required')
+  expect(dom.container.textContent).toContain('This Core’s work endpoint is not confirmed.')
+  await click('Review access for Studio', candidateRow(candidate.peerId))
+  const confirm = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === 'Allow access')
+  expect(confirm?.disabled).toBe(false)
+  expect(call.mock.calls.some(entry => entry[0] === 'settings.mesh.configure')).toBe(false)
+})
+
+it('requires a fresh verified candidate after the Core refuses a stale approval', async () => {
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.inspect') return observation({ candidates: 'deviceAccess' in params && params.deviceAccess === true }) as never
+    if (method === 'settings.mesh.configure') throw Object.assign(new Error('The selected device changed its key.'), {
+      controlFailure: { disposition: 'not_applied' }
+    })
+    return saved as never
+  })
+  await dom.render(<Editor active />)
+  await openDeviceSection()
+  await click('Review access for Studio', candidateRow(candidate.peerId))
+  await click('Allow access', document.querySelector<HTMLElement>('[role="dialog"]')!)
+  expect(draft()?.pending).toBeUndefined()
+  expect(dom.container.querySelector('.mesh-device-approval-list')).toBeNull()
+  expect(dom.container.textContent).toContain('Verify the current device before approving.')
+  expect(call.mock.calls.filter(entry => entry[0] === 'settings.mesh.configure')).toHaveLength(1)
+  await click('Read devices again')
+  expect(candidateRow(candidate.peerId).textContent).toContain('Review access for Studio')
+})
