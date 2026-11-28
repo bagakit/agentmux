@@ -51,7 +51,7 @@
 | --- | --- |
 | 扩展已有功能或增加公共操作 | [公共能力贡献约定](guides/public-capability-contributions.md) · [新增拦截前的四个问题](../RED-LINES.md#写拦截前回答四个问题) |
 | 选择委派对象或打开位置 | [空间寻址与委派](../packages/core/guides/shared/spatial.md#delegation-and-opening-playbook-advisory) |
-| 接入 Agent CLI 或聊天平台 | [结构化 Provider](guides/provider-acp.md) · [Codex 原生错误](guides/codex-provider-errors.md) · [外部渠道行为](design/behavior/conversation-channels.md) |
+| 接入 Agent CLI 或聊天平台 | [结构化 Provider](guides/provider-acp.md) · [Codex 原生错误](guides/codex-provider-errors.md) · [外部渠道行为](design/behavior/conversation-channels.md) · [接入 Slack 频道](guides/slack-channel.md) |
 | 查看或新增设置 | [设置目录与 CLI 范围](settings-catalog.md) · [模块贡献约定](settings-module-contributions.md) |
 | 管理远程主机与网络 | [Mesh 接入](design/behavior/mesh.md) · [拓扑呈现](design/presentation/settings-and-observation.md#mesh-网络工作面) · [远程管理](design/behavior/remote-management.md) · [网络观察](guides/remote-network-observation.md) · [应用授权同步](guides/remote-application-access.md) |
 | 让 Agent 和工具分端运行 | [操作步骤](../packages/core/guides/actions/remote-execution.md) · [执行工作台](design/behavior/remote-management.md#独立-remote-execution-工作台) · [适配范围](../packages/core/README.md#agent-与工具分端执行) |
