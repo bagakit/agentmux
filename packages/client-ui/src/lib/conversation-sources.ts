@@ -39,6 +39,16 @@ export function unreadSubmissionReadSource(record: ConversationRecord, coverage:
   if (!unavailable) return conversationReadSourceKey({ reference: { hostId: record.executionHostId ?? target.hostId,
     agentSessionId: target.agentSessionId }, nativeSource: source })
 }
+
+export function unreadSubmissionReadSources(coverage: ConversationTimeline['coverage'],
+  ...sequences: readonly (readonly ConversationRecord[])[]): ReadonlySet<string> {
+  const sources = new Set<string>()
+  for (const records of sequences) for (const record of records) {
+    const source = unreadSubmissionReadSource(record, coverage)
+    if (source) sources.add(source)
+  }
+  return sources
+}
 /** One already accepted invocation, never an association inferred from a tool label or bare ID. */
 export function conversationInvocationReadingKey(record: { role?: ConversationEvent['role']; event?: ConversationEvent;
   records?: readonly Pick<ConversationSourceRecord, 'id' | 'revision'>[];

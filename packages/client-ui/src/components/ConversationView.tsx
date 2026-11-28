@@ -34,7 +34,7 @@ import { AgentAsyncQuestionCard, type QuestionNoticeRenderer } from './AgentAsyn
 import type { ConversationQuestionInput, ConversationQuestionTarget, QuestionReplyState } from '../lib/conversation-question-reply.js'
 import { projectConversationQuestions } from '@agentmux/core/conversation'
 import type { ConversationSourceRead } from '../lib/use-conversation-view.js'
-import { conversationReadSourceKey, unreadSubmissionReadSource } from '../lib/conversation-sources.js'
+import { conversationReadSourceKey, unreadSubmissionReadSource, unreadSubmissionReadSources } from '../lib/conversation-sources.js'
 import { completedNativeReply } from '../lib/conversation-files.js'
 import { conversationA2ANotificationId, conversationItemRef, conversationRecordId, type ConversationItemRef, type ConversationSourceRecord } from '@agentmux/core/conversation'
 
@@ -189,6 +189,8 @@ export const ConversationView = memo(function ConversationView({
   useLayoutEffect(() => {
     if (reading.active !== false) retainedDetail.current = { source: sourceKey, level: detailLevel, keys: protectedRecords }
   }, [reading.active, sourceKey, detailLevel, protectedRecords])
+  const submissionReadSources = useMemo(() => unreadSubmissionReadSources(projection.coverage, describedRecords, layout.originalRecords),
+    [projection.coverage, describedRecords, layout.originalRecords])
   if (!showReading) return null
   const locatedRecord = locatedMessageKey ? describedRecords.find(record => conversationMessageSourceKey(sessionId, record.source) === locatedMessageKey
     || record.deferred?.records.some(source => conversationMessageSourceKey(sessionId, source.reference!.source) === locatedMessageKey)
@@ -202,7 +204,9 @@ export const ConversationView = memo(function ConversationView({
     const key = conversationPresentationKey(record)
     return showAdditional || !additionalKeys.has(key) || isProtected(key)
   }
-  const readingSource = reading.active !== false && readActivity?.loading && readActivity.sourceRead ? conversationReadSourceKey(readActivity.sourceRead) : undefined
+  const pendingReadSource = reading.active !== false && readActivity?.loading && readActivity.sourceRead ? conversationReadSourceKey(readActivity.sourceRead) : undefined
+  // A source read only changes the reading layout if a retained submission displays it.
+  const layoutReadSource = pendingReadSource !== undefined && submissionReadSources.has(pendingReadSource) ? pendingReadSource : undefined
   function renderCaptured(record: ConversationRecord, canonicalDisclosure?: ConversationProcessProps['disclosure'], feed = false, nativeResourceRecord?: ConversationMessageProps['nativeResourceRecord'], receiptOriginals?: ConversationMessageProps['receiptOriginals']): ReactNode {
     // Process disclosures keep the original record's source-qualified key.
     const key = record.presentationKey ?? record.id
@@ -212,7 +216,7 @@ export const ConversationView = memo(function ConversationView({
       onStepsPresented: () => canonicalDisclosure.onStepsPresented?.([key]) } : undefined
     // A native-looking canonical ID may still render its captured contribution.
     // Only a known exact target and an in-flight read of its original scope move.
-    const readingSubmission = readingSource !== undefined && unreadSubmissionReadSource(record, projection.coverage) === readingSource
+    const readingSubmission = pendingReadSource !== undefined && unreadSubmissionReadSource(record, projection.coverage) === pendingReadSource
     const sourceId = record.records?.find(source => source.original.item === record.original.item)?.id ?? record.id
     const bodyExpanded = choices.get(sourceId)
     const presentation: CapturedMessagePresentation = {
@@ -401,7 +405,7 @@ export const ConversationView = memo(function ConversationView({
     coverageNotice?.message, coverageNotice?.action.label, heldNotice, showSource, detailLevel, showAdditional,
     platform.conversationShowSendReceipts, platform.conversationConfirmedSendReceipt, choices, locatedMessageKey, groupPinned,
     questions.size ? questions : null, questions.size ? questionDraftNotice : null,
-    readingSource, recordBoundary?.content, ...protectedRecords, ...(insertions?.map(insertion => insertion.content) ?? [])]
+    layoutReadSource, recordBoundary?.content, ...protectedRecords, ...(insertions?.map(insertion => insertion.content) ?? [])]
   return <ConversationBodyWorkContext.Provider value={bodyScope}><ConversationReadingCommit work={layout.bodyWork} preserve={layout.preserve} layout={readingLayout}><section ref={layout.root} className="conversation-native-thread" aria-label="Conversation"
     onClickCapture={event => {
       const view = event.currentTarget.ownerDocument.defaultView
