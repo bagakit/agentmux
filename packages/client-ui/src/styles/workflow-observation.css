@@ -10,7 +10,7 @@
 .wf-observation__header > .wf-head > .log-fold__label { display: flex; flex: 1; flex-wrap: wrap; align-items: center; min-width: 0; gap: var(--sp-1) var(--sp-3); color: var(--text-3); font-size: var(--fs-meta); }
 .wf-observation__header .log-fold__chevron { flex: none; transition: transform var(--dur-fast) ease; }
 .wf-observation__header [aria-expanded='true'] .log-fold__chevron { transform: rotate(90deg); }
-.wf-observation__header > .wf-head[data-compact] {
+.wf-observation__header > .wf-head:where([data-compact]) {
   min-height: 22px;
   .log-fold__node { width: 12px; }
   .log-fold__label { column-gap: var(--sp-2); font-size: var(--fs-micro); }
