@@ -147,9 +147,9 @@ pnpm check           # typecheck + fast + native + all builds
 
 交付检查默认要求候选测量和原工作面重启回执对应当前工作树的 Git HEAD，并检查所有配对运行时段互不重叠。各轮配对与恢复使用相同的测量夹具文件，包含进程引导、来源生成和长任务采集。所有配对使用同一 Electron 版本。复算历史回执时追加 `--offline`，没有阶段观测的历史配对沿原全程判据复算。
 
-计时轮的事件标记只记录时间与事件详情。首读、追加和翻页从原记录的实际正文取得时点，正文占位和展开按钮不计。截图由独立行为或图审场景采集。先冻结原全程指标，再在同一可见 Renderer 继续采样至 Earlier 正文出现后 250 ms，检查实际 rAF 跨过该时点。阶段报告保留完整帧间隔和按各阶段分摊的长任务阻塞，排除原 Activity 意图之前的任务，避免样本时长不同掩盖开屏或读完后才发生的卡顿。
+计时轮的事件标记只记录时间与事件详情。首读、追加和翻页从原记录的实际正文取得时点，正文占位和展开按钮不计。截图由独立行为或图审场景采集。追加正文可读后，保持同一个可见阅读窗直到 250 ms 后真实 rAF 到达，再发送 Earlier 输入。Earlier 正文出现后，对同一阅读窗继续观察 250 ms。两个阶段分别衡量已可读后才发生的卡顿，阶段之间的探针等待不并入独立阶段指标。阶段报告保留完整帧间隔和各阶段内的长任务阻塞，排除原 Activity 意图之前的工作。
 
-全程帧间隔 P95 和 P99 用于诊断。交互提早完成会减少平滑帧，可能单独抬高这两个分位。交付检查比较各用户阶段的最长帧间隔、超过 50 ms 的累计帧等待和长任务阻塞，并检查首次帧等待。各项沿同场景、同阶段的配对波动判断持续回退。正文可读时延、读取次数和传输量独立验收。
+全程帧间隔 P95 和 P99 用于诊断。交互提早完成会减少平滑帧，可能单独抬高这两个分位。交付检查比较各用户阶段的最长帧间隔、超过 50 ms 的累计帧等待和长任务阻塞，并检查首次帧等待。各项沿同场景、同阶段的配对波动判断持续回退，单次波动保留为诊断。正文可读时延、读取次数和传输量独立验收。Verify 先运行[流畅性判定测试](../../apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs)，覆盖过早翻页与反复出现的追加后卡顿。涉及主线程或可见阅读提交的高风险改动，交付另核对固定候选的 Electron 配对回执。
 
 跨设备执行有独立 Gate。本机入口 `node packages/core/scripts/verify-cross-host-execution.mjs --mutations` 编译 Core，运行变异、公开 CLI／RPC 与原生工具样例。双机入口 `node packages/core/scripts/verify-cross-host-execution-remote.mjs --receipt "$receipt"` 消费同一已安装候选和原目标授权，核对两种分端方向的 Reader Gap、性能及 Desktop 重启证据。项目侧 Native 更换可单独用 `--mode executor-recovery --direction remote-agent` 验证，核对原 Agent 和 frontend 的 Run、PID、旧工具效果及新连接的真实文件回包。该模式的结果只覆盖项目在协调器本机的方向，以及原 frontend 接受新 Provider 连接的能力。覆盖范围与原生证据见 [本机 Gate](../../packages/core/scripts/verify-cross-host-execution.mjs)、[双机 Gate](../../packages/core/scripts/verify-cross-host-execution-remote.mjs)和[验收汇合](../../packages/core/scripts/fixtures/cross-host-execution-complete.mjs)。
 
@@ -262,11 +262,11 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ## 模块质量门禁
 
-每个由 `pnpm-workspace.yaml` 发现的模块在自身根目录维护 `quality-gate.json`。`checks` 用稳定名称指向真实测试、验证脚本，或 `package.json#scripts.<name>`。引用相对于仓库根，可指向实际验收该模块的跨模块消费者。`coverage` 分别记录 `performance`、`fluency`、`disk`、`memory`。每项列出对应的检查名称，或说明 `notApplicable` 的理由。已有适用维度缺少测试时写 `gap` 和缺失证据，沿[验收分级](#任务验收与假绿防护)确定发布影响。新增或改动的高风险能力须补足相应验收。
+每个由 `pnpm-workspace.yaml` 发现的模块在自身根目录维护 `quality-gate.json`。`checks` 用稳定名称直接指向真实测试或验证脚本文件。引用相对于仓库根，可指向实际验收该模块的跨模块消费者。`coverage` 分别记录 `performance`、`fluency`、`disk`、`memory`。每项列出对应的检查名称，或说明 `notApplicable` 的理由。已有适用维度缺少测试时写 `gap` 和缺失证据，沿[验收分级](#任务验收与假绿防护)确定发布影响。新增或改动的高风险能力须补足相应验收。
 
 每次迭代开始时按 [定向成本方法](#资源与故障证据)审视受影响的维度，沿现有任务验收写清场景、负载、成本判据和命令。完成后核对清单的检查与覆盖，运行 `pnpm verify:quality-gates --update <模块目录>` 并提交该文件。已沿用的检查也要显式刷新。检查命令打印过期的模块；多个模块共同引用的验证入口变更后，各自复核更新。
 
-`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、命名检查的仓库内路径和脚本成员是否有效，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、检查引用与验收维度生成；忽略构建产物随 Git 排除规则处理。链接到包脚本时使用该脚本的文本。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
+`pnpm verify:quality-gates` 是本机与 Verify CI 共用的入口。它检查模块是否有清单、指定测试或验证脚本文件是否存在，以及 `revision` 是否对应当前内容。指纹由模块文件的 Git 内容身份、直接引用的入口与验收维度生成。模块根 README 和 `docs/` 中的说明性 Markdown 沿文档验收，实际运行的 `.amux.prompt.md` 仍计入指纹。忽略构建产物随 Git 排除规则处理。具名验证的实际执行、收集非空、缺口是否可接受，以及结果对应的候选版本，继续由原验证和回执负责。
 
 ## 任务验收与假绿防护
 
