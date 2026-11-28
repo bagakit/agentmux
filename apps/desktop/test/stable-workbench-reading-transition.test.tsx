@@ -119,6 +119,48 @@ it.each(['none', 'keydown', 'pointerdown', 'beforeinput', 'other-control', 'sele
   } finally { move?.mockRestore(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
 })
 
+it('keeps the focus of the control that opened the original workface', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div'); document.body.append(container)
+  const root = createClientUiRoot(container)
+  const keydown = vi.fn()
+  const tree = (targetId: string | null) => <>
+    <button onKeyDown={keydown}>Open original workface</button>
+    <div id="caret-home" /><div id="caret-next" />
+    <StableWorkbenchView homeId="caret-home" targetId={targetId} active visible retainedRegionId={null}>
+      <p contentEditable>Original unsent draft</p>
+    </StableWorkbenchView>
+  </>
+  try {
+    await act(async () => root.render(tree(null)))
+    const editor = container.querySelector('p')!, button = container.querySelector('button')!
+    const home = editor.closest('#caret-home')!, next = container.querySelector<HTMLElement>('#caret-next')!
+    const selection = document.getSelection()!, caret = document.createRange()
+    editor.focus(); caret.setStart(editor.firstChild!, 4); caret.collapse(true)
+    selection.removeAllRanges(); selection.addRange(caret)
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    expect(selection.anchorNode).toBe(editor.firstChild)
+    const move = next.moveBefore.bind(next)
+    vi.spyOn(next, 'moveBefore').mockImplementation((node, before) => {
+      expect(document.activeElement).toBe(button)
+      move(node, before)
+      // Chromium retargets the stale live Range to the old slot during the move.
+      caret.setStart(home, 0); caret.collapse(true)
+      expect(selection.anchorNode).toBe(home)
+      expect(document.activeElement).toBe(button)
+    })
+    const restore = vi.spyOn(selection, 'setBaseAndExtent')
+    await act(async () => root.render(tree('caret-next')))
+    expect(next.querySelector('p')).toBe(editor)
+    expect(editor.textContent).toBe('Original unsent draft')
+    expect(restore).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(button)
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(keydown).toHaveBeenCalledOnce()
+  } finally { document.getSelection()?.removeAllRanges(); vi.restoreAllMocks(); await act(async () => root.unmount()); container.remove(); vi.unstubAllGlobals() }
+})
+
 it.each(['update', 'move'] as const)('keeps a scroll-only reader without restoring a global selection during %s', async change => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const container = document.createElement('div'); document.body.append(container)
