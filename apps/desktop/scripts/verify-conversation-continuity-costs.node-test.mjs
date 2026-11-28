@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compareReadingTrials, earlierReadTiming, readingObservationCosts } from './verify-conversation-continuity-costs.mjs'
+import { compareReadingTrials, earlierReadTiming, nextScreenCosts, readingObservationCosts, verifyDirectionReadings } from './verify-conversation-continuity-costs.mjs'
 import { POST_READABLE_OBSERVATION_MS } from './fixtures/conversation-progressive-reading/task-observation.mjs'
 
 const anchors = { activityAt: 100, latestAt: 250, appendAt: 300, liveAt: 330, wheelAt: 600, earlierAt: 640 }
@@ -156,4 +156,83 @@ test('requires the fixed post-append phase before the first Earlier input', () =
   assert.throws(() => readingObservationCosts(frozenSample(), extendedSample(), {
     ...anchors, wheelAt: anchors.liveAt + POST_READABLE_OBSERVATION_MS - 1,
   }), /Earlier must start after the fixed observation/)
+})
+
+test('the next-screen witness requires the adjacent visible passage after the frozen preparation sample', () => {
+  const frame = { windowId: 'original', revision: 4, cut: 'native' }
+  const sample = {
+    continuity: { wheelAt: 600, older: { ...frame, at: 640 } },
+    phaseObservation: extendedSample(), taskMetrics: { values: { Timestamp: 1, LayoutCount: 7, LayoutDuration: 0 } },
+    events: [{ type: 'wheel', at: 930, detail: { trusted: true, deltaY: -270 } }],
+    reads: [{ window: { id: 'original', revision: 4, complete: true }, ended: 635 }],
+    nextScreen: {
+      before: ['dense-answer-95', 'dense-answer-96'], prepared: { readable: null }, startedAt: 920, wheels: [{ at: 930, deltaY: -270 }], reads: [],
+      readable: { ...frame, at: 975, recordId: 'dense-answer-94', text: '阅读结论 94：原记录保持完整，过程可展开。',
+        rect: { top: 300, bottom: 325, left: 50, right: 215 }, viewport: { top: 200, bottom: 600, left: 0, right: 300 } },
+      observation: extendedSample({ earlierAt: 975, deadline: 1225, observedThrough: 1230, frameEnds: [940, 980, 1060, 1130, 1180, 1228],
+        longTaskEntries: [{ startTime: 990, duration: 70 }] }),
+      counters: { before: { Timestamp: 2, LayoutDuration: 0, LayoutCount: 8 }, after: { Timestamp: 3, LayoutDuration: .011, LayoutCount: 10 } },
+    }
+  }
+  const result = nextScreenCosts('dense', sample)
+  assert.equal(result.continuationToTextMs, 45)
+  assert.equal(result.wheelToTextIncludingObservationMs, 375)
+  assert.equal(result.phases.afterVisible.blockingMs, 20)
+  assert.equal(result.layoutMs, 11)
+  assert.throws(() => nextScreenCosts('dense', { ...sample, nextScreen: null }), /adjacent visible screen/)
+  const alreadyVisible = structuredClone(sample)
+  alreadyVisible.events = []
+  alreadyVisible.nextScreen.wheels = []
+  alreadyVisible.nextScreen.prepared.readable = alreadyVisible.nextScreen.readable
+  assert.equal(nextScreenCosts('dense', alreadyVisible).continuationToTextMs, null)
+  for (const corrupt of [
+    data => { data.nextScreen.readable.recordId = 'dense-answer-93' },
+    data => { data.nextScreen.readable.text = 'other body' },
+    data => { data.nextScreen.readable.rect.top = 10 },
+    data => { data.nextScreen.readable.cut = 'other cut' },
+    data => { data.events[0].detail.trusted = false },
+    data => { data.events = [] },
+    data => { data.events = []; data.nextScreen.wheels = [] },
+    data => { data.nextScreen.counters.before.Timestamp = .1 },
+    data => { data.nextScreen.observation.frameEnds.pop() },
+    data => { data.nextScreen.counters.after.LayoutCount = 7 },
+  ]) {
+    const changed = structuredClone(sample)
+    corrupt(changed)
+    assert.throws(() => nextScreenCosts('dense', changed))
+  }
+})
+
+test('restart verification requires the original return gestures and the post-return native append', () => {
+  const original = { recordId: 'dense-answer-96', windowId: 'same', cut: 'first' }
+  const step = (type, before, answer) => ({
+    gesture: { type, detail: { trusted: true } }, edge: { near: true }, request: { completedAt: 100, revision: 2 },
+    before: before.map(id => 'dense-answer-' + id), wheels: [],
+    readable: { ...original, recordId: 'dense-answer-' + answer, revision: 2, at: 120,
+      text: '阅读结论 ' + answer + '：原记录保持完整，过程可展开。', rect: { top: 2, bottom: 20, left: 2, right: 99 },
+      viewport: { top: 0, bottom: 600, left: 0, right: 300 } }
+  })
+  const wheel = { at: 105, deltaY: 100 }
+  const followed = { ...original, recordId: 'dense-direction-appended-answer', text: '追加正文', cut: 'second', at: 200 }
+  const observed = { original,
+    keyboard: { ...step('keydown', [96], 95), anchor: {
+      before: { text: '原文', rect: { top: 50 } }, after: { sameNode: true, top: 50, text: '原文' } } },
+    touch: step('touchmove', [95, 96], 94), older: [step('wheel', [94, 95, 96], 93)],
+    newer: [{ ...step('wheel', [93, 94, 95], 96), approach: { wheels: [wheel] } }],
+    returned: { tail: 0, wheels: [] }, restored: { ...original, at: 160 }, followed }
+  const events = [{ type: 'wheel', at: wheel.at, detail: { trusted: true, deltaY: wheel.deltaY } }]
+  const reopened = { directionInput: { restored: original, followed } }
+  const verify = directionInput => verifyDirectionReadings('dense', { directionInput, events }, reopened)
+  verify(observed)
+  for (const change of [
+    data => { data.newer[0].approach.wheels = [] },
+    data => { data.touch.gesture.detail.trusted = false },
+    data => { data.keyboard.anchor.after.top += 80 },
+    data => { data.followed.cut = 'first' },
+    data => { data.followed.text = '另一条' },
+  ]) {
+    const changed = structuredClone(observed)
+    change(changed)
+    assert.throws(() => verify(changed))
+  }
 })
