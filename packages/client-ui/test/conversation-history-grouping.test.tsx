@@ -48,14 +48,63 @@ it('keeps the index anchor across prepends and cuts at original messages, failur
   const row = (id: string, status?: ConversationProcessGroup['status']): ConversationRecordSequenceRow => ({ kind: 'anchor', insertion: { key: id, group: {
     id, revision: id, count: 1, recordCount: 1, failureCount: Number(status === 'failed'), systemOnly: false, sources: ['native'], read: id, ...(status ? { status } : {})
   } } })
-  const first = indexConversationProcessGroups([row('a'), row('b')], new Map(), () => true)
+  const member = (row: ConversationRecordSequenceRow) => {
+    const group = row.kind === 'anchor' ? row.insertion.group : undefined
+    if (group && !group.failureCount && group.id !== 'pinned') return { id: group.id, count: group.count, recordCount: group.recordCount }
+  }
+  const first = indexConversationProcessGroups([row('a'), row('b')], new Map(), member)
   const separated: ConversationRecordSequenceRow[] = [row('earlier'), row('a'), row('b'), { kind: 'boundary' },
     row('pinned'), row('before-error'), row('error', 'failed'), row('after-error'),
     { kind: 'record', record: frame([peer('original-report')]).records[0]! }, row('c'), row('d')]
-  const indexed = indexConversationProcessGroups(separated, first, (_insertion, group) => group.id !== 'pinned')
+  const indexed = indexConversationProcessGroups(separated, first, member)
   expect(indexed.get('earlier')).toEqual({ first: 'earlier', head: 'a', groups: ['earlier', 'a', 'b'], steps: 3 })
   expect(indexed.get('c')?.groups).toEqual(['c', 'd'])
   expect([...indexed.keys()]).toEqual(['earlier', 'a', 'b', 'c', 'd'])
+})
+
+it('indexes around a hidden system notice and includes already-loaded usage without reading a child group', async () => {
+  const reasoning = (id: string, turn: string) => ({ type: 'reasoning', id, turn_id: turn, summary: [{ type: 'summary_text', text: id }] })
+  const speech = (id: string, role: string) => ({ type: 'message', id, role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text: id }] })
+  const rows = [
+    speech('original-user', 'user'), reasoning('first-process', 'first'),
+    speech('original-system-notice', 'system'), reasoning('second-process', 'second'),
+    { type: 'token_usage_record', id: 'retained-usage', turn_id: 'second', turn_token_usage: { input_tokens: 47, output_tokens: 13, total_tokens: 60 } },
+    reasoning('third-process', 'third'), speech('original-final', 'assistant')
+  ].map(({type, ...payload}, offset) => ({ type: type === 'token_usage_record' ? type : 'response_item',
+    timestamp: new Date((offset + 1) * 1000).toISOString(), payload: { ...(type === 'token_usage_record' ? {} : {type}), ...payload } }))
+  const f = await nativeHistoryFixture('codex', base => jsonl([{ type: 'session_meta', payload: { id: 'native-main', cwd: base } }, ...rows]), { agentSessionId: sid })
+  closes.push(f.close)
+  const request = { hostId: 'local', agentSessionId: sid, limit: 50, maxBytes: 4 * 1024 * 1024, processDetails: 'outline' as const }
+  const wire = await settledConversationOpening(input => f.client.readAgentConversation(input), request)
+  const result = consumeConversationWindowPage(wire)
+  if (result.kind !== 'complete') throw Error('Expected the entire installed-reading specimen')
+  const { snapshot } = result, projection = projectConversationWindow(snapshot)
+  const value = { page: projection.historyPage!, records: projection.records, originalRecords: projection.originalRecords, coverage: projection.timeline.coverage }
+  const child = vi.fn()
+  const configuration = { outline: snapshot.outline, openProcessGroup: child }
+  const overview = '[data-conversation-process-index] button'
+  await draw(value, configuration, 'simple')
+  expect(host.querySelectorAll(overview)).toHaveLength(1)
+  expect(host.querySelector(overview)?.textContent).toContain('4 段 · 4 条记录')
+  expect(host.querySelector('[data-native-record-id="original-system-notice"]')?.closest('[hidden]')).toBeTruthy()
+  expect(host.querySelector('[data-native-record-id="original-final"]')?.closest('[hidden]')).toBeNull()
+  const originals = [...host.querySelectorAll('[data-conversation-process-index-member]')]
+  expect(originals).toHaveLength(4)
+  expect(originals.every(node => (node as HTMLElement).hidden)).toBe(true)
+  await click(overview)
+  expect([...host.querySelectorAll('[data-conversation-process-index-member]')]).toEqual(originals)
+  expect(originals.every(node => !(node as HTMLElement).hidden)).toBe(true)
+  const usage = originals.find(node => node.textContent?.includes('本轮用量'))!
+  expect(usage.querySelector('.wf-head')?.textContent).toContain('输出 13 tokens')
+  await act(async () => usage.querySelector<HTMLButtonElement>('.wf-head')!.click())
+  expect(usage.querySelector('.native-process-observation__metrics')?.closest('[hidden]')).toBeNull()
+  expect(usage.querySelector('.native-process-observation__metrics')?.textContent).toContain('60')
+  expect(child).not.toHaveBeenCalled()
+  await draw(value, configuration, 'system')
+  const notice = host.querySelector('[data-native-record-id="original-system-notice"]')!
+  expect(notice.closest('[hidden]')).toBeNull()
+  expect(host.querySelector(overview)?.textContent).toContain('3 段 · 3 条记录')
+  expect(notice.compareDocumentPosition(host.querySelector(overview)!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
 it('keeps a history cut inside one compatible process without changing original source order or roles', () => {
