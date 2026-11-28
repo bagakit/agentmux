@@ -86,6 +86,8 @@ export type ConversationViewReleaseResult = ConversationRef & { sourceHostId: st
 export type ConversationWatchOpening = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[] }
 /** A view's pending original page can now be joined. This wakeup is independent of later source changes. */
 export const CONVERSATION_SOURCE_OPENING_READY = 'AGENT_CONVERSATION_SOURCE_OPENING_READY'
+/** The same native observation reported a real change after reporting unavailability. */
+export const CONVERSATION_NATIVE_OBSERVATION_RESUMED = 'AGENT_CONVERSATION_NATIVE_OBSERVATION_RESUMED'
 /** No native page was started and the original adjacent cursor remains usable. */
 export const CONVERSATION_BACKGROUND_DEFERRED = 'AGENT_CONVERSATION_BACKGROUND_DEFERRED'
 export type ConversationObservation = ConversationRef & { sourceHostId: string; source: ConversationSourceRef; kind: 'invalidated' | 'unavailable'; code?: string; message?: string }
@@ -778,6 +780,7 @@ export function parseConversationWatchOpening(value: unknown, input: Conversatio
 }
 export function parseConversationObservation(value: unknown, opening: ConversationWatchOpening): ConversationObservation {
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'source', 'kind', 'code', 'message'], 'CONTROL_PROTOCOL_ERROR'), source = parseConversationSource(p.source)
+  if (p.code === CONVERSATION_NATIVE_OBSERVATION_RESUMED && (p.kind !== 'invalidated' || source.kind !== 'native')) return bad()
   if (p.hostId !== opening.hostId || p.agentSessionId !== opening.agentSessionId || p.sourceHostId !== opening.sourceHostId || !opening.scope.sources.some(s => conversationSourceKey(s) === conversationSourceKey(source)) || !['invalidated', 'unavailable'].includes(String(p.kind)) || bytes(value) > CONVERSATION_MAX_READ_BYTES || p.kind === 'unavailable' && (p.code === undefined || p.message === undefined)) return bad()
   return { hostId: opening.hostId, agentSessionId: opening.agentSessionId, sourceHostId: opening.sourceHostId, source, kind: p.kind as ConversationObservation['kind'], ...(p.code === undefined ? {} : { code: text(p.code) }), ...(p.message === undefined ? {} : { message: message(p.message) }) }
 }

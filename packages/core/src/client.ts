@@ -96,7 +96,7 @@ import type { AgentSessionHistoryItem } from './types.js'
 import type { AgentConversationReadPage, ConversationRef } from './conversation.js'
 import { readAgentConversation as readUnifiedConversation, conversationCheckpoint as cutUnifiedConversation, readConversationChanges as readUnifiedChanges,
   conversationReadIntent, ConversationBackfillDeferred, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
-import { CONVERSATION_SOURCE_OPENING_READY, parseConversationTimelineReadInput, parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
+import { CONVERSATION_NATIVE_OBSERVATION_RESUMED, CONVERSATION_SOURCE_OPENING_READY, parseConversationTimelineReadInput, parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
   type ConversationTimelineReadInput, type ConversationReadOptions, type ConversationCheckpointInput, type ConversationCheckpointPage, type ConversationChangesInput,
   type ConversationChangesPage, type ConversationObservation, type ConversationObservationHandle, type ConversationWatchInput, type ConversationViewReleaseInput, type ConversationViewReleaseResult } from './conversation-changes.js'
 import { SessionHistoryObservationPool } from './session-history-observation-pool.js'
@@ -4172,8 +4172,21 @@ export class AgentMuxClient {
         try {
           onNative = (observation: AgentSessionHistoryObservation) => {
             if (observation.source && (observation.source.providerId !== source.providerId || observation.source.nativeSessionId !== source.nativeSessionId)) return
-            if (observation.kind === 'unavailable') unavailable(observation.code, observation.message)
-            else emit({ ...ref, sourceHostId: ref.hostId, source, kind: observation.kind })
+            if (observation.kind === 'unavailable') {
+              pendingNative = undefined
+              unavailable(observation.code, observation.message)
+            } else if (!native) pendingNative = observation
+            else if (!native.closed?.aborted) {
+              // Only the original provider callback proves that this resource
+              // is live again. Writer exits also invalidate the native cut.
+              const resumed = observationFailureReported
+              if (resumed) {
+                observationFailureReported = false
+                opening = { ...opening!, coverage: checkpointCoverage }
+              }
+              emit({ ...ref, sourceHostId: ref.hostId, source, kind: observation.kind,
+                ...(resumed ? { code: CONVERSATION_NATIVE_OBSERVATION_RESUMED } : {}) })
+            }
           }
           if (nativeFailure) throw nativeFailure.error
           if (!native) native = await this.watchSessionHistory(input.agentSessionId, onNative, { signal: controller.signal, ...(owner.port.descriptor.history?.nativeHandle?.kind === 'provider' &&
