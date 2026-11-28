@@ -27,7 +27,8 @@
     "native-permission-desktop": "apps/desktop/test/attention-request-craft.test.tsx",
     "native-permission-mobile": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
     "composer-actions": "apps/desktop/test/agent-composer.test.tsx",
-    "composer-mobile-actions": "apps/mobile/test/composer-tool-groups.test.tsx"
+    "composer-mobile-actions": "apps/mobile/test/composer-tool-groups.test.tsx",
+    "folded-reply-snapshots": "apps/desktop/test/conversation-collected-reply.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -41,7 +42,8 @@
       "conversation-side-reference",
       "conversation-find-history",
       "terminal-history-batches",
-      "visible-file-visuals"
+      "visible-file-visuals",
+      "folded-reply-snapshots"
     ],
     "fluency": [
       "conversation-frames",
@@ -63,7 +65,8 @@
       "native-permission-desktop",
       "native-permission-mobile",
       "composer-actions",
-      "composer-mobile-actions"
+      "composer-mobile-actions",
+      "folded-reply-snapshots"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -72,5 +75,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "fe9d32bf6bf50b139c7b85e9ca959567161a1e21a9e08c5aadded93cf9343a8f"
+  "revision": "fe490a3c1cd1f8e8ac3dc6d43c5c29166872e18c4c4390df3226ea657ca0266f"
 }

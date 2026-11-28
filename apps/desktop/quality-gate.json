@@ -119,7 +119,8 @@
     "mote-native-restart": "apps/desktop/test/mote-recovery-native.test.ts",
     "browser-toolbar-native-recovery": "apps/desktop/scripts/fixtures/browser-profile-survey-workface/toolbar-preview-case.ts",
     "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
-    "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx"
+    "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx",
+    "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -264,7 +265,8 @@
       "mote-native-restart",
       "browser-toolbar-native-recovery",
       "recall-rosters",
-      "note-editor-continuity"
+      "note-editor-continuity",
+      "conversation-snapshot-location"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -279,5 +281,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "d438cde2b100127d8b6ace1495fcef883aae3341826fa73f781e3b69e0b655f8"
+  "revision": "e021e59780cf4ea350760a4e27479db335099949a6d286e701aca9bf1faea9b8"
 }
