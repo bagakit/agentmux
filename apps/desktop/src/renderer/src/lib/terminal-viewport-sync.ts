@@ -11,7 +11,7 @@ export type TerminalViewportPixels = {
 type ResizeRequest = {
   size: TerminalGridSize
   temporary: TerminalGridSize | undefined
-  temporaryApplied: boolean
+  redrawn: boolean
 }
 
 type TerminalViewportSynchronizerOptions = {
@@ -70,6 +70,7 @@ export class TerminalViewportSynchronizer {
   private lastRequestedGrid: string | null = null
   private pendingResize: ResizeRequest | null = null
   private resizeDrain: Promise<void> | null = null
+  private redrawInFlight: Promise<boolean> | null = null
   private lastFittedPixels: TerminalViewportPixels | null = null
   private readonly suspendReasons = new Set<'interactive-resize' | 'hidden' | 'replay'>()
   private observedWhileSuspended = false
@@ -186,7 +187,12 @@ export class TerminalViewportSynchronizer {
    * repaint obligation; a blocked resize must leave it pending.
    */
   async startLiveSynchronization(): Promise<void> {
-    if (this.disposed || this.live || this.suspendReasons.has('replay')) return
+    if (this.disposed || this.suspendReasons.has('replay')) return
+    if (this.live) {
+      // Control can return without a layout event after a resize was declined.
+      if (!this.resizeDrain && (!this.lastFittedPixels || this.lastRequestedGrid === null)) this.observeViewport()
+      return
+    }
     this.live = true
     this.lastRequestedGrid = null
     this.awaitingFirstLiveFit = true
@@ -207,6 +213,8 @@ export class TerminalViewportSynchronizer {
    */
   async requestContentRedraw(): Promise<boolean> {
     if (this.disposed || !this.live || this.suspended) return false
+    // The parser can already be using the temporary grid when another caller arrives.
+    if (this.redrawInFlight) return this.redrawInFlight
     const proposed = this.options.proposeGrid()
     if (!proposed || !isUsableGrid(proposed)) return false
     const size = this.options.readGrid()
@@ -217,14 +225,17 @@ export class TerminalViewportSynchronizer {
         ? { cols: size.cols - 1, rows: size.rows }
         : null
     if (!temporary) return false
+    this.redrawInFlight = this.requestResize(size, temporary)
     try {
-      return await this.requestResize(size, temporary)
+      return await this.redrawInFlight
     } catch (error) {
       // The parser may already have adopted the temporary size. Its one-cell
       // difference is real even when the container pixels did not change.
       this.lastFittedPixels = null
       this.observeViewport()
       throw error
+    } finally {
+      this.redrawInFlight = null
     }
   }
 
@@ -350,7 +361,7 @@ export class TerminalViewportSynchronizer {
       return this.lastRequestedGrid !== null
     }
     this.lastRequestedGrid = key
-    const request = { size, temporary, temporaryApplied: false }
+    const request = { size, temporary, redrawn: false }
     this.pendingResize = request
 
     if (!this.resizeDrain) {
@@ -361,34 +372,43 @@ export class TerminalViewportSynchronizer {
       }).catch(() => {})
     }
     await this.resizeDrain
-    return !this.disposed && this.lastRequestedGrid !== null && (!temporary || request.temporaryApplied)
+    return !this.disposed && this.lastRequestedGrid !== null && (!temporary || request.redrawn)
   }
 
   private async drainPendingResizes(): Promise<void> {
+    let redraw: ResizeRequest | undefined
     while (!this.disposed && this.pendingResize) {
       const request = this.pendingResize
       this.pendingResize = null
       try {
         if (request.temporary) {
-          request.temporaryApplied = (await this.options.resize(request.temporary)) !== false
-          if (!request.temporaryApplied) {
+          const applied = await this.options.resize(request.temporary)
+          if (applied === false) {
             this.lastRequestedGrid = null
+            continue
+          }
+          if (applied !== true && gridKey(applied) === gridKey(request.size)) {
+            // The owner kept the original size, so no repaint was requested.
+            this.lastRequestedGrid = gridKey(applied)
             continue
           }
           // A newer visible layout can finish the repaint. If it was withdrawn
           // while hidden, the original final size still belongs to this pair.
+          redraw = request
           if (this.disposed || this.pendingResize) continue
         }
         const { size } = request
         const delivered = await this.options.resize(size)
-        // 被调用方的闸挡掉时，抹掉「已请求过这个几何」的记账。否则闸重新打开后，同一
-        // 几何的观察会被 requestResize 的相同-key 短路吞掉，PTY 永远追不上 xterm。
-        // 与下面 catch 的处理一致：两者都是「这个几何没到 PTY」，只是一个安静一个响亮。
-        if (delivered === false) this.lastRequestedGrid = null
-        else {
-          this.lastRequestedGrid = gridKey(delivered === true ? size : delivered)
-          this.options.onResizeSuccess?.()
+        this.lastRequestedGrid = delivered === false ? null : gridKey(delivered === true ? size : delivered)
+        if (redraw) {
+          redraw.redrawn = this.lastRequestedGrid === gridKey(size)
+          // Allow the next visible observation to repair a temporary parser grid.
+          if (!redraw.redrawn) {
+            this.lastFittedPixels = null
+            continue
+          }
         }
+        if (delivered !== false) this.options.onResizeSuccess?.()
       } catch (error) {
         this.pendingResize = null
         this.lastRequestedGrid = null
