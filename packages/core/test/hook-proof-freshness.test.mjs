@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import test from 'node:test'
+import { test } from 'vitest'
 import vm from 'node:vm'
 import ts from 'typescript'
 
