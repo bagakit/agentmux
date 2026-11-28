@@ -1282,15 +1282,17 @@ describe('Settings semantic navigation', () => {
     expect(incomingAppFixture.open).toBeTypeOf('function')
     for (const [section, hostId] of [['network-node', 'local'], ['hosts', undefined]] as const) {
       await act(async () => incomingAppFixture.open!(section, undefined, 'incoming', hostId))
-      await settle()
       expect(incomingAppFixture.request).toMatchObject({ section: 'network-node', hostId: 'local', field: 'incoming' })
-      expect((await readSettings()).overlays.settingsPage).toMatchObject({ sectionId: 'network-node', hostId: 'local', visible: true })
-      const connections = container.querySelector<HTMLElement>('[data-settings-pane="network-node"] [data-cluster-node-panel="incoming"]')!
-      expect(connections.hidden).toBe(false)
-      const visible = [...connections.querySelectorAll<HTMLElement>('[data-settings-field="incoming"]')]
-        .filter(target => target.isConnected && !target.closest('[hidden], [inert]'))
-      expect(visible).toHaveLength(1)
-      expect(document.activeElement).toBe(visible[0])
+      await vi.waitFor(async () => {
+        await act(async () => {})
+        expect((await readSettings()).overlays.settingsPage).toMatchObject({ sectionId: 'network-node', hostId: 'local', visible: true })
+        const connections = container.querySelector<HTMLElement>('[data-settings-pane="network-node"] [data-cluster-node-panel="incoming"]')!
+        expect(connections.hidden).toBe(false)
+        const visible = [...connections.querySelectorAll<HTMLElement>('[data-settings-field="incoming"]')]
+          .filter(target => target.isConnected && !target.closest('[hidden], [inert]'))
+        expect(visible).toHaveLength(1)
+        expect(document.activeElement).toBe(visible[0])
+      }, { timeout: 5000 })
       expect(container.querySelector('[data-settings-target-issue]')).toBeNull()
     }
     await act(async () => incomingAppFixture.open!('network-node', undefined, 'incoming', 'remote-first'))
@@ -1308,6 +1310,8 @@ describe('Settings semantic navigation', () => {
     await control({ kind: 'settings', sectionId: null })
   })
   it('Host-qualified links select the actual Host resources and retain original work and drafts', async () => {
+    // Keep the RPC receipt independent of Vite's first transform of the lazy editor.
+    await import('../src/renderer/src/components/settings/ClusterNodeSettingsPane')
     await control({ kind: 'space', regionId: 'source-region' })
     const before = useAppStore.getState(), originalTabs = before.tabs
     await act(async () => useAppStore.setState({ config: { ...before.config!, hosts: [...before.config!.hosts,
@@ -1315,6 +1319,9 @@ describe('Settings semantic navigation', () => {
     const result = await control({ kind: 'settings', sectionId: 'hosts', hostId: 'local' })
     expect(result.navigation.state).toBe('applied')
     expect(result.overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: true, hostId: 'local' })
+    expect(result.input.outcome).toBe('preserved')
+    expect(document.activeElement).toBe(outside)
+    expect([outside.selectionStart, outside.selectionEnd]).toEqual([2, 5])
     const host = container.querySelector('[data-settings-host="local"]')!
     expect(host.querySelector('[data-host-view]')?.getAttribute('data-host-view')).toBe('overview')
     expect(host.querySelector<HTMLDetailsElement>('.remote-host-section')?.open).toBe(true)
@@ -1327,15 +1334,21 @@ describe('Settings semantic navigation', () => {
     await control({ kind: 'settings', sectionId: null })
   })
   it('CLI-qualified Node navigation selects the actual saved owner, and the local publishing link retains Node publication', async () => {
+    await import('../src/renderer/src/components/settings/ClusterNodeSettingsPane')
+    const { chooseField } = await import('./helpers/selection-field')
     const { parseAgentMuxCliInvocation } = await import('../../../packages/core/src/agentmux-cli-commands')
     const { rpcControlRequest } = await import('../../../packages/core/src/rpc-business-codec')
     await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, hosts: [...state.config!.hosts,
       { id: 'remote-node', kind: 'ssh', label: 'Remote Node', hostname: 'private.invalid', runtimeId: 'remote-node-runtime' }] } })))
     const node = (hostId: string) => ({ runtimeId: hostId === 'remote-node' ? 'remote-node-runtime' : 'local-node-runtime', ownerInstanceId: hostId + '-instance', alias: hostId === 'remote-node' ? 'remote-node' : 'local-node' })
-    vi.spyOn(api.nodePublishing, 'call').mockImplementation(async (method, params) => method === 'node.inspect'
-      ? { node: node(params.hostId), policyRevision: 'node-revision', resourcesShared: false, roots: [], landing: null } as never
-      : { node: node(params.hostId), policyRevision: 'node-revision', status: 'withheld' } as never)
-    vi.spyOn(api.nodePublishing, 'owner').mockImplementation(async (target, method) => method === 'settings.node.resources'
+    const readPublishedNode = vi.spyOn(api.nodePublishing, 'call').mockImplementation(async (method, params) => {
+      if (!('hostId' in params)) throw new Error('Expected a saved Host Node route in this fixture')
+      const identity = node(params.hostId)
+      return method === 'node.inspect'
+        ? { node: identity, policyRevision: 'node-revision', resourcesShared: false, roots: [], landing: null } as never
+        : { node: identity, policyRevision: 'node-revision', status: 'withheld' } as never
+    })
+    const readNode = vi.spyOn(api.nodePublishing, 'owner').mockImplementation(async (target, method) => method === 'settings.node.resources'
       ? { node: node(target.hostId), policyRevision: 'node-revision', status: 'unavailable', code: 'FIXTURE_NO_SAMPLE', message: 'Private fixture does not sample resources.' } as never
       : { node: node(target.hostId), policyRevision: 'node-revision', operation: null, policy: { alias: node(target.hostId).alias, shareResources: false, allowedPaths: [], deniedPaths: [], defaultPath: null } } as never)
     const invocation = await parseAgentMuxCliInvocation(['app', 'focus', '--settings-section', 'network-node', '--host', 'remote-node'])
@@ -1343,6 +1356,8 @@ describe('Settings semantic navigation', () => {
     if (request.operation !== 'focus') throw new Error('The original CLI did not produce a focus request')
     const result = await control(request.target)
     expect(result.navigation.state).toBe('applied'); expect(result.overlays.settingsPage).toMatchObject({ sectionId: 'network-node', hostId: 'remote-node', visible: true })
+    expect(result.input.outcome).toBe('preserved')
+    expect(readNode).toHaveBeenCalledWith({ hostId: 'remote-node', expectedRuntimeId: 'remote-node-runtime' }, 'settings.node.inspect', {}, expect.any(AbortSignal))
     expect(container.querySelector('[data-settings-pane="network-node"] [data-settings-field="incoming"]')).toBeNull()
     await control({ kind: 'settings', sectionId: 'hosts', hostId: 'local' })
     await act(async () => container.querySelector<HTMLButtonElement>('[data-resource-editor="local"] [data-host-panel="connection"]')!.click())
@@ -1351,6 +1366,24 @@ describe('Settings semantic navigation', () => {
     expect((await readSettings()).overlays.settingsPage).toMatchObject({ sectionId: 'network-node', hostId: 'local', visible: true })
     expect(container.querySelector('[data-settings-pane="network-node"] [data-settings-field="incoming"]')).toBeNull()
     expect(container.querySelector('[data-settings-pane="network-node"] [data-settings-field="publishing"]')).not.toBeNull()
+    await control({ kind: 'settings', sectionId: 'hosts', hostId: 'local' })
+    readPublishedNode.mockClear()
+    readNode.mockClear()
+    const reopened = await control(request.target)
+    expect(reopened.navigation.state).toBe('applied')
+    expect(reopened.overlays.settingsPage).toMatchObject({ sectionId: 'network-node', hostId: 'remote-node', visible: true })
+    expect(readNode).toHaveBeenCalledWith({ hostId: 'remote-node', expectedRuntimeId: 'remote-node-runtime' }, 'settings.node.inspect', {}, expect.any(AbortSignal))
+    expect(readPublishedNode.mock.calls.filter(([method, params]) => method === 'node.inspect' && 'hostId' in params && params.hostId === 'local')).toEqual([])
+    const picker = container.querySelector<HTMLElement>('[data-settings-pane="network-node"] [aria-label="Node to manage"]')!
+    await chooseField(picker, 'local')
+    await act(async () => useAppStore.setState(state => ({ config: { ...state.config!, hosts: [...state.config!.hosts] } })))
+    expect((await readSettings()).overlays.settingsPage).toMatchObject({ sectionId: 'network-node', hostId: 'local', visible: true })
+    expect(picker.dataset.value).toBe('local')
+    await control({ kind: 'settings', sectionId: 'appearance' })
+    expect((await readSettings()).overlays.settingsPage).toMatchObject({ sectionId: 'appearance', hostId: null, visible: true })
+    expect(picker.isConnected).toBe(true)
+    expect(picker.closest('[hidden], [inert]')).not.toBeNull()
+    expect(picker.dataset.value).toBe('local')
     await control({ kind: 'settings', sectionId: null })
   })
   it('Host-qualified Agent focus checks the original Host before navigation and keeps a healthy same-SID workface', async () => {
