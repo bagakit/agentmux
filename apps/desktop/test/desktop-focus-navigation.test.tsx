@@ -2115,6 +2115,10 @@ it('copied Goal plan links, active Ticket links and the real CLI reveal the orig
     }
     const ingress = new SpatialLinkIngress(), issues = vi.fn()
     ingress.ready(execute, issues)
+    // Exercise the cold App entry first, including the lazy surface's pending-to-visible transition.
+    await confirmColdPresentation(await control({ kind: 'goal', goalId }), `[data-goal-detail-id="${goalId}"]`)
+    await act(async () => useAppStore.getState().setMainSurface('survey'))
+    await settle()
     await ingress.receive(address.goalUrl)
     expect(issues).not.toHaveBeenCalled()
     const copy = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Copy plan link')
