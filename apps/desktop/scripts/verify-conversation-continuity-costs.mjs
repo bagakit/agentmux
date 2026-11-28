@@ -305,7 +305,7 @@ function distributions(pairs) {
   }))
 }
 
-function readingCosts({ costs, absolutePhases }) {
+function readingCosts({ costs, absolutePhases, nextScreen }, compareContinuation) {
   if (!absolutePhases) return costs
   const result = { ...costs, firstFrameWaitMs: absolutePhases.firstFrameWaitMs }
   for (const [stage, values] of Object.entries(absolutePhases.stages)) {
@@ -313,13 +313,24 @@ function readingCosts({ costs, absolutePhases }) {
       result[`${stage}.${metric}`] = values[metric]
     }
   }
+  if (nextScreen) {
+    result['afterVisible.blockingMs'] = nextScreen.phases.afterVisible.blockingMs
+    if (compareContinuation) {
+      result.continuationToTextMs = nextScreen.continuationToTextMs
+      result['continueReading.blockingMs'] = nextScreen.phases.continueReading.blockingMs
+    }
+  }
   return result
 }
 
 export function compareReadingTrials(trials) {
   const phasesObserved = trials[0].candidate.absolutePhases !== undefined
+  // Already visible text has no second gesture. Keep those trials in the
+  // fixed post-visible window without assigning them a zero gesture latency.
+  const compareContinuation = trials.every(({ baseline, candidate }) =>
+    Number.isFinite(baseline.nextScreen?.continuationToTextMs) && Number.isFinite(candidate.nextScreen?.continuationToTextMs))
   const metrics = distributions(trials.map(({ baseline, candidate }) => ({
-    baseline: { costs: readingCosts(baseline) }, candidate: { costs: readingCosts(candidate) },
+    baseline: { costs: readingCosts(baseline, compareContinuation) }, candidate: { costs: readingCosts(candidate, compareContinuation) },
   })))
   const regressions = Object.keys(metrics).filter(metric =>
     metrics[metric].sustainedRegression && !(phasesObserved && (metric === 'frameP95' || metric === 'frameP99')))
@@ -371,7 +382,7 @@ async function compare(input, expectedCandidate) {
     return { scene, trials, ...compareReadingTrials(trials) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Complete frame intervals and the share of frame and task excess after 50ms are compared by interaction stage. A readable append, Earlier preparation and the visible adjacent passage each have a fixed observed opportunity. Next-screen costs are reported separately. The first wheel to visible text includes the fixed preparation observation. Whole-flow frame percentiles remain diagnostic.' } : {}),
+    ...(phaseObservations[0] ? { absolutePhaseBoundary: 'Each readable append, Earlier preparation and adjacent passage has a fixed observation window. Compare post-visible blocking in every trial and continuation latency and blocking when all trials needed further input. The first wheel to visible text includes the preparation observation. Whole-flow frame percentiles remain diagnostic.' } : {}),
     scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
