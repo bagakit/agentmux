@@ -61,7 +61,9 @@ it.each(['claude', 'codex'] as const)('keeps a projected %s native sender unveri
   await render(card({ speaker: speakerOfUserMessage(message), inputSource: message.source, content: message.contentParts }))
   expect(find('.log-turn__who').textContent).toBe('来源待核对')
   expect(element.textContent).not.toContain('declared-agent')
-  expect(find('[data-avatar-role]').dataset.avatarId).toBe('unknown')
+  expect(find('.log-turn').dataset.speakerRole).toBe('unknown')
+  expect(find('.conversation-attribution-mark [data-semantic-icon]').dataset.semanticIcon).toBe('conversation.incoming')
+  expect(find('.conversation-attribution-label').textContent).toBe('直发声明')
   expect(find('.log-turn__declared-context pre').textContent).toBe(context)
   expect(element.querySelectorAll('.log-turn__declared-context')).toHaveLength(1)
   expect(find('.md-heading').textContent).toBe('# Original body')
@@ -78,6 +80,14 @@ it.each(['claude', 'codex'] as const)('keeps a projected %s native sender unveri
   expect(message.author).toEqual({ kind: 'unknown' })
   await click('[aria-label="Copy message"]')
   expect(copy).toHaveBeenCalledExactlyOnceWith(raw, expect.any(Function))
+})
+
+it('uses the neutral author cue for a native record without a declaration', async () => {
+  await render(card({ content: 'Original native text.', recordedIdentity: true }))
+  expect(find('.log-turn__who').textContent).toBe('Author unknown')
+  expect(find('.conversation-attribution-mark [data-semantic-icon]').dataset.semanticIcon).toBe('object.user')
+  expect(element.textContent).not.toContain('直发声明')
+  expect(describe).not.toHaveBeenCalled()
 })
 
 it('retains authored leading body newlines in the actual Markdown input and preserves reading DOM across status updates', async () => {

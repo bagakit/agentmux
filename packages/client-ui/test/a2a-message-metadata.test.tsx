@@ -259,10 +259,28 @@ it('shares one qualified notification across four originals and retries only the
   expect(info.querySelector('[aria-label="核对原信回执"]')).not.toBeNull()
 })
 
+it('uses one confirmation for a batch with accepted originals and leaves each original receipt in its info', async () => {
+  const mids = ['original-mid', 'second-mid', 'third-mid']
+  read.mockImplementation(async (_scope, messageId) => {
+    const message = original()
+    return { ...message, envelope: { ...message.envelope, messageId }, delivery: { state: 'accepted', at: confirmedAt + 100 } }
+  })
+  const content = renderAgentMuxMessageReferences(mids.map(messageId => ({ senderSessionId: 'sender', messageId })))
+  await render(<ConversationMessage speaker={{ role: 'system', id: 'agentmux' }} messageId="notice-record" a2aNotificationId="notice-one"
+    itemRef={{ ...scope, source: { kind: 'captured', recordId: 'captured-notice' } }} content={content} />)
+  const marks = host.querySelectorAll('.conversation-a2a-originals .conversation-receipt-mark')
+  expect(marks).toHaveLength(1)
+  expect(marks[0]?.getAttribute('aria-label')).toBe('本批通知确认')
+  await click('[data-a2a-original-message-id="second-mid"] [aria-label="Message details"]')
+  const facts = host.querySelectorAll('[data-a2a-original-message-id="second-mid"] .conversation-a2a-metadata dt')
+  const accepted = [...facts].find(label => label.textContent === '已接单')
+  expect(accepted?.nextElementSibling?.textContent).toContain(clockText(confirmedAt + 100))
+})
+
 it('retains independent delivery and association facts in a mixed batch', async () => {
   const members = [
-    ['queued', 'regular', ''], ['delivered', 'arrived', '原信触达'], ['accepted', 'accepted', '已接单'],
-    ['replied', 'replied', '已回复'], ['failed', 'failed', '投递失败'], ['timed-out', 'expired', '投递超时'],
+    ['queued', 'regular', ''], ['delivered', 'arrived', ''], ['accepted', 'accepted', ''],
+    ['replied', 'replied', ''], ['failed', 'failed', '投递失败'], ['timed-out', 'expired', '投递超时'],
     ['cancelled', 'cancelled', '投递已取消'], ['queued', 'gap', '已入队 · 本封通知关联未确认'],
     ['accepted', 'wrong-notice', '已接单 · 本封通知关联未确认']
   ] as const

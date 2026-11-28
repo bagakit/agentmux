@@ -54,7 +54,7 @@ it('preserves the complete supplied code string and the actual adapter receiver'
   const adapter = { ...platform, copyText: writer }
   await render(code(source, ''), adapter); await click()
   expect(receiver).toBe(adapter); expect(writer).toHaveBeenCalledOnce()
-  expect(host.querySelector('.md-code-toolbar__language')?.textContent).toBe('Text')
+  expect(host.querySelector('.md-code-toolbar__language')).toBeNull()
   expect(host.querySelector('code')?.textContent).toBe(source)
 })
 
