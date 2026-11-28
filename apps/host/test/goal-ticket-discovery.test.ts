@@ -64,6 +64,17 @@ it('discovers authorized Tickets independently and reconciles a racing claim at 
   expect(source(partial, 'local')).toEqual(localActive)
   expect(partial.sources).toContainEqual({ hostId: 'B', issue: { code: 'CONTROL_UNAVAILABLE', message: expect.any(String) } })
   connect()
+  // The native CLI must still decode healthy sources when another carrier has no usable diagnostic.
+  for (const reason of ['   ', 'invalid\0detail']) {
+    const broken = vi.spyOn(b.reader, 'agentCreationAuthority').mockRejectedValueOnce(new Error(reason))
+    try {
+      const response = await a.call('worker', ['goal', 'plan', 'discover'])
+      expect(source(response, 'local')).toEqual(localActive)
+      expect(response.sources).toContainEqual({
+        hostId: 'B', issue: { code: 'CONTROL_UNAVAILABLE', message: expect.stringMatching(/\S/u) },
+      })
+    } finally { broken.mockRestore() }
+  }
   // A return route with the expected Runtime but a different public key is not a valid source.
   const key = vi.spyOn(a.reader, 'agentCreationAuthority')
     .mockResolvedValueOnce({ ...await b.reader.agentCreationAuthority(), runtimeId: a.identity.runtimeId })
