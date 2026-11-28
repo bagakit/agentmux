@@ -144,3 +144,49 @@ it('Ticket discovery reuses unchanged bindings, preserves the last issue during 
   expect(row('build')?.textContent).toContain('Current read')
   expect(read.mock.calls.filter(([, request]) => !('hostId' in request))).toHaveLength(1)
 })
+
+it('Ticket discovery keeps source retry available after an empty failure and preserves confirmed work', async () => {
+  let attempts = 0
+  const { read } = await mount(['build'], async (_, { hostId }) => {
+    if (!hostId) return active(local, 'Local')
+    if (++attempts !== 2) throw new Error()
+    return active(remote, 'Confirmed')
+  })
+  expect(row('local')).not.toBeNull()
+  expect(refresh('build')).not.toBeNull()
+  await act(async () => refresh('build').click())
+  expect(row('build')?.textContent).toContain('Confirmed')
+  await act(async () => refresh('build').click())
+  expect(dom.container.textContent).toContain('last confirmed list')
+  expect(row('build')?.textContent).toContain('Confirmed')
+  expect(read.mock.calls.filter(([, input]) => !('hostId' in input))).toHaveLength(1)
+})
+
+it('Ticket discovery retries the exact remote plan even without a diagnostic', async () => {
+  let attempts = 0
+  const { read } = await mount(['build'], async (method, { hostId }) => {
+    if (method === 'goal.plan') {
+      if (++attempts === 1) throw new Error()
+      return plan(remote)
+    }
+    return hostId ? active(remote, 'Build') : active(local, 'Local')
+  })
+  await act(async () => row('build')!.click())
+  const retry = detail()?.querySelector('button')
+  expect(retry).toBeTruthy()
+  await act(async () => retry!.click())
+  expect(detail()?.textContent).toContain('Verify second')
+  const requested = ['goal.plan', { hostId: 'build', expectedOwner: remote, goalId }]
+  expect(read.mock.calls.filter(([method]) => method === 'goal.plan')).toEqual([requested, requested])
+})
+
+it('Ticket discovery reports a failed local jump even without a message and retries the same link', async () => {
+  const { open } = await mount([], async () => active(local, 'Local'))
+  open.mockRejectedValueOnce(new Error())
+  await act(async () => row('local')!.click())
+  expect(dom.container.querySelector('[role=status]')?.textContent).toMatch(/\S/u)
+  await act(async () => row('local')!.click())
+  expect(dom.container.querySelector('[role=status]')).toBeNull()
+  expect(open).toHaveBeenCalledTimes(2)
+  expect(open.mock.calls[1]).toEqual(open.mock.calls[0])
+})
