@@ -55,7 +55,9 @@
     "provider-contract": "packages/core/test/provider-conformance.test.ts",
     "review-cli": "apps/desktop/test/git-public-control.test.ts",
     "executor-inventory-cost": "packages/core/test/executor-owner.test.ts",
-    "executor-availability-cli": "packages/core/test/executor-diagnostics-public.test.ts"
+    "executor-availability-cli": "packages/core/test/executor-diagnostics-public.test.ts",
+    "original-host-or-sdk-launch": "packages/core/test/executor-launch-origin.test.ts",
+    "provider-history-source": "packages/core/test/provider-executor-history.test.ts"
   },
   "coverage": {
     "performance": [
@@ -128,5 +130,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "76150efc0cdff0d9851def0e05ead9c13cbc54cd724b9046af914ee69b649f48"
+  "revision": "d2633698be5ff4d583d07f768e3bc7c0ba659e4a949f2f2f5981ec970f012675"
 }
