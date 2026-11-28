@@ -12,7 +12,7 @@ const linkGeometry = `${linkObstacles}, ${linkContent}`
 
 type RingCenter = { x: number; y: number }
 type Connection = FocusCreationEdge & { path: string; outgoing: RingCenter; incoming: RingCenter }
-type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
+type ConnectionPreview = { edge: Connection; x: number; y: number; placement: 'right-start' | 'top' }
 
 function sameRelation(first: FocusCreationEdge, second: FocusCreationEdge) {
   return first.from === second.from && first.to === second.to && first.creator === second.creator && first.child === second.child
@@ -38,7 +38,14 @@ export function FocusCreationMarks({ createdBy, createdAgents }: {
   </span>
 }
 
-function CreationConnectionHint({ edge, x, y, placement }: Omit<ConnectionPreview, 'index'> & { edge: Connection }) {
+function keyboardPreview(edge: Connection, line: SVGPathElement): ConnectionPreview {
+  const middle = line.getTotalLength() / 2
+  const { x, y } = line.getPointAtLength(middle)
+  const nearby = line.getPointAtLength(middle + 2)
+  return { edge, x, y, placement: Math.abs(nearby.y - y) > Math.abs(nearby.x - x) ? 'right-start' : 'top' }
+}
+
+function CreationConnectionHint({ edge, x, y, placement }: ConnectionPreview) {
   const anchor = useRef<SVGRectElement>(null)
   const tooltip = useWorkbenchNameTooltip(edge.creator, `Created ${edge.child}`, false, { placement, pointerPassThrough: true })
   const show = useRef(tooltip.showFor)
@@ -286,10 +293,16 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
   useLayoutEffect(() => {
     const layer = svg.current, port = layer?.parentElement
     setPointer(null)
-    setKeyboard(null)
-    if (!port || !layer || !paths.length) return
+    if (!port || !layer || !paths.length) { setKeyboard(null); return }
     // Observe the gutters through the scrollport. The SVG never intercepts card input.
     const targets = Array.from(layer.querySelectorAll<SVGPathElement>('.focus-creation-hit'))
+    // Routing can change without a new focus event. Read the focused edge in
+    // this document and move its hint along the newly rendered curve.
+    const focused = layer.ownerDocument.activeElement
+    const focusedIndex = targets.findIndex(path => path.parentElement === focused)
+    const focusedEdge = paths[focusedIndex]
+    const focusedLine = focusedEdge && focused?.querySelector<SVGPathElement>('.focus-creation-line')
+    setKeyboard(focusedEdge && focusedLine ? keyboardPreview(focusedEdge, focusedLine) : null)
     const leave = () => setPointer(null)
     const move = (event: PointerEvent) => {
       const target = event.target as Element
@@ -303,12 +316,13 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       point.x = x; point.y = y
       const index = targets.findIndex(path => path.isPointInStroke(point))
       const hit = targets[index]
-      if (!hit) { leave(); return }
+      const edge = paths[index]
+      if (!hit || !edge) { leave(); return }
       point.y = y - 8
       const above = hit.isPointInStroke(point)
       point.y = y + 8
       const placement = above || hit.isPointInStroke(point) ? 'right-start' : 'top'
-      setPointer(previous => previous?.index === index ? previous : { index, x, y, placement })
+      setPointer(previous => previous?.edge === edge ? previous : { edge, x, y, placement })
     }
     port.addEventListener('pointermove', move, { passive: true })
     port.addEventListener('pointerleave', leave)
@@ -321,7 +335,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
   }, [paths])
 
   const preview = pointer ?? keyboard
-  const active = preview && paths[preview.index]
+  const active = preview && paths.find(edge => edge.from === preview.edge.from && edge.to === preview.edge.to)
   const rings = new Map<string, { card: string; direction: 'incoming' | 'outgoing'; center: RingCenter; emphasized: boolean }>()
   for (const edge of paths) for (const [direction, card, center] of [
     ['outgoing', edge.from, edge.outgoing], ['incoming', edge.to, edge.incoming]
@@ -337,22 +351,19 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
       </marker>
     </defs>
     {paths.map(({ from, to, path }) => <path key={JSON.stringify([from, to])} className="focus-creation-underlay" d={path} aria-hidden="true" />)}
-    {paths.map((edge, index) => {
+    {paths.map(edge => {
       const { from, to, path } = edge
       return <g key={JSON.stringify([from, to])} className="focus-creation-edge" role="img" tabIndex={0}
-        aria-label={`${edge.creator} created ${edge.child}`} data-preview={preview?.index === index || undefined}
+        aria-label={`${edge.creator} created ${edge.child}`} data-preview={active === edge || undefined}
         onFocus={event => {
           const line = event.currentTarget.querySelector<SVGPathElement>('.focus-creation-line')!
-          const middle = line.getTotalLength() / 2
-          const { x, y } = line.getPointAtLength(middle)
-          const nearby = line.getPointAtLength(middle + 2)
-          setKeyboard({ index, x, y, placement: Math.abs(nearby.y - y) > Math.abs(nearby.x - x) ? 'right-start' : 'top' })
+          setKeyboard(keyboardPreview(edge, line))
         }}
         onBlur={() => setKeyboard(null)}>
         <path className="focus-creation-hit" d={path} />
         <path data-focus-creation-from={from} data-focus-creation-to={to} className="focus-creation-line" d={path}
           markerEnd={`url(#${arrow})`} />
-        {preview?.index === index ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
+        {active === edge ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
       </g>
     })}
     {[...rings].map(([key, { card, direction, center, emphasized }]) => <circle key={key} className="focus-creation-ring"
