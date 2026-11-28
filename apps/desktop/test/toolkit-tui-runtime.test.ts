@@ -360,12 +360,15 @@ it('loads a real TUI through public CLI and shares the ordinary terminal attachm
 
 it('resumes an offline Main startup from the local Core transport without a Toolkit read or a second TUI', async () => {
   const main = await nativeMain()
+  const { app } = await import('electron')
+  const beforeRestart = app.listenerCount('will-quit')
   await add(main)
   const original = (await inspect()).admission!
   const runId = original.run!.runId
   const before = await main.sdk.status(runId)
   const open = vi.spyOn(RuntimeController.prototype, 'toolkitRunPort').mockRejectedValueOnce(new Error('Transport temporarily unavailable'))
   await main.restart()
+  expect(app.listenerCount('will-quit')).toBe(beforeRestart)
   await until(() => expect(open).toHaveBeenCalledOnce())
   const status = vi.spyOn(main.core, 'runtimeSubject')
   const create = vi.spyOn(main.core, 'createPreparedTerminal')

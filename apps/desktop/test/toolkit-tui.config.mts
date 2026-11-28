@@ -7,6 +7,7 @@ import owning from '../scripts/fixtures/toolkit-custom/vitest.config.mts'
 
 const owner = 'apps/desktop/src/main/toolkit-custom-owner.ts'
 const changes: Record<string, [string, string, string]> = {
+  'retain-disposed-main': ['apps/desktop/src/main/browser-traffic-ipc.ts', "app.off('will-quit', shutdown)", 'void shutdown'],
   'drop-restored-startup': ['apps/desktop/src/main/ipc.ts', 'void toolkit.runtimeRestored().catch', 'void Promise.resolve().catch'],
   'drop-early-restoration': [owner, 'if (load.running) { load.again = true; return }', 'if (load.running) return'],
   'reobserve-completed-startups': [owner, 'if (!waiting) { this.unfinishedLoads.delete(id); return }', 'if (!waiting) return'],
