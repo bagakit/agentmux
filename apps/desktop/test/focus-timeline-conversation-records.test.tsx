@@ -412,10 +412,13 @@ it('unknown, human and Agent-authored inputs remain distinct from the recipient 
     config: { ...state.config!, hosts: [...state.config!.hosts, { id: 'other', kind: 'ssh', label: 'Private logical Host', hostname: 'unused.invalid' }], workspaces: state.config!.workspaces.map(workspace => ({ ...workspace, hostId: 'other' })) },
     sessions: [{ ...session, hostId: 'other', control: { ...session.control, hostId: 'other' } }]
   }))
-  await wait(() => expect(overlay().querySelectorAll('[data-conversation-record-id][data-record-source="native"]')).toHaveLength(90))
+  await wait(() => {
+    expect(overlay().querySelectorAll('[data-conversation-record-id][data-record-source="native"]')).toHaveLength(90)
+    expect([...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')]
+      .map(node => JSON.parse(node.dataset.conversationRecordId!)[0])).toEqual(Array.from({ length: 93 }, () => 'other'))
+  })
   expect(overlay().querySelector('[data-record-raw-id="u"][data-record-source="native"]')).not.toBeNull()
   expect(overlay().querySelector('.recent-focus__message-body')).toBe(pinnedBody)
-  expect([...overlay().querySelectorAll<HTMLElement>('[data-conversation-record-id]')].map(node => JSON.parse(node.dataset.conversationRecordId!)[0])).toEqual(Array.from({ length: 93 }, () => 'other'))
   expect(new Set(recordIds().map(id=>JSON.parse(id)[0]))).toEqual(new Set(['local','other']))
   const returnButton = [...overlay().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Return to Context')!; expect(returnButton.disabled).toBe(false)
   expect(useAppStore.getState().agentComposerDrafts[ID]).toBe(DRAFT)
