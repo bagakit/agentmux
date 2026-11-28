@@ -25,7 +25,8 @@
     "native-owner-restart": "packages/core/test/ctxmux-activation-public.integration.test.ts",
     "reconnect-observation": "packages/core/test/client-connection-lost.test.ts",
     "source-member-identity": "packages/core/test/space-sessions.test.ts",
-    "backup-integrity-isolation": "packages/core/test/storage-recovery-capture.test.ts"
+    "backup-integrity-isolation": "packages/core/test/storage-recovery-capture.test.ts",
+    "amux-catalog": "packages/core/test/amux-protocol-catalog.test.ts"
   },
   "coverage": {
     "performance": [
@@ -70,5 +71,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "d00143b48e042e8d642a02745327c40d1a723540eb79323d7f81c8a7afd841ad"
+  "revision": "e84ad2dc07230e0bab83176ca37e3e56a7f48940d6bd2837d63cbfe48a0557e6"
 }
