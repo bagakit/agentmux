@@ -363,6 +363,7 @@ try {
   }
   phase = 'background-public-history'
   const history = []
+  let historyFailure
   try {
     for (let index = 0; index < 4; index++) {
       history.push(await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } }))
@@ -370,6 +371,7 @@ try {
     await contendWithProviderReads(history, { hostId: 'local', executorId: 'probe-history', workspacePath: workspace },
       nativeSessionId, observed => runCase('background-public-history', '0123456789uvwxyzUVWX', foreground, sdk, null, observed))
   } catch (error) {
+    historyFailure = error
     receipt.historyFailure = error.stack
   } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
@@ -403,7 +405,10 @@ try {
     assert.deepEqual([returnedRun.id, returnedRun.pid], [originalRun.id, originalRun.pid])
     receipt.reading = { tail, scrolled, returned, backgroundPtyBytesWhileReading: readingProgress.latest_output_bytes - afterScroll.latest_output_bytes }
   })
-  assert.equal(receipt.historyFailure, undefined)
+  if (historyFailure) {
+    phase = 'background-public-history'
+    throw historyFailure
+  }
   receipt.passed = true
 } catch (error) {
   const stderr = await readFile(join(root, 'product-desktop.stderr.txt'), 'utf8').catch(error =>
