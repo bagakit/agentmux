@@ -20,10 +20,26 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       const gutter = view.querySelector('.goal-execution-time__axis-label').offsetWidth
       return (view.scrollLeft + (view.clientWidth - gutter) / 2) / (view.scrollWidth - gutter)
     })()`
+    const cost = `(() => {
+      const chart = ${query(timeline)}
+      return {
+        rows: chart.querySelectorAll('[data-goal-time-row]').length,
+        points: chart.querySelectorAll('[data-goal-time-event]').length,
+        gridPaths: chart.querySelectorAll('.goal-execution-time__grid path').length,
+        gridTicks: chart.querySelector('.goal-execution-time__grid path').getAttribute('d').split('M').length - 1
+      }
+    })()`
     for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) {
       await size(width)
+      await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
+      await waitFor(`Boolean(${query('.goal-execution-time__grid path')})`)
+      const sparse = await evaluate(cost)
       await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true, false, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${query(open)}) && document.querySelectorAll('[data-goal-time-row]').length > 14`)
+      const dense = await evaluate(cost)
+      assert.ok(dense.rows > sparse.rows && dense.points > sparse.points)
+      assert.equal(sparse.gridPaths, 1)
+      assert.equal(dense.gridPaths, sparse.gridPaths, 'Additional attempts do not add grid paths')
       await evaluate(`${query(timeline)}.scrollIntoView({block:'center'})`)
       await paint()
       await capture(`${width}-${theme}-timeline-inline`, width)
@@ -64,9 +80,17 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await hitControl(original + ' .goal-plan__reading-header button')
       await waitFor(`document.activeElement === ${query(point)}`)
       assert.deepEqual(await evaluate('goalsSpace.facts()'), before)
-      result.observations.push({ scene: 'timeline-viewport', width, theme, zoomed: true, fit: true, fullscreen: true, returnedFocus: true })
+      await hitControl(open)
+      await evaluate('goalsPlan.clearTimelineEvidence()')
+      await waitFor(`Boolean(${query(full + ' ' + close)}) && ${query(full)}.innerText.includes('No times recorded')`)
+      await paint()
+      assert.ok(await evaluate(`window.innerWidth - ${query(close)}.getBoundingClientRect().right < 24`), 'The full-screen exit retains its header position when times are missing')
+      await capture(`${width}-${theme}-timeline-fullscreen-records-unavailable`, width)
+      await hitControl(close)
+      await waitFor(`document.activeElement === ${query('[data-goal-time-open]')} && !${query(full)}`)
+      result.observations.push({ scene: 'timeline-viewport', width, theme, zoomed: true, fit: true, fullscreen: true, returnedFocus: true, sparse, dense, exitAfterMissingRecords: true })
     }
-    return
+    if (process.env.AGENTMUX_GOAL_APPROVAL_CAPTURE !== '1') return
   }
   if (process.env.AGENTMUX_GOAL_APPROVAL_CAPTURE === '1') {
     const point = '[data-goal-time-event="Linked permission response"]'
@@ -91,10 +115,16 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`${query(detail)}.scrollIntoView({block:'center'})`)
       await paint()
       await capture(`${width}-${theme}-original-permission-read`, width)
+      await hitControl('[aria-label="Open timeline full screen"]')
+      await waitFor(`Boolean(${query('.goal-timeline-fullscreen ' + original)})`)
+      await paint()
+      await capture(`${width}-${theme}-original-permission-fullscreen`, width)
+      await hitControl('[aria-label="Exit full screen"]')
+      await waitFor(`Boolean(${query(original)} && !${query('.goal-timeline-fullscreen')})`)
       await hitControl(detail + ' .goal-execution-time__detail-heading button')
       await waitFor(`document.activeElement === ${query(point)}`)
       assert.deepEqual(await evaluate('goalsSpace.facts()'), before)
-      result.observations.push({ scene: 'linked-permission', width, theme, exactStart: true, originalRead: true, focusedOriginal: true, returnedFocus: true })
+      result.observations.push({ scene: 'linked-permission', width, theme, exactStart: true, originalRead: true, focusedOriginal: true, returnedFocus: true, retainedAcrossFullscreen: true })
     }
     return
   }

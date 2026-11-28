@@ -189,6 +189,17 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
         render()
       })
     },
+    clearTimelineEvidence() {
+      const { demands, selectedDemandId } = useAppStore.getState()
+      const goal = demands[selectedDemandId!]!
+      const retained = { ...goal, alignment: null, delegations: [], dispatches: [], patrols: [], approvalObservations: [] }
+      delete retained.plan
+      delete retained.planState
+      delete retained.plannedStartAt
+      delete retained.targetAt
+      delete retained.responsibility
+      flushSync(() => useAppStore.setState({ demands: { ...demands, [goal.id]: retained } }))
+    },
     ticketOutcome(outcome: 'unchecked' | 'accepted' | 'cancelled') {
       this.seed(false, true, false, 'confirmed')
       const accepted = outcome === 'accepted'

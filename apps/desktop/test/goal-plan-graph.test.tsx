@@ -10,6 +10,7 @@ import type { DemandDelegation } from '@agentmux/demand/delegations'
 import type { GoalPlan, GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { goalPlanState, projectGoalPlan } from '@agentmux/demand/goal-plan'
 import { goalTicketSigner } from '@agentmux/demand/goal-ticket-crypto'
+import { parseDemandDispatch } from '@agentmux/demand/dispatch'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { GoalDetail } from '../src/renderer/src/components/GoalDetail'
 import { goalExecutionRows } from '../src/renderer/src/components/GoalExecutionTimeline'
@@ -489,6 +490,79 @@ describe('Goal plan graph', () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(graph()!.querySelector(open)))
     expect(document.querySelector('.goal-timeline-fullscreen')).toBeNull()
     expect(graph()!.querySelector('.goal-execution-time__rows')?.getAttribute('style')).toContain('--goal-time-zoom: 2')
+  })
+
+  it('keeps the full-screen exit when the same Goal temporarily has no times', async () => {
+    const record = goal({ plan: plan(nodes), delegations: [attempt('api', { preparedAt: 60_000, linkedAt: 240_000 })] })
+    seed(record)
+    await dom.render(<GlobalBoardSurface />)
+    await act(async () => graph()!.querySelector<HTMLButtonElement>('[aria-label="Open timeline full screen"]')!.click())
+    await act(async () => seed(goal({ alignment: { ...alignment, confirmedAt: null } })))
+    const dialog = document.querySelector<HTMLElement>('.goal-timeline-fullscreen')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.textContent).toContain('No times recorded')
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Exit full screen"]')!.click())
+    await vi.waitFor(() => expect(document.activeElement).toBe(graph()!.querySelector('[data-goal-time-open]')))
+    await act(async () => seed(record))
+    expect(document.querySelector('.goal-timeline-fullscreen')).toBeNull()
+  })
+
+  it('carries an original approval read across full screen and retires a closed read', async () => {
+    const run = { runId: 'original-run' }
+    const inputKey = { kind: 'prompt' as const, expectedRun: run, agentSessionId: 'original-agent', submissionId: 'original-start' }
+    const at = 180_000, operationId = 'original-approval', requestId = 'original-permission'
+    const attribution = { kind: 'explicit-goal-selection' as const, goalId: 'goal', dispatchOperationId: 'original-start', inputKey,
+      actor: { kind: 'device' as const, id: 'review-console' }, at }
+    type Receipt = NonNullable<Awaited<ReturnType<typeof api.sessions.inspectInteraction>>>
+    const receipt: Receipt = {
+      operationId, agentSessionId: inputKey.agentSessionId, run, goalApproval: attribution, delivery: 'saved', nativeAdoption: 'unknown',
+      response: { kind: 'permission', requestId, decision: { outcome: 'selected', optionId: 'allow-once' } },
+      expectedRequest: { kind: 'permission', id: requestId, agentSessionId: inputKey.agentSessionId, title: 'Read original result',
+        options: [{ id: 'allow-once', kind: 'allow-once', label: 'Allow once' }], evidence: { source: 'acp', run, observedAt: at } }
+    }
+    const reads: Array<(result: Receipt) => void> = []
+    const inspect = vi.spyOn(api.sessions, 'inspectInteraction').mockImplementation(() => new Promise(resolve => reads.push(resolve)))
+    seed(goal({
+      plannedStartAt: 0, targetAt: 240_000,
+      dispatches: [parseDemandDispatch({
+        operationId: inputKey.submissionId, stage: 'confirmed', execution: 'finite',
+        target: { kind: 'space-member', source: { runtimeId: 'runtime', spaceId: 'space', regionId: 'region',
+          admission: { kind: 'creation', operationId: 'creation' } }, execution: { runtimeId: 'runtime', agentSessionId: inputKey.agentSessionId } },
+        runId: run.runId, prompt: 'Read the original result.', preparedAt: 60_000, submittedAt: 70_000,
+        receipt: { kind: 'core-input', inputKey, outcome: 'admitted', observedAt: 150_000 }
+      })],
+      approvalObservations: [{ operationId, requestId, attribution, decision: 'approved', delivery: 'unknown', nativeCompleted: false }]
+    }))
+    await dom.render(<GlobalBoardSurface />)
+    const point = '[data-goal-time-event="Linked permission response"]'
+    const open = '[aria-label="Open timeline full screen"]', close = '[aria-label="Exit full screen"]'
+    const original = '[aria-label="Original permission receipt"]'
+    const full = '.goal-timeline-fullscreen'
+    const detail = '.goal-execution-time__detail'
+    const click = async (selector: string) => { await act(async () => document.querySelector<HTMLButtonElement>(selector)!.click()) }
+    await click(point)
+    await click(detail + ' > button')
+    expect(inspect).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local', agentSessionId: inputKey.agentSessionId, run }, operationId)
+    await click(open)
+    expect(document.querySelector<HTMLButtonElement>(full + ' ' + detail + ' > button')?.disabled).toBe(true)
+    await act(async () => reads[0]!(receipt))
+    expect(document.querySelector(full + ' ' + original)?.textContent).toContain('Response saved')
+    await click(close)
+    expect(graph()!.querySelector(original)?.textContent).toContain(requestId)
+    expect(inspect).toHaveBeenCalledTimes(1)
+
+    await click(detail + ' .goal-execution-time__detail-heading button')
+    await click(point)
+    await click(detail + ' > button')
+    await click(detail + ' .goal-execution-time__detail-heading button')
+    await click(point)
+    await click(detail + ' > button')
+    await act(async () => reads[1]!(receipt))
+    expect(document.querySelector(original)).toBeNull()
+    expect(document.querySelector<HTMLButtonElement>(detail + ' > button')?.disabled).toBe(true)
+    await act(async () => reads[2]!(receipt))
+    expect(document.querySelector(original)?.textContent).toContain('Response saved')
+    inspect.mockRestore()
   })
 
   it('takes the reader to the original Supervisor rail with keyboard focus and keeps one original discussion action', async () => {
