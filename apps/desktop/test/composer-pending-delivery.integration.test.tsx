@@ -3,6 +3,7 @@ import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
+import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-document'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { messageDeliveryDiagnostics } from '../src/renderer/src/lib/message-delivery-diagnostics'
@@ -65,6 +66,49 @@ it('compacts the original queue row and explains a confirmed capacity failure on
   await pendingClick('.composer-pending__disclosure')
   expect(selectedCard().querySelector('.composer-pending__details')!.textContent).toContain('目标 Host 磁盘空间不足')
   expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('keeps diagnostic reading keys inside the original pending item in a detached document', async () => {
+  const frame = document.createElement('iframe')
+  document.body.append(frame)
+  try {
+    const detached = frame.contentDocument!
+    const send = vi.spyOn(useAppStore.getState(), 'sendQueuedAgentSteer').mockResolvedValue()
+    useAppStore.setState({ agentSteerQueues: { 'agent-1': [
+      { ...queued('first'), status: 'deferred', error: 'Original diagnostic' }, queued('second')
+    ] } })
+    await dom.render(<WorkbenchDocumentContext.Provider value={{ document: detached, window: null }}>
+      <AgentSessionComposer sessionId="agent-1" />
+    </WorkbenchDocumentContext.Provider>)
+    const queue = detached.querySelector<HTMLElement>('.composer-pending:not([hidden])')!
+    const first = queue.querySelector<HTMLElement>('[data-operation-id="first"]')!
+    const second = queue.querySelector<HTMLElement>('[data-operation-id="second"]')!
+    const disclosure = first.querySelector<HTMLButtonElement>('.composer-pending__disclosure')!
+    expect(disclosure.ownerDocument).toBe(detached)
+    await act(async () => disclosure.click())
+    const detail = first.querySelector<HTMLElement>('.composer-pending__details')!
+    expect(detail.textContent).toContain('Original diagnostic')
+    detail.tabIndex = 0
+    await act(async () => detail.focus())
+    const key = (target: HTMLElement, key: string) => act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+    })
+    for (const readingKey of ['ArrowDown', 'ArrowUp', 'Home', 'End']) await key(detail, readingKey)
+    expect(queue.dataset.operationId).toBe('first')
+    expect(detached.activeElement).toBe(detail)
+    await key(detail, 'Escape')
+    expect(detached.activeElement).toBe(disclosure)
+    expect(first.querySelector('.composer-pending__details')).toBeNull()
+    await act(async () => first.focus())
+    await key(first, 'ArrowDown')
+    expect(queue.dataset.operationId).toBe('second')
+    expect(detached.activeElement).toBe(second)
+    expect(send).not.toHaveBeenCalled()
+    expect(dom.draft()).toBe('Keep my draft')
+  } finally {
+    await dom.render(null)
+    frame.remove()
+  }
 })
 
 it('describes the earlier dispatch on an old Run independently of current terminal input', async () => {
