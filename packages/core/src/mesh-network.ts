@@ -6,10 +6,13 @@ import { parseRelayGatewayConfiguration, parseRelayMeshEndpoint, parseRelayMeshR
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { parseAgentMuxRelayInspection, type AgentMuxRelayGatewayObservation } from './public-rpc-relay-gateway.js'
+import { MESH_GROUP_METHODS, isMeshGroupMethod, parseMeshGroupParams, parseMeshGroupResult, parseMeshGroupTrust,
+  type MeshGroupParams, type MeshGroupResults, type MeshGroupTrust } from './mesh-group-rpc.js'
 import type { MeshConnectionGuidance } from './mesh-connection-guidance.js'
 
 /** Network roles do not grant Node publication, Runtime or device permissions. */
 export type MeshNetworkConfiguration = Pick<RelayMeshConfiguration, 'networkId' | 'members' | 'peers' | 'advertisedIngress'> & {
+  group?: MeshGroupTrust
   role: 'disabled' | 'participant' | 'gateway'
   endpointAccess: { allowedClientKeys: readonly string[] }
   publishers: readonly RelayPublisherGrant[]
@@ -35,15 +38,15 @@ export type MeshNetworkLink = { offer: ConnectionOffer; url: string; observation
   owner: MeshOwner; identity: MeshPublicIdentity; activeRevision: string; observedAt: number
   route: RelayMeshRoute; ingress: { endpoint: string; useTls: boolean }
 } }
-export const MESH_NETWORK_METHODS = { 'settings.mesh.inspect': 'short', 'settings.mesh.configure': 'long', 'mesh.inspect': 'short', 'mesh.link': 'short' } as const
+export const MESH_NETWORK_METHODS = { ...MESH_GROUP_METHODS, 'settings.mesh.inspect': 'short', 'settings.mesh.configure': 'long', 'mesh.inspect': 'short', 'mesh.link': 'short' } as const
 export type MeshNetworkMethod = keyof typeof MESH_NETWORK_METHODS
-export type MeshNetworkParams = {
+export type MeshNetworkParams = MeshGroupParams & {
   'settings.mesh.inspect': { target?: MeshOwnerTarget; operationId?: string; observationOnly?: true }
   'settings.mesh.configure': { target?: MeshOwnerTarget; expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration }
   'mesh.inspect': { target?: MeshOwnerTarget; peerId?: string }
   'mesh.link': { target?: MeshOwnerTarget; offer: ConnectionOffer; ingress?: ConnectionOffer['relay'] }
 }
-export type MeshNetworkResults = {
+export type MeshNetworkResults = MeshGroupResults & {
   'settings.mesh.inspect': MeshNetworkSettings
   'settings.mesh.configure': { settings: MeshNetworkSettings; diskDurability: 'confirmed' | 'unknown' }
   'mesh.inspect': MeshNetworkInspection
@@ -69,14 +72,16 @@ function identity(value: unknown): MeshPublicIdentity | null {
 function issue(value: unknown) { const p = rpcRecord(value, ['code', 'message']); return { code: rpcString(p.code, 'Mesh issue'), message: rpcString(p.message, 'Mesh issue detail') } }
 export function defaultMeshNetworkConfiguration(): MeshNetworkConfiguration { return { role: 'disabled', endpointAccess: { allowedClientKeys: [] }, networkId: 'default', members: [], peers: [], advertisedIngress: [], publishers: [] } }
 export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfiguration {
-  const p = rpcRecord(value, ['role', 'endpointAccess', 'networkId', 'members', 'peers', 'advertisedIngress', 'publishers', 'listen'])
+  const p = rpcRecord(value, ['role', 'endpointAccess', 'networkId', 'members', 'peers', 'advertisedIngress', 'publishers', 'listen', 'group'])
   if (p.role !== 'disabled' && p.role !== 'participant' && p.role !== 'gateway') invalid()
   const access = rpcRecord(p.endpointAccess, ['allowedClientKeys'])
   const allowedClientKeys = list(access.allowedClientKeys).map(value => { const key = rpcString(value, 'Original allowed device public key'), bytes = Buffer.from(key, 'base64'); if (bytes.length !== 32 || bytes.toString('base64') !== key) invalid(); return key })
   if (new Set(allowedClientKeys).size !== allowedClientKeys.length) invalid()
   const members = list(p.members).map(value => { const m = rpcRecord(value, ['peerId', 'publicKey']), publicKey = rpcString(m.publicKey, 'Mesh member public key'); if (relayMeshPeerId(publicKey) !== m.peerId) invalid(); return { peerId: rpcString(m.peerId, 'Mesh member'), publicKey } })
-  const pins = new Set(members.map(member => member.peerId)); if (pins.size !== members.length) invalid()
-  const peers = list(p.peers).map(value => { const peer = rpcRecord(value, ['peerId', 'endpoints']), peerId = rpcString(peer.peerId, 'Mesh peer'); if (!pins.has(peerId)) invalid(); return { peerId, endpoints: list(peer.endpoints).map(parseRelayMeshEndpoint) } })
+  const group = p.group === undefined ? undefined : parseMeshGroupTrust(p.group)
+  const pins = new Set(members.map(member => member.peerId))
+  if (pins.size !== members.length || group && members.length) invalid()
+  const peers = list(p.peers).map(value => { const peer = rpcRecord(value, ['peerId', 'endpoints']), peerId = rpcString(peer.peerId, 'Mesh peer'); if (group ? !/^[0-9a-f]{64}$/u.test(peerId) : !pins.has(peerId)) invalid(); return { peerId, endpoints: list(peer.endpoints).map(parseRelayMeshEndpoint) } })
   if (new Set(peers.map(peer => peer.peerId)).size !== peers.length) invalid()
   const advertisedIngress = p.advertisedIngress === undefined ? [] : list(p.advertisedIngress).map(parseRelayMeshEndpoint)
   const publishers = parseRelayGatewayConfiguration({ port: 0, publishers: p.publishers }).publishers
@@ -89,16 +94,18 @@ export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfig
     listen = { host, port, ...(tls ? { tls } : {}) }
   }
   if (p.role !== 'gateway' && advertisedIngress.length) invalid()
-  return { role: p.role as MeshNetworkConfiguration['role'], endpointAccess: { allowedClientKeys }, networkId: rpcString(p.networkId, 'Mesh network'), members, peers, advertisedIngress, publishers, ...(listen ? { listen } : {}) }
+  return { role: p.role as MeshNetworkConfiguration['role'], endpointAccess: { allowedClientKeys }, networkId: rpcString(p.networkId, 'Mesh network'), members, peers, advertisedIngress, publishers, ...(listen ? { listen } : {}), ...(group ? { group } : {}) }
 }
 export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, value: unknown): MeshNetworkParams[M] {
-  const p = rpcRecord(value, ['target', ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : ['peerId'])])
+  const groupFields = ['target', 'operationId', 'peerId', 'expectedRevision', 'configuration', 'invitation', 'validUntil', 'networkId', 'runtimeId', 'serverId', 'daemonPublicKeyB64']
+  const p = rpcRecord(value, isMeshGroupMethod(method) ? groupFields : ['target', ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : ['peerId'])])
   let target: MeshOwnerTarget | undefined
   if (p.target !== undefined) {
     const route = rpcRecord(p.target, ['hostId', 'expectedRuntimeId', 'expectedOwnerInstanceId'])
     target = { hostId: rpcString(route.hostId, 'Exact saved Mesh Host'), expectedRuntimeId: rpcString(route.expectedRuntimeId, 'Expected original Mesh Runtime'),
       ...(route.expectedOwnerInstanceId === undefined ? {} : { expectedOwnerInstanceId: rpcString(route.expectedOwnerInstanceId, 'Expected Mesh Core instance') }) }
   }
+  if (isMeshGroupMethod(method)) return parseMeshGroupParams(method, p, target) as MeshNetworkParams[M]
   const selected = target ? { target } : {}
   if (method === 'settings.mesh.configure') return { ...selected, expectedRevision: rpcString(p.expectedRevision, 'Original Mesh revision'), operationId: rpcString(p.operationId, 'Original Mesh save'), configuration: parseMeshNetworkConfiguration(p.configuration) } as MeshNetworkParams[M]
   if (method === 'settings.mesh.inspect') {
@@ -127,6 +134,7 @@ export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, v
       if (input.target && (result.runtimeId !== input.target.expectedRuntimeId || input.target.expectedOwnerInstanceId && result.ownerInstanceId !== input.target.expectedOwnerInstanceId) || expectedOwner && (result.runtimeId !== expectedOwner.runtimeId || result.ownerInstanceId !== expectedOwner.ownerInstanceId)) invalid()
       return result
     }
+    if (isMeshGroupMethod(method)) return parseMeshGroupResult(method, value, input as MeshGroupParams[typeof method], originalOwner) as MeshNetworkResults[M]
     if (method === 'settings.mesh.inspect' || method === 'settings.mesh.configure') {
       const outer = method === 'settings.mesh.configure' ? rpcRecord(value, ['settings', 'diskDurability']) : null
       const result = settings(outer ? outer.settings : value), expected = input as MeshNetworkParams['settings.mesh.inspect'] & Partial<MeshNetworkParams['settings.mesh.configure']>

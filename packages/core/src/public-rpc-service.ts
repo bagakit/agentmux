@@ -2487,7 +2487,7 @@ export class AgentMuxRpcService {
       try { input = parseMeshNetworkParams(meshMethod, params) } catch (error) { if (meshMethod === 'settings.mesh.configure') throw meshConfigurationNotApplied(error); throw error }
       const current = async () => {
         const caller = await this.authenticated(context, true)
-        if (meshMethod.startsWith('settings.mesh.') || input.target && input.target.hostId !== 'local') {
+        if (meshMethod.startsWith('settings.mesh.') || meshMethod.startsWith('mesh.group.') || input.target && input.target.hostId !== 'local') {
           if (caller && caller.hostId !== 'local' || context.principal?.kind !== 'user' || !context.principal.id.trim() || context.routeDelegation) throw new AgentMuxError('Mesh settings require the original user operator transport and verified local caller.', 'CONTROL_PERMISSION_DENIED')
         } else if (context.routeDelegation || !context.principal || !['user', 'device'].includes(context.principal.kind)) throw new AgentMuxError('Mesh observations require the original authenticated user or device.', 'CONTROL_PERMISSION_DENIED')
         context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)

@@ -44,7 +44,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
   }
   const createCarrier = (): Carrier => {
     const socket = (options.createWebSocket ?? (url => new WebSocket(url)))(buildRelayWebSocketUrl({
-      endpoint: offer.relay.endpoint, useTls: offer.relay.useTls, serverId: offer.serverId, role: 'client'
+      endpoint: offer.relay.endpoint, useTls: offer.relay.useTls, serverId: offer.serverId, role: 'client', ...(offer.originPeerId ? { originPeerId: offer.originPeerId } : {})
     }))
     socket.binaryType = 'arraybuffer'
     const carrier: Carrier = { socket, ready: false, closed: false, sendRequest: () => {

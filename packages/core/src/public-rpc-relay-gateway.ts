@@ -7,10 +7,13 @@ import { createServer, type Server } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import { isAbsolute } from 'node:path'
 import type { Socket } from 'node:net'
-import { createRelayGateway, parseRelayGatewayConfiguration, parseRelayMeshConfiguration, type RelayPublisherGrant, hashPublisherToken } from '@agentmux/relay/gateway'
+import { createRelayGateway, parseRelayGatewayConfiguration, parseRelayMeshConfiguration, type RelayPublisherGrant, type RelayMeshDirectory, type RelayMeshIdentity, type MeshAdmissionDestination, hashPublisherToken, requestMeshAdmission } from '@agentmux/relay/gateway'
 import { AgentMuxError } from './errors.js'
 import { connectionOfferUrl, parseConnectionOffer } from '@agentmux/relay/offer'
 import { isDeepStrictEqual } from 'node:util'
+import { acquireMeshPeerOwner } from './mesh-peer-owner.js'
+import { MeshGroupStore, type MeshGroupAuthority } from './mesh-group-store.js'
+import { isMeshGroupMethod, type MeshGroupInspection, type MeshGroupMethod, type MeshGroupParams, type MeshGroupResults } from './mesh-group-rpc.js'
 import { MeshNetworkState } from './mesh-network-state.js'
 import { parseMeshNetworkResult, type MeshNetworkConfiguration, type MeshNetworkInspection, type MeshNetworkMethod, type MeshNetworkParams, type MeshNetworkPort, type MeshNetworkResults, type MeshOwner, type MeshApplyObservation, type MeshEndpointObservation } from './mesh-network.js'
 import { explainMeshApplyIssue, explainMeshDialFailure, unobservedMeshDial } from './mesh-connection-guidance.js'
@@ -87,7 +90,11 @@ export class CoreRelayGateway implements MeshNetworkPort {
   private desiredRevision: string | null = null
   private activeRevision: string | null = null
   private activeConfiguration: MeshNetworkConfiguration | undefined
-  private activeMesh: import('@agentmux/relay/gateway').RelayMeshConfiguration | undefined
+  private peerOwner: Awaited<ReturnType<typeof acquireMeshPeerOwner>> | undefined
+  private activeIdentity: RelayMeshIdentity | undefined
+  private joinFlight: { operationId: string; promise: Promise<import('./mesh-group-rpc.js').MeshGroupJoinResult> } | undefined
+  private joinTimer: NodeJS.Timeout | undefined
+  private readonly groups: MeshGroupStore | undefined
   private endpointObservation: MeshEndpointObservation
   private endpointOpening: ReturnType<AgentMuxMeshEndpointSource> | undefined
   private endpointValue: Awaited<ReturnType<AgentMuxMeshEndpointSource>> | undefined
@@ -101,17 +108,23 @@ export class CoreRelayGateway implements MeshNetworkPort {
   constructor(private readonly source: AgentMuxRelayGatewaySource | undefined, private readonly meshState?: { directory: string; owner: MeshOwner; write?: typeof import('./durable-write.js').durableWriteFile }, private readonly localEndpoint?: { source: AgentMuxMeshEndpointSource; server: Pick<AgentMuxControlServer, 'openAuthenticatedFrames'> }, private readonly nodeProfile?: () => Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>) {
     this.state = { state: source === undefined ? 'disabled' : 'starting' }
     this.endpointObservation = { state: localEndpoint ? 'unavailable' : 'not-provided', ...(localEndpoint ? { issue: { code: 'MESH_ENDPOINT_DISABLED', message: 'Enable this original Host endpoint through explicit Mesh settings and allowed device keys.' } } : {}) }
+    if (meshState) this.groups = new MeshGroupStore(meshState.directory, meshState.owner.runtimeId)
     if (meshState) this.settings = new MeshNetworkState({ ...meshState, signal: this.shutdown.signal, validate: async config => {
       if (config.role !== 'disabled') {
         await this.settings!.initializeIdentity()
         const identity = this.settings!.publicIdentity()!
-        if (!config.members.some(member => member.peerId === identity.peerId && member.publicKey === identity.publicKey) || config.peers.some(peer => peer.peerId === identity.peerId)) throw new AgentMuxError('This Mesh configuration must pin its original local network identity.', 'MESH_IDENTITY_MISMATCH')
-        if (this.activeConfiguration?.role !== 'disabled' && this.activeConfiguration && this.activeConfiguration.networkId !== config.networkId) throw new AgentMuxError('A live network identity cannot change its network domain. Its current paths and Core remain available.', 'MESH_DOMAIN_MISMATCH')
+        const group = this.groupAuthority(config)
+        const members = group ? this.groups!.readDirectory(group).members : config.members
+        if (!members.some(member => member.peerId === identity.peerId && member.publicKey === identity.publicKey) || config.peers.some(peer => peer.peerId === identity.peerId)) throw new AgentMuxError('This Mesh configuration must pin its original local network identity.', 'MESH_IDENTITY_MISMATCH')
+        if (group && config.role === 'gateway' && identity.publicKey !== group.authorityPublicKey && !config.group?.issuer)
+          throw new AgentMuxError('An approved group gateway needs the original management ingress.', 'MESH_GROUP_ISSUER_UNAVAILABLE')
+        if (this.activeConfiguration?.role !== 'disabled' && this.activeConfiguration &&
+            (this.activeConfiguration.networkId !== config.networkId || this.activeConfiguration.group?.authorityPublicKey !== config.group?.authorityPublicKey)) throw new AgentMuxError('A live network identity cannot change its network domain. Its current paths and Core remain available.', 'MESH_DOMAIN_MISMATCH')
       }
     }, adopt: state => this.adopt(state) })
   }
   localPeer(): { networkId: string; peerId: string } | undefined {
-    return this.activeMesh && { networkId: this.activeMesh.networkId, peerId: this.activeMesh.identity.peerId }
+    return this.activeConfiguration && this.activeIdentity && { networkId: this.activeConfiguration.networkId, peerId: this.activeIdentity.peerId }
   }
   inspect(): AgentMuxRelayInspection { return { gateway: structuredClone(this.state) } }
   start(shared?: { server: Server; tls: boolean }): void {
@@ -134,6 +147,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
           if (desired.confirmed) this.adopt(desired)
           else this.applyState = { state: 'unavailable', issue: { code: 'MESH_SAVE_UNCONFIRMED', message: 'The original Mesh save is unconfirmed. Inspect that original operation; no network setting was replayed.' } }
         }
+        this.scheduleGroupJoin()
       } catch {
         if (!this.shutdown.signal.aborted) this.applyState = { state: 'unavailable', issue: { code: 'MESH_SETTINGS_UNAVAILABLE', message: 'The original Mesh settings are unreadable. Preserve their file; other Core capabilities remain available.' } }
       }
@@ -192,7 +206,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     const config = configuration(source)
     const next = await this.listener(config.listen, config.listen ?? 'borrowed')
     if (this.shutdown.signal.aborted || this.desiredRevision !== null) { if (next.owned) next.server.close(() => {}); return }
-    this.runtime = createRelayGateway({ publishers: config.publishers }, this.nodeProfile)
+    this.runtime = createRelayGateway({ publishers: config.publishers }, this.nodeProfile, this.groupPorts)
     this.installListener(next); this.sourceKind = 'static'
   }
   private adopt(state: { revision: string; configuration: MeshNetworkConfiguration }) {
@@ -203,9 +217,11 @@ export class CoreRelayGateway implements MeshNetworkPort {
       await this.startup
       if (this.shutdown.signal.aborted || this.activeRevision === state.revision) return
       try { await this.apply(state) }
-      catch {
+      catch (error) {
         // Retain the previously active runtime on optional apply failure.
-        if (!this.shutdown.signal.aborted) this.applyState = { state: 'unavailable', issue: { code: 'MESH_APPLY_UNAVAILABLE', message: 'The saved Mesh revision could not be applied. The prior active listener, network paths and Core remain available; inspect the original settings.' } }
+        const issue = error instanceof AgentMuxError && error.code?.startsWith('MESH_PEER_OWNER_') ? { code: error.code, message: error.message } :
+          { code: 'MESH_APPLY_UNAVAILABLE', message: 'The saved Mesh revision could not be applied. The prior active listener, network paths and Core remain available; inspect the original settings.' }
+        if (!this.shutdown.signal.aborted) this.applyState = { state: 'unavailable', issue }
       }
     })
     void this.application.catch(() => {})
@@ -245,40 +261,50 @@ export class CoreRelayGateway implements MeshNetworkPort {
   }
   private async apply(state: { revision: string; configuration: MeshNetworkConfiguration }) {
     const config = state.configuration
-    let mesh: import('@agentmux/relay/gateway').RelayMeshConfiguration | undefined
-    if (config.role !== 'disabled') mesh = parseRelayMeshConfiguration({ networkId: config.networkId, identity: await this.settings!.reserveEpoch(), members: config.members, peers: config.peers, advertisedIngress: config.advertisedIngress })
-    this.shutdown.signal.throwIfAborted()
-    // Network forwarding never waits for the optional original RPC identity.
-    const endpoint = config.role !== 'disabled' ? this.endpointValue : undefined
-    const publishers = [...config.publishers]
-    if (endpoint && publishers.some(p => p.serverId === endpoint.serverId)) throw new AgentMuxError('Public gateway admission cannot replace the original local endpoint publisher.', 'MESH_ENDPOINT_COLLISION')
-    if (endpoint) publishers.push({ serverId: endpoint.serverId, tokenHash: hashPublisherToken(this.endpointToken) })
-    let binding: Parameters<CoreRelayGateway['listener']>[0]
-    if (config.listen) {
-      let tls: { key: string; cert: string } | undefined
-      if (config.listen.tls) {
-        const [key, cert] = await Promise.all([readFile(config.listen.tls.keyPath, { encoding: 'utf8', signal: this.shutdown.signal }), readFile(config.listen.tls.certPath, { encoding: 'utf8', signal: this.shutdown.signal })]); tls = { key, cert }
-      }
-      binding = { host: config.listen.host, port: config.listen.port, ...(tls ? { tls } : {}) }
-    }
-    const next = config.role === 'gateway' ? await this.listener(binding, config.listen ?? 'borrowed') : undefined
+    const group = this.groupAuthority(config)
+    const local = config.role === 'disabled' ? null : this.settings!.publicIdentity()
+    const lease = group && local && !this.peerOwner ? await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, local.peerId) : undefined
     try {
+      const identity = config.role === 'disabled' ? undefined : await this.settings!.reserveEpoch()
       this.shutdown.signal.throwIfAborted()
-      if (this.runtime) await this.runtime.configure({ publishers, ...(mesh ? { mesh } : {}) })
-      else this.runtime = createRelayGateway({ publishers, ...(mesh ? { mesh } : {}) }, this.nodeProfile)
-      this.shutdown.signal.throwIfAborted()
-      this.installListener(next)
-      this.allowedDeviceKeys = new Set(config.endpointAccess.allowedClientKeys)
-      for (const reader of this.endpointReaders) if (!this.allowedDeviceKeys.has(reader.publicKey)) reader.controller.abort()
-      if (config.role === 'disabled' && this.endpointPublisher) { await this.endpointPublisher.stop(); this.endpointPublisher = undefined }
-      if (config.role === 'disabled' && this.localEndpoint) this.endpointObservation = { state: 'unavailable', issue: { code: 'MESH_ENDPOINT_DISABLED', message: 'This original Core Mesh endpoint is disabled; Sessions remain retained.' } }
-      this.shutdown.signal.throwIfAborted()
-      this.activeMesh = mesh
-      this.activeRevision = state.revision; this.activeConfiguration = structuredClone(config); this.sourceKind = 'managed'
-      this.applyState = { state: config.role === 'disabled' ? 'disabled' : 'active' }
-      if (config.role !== 'disabled') this.refreshNodeProfile()
-      if (config.role !== 'disabled' && this.localEndpoint) this.scheduleEndpoint(state.revision)
-    } catch (error) { if (next?.owned && next.server !== this.activeListener?.server) { next.server.close(() => {}); this.listeners.delete(next.server) }; throw error }
+      // Network forwarding never waits for the optional original RPC identity.
+      const endpoint = config.role !== 'disabled' ? this.endpointValue : undefined
+      const publishers = [...config.publishers]
+      if (endpoint && publishers.some(p => p.serverId === endpoint.serverId)) throw new AgentMuxError('Public gateway admission cannot replace the original local endpoint publisher.', 'MESH_ENDPOINT_COLLISION')
+      if (endpoint) publishers.push({ serverId: endpoint.serverId, tokenHash: hashPublisherToken(this.endpointToken) })
+      let binding: Parameters<CoreRelayGateway['listener']>[0]
+      if (config.listen) {
+        let tls: { key: string; cert: string } | undefined
+        if (config.listen.tls) {
+          const [key, cert] = await Promise.all([readFile(config.listen.tls.keyPath, { encoding: 'utf8', signal: this.shutdown.signal }), readFile(config.listen.tls.certPath, { encoding: 'utf8', signal: this.shutdown.signal })]); tls = { key, cert }
+        }
+        binding = { host: config.listen.host, port: config.listen.port, ...(tls ? { tls } : {}) }
+      }
+      const next = config.role === 'gateway' ? await this.listener(binding, config.listen ?? 'borrowed') : undefined
+      try {
+        this.shutdown.signal.throwIfAborted()
+        const membership = group ? { authorityPublicKey: group.authorityPublicKey,
+          directory: this.groups!.readDirectory(group), acceptMembers: config.role === 'gateway' } : undefined
+        const mesh = identity && parseRelayMeshConfiguration({ networkId: config.networkId, identity, members: config.members, peers: config.peers,
+          advertisedIngress: config.advertisedIngress, ...(membership ? { membership } : {}) })
+        if (this.runtime) await this.runtime.configure({ publishers, ...(mesh ? { mesh } : {}) })
+        else this.runtime = createRelayGateway({ publishers, ...(mesh ? { mesh } : {}) }, this.nodeProfile, this.groupPorts)
+        this.shutdown.signal.throwIfAborted()
+        this.installListener(next)
+        this.allowedDeviceKeys = new Set(config.endpointAccess.allowedClientKeys)
+        for (const reader of this.endpointReaders) if (!this.allowedDeviceKeys.has(reader.publicKey)) reader.controller.abort()
+        if (config.role === 'disabled' && this.endpointPublisher) { await this.endpointPublisher.stop(); this.endpointPublisher = undefined }
+        if (config.role === 'disabled' && this.localEndpoint) this.endpointObservation = { state: 'unavailable', issue: { code: 'MESH_ENDPOINT_DISABLED', message: 'This original Core Mesh endpoint is disabled; Sessions remain retained.' } }
+        this.shutdown.signal.throwIfAborted()
+        this.activeIdentity = identity
+        if (lease) this.peerOwner = lease
+        if (!group && this.peerOwner) { await this.peerOwner.close(); this.peerOwner = undefined }
+        this.activeRevision = state.revision; this.activeConfiguration = structuredClone(config); this.sourceKind = 'managed'
+        this.applyState = { state: config.role === 'disabled' ? 'disabled' : 'active' }
+        if (config.role !== 'disabled') this.refreshNodeProfile()
+        if (config.role !== 'disabled' && this.localEndpoint) this.scheduleEndpoint(state.revision)
+      } catch (error) { if (next?.owned && next.server !== this.activeListener?.server) { next.server.close(() => {}); this.listeners.delete(next.server) }; throw error }
+    } finally { if (lease && lease !== this.peerOwner) await lease.close() }
   }
   private scheduleEndpoint(revision: string): void {
     void this.endpoint().then(value => {
@@ -290,8 +316,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
         if (config.role === 'disabled') return
         if (config.publishers.some(p => p.serverId === value.serverId)) throw new AgentMuxError('Public gateway admission cannot replace the original local endpoint publisher.', 'MESH_ENDPOINT_COLLISION')
         const publishers = [...config.publishers, { serverId: value.serverId, tokenHash: hashPublisherToken(this.endpointToken) }]
-        // Reuse the exact active network identity/epoch, not another Mesh owner.
-        await this.runtime!.configure({ publishers, ...(this.activeMesh ? { mesh: this.activeMesh } : {}) })
+        this.runtime!.configurePublishers(publishers)
         this.endpointListener ??= await this.listener({ host: '127.0.0.1', port: 0 }, 'private-original-endpoint')
         this.shutdown.signal.throwIfAborted()
         this.endpointAttachment ??= this.runtime!.attach(this.endpointListener.server)
@@ -305,8 +330,11 @@ export class CoreRelayGateway implements MeshNetworkPort {
 
   private inspection(peerId?: string): MeshNetworkInspection {
     if (!this.meshState) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
-    const network = this.runtime?.inspectMesh() ?? null, configuredOrigins = this.activeConfiguration?.role !== 'disabled' ? this.activeConfiguration?.members.length ?? 0 : 0
-    const observedOrigins = network?.records.filter(record => this.activeConfiguration?.members.some(member => member.peerId === record.originPeerId)).length ?? 0
+    const network = this.runtime?.inspectMesh() ?? null
+    const members = this.runtime?.groupDirectory()?.members ?? this.activeConfiguration?.members ?? []
+    const configuredOrigins = this.activeConfiguration?.role === 'disabled' ? 0 : members.length
+    const pins = new Set(members.map(member => member.peerId))
+    const observedOrigins = network?.records.filter(record => pins.has(record.originPeerId)).length ?? 0
     let peerDial: MeshNetworkInspection['peerDial']
     if (peerId) {
       const lastFailure = this.runtime?.inspectMeshDialFailure(peerId) ?? null
@@ -317,11 +345,203 @@ export class CoreRelayGateway implements MeshNetworkPort {
     }
     return { owner: this.meshState.owner, identity: this.settings?.publicIdentity() ?? null, desiredRevision: this.desiredRevision, activeRevision: this.activeRevision, source: this.sourceKind, apply: structuredClone(this.applyState), gateway: structuredClone(this.state), network, endpoint: structuredClone(this.endpointObservation), observedAt: Date.now(), coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins }, ...(peerDial ? { peerDial } : {}) }
   }
+  private groupAuthority(config?: MeshNetworkConfiguration): MeshGroupAuthority | undefined {
+    return config?.group && config.role !== 'disabled' ?
+      { networkId: config.networkId, authorityPublicKey: config.group.authorityPublicKey } : undefined
+  }
+
+  private readonly groupPorts = {
+    adoptDirectory: async (directory: RelayMeshDirectory) => {
+      this.shutdown.signal.throwIfAborted()
+      const group = this.groupAuthority(this.activeConfiguration)
+      if (!group) throw new AgentMuxError('The original group is unavailable.', 'MESH_GROUP_UNAVAILABLE')
+      this.groups!.adopt(group, directory)
+      this.scheduleGroupJoin(directory.validUntil)
+    },
+    admission: () => this.admission(),
+    publisherEndpoint: (serverId: string) => this.endpointValue?.serverId === serverId && this.meshState ?
+      { runtimeId: this.meshState.owner.runtimeId, daemonPublicKeyB64: exportPublicKey(this.endpointValue.keyPair.publicKey) } : undefined,
+  }
+
+  private admission(): MeshAdmissionDestination | undefined {
+    const config = this.activeConfiguration, authority = this.activeIdentity, group = this.groupAuthority(config)
+    if (!authority || !group || config?.role !== 'gateway' || this.shutdown.signal.aborted) return undefined
+    const origin = { ...group, identity: authority,
+      current: () => !this.shutdown.signal.aborted && this.activeConfiguration === config && this.activeIdentity === authority }
+    if (authority.publicKey !== group.authorityPublicKey)
+      return config.group!.issuer && { ...origin, issuer: config.group!.issuer }
+    return { ...origin, receive: request => {
+      this.shutdown.signal.throwIfAborted()
+      if (!origin.current())
+        throw new AgentMuxError('The original management Core changed its active settings.', 'MESH_GROUP_UNAVAILABLE')
+      return this.groups!.receive(group, authority, request)
+    } }
+  }
+
+  private groupInspection(config: MeshNetworkConfiguration, directory?: RelayMeshDirectory): MeshGroupInspection {
+    const group = this.groupAuthority(config), identity = this.settings!.publicIdentity()
+    const issuer = identity?.publicKey === group?.authorityPublicKey
+    const original = this.groups!.localJoin()
+    return { owner: this.meshState!.owner, identity, group: group ?
+      { authorityPublicKey: group.authorityPublicKey, directory: directory ?? this.groups!.readDirectory(group),
+        issuer, pending: issuer ? this.groups!.applicants('pending') : [], approved: issuer ? this.groups!.applicants('approved') : [] } : null,
+      ...(original ? { localJoin: { operationId: original.input.operationId, networkId: original.input.configuration.networkId,
+        status: original.outcome } } : {}) }
+  }
+
+  private joinGroup(
+    args: MeshGroupParams['mesh.group.join'], group: MeshGroupAuthority, identity: RelayMeshIdentity,
+    saved: MeshNetworkResults['settings.mesh.inspect'], existing: MeshGroupAuthority | undefined, current: () => Promise<void>,
+  ) {
+    const flight = this.joinFlight
+    if (flight) {
+      if (flight.operationId === args.operationId) return flight.promise
+      throw new AgentMuxError('The original local admission is in progress.', 'MESH_GROUP_OPERATION_MISMATCH')
+    }
+    const promise: Promise<import('./mesh-group-rpc.js').MeshGroupJoinResult> = (async () => {
+        const previous = this.groups!.localJoin()
+        if (previous && previous.input.operationId !== args.operationId)
+          throw new AgentMuxError('Preserve the pending original group admission.', 'MESH_GROUP_OPERATION_MISMATCH')
+        if (!previous) this.groups!.rememberJoin(args, 'pending')
+        const receipt = await requestMeshAdmission(args.invitation.entry, group.networkId, args.operationId,
+          group.authorityPublicKey, args.invitation.entryPeerId, identity, this.shutdown.signal).catch(() => {
+          throw new AgentMuxError('The management Core has not confirmed this original admission. Preserve the operation ID and check from a reachable entry.', 'MESH_GROUP_ADMISSION_UNCONFIRMED')
+        })
+        const response = { owner: this.meshState!.owner, receipt }
+        if (!receipt.directory || receipt.directory.validUntil <= Date.now()) {
+          await current()
+          this.shutdown.signal.throwIfAborted()
+          this.groups!.rememberJoin(args, receipt.state)
+          return { ...response, configuration: 'unchanged' }
+        }
+        if (!receipt.directory.members.some(member => member.peerId === args.invitation.entryPeerId))
+          throw new AgentMuxError('The invited entry is absent from the current confirmed group.', 'MESH_GROUP_ENTRY_UNCONFIRMED')
+        await current()
+        this.shutdown.signal.throwIfAborted()
+        this.groups!.adopt(group, receipt.directory)
+        if (existing && saved.operation?.operationId === args.operationId) {
+          if (this.activeConfiguration?.group && this.runtime?.groupDirectory()) this.runtime.updateGroupDirectory(receipt.directory)
+          if (saved.operation.status === 'unknown') await this.settings!.inspect(args.operationId, current)
+          const configuration = await this.settings!.inspect(args.operationId, current, true).then(state => state.operation!.status)
+          this.groups!.rememberJoin(args, configuration === 'confirmed' ? 'approved' : 'pending')
+          return { ...response, configuration }
+        }
+        const issuer = args.configuration.role === 'gateway' ? args.invitation.issuer : undefined
+        const result = await this.settings!.configure({ expectedRevision: args.expectedRevision, operationId: args.operationId,
+          configuration: { ...args.configuration, group: { authorityPublicKey: group.authorityPublicKey, ...(issuer ? { issuer } : {}) },
+            peers: [{ peerId: args.invitation.entryPeerId, endpoints: [args.invitation.entry] }] } }, current)
+        this.groups!.rememberJoin(args, result.diskDurability === 'confirmed' ? 'approved' : 'pending')
+        return { ...response, configuration: result.diskDurability }
+    })()
+    this.joinFlight = { operationId: args.operationId, promise }
+    const finish = () => {
+      this.joinFlight = undefined
+      this.scheduleGroupJoin()
+    }
+    void promise.then(finish, finish)
+    return promise
+  }
+
+  private scheduleGroupJoin(validUntil?: number): void {
+    clearTimeout(this.joinTimer)
+    if (this.shutdown.signal.aborted || this.joinFlight) return
+    try {
+      const original = this.groups?.localJoin()
+      if (!original || original.outcome === 'revoked') return
+      const expires = validUntil ?? this.runtime?.groupDirectory()?.validUntil
+      const duration = original.outcome === 'pending' || expires === undefined ? 5000 :
+        Math.max(5000, Math.min(expires - Date.now(), 2_147_483_647))
+      this.joinTimer = setTimeout(() => {
+        const live = this.runtime?.groupDirectory()
+        if (original.outcome === 'approved' && live && live.validUntil > Date.now()) {
+          this.scheduleGroupJoin(live.validUntil)
+          return
+        }
+        const current = async () => { this.shutdown.signal.throwIfAborted() }
+        void this.callGroup('mesh.group.join', original.input, current).catch(() => this.scheduleGroupJoin())
+      }, duration).unref()
+    } catch { /* The owning public group read reports unavailable storage; healthy Core remains available. */ }
+  }
+
+  private async callGroup(method: MeshGroupMethod, input: MeshGroupParams[MeshGroupMethod],
+    current: () => Promise<void>): Promise<MeshGroupResults[MeshGroupMethod]> {
+    this.shutdown.signal.throwIfAborted()
+    if (method === 'mesh.group.link') {
+      const target = input as MeshGroupParams['mesh.group.link']
+      const route = this.runtime?.resolvePublisher(target.serverId, target.peerId), group = this.groupAuthority(this.activeConfiguration)
+      const endpoint = this.endpointObservation
+      const ingress = endpoint.state === 'available' ? endpoint.offer.relay : undefined
+      const identity = this.settings!.publicIdentity()
+      if (group?.networkId !== target.networkId || !route || route.endpoint?.runtimeId !== target.runtimeId ||
+          route.endpoint?.daemonPublicKeyB64 !== target.daemonPublicKeyB64 || !ingress || !identity || !this.activeRevision ||
+          (this.runtime?.groupDirectory()?.validUntil ?? 0) <= Date.now())
+        throw new AgentMuxError('The original signed group endpoint has no confirmed local path or its identity changed.', 'MESH_LINK_UNAVAILABLE')
+      const offer = parseConnectionOffer({ v: 2, relay: ingress, serverId: route.serverId,
+        originPeerId: route.originPeerId, daemonPublicKeyB64: route.endpoint.daemonPublicKeyB64 })
+      const url = connectionOfferUrl(`${ingress.useTls ? 'https' : 'http'}://${ingress.endpoint}/`, offer)
+      return { offer, url, observation: { owner: this.meshState!.owner, identity, activeRevision: this.activeRevision,
+        observedAt: Date.now(), route, ingress } }
+    }
+    const saved = await this.settings!.inspect(undefined, current, true)
+    if (method === 'mesh.group.inspect') return this.groupInspection(saved.configuration)
+    const identity = await this.settings!.reserveEpoch()
+    await current()
+    this.shutdown.signal.throwIfAborted()
+
+    if (method === 'mesh.group.create' || method === 'mesh.group.join') {
+      const args = input as MeshGroupParams['mesh.group.create'] | MeshGroupParams['mesh.group.join']
+      const existing = this.groupAuthority(saved.configuration)
+      const group = { networkId: args.configuration.networkId,
+        authorityPublicKey: 'invitation' in args ? args.invitation.authorityPublicKey : identity.publicKey }
+      if (saved.configuration.role !== 'disabled' && (!existing || !isDeepStrictEqual(group, existing)))
+        throw new AgentMuxError('The current original network is already configured. Group conversion requires its own approval.', 'MESH_GROUP_MISMATCH')
+      if (saved.revision !== args.expectedRevision && saved.operation?.operationId !== args.operationId)
+        throw new AgentMuxError('Mesh settings changed. Inspect the original settings revision or operation before continuing.', 'MESH_REVISION_CHANGED')
+
+      if ('invitation' in args) return this.joinGroup(args, group, identity, saved, existing, current)
+      if (args.validUntil <= Date.now())
+        throw new AgentMuxError('The original signed directory validity must extend into the future.', 'MESH_GROUP_VALIDITY_CHANGED')
+      const candidate = existing ? undefined : await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, identity.peerId)
+      try {
+        await current()
+        this.shutdown.signal.throwIfAborted()
+        const directory = existing ? this.groups!.readDirectory(group) : this.groups!.create(group, identity, args.validUntil)
+        if (candidate) this.peerOwner = candidate
+        const result = await this.settings!.configure({ expectedRevision: args.expectedRevision, operationId: args.operationId,
+          configuration: { ...args.configuration, group: { authorityPublicKey: identity.publicKey } } }, current)
+        if (result.diskDurability !== 'confirmed')
+          throw new AgentMuxError('The original group setting is unconfirmed. Inspect its original Mesh operation.', 'MESH_GROUP_CONFIGURATION_UNCONFIRMED')
+        return this.groupInspection(result.settings.configuration, directory)
+      } catch (error) {
+        if (candidate) { if (this.peerOwner === candidate) this.peerOwner = undefined; await candidate.close() }
+        throw error
+      }
+    }
+
+    const group = this.groupAuthority(saved.configuration)
+    if (!group || group.authorityPublicKey !== identity.publicKey || !this.peerOwner ||
+        !isDeepStrictEqual(this.groupAuthority(this.activeConfiguration), group))
+      throw new AgentMuxError('Only the active original management Core can change the group directory.', 'MESH_GROUP_ISSUER_REQUIRED')
+    let directory: RelayMeshDirectory
+    if (method === 'mesh.group.renew') {
+      const { validUntil } = input as MeshGroupParams['mesh.group.renew']
+      if (validUntil <= Date.now())
+        throw new AgentMuxError('The original signed directory validity must extend into the future.', 'MESH_GROUP_VALIDITY_CHANGED')
+      directory = this.groups!.renew(group, identity, validUntil)
+    } else {
+      const { operationId, peerId } = input as MeshGroupParams['mesh.group.approve']
+      directory = this.groups!.decide(group, identity, operationId, peerId, method === 'mesh.group.approve' ? 'approved' : 'revoked')
+    }
+    if (this.activeConfiguration?.group && this.runtime?.groupDirectory()) this.runtime.updateGroupDirectory(directory)
+    return this.groupInspection(saved.configuration, directory)
+  }
+
   async call<M extends MeshNetworkMethod>(method: M, input: MeshNetworkParams[M], current: () => Promise<void> = async () => {}): Promise<MeshNetworkResults[M]> {
     if (!this.settings) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
     await current()
     let result: unknown
-    if (method === 'settings.mesh.inspect') {
+    if (isMeshGroupMethod(method)) result = await this.callGroup(method, input as MeshGroupParams[typeof method], current)
+    else if (method === 'settings.mesh.inspect') {
       const { operationId, observationOnly } = input as MeshNetworkParams['settings.mesh.inspect']
       result = await this.settings.inspect(operationId, current, observationOnly)
     } else if (method === 'settings.mesh.configure') {
@@ -334,7 +554,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
     } else if (method === 'mesh.inspect') result = this.inspection((input as MeshNetworkParams['mesh.inspect']).peerId)
     else {
       const { offer: original, ingress: requested } = input as MeshNetworkParams['mesh.link']
-      const route = this.runtime?.resolvePublisher(original.serverId)
+      const route = this.runtime?.resolvePublisher(original.serverId, original.originPeerId)
       const advertised = this.activeConfiguration?.advertisedIngress
       const ingress = requested ? advertised?.find(item => item.endpoint === requested.endpoint && item.useTls === requested.useTls) : advertised?.[0]
       const identity = this.settings.publicIdentity()
@@ -347,6 +567,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
   }
   async stop(): Promise<void> {
     this.shutdown.abort()
+    clearTimeout(this.joinTimer)
     this.releaseObservation?.(); this.releaseObservation = undefined
     this.attachment?.detach(); this.attachment = undefined
     for (const reader of this.endpointReaders) reader.controller.abort()
@@ -355,7 +576,10 @@ export class CoreRelayGateway implements MeshNetworkPort {
     this.endpointAttachment?.detach(); this.endpointAttachment = undefined
     const runtime = this.runtime; this.runtime = undefined
     await runtime?.stop()
+    await this.peerOwner?.close(); this.peerOwner = undefined
+    await this.joinFlight?.promise.catch(() => {})
     await this.settings?.drainMutations()
+    this.groups?.close()
     for (const [server, sockets] of this.listeners) { for (const socket of sockets) socket.destroy(); server.close(() => {}) }
     this.listeners.clear(); this.activeListener = undefined
     if (this.source !== undefined || this.activeRevision !== null) this.unavailable('RELAY_GATEWAY_STOPPED', 'The original network gateway stopped. Other Core services and Sessions are retained.')

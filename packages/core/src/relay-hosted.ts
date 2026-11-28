@@ -220,7 +220,7 @@ export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionPro
   const offer = parseConnectionOffer(options.offer)
   const savedRelays = options.savedOffers?.map(value => {
     const saved = parseConnectionOffer(value)
-    if (saved.serverId !== offer.serverId || saved.daemonPublicKeyB64 !== offer.daemonPublicKeyB64) {
+    if (saved.serverId !== offer.serverId || saved.daemonPublicKeyB64 !== offer.daemonPublicKeyB64 || saved.originPeerId !== offer.originPeerId) {
       throw new AgentMuxError('The saved offers belong to different original devices.', 'RUNTIME_OWNER_MISMATCH')
     }
     return saved.relay

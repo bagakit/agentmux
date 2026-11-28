@@ -2,17 +2,33 @@ import { AgentMuxError } from './errors.js'
 import { expandCliOptionAssignments } from './cli-option-assignments.js'
 import { readControlJsonInput } from './cli-json-input.js'
 import { parseMeshNetworkParams, type MeshNetworkMethod } from './mesh-network.js'
+import { isMeshGroupMethod } from './mesh-group-rpc.js'
 import type { AgentMuxCliCommand } from './agentmux-cli-commands.js'
 
 const meshCommands: readonly AgentMuxCliCommand[] = ([
   ['settings.mesh.inspect', '[--operation-id ID] [--input FILE|-]', 'Read this original Core’s private Mesh configuration and original save receipt.'],
   ['settings.mesh.configure', '--input FILE|-', 'Compare and durably save this Core’s Mesh configuration; inspect live adoption separately.'],
   ['mesh.inspect', '[--peer PEER_ID] [--input FILE|-]', 'Read this Core’s network, published Node profiles and optionally the selected peer’s last outbound connection failure.'],
+  ['mesh.group.link', '--input FILE|-', 'Resolve a signed group publisher to the exact original endpoint and current route.'],
+  ['mesh.group.inspect', '', 'Inspect the original group directory and pending admission requests.'],
+  ['mesh.group.create', '--input FILE|-', 'Establish the group from this original Core and sign its first directory.'],
+  ['mesh.group.join', '--input FILE|-', 'Submit or resume the original admission at a chosen group entry.'],
+  ['mesh.group.approve', '--input FILE|-', 'Approve a pending applicant by its original operation and peer.'],
+  ['mesh.group.revoke', '--input FILE|-', 'Withdraw the original applicant or member.'],
+  ['mesh.group.renew', '--input FILE|-', 'Extend the original signed directory validity.'],
   ['mesh.link', '--input FILE|-', 'Choose this Mesh ingress for an original complete offer without changing its publisher or device key.'],
 ] as const).map(([method, usage, summary]) => ({
   method, usage: '[--host ID --expected-runtime ID] ' + usage, summary,
   flags: { '--host': 'value', '--expected-runtime': 'value', '--input': 'data', ...(method === 'settings.mesh.inspect' ? { '--operation-id': 'data' as const } : {}), ...(method === 'mesh.inspect' ? { '--peer': 'value' as const } : {}) },
-  details: 'All JSON inputs accept optional target:{hostId,expectedRuntimeId}. Select a saved operator Host with paired --host/--expected-runtime or JSON target, never both. The entry validates its original caller; the selected Core independently authorizes its saved operator carrier. Device/delegated access grants no remote operator permission. ' + (method === 'mesh.link' ? 'JSON input: {offer: ORIGINAL_CONNECTION_OFFER, ingress?: {endpoint,useTls}}. Select an address explicitly advertised by this gateway. The complete returned offer/url keeps the original serverId and daemonPublicKeyB64. Consume it with the existing --endpoint CLI or directly authorized device SDK. A path is no business or owner grant. Read amux mesh --skill.' :
+  details: 'All JSON inputs accept optional target:{hostId,expectedRuntimeId}. Select a saved operator Host with paired --host/--expected-runtime or JSON target, never both. The entry validates its original caller; the selected Core independently authorizes its saved operator carrier. Device/delegated access grants no remote operator permission. ' + (isMeshGroupMethod(method) ? ({
+    'mesh.group.link': 'JSON {networkId,peerId,runtimeId,serverId,daemonPublicKeyB64}. Select the exact descriptor from mesh inspect and keep the original target after route failure.',
+    'mesh.group.inspect': 'Report the original Core, signed group directory, and pending requests for the operator.',
+    'mesh.group.create': 'JSON {operationId,expectedRevision,configuration,validUntil}. Supply gateway settings with empty members and peers. Validity is an explicit absolute Unix time in milliseconds.',
+    'mesh.group.join': 'JSON {operationId,expectedRevision,configuration,invitation:{authorityPublicKey,entryPeerId,entry:{endpoint,useTls},issuer?}}. Supply the original group name, empty members and peers. A gateway joining as an entry also requires the original management ingress in issuer.',
+    'mesh.group.approve': 'JSON {operationId,peerId}. Use the original request shown by mesh group inspect.',
+    'mesh.group.revoke': 'JSON {operationId,peerId}. Use the original request and the exact original peer.',
+    'mesh.group.renew': 'JSON {validUntil}. Supply a later absolute Unix time in milliseconds.',
+  })[method] : method === 'mesh.link' ? 'JSON input: {offer: ORIGINAL_CONNECTION_OFFER, ingress?: {endpoint,useTls}}. Select an address explicitly advertised by this gateway. The complete returned offer/url keeps the original serverId and daemonPublicKeyB64. Consume it with the existing --endpoint CLI or directly authorized device SDK. A path is no business or owner grant. Read amux mesh --skill.' :
     method === 'settings.mesh.inspect' ? 'Use JSON {"observationOnly":true} to read an unknown save receipt without reconfirming it or adopting a new network revision. The default inspection can reconfirm the original save.' :
     method === 'mesh.inspect' ? 'Use --peer PEER_ID or JSON {peerId} to read peerDial.lastFailure and peerDial.guidance for the selected peer on this Core. The Desktop renders the same code, summary and recommendation. HTTP status is a response from the dial address. This read never opens a new connection. Read amux mesh --skill.' :
     'Configure JSON: {expectedRevision,operationId,configuration:{role:"disabled"|"participant"|"gateway",networkId,members:[{peerId,publicKey}],peers:[{peerId,endpoints:[{endpoint:"host:port",useTls:boolean}]}],endpointAccess:{allowedClientKeys:[BASE64_RPC_CLIENT_PUBLIC_KEY]},publishers:[{serverId,tokenHash}],advertisedIngress?:[{endpoint,useTls}],listen?:{host,port,tls?:{keyPath,certPath}}}}. Start by copying settings.mesh.inspect.configuration and revision. For a minimal participant, keep peers/publishers/allowedClientKeys/advertisedIngress empty and add this response identity as the sole member; choose role=participant and a networkId. Gateway role borrows explicitly configured HTTP when listen is absent; otherwise configure listen, and set explicit advertisedIngress separately. Core supplies the private network key/epoch. Automatic Host publication uses its original device identity, and endpointAccess pins its independently generated RPC client public keys before authorization. Keep the original operation ID after an unknown save and inspect it; never replay it. Network identity and Core Runtime identity are separate. Active adoption is mesh.inspect, independently from disk acknowledgement. Read amux mesh --skill.'),
@@ -24,7 +40,7 @@ const meshCommands: readonly AgentMuxCliCommand[] = ([
       if (!['--host', '--expected-runtime', '--input', ...(method === 'settings.mesh.inspect' ? ['--operation-id'] : []), ...(method === 'mesh.inspect' ? ['--peer'] : [])].includes(flag) || value === undefined || flags.has(flag)) throw new AgentMuxError('Use each original Mesh option once.', 'INVALID_CLI_ARGUMENT')
       flags.set(flag, value)
     }
-    if (['settings.mesh.configure', 'mesh.link'].includes(method) && !flags.has('--input')) throw new AgentMuxError('Use --input with the complete original Mesh request.', 'INVALID_CLI_ARGUMENT')
+    if ((['settings.mesh.configure', 'mesh.link'].includes(method) || isMeshGroupMethod(method) && method !== 'mesh.group.inspect') && !flags.has('--input')) throw new AgentMuxError('Use --input with the complete original Mesh request.', 'INVALID_CLI_ARGUMENT')
     const input = parseMeshNetworkParams(method, flags.has('--input') ? await readControlJsonInput(flags.get('--input')!, 'Original Mesh request') : {})
     if (flags.has('--host') !== flags.has('--expected-runtime') || input.target && flags.has('--host')) throw new AgentMuxError('Select the Mesh owner with both Host and Runtime once, in flags or JSON.', 'INVALID_CLI_ARGUMENT')
     if (flags.has('--host')) input.target = { hostId: flags.get('--host')!, expectedRuntimeId: flags.get('--expected-runtime')! }
