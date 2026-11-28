@@ -1,0 +1,80 @@
+import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { ConfigOwner } from '../src/main/config-owner.js'
+import { ConfigStore, DEFAULT_CONFIG } from '../src/main/config-store.js'
+import { registerWorkspace } from '../src/main/settings-workspace-add-control.js'
+import { checkLocalFolder } from '../src/main/workspace-folder-location.js'
+import { rebindLocalFolder } from '../src/main/workspace-rebind.js'
+
+vi.mock('electron', () => ({ app: { getPath: () => process.cwd() } }))
+
+const directories: string[] = []
+afterEach(async () => {
+  for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
+})
+
+async function fixture() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amux-folder-location-')))
+  directories.push(root)
+  const config = new ConfigStore(join(root, 'config.json'))
+  let current = await config.save(structuredClone(DEFAULT_CONFIG))
+  const save = vi.fn(async (next: typeof current) => await config.save(next))
+  function owner() {
+    return new ConfigOwner({ read: () => current, save, publish: saved => { current = saved } })
+  }
+  const original = join(root, 'original'), moved = join(root, 'moved')
+  await mkdir(original)
+  const { workspace } = await registerWorkspace({ hostId: 'local', name: 'Original', path: original }, owner(), () => true)
+  save.mockClear()
+  return { owner, config, save, workspace, original, moved, reload: async () => { current = await config.readSaved() } }
+}
+
+it.skipIf(process.platform !== 'darwin')('checks a moved original after reopening configuration, even if its old name was reused', async () => {
+  const f = await fixture()
+  expect(f.workspace.folderIdentity).toBeDefined()
+  expect(await checkLocalFolder(f.workspace.id, f.owner())).toEqual({ status: 'current', workspace: f.workspace })
+  expect(f.save).not.toHaveBeenCalled()
+  await rename(f.original, f.moved)
+  await mkdir(f.original)
+  await f.reload()
+  expect(await checkLocalFolder(f.workspace.id, f.owner())).toEqual({ status: 'updated', workspace: { ...f.workspace, path: f.moved } })
+  expect(f.save).toHaveBeenCalledTimes(1)
+  expect((await f.config.readSaved()).workspaces.find(item => item.id === f.workspace.id)?.path).toBe(f.moved)
+})
+
+it.skipIf(process.platform !== 'darwin')('registering the same folder at its new location updates the original record', async () => {
+  const f = await fixture()
+  await rename(f.original, f.moved)
+  const receipt = await registerWorkspace({ hostId: 'local', path: f.moved }, f.owner(), () => true)
+  expect(receipt).toEqual({ changed: true, workspace: { ...f.workspace, path: f.moved } })
+  expect((await f.config.readSaved()).workspaces.filter(item => item.path === f.original || item.path === f.moved)).toEqual([receipt.workspace])
+})
+
+it.skipIf(process.platform !== 'darwin')('preserves two registered identities when a move reaches an occupied Workspace address', async () => {
+  const f = await fixture()
+  await mkdir(f.moved)
+  const other = await registerWorkspace({ hostId: 'local', path: f.moved }, f.owner(), () => true)
+  await rename(f.moved, f.moved + '-other')
+  await rename(f.original, f.moved)
+  f.save.mockClear()
+  const owner = f.owner()
+  expect(await checkLocalFolder(f.workspace.id, owner)).toMatchObject({ status: 'unconfirmed' })
+  expect(f.save).not.toHaveBeenCalled()
+  expect(owner.current.workspaces).toEqual(expect.arrayContaining([other.workspace, f.workspace]))
+})
+
+it.skipIf(process.platform !== 'darwin')('an explicit folder choice establishes the new original identity', async () => {
+  const f = await fixture()
+  await mkdir(f.moved)
+  const owner = f.owner()
+  const { workspace } = await rebindLocalFolder(f.workspace.id, owner.current, {
+    chooseDirectory: async () => ({ canceled: false, filePaths: [f.moved] }),
+    save: (next, previous) => owner.edit(previous, next)
+  })
+  expect(workspace).toMatchObject({ id: f.workspace.id, path: f.moved })
+  expect(workspace?.folderIdentity).toBeDefined()
+  expect(workspace?.folderIdentity).not.toEqual(f.workspace.folderIdentity)
+  expect(await checkLocalFolder(f.workspace.id, owner)).toEqual({ status: 'current', workspace })
+})

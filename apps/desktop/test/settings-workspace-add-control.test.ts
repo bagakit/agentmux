@@ -4,7 +4,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { URL as SourceURL } from 'node:url'
@@ -176,6 +176,22 @@ describe('Workspace registration owns current Main facts for UI and public CLI',
    expect(await pending).toEqual({id:before.item.id,...before.item.value})
    expect(f.save).toHaveBeenCalledTimes(1);expect(f.publications).toHaveLength(1)
   }finally{await f.dispose()}
+ })
+ it.skipIf(process.platform !== 'darwin')('checks the same public Settings folder after a physical move through the Main IPC owner',async()=>{
+  const f=await fixture()
+  try {
+    const root=await realpath(f.root), before=join(root,'folder'), after=join(root,'moved folder')
+    await mkdir(before)
+    const added=await f.cli({hostId:'local',path:before})
+    expect(added.item.value).not.toHaveProperty('folderIdentity')
+    await rename(before,after)
+    f.save.mockClear()
+    expect(await f.invoke('workspaces:checkLocalFolder',added.item.id)).toMatchObject({
+      status:'updated',workspace:{id:added.item.id,path:after}
+    })
+    expect(f.save).toHaveBeenCalledTimes(1)
+    expect((await f.current()).workspaces.find(item=>item.id===added.item.id)?.path).toBe(after)
+  } finally { await f.dispose() }
  })
  it('rejects malformed fields, absent or unavailable Hosts and failed persistence without publishing or changing durable bytes',async()=>{
   const f=await fixture();try{

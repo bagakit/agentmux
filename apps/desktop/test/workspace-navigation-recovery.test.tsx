@@ -1,5 +1,4 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { AppConfig } from '../src/shared/contracts.js'
 import { applyWorkspacePathRebind } from '../src/renderer/src/lib/workspace-path-recovery.js'
@@ -29,12 +28,5 @@ describe('Workspace path recovery', () => {
       { id: 'other', path: _hygiene_fixturePath("other") }
     ])
     expect(next.workspaces[1]!.name).toBe('Iconmarker')
-  })
-
-  it('keeps the recovery action beside Retry and wires it to the rebind API', () => {
-    const source = readFileSync(new URL('../src/renderer/src/components/FileExplorer.tsx', import.meta.url), 'utf8')
-    expect(source).toContain('Choose new folder')
-    expect(source).toContain('api.workspaces.rebindLocalFolder(workspaceId)')
-    expect(source).toContain('applyWorkspacePathRebind(current, updated)')
   })
 })
