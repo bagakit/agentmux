@@ -12,7 +12,7 @@ import { rpcRecord } from './rpc-data.js'
 import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, isCapturedProcessDetailGap, withinConversationGapBudget, conversationInputAdoptionEdges,
   type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
-  CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
+  CONVERSATION_BACKGROUND_DEFERRED, CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
   CONVERSATION_DEFAULT_READ_BYTES, CONVERSATION_MAX_READ_BYTES, CONVERSATION_MAX_UNIT_BYTES, CONVERSATION_MAX_WINDOW_RECORDS, type ConversationTimelineReadInput, type ConversationChangesInput, type ConversationFrontier,
   type ConversationCheckpoint, type ConversationCheckpointPage, type AgentConversationReadPage, type ConversationChangesPage, type ConversationUnit, type ConversationViewReleaseResult,
   type ConversationBaseRange, type ConversationRelativeUpdate, type ConversationUnitEntry, type ConversationVersionedAnchor, type ConversationReadWindow } from './conversation-changes.js'
@@ -21,6 +21,13 @@ import type { ConversationRef, ConversationItemRef } from './conversation.js'
 import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentProviderSessionHistoryPage, AgentSessionHistoryItem, AgentCapturedTimelineRead, AgentCapturedTimelinePage } from './types.js'
 
 type NativeReadingPage = AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>
+
+/** Only the admission owner can distinguish an unissued page from a Provider failure. */
+export class ConversationBackfillDeferred extends AgentMuxError {
+  constructor() {
+    super('Background history is busy. The original page remains available for explicit navigation.', CONVERSATION_BACKGROUND_DEFERRED)
+  }
+}
 
 export type ConversationReaderPort = {
   state: ConversationReaderState
@@ -32,7 +39,7 @@ export type ConversationReaderPort = {
   capturedRecord?(query: Required<Pick<AgentCapturedTimelineRead, 'epoch' | 'throughSequence' | 'recordId'>>): Promise<AgentCapturedTimelinePage | undefined>
   captured(input: AgentCapturedTimelineRead, signal?: AbortSignal): Promise<CapturedConversationPage>
   capturedOpening?(limit: number, signal?: AbortSignal): Promise<CapturedHistoryOpening>
-  nativePage(cursor: string | undefined, limit: number, signal?: AbortSignal): Promise<NativeReadingPage>
+  nativePage(cursor: string | undefined, limit: number, signal?: AbortSignal, optionalEarlier?: boolean): Promise<NativeReadingPage>
   nativeCheckpoint(position?: 'beginning', snapshot?: 'scope' | 'range'): Promise<NativeConversationCheckpoint>
   nativeChanges(checkpoint: NativeConversationCheckpoint, limit: number, through?: NativeConversationCheckpoint, recover?: NativeConversationCheckpoint,
     supplementalRecords?: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<ConversationNativeChangesPage>
@@ -474,7 +481,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
   const native = state.scope.sources.find((source): source is Extract<ConversationSourceRef, { kind: 'native' }> => source.kind === 'native')
   if (native && state.position.native !== null) {
     try {
-      const page = await port.nativePage(state.position.native, limit)
+      const page = await port.nativePage(state.position.native, limit, port.signal, state.preserveCurrent && state.direction !== 'newer')
       nativePage = page
       if (page.source.providerId !== native.providerId || page.source.nativeSessionId !== native.nativeSessionId || page.agentSessionId !== ref.agentSessionId || page.items.length > limit) return fail('Native history left its frozen source window.')
       // This witness identifies one original page operation. Only its declared
@@ -500,6 +507,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       }
     } catch (error) {
       port.signal?.throwIfAborted()
+      if (error instanceof ConversationBackfillDeferred) throw error
       rows.length = 0
       nativePage = undefined; checkpoint = state.checkpoint!
       if (state.position.native === undefined) delete after.native; else after.native = state.position.native

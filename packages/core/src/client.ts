@@ -95,7 +95,7 @@ import { parseNativeConversationCheckpoint, parseNativeConversationChangesPage, 
 import type { AgentSessionHistoryItem } from './types.js'
 import type { AgentConversationReadPage, ConversationRef } from './conversation.js'
 import { readAgentConversation as readUnifiedConversation, conversationCheckpoint as cutUnifiedConversation, readConversationChanges as readUnifiedChanges,
-  conversationReadIntent, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
+  conversationReadIntent, ConversationBackfillDeferred, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
 import { CONVERSATION_SOURCE_OPENING_READY, parseConversationTimelineReadInput, parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
   type ConversationTimelineReadInput, type ConversationReadOptions, type ConversationCheckpointInput, type ConversationCheckpointPage, type ConversationChangesInput,
   type ConversationChangesPage, type ConversationObservation, type ConversationObservationHandle, type ConversationWatchInput, type ConversationViewReleaseInput, type ConversationViewReleaseResult } from './conversation-changes.js'
@@ -3840,8 +3840,10 @@ export class AgentMuxClient {
       diagnostic?.recorder.record({ phase: 'consumer-ended' }); diagnostic?.recorder.flush('progress')
       return page
     } catch (error) {
-      diagnostic?.recorder.record({ phase: 'source-read-failed', ...(operation ? { operation } : {}), reason: readingDiagnosticFailureReason(error) })
-      diagnostic?.recorder.record({ phase: 'consumer-ended' }); diagnostic?.recorder.flush('failure')
+      const deferred = error instanceof ConversationBackfillDeferred
+      diagnostic?.recorder.record(deferred ? { phase: 'read-deferred', operation: 'older', reason: 'in-flight' }
+        : { phase: 'source-read-failed', ...(operation ? { operation } : {}), reason: readingDiagnosticFailureReason(error) })
+      diagnostic?.recorder.record({ phase: 'consumer-ended' }); diagnostic?.recorder.flush(deferred ? 'progress' : 'failure')
       throw error
     } finally { diagnostic?.end() }
   }
@@ -3986,8 +3988,8 @@ export class AgentMuxClient {
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }
         return { ...opening, stream: applyInputCut(opening.stream, cut) }
       } } : {}),
-      nativePage: (cursor, limit, signal = options.signal) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, 'conversation',
-        active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }, inspectPriority),
+      nativePage: (cursor, limit, signal = options.signal, optionalEarlier) => this.readSessionHistoryPage(input.agentSessionId, { ...sourceOptions, limit, ...(cursor === undefined ? {} : { cursor }), ...(signal ? { signal } : {}) }, source, 'conversation',
+        active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }, inspectPriority, optionalEarlier && inspectPriority === 'ordinary'),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source, inspectPriority)).checkpoint,
       nativeChanges: (checkpoint, limit, through, recover, supplementalRecords, signal = options.signal) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(signal ? { signal } : {}) }, source, inspectPriority),
@@ -4860,7 +4862,7 @@ export class AgentMuxClient {
 
   private async readSessionHistoryPage(agentSessionId: string, options: AgentSessionHistoryPageOptions,
     originalSource?: AgentSessionHistorySource, purpose: 'history' | 'conversation' = 'history',
-    conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary'): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
+    conversationRead?: ConversationNativeRead, priority: ProviderReadPriority = 'ordinary', deferIfBusy = false): Promise<AgentSessionHistoryPage & Pick<AgentProviderSessionHistoryPage, 'supplementalRecords' | 'revisionedIds'>> {
     if (this.providerReadsDisposed) {
       throw new AgentMuxError('History reading client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     }
@@ -4881,6 +4883,7 @@ export class AgentMuxClient {
       throw new AgentMuxError('History reading is busy; retry after the current page finishes.', 'AGENT_SESSION_HISTORY_BUSY')
     }
     options.signal?.throwIfAborted()
+    if (providerBusy && deferIfBusy) throw new ConversationBackfillDeferred()
     const lifetime = providerBusy
       ? await this.awaitProviderHistorySlot(agentSessionId, priority, options.signal)
       : this.providerReadLifetime('history', agentSessionId, priority)
