@@ -6,13 +6,141 @@ import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
+import { measureConversationNavigation, navigationSample, readReplySources, verifyRevisits } from './fixtures/terminal-product-response/chat-navigation.mjs'
 import { contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 
 const background = { id: 'background', pid: 123 }
 const chatRun = { id: 'chat', pid: 456 }
+
+const captured = ['original', 'captured', 'record']
+const native = ['original', 'native', 'provider', 'thread', 'reply']
+const navigation = { clickAt: 100, clickHandledAt: 101, editableAt: 115,
+  keyAt: 124, inputAt: 127, draftAt: 135, preview: captured, previewAt: 150 }
+
+test('preserves preview, original body, disclosure and keyboard timings independently', () => {
+  const cold = navigationSample(navigation, 'original')
+  assert.deepEqual([cold.previewMs, cold.bodyMs, cold.expansionToBodyMs], [50, null, null])
+  assert.deepEqual([cold.editableMs, cold.keyToInputMs, cold.keyToDraftFrameMs, cold.navigationClickToScriptedInputMs],
+    [15, 3, 11, 35])
+  const opened = { ...navigation, expandAt: 200, bodyAt: 230, body: captured }
+  const expanded = navigationSample(opened, 'original')
+  assert.deepEqual([expanded.previewMs, expanded.bodyMs, expanded.expansionToBodyMs], [50, null, 30])
+  const spontaneous = navigationSample({ ...navigation, bodyAt: 170, body: native }, 'original')
+  assert.deepEqual([spontaneous.previewMs, spontaneous.bodyMs, spontaneous.expansionToBodyMs], [50, 70, null])
+  assert.throws(() => navigationSample({ ...opened, body: native }, 'original'), /another record/)
+  assert.throws(() => navigationSample({ ...navigation, expandAt: 180 }, 'original'), /must reveal/)
+  assert.throws(() => navigationSample({ ...navigation, draftAt: undefined }, 'original'), /draft observations/)
+  assert.throws(() => navigationSample({ ...navigation, inputAt: 120 }, 'original'), /in order/)
+  assert.throws(() => navigationSample(navigation, 'other'), /another Session/)
+})
+
+test('only the same original assistant records can certify an already available reply', async () => {
+  const opened = { hostId: 'local', sessionId: 'original' }
+  const calls = []
+  const history = { async call(method, input) {
+    calls.push([method, input.hostId, input.agentSessionId, input.source, input.kind, input.query])
+    const item = input.source === 'captured' ? { kind: 'assistant_message', agentSessionId: 'original', id: 'record' }
+      : { kind: 'assistant-message', id: 'reply' }
+    return { ...input, nativeSource: { providerId: 'provider', nativeSessionId: 'thread' },
+      items: [{ item }, { item: { kind: 'user-message', id: 'irrelevant' } }] }
+  } }
+  const ready = await readReplySources(history, opened)
+  assert.deepEqual(calls, ['captured', 'native'].map(source =>
+    ['agent.history', 'local', 'original', source, 'text', 'Background conversation record 99.']))
+  assert.deepEqual(ready.sources.map(source => source.keys), [[captured], [native]])
+  assert.equal(navigationSample({ ...navigation, body: native, bodyAt: 215 }, 'original', ready).bodyMs, 115)
+  const other = ['original', 'native', 'provider', 'other-thread', 'reply']
+  assert.throws(() => navigationSample({ ...navigation, body: other, bodyAt: 215 }, 'original', ready), /exact reply/)
+  const unknown = await readReplySources({ async call() { throw new Error('unavailable') } }, opened)
+  assert.equal(unknown.sources[0].error, 'unavailable')
+  assert.throws(() => navigationSample(navigation, 'original', unknown), /exact reply/)
+  await assert.rejects(readReplySources(history, { ...opened, sessionId: 'other' }), /original/)
+})
+
+test('rejects an unbound Run before any navigation or input', async () => {
+  await assert.rejects(measureConversationNavigation({ opened: { runId: 'expected' },
+    readRun: async () => ({ ...chatRun, state: { type: 'running' } }) }), assert.AssertionError)
+})
+
+for (const arrival of ['metrics stop', 'waiting for the toggle', 'an intervening pointerdown', 'a missed click', 'explicit expansion']) {
+  test(`first Focus preview becomes a body during ${arrival}`, async () => {
+    const receipt = {}, events = []
+    let draft = '', timing, attempts = 0
+    const showNative = () => Object.assign(timing, { body: native, bodyAt: 170 })
+    const observer = {
+      text: () => draft, timing: () => timing, dispose() {},
+      toggle: () => 'toggle', disclosure: () => ({ timing, disclosureEvents: events }),
+    }
+    const context = {
+      AbortController, window: { addEventListener() {} }, document: { querySelectorAll: () => [] },
+      productResponseWindow: {
+        start() {
+          timing = { ...navigation }
+          if (draft !== 'a') showNative()
+        },
+        stop() { if (arrival === 'metrics stop') showNative() },
+      },
+    }
+    const renderer = {
+      async evaluate(expression) {
+        const result = runInNewContext(expression, context)
+        context.chatNavigation = observer
+        return structuredClone(result) // CDP returns a snapshot, never a live reference.
+      },
+      async call(method, event) {
+        assert.equal(method, 'Input.dispatchKeyEvent')
+        if (event.type === 'keyDown') {
+          draft += event.key
+          timing.draft = draft
+        }
+      },
+    }
+    const run = measureConversationNavigation({
+      renderer, receipt, waitFor: (_, observe) => observe(),
+      opened: { sessionId: 'original', runId: chatRun.id, leaveConversation() {} },
+      readRun: async () => ({ ...chatRun, state: { type: 'running' } }),
+      readSources: async () => ({ sources: [{ keys: [native, captured] }] }),
+      async click(selector, stopWhen) {
+        if (selector !== 'toggle') return
+        attempts++
+        if (arrival === 'an intervening pointerdown') events.push({ type: 'pointerdown', onToggle: false })
+        if (arrival === 'waiting for the toggle' || events.length) showNative()
+        if (stopWhen && await renderer.evaluate(stopWhen)) return false
+        events.push({ type: 'pointerdown', onToggle: true })
+        if (arrival === 'explicit expansion') Object.assign(timing, { expandAt: 180, bodyAt: 210, body: captured })
+        else showNative()
+        return true
+      },
+    })
+    if (arrival === 'a missed click' || arrival === 'an intervening pointerdown') {
+      await assert.rejects(run, arrival === 'a missed click' ? /No trusted click/ : /before any pointer event/)
+      assert.equal(receipt.focus.mouse[0].type, 'pointerdown')
+    } else {
+      await run
+      const expanded = arrival === 'explicit expansion'
+      assert.deepEqual([receipt.focus.previewMs, receipt.focus.bodyMs, receipt.focus.expansionToBodyMs],
+        expanded ? [50, null, 30] : [50, 70, null])
+      assert.equal(receipt.beforeRevisit.explicitlyExpanded, expanded)
+      assert.equal(events.length, Number(expanded))
+    }
+    assert.equal(attempts, arrival === 'metrics stop' ? 0 : 1)
+    assert.equal(draft, 'abcd')
+  })
+}
+
+test('a subsequent keyboard disclosure and readable revisits cannot excuse the missed mouse click', () => {
+  const focus = { body: captured, bodyMs: null, expansionToBodyMs: 38 }
+  const body = { body: captured, bodyMs: 30 }
+  const revisit = { focus: body, space: body }
+  verifyRevisits({ focus, revisit })
+  assert.throws(() => verifyRevisits({ focus: { ...focus, mouseFailure: 'missed', diagnosticInput: 'Enter' }, revisit }), /missed/)
+  assert.throws(() => verifyRevisits({ focus, revisit: { focus: body, space: { preview: captured, bodyMs: null } } }), /preview alone/)
+  assert.throws(() => verifyRevisits({ focus, revisit: { focus: { ...body, disclosureFailure: { message: 'unavailable' } }, space: body } }), /unavailable/)
+})
 
 function activity() {
   const status = (original, throughByte) => ({ ...original, state: 'running', throughByte })
