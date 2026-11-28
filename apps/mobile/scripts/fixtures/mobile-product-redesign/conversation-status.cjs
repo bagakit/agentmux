@@ -46,8 +46,10 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
         const range = document.createRange()
         range.selectNodeContents(body)
         return {
-          text: range.toString(), lines: [...range.getClientRects()].filter(r => r.height && r.width).map(r => r.toJSON()),
-          reader: feed.getBoundingClientRect().toJSON(), target: target.toJSON(),
+          text: range.toString(), lines: [...range.getClientRects()].filter(r => r.height && r.width).map(r => ({
+            ...r.toJSON(), hit: body.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          })),
+          reader: feed.getBoundingClientRect().toJSON(), owner: feed.parentElement.getBoundingClientRect().toJSON(), target: target.toJSON(),
           composer: statusOriginalEditor.closest('.mobile-conversation__composer').getBoundingClientRect().top,
           hit: !action.disabled && action.contains(document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2))
         }
@@ -55,12 +57,13 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
       result.operations.push({ action: 'history-tail', width, appearance, layout })
       assert.equal(layout.composer, composerTop.get(width))
       assert.ok(layout.hit && layout.target.height >= 44 && layout.target.width >= 44)
-      assert.ok(layout.target.bottom <= layout.reader.bottom && layout.reader.bottom <= layout.composer)
+      assert.ok(layout.target.top >= layout.owner.top && layout.target.bottom <= layout.owner.bottom && layout.owner.bottom <= layout.composer)
       assert.ok(layout.text.includes('再列出需要验证的问题。') && layout.lines.length > 0)
       for (const line of layout.lines) {
         assert.ok(line.top >= layout.reader.top && line.bottom <= layout.reader.bottom)
         assert.ok(line.bottom <= layout.target.top || line.right <= layout.target.left,
           'The floating latest action must leave every line of the retained reply readable')
+        assert.ok(line.hit, 'The retained reply remains reachable at each line')
       }
     }
     const photos = async state => {
@@ -118,8 +121,33 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await capture('history-scroll-start-320-light')
     assert.equal(await read('getSelection().toString()'), selection)
     assert.equal(await read('statusReader.scrollTop'), 0)
+    // Center an actual selected line while the same page still has content on both sides.
+    await read(`(() => {
+      const line = [...getSelection().getRangeAt(0).getClientRects()].filter(r => r.width && r.height).at(-1)
+      statusReader.scrollTop = line.y + line.height / 2 - statusReader.getBoundingClientRect().top - statusReader.clientHeight / 2
+    })()`)
+    await capture('history-scroll-middle-320-light')
+    const middle = await read(`(() => {
+      const action = document.querySelector('.mobile-reading-latest'), target = action.getBoundingClientRect()
+      const line = [...getSelection().getRangeAt(0).getClientRects()].filter(r => r.width && r.height).at(-1)
+      const body = statusReader.querySelector('[data-speaker-role="human"] > .log-turn__body')
+      return { selection: getSelection().toString(), line: line.toJSON(), target: target.toJSON(),
+        reader: statusReader.getBoundingClientRect().toJSON(), top: statusReader.scrollTop,
+        remaining: statusReader.scrollHeight - statusReader.clientHeight - statusReader.scrollTop,
+        composer: statusOriginalEditor.closest('.mobile-conversation__composer').getBoundingClientRect().top,
+        lineHit: body.contains(document.elementFromPoint(line.x + line.width / 2, line.y + line.height / 2)),
+        hit: !action.disabled && action.contains(document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2)) }
+    })()`)
+    result.operations.push({ action: 'selected-middle-line', middle })
+    assert.equal(middle.selection, selection)
+    assert.ok(middle.top > 0 && middle.remaining > 0)
+    assert.ok(middle.reader.bottom <= middle.target.top, 'The latest action must clear the entire scrolling area mid-page')
+    assert.ok(middle.line.top >= middle.reader.top && middle.line.bottom <= middle.reader.bottom && middle.lineHit)
+    assert.ok(middle.hit && middle.target.height >= 44 && middle.target.width >= 44 && middle.target.bottom <= middle.composer)
     await tap('.mobile-reading-latest', 'Return to the original current record', { scroll: false })
     await until('!document.querySelector(".mobile-reading-latest") && Math.abs(statusReader.scrollHeight - statusReader.clientHeight - statusReader.scrollTop) <= 1')
+    assert.equal(await read('statusReader.clientHeight'), await read('statusReader.parentElement.clientHeight'))
+    assert.equal(await read("statusOriginalEditor.closest('.mobile-conversation__composer').getBoundingClientRect().top"), middle.composer)
     assert.ok(await read('statusOriginalEditor.isConnected && statusOriginalEditor.textContent === "保留这份草稿，状态变化不挤动阅读。"'))
     return
   }
