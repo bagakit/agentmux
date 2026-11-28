@@ -81,12 +81,15 @@ function issue(step: string, code: string, error: unknown): AgentMuxSpatialIssue
 const unsaved = (layoutApplied = false): AgentMuxSpatialSave => ({ layoutApplied, clientStateWritten: false,
   storageFlushRequested: false, diskDurability: 'unconfirmed', reason: 'No save has been observed by this read.' })
 
-function readSpatialSources(state: Pick<SpatialReadFacts, 'config' | 'tabs' | 'spaceZoneBindings' | 'topicCategories'>,
-  topics: readonly ScratchTopicSnapshot[], categorySeeds?: ReadonlyMap<string, string | null>) {
-  return spatialSources(state.config, topics, state.spaceZoneBindings,
-    // Source Tabs are display projections. Their Workspace cannot contribute an
-    // execution resource for the original Zone (including a same-Runtime view).
-    Object.values(state.tabs).flatMap(tab => tab.space && !tab.source ? [{ workspaceId: tab.workspaceId, space: tab.space }] : []), state.topicCategories, categorySeeds)
+export function spatialSourceTabs(tabs: WorkbenchNavigationTabs) {
+  // Source Tabs are display projections. Their Workspace cannot contribute an
+  // execution resource for the original Zone (including a same-Runtime view).
+  return Object.values(tabs).flatMap(tab => tab.space && !tab.source ? [{ workspaceId: tab.workspaceId, space: tab.space }] : [])
+}
+
+export function readSpatialSources(state: Pick<SpatialReadFacts, 'config' | 'tabs' | 'spaceZoneBindings' | 'topicCategories'>,
+  topics: readonly ScratchTopicSnapshot[], categorySeeds?: ReadonlyMap<string, string | null>, retained = spatialSourceTabs(state.tabs)) {
+  return spatialSources(state.config, topics, state.spaceZoneBindings, retained, state.topicCategories, categorySeeds)
 }
 
 /** Compare only the execution facts read by spatialCatalog and desktopAgentExecutionFromSpatial. */
@@ -128,8 +131,7 @@ export function createSpatialSessionSelector(tabs: WorkbenchNavigationTabs | nul
 
 /** Keep the original source directory when projecting a single known Tab. */
 export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[],
-  { categorySeeds, onlyTabId }: { categorySeeds?: ReadonlyMap<string, string | null>; onlyTabId?: string | undefined } = {}): AgentMuxSpaceCatalog {
-  const sources = readSpatialSources(state, topics, categorySeeds)
+  { sources = readSpatialSources(state, topics), onlyTabId }: { sources?: ReturnType<typeof readSpatialSources>; onlyTabId?: string | undefined } = {}): AgentMuxSpaceCatalog {
   const catalog: AgentMuxSpaceCatalog = { ...sources, ...(state.projectGroups ? { projectGroups: state.projectGroups } : {}), tabs: [], regions: [], locations: [] }
   const zonesById = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
   const sessions = sessionPresentationById(state.sessions)

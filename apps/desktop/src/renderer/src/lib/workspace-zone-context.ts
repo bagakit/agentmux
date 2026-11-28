@@ -1,12 +1,13 @@
-import type { AgentMuxSpaceCatalog, AgentMuxZoneFact } from '@agentmux/core/control'
+import type { AgentMuxZoneFact } from '@agentmux/core/control'
 import { useMemo } from 'react'
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { workspaceZoneId } from '../../../shared/space-addresses'
 import { zoneFileResource } from '@agentmux/host/file-resource-model'
 import { useAppStore } from '../store'
-import { workbenchSelectionCatalog, type NavigationState } from './desktop-focus-navigation'
+import type { NavigationState } from './desktop-focus-navigation'
 import { workspaceProjectId } from './workspace-projects'
-import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
+import { scratchTopicsForConfig, scratchTopicsForWorkspace } from './scratch-topic-snapshots'
+import { workbenchNavigationSources } from './workbench-navigation-catalog'
 
 export type WorkspaceZoneFilesScope = { workspace: WorkspaceRecord; rootPath: string; directoryPath: string }
 
@@ -19,21 +20,25 @@ export type WorkspaceZoneContext = {
   issue: string | null
 }
 
-const contexts = new WeakMap<WorkspaceRecord, { catalog: AgentMuxSpaceCatalog; explicitZoneId: string | null; value: WorkspaceZoneContext }>()
+const contexts = new WeakMap<WorkspaceRecord, {
+  sources: WeakRef<ReturnType<typeof workbenchNavigationSources>>
+  explicitZoneId: string | null
+  value: WorkspaceZoneContext
+}>()
 
 export function workspaceZoneContext(state: NavigationState, workspace: WorkspaceRecord): WorkspaceZoneContext {
-  const catalog = workbenchSelectionCatalog(state)
+  const sources = workbenchNavigationSources(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
   const projectSpaceId = workspaceProjectId(workspace)
   const selected = state.workbenchSpaceSelection
   const choice = selected?.workspaceId === workspace.id || selected?.spaceId === projectSpaceId ? selected : null
   const spaceId = choice?.spaceId ?? projectSpaceId
   const explicitZoneId = choice?.zoneId ?? null
   const previous = contexts.get(workspace)
-  if (previous?.catalog === catalog && previous.value.spaceId === spaceId && previous.explicitZoneId === explicitZoneId) {
+  if (previous?.sources.deref() === sources && previous.value.spaceId === spaceId && previous.explicitZoneId === explicitZoneId) {
     return previous.value
   }
-  const bound = new Set(catalog.bindings.filter(binding => binding.spaceId === spaceId).map(binding => binding.zoneId))
-  const zones = catalog.zones.filter(zone => bound.has(zone.zoneId))
+  const bound = new Set(sources.bindings.filter(binding => binding.spaceId === spaceId).map(binding => binding.zoneId))
+  const zones = sources.zones.filter(zone => bound.has(zone.zoneId))
   const defaultZoneId = workspaceZoneId(projectSpaceId, workspace.id)
   const selectedZoneId = explicitZoneId ?? zones.find(zone => zone.zoneId === defaultZoneId)?.zoneId ?? null
   let resource: WorkspaceRecord | null = workspace
@@ -62,7 +67,7 @@ export function workspaceZoneContext(state: NavigationState, workspace: Workspac
     }
   }
   const value = { spaceId, zones, selectedZoneId, resource, files, issue }
-  contexts.set(workspace, { catalog, explicitZoneId, value })
+  contexts.set(workspace, { sources: new WeakRef(sources), explicitZoneId, value })
   return value
 }
 
