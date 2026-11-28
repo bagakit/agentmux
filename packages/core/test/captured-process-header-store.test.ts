@@ -107,11 +107,12 @@ it('keeps mixed reads and older writers faithful to the exact original version, 
   ])
   const ref = { epoch: original.stream.epoch, throughSequence: original.stream.sequence, recordId: f.step.id, recordRevision: original.position.revision }
   const selected = () => f.store[readCapturedProcessHistory](f.id, ref)
-  // Preserve a signed copy of the header to model an older writer leaving stale derived rows.
-  const stale = f.db.prepare('SELECT * FROM captured_process_headers WHERE session_id=? AND sequence=1').get(f.id)!
+  // Preserve the original header to model an older writer leaving stale derived rows.
+  const stale = f.db.prepare('SELECT header_json,header_revision FROM captured_process_headers WHERE session_id=? AND sequence=1').get(f.id)!
   await f.write({ ...f.step, updatedAt: f.step.updatedAt + 1, toolOutput: 'later process result' })
   f.db.prepare('INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)')
-    .run(stale.session_id, stale.epoch, stale.sequence, stale.record_id, stale.revision, stale.header_json, stale.header_revision)
+    .run(f.id, original.stream.epoch, original.position.sequence, f.step.id, original.position.revision,
+      stale.header_json!, stale.header_revision!)
   const retired = await selected()
   expect(retired.records).toEqual([{ item: null, recordId: f.step.id, firstSequence: 1, sequence: 1, revision: original.position.revision }])
   expect(retired.stream.gaps).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }))

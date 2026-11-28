@@ -240,10 +240,12 @@ it.each(['sync','commit-ack']as const)('first-cut %s loss retains the true requi
  const next={...f.session,updatedAt:2,hookReceipt:{id:'first-cut-unknown',providerId:'codex',agentSessionId:f.session.agentSessionId,run:f.session.run,eventName:'PreToolUse',observedAt:2}}
  const ackFailure=new Error('original first cut COMMIT ACK lost'),execute=DatabaseSync.prototype.exec;let armed=true
  const fault=mode==='sync'?await syncFault(f.path,db=>JSON.parse(String(db.prepare('SELECT json FROM sessions WHERE id=?').get(f.session.agentSessionId)!.json)).hookReceipt?.id===next.hookReceipt.id):undefined
+ const originalWriters=new WeakSet<DatabaseSync>()
  if(mode==='commit-ack')vi.spyOn(DatabaseSync.prototype,'exec').mockImplementation(function(this:DatabaseSync,sql:string){
-  const target=sql==='COMMIT'&&armed&&this.prepare('PRAGMA database_list').all().some(row=>row.file===f.path)
   const result=execute.call(this,sql)
-  if(target){armed=false;throw ackFailure}
+  // Preparation also commits a read snapshot. Only the original metadata writer owns this savepoint.
+  if(sql==='SAVEPOINT hook_history'&&this.prepare('PRAGMA database_list').all().some(row=>row.file===f.path))originalWriters.add(this)
+  if(sql==='COMMIT'&&armed&&originalWriters.has(this)){armed=false;throw ackFailure}
   return result
  })
  const failure=await registry.updateWithTimeline(f.session.agentSessionId,f.session.run,()=>({session:next,mutation:{type:'upsert',agentSessionId:f.session.agentSessionId,item:f.item('a','first future body')}})).then(()=>undefined,error=>error)
