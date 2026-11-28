@@ -13,7 +13,7 @@ const fixture = import.meta.dirname, root = resolve(fixture, '../../../../..')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { build, loadConfigFromFile } = require('vite'), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-export async function captureReadingDensity(evidence, { loading = false, roundtrip = false, retry = false, clipNestedReceipt = false } = {}) {
+export async function captureReadingDensity(evidence, { loading = false, roundtrip = false, retry = false, receiptGallery = false, clipNestedReceipt = false } = {}) {
   const temporary = await mkdtemp(join(tmpdir(), 'amux-conversation-reading-')), compiled = join(temporary, 'compiled')
   const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', sources: {}, frames: [],
     boundary: 'Actual Desktop ActivityView and MobileConversationSurface using shared ConversationView/CSS in private Electron. Nonempty original frames and changes produced by actual Core/Codex/FileStore reader; transport observations controlled. Host draft is a controlled textarea. No model, live Run, physical phone, installed App, input, delivery or recovery claim.' }
@@ -32,7 +32,8 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
       build: { outDir: compiled, emptyOutDir: true, target: 'esnext' },
       plugins: [{ name: 'actual-reading-inputs', enforce: 'pre', resolveId(specifier) {
         if (!specifier.startsWith('@agentmux/')) return
-        return candidateResolve(root, specifier, { browser: true, onManifest: (file, bytes) => { receipt.sources[relative(root, file)] = hash(bytes) } })
+        const source = specifier.startsWith('@agentmux/conversation/') || specifier === '@agentmux/core/conversation' || specifier === '@agentmux/core/agent-message-render'
+        return candidateResolve(root, specifier, { browser: true, source, onManifest: (file, bytes) => { receipt.sources[relative(root, file)] = hash(bytes) } })
       }, transform(code, id) {
         assert.ok(id.startsWith(root + sep) || id.includes('/node_modules/') || !/\/(?:packages|apps)\/[^/]+\/(?:src|dist)\//u.test(id), 'First-party browser source is outside this exact candidate: ' + id)
         if (id.startsWith(root + sep) && !id.includes('/node_modules/') && !id.includes('?') && /\.([cm]?[jt]sx?|css)$/.test(id)) receipt.sources[relative(root, id)] = hash(readFileSync(id))
@@ -61,7 +62,8 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
     })
     await new Promise(done => server.listen(0, '127.0.0.1', done))
     const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-    receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${server.address().port}/${loading ? '?loading' : roundtrip ? '?roundtrip' : retry ? '?retry' : ''}`, temporary, evidence],
+    const scene = receiptGallery ? '?receipt-gallery' : loading ? '?loading' : roundtrip ? '?roundtrip' : retry ? '?retry' : ''
+    receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${server.address().port}/${scene}`, temporary, evidence],
       { temporaryRoot: temporary, cwd: root, env, timeoutMs: 60000 })
     assert.equal(receipt.process.exitConfirmed, true); assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.process.timedOut, false)
     const actual = JSON.parse(await readFile(join(evidence, 'actual.json'), 'utf8'))
@@ -83,4 +85,4 @@ export async function captureReadingDensity(evidence, { loading = false, roundtr
   assert.equal(receipt.passed, true, receipt.failure?.message)
   return receipt
 }
-if (process.argv[1] === import.meta.filename) await captureReadingDensity(resolve(process.argv[2] ?? join(root, '.local/conversation-duplication/capture')), { loading: process.argv.includes('--loading'), roundtrip: process.argv.includes('--roundtrip'), retry: process.argv.includes('--retry'), clipNestedReceipt: process.argv.includes('--clip-nested-receipt') })
+if (process.argv[1] === import.meta.filename) await captureReadingDensity(resolve(process.argv[2] ?? join(root, '.local/conversation-duplication/capture')), { loading: process.argv.includes('--loading'), roundtrip: process.argv.includes('--roundtrip'), retry: process.argv.includes('--retry'), receiptGallery: process.argv.includes('--receipt-gallery'), clipNestedReceipt: process.argv.includes('--clip-nested-receipt') })

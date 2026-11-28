@@ -28,8 +28,8 @@ function sample(text = '图前 ' + token + ' 图后', bodyRevision = revision(te
 
 describe('the selected upload inside one adopted native message', () => {
   it('uses the native resource at its frozen token without changing the original text or attachment parts', () => {
-    const {parts,native,captured}=sample()
-    expect(conversationAdoptedImages([native,captured],'native',parts)?.get(path)).toEqual({part:parts[1],index:1})
+    const {parts,native,captured,selected}=sample()
+    expect(conversationAdoptedImages([native,captured],'native',parts,selected.content!)?.get(path)).toEqual({part:parts[1],index:1})
     expect(parts).toHaveLength(2)
   })
   it('places a pasted attachment at the token when the composer froze its trailing separator', () => {
@@ -37,26 +37,26 @@ describe('the selected upload inside one adopted native message', () => {
     const frozen = expandComposerInput(encodeSelectedImageReference(token + ' ', upload) + ' 说明')
     const { parts, native, captured, selected } = sample(frozen.text)
     selected.inputImages = frozen.inputImages.map(image => ({ ...image, observation: 'confirmed' }))
-    expect(conversationAdoptedImages([native, captured], 'native', parts)?.get(path)).toEqual({ part: parts[1], index: 1 })
+    expect(conversationAdoptedImages([native, captured], 'native', parts, selected.content!)?.get(path)).toEqual({ part: parts[1], index: 1 })
     expect(parts[0]).toMatchObject({ text: token + '  说明' })
     selected.inputImages[0]!.end = frozen.text.length
-    expect(conversationAdoptedImages([native, captured], 'native', parts)).toBeUndefined()
+    expect(conversationAdoptedImages([native, captured], 'native', parts, selected.content!)).toBeUndefined()
   })
   it('leaves a different input, changed upload bytes, changed text revision or missing original separate', () => {
     const {parts,native,captured,selected}=sample()
-    expect(conversationAdoptedImages([native],'native',parts)).toBeUndefined()
-    expect(conversationAdoptedImages([native,captured],'another-native',parts)).toBeUndefined()
+    expect(conversationAdoptedImages([native],'native',parts,selected.content!)).toBeUndefined()
+    expect(conversationAdoptedImages([native,captured],'another-native',parts,selected.content!)).toBeUndefined()
     const frozen = selected.inputImages![0]!
     frozen.upload.revision = revision('different bytes')
-    expect(conversationAdoptedImages([native,captured],'native',parts)).toBeUndefined()
+    expect(conversationAdoptedImages([native,captured],'native',parts,selected.content!)).toBeUndefined()
     frozen.upload.revision = revision('png')
     selected.inputRef = {...key,submissionId:'other-operation'}
-    expect(conversationAdoptedImages([native,captured],'native',parts)).toBeUndefined()
+    expect(conversationAdoptedImages([native,captured],'native',parts,selected.content!)).toBeUndefined()
     const stale=sample(undefined,revision('old body'))
-    expect(conversationAdoptedImages([stale.native,stale.captured],'native',stale.parts)).toBeUndefined()
+    expect(conversationAdoptedImages([stale.native,stale.captured],'native',stale.parts,stale.selected.content!)).toBeUndefined()
   })
   it.each(['重复 '+token+' '+token,'```text\n'+token+'\n```','['+token+'](https://example.test/original)'])('keeps a resource whose text has no single rendered thumbnail',text=>{
-    const {parts,native,captured}=sample(text)
-    expect(conversationAdoptedImages([native,captured],'native',parts)).toBeUndefined()
+    const {parts,native,captured,selected}=sample(text)
+    expect(conversationAdoptedImages([native,captured],'native',parts,selected.content!)).toBeUndefined()
   })
 })

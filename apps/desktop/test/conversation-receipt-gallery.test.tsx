@@ -51,3 +51,16 @@ it('Gallery preferences keep explicit original reading and exact Copy through st
   await act(async () => originalBody.closest('.log-turn')!.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!.click())
   expect(copies).toEqual(['请检查这次改动，并保留原输入与真实回执。'])
 })
+
+it('shows one merged bubble and its original receive record through the check in the Gallery', async () => {
+  await phase('merged')
+  expect(host.querySelectorAll('.log-turn')).toHaveLength(1)
+  expect(host.querySelector('[data-original-contribution], .conversation-original-json, .conversation-send-receipt__summary')).toBeNull()
+  expect(mark()).not.toBeNull()
+  await act(async () => mark().click())
+  await act(async () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!.click())
+  const panel = receipt().querySelector('[role="dialog"][aria-label="记录详情"]')!
+  expect(panel.textContent).toContain('gallery-accepted')
+  expect(panel.textContent).toContain('gallery-native-original')
+  expect(host.querySelectorAll('.log-turn')).toHaveLength(1)
+})

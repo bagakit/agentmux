@@ -3,7 +3,10 @@ import { act } from 'react'
 import { normalizeAgentTimelineItem } from '../../../packages/core/src/session-timeline.js'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
+import type { AgentSessionHistoryPage, AgentSessionHistoryResourceRequest, AgentTimelineItem } from '@agentmux/core'
+import { fileUploadRevision } from '@agentmux/core/files'
+import { renderHumanMessage } from '../../../packages/core/src/agent-message-render.js'
+import { fixturePath } from '../../../test/fixture-values.mjs'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { StaticConversationView as ConversationView, StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
@@ -30,17 +33,47 @@ beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.stubGloba
   visibility = previewVisibility()
   element = document.createElement('div'); document.body.append(element); root = createRoot(element) })
 afterEach(async () => { getSelection()?.removeAllRanges(); await act(async () => root.unmount()); element.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
-async function draw(item = submission(), preference: Partial<ClientUiPlatform> = {}, options: { native?: AgentSessionHistoryPage; desktop?: boolean; active?: boolean; located?: string } = {}) {
+async function draw(item = submission(), preference: Partial<ClientUiPlatform> = {}, options: { native?: AgentSessionHistoryPage; desktop?: boolean; active?: boolean; located?: string; images?: Pick<React.ComponentProps<typeof ConversationView>, 'readPastedImage' | 'readHistoryResource'> } = {}) {
   const timeline = { agentSessionId: sid, sourceHostId: hostId, revision: 1, items: [item] }
   await act(async () => root.render(<ClientUiProvider platform={{ ...base, ...preference }}>{options.desktop
     ? <ActivityView sessionId={sid} executionHostId={hostId} items={timeline.items} timelineSnapshot={timeline} {...(options.native ? { nativeHistoryPage: options.native } : {})} capability="complete-events" />
-    : <ConversationView sessionId={sid} executionHostId={hostId} timeline={timeline} {...(options.native ? { page: options.native } : {})}
+    : <ConversationView sessionId={sid} executionHostId={hostId} timeline={timeline} {...(options.native ? { page: options.native } : {})} {...options.images}
       {...(options.active === undefined ? {} : { active: options.active })} {...(options.located === undefined ? {} : { locatedMessageKey: options.located })} />}</ClientUiProvider>))
 }
 const receipt = () => element.querySelector<HTMLElement>('.conversation-send-receipt')!
 const disclosure = () => receipt().querySelector<HTMLDetailsElement>(':scope > details')!
 const linkedMark = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
 const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-receipt], .log-turn[data-message-id="captured:original-send"]')!
+const receiptDetail = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!
+
+it('renders the selected screenshot once from the exact resource in the new human message envelope', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+  const reference = 'data:image/png;base64,' + png
+  const token = '@' + fixturePath('.agentmux/pasted/selected.png')
+  const content = `Before the screenshot\n\n${token}\n\nAfter the screenshot`
+  const originalItem = submission('admitted', true)
+  const key = originalItem.inputRef!
+  const messageId = '9WpD6jPK3dHW', wire = renderHumanMessage(messageId, content)
+  const bytes = Buffer.from(png, 'base64')
+  const evidence = { mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) } as const
+  const item: AgentTimelineItem = { ...originalItem, content, inputImages: [{ observation: 'confirmed', start: content.indexOf(token), end: content.indexOf(token) + token.length,
+    bodyRevision: fileUploadRevision(new TextEncoder().encode(content)), upload: { ...evidence, operationId: 'selected-screenshot', name: 'selected.png', hostId, agentSessionId: sid, expectedRun: key.expectedRun } }] }
+  const native: AgentSessionHistoryPage = { ...page(), items: [{ ...page().items[0]!, contentParts: [{ kind: 'text', text: wire }, { kind: 'resource', resourceType: 'image', reference }],
+    conversation: { adoptedInput: { key }, nativeInput: { source: nativeSource, semanticItemId: target.source.recordId, textMessage: true, messageId, images: [evidence] } } }] }
+  const readPastedImage = vi.fn(async () => ({ dataUrl: reference }))
+  const readHistoryResource = vi.fn(async (request: AgentSessionHistoryResourceRequest) => ({ ...request, reference,
+    result: { status: 'read' as const, mimeType: evidence.mimeType, dataBase64: png } }))
+  await draw(item, {}, { native, images: { readPastedImage, readHistoryResource } })
+  const body = element.querySelector('.log-turn__body')!
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+  expect(body.textContent).toContain('Before the screenshot')
+  expect(body.textContent).toContain('After the screenshot')
+  expect(body.querySelectorAll('.md-conversation-image__thumb')).toHaveLength(1)
+  expect(body.querySelector('.log-turn__resource--image')).toBeNull()
+  expect(readPastedImage).not.toHaveBeenCalled()
+  expect(readHistoryResource).toHaveBeenCalledTimes(1)
+  expect(readHistoryResource).toHaveBeenCalledWith({ source: nativeSource, recordId: target.source.recordId, partIndex: 1, expectedReference: reference, representation: 'image' })
+})
 
 it.each([false, true])('the same captured speech bubble follows its own receipt without moving the body or trigger (desktop=%s)', async desktop => {
   await draw(submission(), {}, { desktop })
@@ -204,13 +237,16 @@ it('an admitted receipt survives an interrupted observer even before the native 
 it('keeps exact focus, selected original text and explicit location through compaction and hiding', async () => {
   const item = submission('admitted', true)
   await draw(item, { conversationConfirmedSendReceipt: 'keep' }, { native: page() })
+  await act(async () => linkedMark().click())
+  await act(async () => receiptDetail().click())
+  await act(async () => receiptDetail().click())
   const body = message().querySelector('.log-turn__body')!, text = body.querySelector('p')!.firstChild!
   const range = document.createRange(); range.setStart(text, 0); range.setEnd(text, 8)
   await act(async () => { getSelection()!.addRange(range) })
   const copy = message().querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!
   await act(async () => copy.focus())
   await draw(item, { conversationConfirmedSendReceipt: 'hide', conversationShowSendReceipts: false }, { native: page() })
-  expect(disclosure().hidden).toBe(false); expect(disclosure().open).toBe(true)
+  expect(receipt().querySelector('[role="dialog"][aria-label="原提交"]')).not.toBeNull()
   expect(message().querySelector('.log-turn__body')).toBe(body); expect(getSelection()!.getRangeAt(0)).toBe(range); expect(document.activeElement).toBe(copy)
   await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')); copy.blur() })
   const located = conversationMessageSourceKey(sid, { kind: 'captured', recordId: item.id })!
@@ -229,10 +265,10 @@ it('stops pending motion when inactive or when the original input observation is
 
 it('an accepted native counterpart keeps the original stale waiting receipt readable without restarting its motion', async () => {
   await draw(submission('waiting', true), { conversationConfirmedSendReceipt: 'keep' }, { native: page() })
-  expect(disclosure().open).toBe(true)
-  expect(message().textContent).toContain('等待 Agent')
+  expect(disclosure()).toBeNull()
+  expect(linkedMark().getAttribute('aria-label')).toContain('Agent 已接收')
   expect(receipt().dataset.receiptConfirmed).toBe('true')
-  expect(message().querySelector('[data-icon-animation]')).toBeNull()
+  expect(receipt().querySelector('[data-icon-animation]')).toBeNull()
 })
 
 it('a focused compact summary survives Hide without opening its body, then hides after focus leaves', async () => {
@@ -257,14 +293,14 @@ it('Off keeps an owned waiting mark static and a failure visible on the original
   expect(message().querySelector('.log-turn__body')).toBe(body)
 })
 
-it('confirmed Keep reuses one original reader with receipt facts confined to its original Info', async () => {
+it('confirmed Keep uses one bubble and opens the exact original only from the check', async () => {
   await draw(submission('admitted', true), { conversationConfirmedSendReceipt: 'keep' }, { native: page() })
-  expect(disclosure().open).toBe(true)
-  expect(receipt().querySelectorAll('.log-turn__body')).toHaveLength(1)
-  expect(receipt().querySelector('dl.conversation-input-details__facts')).toBeNull()
-  await act(async () => message().querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
-  expect(receipt().querySelector('dl.conversation-input-details__facts')).not.toBeNull()
-  expect(message().textContent).toContain('admitted')
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+  expect(element.querySelector('.conversation-send-receipt__summary, .conversation-original-record, .conversation-original-json')).toBeNull()
+  expect(message()).toBeNull()
+  await act(async () => linkedMark().click())
+  await act(async () => receiptDetail().click())
+  expect(receipt().querySelector('[role="dialog"] .conversation-original-json')).not.toBeNull()
 })
 
 it.each([false, true])('pending motion follows its actual document and viewport; admitted stays static after returning (desktop=%s)', async desktop => {
@@ -289,20 +325,31 @@ it.each([false, true])('pending motion follows its actual document and viewport;
   expect(message().querySelector('[data-icon-animation]')).toBeNull(); expect(message().querySelector('.log-turn__body')).toBe(body)
 })
 
-it('keeps the native adoption observation in message info and opens it by its exact source', async () => {
+it.each([false, true])('shows native receipt contributors only in the check dialog and locates their exact source (desktop=%s)', async desktop => {
   const item = submission('terminal-confirmed', true)
   const witness = { id: 'native-observation', kind: 'activity' as const, contentParts: [],
     conversation: { sameEvent: target, adoptedInput: { key: item.inputRef! } } }
-  const native = { ...page(), items: [...page().items, witness] }
-  await draw(item, {}, { native })
+  const originalEcho = { ...page().items[0]!, id: 'native-input-echo', conversation: { sameEvent: target } }
+  const native = { ...page(), items: [...page().items, witness, originalEcho] }
+  await draw(item, { conversationConfirmedSendReceipt: 'keep' }, { native, desktop })
   const card = element.querySelector<HTMLElement>('[data-native-record-id="native-input"]')!
-  expect(card.querySelector('[data-original-contribution]')).toBeNull()
-  const info = card.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!
-  await act(async () => info.click())
-  expect(card.querySelector('[role="dialog"] [data-original-contribution]')?.textContent).toContain(witness.id)
-  await act(async () => info.click())
-  await draw(item, {}, { native, located: conversationMessageSourceKey(sid, { ...target.source, recordId: witness.id })! })
-  expect(card.querySelector('details[data-original-contribution][open]')).not.toBeNull()
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+  expect(element.querySelector('[data-original-contribution], .conversation-original-json')).toBeNull()
+  await act(async () => linkedMark().click())
+  await act(async () => receiptDetail().click())
+  const details = card.querySelector('[role="dialog"][aria-label="记录详情"]')!
+  expect(details.textContent).toContain(witness.id)
+  const echo = [...details.querySelectorAll<HTMLDetailsElement>('[data-original-contribution]')].find(record => record.textContent?.includes(originalEcho.id))!
+  expect(echo.open).toBe(false)
+  await act(async () => { echo.open = true; echo.dispatchEvent(new Event('toggle')) })
+  expect(echo.querySelector('.conversation-original-json')).not.toBeNull()
+  expect(element.querySelectorAll('.log-turn')).toHaveLength(1)
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(document.activeElement).toBe(linkedMark())
+  if (!desktop) {
+    await draw(item, { conversationConfirmedSendReceipt: 'hide' }, { native, located: conversationMessageSourceKey(sid, { ...target.source, recordId: witness.id })! })
+    expect(card.querySelector('[role="dialog"] details[data-original-contribution][open]')?.textContent).toContain(witness.id)
+  }
 })
 
 

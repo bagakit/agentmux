@@ -1,6 +1,8 @@
 import { createRoot } from 'react-dom/client'
 import { useState } from 'react'
 import { DensityDesktop } from './desktop'
+import { ConversationReceiptGallery } from '../../../src/renderer/src/components/ConversationReceiptGallery'
+import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { MobileConversationSurface } from '../../../../mobile/src/conversation/MobileConversationSurface'
@@ -31,6 +33,7 @@ let releaseEarlier = () => {}
 const earlierGate = roundtrip ? new Promise<void>(resolve => { releaseEarlier = resolve }) : undefined
 const holdRead = loadingFixture ? new Promise<void>(resolve => { finishRead = resolve }) : undefined
 const retryFixture = new URLSearchParams(location.search).has('retry')
+const receiptGallery = new URLSearchParams(location.search).has('receipt-gallery')
 let retryAllowed = false, finishRetry = () => {}
 const holdRetry = retryFixture ? new Promise<void>(resolve => { finishRetry = resolve }) : undefined
 const reader = {
@@ -82,7 +85,8 @@ function Scene() {
   return <main className="reading-density-preview" data-scene={mode} data-revision={revision}>
     <header><strong>Conversation</strong><span>原记录与来源贡献</span></header>
     <div className={mode === 'mobile' ? 'reading-density-preview__reading mobile-app' : 'reading-density-preview__reading'}>
-      {mode === 'mobile' ? <MobileConversationSurface client={client} agentSessionId={data.expected.sessionId} displayName="Conversation review"
+      {receiptGallery ? <DesktopClientUiProvider><ConversationReceiptGallery /></DesktopClientUiProvider>
+        : mode === 'mobile' ? <MobileConversationSurface client={client} agentSessionId={data.expected.sessionId} displayName="Conversation review"
         connection={{ state: 'connected', message: 'Private original reading sample' }} platform={mobilePlatform} />
         : <DensityDesktop data={data} {...(loadingFixture ? { visible } : {})} />}
     </div>

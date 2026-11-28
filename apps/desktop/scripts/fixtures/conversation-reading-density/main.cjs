@@ -5,6 +5,7 @@ const [url, temporary, evidence] = process.argv.slice(2)
 const roundtrip = new URL(url).searchParams.has('roundtrip')
 const loading = new URL(url).searchParams.has('loading')
 const retry = new URL(url).searchParams.has('retry')
+const receiptGallery = new URL(url).searchParams.has('receipt-gallery')
 if (loading) app.commandLine.appendSwitch('force-device-scale-factor', '2')
 app.setPath('userData', path.join(temporary, 'user-data')); app.setPath('sessionData', path.join(temporary, 'session-data'))
 const result = { passed: false, frames: [], operations: [], errors: [] }
@@ -73,8 +74,35 @@ app.whenReady().then(async () => {
   }
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
-    await window.loadURL(roundtrip || loading || retry ? url : new URL('?retry', url).href)
+    await window.loadURL(roundtrip || loading || retry || receiptGallery ? url : new URL('?retry', url).href)
     await read(() => document.fonts.ready)
+    if (receiptGallery) {
+      const mark = '#send-receipts .conversation-receipt-mark'
+      await until(() => document.querySelector('#send-receipts [data-surface-mode="merged"]'))
+      await keyboardActivate('#send-receipts [data-surface-mode="merged"]')
+      for (const [width, theme] of [[900, 'dark'], [900, 'light'], [332, 'dark'], [332, 'light']]) {
+        window.setContentSize(width, 800)
+        await read(`window.readingDensityPreview.appearance(${JSON.stringify(theme)})`)
+        await until(() => document.querySelector('#send-receipts[data-gallery-receipt-phase="merged"] .log-turn'))
+        const closed = await read(() => {
+          const gallery = document.querySelector('#send-receipts'), body = gallery.querySelector('.log-turn__body')
+          return { bubbles: gallery.querySelectorAll('.log-turn').length, details: gallery.querySelectorAll('.conversation-original-record, .conversation-original-json').length, body: body.getBoundingClientRect().toJSON() }
+        })
+        assert.equal(closed.bubbles, 1); assert.equal(closed.details, 0)
+        await frame(`merged-${width}-${theme}.png`)
+        await keyboardActivate(mark)
+        await keyboardActivate('#send-receipts .conversation-receipt-panel__original')
+        await until(() => document.querySelector('#send-receipts [aria-label="记录详情"]:popover-open .conversation-original-record'))
+        assert.deepEqual(await read(() => document.querySelector('#send-receipts .log-turn__body').getBoundingClientRect().toJSON()), closed.body)
+        await frame(`merged-${width}-${theme}-details.png`)
+        window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+        window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+        await until(() => document.activeElement.matches('#send-receipts .conversation-receipt-mark'))
+        result.operations.push({ width, theme, mainBubbles: closed.bubbles, detailsInFeed: closed.details, focusReturned: true })
+      }
+      assert.deepEqual(result.errors, []); result.passed = true
+      return
+    }
     if (roundtrip) {
       result.operations.push(await require('./roundtrip.cjs')({ window, read, until, frame }))
       assert.deepEqual(result.errors, [])
