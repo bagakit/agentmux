@@ -279,7 +279,7 @@ Desktop 时间尺将 [ConversationView](../../packages/client-ui/src/components/
 
 相邻回复快照由共享客户端在当前呈现序列内一次扫描确定批次，同一批只求一次展开状态。批次借用原记录的稳定键，各原件保持自己的节点与定位。这个派生只消费当前行和披露选择，不扩大 Core 读窗或另存消息。
 
-[ConversationView](../../packages/client-ui/src/components/ConversationView.tsx) 为已接纳的原记录数组建立按原贡献 ID 查找的索引。索引复用原对象，随该数组变化更新。详情开关等本地呈现可以重新渲染，沿同一索引定位原贡献。
+[ConversationView](../../packages/client-ui/src/components/ConversationView.tsx) 按各自输入复用阅读派生。原贡献索引随已接纳的原记录数组更新，进度接续、来源标记与回合用量随已接纳的展示记录更新。问题候选沿现有 Core 投影，随已接纳的原页、会话及 Host 身份或同源答案上下文更新。历史分界仅在存在原记录 ID 时查找，随候选记录或该 ID 更新。这些结果借用已有记录，详情开关沿当前结果呈现。
 
 ### 一个阅读位置的呈现事务
 
