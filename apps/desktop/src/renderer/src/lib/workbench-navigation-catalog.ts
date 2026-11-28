@@ -110,7 +110,7 @@ export function workbenchNavigationCatalog(state: Facts, topics?: readonly Scrat
   if (!categorySeeds || categorySeeds.bindings !== state.spaceZoneBindings || categorySeeds.categories !== categories) {
     categorySeeds = { bindings: state.spaceZoneBindings, categories, value: spatialCategorySeeds(state.spaceZoneBindings, categories) }
   }
-  const value = spatialCatalog({ ...state, tabs, sessions: [] }, topicFacts, categorySeeds.value)
+  const value = spatialCatalog({ ...state, tabs, sessions: [] }, topicFacts, { categorySeeds: categorySeeds.value })
   catalogs.set(topicFacts, { inputs, value })
   return value
 }

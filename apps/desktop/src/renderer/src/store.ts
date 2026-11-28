@@ -11171,7 +11171,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!id || options?.navigate === false) return true
     const original = uniqueSessionPresentation(state.sessions, id)
     let catalog: ReturnType<typeof spatialCatalog>
-    try { catalog = spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []) }
+    try { catalog = spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? [],
+      { onlyTabId: agentFocus.execution.reference?.tabId }) }
     catch (error) {
       state.reportError(error, { kind: 'indeterminate' })
       return false

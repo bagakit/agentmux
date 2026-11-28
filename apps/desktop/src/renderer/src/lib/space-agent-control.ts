@@ -89,13 +89,17 @@ function readSpatialSources(state: Pick<SpatialReadFacts, 'config' | 'tabs' | 's
     Object.values(state.tabs).flatMap(tab => tab.space && !tab.source ? [{ workspaceId: tab.workspaceId, space: tab.space }] : []), state.topicCategories, categorySeeds)
 }
 
-/** Metadata only; every durable entity is indexed once, independent of display. */
-export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[], categorySeeds?: ReadonlyMap<string, string | null>): AgentMuxSpaceCatalog {
+/** Keep the original source directory when projecting a single known Tab. */
+export function spatialCatalog(state: SpatialReadFacts, topics: readonly ScratchTopicSnapshot[],
+  { categorySeeds, onlyTabId }: { categorySeeds?: ReadonlyMap<string, string | null>; onlyTabId?: string | undefined } = {}): AgentMuxSpaceCatalog {
   const sources = readSpatialSources(state, topics, categorySeeds)
   const catalog: AgentMuxSpaceCatalog = { ...sources, ...(state.projectGroups ? { projectGroups: state.projectGroups } : {}), tabs: [], regions: [], locations: [] }
   const zonesById = new Map(sources.zones.map(zone => [zone.zoneId, zone]))
   const sessions = new Map(state.sessions.map(session => [session.id, session]))
-  const originalRegions = new Map(state.originalSpatialGraph?.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
+  const originalRegions = new Map<string, AgentMuxSpatialGraph['regions'][number]>()
+  for (const region of state.originalSpatialGraph?.regions ?? []) {
+    if (onlyTabId === undefined || region.tabId === onlyTabId) originalRegions.set(JSON.stringify([region.tabId, region.regionId]), region)
+  }
   const tabs = new Map<string, AgentMuxSpaceCatalog['tabs'][number]>()
   const spacesByZone = new Map<string, string[]>()
   for (const binding of catalog.bindings) {
@@ -103,7 +107,9 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
     members.push(binding.spaceId)
     spacesByZone.set(binding.zoneId, members)
   }
-  for (const tab of Object.values(state.tabs)) {
+  const selectedTab = onlyTabId === undefined ? undefined : state.tabs[onlyTabId]
+  const projectedTabs = onlyTabId === undefined ? Object.values(state.tabs) : selectedTab ? [selectedTab] : []
+  for (const tab of projectedTabs) {
     const workspace = state.config?.workspaces.find(workspace => workspace.id === tab.workspaceId)
     const topic = tab.topicId ? topics.find(topic => topic.id === tab.topicId) : undefined
     const source = topic && !(tab.topicPreparation && !tab.space && topic.readError)
