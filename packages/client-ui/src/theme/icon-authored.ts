@@ -442,6 +442,16 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: {"kind": "once", "animation": "feedback", "description": "仅旗面沿固定旗杆轻轻展开一次，对话框与旗杆保持静止", "trigger": "本次准确 Goal 与所见 revision 经原 owner 确认后显式反馈；导航选中另沿 selection 呈现；旧确认和结果验收不触发业务反馈。"}
     }
   },
+  "goal-ticket-stub": {
+    shapes: [["path", {
+      d: "M3.9 5.2h16.2a1.5 1.5 0 0 1 1.5 1.5v2.5a2.8 2.8 0 0 0 0 5.6v2.5a1.5 1.5 0 0 1-1.5 1.5H3.9a1.5 1.5 0 0 1-1.5-1.5v-2.5a2.8 2.8 0 0 0 0-5.6V6.7a1.5 1.5 0 0 1 1.5-1.5Z M14 7.8v8.4h2.2V7.8Z",
+      fill: "currentColor", stroke: "none", "fill-rule": "evenodd"
+    }]],
+    design: {
+      rest: "横向票根两侧有缺口，右侧留一道撕线，与 Goal 的旗帜轮廓区分。",
+      motion: { kind: "still", animation: "none", description: "票根保持静止，数量和已确认范围由相邻文字表达。", trigger: "随 Goal 中的 Ticket 计数显示。" }
+    }
+  },
   "survey-explore": {
     shapes: [["path",{"d":"M10 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4M3 8h18"}],["circle",{"cx":"15.5","cy":"14.5","r":"4"}],["path",{"d":"m18.5 17.5 3 3"}],["path",{"d":"m14 13.2 2 2","data-semantic-icon-part":"survey-reflection"}]],
     design: {

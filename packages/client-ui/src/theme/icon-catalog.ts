@@ -428,6 +428,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.tools': { label: 'Tools', glyph: 'wrench' },
   'object.survey': { label: 'Survey exploration', glyph: 'survey-explore' },
   'object.goal': { label: 'Goal consensus', glyph: 'goal-consensus' },
+  'object.goal-ticket': { label: 'Goal Ticket', glyph: 'goal-ticket-stub' },
   'object.note': { label: 'Note', glyph: 'note-page' },
   'object.note-block': { label: 'Note block', glyph: 'note-block' },
   'object.shared-block': { label: 'Shared note block', glyph: 'shared-block' },
