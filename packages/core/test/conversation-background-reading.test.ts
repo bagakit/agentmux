@@ -6,7 +6,7 @@ import { consumeConversationWindowPage, parseConversationTimelineReadInput } fro
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { jsonl, nativeHistoryFixture, seedUnrelatedHistory } from './fixtures/native-history-session.js'
-import { holdSourceOpening, settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { holdSourceOpening, settledConversationOpening, type HistoryPageProvider } from './helpers/settled-conversation-opening.js'
 
 it('reserves a Unix inspect for user navigation while five background windows keep their original pages', async () => {
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'active-original', sessionId: 'native-main',
@@ -14,7 +14,7 @@ it('reserves a Unix inspect for user navigation while five background windows ke
   const active = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: active.hostId, client: f.client }] })
   const held = Array.from({ length: 5 }, holdSourceOpening)
-  const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+  const provider = f.client.providers.get('claude') as HistoryPageProvider, original = provider.readSessionHistoryPage.bind(provider)
   const reads = vi.spyOn(provider, 'readSessionHistoryPage')
   try {
     const unrelated = await seedUnrelatedHistory(f)
@@ -46,7 +46,7 @@ it('reserves a Unix inspect for user navigation while five background windows ke
       for (const gate of held) gate.resolve()
       for (const page of windows) {
         const cursor = page.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
-        expect(cursor).toBeTruthy()
+        if (!cursor) throw Error('The original background opening must return its continuation')
         const joined = await rpc.call('agent.conversation.inspect', { ...background, cursor })
         expect(joined.window.id).toBe(page.window.id)
         expect(consumeConversationWindowPage(joined)).toMatchObject({ kind: 'complete', snapshot: {

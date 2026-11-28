@@ -29,7 +29,7 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
   'repeat-accepted-opening-bodies': { owner: 'packages/core/src/conversation-reader.ts',
     from: "(same(frontier.scope, state.scope) || mode === 'changes' && late)", to: 'same(frontier.scope, state.scope)' },
   'retain-prior-intent-on-earlier-adoption': { owner: 'packages/client-ui/src/lib/use-conversation-view.ts',
-    from: 'current.attempt.background = false\n      current.intent++', to: 'current.attempt.background = false' },
+    from: 'attempt.background = false\n        current.intent++', to: 'attempt.background = false' },
   'omit-active-transient-binding': { owner: 'packages/core/src/client.ts',
     from: 'const active = this.activeNativeHistoryBinding(agentSessionId, source)', to: 'const active = undefined' },
   'omit-view-watch-source-qualification': { owner: 'packages/core/src/client.ts',

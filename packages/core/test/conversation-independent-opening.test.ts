@@ -1,7 +1,6 @@
-import { holdSourceOpening, settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { holdSourceOpening, settledConversationOpening, type HistoryPageProvider } from './helpers/settled-conversation-opening.js'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import type { AgentProvider } from '../src/agent-provider.js'
 import { readCapturedHistoryOpening } from '../src/captured-history.js'
 import { consumeConversationWindowPage, requestRelativeConversationView, type AgentConversationReadPage, type ConversationWindowSnapshot, type ConversationWindowAssembly } from '../src/conversation-changes.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -37,8 +36,8 @@ it.each([
     const wait = <A extends unknown[], T>(run: (...args: A) => Promise<T>) => async (...args: A) => {
       entered.resolve(); await resume.promise; return await run(...args)
     }
-    const provider = f.client.providers.get('claude') as AgentProvider & Required<Pick<AgentProvider, 'readSessionHistoryPage'>>
-    const nativePage = provider.readSessionHistoryPage!.bind(provider), capturedPage = f.store[readCapturedHistoryOpening].bind(f.store)
+    const provider = f.client.providers.get('claude') as HistoryPageProvider
+    const nativePage = provider.readSessionHistoryPage.bind(provider), capturedPage = f.store[readCapturedHistoryOpening].bind(f.store)
     const reader = held === 'native'
       ? vi.spyOn(provider, 'readSessionHistoryPage').mockImplementationOnce(wait(nativePage))
       : vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(wait(capturedPage))
@@ -218,7 +217,7 @@ it('reuses the accepted native body when an independently opened captured stream
         const merged = consumeConversationWindowPage(receipt, undefined, base)
         if (merged.kind !== 'complete') throw Error('The retained body must take one small receipt.')
         expect(merged.snapshot.units[0]).toBe(base.units[0])
-        expect(merged.snapshot.window.checkpoint.frontier.cuts).toEqual(expect.arrayContaining(base.window.checkpoint.frontier.cuts))
+        expect(merged.snapshot.window.checkpoint.frontier.cuts).toEqual(expect.arrayContaining([...base.window.checkpoint.frontier.cuts]))
         const captured = merged.snapshot.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
         expect(captured.epoch).toEqual(expect.any(String))
         expect(merged.snapshot.scope.sources).toContainEqual({ kind: 'captured', epoch: captured.epoch })
@@ -244,7 +243,7 @@ it.each([false, true])('joins the native first page on its original Unix view wh
     if (captured) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
       id: 'captured-first', agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
       title: 'Captured first page', content: 'Captured first page', createdAt: fixtureEpoch(0, 0, 1), updatedAt: fixtureEpoch(0, 0, 1) } })
-    const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+    const provider = f.client.providers.get('claude') as HistoryPageProvider, original = provider.readSessionHistoryPage.bind(provider)
     let occupied = 0, completed = 0
     const providerReads = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async request => {
       await (request.agentSessionId === unrelated ? blockers[occupied++]!.promise : resumeFirstPage.promise)
@@ -337,7 +336,7 @@ it('Earlier progresses on the original Unix cursor and only releases the extra p
       const cursor = requestRelativeConversationView(first.window.navigation.older!)
       const accepted = consumeConversationWindowPage(first)
       if (accepted.kind !== 'complete') throw Error('The original opening must be complete.')
-      const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
+      const provider = f.client.providers.get('claude') as HistoryPageProvider, original = provider.readSessionHistoryPage.bind(provider)
       let occupied = 0, interactiveReads = 0, completed = 0, inFlight = 0, peak = 0
       const providerReads = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async request => {
         peak = Math.max(peak, ++inFlight)
