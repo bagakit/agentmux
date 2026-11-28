@@ -259,6 +259,8 @@ import { acceptsAgentActivityState, advanceAgentActivityCommit, agentActivityTim
 import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, AgentCapabilitySnapshot, AgentCatalogEntry, AgentExecutorId, AgentProviderId, AgentMuxAgentPasteInput, AgentMuxAgentWriteInput, AgentMuxAgentSession, AgentMuxAgentCreationInspection, AgentNativeActivityEvent, AgentCurrentActivity, AgentMuxNativeSessionConfirmationInput, AgentMuxNativeSessionConfirmation, AgentPromptMessageContent, AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEventListenerOptions, AgentMuxObservationOrigin, AgentMuxInteractionRequest, AgentMuxInteractionResponse, AgentMuxInteractionOperationReceipt, AgentMuxRun, AgentMuxRunAppliedSize, AgentMuxRunAttachment, AgentMuxRunAttachmentRequest, AgentMuxRunDataEvent, AgentMuxRunInputAck, AgentMuxRunInputData, AgentMuxRunInputOperation, AgentMuxRunRef, AgentMuxStoredAgentSession, AgentMuxRuntimeDiagnostics, AgentMuxRuntimeIdentity, AgentMuxRuntimeResourceSnapshot, AgentNativeSessionHandle, AgentNativeResumeSource, AgentNativeSessionCatalog, AgentNativeSessionCandidate, AgentNativeHistoryReadOptions, AgentProviderSessionHistoryPage, AgentNativeHistoryResourceReadOptions, AgentProviderSessionHistoryResourceReadResult, AgentSessionHistoryMetadata, AgentSessionHistoryPage, AgentSessionHistoryPageOptions, AgentSessionHistoryResourceReadOptions, AgentSessionHistoryResourceReadResult, AgentSessionQuestionReplyReceipt, AgentSessionHistorySource, AgentSessionHistoryDescriptor, AgentSessionHistoryObservation, AgentSessionHistoryObservationOptions, AgentSessionHistoryObservationHandle, AgentTerminalCapabilityState, AgentTerminalOutputChannelState, AgentTimelineItem, AgentTimelineMutation, AgentTimelineSnapshot, AgentStatus, NativeHookEnvelope } from './types.js';
 import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, watchSessionHistoryProgress } from './session-history.js'
 import type { GoalTicketSigner } from '@agentmux/demand/goal-ticket-crypto'
+import { parseGoalPlanPeerRequest, type GoalPlanPeerRequest, type GoalPlanProof } from './goal-plan-proof.js'
+import { parseHostRouteIdentity, type HostRouteIdentity } from './host-route.js'
 import { AgentMuxCreationAuthority, agentCreationIntentDigest } from './agent-creation-authority.js'
 import { moteGroupLinkedThreadIdentity } from './mote/group-member-origin.js'
 import { moteGroupReplyInputDigest, type MoteGroupReplyInputReceipt, type MoteGroupThreadBinding, type MoteGroupThreadRequest } from './mote/group-thread-call.js'
@@ -585,6 +587,20 @@ export class AgentMuxClient {
   async prepareGoalTicketSigner(owner: { runtimeId: string; namespace: string }): Promise<GoalTicketSigner> {
     return this.requireCreationAuthority().prepareGoalTicketSigner(owner)
   }
+  /** Local Core only. No Agent capability or message authority crosses the Host boundary. */
+  async attestGoalPlanCall(input: { caller: { agentSessionId: string; capability: string }; expectedRun: AgentMuxRunRef
+    request: GoalPlanPeerRequest; target: HostRouteIdentity; ownerInstanceId: string }): Promise<GoalPlanProof> {
+    const { caller: { agentSessionId, capability }, ownerInstanceId } = input
+    const request = parseGoalPlanPeerRequest(input.request), target = parseHostRouteIdentity(input.target)
+    const expectedRun = { ...input.expectedRun }
+    const author = await this.authorizeRetainedAgentCaller(capability, agentSessionId)
+    if (author.hostId !== 'local' || author.agentSessionId !== agentSessionId || !sameRun(author.run, expectedRun) ||
+        (request.params.expectedOwner && request.params.expectedOwner.runtimeId !== target.runtimeId))
+      throw new AgentMuxError('This request requires its original Agent Session, Run and Goal Runtime.', 'CONTROL_PERMISSION_DENIED')
+    return await this.requireCreationAuthority().attestGoalPlanProof({ target, ownerInstanceId, agentSessionId,
+      runId: author.run.runId, method: request.method, requestDigest: agentCreationIntentDigest(request) })
+  }
+
   async agentMessageAuthority() { return await this.requireCreationAuthority().identity() }
   /** A linked Thread proves its own Group operation without exporting its capability or original input text. */
   async attestMoteGroupThreadCall(input: { caller: { agentSessionId: string; capability: string }; binding: MoteGroupThreadBinding;

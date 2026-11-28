@@ -8,6 +8,7 @@ import { durableWriteFile } from './durable-write.js'
 import { immutableIdentityFile, inspectImmutableIdentity } from './immutable-identity-file.js'
 import { parseHostRouteEnvelope, parseHostRouteCall, parseHostRouteExecutionAuthorization, type HostRouteExecutionAuthorization, type HostRouteEnvelope, type HostRouteIdentity, type HostRouteStatement, type HostRouteCall } from './host-route.js'
 import { assertExecutionChild, assertExecutionParent } from './host-route-execution.js'
+import { parseGoalPlanPeerRequest, parseGoalPlanProof, type GoalPlanPeerRequest, type GoalPlanProof } from './goal-plan-proof.js'
 import { parseMoteGroupThreadProof, type MoteGroupThreadProof, type MoteGroupThreadRequest } from './mote/group-thread-call.js'
 import { parseMessageProvenance, parseMessageReadAuthority, parseRecipientInboxReceipt, type AgentMuxMessageParticipant, type AgentMuxMessageProvenance, type AgentMuxMessageReadAuthority, type AgentMuxMessageTrust, type AgentMuxRecipientInboxReceipt } from './agent-message-federation.js'
 import { parseAgentMuxCreationAdmission, parseAgentMuxCreationOrigin, parseAgentMuxCreationTrust, parseAgentMuxCreationTrustInput,
@@ -93,6 +94,22 @@ export function verifyAgentMessageInboxReceipt(value: AgentMuxRecipientInboxRece
   if (key.fingerprint !== receipt.keyFingerprint || bytes.toString('base64url') !== signature ||
     !verify(null, Buffer.from(JSON.stringify(payload)), key.key, bytes)) failure('The exact recipient Core inbox receipt signature is invalid.', 'AGENT_MESSAGE_RECEIPT_INVALID')
   return receipt
+}
+
+/** Authenticates one request only. The receiving Core must confirm the source against its
+ * own authorized connection and check the Agent's current role at the original Goal. */
+export function verifyGoalPlanProof(value: unknown, request: GoalPlanPeerRequest, target: HostRouteIdentity,
+  ownerInstanceId: string): GoalPlanProof {
+  const proof = parseGoalPlanProof(value), key = publicKey(proof.source.publicKey)
+  const { signature, ...payload } = proof, bytes = Buffer.from(signature, 'base64url')
+  const original = parseGoalPlanPeerRequest(request)
+  if (proof.method !== original.method || proof.requestDigest !== agentCreationIntentDigest(original) ||
+      proof.ownerInstanceId !== ownerInstanceId || agentCreationIntentDigest(proof.target) !== agentCreationIntentDigest(target) ||
+      (original.params.expectedOwner && original.params.expectedOwner.runtimeId !== target.runtimeId) ||
+      key.fingerprint !== proof.source.fingerprint || bytes.toString('base64url') !== signature ||
+      !verify(null, Buffer.from(agentCreationIntentDigest(payload)), key.key, bytes))
+    failure('The Agent proof does not match this original Goal owner or operation.', 'GOAL_PLAN_PROOF_INVALID')
+  return proof
 }
 
 /** The caller must also match the verified signer to its saved Group membership. */
@@ -252,6 +269,13 @@ export class AgentMuxCreationAuthority {
   }
   /** Private composition locations; no source bytes or signing grants cross RPC. */
   recoveryPaths(): readonly string[] { return [this.identityPath, this.identityPath + '.original', this.trustDirectory, this.messageTrustDirectory] }
+  async attestGoalPlanProof(input: Omit<GoalPlanProof, 'schema' | 'purpose' | 'source' | 'signature'>): Promise<GoalPlanProof> {
+    const { identity, privateKey } = await this.loadIdentity()
+    const proof = parseGoalPlanProof({ ...input, schema: 'agentmux.goal-plan-call.v1', purpose: 'goal-plan-call',
+      source: identity, signature: 'A'.repeat(86) })
+    const { signature: _unsigned, ...payload } = proof
+    return { ...payload, signature: sign(null, Buffer.from(agentCreationIntentDigest(payload)), privateKey).toString('base64url') }
+  }
   /** Sign only this exact request after the source Core has authenticated its Group Thread. */
   async attestMoteGroupThreadProof(input: Omit<MoteGroupThreadProof, 'schema' | 'purpose' | 'source' | 'signature'>): Promise<MoteGroupThreadProof> {
     const { identity, privateKey } = await this.loadIdentity()
