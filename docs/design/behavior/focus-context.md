@@ -2,7 +2,7 @@
 
 本文定义 Work → Focus 的执行上下文、待处理请求、结果查看和时间轴阅读。Session 语义焦点、空间导航选择、真实输入焦点与 Mote 协调上下文分别成立；Focus 只消费 Core／ctxmux 与内容 owner 的原事实。以下要求不代签当前实现或验收。
 
-Focus 内容区有 List 与 Map 两种视图。本页定义 List 视图：上方项目泳道、右侧原工作面与底部 Recent Focus 音轨。Map 视图占据完整 Focus 内容区，不显示这三部分，其行为只见[Focus Map](collaboration-map.md)。下文的 **Context** 指 Focus 为一个已确认执行 Agent（含 Terminal 内已确认的 Agent）维护的条目（代码名 FocusContext），身份是准确 Host／Session，不是展示位置；左下角 Mote 面板（代码名 PMO Teams）中的协调 Session 不是执行 Context。
+Focus 左侧的 Agent 寻址有 Cards、List、Map 三种同级视图。Cards 和 List 提供项目泳道与底部 Recent Focus，右侧显示原工作面。进入 Map 时收起右侧工作面并展开同一张协作图。图的关系、画布和来源阅读见[Focus Map](collaboration-map.md)。下文的 **Context** 指 Focus 为一个已确认执行 Agent（含 Terminal 内已确认的 Agent）维护的条目（代码名 FocusContext），身份是准确 Host／Session，不是展示位置；左下角 Mote 面板（代码名 PMO Teams）中的协调 Session 不是执行 Context。
 
 在[多层注意力](../multi-layer-attention.md#各层替人吸收什么)中，Focus 是以秒到分钟计的一层：替人看住每个执行 Agent 的状态与待答请求，给出四组分类与准确计数。
 
@@ -47,7 +47,7 @@ Focus 卡片的可见范围观察随实际滚动容器与卡片身份持有。�
 
 Focus 的远端候选沿原 Space 来源更新。单个来源的成员或状态变化只重算该来源需要的候选，无关来源保留已读事实。全局去重、排序、筛选和准确工作面定位继续解释这些输入，跨来源的相同成员沿其原身份合并。
 
-List 视图提供 Cards 与 Compact list 两种任务布局，在顶部视图选择器的 List 子菜单选择并记住上次值。点击 List 或 Map 直接切换视图。菜单开合与布局切换保持原筛选、选中对象、阅读位置、工作面和草稿。两种布局共用原项目、Sections／Tags、阅读器与工作面。列表行获得焦点时，上下方向键沿可见任务移动，空格速览，回车打开原工作面，关闭速览回到原行。
+Cards、List、Map 在 Focus 寻址的同一个选择器直接切换，记住上次显式选择。Cards 显示任务摘要，List 提供紧凑任务行，Map 用区域和关系定位同一 Agent。三种视图共用查找范围、筛选、准确选中对象和原工作面入口。进入 Map 收起右侧工作面，切回 Cards 或 List 恢复其原 Tab／Region、阅读位置和草稿。只切换视图不产生执行焦点或新访问记录。Cards 和 List 共用原项目、Sections／Tags、阅读器与工作面。列表行获得焦点时，上下方向键沿可见任务移动，空格速览，回车打开原工作面，关闭速览回到原行。
 
 紧凑列表的 Working 摘要消费当前任务已持有的近期动作，Results 摘要消费原结果摘录。摘要缺席时保原任务身份与状态，不为当前行读取额外正文或借用旧回复冒充正在执行。单纯活动观测不足时完整原因继续从原行和速览可读。
 
