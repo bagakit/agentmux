@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { FOCUS_BUCKETS, groupFocusContexts, focusNeutralGroupSummary, type FocusContext } from '../lib/focus-context'
+import { FOCUS_BUCKETS, groupFocusContexts, focusNeutralGroupSummary, type FocusBucket, type FocusContext } from '../lib/focus-context'
 import { focusCollectionTopics, focusTopicContextKey, focusTopicSections, type FocusScanLane, type FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { focusCreationTree, type FocusAgentCreations, type FocusCreationRow } from '../lib/focus-agent-creations'
 import { FocusLaneGroups } from './FocusLaneGroups'
@@ -9,7 +9,7 @@ import type { FocusLaneCounts, FocusLaneMetrics } from '../lib/focus-lane-layout
 import { resolveFocusTopicPresentation, type FocusReplyLines, type FocusTopicPresentation } from '../../../shared/focus-preferences'
 
 /** The actual scan and its settings example share grouping, state heads and Topic presentation. */
-export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, heading, pins, metrics, onGridMounted, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey }: {
+export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, heading, pins, metrics, onGridMounted, replyLines = 2, topicPresentation = resolveFocusTopicPresentation(undefined), renderCards, list = false, compact = false, creation, visibleKeys, revealKey, compareCards }: {
   list?: boolean
   onGridMounted?: () => void
   ordinary?: readonly FocusContext[]
@@ -20,7 +20,8 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
   compact?: boolean
   lane: FocusScanLane; contexts: readonly FocusContext[]; heading: ReactNode; metrics: FocusLaneMetrics
   replyLines?: FocusReplyLines; topicPresentation?: FocusTopicPresentation
-  renderCards(contexts: readonly FocusContext[], columns: number, topics?: ReadonlyMap<string, FocusTopicHeading>, sections?: ReadonlyMap<string, FocusTopicHeading>, rows?: ReadonlyMap<string, FocusCreationRow>, onToggle?: (key: string) => void): ReactNode
+  compareCards?: (a: FocusContext, b: FocusContext, bucket: FocusBucket) => number
+  renderCards(contexts: readonly FocusContext[], columns: number, bucket: FocusBucket, topics?: ReadonlyMap<string, FocusTopicHeading>, sections?: ReadonlyMap<string, FocusTopicHeading>, rows?: ReadonlyMap<string, FocusCreationRow>, onToggle?: (key: string) => void): ReactNode
 }) {
   const topics = useMemo(() => focusCollectionTopics(lane), [lane.collection, lane.zones, lane.zoneHeadings])
   const organization = lane.zonePresentation ?? topicPresentation
@@ -31,6 +32,9 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
   // Header totals include pinned-only members. The grid and creation tree lay out ordinary rows.
   const actual = groupFocusContexts(contexts)
   const { groups, pending, scope } = useFocusContextPlacements(ordinary, groupsRef)
+  if (compareCards) for (const bucket of FOCUS_BUCKETS) {
+    groups[bucket].sort((a, b) => compareCards(a, b, bucket))
+  }
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const withSections = organized && organization === 'sections'
   const hasLocalCreator = list && creation?.children.size && ordinary.some(context => creation.children.has(focusTopicContextKey(context.hostId, context.id)))
@@ -78,7 +82,7 @@ export function FocusScanLaneContent({ lane, contexts, ordinary = contexts, head
       return <section className="focus-context-group global-agents-group" aria-label={label} data-bucket={bucket} data-focus-sparse={sparse || undefined}
         style={{ gridRow: layout.rowByBucket[index]! + 1, '--focus-group-offset': `${layout.columnStart[index]}px`, '--focus-card-columns': layout.columns[index], '--focus-group-width': `${layout.widths[index]}px` } as CSSProperties} key={bucket}>
         {!sparse ? groupHeader(bucket, false, moving) : moving ? <span className="focus-context-group__pending" role="status">Position held until interaction ends</span> : null}
-        {renderCards(sectioned?.contexts ?? grouped, layout.columns[index]!, organized && !sectioned ? topics : undefined, sectioned?.sections, tree?.rows, tree ? toggle : undefined)}
+        {renderCards(sectioned?.contexts ?? grouped, layout.columns[index]!, bucket, organized && !sectioned ? topics : undefined, sectioned?.sections, tree?.rows, tree ? toggle : undefined)}
       </section>
     })
   }</FocusLaneGroups></FocusPlacementScope.Provider> : null}</>

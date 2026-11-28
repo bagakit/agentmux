@@ -12,7 +12,7 @@ export function FocusNavigationPreview() {
   const selectContexts = useMemo(createFocusProjectionSelector, [])
   const contexts = useAppStore(useShallow(state => selectContexts(state).contexts))
   const config = useAppStore(state => state.config)
-  const compareCards = useFocusCardOrder(contexts, true)
+  const { compareCards } = useFocusCardOrder(contexts, true)
   const groups = groupFocusContexts([...contexts].sort(compareCards))
   const visible = FOCUS_BUCKETS.flatMap(bucket => groups[bucket]).slice(0, 3)
   const remaining = contexts.length - visible.length

@@ -6,16 +6,20 @@
     "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
     "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
-    "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs"
+    "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
+    "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
+    "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs"
   },
   "coverage": {
     "performance": [
-      "local-render-work"
+      "local-render-work",
+      "focus-consumer-cost"
     ],
     "fluency": [
       "conversation-frames",
       "terminal-input-response",
-      "conversation-fluency-gate"
+      "conversation-fluency-gate",
+      "focus-card-order"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -24,5 +28,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "33384bb19dc64e7099af9878d867321f0bdcf920e142ecce756c2925e0c3fa24"
+  "revision": "73ed1da46633b28bc05028f0b2d1e61d82c89bdb5b10fa89c01b1a636146da3e"
 }
