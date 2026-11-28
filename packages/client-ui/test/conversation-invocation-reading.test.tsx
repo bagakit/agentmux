@@ -186,14 +186,18 @@ it.each(['focus', 'selection'])('late confirmed membership retains the same prot
 
 it('the actual Desktop Activity consumer renders the same grouped deferred originals', async () => {
   const f = await fixture(), { host, render } = surface(true)
+  await f.read(true)
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(input => f.client.readAgentConversation(input))
   vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(input => f.client.readConversationChanges(input))
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation((input, listener) => f.client.observeConversation(input, listener))
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(input => f.client.releaseConversationView(input))
   await render(<ActivityView {...activityReadingProps({ control: { ...f.ref, run: f.session.run } })} />)
-  await settle(() => expect(host.querySelector('.wf-head')).not.toBeNull())
-  const fold = host.querySelector<HTMLButtonElement>('.wf-head')!
-  await act(async () => fold.click())
+  const index = '[data-conversation-process-index] .wf-head[aria-expanded="false"]'
+  const group = '[data-conversation-process-group]:not([hidden]) .wf-head'
+  await settle(() => expect(host.querySelector(`${index}, ${group}`)).not.toBeNull())
+  await act(async () => host.querySelector<HTMLButtonElement>(index)?.click())
+  await settle(() => expect(host.querySelector(group)).not.toBeNull())
+  await act(async () => host.querySelector<HTMLButtonElement>(group)!.click())
   await settle(() => expect(host.querySelectorAll('[data-deferred-process-id]')).toHaveLength(3))
   expect(visibleRows(host)).toHaveLength(1)
   await act(async () => visibleRows(host)[0]!.click())
