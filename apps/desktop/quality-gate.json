@@ -70,7 +70,19 @@
     "toolkit-reconnect": "apps/desktop/test/toolkit-tui-owner.test.ts",
     "toolkit-original-run": "apps/desktop/test/toolkit-tui-runtime.test.ts",
     "window-ipc-lifetime": "apps/desktop/test/ipc-sender-trust.test.ts",
-    "borrowed-region-focus": "apps/desktop/test/desktop-focus-navigation.test.tsx"
+    "borrowed-region-focus": "apps/desktop/test/desktop-focus-navigation.test.tsx",
+    "reviewed-file-deletion": "apps/desktop/test/file-path-client-projection.test.ts",
+    "reviewed-git-discard": "apps/desktop/test/changes-panel-themed-controls.test.tsx",
+    "knowledge-draft-continuity": "apps/desktop/scripts/verify-topic-knowledge-draft.mjs",
+    "knowledge-draft-storage": "apps/desktop/test/workbench-user-state.test.ts",
+    "launcher-render-scope": "apps/desktop/test/launcher-secondary-surfaces.test.tsx",
+    "launcher-creation-target": "apps/desktop/test/launcher-mote-create.test.tsx",
+    "group-inheritance": "apps/desktop/test/application-member-access.test.tsx",
+    "browser-control": "apps/desktop/test/browser-operation-surface.test.tsx",
+    "phone-network": "apps/desktop/test/settings-direct-actions.test.tsx",
+    "remote-application-receipts": "apps/desktop/test/remote-application-access.test.tsx",
+    "recovery-input": "apps/desktop/test/session-recovery-actions.test.tsx",
+    "restart-target": "apps/desktop/test/session-restart.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -105,7 +117,10 @@
       "runtime-handoff-inventory",
       "workbench-observation-budget",
       "original-source-reopen",
-      "toolkit-reconnect"
+      "toolkit-reconnect",
+      "knowledge-draft-storage",
+      "launcher-render-scope",
+      "recovery-input"
     ],
     "fluency": [
       "normal-install-quit",
@@ -153,7 +168,16 @@
       "terminal-grid-recovery",
       "terminal-refresh-continuity",
       "source-member-rebind",
-      "toolkit-original-run"
+      "toolkit-original-run",
+      "knowledge-draft-continuity",
+      "group-inheritance",
+      "reviewed-git-discard",
+      "recovery-input",
+      "launcher-creation-target",
+      "phone-network",
+      "browser-control",
+      "remote-application-receipts",
+      "restart-target"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -167,5 +191,5 @@
       "window-ipc-lifetime"
     ]
   },
-  "revision": "f2fe7c3b728cdb77582d5d5e63066e507fb82ea6bf84db2c978c266155ebee06"
+  "revision": "b24c2478fed393209275643494c976a3e82c03285fa494de9f4fb878c91b968f"
 }
