@@ -212,6 +212,27 @@ describe('one durable mobile workface owner', () => {
     const exported = owner.parseBackup(owner.exportBackup())
     expect(exported).toEqual({ ...original(), panel: 'terminal' })
   })
+  it('retains the original posture request when two device readers save the same session mode with refreshed declarations', async () => {
+    const target = { hostId: 'local', runtimeId: 'native-original', agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, providerId: 'grok' }
+    const pending = { runtimeId: 'runtime-original', request: {
+      target, controlId: 'approval', modeId: 'ask', operationId: 'first-operation', expectedControlDigest: 'sha256:' + 'a'.repeat(64)
+    } }
+    const refreshed = { ...pending, request: { ...pending.request, operationId: 'second-operation', expectedControlDigest: 'sha256:' + 'b'.repeat(64) } }
+    const originalWorkface = original()
+    const disk = storage(JSON.stringify(originalWorkface))
+    const first = new DeviceWorkfaceStore(() => disk), second = new DeviceWorkfaceStore(() => disk)
+    const reservations = await Promise.all([first.retainPostureIntent(pending, null), second.retainPostureIntent(refreshed, null)])
+    expect(reservations.map(result => result.intent)).toEqual([pending, pending])
+    const reopened = new DeviceWorkfaceStore(() => disk).snapshot()
+    expect(reopened.record.postureIntents).toEqual([pending])
+    expect(reopened.record.conversation).toEqual(originalWorkface.conversation)
+
+    const previousDisk = storage(JSON.stringify({ ...originalWorkface, postureIntents: [pending, refreshed] }))
+    const previous = new DeviceWorkfaceStore(() => previousDisk)
+    expect(previous.snapshot().record.postureIntents).toEqual([pending, refreshed])
+    await previous.forgetPostureIntent(pending.request.operationId, null)
+    expect(previous.snapshot().record.postureIntents).toEqual([refreshed])
+  })
   it('retries the same confirmed workface after a transient read error while keeping its original input', async () => {
     const disk = storage(JSON.stringify(original())), access = () => disk
     const owner = getDeviceWorkface(access), drafts = createLocalDrafts(access)

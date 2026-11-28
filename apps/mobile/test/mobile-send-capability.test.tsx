@@ -352,9 +352,13 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(f.submit).not.toHaveBeenCalled()
   })
 
-  it('checks the same original posture receipt without resending after reopening with a new connection', async () => {
+  it('checks the same original posture receipt after reopening with a refreshed catalog and new connection', async () => {
     const f = fixture(), session = f.sessions.get('session-original')!
     f.sessions.set(session.agentSessionId, { ...session, providerId: 'grok' })
+    const declared = new AgentProviderRegistry().get('grok').catalog.postureControl!
+    const refreshed = { ...declared, modes: declared.modes.map((mode, index) => index === 1 ? { ...mode, label: 'Updated other mode' } : mode) }
+    const latestDigest = postureControlDigest(refreshed)
+    expect(latestDigest).not.toBe(postureControlDigest(declared))
     const apply = f.setAgentPosture.getMockImplementation()!, inspect = f.inspectAgentPosture.getMockImplementation()!
     let receipt: PostureReceipt | undefined
     f.setAgentPosture.mockImplementationOnce(async input => {
@@ -366,23 +370,36 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
       : inspect(input))
     let view = await originalSurface(f, session.agentSessionId)
     await paste(view.element, '原草稿保持可用')
-    const choose = async () => {
+    const choose = async (index = 0) => {
       await click(view.element.querySelector<HTMLButtonElement>('.mobile-posture-picker button')!)
-      await click(document.querySelector<HTMLButtonElement>('.mobile-posture-menu__item')!)
+      await waitForElement(document, '.mobile-posture-menu__item')
+      await click(document.querySelectorAll('.mobile-posture-menu__item')[index]!)
     }
     await choose()
     expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
     const operationId = f.setAgentPosture.mock.calls[0]![0].operationId
     const saved = readDeviceWorkface().postureIntents
-    expect(saved).toEqual([expect.objectContaining({ request: expect.objectContaining({ operationId }) })])
+    expect(saved).toEqual([expect.objectContaining({ request: expect.objectContaining({ operationId, expectedControlDigest: postureControlDigest(declared) }) })])
     expect(view.element.textContent).toContain(operationId)
     await view.render(null)
-    view = await originalSurface({ ...f, client: { ...f.client } }, session.agentSessionId)
+    const client = { ...f.client, catalog: () => f.client.catalog().map(provider => provider.id === 'grok' ? { ...provider, postureControl: refreshed } : provider) }
+    view = await originalSurface({ ...f, client }, session.agentSessionId)
     await choose()
+    expect(f.setAgentPosture.mock.calls.map(([input]) => input.operationId)).toEqual([operationId])
     expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.agentSessionId, operationId })
-    expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
     expect(editor(view.element).textContent).toBe('原草稿保持可用')
     expect(readDeviceWorkface().postureIntents).toEqual([])
+
+    await view.render(null)
+    view = await originalSurface({ ...f, client }, session.agentSessionId)
+    await choose(1)
+    const freshRequest = f.setAgentPosture.mock.calls[1]![0]
+    expect(f.setAgentPosture).toHaveBeenCalledTimes(2)
+    expect(freshRequest.operationId).not.toBe(operationId)
+    expect(freshRequest).toMatchObject({ modeId: refreshed.modes[1]!.id, expectedControlDigest: latestDigest,
+      target: { agentSessionId: session.agentSessionId, expectedRun: session.run } })
+    expect(readDeviceWorkface().postureIntents).toEqual([])
+    expect(editor(view.element).textContent).toBe('原草稿保持可用')
     expect(f.submit).not.toHaveBeenCalled()
   })
 
