@@ -117,6 +117,9 @@ async function openMore() {
   await vi.waitFor(() => expect(menu()).not.toBeNull())
   return menu()!
 }
+function dispatchMenuKey(target: HTMLElement, key: string) {
+  return act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+}
 async function write(terminal: BrowserTerminal, text: string) { await act(async () => await new Promise<void>(done => terminal.write(text, done))) }
 async function deliverOutput(startByte: number, data: string) {
   const dataBytes = new TextEncoder().encode(data), endByte = startByte + dataBytes.length
@@ -337,7 +340,7 @@ it.each([false, true])('only samples live history for a mounted terminal menu (s
   expect(boundary).toHaveBeenCalledTimes(2)
   expect(terminal.buffer.active.getLine(8)?.translateToString(true)).toBe('Hidden output 5')
   expect(fixture.terminals).toEqual([terminal])
-  expect(api.sessions.attach).toHaveBeenCalledExactlyOnceWith(original.control, 0)
+  expect(api.sessions.attach).toHaveBeenCalledExactlyOnceWith(original.control, 0, { kind: 'terminal-read' })
   expect(api.sessions.detach).not.toHaveBeenCalled()
   expect(api.sessions.write).not.toHaveBeenCalled()
 })
@@ -358,6 +361,43 @@ it.each(['pointerup', 'pointercancel', 'pointermove'])(
     expect(item('Copy visible output')).toBeDefined()
     expect(api.sessions.write).not.toHaveBeenCalled(); expect(api.sessions.paste).not.toHaveBeenCalled()
   })
+
+it.each(['ArrowLeft', 'Escape', 'Back to terminal actions'])(
+  'Agent actions uses the same popup and %s restores the original terminal disclosure and scroll', async back => {
+    const terminal = await mount(), input = container.querySelector<HTMLElement>('.xterm-helper-textarea')!
+    input.focus()
+    const opened = await openBody(), disclosure = item('Agent actions', opened)
+    expect(item('Split Right', opened)).toBeDefined()
+    expect(item('Copy Agent Link', opened)).toBeDefined()
+    expect(opened.textContent).not.toContain('Session details')
+    expect(opened.textContent).not.toContain('Stop Agent')
+    opened.scrollTop = 37
+    await act(async () => disclosure.focus({ preventScroll: true }))
+    if (back === 'Back to terminal actions') await act(async () => disclosure.click())
+    else await dispatchMenuKey(disclosure, 'ArrowRight')
+    expect(menu()).toBe(opened)
+    expect(document.activeElement).toBe(item('Back to terminal actions', opened))
+    expect(opened.scrollTop).toBe(0)
+    expect(opened.querySelector('[data-terminal-menu-tools]')).toBeNull()
+    expect(item('Session details', opened)).toBeDefined()
+    expect(item('Stop Agent', opened)).toBeDefined()
+    expect(item('Copy Agent Link', opened)).toBeDefined()
+
+    if (back === 'Back to terminal actions') await act(async () => item(back, opened).click())
+    else await dispatchMenuKey(item('Stop Agent', opened), back)
+    expect(menu()).toBe(opened)
+    expect(document.activeElement).toBe(item('Agent actions', opened))
+    expect(opened.scrollTop).toBe(37)
+    expect(item('Copy visible output', opened)).toBeDefined()
+    expect(opened.textContent).not.toContain('Stop Agent')
+    const closed = watchFocusScopeClose(opened)
+    await close(); await closed()
+    expect(document.activeElement).toBe(input)
+    expect(fixture.terminals).toEqual([terminal])
+    expect(api.sessions.write).not.toHaveBeenCalled()
+    expect(api.sessions.paste).not.toHaveBeenCalled()
+  }
+)
 
 it('Escape returns focus to the actual original xterm through its real FocusScope close event', async () => {
   await mount(); const input = container.querySelector<HTMLElement>('.xterm-helper-textarea')!
@@ -392,9 +432,16 @@ it.each(['hidden', 'inert'])('clearing a %s source cannot release default FocusS
 
 it('More replacement clears the source while the previous real FocusScope still cancels default focus', async () => {
   await mount(); const opened = await openBody(), closed = watchFocusScopeClose(opened)
+  await act(async () => item('Agent actions', opened).click())
+  expect(item('Stop Agent', opened)).toBeDefined()
   await openMore(); await closed()
   expect(menu()?.dataset.menuEntry).toBe('more')
   expect(document.querySelector('[data-terminal-menu-tools]')).toBeNull()
+  expect(menu()?.textContent).not.toContain('Back to terminal actions')
+  expect(item('Stop Agent')).toBeDefined()
+  await close(); await openBody()
+  expect(item('Agent actions')).toBeDefined()
+  expect(menu()?.textContent).not.toContain('Stop Agent')
 })
 
 it('touch long-press on the real terminal body uses the same Root and original tools', async () => {
@@ -450,6 +497,7 @@ it('read-only body menus retain reading tools and cannot paste into the healthy 
 it.each([false, true])('a plain terminal preserves its tools without manufacturing Agent actions (standalone=%s)', async standalone => {
   await mount(plainSession(), false, standalone); const opened = await openBody()
   expect(item('Copy visible output', opened)).toBeDefined()
+  expect(opened.textContent).not.toContain('Agent actions')
   expect([...opened.querySelectorAll('[role="menuitem"]')].some(node => node.getAttribute('aria-label') === 'Copy Agent Link' || node.textContent?.trim() === 'Stop Agent')).toBe(false)
   await act(async () => item('Copy visible output', opened).click())
   expect(copy).toHaveBeenCalledOnce(); expect(copy.mock.calls[0]![0]).toContain('Original retained output')
