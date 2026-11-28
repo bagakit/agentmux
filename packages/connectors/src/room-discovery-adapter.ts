@@ -23,5 +23,5 @@ export interface RoomDiscoveryAdapter {
   members(input: Target & Page, credential: string, signal?: AbortSignal): Promise<RoomAdapterMembers>
   /** Exact native member observation when the platform cannot enumerate the room. */
   member?(input: Target & { userId: string }, credential: string, signal?: AbortSignal): Promise<boolean>
-  createLink(input: Target, credential: string, signal?: AbortSignal): Promise<RoomLinkAdapterReceipt>
+  createLink?(input: Target, credential: string, signal?: AbortSignal): Promise<RoomLinkAdapterReceipt>
 }

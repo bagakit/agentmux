@@ -98,12 +98,12 @@ export function createRoomDiscovery(connections: Pick<ConnectionHost, 'database'
       application = record?.config.application ?? null
       if (!record?.config.enabled) return refuse('connection-unavailable')
       if (record.revision !== input.expectedConnectionRevision) return refuse('connection-revised')
-      if (!connections.registeredAdapter(record.config.adapterId)?.roomDiscovery) return refuse('adapter-unavailable')
+      const adapter = connections.registeredAdapter(record.config.adapterId)?.roomDiscovery
+      if (!adapter?.createLink) return refuse('adapter-unavailable')
       let credential: string | null
       try { credential = await secrets.resolve(record.config.credentialRef) } catch { return refuse('credential-unavailable') }
       if (!credential) return refuse('credential-unavailable')
       if (!await currentAuthority()) return refuse('authority-unavailable')
-      const adapter = connections.registeredAdapter(record.config.adapterId)!.roomDiscovery!
       const claim = storage(() => {
         database.exec('BEGIN IMMEDIATE')
         try {

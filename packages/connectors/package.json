@@ -12,6 +12,7 @@
     "./adapters/feishu": { "types": "./dist/adapters/feishu/index.d.ts", "import": "./dist/adapters/feishu/index.js" },
     "./document-link-preview": { "types": "./dist/document-link-preview.d.ts", "import": "./dist/document-link-preview.js" },
     "./adapters/discord": { "types": "./dist/adapters/discord/index.d.ts", "import": "./dist/adapters/discord/index.js" },
+    "./adapters/slack": { "types": "./dist/adapters/slack/index.d.ts", "import": "./dist/adapters/slack/index.js" },
     "./adapters/telegram": { "types": "./dist/adapters/telegram/index.d.ts", "import": "./dist/adapters/telegram/index.js" }
   },
   "files": ["dist", "README.md"],

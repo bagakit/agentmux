@@ -1,3 +1,4 @@
+import { SLACK_PUBLICATION, prepareSlackPublication, slackRateLimitScopes } from './adapters/slack/publication.js'
 import { AgentMuxError } from '@agentmux/core'
 import type { ConnectionAdapter } from './connection-host.js'
 import { FeishuPublicationAdapter } from './adapters/feishu/publication.js'
@@ -97,7 +98,7 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
       search: async (input, credential, signal) => (await feishu()).roomDiscovery.search(input, credential, signal),
       get: async (input, credential, signal) => (await feishu()).roomDiscovery.get(input, credential, signal),
       members: async (input, credential, signal) => (await feishu()).roomDiscovery.members(input, credential, signal),
-      createLink: async (input, credential, signal) => (await feishu()).roomDiscovery.createLink(input, credential, signal)
+      createLink: async (input, credential, signal) => (await feishu()).roomDiscovery.createLink!(input, credential, signal)
     },
     rooms: {
       create: async (input, credential, signal) => (await feishu()).rooms.create(input, credential, signal),
@@ -134,7 +135,7 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
     roomDiscovery: {
       list: async (...input) => (await discord()).roomDiscovery.list(...input), search: async (...input) => (await discord()).roomDiscovery.search(...input),
       get: async (...input) => (await discord()).roomDiscovery.get(...input), members: async (...input) => (await discord()).roomDiscovery.members(...input),
-      member: async (...input) => (await discord()).roomDiscovery.member!(...input), createLink: async (...input) => (await discord()).roomDiscovery.createLink(...input)
+      member: async (...input) => (await discord()).roomDiscovery.member!(...input), createLink: async (...input) => (await discord()).roomDiscovery.createLink!(...input)
     },
     channelProfiles: {
       readActor: input => readDiscordActor(input),
@@ -167,7 +168,30 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
       dispatch: async (...input) => (await telegram()).publication.dispatch(...input) },
     roomDiscovery: { list: async (...input) => (await telegram()).roomDiscovery.list(...input), search: async (...input) => (await telegram()).roomDiscovery.search(...input),
       get: async (...input) => (await telegram()).roomDiscovery.get(...input), members: async (...input) => (await telegram()).roomDiscovery.members(...input),
-      member: async (...input) => (await telegram()).roomDiscovery.member!(...input), createLink: async (...input) => (await telegram()).roomDiscovery.createLink(...input) }
+      member: async (...input) => (await telegram()).roomDiscovery.member!(...input), createLink: async (...input) => (await telegram()).roomDiscovery.createLink!(...input) }
   }
-  return [adapter, discordAdapter, telegramAdapter]
+  let slackOwner: import('./adapters/slack/index.js').SlackAdapter | undefined
+  let slackClosed = false
+  const slack = async () => {
+    const { SlackAdapter } = await import('./adapters/slack/index.js')
+    if (slackClosed) throw new AgentMuxError('This Slack adapter has closed. Existing Agents are retained.', 'CONNECTION_ADAPTER_UNAVAILABLE')
+    return slackOwner ??= new SlackAdapter()
+  }
+  const slackAdapter: ConnectionAdapter = {
+    adapterId: SLACK_PUBLICATION.adapterId,
+    releaseConnection: id => slackOwner?.releaseConnection(id),
+    close: () => { slackClosed = true; slackOwner?.close() },
+    identifyCredential: async (...input) => (await slack()).identifyCredential(...input),
+    test: async (...input) => (await slack()).test(...input),
+    profile: { get: async (...input) => (await slack()).profile.get(...input) },
+    ingress: { adapterId: SLACK_PUBLICATION.adapterId, verify: async (...input) => (await slack()).verify(...input) },
+    transport: { start: async input => (await slack()).transport.start(input) },
+    publication: { ...SLACK_PUBLICATION, supportedRenderVersions: [SLACK_PUBLICATION.renderVersion], prepare: prepareSlackPublication, rateLimitScopes: slackRateLimitScopes,
+      dispatch: async (...input) => (await slack()).publication.dispatch(...input) },
+    roomDiscovery: {
+      list: async (...input) => (await slack()).roomDiscovery.list(...input), search: async (...input) => (await slack()).roomDiscovery.search(...input),
+      get: async (...input) => (await slack()).roomDiscovery.get(...input), members: async (...input) => (await slack()).roomDiscovery.members(...input)
+    }
+  }
+  return [adapter, discordAdapter, telegramAdapter, slackAdapter]
 }
