@@ -1,6 +1,7 @@
 import { fixtureEpoch as reshapeFixtureEpoch } from './helpers/fixture-values.js'
 import { fixturePath } from './helpers/fixture-values.js'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { Socket } from 'node:net'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -98,6 +99,40 @@ it('an explicit wire fence is checked before an early Hosted subscription even w
   expect(f.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 describe('one public service borrowed by a long-lived Runtime Host', () => {
+  it('confirms input to two original Runs while the local observation socket is held', async () => {
+    const f = await hostedFixture(), h = await endpoint({ coreClients: f.coreClients, hostedRuntime: () => f.hosted })
+    const connections = vi.spyOn(Socket.prototype, 'connect')
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.path } })
+    cleanups.push(() => rpc.dispose())
+    const client = await connectHostedAgentMux({ rpc })
+    cleanups.push(() => client.dispose())
+    const index = connections.mock.calls.findIndex(args => (args[0] as { path?: string })?.path === h.path)
+    expect(index).toBeGreaterThanOrEqual(0)
+    const observation = connections.mock.contexts[index] as Socket
+    const hostRequests = vi.spyOn(f.hosted, 'call')
+    observation.pause()
+    let held = true
+    const peer = client.connectRuntime().then(() => { held = false })
+    const pending: Promise<unknown>[] = [peer]
+    try {
+      await vi.waitFor(() => expect(hostRequests.mock.calls.some(([method]) => method === 'runtime.owner.identity')).toBe(true))
+      const keyboard = client.writeAgent({ agentSessionId: 'source-agent', expectedRun: { runId: 'run-source-agent' }, source: 'user', data: 'a' })
+      const paste = client.pasteAgent({ agentSessionId: 'recipient-agent', expectedRun: { runId: 'run-recipient-agent' }, text: 'b', terminalData: 'b' })
+      pending.push(keyboard, paste)
+      const confirmations: string[] = []
+      void Promise.all([keyboard, paste]).then(values => confirmations.push(...values.map(value => value.runId)), () => {})
+      await vi.waitFor(() => expect(confirmations).toEqual(['run-source-agent', 'run-recipient-agent']))
+      expect(held).toBe(true)
+      expect(f.rawInput.mock.calls).toEqual(expect.arrayContaining([['run-source-agent', 'a'], ['run-recipient-agent', '\u001b[200~b\u001b[201~']]))
+      expect(connections.mock.calls.filter(args => (args[0] as { path?: string })?.path === h.path)).toHaveLength(2)
+    } finally {
+      observation.resume()
+      await Promise.allSettled(pending)
+    }
+    await peer
+    expect(client.runtimeOwnerIdentity()).toEqual(f.owner)
+    expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  })
   it('carries durable Dispatch notifications and exact source reads through the original Hosted consumer', async () => {
     const f = await hostedFixture()
     const queue = new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath())
