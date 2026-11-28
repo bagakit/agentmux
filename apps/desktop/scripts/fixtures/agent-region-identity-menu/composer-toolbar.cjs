@@ -119,7 +119,9 @@ module.exports.delivery = async function ({ win, evaluate, waitFor, painted, cli
   const composer = `${surface}.querySelector('.composer')`
   const editor = `${composer}.querySelector('[role="textbox"]')`
   const mailbox = `${composer}.querySelector('.composer__mailbox')`
-  const primaryButton = `${composer}.querySelector('.composer-send')`
+  const primaryButton = `${composer}.querySelector('.composer-send:not(.composer-send--working, .composer-send--options), .composer-send--working:last-child')`
+  const interruptButton = `${composer}.querySelector('[aria-label="Interrupt the current turn"]')`
+  const optionsButton = `${composer}.querySelector('[aria-label="Send options"]')`
   const panel = `${composer}.querySelector('.composer-mailbox')`
   const debug = win.webContents.debugger
   const draft = 'Review the current draft'
@@ -129,28 +131,31 @@ module.exports.delivery = async function ({ win, evaluate, waitFor, painted, cli
   result.delivery = []
   await evaluate('identityMenu.recordDeliveryInterrupts()')
 
-  async function observe(width, theme, state, expected = send) {
+  async function observe(width, theme, state, expected = send, independentActions = []) {
     await painted()
     const facts = await evaluate(`(() => {
       const bounds = node => { const { width, height, left, right, top } = node.getBoundingClientRect(); return { width, height, left, right, top } }
       const first = ${mailbox}, primary = ${primaryButton}, mark = first.querySelector('.composer-mailbox__mark')
+      const actions = [...${composer}.querySelectorAll('.composer-send')]
       return { mailbox: bounds(first), send: bounds(primary), mark: bounds(mark),
         unread: first.querySelector('.composer-mailbox__unread')?.textContent ?? '',
         attention: Boolean(first.querySelector('.composer-mailbox__attention')), disabled: primary.disabled,
         glyph: primary.querySelector('[data-semantic-icon]')?.dataset.semanticIcon,
-        label: primary.getAttribute('aria-label'), primaryCount: ${composer}.querySelectorAll('.composer-send').length }
+        label: primary.getAttribute('aria-label'), actions: actions.map(button => ({...bounds(button), label:button.getAttribute('aria-label')})) }
     })()`)
-    assert.equal(facts.primaryCount, 1, 'The original Composer has one primary button')
+    assert.deepEqual(facts.actions.map(action => action.label), [...independentActions, expected.label], `${state} offers the expected independent controls`)
     assert.equal(facts.glyph, expected.glyph, `${state} uses the correct primary glyph`)
     assert.equal(facts.label, expected.label, `${state} names the correct action`)
     assert.equal(facts.disabled, expected.disabled, `${state} has the correct enabled state`)
-    assert.equal(facts.mailbox.right, facts.send.left, 'Mailbox and Send are adjacent, independent targets')
-    assert.equal(facts.mailbox.top, facts.send.top)
-    assert.equal(facts.mailbox.height, facts.send.height)
+    const row = [facts.mailbox, ...facts.actions]
+    for (let index = 1; index < row.length; index++) {
+      assert.equal(row[index - 1].right, row[index].left, 'Message actions are adjacent, independent targets')
+      assert.equal(row[index].top, facts.mailbox.top)
+      assert.equal(row[index].height, facts.mailbox.height)
+    }
     assert.ok(facts.mark.left >= facts.mailbox.left && facts.mark.right <= facts.mailbox.right, 'The full Mailbox mark fits its own target')
     if (state.startsWith('touch')) {
-      const { mailbox, send } = facts
-      assert.ok([mailbox.width, mailbox.height, send.width, send.height].every(size => size >= 44), 'Both controls retain 44px touch targets')
+      assert.ok(row.every(control => control.width >= 44 && control.height >= 44), 'Each control has a 44px touch target')
     } else if (!facts.unread) {
       assert.equal(facts.mailbox.width, facts.send.width, 'Mailbox without a count has the same compact width as Send')
       assert.equal(facts.mailbox.height, 24, 'Fine-pointer controls remain 24px high')
@@ -173,21 +178,28 @@ module.exports.delivery = async function ({ win, evaluate, waitFor, painted, cli
     await key('Backspace', 'Backspace', 8)
     await waitFor(`!${editor}.textContent`)
     await observe(width, theme, 'empty', disabledSend)
-    await evaluate(`window.deliveryPrimary = ${primaryButton}; void 0`)
     const original = await evaluate("identityMenu.deliveryState('working')")
     await observe(width, theme, 'working-empty', interrupt)
     await debug.sendCommand('Input.insertText', { text: draft })
     await waitFor(`${editor}.textContent === ${JSON.stringify(draft)}`)
-    await observe(width, theme, 'working-draft', interrupt)
+    await observe(width, theme, 'working-draft', send, [interrupt.label, 'Send options'])
+    if (theme === 'dark') {
+      await click(optionsButton)
+      await waitFor(`Boolean(document.querySelector('[role="menu"]')?.textContent.includes('Queue for later'))`)
+      const file = `${width}-delivery-${theme}-send-options.png`
+      const png = await capture(file.slice(0, -4))
+      result.frames.push({ width, state: `${theme}-send-options`, file, png })
+      await key('Escape', 'Escape', 27)
+      await waitFor(`document.activeElement === ${optionsButton}`)
+    }
     if (theme === 'dark' && width === 640) {
-      await click(primaryButton)
+      await click(interruptButton)
       const calls = await evaluate('identityMenu.deliveryInterrupts()')
       assert.deepEqual(calls, [original], 'Interrupt targets the original Host, Session and Run exactly once')
       result.deliveryInterrupt = calls[0]
       assert.equal(await evaluate(`${editor}.textContent`), draft, 'Interrupt preserves the current draft')
     }
     await evaluate("identityMenu.deliveryState('done')")
-    assert.equal(await evaluate(`${primaryButton} === window.deliveryPrimary`), true, 'Ending the turn restores Send on the same button')
     await observe(width, theme, 'draft')
     await evaluate(`${mailbox}.focus()`)
     for (const type of ['keyDown', 'keyUp']) await debug.sendCommand('Input.dispatchKeyEvent', {
@@ -202,14 +214,14 @@ module.exports.delivery = async function ({ win, evaluate, waitFor, painted, cli
         await waitFor("matchMedia('(pointer: coarse)').matches")
         await observe(width, theme, 'touch')
         await evaluate("identityMenu.deliveryState('working')")
-        await observe(width, theme, 'touch-interrupt', interrupt)
+        await observe(width, theme, 'touch-interrupt', send, [interrupt.label, 'Send options'])
         await evaluate("identityMenu.deliveryState('done')")
       } finally { await debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false }) }
     }
     assert.equal(await evaluate(`${editor}.textContent`), draft, 'Opening Mailbox preserves the original draft')
   }
   await evaluate("identityMenu.deliveryState('working', 'permission')")
-  await observe(320, 'light', 'working-with-permission', interrupt)
+  await observe(320, 'light', 'working-with-permission', { ...send, label: 'Send after the Agent request ends' }, [interrupt.label])
   await evaluate("identityMenu.deliveryState('waiting', 'permission')")
   await observe(320, 'light', 'waiting-for-permission', { ...send, label: 'Send after the Agent request ends' })
   await evaluate("identityMenu.deliveryState('disconnected')")

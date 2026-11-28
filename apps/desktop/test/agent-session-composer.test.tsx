@@ -412,15 +412,13 @@ describe('AgentSessionComposer adapter', () => {
     expect(fixture.state.send.mock.calls[1]?.[1]).toBe('retry me')
   })
 
-  it('keeps Stop as the working primary action even though steer submits', () => {
-    // Steer must not move or replace the Stop button — a user mid-turn must not mis-click. Both an Enter
-    // submit path AND a Stop interrupt path exist at once; they are different questions.
+  it('publishes a separate interrupt and submit while working', () => {
     fixture.state.sessions = [agentSession({ status: { state: 'working', source: 'native-hook', observedAt: 1 } })]
     const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' }) as unknown as {
-      props: { onSubmit?: () => void; onInterrupt?: () => void; primaryAction: 'send' | 'stop' }
+      props: { onSubmit?: () => void; onInterrupt?: () => void }
     }
 
-    expect(composer.props.primaryAction).toBe('stop')
+    expect(composer.props.onSubmit).toBeTypeOf('function')
     expect(composer.props.onInterrupt).toBeTypeOf('function')
   })
 
@@ -469,10 +467,7 @@ describe('AgentSessionComposer adapter', () => {
   })
 
   it('一张待答卡片不许夺走中断——daemon 那条路从来没关过', () => {
-    // 原则 11 第 2 类。Interrupt 跟 `primaryAction` 走，不跟 `canSubmit` 走。卡片待答时 Agent 仍在跑，■ 必须
-    // 接得上 `onInterrupt`，否则 `disabled={disabled || !onInterrupt}` 把它变成死按钮，而 composer 是中断
-    // 一个 turn 的唯一 UI 入口。Core 的 signalAgent → kernel.interrupt 没有 pendingInteraction 门，也没有
-    // processState 门，收走就是拿走用户还有的能力。两个世界同时钉：卡片在时中断仍在，且它真的打到 store。
+    // A pending interaction retains its own input role while the current turn remains interruptible.
     const waiting = agentSession({
       status: { state: 'working', source: 'native-hook', observedAt: 2 },
       pendingInteraction: {
@@ -486,12 +481,9 @@ describe('AgentSessionComposer adapter', () => {
     })
     fixture.state.sessions = [waiting]
     const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' }) as unknown as {
-      props: { onInterrupt?: () => void; onSubmit?: () => void; primaryAction: string }
+      props: { onInterrupt?: () => void; onSubmit?: () => void }
     }
 
-    // 三条一起：按钮是 Stop 形态；卡片待答时 Send 也仍接着（消息由 store 排到请求结束后）；中断仍接得上。
-    // Stop 与 Send 两轴互不吞掉。
-    expect(composer.props.primaryAction, '正在跑的 Agent 主操作应当是 Stop').toBe('stop')
     expect(composer.props.onSubmit, '待答时 Send 被收走了——它只该排到请求结束后').toBeTypeOf('function')
     expect(composer.props.onInterrupt, '卡片待答时中断被拿走了——daemon 那条路还通着').toBeTypeOf(
       'function'
@@ -505,10 +497,9 @@ describe('AgentSessionComposer adapter', () => {
     // Agent 也显示出可点的中断。
     fixture.state.sessions = [agentSession({ status: { state: 'waiting', source: 'native-hook', observedAt: 1 } })]
     const composer = renderComponentBoundary(AgentSessionComposer, { sessionId: 'agent-1' }) as unknown as {
-      props: { onInterrupt?: () => void; primaryAction: string }
+      props: { onInterrupt?: () => void }
     }
 
-    expect(composer.props.primaryAction).toBe('send')
     expect(composer.props.onInterrupt).toBeUndefined()
   })
 

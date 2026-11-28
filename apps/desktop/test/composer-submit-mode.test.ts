@@ -41,14 +41,14 @@ const pendingInteraction: Extract<SessionSnapshot, { kind: 'agent' }>['pendingIn
 }
 
 describe('composerSubmitMode', () => {
-  it('lets a working Agent be BOTH steered and stopped — canSubmit true while primaryAction stays stop', () => {
+  it('keeps the working-turn fact independent of submit eligibility', () => {
     // The bug this whole module exists to fix: one !isWorking flag decided both questions, so a running
     // Agent could only be interrupted, never steered. These are different questions and must not agree.
     const mode = composerSubmitMode(agentSession({ status: { state: 'working', source: 'native-hook', observedAt: 1 } }))
 
     expect(mode.canType).toBe(true)
     expect(mode.canSubmit).toBe(true)
-    expect(mode.primaryAction).toBe('stop')
+    expect(mode.workingTurn).toBe(true)
     expect(mode.placeholder).toBe('Ask, steer, or paste a command…')
   })
 
@@ -57,7 +57,7 @@ describe('composerSubmitMode', () => {
 
     expect(mode.canType).toBe(true)
     expect(mode.canSubmit).toBe(true)
-    expect(mode.primaryAction).toBe('send')
+    expect(mode.workingTurn).toBe(false)
   })
 
   it('keeps Send usable while an interaction is pending; the caller queues it until the request ends', () => {
@@ -80,7 +80,7 @@ describe('composerSubmitMode', () => {
     )
 
     expect(mode.canSubmit).toBe(true)
-    expect(mode.primaryAction).toBe('stop')
+    expect(mode.workingTurn).toBe(true)
   })
 
   it('cannot type when the Agent snapshot is missing', () => {
@@ -136,7 +136,7 @@ describe('composerSubmitMode', () => {
 
     expect(mode.canType).toBe(true)
     expect(mode.canSubmit).toBe(false)
-    expect(mode.primaryAction).toBe('send')
+    expect(mode.workingTurn).toBe(false)
     expect(mode.placeholder).not.toMatch(/restore/iu)
   })
 

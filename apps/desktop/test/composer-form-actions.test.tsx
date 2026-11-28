@@ -56,17 +56,19 @@ describe('切换键的位置与密度（诉求 2）', () => {
 })
 
 describe('Send 与 Interrupt 收成图标但保住区分（诉求 3）', () => {
-  it('uses one square while working and one arrow when ready', () => {
-    for (const primaryAction of ['stop', 'send'] as const) {
-      const markup = renderToStaticMarkup(createElement(AgentComposer, {
-        value: 'steer me', disabled: false, placeholder: 'Ask', primaryAction,
-        onChange: vi.fn(), onSubmit: vi.fn(), onInterrupt: vi.fn()
-      }))
-      expect(markup.match(/class="composer-send/g)).toHaveLength(1)
-      expect(markup).toContain(primaryAction === 'stop' ? 'lucide-square' : 'lucide-arrow-up')
-      expect(markup).not.toContain(primaryAction === 'stop' ? 'lucide-arrow-up' : 'lucide-square')
-      expect(markup).toContain(primaryAction === 'stop' ? 'aria-label="Interrupt the current turn"' : 'aria-label="Send"')
-    }
+  it.each([
+    { draft: '', working: true, send: false },
+    { draft: 'steer me', working: true, send: true },
+    { draft: 'ask', working: false, send: true }
+  ])('exposes the separate actions for draft $draft and working $working', ({ draft, working, send }) => {
+    const markup = renderToStaticMarkup(createElement(AgentComposer, {
+      value: draft, disabled: false, placeholder: 'Ask', onChange: vi.fn(), onSubmit: vi.fn(),
+      ...(working ? { onInterrupt: vi.fn() } : {})
+    }))
+    expect(markup.includes('aria-label="Interrupt the current turn"')).toBe(working)
+    expect(markup.includes('lucide-square')).toBe(working)
+    expect(markup.includes('aria-label="Send"')).toBe(send)
+    expect(markup.includes('lucide-arrow-up')).toBe(send)
   })
 })
 
@@ -94,7 +96,7 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
     // （send() 开新一轮），而不是什么都不做。
     const onSubmit = vi.fn()
     const { preventDefault } = keydown(
-      { value: 'go', disabled: false, placeholder: 'Ask…', primaryAction: 'send', onChange: vi.fn(), onSubmit },
+      { value: 'go', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit },
       { metaKey: true }
     )
     expect(onSubmit, '闲着时 Cmd+Enter 什么也没做——它成了 no-op').toHaveBeenCalledTimes(1)
@@ -104,7 +106,7 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
   it('Ctrl+Enter 与 Cmd+Enter 等价（跨平台的同一个意图）', () => {
     const onSubmit = vi.fn()
     keydown(
-      { value: 'go', disabled: false, placeholder: 'Ask…', primaryAction: 'send', onChange: vi.fn(), onSubmit },
+      { value: 'go', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit },
       { ctrlKey: true }
     )
     expect(onSubmit).toHaveBeenCalledTimes(1)
@@ -114,7 +116,7 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
     const onSubmit = vi.fn()
     const onQueue = vi.fn()
     keydown(
-      { value: 'steer now', disabled: false, placeholder: 'Ask…', primaryAction: 'stop', onChange: vi.fn(), onSubmit, onQueue },
+      { value: 'steer now', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit, onQueue },
       { metaKey: true }
     )
     expect(onSubmit, '忙时 Cmd+Enter 没有直接 steer').toHaveBeenCalledTimes(1)
@@ -126,7 +128,7 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
     const onSubmit = vi.fn()
     const onQueue = vi.fn()
     keydown(
-      { value: 'later', disabled: false, placeholder: 'Ask…', primaryAction: 'stop', onChange: vi.fn(), onSubmit, onQueue },
+      { value: 'later', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit, onQueue },
       {}
     )
     expect(onQueue, '裸 Enter 忙时没有排队').toHaveBeenCalledTimes(1)
@@ -137,7 +139,7 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
     const onSubmit = vi.fn()
     const onQueue = vi.fn()
     keydown(
-      { value: 'once', disabled: false, placeholder: 'Ask…', primaryAction: 'stop', onChange: vi.fn(), onSubmit, onQueue },
+      { value: 'once', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit, onQueue },
       { metaKey: true }
     )
     expect(onSubmit).toHaveBeenCalledTimes(1)
@@ -148,7 +150,7 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
     // disabled（canSubmit false）时 Cmd+Enter 不得越过提交门；否则它成了绕过「面此刻不能写」的后门。
     const onSubmit = vi.fn()
     const { preventDefault } = keydown(
-      { value: 'blocked', disabled: true, placeholder: 'Agent is not running', primaryAction: 'send', onChange: vi.fn(), onSubmit },
+      { value: 'blocked', disabled: true, placeholder: 'Agent is not running', onChange: vi.fn(), onSubmit },
       { metaKey: true }
     )
     expect(onSubmit, 'disabled 时 Cmd+Enter 仍然提交了').not.toHaveBeenCalled()
@@ -156,12 +158,12 @@ describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
   })
 
   it('待答卡片状态下 Cmd+Enter 不退化成排队——canSubmit 为 false 时它落空但也不排队', () => {
-    // 承重反例：待答卡片时 onSubmit 缺席（canSubmit=false）、onQueue 在场、primaryAction=stop。
+    // 承重反例：待答卡片时 onSubmit 缺席（canSubmit=false）、onQueue 在场。
     // Cmd+Enter 从 steer 分支落空后，若 QUEUE 分支不带 `!metaKey` 守卫就会把它接走（退化成裸 Enter 的
     // "排队"意图）。这一条钉住那道守卫：Cmd+Enter 在这里既不 submit（本就不能）也不 queue。
     const onQueue = vi.fn()
     const { preventDefault } = keydown(
-      { value: 'card is up', disabled: false, placeholder: 'Answer…', primaryAction: 'stop', onChange: vi.fn(), onQueue },
+      { value: 'card is up', disabled: false, placeholder: 'Answer…', onChange: vi.fn(), onQueue },
       { metaKey: true }
     )
     expect(onQueue, 'Cmd+Enter 在待答卡片下退化成了排队——两个意图混了').not.toHaveBeenCalled()

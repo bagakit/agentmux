@@ -105,10 +105,9 @@ describe('AgentComposer reusable surface', () => {
     // "Stop" — a word a user reads as "I lose the session", which makes them afraid to press it. The mark
     // is a filled square and the accessible name says "current turn"; the two entry points stay tellable apart.
     const markup = renderToStaticMarkup(createElement(AgentComposer, {
-      value: 'Some text',
+      value: '',
       disabled: false,
       placeholder: 'Ask the Agent…',
-      primaryAction: 'stop',
       onChange: vi.fn(),
       onSubmit: vi.fn(),
       onInterrupt: vi.fn()
@@ -134,10 +133,8 @@ describe('AgentComposer reusable surface', () => {
       value: 'Fix bug',
       disabled: false,
       placeholder: 'Ask the Agent…',
-      primaryAction: 'send',
       onChange: vi.fn(),
-      onSubmit,
-      onInterrupt
+      onSubmit
     }) as unknown as { props: { children: [ { props: { onKeyDown(e: unknown): void } } ] } }
 
     const idleTextarea = idleComposer.props.children[0]
@@ -150,12 +147,11 @@ describe('AgentComposer reusable surface', () => {
     onSubmit.mockClear()
     preventDefault.mockClear()
 
-    // While working (primaryAction 'stop'): Enter STILL submits the steer, and never interrupts.
+    // Working with an available interrupt still permits the submit shortcut.
     const workingComposer = AgentComposer({
       value: 'Actually, try the other file',
       disabled: false,
       placeholder: 'Ask the Agent…',
-      primaryAction: 'stop',
       onChange: vi.fn(),
       onSubmit,
       onInterrupt

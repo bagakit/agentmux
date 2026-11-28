@@ -19,7 +19,7 @@ it('real shared editor keeps ordinary sending, immediate steering, IME and nativ
   function OwnedComposer() {
     const [value, setValue] = useState('first line')
     return <AgentComposer value={value} onChange={value => { changed(value); setValue(value) }} disabled={false}
-      placeholder="Message" primaryAction="stop" onSubmit={submit} onQueue={queue} onInterrupt={interrupt} />
+      placeholder="Message" onSubmit={submit} onQueue={queue} onInterrupt={interrupt} />
   }
   await dom.render(<OwnedComposer />)
   expect((await press('Enter')).defaultPrevented).toBe(true)
