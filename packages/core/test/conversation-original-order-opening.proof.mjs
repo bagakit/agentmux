@@ -1415,11 +1415,11 @@ async function restoredCapturedPrefix() {
   }, true)
 }
 
-async function multipleUnreadRevisions() {
+async function multipleUnreadRevisions(processDetails) {
   await withIsolatedStore(async ({ client, store, db }) => {
     for (const [index, clock] of [20, 9e15, 10].entries()) await journalEntry(store, 'ABC'[index], index, clock)
     prepare(db)
-    const options = { ...reference, inputProjection: 'committed', limit: 1 }
+    const options = { ...reference, inputProjection: 'committed', limit: 1, processDetails }
     const head = await complete(client, options)
     for (const id of ['A', 'B']) await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: id, title: 'Updated ' + id, updatedAt: 9e15 + 1 })
     await capture(store, 'L', 100)
@@ -1427,8 +1427,12 @@ async function multipleUnreadRevisions() {
     assert.deepEqual(new Set(ids(page)), new Set(['L', 'A', 'B', 'C']))
     assert.equal(ids(page)[0], 'L')
     assert.equal(ids(page)[1], 'C')
+    const acceptedB = page.items.find(entry => entry.item.event.reference.source.recordId === 'B').item.records[0]
+    await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: 'B', title: 'B after the accepted cut', updatedAt: 9e15 + 2 })
     for (let n = 0; n < 4 && page.window.navigation.older; n++) page = await complete(client, { ...options, cursor: page.window.navigation.older })
     assert.deepEqual(ids(page), ['L', 'C', 'B', 'A'])
+    assert.deepEqual(page.items.find(entry => entry.item.event.reference.source.recordId === 'B').item.records[0], acceptedB)
+    assert(page.coverage.some(source => source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')))
     assert.equal(page.window.navigation.older, null)
   })
 }
@@ -1621,9 +1625,9 @@ const scenarios = new Map([
   ['frozen-prefix', proveFrozenPrefixes],
   ['restored-prefix', restoredCapturedPrefix],
   ['unread-revision', async () => {
-    await multipleUnreadRevisions()
     await evictedCapturedRevision()
     for (const details of [undefined, 'outline']) {
+      await multipleUnreadRevisions(details)
       await unreadCapturedRevision(details)
       for (const barrier of [0, 90]) await unreadNativeBoundary(details, barrier)
     }
