@@ -396,6 +396,9 @@ export function SessionPane({
   const configuredExecutionHost = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => state.config?.hosts.find(host => host.id === executionHostId))
   const runtimeHostUnavailable = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => (state.runtimeEndpointWarnings ?? []).some(
     warning => warning.hostId === executionHostId && warning.availability !== 'connected'))
+  const localNativeWarning = useObservedAppStore('sessionPane', observationVisible, consumerScope, state =>
+    Boolean(unobservedIdentity && executionHostId === 'local' && (state.runtimeEndpointWarnings ?? []).some(
+      warning => warning.hostId === 'local' && warning.observationOrigin?.boundary === 'core-ctxmux')))
   const connectingExecutorId = pendingLaunch?.request?.executorId ?? (session?.kind === 'agent' ? session.executorId : recoveryCandidate?.executorId ?? retainedHistory?.history?.executorId)
   const connectingExecutor = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => connectingExecutorId ? state.config?.executors[connectingExecutorId] : undefined)
   const connectingAppearance = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => connectingExecutorId ? state.config?.executors?.[connectingExecutorId]?.avatar : undefined)
@@ -706,6 +709,7 @@ export function SessionPane({
   const [refreshing, setRefreshing] = useState(false)
   const [originalReadError, setOriginalReadError] = useState<{ source: string; message: string } | null>(null)
   const [unobservedReadError, setUnobservedReadError] = useState<string | null>(null)
+  const [nativeRepairRecheck, setNativeRepairRecheck] = useState(0)
   const observationScope = JSON.stringify([sessionId, linkOrigin.tabId, linkOrigin.regionId, linkOrigin.workspaceId, linkOrigin.tabGroupId])
   const observationScopeRef = useRef<string | null>(observationScope)
   observationScopeRef.current = visible && !readOnly ? observationScope : null
@@ -858,7 +862,10 @@ export function SessionPane({
     setRefreshing(true); setUnobservedReadError(null)
     try { await legacyExecution.check(); if (current()) await rereadUnobservedSession(unobservedIdentity, current) }
     catch (error) { if (current()) setUnobservedReadError(presentError(error)) }
-    finally { if (observationActive.current) setRefreshing(false) }
+    finally {
+      if (current() && executionHostId === 'local') setNativeRepairRecheck(value => value + 1)
+      if (observationActive.current) setRefreshing(false)
+    }
   }
 
   async function continueOriginalCreation(): Promise<void> {
@@ -925,7 +932,8 @@ export function SessionPane({
       {recoveryActions}
       {unobservedIdentity && unobservedReference?.source?.hostId === 'local'
         ? <NativeRuntimeRepairAction key={observationScope} tabId={unobservedIdentity.tabId}
-          regionId={unobservedIdentity.regionId} agentSessionId={unobservedIdentity.agentSessionId} /> : null}
+          regionId={unobservedIdentity.regionId} agentSessionId={unobservedIdentity.agentSessionId}
+          observationVersion={`${localNativeWarning}:${nativeRepairRecheck}`} /> : null}
     </> : null}</>
   }
 

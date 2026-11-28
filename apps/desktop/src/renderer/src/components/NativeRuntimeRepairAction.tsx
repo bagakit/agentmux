@@ -4,7 +4,8 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { NativeRuntimeRepairTarget, NativeRuntimeRepairView } from '../../../shared/native-runtime-repair'
 import { api } from '../lib/api'
 
-export function NativeRuntimeRepairAction({ tabId, regionId, agentSessionId, receiptOnly }: NativeRuntimeRepairTarget & { receiptOnly?: true }) {
+export function NativeRuntimeRepairAction({ tabId, regionId, agentSessionId, receiptOnly, observationVersion }:
+  NativeRuntimeRepairTarget & { receiptOnly?: true; observationVersion?: string }) {
   const [view, setView] = useState<NativeRuntimeRepairView | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -17,7 +18,7 @@ export function NativeRuntimeRepairAction({ tabId, regionId, agentSessionId, rec
       if (current) setView(value)
     }, () => {})
     return () => { current = false }
-  }, [tabId, regionId, agentSessionId, receiptOnly])
+  }, [tabId, regionId, agentSessionId, receiptOnly, observationVersion])
 
   if (!view) return null
   const operation = view.state === 'operation' ? view : null
