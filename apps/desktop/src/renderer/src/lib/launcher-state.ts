@@ -67,6 +67,7 @@ type LauncherState = {
   setMoteIdeaDraft(launcherId: string, value: MoteIdeaDraft): boolean
   setMoteProfileDraft(launcherId: string, value: MoteProfileDraft | undefined): boolean
   setMoteQuickDraft(launcherId: string, value: MoteQuickDraft | undefined): boolean
+  stageUnreadMoteQuickEdits(launcherId: string, value: Omit<MoteQuickDraft, 'pending' | 'resume'>): void
   setMoteChatDraft(launcherId: string, value: MoteChatDraft | undefined, expectedVersion?: string): boolean
   setMoteHandsonDraft(launcherId: string, value: MoteHandsonDraft | undefined, expected: MoteHandsonDraft | undefined): boolean
   setScheduleDraft(launcherId: string, patch: Partial<ScheduleDraft>, entryKey?: string): boolean
@@ -128,6 +129,17 @@ export const useLauncherState = create<LauncherState>()(persist((save) => {
     if (value && !parsed) return false
     try { set(state => ({ persistenceIssue: null, drafts: { ...state.drafts, [launcherId]: { ...(state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT), moteQuick: parsed } } })); return true }
     catch { reportStorageIssue('Your original Mote settings request could not be saved on this device. Current input remains available.'); return false }
+  },
+  stageUnreadMoteQuickEdits(launcherId, value) {
+    const parsed = restoredMoteQuickDraft(value)
+    if (storageReadConfirmed || !parsed) return
+    // An edit made during readback can update the form fields, never the unread request or resume.
+    unreadUpdates.push(state => {
+      const previous = state.drafts[launcherId] ?? EMPTY_LAUNCHER_DRAFT
+      const original = restoredMoteQuickDraft(previous.moteQuick)
+      if (previous.moteQuick && !original) return {}
+      return { drafts: { ...state.drafts, [launcherId]: { ...previous, moteQuick: { ...original, ...parsed } } } }
+    })
   },
   setMoteChatDraft(launcherId, value, expectedVersion) {
     const parsed = value === undefined ? undefined : restoredMoteChatDraft(value, launcherId)
