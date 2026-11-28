@@ -12,7 +12,7 @@ import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client'
 import { AgentTerminalScreen } from '../../../packages/core/src/agent-terminal-screen'
 import { AgentMuxError } from '../../../packages/core/src/errors'
-import { postureControlDigest } from '../../../packages/core/src/agent-posture'
+import { postureControlDigest, type PostureReceipt } from '../../../packages/core/src/agent-posture'
 import type { AgentInputSubmissionReceipt } from '../../../packages/core/src/agent-input-wait'
 import type { AgentPromptExecutionEvidence } from '../../../packages/core/src/types'
 import type { AgentScreenEvidenceStore } from '../../../packages/core/src/screen-evidence'
@@ -352,10 +352,18 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     expect(f.submit).not.toHaveBeenCalled()
   })
 
-  it('checks the same original posture receipt without resending after a reply is lost', async () => {
+  it('checks the same original posture receipt without resending after reopening with a new connection', async () => {
     const f = fixture(), session = f.sessions.get('session-original')!
     f.sessions.set(session.agentSessionId, { ...session, providerId: 'grok' })
-    f.setAgentPosture.mockRejectedValueOnce(new Error('Original Host reply was lost.'))
+    const apply = f.setAgentPosture.getMockImplementation()!, inspect = f.inspectAgentPosture.getMockImplementation()!
+    let receipt: PostureReceipt | undefined
+    f.setAgentPosture.mockImplementationOnce(async input => {
+      receipt = await apply(input)
+      throw new Error('Original Host reply was lost.')
+    })
+    f.inspectAgentPosture.mockImplementation(input => receipt && receipt.operationId === input.operationId
+      ? Promise.resolve({ kind: 'operation', agentSessionId: input.agentSessionId, operationId: receipt.operationId, operation: receipt })
+      : inspect(input))
     let view = await originalSurface(f, session.agentSessionId)
     await paste(view.element, '原草稿保持可用')
     const choose = async () => {
@@ -365,13 +373,16 @@ describe('public Provider capability controls one fresh explicit mobile Send', (
     await choose()
     expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
     const operationId = f.setAgentPosture.mock.calls[0]![0].operationId
+    const saved = readDeviceWorkface().postureIntents
+    expect(saved).toEqual([expect.objectContaining({ request: expect.objectContaining({ operationId }) })])
     expect(view.element.textContent).toContain(operationId)
     await view.render(null)
-    view = await originalSurface(f, session.agentSessionId)
+    view = await originalSurface({ ...f, client: { ...f.client } }, session.agentSessionId)
     await choose()
     expect(f.inspectAgentPosture).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: session.agentSessionId, operationId })
     expect(f.setAgentPosture).toHaveBeenCalledTimes(1)
     expect(editor(view.element).textContent).toBe('原草稿保持可用')
+    expect(readDeviceWorkface().postureIntents).toEqual([])
     expect(f.submit).not.toHaveBeenCalled()
   })
 
