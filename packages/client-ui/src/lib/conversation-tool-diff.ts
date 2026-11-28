@@ -1,4 +1,5 @@
 import type { ConversationToolEdit } from '@agentmux/core/conversation'
+import { diffArrays } from 'diff'
 
 /** Bounded visual diff; complete original parameters remain available beside it. */
 export type DiffLineKind = 'added' | 'removed' | 'context' | 'hunk'
@@ -63,13 +64,29 @@ export function parseUnifiedDiff(text: string): ToolDiff | null {
   return capped(lines, undefined)
 }
 
+const CONTEXT_LINES = 3
+
+/** Reserve the preview for changes. A single hidden line would cost as much as the marker. */
+function* context(lines: string[], start: number, end: number, position: 'before' | 'between' | 'after'): Generator<DiffLine> {
+  const left = position === 'before' ? start : start + CONTEXT_LINES
+  const right = position === 'after' ? end : end - CONTEXT_LINES
+  for (let i = start; i < end; i++) {
+    if (i === left && right - left > 1) {
+      yield { kind: 'hunk', text: `… ${right - left} unchanged lines` }
+      i = right - 1
+    } else yield { kind: 'context', text: lines[i]! }
+  }
+}
+
 function* lineDiff(oldText: string | undefined, newText: string): Generator<DiffLine> {
-  const newLines = splitLines(newText)
+  // A trailing newline on just one side of a replacement is itself a change.
+  const trimEnd = !oldText || !newText || oldText.endsWith('\n') && newText.endsWith('\n')
+  const newLines = splitLines(newText, trimEnd)
   if (oldText === undefined) {
     for (const text of newLines) yield { kind: 'added', text }
     return
   }
-  const oldLines = splitLines(oldText)
+  const oldLines = splitLines(oldText, trimEnd)
 
   let start = 0
   while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) {
@@ -82,10 +99,27 @@ function* lineDiff(oldText: string | undefined, newText: string): Generator<Diff
     newEnd -= 1
   }
 
-  for (let i = 0; i < start; i += 1) yield { kind: 'context', text: oldLines[i]! }
-  for (let i = start; i < oldEnd; i += 1) yield { kind: 'removed', text: oldLines[i]! }
-  for (let i = start; i < newEnd; i += 1) yield { kind: 'added', text: newLines[i]! }
-  for (let i = oldEnd; i < oldLines.length; i += 1) yield { kind: 'context', text: oldLines[i]! }
+  if (start === oldLines.length && start === newLines.length) {
+    for (const text of oldLines) yield { kind: 'context', text }
+    return
+  }
+
+  yield* context(oldLines, 0, start, 'before')
+  // Only align a small, ambiguous middle. Large replacements keep streaming into the same row cap.
+  const aligned = oldEnd - start > 1 && newEnd - start > 1 && oldText.length + newText.length <= 64 * 1024
+    ? diffArrays(oldLines.slice(start, oldEnd), newLines.slice(start, newEnd), { maxEditLength: MAX_DIFF_LINES })
+    : undefined
+  if (aligned) {
+    for (const part of aligned) {
+      if (part.added || part.removed) {
+        for (const text of part.value) yield { kind: part.added ? 'added' : 'removed', text }
+      } else yield* context(part.value, 0, part.value.length, 'between')
+    }
+  } else {
+    for (let i = start; i < oldEnd; i += 1) yield { kind: 'removed', text: oldLines[i]! }
+    for (let i = start; i < newEnd; i += 1) yield { kind: 'added', text: newLines[i]! }
+  }
+  yield* context(oldLines, oldEnd, oldLines.length, 'after')
 }
 
 function capped(lines: DiffLine[], filePath: string | undefined): ToolDiff | null {
@@ -95,10 +129,10 @@ function capped(lines: DiffLine[], filePath: string | undefined): ToolDiff | nul
   return { lines: kept, truncated, ...(filePath !== undefined ? { filePath } : {}) }
 }
 
-function splitLines(text: string): string[] {
+function splitLines(text: string, trimEnd: boolean): string[] {
   if (text === '') return []
   const parts = text.split('\n')
-  if (parts[parts.length - 1] === '') parts.pop()
+  if (trimEnd && parts[parts.length - 1] === '') parts.pop()
   return parts
 }
 
