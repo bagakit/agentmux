@@ -1,8 +1,9 @@
 import { fixtureClock, fixtureDay, fixturePath } from './helpers/fixture-values.js'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { appendFile, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { appendFile, readFile, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore, sessionHistoryMetadata } from '../src/agent-session-store.js'
 import { normalizeSessionHistoryMetadata, type AgentSessionHistoryMetadata } from '../src/index.js'
@@ -55,7 +56,7 @@ it.each(['claude', 'pi'] as const)('unites every available %s source through the
     descriptor: { state: 'active', history: { nativeHandle: f.session.nativeHandle } }, session: { run: f.session.run } })
   expect(first.captured).not.toBeNull(); expect(first.native).not.toBeNull()
   expect(first.captured!.items[0]!.content).toBe(fullText)
-  expect(first.native!.items[0]!.contentParts).toEqual([{ kind: 'text', text: fullText }])
+  expect(first.native!.items[0]!.contentParts).toEqual([{ kind: 'text', text: fullText, contentEligibility: 'unconfirmed' }])
   expect(first.unavailable.map(issue => issue.source)).toEqual(expect.arrayContaining(['status', 'runtime']))
   const captured = first.captured!.items.map(item => item.id), native = first.native!.items.map(item => item.id)
   let cursor = first.nextCursor
@@ -112,7 +113,7 @@ it('keeps already admitted readable sources when their final metadata observatio
   } })
   const service = new AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: borrowed }] })
   const page = await service.call('agent.context', f.input)
-  expect(page.captured!.items[0]!.content).toBe(fullText); expect(page.native!.items[0]!.contentParts).toEqual([{ kind: 'text', text: fullText }])
+  expect(page.captured!.items[0]!.content).toBe(fullText); expect(page.native!.items[0]!.contentParts).toEqual([{ kind: 'text', text: fullText, contentEligibility: 'unconfirmed' }])
   expect(page.unavailable).toEqual(expect.arrayContaining([expect.objectContaining({ source: 'session', message: 'Final durable metadata read unavailable' })]))
   expect(() => parseRpcNativeResult('agent.context', page, f.input)).not.toThrow()
   for (const control of f.controls) expect(control).not.toHaveBeenCalled()
@@ -168,9 +169,24 @@ it('keeps the original captured window readable while the healthy owner appends 
 })
 it.each(['anchor-removed', 'reordered'] as const)('refuses a %s captured source window through the actual durable store', async change => {
   const f = await endpoint(), first = await f.rpc.call('agent.context', f.input), timeline = await f.client.sessionTimeline(f.session.agentSessionId)
-  const files = await readdir(join(f.root, 'agent-timelines')); expect(files.filter(path => path.endsWith('.jsonl'))).toHaveLength(1)
+  // Inject a missing or reordered head into this fixture's current SQLite window. Keep the original versions intact.
+  const stream = timeline.stream!
+  expect(stream.positions.map(row => row.id)).toEqual(['captured-0', 'captured-1', 'captured-2'])
+  const [firstHead, secondHead, anchor] = stream.positions
+  const db = new DatabaseSync(f.storePath)
+  try {
+    if (change === 'anchor-removed') {
+      const removed = db.prepare('DELETE FROM captured_record_heads WHERE session_id=? AND epoch=? AND record_id=?')
+        .run(timeline.agentSessionId, stream.epoch, anchor!.id)
+      expect(removed.changes).toBe(1)
+    } else {
+      const swapped = db.prepare(`UPDATE captured_record_heads SET first_sequence=CASE record_id WHEN ? THEN ? ELSE ? END
+        WHERE session_id=? AND epoch=? AND record_id IN (?,?)`)
+        .run(firstHead!.id, secondHead!.firstSequence, firstHead!.firstSequence, timeline.agentSessionId, stream.epoch, firstHead!.id, secondHead!.id)
+      expect(swapped.changes).toBe(2)
+    }
+  } finally { db.close() }
   const items = change === 'anchor-removed' ? timeline.items.slice(0, -1) : [timeline.items[1]!, timeline.items[0]!, timeline.items[2]!]
-  await writeFile(join(f.root, 'agent-timelines', files[0]!), JSON.stringify({ version: 3, agentSessionId: timeline.agentSessionId, revision: timeline.revision + 1, items }) + '\n')
   const unavailable = await f.rpc.call('agent.context', { ...f.input, cursor: first.nextCursor! }).then(() => null, error => error)
   expect(unavailable).toMatchObject({ code: 'AGENT_CONTEXT_SOURCE_CHANGED' })
   expect((await f.rpc.call('agent.context', { ...f.input, limit: 30 })).captured!.items.map(item => item.id)).toEqual(items.map(item => item.id))
@@ -191,15 +207,22 @@ it('routes an exact configured remote Host through its original forwardRpc names
   expect(wrongRoute).toMatchObject({ code: 'AGENT_CONTEXT_SOURCE_CHANGED' })
 })
 it('actual compiled CLI consumes the same full public owner and meaningful failures', async () => {
-  const f = await endpoint(), cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? resolve('packages/core/bin/amux')
+  const f = await endpoint(), cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(import.meta.dirname, '../bin/amux')
   const invoke = async (args: string[]) => promisify(execFile)(process.execPath, [cli, '--endpoint', `unix:${f.socketPath}`, 'agent', 'context', ...args], {
     env: objectCliEnvironment(f.root), timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
-  const args = ['--host', 'local', '--session', f.session.agentSessionId, '--limit', '1']
+  const target = ['--host', 'local', '--session', f.session.agentSessionId]
+  const args = [...target, '--limit', '1']
   const initial = JSON.parse((await invoke(args)).stdout)
   expect(initial).toMatchObject({ ok: true, operation: 'agent.context', result: { hostId: 'local', agentSessionId: f.session.agentSessionId } })
   expect(initial.result.captured.items[0].content).toBe(fullText)
   expect(initial.result.native.items[0].contentParts[0].text).toBe(fullText)
-  const second = JSON.parse((await invoke([...args, '--cursor', initial.result.nextCursor])).stdout)
+  const cursor = ['--cursor', initial.result.nextCursor]
+  const oversized = await invoke([...target, '--limit', '101', ...cursor]).then(() => null, error => error)
+  expect(oversized.code).toBe(1)
+  expect(JSON.parse(oversized.stderr).error).toMatchObject({ code: 'INVALID_CONTROL_REQUEST',
+    message: 'Context limit (--limit) must be an integer from 1 to 100 entries per source (default 30). Continue with nextCursor on the same Host and Session.' })
+  const second = JSON.parse((await invoke([...args, ...cursor])).stdout)
+  expect(second.result).toMatchObject({ hostId: 'local', agentSessionId: f.session.agentSessionId, session: { run: f.session.run } })
   expect(second.result.captured.items[0].id).toBe('captured-1'); expect(second.result.native.items[0].id).toBe('native-1')
   await rm(f.path)
   const partial = JSON.parse((await invoke(args)).stdout)
@@ -224,7 +247,7 @@ it('preserves original sourceDevice and sourceChannel through durable context, p
   if ('error' in observed) throw observed.error
   const page = observed.page
   expect(page.captured!.items.find(item => item.id === original.id)).toEqual(original)
-  const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? resolve('packages/core/bin/amux')
+  const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(import.meta.dirname, '../bin/amux')
   const output = await promisify(execFile)(process.execPath, [cli, '--endpoint', `unix:${f.socketPath}`, 'agent', 'context', '--host', 'local', '--session', f.session.agentSessionId], {
     env: objectCliEnvironment(f.root), timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
   expect(JSON.parse(output.stdout).result.captured.items.find((item: { id: string }) => item.id === original.id)).toEqual(original)
@@ -294,7 +317,7 @@ it.each(['claude', 'pi'] as const)('history metadata: %s active and retired orig
     expect(page.descriptor.history).not.toHaveProperty('hookBindingId')
     expect(page.descriptor.history!.creation!.createdRun).not.toEqual(f.session.run)
     expect(page.descriptor.history!.forkedFrom!.agentSessionId).not.toBe(f.session.agentSessionId)
-    const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? resolve('packages/core/bin/amux')
+    const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(import.meta.dirname, '../bin/amux')
     const output = await promisify(execFile)(process.execPath, [cli, '--endpoint', `unix:${f.socketPath}`, 'agent', 'context', '--host', 'local', '--session', f.session.agentSessionId], {
       env: objectCliEnvironment(f.root), timeout: 15_000, maxBuffer: 4 * 1024 * 1024 })
     const response = JSON.parse(output.stdout)
@@ -331,7 +354,7 @@ it.each(['creation', 'forkedFrom', 'toolExecution'] as const)('history metadata:
 })
 
 async function contextCli(f: Awaited<ReturnType<typeof endpoint>>, input: AgentContextParams): Promise<AgentContextPage> {
-  const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? resolve('packages/core/bin/amux')
+  const cli = process.env.AGENTMUX_TEST_OBJECT_CLI ?? join(import.meta.dirname, '../bin/amux')
   const output = await promisify(execFile)(process.execPath, [cli, '--endpoint', `unix:${f.socketPath}`, 'agent', 'context',
     '--host', input.hostId, '--session', input.agentSessionId, '--limit', String(input.limit ?? 30),
     ...(input.cursor === undefined ? [] : ['--cursor', input.cursor])], {
