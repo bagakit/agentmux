@@ -7,6 +7,7 @@ import { createNativeInputCorrelation } from '../src/native-input-correlation.js
 import { renderHumanMessage } from '../src/agent-message-render.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { fileUploadRevision } from '../src/public-rpc-files.js'
 import { consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
@@ -34,18 +35,22 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture(textCarrier = false) {
+async function fixture({ textCarrier = false, selectedImage = false } = {}) {
   const f = await paginatedFixture([]); closes.push(f.close)
   const key = { kind: 'prompt' as const, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'original-input' }
   const correlation = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor',
     sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' as const, clientCorrelation: correlation }
   const originalText = 'Original user content'
   const wire = renderHumanMessage(key.submissionId, originalText, correlation)
+  const image = { observation: 'confirmed' as const, start: 0, end: originalText.length, bodyRevision: fileUploadRevision(Buffer.from(originalText)),
+    upload: { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'original-upload',
+      name: 'photo.png', mimeType: 'image/png', byteLength: 1, revision: fileUploadRevision(Buffer.from([0])) } }
+  const inputImages = selectedImage ? { inputImages: [image] } : {}
   const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = textCarrier ? {
     submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
     transport: 'pty', startByte: 0, endByte: Buffer.byteLength(wire), acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: wire, textInputSource: source,
-      plan: { kind: 'single-phase', data: wire + '\r' }, execution: 'immediate', message: { userContent: originalText, authorHuman: true } }
+      plan: { kind: 'single-phase', data: wire + '\r' }, execution: 'immediate', message: { userContent: originalText, authorHuman: true, ...inputImages } }
   } : { submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
     transport: 'native', acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: 'Generated context\nOriginal user content', plan, execution: 'immediate',
@@ -54,7 +59,8 @@ async function fixture(textCarrier = false) {
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
   const captured: AgentTimelineItem = { id: 'original-captured', agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
-    title: 'Original input', content: 'Original user content', inputRef: key, publicContent: 'confirmed', authorHuman: true, createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
+    title: 'Original input', content: 'Original user content', inputRef: key, publicContent: 'confirmed', authorHuman: true, ...inputImages,
+    createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured })
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'entity.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
   await server.start(); closes.push(() => server.stop())
@@ -73,7 +79,7 @@ async function fixture(textCarrier = false) {
 }
 
 it('authorizes only exact AMUX text in the original source and withdraws a duplicate witness', async () => {
-  const f = await fixture(true)
+  const f = await fixture({ textCarrier: true })
   const original = f.native('original-text-witness', false)
   const altered = user('altered-original', [{ type: 'text', text: f.wire + ' changed' }])
   const bodyOnly = user('typical-native-input', [{ type: 'text', text: f.captured.content }])
@@ -92,6 +98,36 @@ it('authorizes only exact AMUX text in the original source and withdraws a dupli
   const ambiguous = projectConversationWindow(await f.read())
   expect(ambiguous.inputs.map(input => input.records.length)).toEqual([1, 1, 1, 1, 1])
   expect(ambiguous.inputs.some(input => input.event.coalesces?.length)).toBe(false)
+})
+
+it('retains the original attachment when native history records only the exact AMUX text', async () => {
+  const f = await fixture({ textCarrier: true, selectedImage: true })
+  await appendFile(f.transcriptPath, jsonl([f.native('text-without-original-image', false)]))
+  const reading = projectConversationWindow(await f.read())
+  expect(reading.inputs.map(input => input.records.length)).toEqual([1, 1])
+  expect(reading.inputs.find(input => input.source.kind === 'captured')?.records[0]?.original.item).toMatchObject({ inputImages: f.captured.inputImages })
+  expect(reading.inputs.find(input => input.source.kind === 'native')?.records[0]?.original.item).not.toHaveProperty('conversation.adoptedInput')
+})
+
+it('keeps claim lookups fixed when a fresh Reader view includes more unrelated native inputs', async () => {
+  const f = await fixture({ textCarrier: true })
+  const claim = vi.spyOn(f.client, 'inspectAgentPromptSubmission')
+  const write = vi.spyOn(f.store, 'applyTimelineMutation')
+  await appendFile(f.transcriptPath, jsonl([f.native('original-text-witness', false)]))
+  const first = projectConversationWindow(await f.read())
+  expect(first.inputs[0]?.records).toHaveLength(2)
+  const originalReads = claim.mock.calls.map(([key]) => key)
+  expect(originalReads.length).toBeGreaterThan(0)
+  expect(originalReads).toEqual(Array.from({ length: originalReads.length }, () => f.key))
+  claim.mockClear()
+
+  const unrelated = Array.from({ length: 24 }, (_, index) => user(`ordinary-input-${index}`))
+  await appendFile(f.transcriptPath, jsonl(unrelated))
+  const reopened = projectConversationWindow(await f.read())
+  expect(reopened.inputs).toHaveLength(unrelated.length + 1)
+  expect(reopened.inputs.find(input => input.id === first.inputs[0]?.id)?.records).toHaveLength(2)
+  expect(claim.mock.calls.map(([key]) => key)).toEqual(originalReads)
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('the public Reader projects one exact input entity after late adoption with canonical author and all original contributions', async () => {
