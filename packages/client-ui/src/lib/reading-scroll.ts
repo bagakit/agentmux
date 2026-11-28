@@ -1,4 +1,5 @@
 import type { ReadingScrollOrigin, ScrollGeometry } from './activity-autoscroll.js'
+import { conversationSelectedRange } from './use-conversation-reading-selection.js'
 
 type ReadingScrollKind = Exclude<ReadingScrollOrigin, 'user'>
 const scrolls = new WeakMap<HTMLElement, { top: number; kind: ReadingScrollKind }>()
@@ -17,8 +18,8 @@ export function consumeProgrammaticReadingScroll(viewport: HTMLElement): Reading
 /** Explicit viewport navigation may clear its own selection, never another pane's. */
 export function clearSelectionForReadingNavigation(viewport: HTMLElement): boolean {
   const selection = viewport.ownerDocument.defaultView?.getSelection()
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return true
-  const range = selection.getRangeAt(0)
+  const range = conversationSelectedRange(selection)
+  if (!selection || !range) return true
   if (viewport.contains(range.startContainer) && viewport.contains(range.endContainer)) {
     selection.removeAllRanges()
     return true

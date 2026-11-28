@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { initFollowState, onContentChange, onScroll, type ContentSignature, type ScrollGeometry } from './activity-autoscroll.js'
 import { clearSelectionForReadingNavigation, markProgrammaticReadingScroll, observeReadingScroll } from './reading-scroll.js'
-import { conversationReadingAnchor, restoreConversationAnchor } from './conversation-reading-anchor.js'
+import { conversationReadingAnchor, conversationSelectedRange, restoreConversationAnchor } from './conversation-reading-anchor.js'
 import type { ConversationReadingGeometry } from './conversation-body-work.js'
 
 export type ConversationReadingPosition = { anchor: ReturnType<typeof conversationReadingAnchor>; following: boolean }
@@ -33,9 +33,9 @@ export function useConversationReadingPosition(identity: string, active: boolean
     return node ? { scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight } : null
   }, [])
   const selected = useCallback(() => {
-    const node = viewport.current, selection = node?.ownerDocument.defaultView?.getSelection()
-    if (!node || !selection || selection.isCollapsed || !selection.rangeCount) return false
-    try { return selection.getRangeAt(0).intersectsNode(node) } catch { return false }
+    const node = viewport.current, range = conversationSelectedRange(node?.ownerDocument.getSelection())
+    if (!node || !range) return false
+    try { return range.intersectsNode(node) } catch { return false }
   }, [])
   const capture = useCallback(() => { if (viewport.current) anchor.current = conversationReadingAnchor(viewport.current, content.current) }, [])
   const restore = useCallback(() => {

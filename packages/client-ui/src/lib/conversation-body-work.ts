@@ -75,7 +75,7 @@ export class ConversationBodyWork {
           const node = entry.target as HTMLElement
           if (entry.isIntersecting) this.near.add(node); else this.near.delete(node)
         }
-        if (!this.anchorCaptured) this.capture()
+        if (!this.anchorCaptured && this.near.size) this.capture()
         this.schedule()
       }, { root: viewport, rootMargin: '600px 0px' })
     if (this.observer) {
@@ -101,7 +101,9 @@ export class ConversationBodyWork {
     viewport?.addEventListener('focusout', focusout)
     owner.addEventListener('visibilitychange', visibility)
     this.cleanup = () => { viewport?.removeEventListener('scroll', scroll); viewport?.removeEventListener('focusout', focusout); owner.removeEventListener('visibilitychange', visibility) }
-    this.capture(); this.schedule()
+    // The initial IntersectionObserver delivery establishes the reading band
+    // after layout. Connection itself has no content displacement to preserve.
+    this.schedule()
   }
   disconnect(): void {
     this.generation += 1

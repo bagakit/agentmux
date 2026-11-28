@@ -3,6 +3,7 @@ import { MoteActivityConversation } from './MoteActivityConversation'
 import { CapturedProcessRecord } from '@agentmux/client-ui/components/CapturedProcessRecord'
 import { conversationItemRef, conversationRecordId, isCapturedProcessDetailGap } from '@agentmux/core/conversation'
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
+import { conversationSelectedRange } from '@agentmux/client-ui/conversation-reading-anchor'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
@@ -480,8 +481,7 @@ export function ActivityView({
   const placed = useMemo(() => placeSegments(segments), [segments])
   const segmentEls = useRef(new Map<string, HTMLElement>())
   function captureReadingAnchor(viewport: HTMLElement, target?: EventTarget | null): ReturnType<typeof conversationReadingAnchor> {
-    const selection = viewport.ownerDocument.defaultView?.getSelection()
-    const node = target instanceof Node ? target : selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0).startContainer : null
+    const node = target instanceof Node ? target : conversationSelectedRange(viewport.ownerDocument.getSelection())?.startContainer
     const element = node instanceof Element ? node : node?.parentElement
     const segment = element?.closest<HTMLElement>('[data-segment-key]')
     if (segment && viewport.contains(segment)) return { kind: 'segment', id: segment.dataset.segmentKey!, offset: segment.getBoundingClientRect().top - viewport.getBoundingClientRect().top }
@@ -673,9 +673,9 @@ export function ActivityView({
     const document = feedEl.ownerDocument
     const attempt = (): void => {
       if (!followRef.current.following || !conversationReading.enabled) return
-      const selection = document.defaultView?.getSelection()
-      if (selection && !selection.isCollapsed && selection.rangeCount) {
-        try { if (selection.getRangeAt(0).intersectsNode(feedEl)) return }
+      const range = conversationSelectedRange(document.getSelection())
+      if (range) {
+        try { if (range.intersectsNode(feedEl)) return }
         catch { return }
       }
       readingWindow.showLatestAutomatically()

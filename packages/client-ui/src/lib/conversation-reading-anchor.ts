@@ -1,4 +1,7 @@
 import type { ConversationProcessMember } from '../components/ConversationRecordSequence.js'
+import { conversationSelectedRange } from './use-conversation-reading-selection.js'
+
+export { conversationSelectedRange }
 
 type ReadingAnchor = { kind: 'record' | 'segment' | 'layout'; id: string; offset: number }
   | { kind: 'group'; id: string; offset: number; member?: string }
@@ -11,11 +14,11 @@ const collapsedHead = ':scope > .wf-observation__header > .wf-head[aria-expanded
 /** Prefer a visible selected original; endpoint checks never scan the reading window. */
 export function selectedConversationReadingNode(root: HTMLElement, selector: string,
   visible: (node: HTMLElement) => boolean, candidates: () => Iterable<Element>): HTMLElement | null {
-  const selection = root.ownerDocument.defaultView?.getSelection()
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return null
+  const range = conversationSelectedRange(root.ownerDocument.getSelection())
+  if (!range) return null
   // Element/offset endpoints can name a process container; it is not an original leaf.
   const isLeaf = (node: HTMLElement) => !node.hasAttribute('data-conversation-process-key')
-  const range = selection.getRangeAt(0), node = range.startContainer
+  const node = range.startContainer
   const element = node.nodeType === 1 ? node as Element : node.parentElement
   const selected = element?.closest<HTMLElement>(selector)
   if (selected && isLeaf(selected) && root.contains(selected) && visible(selected)) return selected
