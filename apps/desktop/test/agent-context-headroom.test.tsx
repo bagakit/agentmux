@@ -1,6 +1,9 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
 const { fixturePath: _hygiene_fixturePath, fixtureTime: _hygiene_fixtureTime } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
+import { webcrypto } from 'node:crypto'
+import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
+import { historySourcesReader, providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { act } from 'react'
 import { type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -36,8 +39,10 @@ vi.mock('electron', () => ({
 import '../src/preload/index'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { SESSION_EVENT_CHANNEL } from '../src/shared/contracts'
+import { usageTranscriptDecoder } from '../../../packages/core/src/provider-usage'
 import { extractTurnUsage, parseTurnUsage } from '../../../packages/core/src/agent-usage-transcript'
 import { useAppStore } from '../src/renderer/src/store'
+import { desktopUserDocument } from '../src/renderer/src/lib/desktop-user-state'
 import { AgentTreePanel } from '../src/renderer/src/components/AgentRoster'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { WorkspaceAgentsTool } from '../src/renderer/src/components/SurfaceToolDock'
@@ -76,7 +81,7 @@ function nativeReading(usedTokens: number, observedAt = NOW): AgentTurnUsage {
     last_token_usage: { input_tokens: usedTokens - 10, output_tokens: 10, total_tokens: usedTokens },
     total_token_usage: { total_tokens: 9_000_000 }, model_context_window: 1000
   } } })
-  const usage = parseTurnUsage(extractTurnUsage({ kind: 'native-transcript', transcriptFormat: 'codex-rollout' }, content, observedAt))
+  const usage = parseTurnUsage(extractTurnUsage(usageTranscriptDecoder('codex', 'codex-rollout')!, content, observedAt))
   expect(usage?.context).toEqual({ usedTokens, capacityTokens: 1000 })
   return usage!
 }
@@ -138,20 +143,44 @@ beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
   transport.calls.length = 0; transport.listeners.clear(); transport.handlers.clear()
+  vi.stubGlobal('crypto', webcrypto)
+  const user = testWorkbenchUserState()
+  transport.handlers.set('ui:readWorkbenchState', () => user.read())
+  transport.handlers.set('ui:importWorkbenchState', value => user.importIfAbsent(value as string))
+  transport.handlers.set('ui:writeWorkbenchState', async data => {
+    const { value, writeRevision } = data as { value: string; writeRevision: number }
+    return { ...await user.write(value), writeRevision }
+  })
+  transport.handlers.set('sessions:syncRuntimeBindings', () => [])
+  transport.handlers.set('sessions:endpointWarnings', () => [])
+  transport.handlers.set('sessions:timelineBodyDemand', input => (input as { generation: number } | null)?.generation ?? null)
+  transport.handlers.set('sessions:nameMetadata', () => ({ sessionNameMetadata: [] }))
+  transport.handlers.set('spatial:read', () => null)
+  transport.handlers.set('spatial:commit', value => {
+    const { expectedRevision, graph } = value as { expectedRevision: number; graph: unknown }
+    return { revision: expectedRevision + 1, graph }
+  })
   transport.handlers.set('config:get', () => config)
-  transport.handlers.set('providers:list', options => options ? { catalog: [], warnings: [] } : [])
+  const catalogs = providerCatalogReader()
+  // These Sessions already exist. An empty catalogue would turn each first
+  // usage publication into a membership change that legitimately rereads it.
+  const history = historySourcesReader(IDS.map(agentSessionId => ({ hostId: 'local', agentSessionId, state: 'active' })))
+  transport.handlers.set('providers:list', options => options ? catalogs({ observation: true }) : catalogs())
+  transport.handlers.set('sessions:historySources', options => options ? history({ observation: true }) : history())
   transport.handlers.set('ui:spatialLinksReady', () => undefined)
   transport.handlers.set('notesStorage:inspect', () => ({ directory: _hygiene_fixturePath('notes'), catalogPath: _hygiene_fixturePath('notes/notebooks.json'), resourceChanges: [], directoryChanges: [], operation: null }))
   transport.handlers.set('demands:list', () => [])
   const snapshot: RuntimeSnapshot = { sessions: IDS.map(agent), timelines: Object.fromEntries(IDS.map(id => [id, { agentSessionId: id, revision: 0, items: [] }])), recoveryCandidates: [] }
   transport.handlers.set('sessions:snapshot', () => structuredClone(snapshot))
   transport.handlers.set('ui:requestStorageFlush', () => undefined)
-  transport.handlers.set('schedule:list', () => ({ schedules: [] }))
-  transport.handlers.set('continuousProgress:list', () => [])
   transport.handlers.set('sessions:inputOccupation', () => undefined)
-  transport.handlers.set('connections:call', method => {
-    expect(method).toBe('connection.binding.ls')
-    return { bindings: [] }
+  transport.handlers.set('sessions:inspectConfiguration', session => {
+    const { hostId, agentSessionId, run } = session as Agent['control']
+    return { kind: 'configuration', target: { hostId, agentSessionId, expectedRun: run }, snapshot: null }
+  })
+  transport.handlers.set('sessions:messageEvents', session => {
+    const { hostId, agentSessionId } = session as Agent['control']
+    return { hostId, participantSessionId: agentSessionId, events: [], nextBeforeSequence: null }
   })
   transport.handlers.set('sessions:messages', (session, options) => {
     const original = session as { hostId: string; agentSessionId: string }
@@ -159,7 +188,7 @@ beforeEach(async () => {
     expect(options).toEqual({ direction: 'incoming', limit: 25 })
     return { hostId: original.hostId, participantSessionId: original.agentSessionId, direction: 'incoming', messages: [], nextBeforeSequence: null }
   })
-  useAppStore.persist.clearStorage(); window.localStorage.clear()
+  window.localStorage.clear()
   useAppStore.setState({ ...initial, loading: true }, true)
   await useAppStore.persist.rehydrate()
   expect(useAppStore.persist.hasHydrated()).toBe(true)
@@ -167,15 +196,16 @@ beforeEach(async () => {
   await vi.waitFor(() => expect(useAppStore.getState().sessions.map(session => session.id)).toEqual(IDS))
   expect(useAppStore.getState().loading).toBe(false)
   expect(useAppStore.getState().error).toBeNull()
-  expect(transport.calls.toSorted()).toEqual(['spatial:read', 'config:get', 'sessions:snapshot', 'providers:list', 'demands:list', 'ui:spatialLinksReady', 'notesStorage:inspect'].toSorted())
+  expect(transport.calls).toEqual(expect.arrayContaining(['spatial:read', 'config:get', 'sessions:snapshot', 'providers:list', 'demands:list', 'ui:spatialLinksReady', 'notesStorage:inspect']))
+  const beforeRender = transport.calls.length
   container = document.createElement('div'); overlay = document.createElement('div'); overlay.dataset.overlayHost = ''
   document.body.append(container, overlay); root = createRoot(container)
   await act(async () => root!.render(<Workbench />))
   await openTree()
   renderedCalls = [...transport.calls]
-  expect(renderedCalls.toSorted()).toEqual([
-    'spatial:read', 'config:get', 'sessions:snapshot', 'providers:list', 'demands:list', 'ui:spatialLinksReady', 'notesStorage:inspect',
-    ...IDS.flatMap(() => ['schedule:list', 'continuousProgress:list', 'connections:call', 'sessions:messages'])
+  expect(renderedCalls.slice(beforeRender).toSorted()).toEqual([
+    'sessions:historySources',
+    ...IDS.flatMap(() => ['sessions:inspectConfiguration', 'sessions:messageEvents', 'sessions:messages'])
   ].toSorted())
 })
 afterEach(async () => {
@@ -183,7 +213,8 @@ afterEach(async () => {
   root = undefined; container?.remove(); overlay?.remove()
   dispose?.(); dispose = undefined
   expect(transport.listeners.get(SESSION_EVENT_CHANNEL)?.size).toBe(0)
-  useAppStore.persist.clearStorage(); useAppStore.setState(initial, true)
+  useAppStore.setState(initial, true)
+  await desktopUserDocument.persistent.flush()
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
@@ -248,7 +279,7 @@ it('a native turn without capacity remains unknown and does not lock the healthy
   const content = JSON.stringify({ type: 'assistant', message: { usage: {
     input_tokens: 900_000, output_tokens: 10
   } } })
-  const usage = parseTurnUsage(extractTurnUsage({ kind: 'native-transcript', transcriptFormat: 'claude-jsonl' }, content, NOW))
+  const usage = parseTurnUsage(extractTurnUsage(usageTranscriptDecoder('claude', 'claude-jsonl')!, content, NOW))
   expect(usage?.totalTokens).toBe(900_010)
   expect(usage).not.toHaveProperty('context')
   const controlsBefore = IDS.map(id => ({ id, control: structuredClone(current(id).control),

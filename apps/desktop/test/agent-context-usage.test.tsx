@@ -1,7 +1,9 @@
+// @vitest-environment happy-dom
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { describe, expect, it } from 'vitest'
-import { renderToStaticMarkup } from 'react-dom/server'
+import { renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
 import { AgentContextUsage } from '../src/renderer/src/components/AgentContextUsage'
+import { usageTranscriptDecoder } from '../../../packages/core/src/provider-usage'
 import { extractTurnUsage, parseTurnUsage } from '../../../packages/core/src/agent-usage-transcript'
 import { normalizeStoredAgentSession } from '../../../packages/core/src/agent-session-store'
 import { readStyleSheet, stripCssComments } from './helpers/styles.js'
@@ -121,7 +123,7 @@ function observe(used: number, capacity: unknown = 1000) {
     last_token_usage: { input_tokens: used - 10, output_tokens: 10, total_tokens: used },
     total_token_usage: { total_tokens: 9000000 }, model_context_window: capacity
   } } })
-  const usage = parseTurnUsage(extractTurnUsage({ kind: 'native-transcript', transcriptFormat: 'codex-rollout' }, content, 1000))!
+  const usage = parseTurnUsage(extractTurnUsage(usageTranscriptDecoder('codex', 'codex-rollout')!, content, 1000))!
   return normalizeStoredAgentSession({ kind: 'agent', agentSessionId: 'context-test',
     providerId: 'codex', executorId: 'codex', hostId: 'local', workspacePath: _hygiene_fixturePath("tmp/test"),
     run: { runId: 'run-test' }, retiredRuns: [], hookBindingId: 'test-binding', hookToken: 'test-token',
@@ -145,7 +147,7 @@ describe('context observation to composer', () => {
     // it addresses the card by popovertarget so Esc/dismiss are native too.
     expect(html).toMatch(/popovertarget/i)
     // The honesty note lives in the breakdown card, which renders into the DOM (top-layer popover).
-    expect(html).toContain('Native observation')
+    expect(html).toContain('Native readings')
   })
 
   it('shows BOTH used% and remaining%, and they sum to 100 — never a fake 0% when known', () => {
@@ -177,11 +179,11 @@ describe('context observation to composer', () => {
     expect(exhausted).toContain('0% remaining')
   })
 
-  it.each([undefined, 0, -1, '1000'])('keeps missing or invalid capacity %s honest — "Unavailable", never a fake 0%%', (capacity) => {
+  it.each([undefined, 0, -1, '1000'])('keeps missing or invalid capacity %s honest, never a fake 0%%', (capacity) => {
     const usage = observe(250, capacity === undefined ? null : capacity)
     expect(usage.context).toBeUndefined()
     const html = renderToStaticMarkup(<AgentContextUsage usage={usage} />)
-    expect(html).toContain('Unavailable')
+    expect(html).toContain('Used tokens and capacity not reported.')
     // The reason to distinguish KNOWN from UNKNOWN: an unavailable reading must never render as 0% used
     // or 0% remaining, which would read as a real, empty-or-full window.
     expect(html).not.toContain('0% used')
@@ -192,9 +194,10 @@ describe('context observation to composer', () => {
 
   it('never shows lifetime billing — the card names its source as native, not an estimate', () => {
     const known = renderToStaticMarkup(<AgentContextUsage usage={observe(250)} />)
-    expect(known).toContain('unsent draft excluded')
+    expect(known).toContain('context excludes the unsent draft')
     const unknown = renderToStaticMarkup(<AgentContextUsage usage={observe(250, 0)} />)
-    expect(unknown).toContain('never an estimate from lifetime billing')
+    expect(unknown).toContain('Context usage unavailable')
+    expect(unknown).not.toContain('9000000')
   })
 
   // ── CSS-contract guard for the 7ch clipping bug ──
