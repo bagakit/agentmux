@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import react from '@vitejs/plugin-react'
 import base from '../../../packages/core/test/mobile-terminal-coalescing.config.mts'
+import { workspaceSourceExport } from '../../../packages/core/test/helpers/workspace-source-export.mjs'
 import owning from '../../desktop/scripts/fixtures/mote-navigation-footer/vitest.owning.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..'), trace = process.env.MOBILE_EXACT_LOADED
@@ -51,7 +52,9 @@ const owners = new Set(['apps/mobile/src/main.tsx', 'apps/mobile/src/connection/
   'apps/mobile/src/conversation/use-hosted-conversation.ts', 'apps/mobile/src/conversation/MobileConversationSurface.tsx',
   'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', 'apps/mobile/src/conversation/use-mobile-agent-references.ts',
   'packages/core/src/hosted-client.ts', 'packages/core/src/relay-hosted.ts', 'packages/core/src/relay-hosted-routes.ts', 'apps/mobile/test/mobile-exact-first-read.test.tsx'])
-export default { ...base, root: resolve(root, 'apps/mobile'), resolve: { ...base.resolve, alias: [...aliases,
+const headless = '@agentmux/terminal-semantics/headless'
+export default { ...base, root: resolve(root, 'apps/mobile'), resolve: { ...base.resolve, alias: [
+  { find: headless, replacement: workspaceSourceExport(root, headless) }, ...aliases,
   ...base.resolve!.alias as Array<{ find: RegExp; replacement: string }>],
   conditions: ['browser', 'module', 'import'], dedupe: ['react', 'react-dom'] },
   cacheDir: resolve(root, '.tmp/mobile-exact-first-read/cache'),
