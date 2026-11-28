@@ -24,7 +24,8 @@
     "native-receipt-lifetime": "packages/core/test/ctxmux-cold-start-readiness.test.ts",
     "native-owner-restart": "packages/core/test/ctxmux-activation-public.integration.test.ts",
     "reconnect-observation": "packages/core/test/client-connection-lost.test.ts",
-    "source-member-identity": "packages/core/test/space-sessions.test.ts"
+    "source-member-identity": "packages/core/test/space-sessions.test.ts",
+    "backup-integrity-isolation": "packages/core/test/storage-recovery-capture.test.ts"
   },
   "coverage": {
     "performance": [
@@ -40,7 +41,8 @@
       "cold-startup-predecessor-recheck",
       "reconnect-observation",
       "source-member-identity",
-      "local-input-reader-isolation"
+      "local-input-reader-isolation",
+      "backup-integrity-isolation"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -51,13 +53,15 @@
       "signing-owner-continuity",
       "cold-startup-same-native-turn",
       "cold-startup-predecessor-recheck",
-      "native-receipt-lifetime"
+      "native-receipt-lifetime",
+      "backup-integrity-isolation"
     ],
     "disk": [
       "persistent-write-cost",
       "mesh-domain-adoption-and-recovery",
       "cold-startup-predecessor-recheck",
-      "native-owner-restart"
+      "native-owner-restart",
+      "backup-integrity-isolation"
     ],
     "memory": [
       "reader-release",
@@ -66,5 +70,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "a421b7ea4ce60718670d8d57cb958a1b7f4d939d4a8a8d8a042c853094d54a78"
+  "revision": "3115d9285241190cf9867f4a47245e327fd482ea87ad69473f678f7be9ae14d4"
 }

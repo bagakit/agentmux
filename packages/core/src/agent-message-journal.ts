@@ -338,7 +338,7 @@ export async function captureMessageJournalRecovery(path: string, directory: str
   revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[]; archives: string[]
 }> {
   const { DatabaseSync } = await import('node:sqlite'), sourceId = 'core.message-intents'
-  const { backupRecoverySqlite, snapshotRecoveryFile } = await import('./storage-recovery.js')
+  const { backupRecoverySqlite, snapshotRecoveryFile, verifyRecoverySqlite } = await import('./storage-recovery.js')
   const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = [], archives: string[] = []
   const unavailable = (id: string, error?: unknown) => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code
@@ -368,16 +368,18 @@ export async function captureMessageJournalRecovery(path: string, directory: str
         try {
           if (db.isTransaction) throw new Error('Recovery cannot retain a read transaction across backup.')
           await backupRecoverySqlite(db, file)
-          const verified = new DatabaseSync(file, { readOnly: true })
-          try {
-            if (verified.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
-                (id === 'journal' ? validateMessageJournalIdentity(verified) !== incarnation : recoveryMutexIdentity(verified) !== acknowledged)) throw new Error('The original message recovery cut changed its identity.')
-            if (id === 'journal') {
-              // Keep the readable cut, and disclose exactly why it cannot replace complete evidence.
-              try { await verifyJournalRecoveryContent(verified) }
-              catch (error) { unavailable(id, error) }
-            }
-          } finally { verified.close() }
+          await verifyRecoverySqlite(file, async () => {
+            const verified = new DatabaseSync(file, { readOnly: true })
+            try {
+              if (id === 'journal' ? validateMessageJournalIdentity(verified) !== incarnation : recoveryMutexIdentity(verified) !== acknowledged)
+                throw new Error('The original message recovery cut changed its identity.')
+              if (id === 'journal') {
+                // Keep the readable cut, and disclose exactly why it cannot replace complete evidence.
+                try { await verifyJournalRecoveryContent(verified) }
+                catch (error) { unavailable(id, error) }
+              }
+            } finally { verified.close() }
+          })
           members.push({ id, file, target, kind: 'file', capturedAt: Date.now() })
         } catch (error) { unavailable(id, error) }
       }

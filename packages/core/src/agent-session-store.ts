@@ -54,7 +54,7 @@ import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmiss
   type SessionRuntimeAddress, type SessionSignerReplacement } from './agent-session-database.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
-import { backupRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
+import { backupRecoverySqlite, verifyRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { canonicalHookLifecycleEvent, isAgentHookLifecycleEvent } from './agent-hook-event.js'
 import { parseAgentRestartInput, type AgentMuxAgentRestartInput } from './agent-session-recovery/restart-contract.js'
@@ -3497,10 +3497,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         await mkdir(directory, { recursive: true, mode: 0o700 })
         const file = join(directory, 'database.sqlite')
         await backupRecoverySqlite(db!, file)
-        const verified = await readCurrentSessionDatabase(file, { readOnly: true })
-        try { if (!verified || verified.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' || verified.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
-          throw new Error('The Session recovery snapshot failed its original identity/integrity check.') }
-        finally { verified?.close() }
+        await verifyRecoverySqlite(file, async () => {
+          const verified = await readCurrentSessionDatabase(file, { readOnly: true })
+          try {
+            if (!verified || verified.prepare('SELECT incarnation FROM identity').get()?.incarnation !== incarnation)
+              throw new Error('The Session recovery snapshot failed its original identity check.')
+          } finally { verified?.close() }
+        })
         members.push({ id: 'database', file, target: this.path, kind: 'session-database', capturedAt: Date.now() })
     } finally { db!.close() }
       // The marker is the same immutable incarnation, captured at this SQLite cut.

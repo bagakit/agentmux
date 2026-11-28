@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import { constants, statSync, statfsSync, watch, type BigIntStats, type FSWatcher } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, readFile, readdir, realpath, rm, statfs, unlink } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { once } from 'node:events'
+import { Worker } from 'node:worker_threads'
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
@@ -193,6 +195,22 @@ function sqliteCaptureFailure(error: unknown): unknown {
     default:
       return error
   }
+}
+
+/** SQLite cannot yield during quick_check. Check one staged copy at a time outside the
+ * input event loop, binding the original owner's identity check to the same file. */
+export async function verifyRecoverySqlite(file: string, verifyOwner: () => Promise<void>): Promise<void> {
+  const before = await lstat(file, { bigint: true })
+  if (!before.isFile()) invalid('The SQLite recovery copy is not a regular file.')
+  const entry = new URL('./storage-recovery-check-worker' + extname(import.meta.filename), import.meta.url)
+  const worker = new Worker(entry, { workerData: file, execArgv: [] })
+  let verified = false
+  worker.once('message', result => { verified = result === true })
+  const [code] = await once(worker, 'exit')
+  if (code !== 0 || !verified) invalid('The SQLite recovery check ended without confirmation.')
+  await verifyOwner()
+  if (stamp(before) !== stamp(await lstat(file, { bigint: true })))
+    throw new AgentMuxError('The SQLite recovery copy changed during verification.', 'RECOVERY_SOURCE_CHANGED')
 }
 
 /** Copy a live original into a private recovery candidate. The caller owns the source and verifies its identity. */
