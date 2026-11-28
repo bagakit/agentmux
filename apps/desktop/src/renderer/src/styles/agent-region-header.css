@@ -25,6 +25,15 @@
 .agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .agent-launch-notice > .service-window,
 .agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .service-window { padding-top: var(--agent-region-reading-inset); }
 .agent-surface[data-agent-surface-mode][data-agent-header-placement="local"] > .agent-body[data-observation-surface='workflow'] { box-sizing: border-box; padding-top: var(--agent-region-reading-inset); }
+/* The persistent recovery disclosure needs the area below the local corner, including its button hitboxes. */
+.agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision) { --agent-region-reading-inset: 0px; }
+.agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision) > .agent-region-header-home {
+  position: relative;
+  top: auto;
+  align-self: flex-end;
+  margin-block-start: var(--region-focus-ring-width);
+}
+.agent-surface[data-agent-header-placement="local"]:has(> .continuity-supervision) .terminal-view__xterm { --agent-region-reading-inset: var(--sp-2); }
 .agent-region-header__name { flex: 0 1 auto; min-width: 0; max-width: 40ch; overflow: hidden; color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
 .agent-region-header__execution { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; min-width: 0; max-width: 18ch; color: var(--text-3); font-size: var(--fs-meta); line-height: 14px; white-space: nowrap; }
 .agent-region-header__execution > svg { flex: none; }
