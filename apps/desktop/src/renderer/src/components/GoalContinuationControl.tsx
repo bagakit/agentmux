@@ -4,6 +4,7 @@ import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ContinuousProgressLoop } from '@agentmux/core'
+import { goalLoopSummary, type GoalLoopSummary } from '@agentmux/core/continuous-progress-scheduler'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, type GoalLoopDefaults } from '@agentmux/host/goals-preferences'
 import { goalConclusion } from '@agentmux/demand/goals'
@@ -17,6 +18,10 @@ import { AgentAvatar } from './AgentAvatar'
 import { GoalLoopIcon } from './GoalLoopPresentation'
 import { useAppStore } from '../store'
 
+function loopVersion(summary: GoalLoopSummary | undefined): string | undefined {
+  return summary ? JSON.stringify([summary.loopId, summary.revision, summary.state]) : undefined
+}
+
 /** A thin original Goal caller, shared by Goal details and the Mote current-work surface. */
 export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor, active = true }: {
   demand: DemandRecord; onRefresh?: () => void; onChooseSupervisor?: () => void; active?: boolean
@@ -27,28 +32,45 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
   const [draft, setDraft] = useState<{ value: GoalLoopDefaults; revision?: number | undefined }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
+  const [inspectionIssue, setInspectionIssue] = useState<string>()
   const [observedGoal, setObservedGoal] = useState<string>()
   const occurrence = useMemo(() => ({ goalId: demand.id }), [demand.id])
   const scope = useRef(occurrence); scope.current = occurrence
-  const readSequence = useRef(0)
+  const version = loopVersion(demand.goalLoop), goalUrl = demand.address?.goalUrl
+  const source = useMemo(() => ({ occurrence, version, goalUrl, addressIssue: demand.addressIssue, execute }),
+    [occurrence, version, goalUrl, demand.addressIssue, execute])
+  const latestSource = useRef(source); latestSource.current = source
+  const inspection = useRef<{ source: typeof source; pending: boolean; confirmed: boolean } | undefined>(undefined)
   const flight = useRef<object | undefined>(undefined)
   const mutation = useRef<{ goalId: string; loopId: string; action: 'pause' | 'resume' | 'stop' | 'check' | 'update'; expectedRevision: number; operationId: string; definition?: GoalLoopDefaults } | undefined>(undefined)
   const attempt = useRef<{ goalId: string; sessionId: string; continuation: NonNullable<import('@agentmux/core/control').AgentMuxControlDemandStartRequest['continuation']>; operationId: string } | undefined>(undefined)
   async function inspect(goalId = demand.id, owner = scope.current) {
-    const reading = ++readSequence.current
-    const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'demand.show', demandId: goalId })
-    if (scope.current !== owner || reading !== readSequence.current || result.operation !== 'demand.show') return
-    setLoops(result.goalContinuations); setObservedGoal(goalId)
+    const reading = { source: latestSource.current, pending: true, confirmed: false }
+    inspection.current = reading
+    const current = () => scope.current === owner && latestSource.current === reading.source && inspection.current === reading
+    try {
+      const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'demand.show', demandId: goalId })
+      if (!current() || result.operation !== 'demand.show') return
+      const { version, goalUrl, addressIssue } = reading.source, observed = result.demand
+      reading.confirmed = Boolean(version && !addressIssue && observed?.id === goalId && !observed.addressIssue &&
+        (!goalUrl || observed.address?.goalUrl === goalUrl) && loopVersion(observed.goalLoop) === version &&
+        result.goalContinuations.some(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === goalId && loopVersion(goalLoopSummary(loop)) === version))
+      setLoops(result.goalContinuations); setObservedGoal(goalId); setInspectionIssue(undefined)
+    } catch (failure) {
+      if (current()) setInspectionIssue(failure instanceof Error ? failure.message : String(failure))
+      throw failure
+    } finally { reading.pending = false }
   }
   useEffect(() => {
-    setLoops([]); setObservedGoal(undefined); setError(undefined); setBusy(false); setDraft(undefined)
+    setLoops([]); setObservedGoal(undefined); setError(undefined); setInspectionIssue(undefined); setBusy(false); setDraft(undefined)
     attempt.current = undefined; mutation.current = undefined; flight.current = undefined
   }, [demand.id])
   useEffect(() => {
     if (!active) return
-    const owner = occurrence
-    void inspect(demand.id, owner).catch(failure => { if (scope.current === owner) setError(failure instanceof Error ? failure.message : String(failure)) })
-  }, [active, demand.id, demand.goalLoop?.loopId, demand.goalLoop?.revision, demand.goalLoop?.state])
+    const reading = inspection.current
+    if (reading?.source === source && (reading.pending || reading.confirmed)) return
+    void inspect(demand.id, occurrence).catch(() => {})
+  }, [active, source])
   async function run(action: () => Promise<unknown>) {
     if (flight.current) return
     const goalId = demand.id, owner = occurrence, token = {}
@@ -128,8 +150,8 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
       </label>
       <Button type="button" disabled={busy} onClick={() => void run(() => inspect())}>Refresh status</Button>
     </div>
-    {error ? <p className="goals-service" role="status">{error}</p> : null}
-    {observedGoal !== demand.id && !error ? <p className="goals-service">Checking the original continuation…</p> : null}
+    {error || inspectionIssue ? <p className="goals-service" role="status">{error ?? inspectionIssue}</p> : null}
+    {observedGoal !== demand.id && !error && !inspectionIssue ? <p className="goals-service">Checking the original continuation…</p> : null}
     {currentLoops.map(loop => {
       const stateKind = loop.status === 'active' ? 'active' : loop.status === 'stopped' ? 'stopped' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
       const stateLabel = stateKind === 'active' ? 'Active' : stateKind === 'stopped' ? 'Stopped' : stateKind === 'paused' ? 'Paused' : 'Waiting'
