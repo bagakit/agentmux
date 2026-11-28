@@ -9,10 +9,11 @@ import { promisify } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { canonicalInstallPath } from './package-identity.mjs'
 import { ctxmuxOwnerReceiptPath } from '../../../packages/core/src/runtime-paths.ts'
-import { prepareRuntimeUpgrade, finishRuntimeUpgrade, closeRuntimeUpgrade } from './package-runtime-upgrade.mjs'
+import { alignInstalledRuntime, prepareRuntimeUpgrade, finishRuntimeUpgrade, closeRuntimeUpgrade } from './package-runtime-upgrade.mjs'
 import { listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 
 const exec = promisify(execFile), base = resolve('.')
+const startup = process.argv.includes('--startup')
 const out = process.argv.find(value => value.startsWith('--output='))?.slice('--output='.length) ??
   join(base, ".tmp/runtime-upgrade-live-owner-proof-fixture")
 const oldRoot = process.argv.find(value => value.startsWith('--previous-artifacts='))?.slice('--previous-artifacts='.length) ??
@@ -25,6 +26,10 @@ const oldManifest = JSON.parse(await readFile(join(oldRoot, 'manifest.json')))
 const candidateManifest = JSON.parse(await readFile(join(candidateRoot, 'manifest.json')))
 assert.equal(process.platform, 'darwin')
 for (const manifest of [oldManifest, candidateManifest]) assert.ok(Number.isSafeInteger(manifest.product.protocol) && manifest.product.protocol > 0)
+if (startup) {
+  assert.equal(oldManifest.product.protocol, candidateManifest.product.protocol)
+  assert.notEqual(await digest(join(oldRoot, 'bin/ctxmuxd')), await digest(join(candidateRoot, 'bin/ctxmuxd')))
+}
 const inputs = [...new Set([new URL(import.meta.url).pathname, new URL('./package-runtime-upgrade.mjs', import.meta.url).pathname,
   new URL('./probe-process.mjs', import.meta.url).pathname, join(base, 'apps/desktop/scripts/package-macos.mjs'),
   new URL('./package-identity.mjs', import.meta.url).pathname, join(base, 'apps/desktop/src/shared/client-observation.ts'),
@@ -42,7 +47,7 @@ const runtimeDir = join(root, 'runtime'), socket = join(runtimeDir, 'ctxmux.sock
 const configuredBase = join(root, 'configured-durable'), legacyReceiptPath = join(runtimeDir, 'owner.json')
 const previousEnv = { runtime: process.env.AGENTMUX_RUNTIME_DIRECTORY, state: process.env.AGENTMUX_STATE_DIRECTORY }
 process.env.AGENTMUX_RUNTIME_DIRECTORY = runtimeDir; process.env.AGENTMUX_STATE_DIRECTORY = configuredBase
-const daemons = [], cleanupErrors = [], records = []
+const daemons = [], cleanupErrors = [], records = [], setupReadyMs = []
 let plan, client, failure
 const originalRuns = []
 const wait = async (read, accept, label) => {
@@ -67,18 +72,26 @@ async function app(path, artifacts) {
   return { vendor, executable: join(vendor, 'bin/ctxmuxd') }
 }
 async function daemon(executable) {
+  // This setup creates the already-running service. Use the installer's isolated
+  // Native readiness window and report its cost separately from alignment.
+  const started = Date.now()
   const child = spawn(executable, ['--socket', socket, '--state-dir', state, '--readiness-fd', '3'],
     { detached: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe'] })
   daemons.push(child)
   let stderr = ''; child.stderr.on('data', bytes => { if (stderr.length < 8192) stderr += bytes.toString().slice(0, 8192 - stderr.length) })
   await Promise.race([new Promise((done, reject) => {
     child.stdio[3].once('data', done); child.once('error', reject); child.once('exit', () => reject(new Error(`Private readiness exit: ${stderr}`)))
-  }), new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Private readiness timeout')), 5_000); timer.unref() })])
+  }), new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error('Private readiness timeout')), 30_000); timer.unref() })])
+  setupReadyMs.push(Date.now() - started)
   return child
 }
 try {
   await mkdir(runtimeDir); await mkdir(dirname(uiBackup), { recursive: true })
-  const old = await app(current, oldRoot); await app(uiNext, oldRoot); await app(fullNext, candidateRoot)
+  const old = await app(current, oldRoot)
+  await app(uiNext, startup ? candidateRoot : oldRoot)
+  if (!startup) await app(fullNext, candidateRoot)
+  const environment = { AGENTMUX_RUNTIME_DIRECTORY: runtimeDir, AGENTMUX_STATE_DIRECTORY: configuredBase }
+  if (startup) assert.deepEqual(await alignInstalledRuntime(current, environment), { status: 'absent' })
   const sdkDir = join(root, 'sdk'); await mkdir(sdkDir)
   await exec('/usr/bin/tar', ['-xzf', join(oldRoot, 'ctxmux-sdk-0.0.0.tgz'), '-C', sdkDir])
   const sdk = await import(pathToFileURL(join(sdkDir, 'package/dist/index.js')).href)
@@ -110,7 +123,9 @@ try {
   // A prior UI-only cutover leaves the live image mapped under Trash while its
   // actual startup path remains canonical. This is the production trigger.
   await rename(current, uiBackup); await rename(uiNext, current)
-  plan = await prepareRuntimeUpgrade(current, fullNext)
+  // Independent preflight pins both original children and the kernel owner.
+  // The startup consumer below must find that owner without receiving this plan.
+  plan = await prepareRuntimeUpgrade(current, startup ? current : fullNext, { runtimeEnvironment: environment })
   assert.equal(plan.owner.pid, serving.pid); assert.equal(plan.owner.executable, join(uiBackup, relative, 'vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'))
   assert.equal(plan.owner.state.directory, state); assert.notEqual(plan.old.stateDirectory, state)
   assert.equal(plan.old.stateDirectory, plan.candidate.stateDirectory); assert.equal(plan.ownerReceipt.status, 'missing')
@@ -118,9 +133,10 @@ try {
   assert.deepEqual(plan.before.running.map(run => run.id).sort(), originalRuns.map(run => run.runId).sort())
   const lockBefore = { device: plan.owner.state.device, inode: plan.owner.state.inode }
   serving.stderr.destroy()
-  await rename(current, fullBackup); await rename(fullNext, current)
-  const outcome = await finishRuntimeUpgrade(plan, current)
-  assert.equal(outcome.status, 'upgraded'); assert.equal(outcome.daemonPid, serving.pid)
+  if (!startup) { await rename(current, fullBackup); await rename(fullNext, current) }
+  const outcome = startup ? await alignInstalledRuntime(current, environment) : await finishRuntimeUpgrade(plan, current)
+  assert.equal(outcome.status, 'upgraded', JSON.stringify(outcome)); assert.equal(outcome.daemonPid, serving.pid)
+  if (startup) assert.deepEqual(await alignInstalledRuntime(current, environment), { status: 'current' })
   assert.equal(outcome.runtimeId, identity.runtimeId); assert.equal(outcome.daemonInstanceId, identity.daemonInstanceId)
   assert.equal(outcome.stateDirectory, state); assert.equal(outcome.daemonPath, join(current, relative, 'vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd'))
   const saved = JSON.parse(await readFile(ctxmuxOwnerReceiptPath(socket, identity, plan.candidate.manifestSha256), 'utf8'))
@@ -155,7 +171,8 @@ try {
   records.push({ passed: true, daemonPid: serving.pid, originalRuns: originalRuns.map(pinned => ({ key: pinned.key, runId: pinned.runId,
     childPid: pinned.childPid, rawReplay: pinned.rawReplay, orderedReplay: pinned.orderedReplay,
     before: { input: pinned.before.applied_input_bytes, output: pinned.before.latest_output_bytes }, after: pinned.after })), originalIdentity: identity,
-    previousIncarnation: initialIdentity.daemonInstanceId, actualUiOnlyRename: true, actualFullRename: true,
+    previousIncarnation: initialIdentity.daemonInstanceId, actualUiOnlyRename: true, actualFullRename: !startup,
+    startup, sourceCommit: oldManifest.source.commit, targetCommit: candidateManifest.source.commit,
     outcome, lockBefore, configuredState: plan.old.stateDirectory, actualState: state, newReceipt: saved })
   for (const pinned of originalRuns) {
     await client.input(pinned.runId, 'q'); await wait(() => client.status(pinned.runId), value => value.state.type === 'exited', `original ${pinned.key} child natural exit`)
@@ -186,9 +203,9 @@ finally {
   let rootRemoved = false
   if (!cleanupErrors.length) { await rm(root, { recursive: true, force: true }); rootRemoved = true }
   const receipt = { schema: 'agentmux.runtime-live-owner-private-proof.v1', passed: !failure && records.length === 1 && cleanupErrors.length === 0 && rootRemoved,
-    records, failure, inputsBefore, inputsAfter, inputsUnchanged: JSON.stringify(inputsBefore) === JSON.stringify(inputsAfter),
+    records, failure, setupReadyMs, inputsBefore, inputsAfter, inputsUnchanged: JSON.stringify(inputsBefore) === JSON.stringify(inputsAfter),
     cleanup: { errors: cleanupErrors, remaining, rootRemoved }, userRuntimeTouched: false,
-    boundary: 'Actual OS owner, exact two artifacts and public SDK, two original PTY Runs, canonical/UI-only/full App rename plus actual version response and planned exec. No production signal, Electron launch, installation or global P0 claim.' }
+    boundary: `Actual OS owner, two artifacts and public SDK, two original PTY Runs, UI-only App rename and ${startup ? 'ordinary startup alignment' : 'full App rename'} with planned exec. No production signal, Electron launch, installation or global P0 claim.` }
   await writeFile(join(out, 'private-receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
   console.log(JSON.stringify({ passed: receipt.passed, records: records.length, failure, cleanup: receipt.cleanup, inputsUnchanged: receipt.inputsUnchanged }))
   if (!receipt.passed || !receipt.inputsUnchanged) process.exitCode = 1
