@@ -28,7 +28,9 @@ export function createBuiltinConnectionAdapters(connectionProxy?: import('./adap
   const adapter: ConnectionAdapter = {
     adapterId: 'feishu',
     linkPreview: createFeishuLinkPreview(),
-    api: { description: FEISHU_API_DESCRIPTION, validate: validateFeishuApiRequest, request: async (...input) => (await feishu()).api.request(...input) },
+    api: { description: FEISHU_API_DESCRIPTION, validate: validateFeishuApiRequest,
+      request: async (...input) => (await feishu()).api.request(...input),
+      readMessageImage: async (...input) => (await feishu()).api.readMessageImage!(...input) },
     setClientRetention: read => { feishuRetention = read },
     releaseConnection: connectionId => feishuAdapter?.releaseConnection(connectionId),
     close: () => { feishuClosed = true; feishuRetention = () => false; feishuAdapter?.close() },

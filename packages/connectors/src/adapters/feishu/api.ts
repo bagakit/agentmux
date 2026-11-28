@@ -3,12 +3,13 @@ import { AgentMuxError } from '@agentmux/core'
 import { parseConnectionApiRequest, type ConnectionApiDescription, type ConnectionApiRequest, type ConnectionConfig } from '@agentmux/core/connections'
 import type { ConnectionApiAdapter } from '../../connection-api-adapter.js'
 import { readConnectionApiResponse } from '../../connection-api-response.js'
+import { readFeishuMessageImage } from './image-resource.js'
 
 export type FeishuApiScope = { url: string; data: string | FormData | undefined; protect(value: string): void }
 export type FeishuApiHttpResponse = { status: number | undefined; contentType: string | null; contentLength: string | null; body: Readable }
 const unavailable = (): never => { throw new AgentMuxError('This native Feishu path or request format is unavailable.', 'CONNECTION_API_ENDPOINT_UNAVAILABLE') }
 
-export const FEISHU_API_DESCRIPTION: ConnectionApiDescription = { documentationUrl: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/overview', requestFormats: ['json', 'multipart'], responseFormats: ['json', 'empty'] }
+export const FEISHU_API_DESCRIPTION: ConnectionApiDescription = { documentationUrl: 'https://open.feishu.cn/document/server-docs/api-call-guide/calling-process/overview', requestFormats: ['json', 'multipart'], responseFormats: ['json', 'empty'], messageImageRead: true }
 export function validateFeishuApiRequest(value: ConnectionApiRequest): ConnectionApiRequest {
   const input = parseConnectionApiRequest(value), parts = input.path.split('/')
   if (!input.path.startsWith('/open-apis/')) return unavailable()
@@ -26,10 +27,15 @@ export function validateFeishuApiRequest(value: ConnectionApiRequest): Connectio
 
 /** Original SDK authentication and wire transport are supplied by the owning adapter. */
 export function createFeishuApi(call: (config: ConnectionConfig, credential: string, scope: FeishuApiScope,
-  request: ConnectionApiRequest) => Promise<FeishuApiHttpResponse>): ConnectionApiAdapter {
+  request: ConnectionApiRequest, signal?: AbortSignal) => Promise<FeishuApiHttpResponse>): ConnectionApiAdapter {
   return {
     description: FEISHU_API_DESCRIPTION,
     validate(value) { validateFeishuApiRequest(value) },
+    readMessageImage(config, credential, conversationId, input, context) {
+      return readFeishuMessageImage((request, signal) =>
+        call(config, credential, { url: `https://${config.application.domain}${request.path}`, data: undefined, protect() {} }, request, signal),
+      conversationId, input, context)
+    },
     async request(config, credential, value, context) {
       const input = validateFeishuApiRequest(value)
       let data: string | FormData | undefined = input.body === undefined ? undefined : JSON.stringify(input.body)

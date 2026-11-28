@@ -121,7 +121,8 @@ export async function createConnectionServices(options: { directory: string | un
             current: id => moteChat?.readCurrent(id) ? moteChat.apiBinding(id) : bindings.readCurrent(id)
           })
           connections.api = { identities: (input, context) => apiOwner().identities(input, context),
-            request: (input, context) => apiOwner().request(input, context), inspect: (input, context) => apiOwner().inspect(input, context) }
+            request: (input, context) => apiOwner().request(input, context), inspect: (input, context) => apiOwner().inspect(input, context),
+            image: (input, context) => apiOwner().image(input, context) }
         }
         const rooms = options.bindings ? new RoomProvisioningHost({ connections, spatial: options.bindings.spatial, ...(options.bindings.session ? { session: options.bindings.session } : {}) }) : undefined
         if (rooms) connections.rooms = { ...connections.rooms, create: (input, context) => rooms.create(input, context), inspect: input => rooms.inspect(input) }
@@ -231,7 +232,8 @@ export async function createConnectionServices(options: { directory: string | un
       ...(options.bindings ? { api: {
         identities: async (input, context) => (await ensure()).connections.api!.identities(input, context),
         request: async (input, context) => (await ensure()).connections.api!.request(input, context),
-        inspect: async (input, context) => (await ensure()).connections.api!.inspect(input, context)
+        inspect: async (input, context) => (await ensure()).connections.api!.inspect(input, context),
+        image: async (input, context) => (await ensure()).connections.api!.image(input, context)
       } satisfies import('@agentmux/core/connections').ConnectionApiPort } : {}),
       applicationAccess: {
         get: async input => (await directoryServices()).connections.applicationAccess.get(input),

@@ -2,11 +2,13 @@ import { parseConnectionApplication } from './room-binding-codec.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import type { ConnectionApiDescription, ConnectionApiIdentity, ConnectionApiJson, ConnectionApiOperation, ConnectionApiParamsMap, ConnectionApiRequest, ConnectionApiRequestInput, ConnectionApiResultMap, ConnectionApiRpcMethod, ConnectionApiSelector } from './connection-api-contract.js'
+import { FILE_UPLOAD_MAX_BYTES, fileUploadRevision } from './public-rpc-files.js'
+import { imageBytes } from './session-history-resource.js'
+import type { ConnectionApiDescription, ConnectionApiIdentity, ConnectionApiImageInput, ConnectionApiImageResult, ConnectionApiJson, ConnectionApiOperation, ConnectionApiParamsMap, ConnectionApiRequest, ConnectionApiRequestInput, ConnectionApiResultMap, ConnectionApiRpcMethod, ConnectionApiSelector } from './connection-api-contract.js'
 
 /** Public wire limits, independent of a platform's potentially smaller native limits. */
 export const CONNECTION_API_LIMITS = Object.freeze({ bodyBytes: 256 * 1024, totalFileBytes: 4 * 1024 * 1024, files: 8, responseBytes: 1024 * 1024, jsonDepth: 32 })
-export const CONNECTION_API_RPC_METHODS = { 'connection.api.identities': 'long', 'connection.api.request': 'long', 'connection.api.inspect': 'long' } as const
+export const CONNECTION_API_RPC_METHODS = { 'connection.api.identities': 'long', 'connection.api.request': 'long', 'connection.api.inspect': 'long', 'connection.api.image': 'long' } as const
 export const isConnectionApiMethod = (value: unknown): value is ConnectionApiRpcMethod => typeof value === 'string' && Object.hasOwn(CONNECTION_API_RPC_METHODS, value)
 const fail = (): never => { throw new AgentMuxError('Native API data is malformed or does not identify the original request.', 'INVALID_CONNECTION_API_DATA') }
 const object = (value: unknown, fields?: readonly string[]) => rpcRecord(value, fields, 'INVALID_CONNECTION_API_DATA')
@@ -79,9 +81,11 @@ function formats<T extends string>(value: unknown, allowed: readonly T[]): T[] {
   return [...entries] as T[]
 }
 function description(value: unknown): ConnectionApiDescription {
-  const p = object(value, ['documentationUrl', 'requestFormats', 'responseFormats']), documentationUrl = text(p.documentationUrl, 4096)
+  const p = object(value, ['documentationUrl', 'requestFormats', 'responseFormats', 'messageImageRead']), documentationUrl = text(p.documentationUrl, 4096)
   try { const u = new URL(documentationUrl); if (u.protocol !== 'https:' || u.username || u.password) fail() } catch { return fail() }
-  return { documentationUrl, requestFormats: formats(p.requestFormats, ['json', 'multipart']), responseFormats: formats(p.responseFormats, ['json', 'empty']) }
+  if (p.messageImageRead !== undefined && p.messageImageRead !== true) fail()
+  return { documentationUrl, requestFormats: formats(p.requestFormats, ['json', 'multipart']), responseFormats: formats(p.responseFormats, ['json', 'empty']),
+    ...(p.messageImageRead === true ? { messageImageRead: true as const } : {}) }
 }
 export function parseConnectionApiIdentity(value: unknown): ConnectionApiIdentity {
   const p = object(value, ['bindingId', 'bindingRevision', 'connectionId', 'connectionRevision', 'adapterId', 'application', 'label', 'executionHostId', 'agentSessionId', 'executionRuntimeId', 'externalConversationId', 'api'])
@@ -143,10 +147,42 @@ export function parseConnectionApiOperation(value: unknown): ConnectionApiOperat
 export function parseConnectionApiParams<M extends ConnectionApiRpcMethod>(method: M, value: unknown): ConnectionApiParamsMap[M] {
   if (method === 'connection.api.identities') return { agentSessionId: id(object(value, ['agentSessionId']).agentSessionId) } as ConnectionApiParamsMap[M]
   if (method === 'connection.api.inspect') return { operationId: id(object(value, ['operationId']).operationId) } as ConnectionApiParamsMap[M]
+  if (method === 'connection.api.image') {
+    const p = object(value, ['identity', 'messageId', 'resourceId', 'threadId', 'maxBytes'])
+    const maxBytes = p.maxBytes ?? FILE_UPLOAD_MAX_BYTES
+    if (p.maxBytes === null || !Number.isSafeInteger(maxBytes) || Number(maxBytes) < 1 || Number(maxBytes) > FILE_UPLOAD_MAX_BYTES) fail()
+    return { identity: parseConnectionApiSelector(p.identity), messageId: id(p.messageId), resourceId: id(p.resourceId),
+      ...(p.threadId === undefined ? {} : { threadId: id(p.threadId) }), maxBytes: Number(maxBytes) } as ConnectionApiParamsMap[M]
+  }
   const p = object(value, ['operationId', 'identity', 'request'])
   return { operationId: id(p.operationId), identity: parseConnectionApiSelector(p.identity), request: parseConnectionApiRequest(p.request) } as ConnectionApiParamsMap[M]
 }
+function parseConnectionApiImageResult(value: unknown, expected: ConnectionApiImageInput): ConnectionApiImageResult {
+  const p = object(value, ['identity', 'messageId', 'resourceId', 'threadId', 'image'])
+  const identity = parseConnectionApiSelector(p.identity)
+  if (Object.entries(expected.identity).some(([key, value]) => identity[key as keyof ConnectionApiSelector] !== value) ||
+      p.messageId !== expected.messageId || p.resourceId !== expected.resourceId || p.threadId !== expected.threadId) return fail()
+  const original = { identity, messageId: expected.messageId, resourceId: expected.resourceId, ...(expected.threadId === undefined ? {} : { threadId: expected.threadId }) }
+  const image = object(p.image)
+  if (image.status === 'unavailable') {
+    const unavailable = object(p.image, ['status', 'phase', 'reason', 'httpStatus', 'nativeCode'])
+    if (unavailable.phase !== 'message' && unavailable.phase !== 'resource' ||
+        !['mismatch', 'native-refusal', 'unconfirmed', 'too-large', 'unsupported-format'].includes(String(unavailable.reason)) ||
+        unavailable.httpStatus !== undefined && (!Number.isInteger(unavailable.httpStatus) || Number(unavailable.httpStatus) < 100 || Number(unavailable.httpStatus) > 599) ||
+        unavailable.nativeCode !== undefined && !Number.isSafeInteger(unavailable.nativeCode)) return fail()
+    return { ...original, image: unavailable as ConnectionApiImageResult['image'] }
+  }
+  const read = object(p.image, ['status', 'dataBase64', 'byteLength', 'mimeType', 'width', 'height', 'revision'])
+  const maxBytes = expected.maxBytes ?? FILE_UPLOAD_MAX_BYTES
+  if (read.status !== 'read' || typeof read.dataBase64 !== 'string' || typeof read.mimeType !== 'string' ||
+      read.dataBase64.length > 4 * Math.ceil(maxBytes / 3)) return fail()
+  const data = Buffer.from(read.dataBase64, 'base64'), checked = imageBytes(data, maxBytes, read.mimeType), revision = fileUploadRevision(data)
+  if (checked.status !== 'read' || checked.dataBase64 !== read.dataBase64 || checked.byteLength !== read.byteLength || checked.width !== read.width ||
+      checked.height !== read.height || revision !== read.revision) return fail()
+  return { ...original, image: { ...checked, revision } }
+}
 export function parseConnectionApiResult<M extends ConnectionApiRpcMethod>(method: M, value: unknown, input: ConnectionApiParamsMap[M]): ConnectionApiResultMap[M] {
+  if (method === 'connection.api.image') return parseConnectionApiImageResult(value, input as ConnectionApiImageInput) as ConnectionApiResultMap[M]
   if (method === 'connection.api.identities') {
     const p = object(value, ['identities']), identities = array(p.identities, 1024).map(parseConnectionApiIdentity)
     if (identities.some(v => v.agentSessionId !== (input as { agentSessionId: string }).agentSessionId) || new Set(identities.map(v => v.bindingId)).size !== identities.length || bytes(JSON.stringify(identities)) > CONNECTION_API_LIMITS.responseBytes) fail()

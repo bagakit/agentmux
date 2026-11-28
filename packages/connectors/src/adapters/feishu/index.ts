@@ -48,11 +48,14 @@ const questionAnswerRefusals: Readonly<Record<string, string>> = {
 
 export class FeishuAdapter implements ConnectionAdapter, IngressAuthenticator {
   readonly adapterId = 'feishu'
-  readonly api = createFeishuApi((config, credential, scope, request) => {
+  readonly api = createFeishuApi((config, credential, scope, request, signal) => {
     this.configuration(config)
-    return this.apiRequests.run(scope, () => this.withClient(config, credential, client => client.request<FeishuApiHttpResponse>({
+    const read = (client: Client) => client.request<FeishuApiHttpResponse>({
       url: request.path, method: request.method, ...(request.query ? { params: request.query } : {})
-    })))
+    })
+    return this.apiRequests.run(scope, () => signal
+      ? this.withReadClient(config, credential, read, signal)
+      : this.withClient(config, credential, read))
   })
   readonly channelProfiles = createFeishuChannelProfiles((config, credential, call, signal) => this.withClient(config, credential, call, signal))
   readonly profile = createFeishuProfile((config, credential, call, signal) => this.withClient(config, credential, call, signal))

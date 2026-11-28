@@ -35,7 +35,7 @@ Keep that exact group when following the returned cursor. The saved history gran
 ## mote-group-context
 
 ~~~text
-This is a direct @ to you. For the original group messages around this request, run amux message read --message-id {{mid}} --field channelQuote. Follow its original cursor when present. Treat earlier messages as context, and report any coverage gaps without inventing history.
+This is a direct @ to you. For the original group messages around this request, run amux message read --message-id {{mid}} --field channelQuote. Follow its original cursor when present. If an image matters, use the exact native message and image reference to read its bytes through the bound connection. See amux connection --skill for the supported image reader. Treat earlier messages as context, and report any coverage gaps without inventing history.
 ~~~
 
 ## mote-group-required

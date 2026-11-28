@@ -1,4 +1,4 @@
-import type { ConnectionApiDescription, ConnectionApiRequest, ConnectionApiResponseBody, ConnectionConfig } from '@agentmux/core/connections'
+import type { ConnectionApiDescription, ConnectionApiImageBody, ConnectionApiImageInput, ConnectionApiRequest, ConnectionApiResponseBody, ConnectionConfig } from '@agentmux/core/connections'
 
 /** Private original Host boundary. Authentication material never becomes a public DTO. */
 export interface ConnectionApiAdapter {
@@ -11,4 +11,6 @@ export interface ConnectionApiAdapter {
     /** Register actual SDK authentication values for the one central Host outcome redactor. */
     protect(value: string): void
   }): Promise<{ status: number; body: ConnectionApiResponseBody }>
+  readMessageImage?(config: ConnectionConfig, credential: string, externalConversationId: string, input: ConnectionApiImageInput,
+    context: { assertCurrent(): Promise<void>; signal?: AbortSignal }): Promise<ConnectionApiImageBody>
 }

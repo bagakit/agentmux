@@ -1,4 +1,5 @@
 import type { ConnectionApplication } from './connections-contract.js'
+import type { AgentSessionHistoryResourceReadResult } from './types.js'
 
 export type ConnectionApiJson = null | boolean | number | string | ConnectionApiJson[] | { [key: string]: ConnectionApiJson }
 export type ConnectionApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -16,6 +17,7 @@ export type ConnectionApiDescription = {
   documentationUrl: string
   requestFormats: Array<'json' | 'multipart'>
   responseFormats: Array<'json' | 'empty'>
+  messageImageRead?: true
 }
 export type ConnectionApiSelector = { bindingId: string; bindingRevision: number; connectionId: string; connectionRevision: number }
 export type ConnectionApiIdentity = ConnectionApiSelector & {
@@ -36,25 +38,40 @@ export type ConnectionApiOperation = {
   request: { method: ConnectionApiMethod; path: string; digest: string }
 } & ({ state: 'unknown'; code?: string } | { state: 'responded'; response: ConnectionApiResponse })
 export type ConnectionApiRequestInput = { operationId: string; identity: ConnectionApiSelector; request: ConnectionApiRequest }
+export type ConnectionApiImageInput = {
+  identity: ConnectionApiSelector
+  messageId: string
+  resourceId: string
+  threadId?: string
+  maxBytes?: number
+}
+export type ConnectionApiImageBody =
+  | (Extract<AgentSessionHistoryResourceReadResult['result'], { status: 'read' }> & { revision: string })
+  | { status: 'unavailable'; phase: 'message' | 'resource'; reason: 'mismatch' | 'native-refusal' | 'unconfirmed' | 'too-large' | 'unsupported-format'; httpStatus?: number; nativeCode?: number }
+export type ConnectionApiImageResult = Omit<ConnectionApiImageInput, 'maxBytes'> & { image: ConnectionApiImageBody }
 export type ConnectionApiCallContext = {
   actor: { kind: 'agent' | 'user' | 'device'; id: string }
   /** Authenticated original Session on the serving semantic Host, never supplied by the caller payload. */
   session?: { hostId: string; agentSessionId: string }
+  signal?: AbortSignal
   assertCurrent?(): void | Promise<void>
 }
 export interface ConnectionApiPort {
   identities(input: { agentSessionId: string }, context: ConnectionApiCallContext): Promise<{ identities: ConnectionApiIdentity[] }>
   request(input: ConnectionApiRequestInput, context: ConnectionApiCallContext): Promise<ConnectionApiOperation>
   inspect(input: { operationId: string }, context: ConnectionApiCallContext): Promise<{ operation: ConnectionApiOperation | null }>
+  image(input: ConnectionApiImageInput, context: ConnectionApiCallContext): Promise<ConnectionApiImageResult>
 }
 export type ConnectionApiParamsMap = {
   'connection.api.identities': { agentSessionId: string }
   'connection.api.request': ConnectionApiRequestInput
   'connection.api.inspect': { operationId: string }
+  'connection.api.image': ConnectionApiImageInput
 }
 export type ConnectionApiResultMap = {
   'connection.api.identities': { identities: ConnectionApiIdentity[] }
   'connection.api.request': ConnectionApiOperation
   'connection.api.inspect': { operation: ConnectionApiOperation | null }
+  'connection.api.image': ConnectionApiImageResult
 }
 export type ConnectionApiRpcMethod = keyof ConnectionApiParamsMap

@@ -2087,6 +2087,7 @@ export class AgentMuxRpcService {
         const api = owner.api
         if (!api) throw new AgentMuxError('The original Host native API owner is unavailable. Existing Agent capabilities remain available.', 'CONTROL_UNAVAILABLE')
         const original = { ...administration, ...(caller ? { session: { hostId: caller.session.hostId, agentSessionId: caller.session.agentSessionId } } : {}),
+          ...(context.signal ? { signal: context.signal } : {}),
           assertCurrent: async () => { await administration.assertCurrent(); await this.assertRuntimeFence(context) } }
         if (method === 'connection.api.identities' && caller && (input as { agentSessionId: string }).agentSessionId !== caller.session.agentSessionId) {
           throw new AgentMuxError('Native API identities require this authenticated original Session.', 'CONTROL_PERMISSION_DENIED')
@@ -2094,6 +2095,7 @@ export class AgentMuxRpcService {
         await original.assertCurrent()
         const result = method === 'connection.api.identities' ? await api.identities(parseConnectionApiParams(method, input), original)
           : method === 'connection.api.request' ? await api.request(parseConnectionApiParams(method, input), original)
+          : method === 'connection.api.image' ? await api.image(parseConnectionApiParams(method, input), original)
           : await api.inspect(parseConnectionApiParams(method, input), original)
         return parseConnectionResult(method, result, input) as unknown as AgentMuxRpcResult<M>
       }

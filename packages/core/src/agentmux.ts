@@ -15,6 +15,7 @@ import { writeAppCaptureFile, appCaptureCliMetadata } from './app-capture-cli.js
 import { writeBrowserCaptureFile, writeBrowserHarFile, browserCaptureCliMetadata, resolveBrowserCaptureReport } from './browser-capture-cli.js'
 import { writeRendererTrace } from './renderer-trace-cli.js'
 import { writeCliResourceDocument } from './cli-resource-document.js'
+import { writeNewCliFile } from './cli-atomic-file.js'
 import process from 'node:process'
 import packageManifest from '../package.json' with { type: 'json' }
 import {
@@ -399,6 +400,17 @@ async function main(): Promise<number> {
       write({ ok: true, operation: 'mesh.code', result: { owner: settings.owner, code: meshPeerCode(settings) } }); return 0
     }
     const harOutput = match?.command.method === 'browser.run' && invocation.output !== undefined
+    if (method === 'connection.api.image' && invocation.output !== undefined) {
+      const original = result as AgentMuxRpcResult<'connection.api.image'>
+      if (original.image.status === 'read') {
+        const { dataBase64, ...image } = original.image
+        const output = await writeNewCliFile(invocation.output, write => write(Buffer.from(dataBase64, 'base64')))
+        write({ ok: true, operation: method, output, result: { ...original, image } })
+      } else {
+        write({ ok: true, operation: method, result: original })
+      }
+      return 0
+    }
     let captureResult: unknown = result
     let output: { path: string } | undefined
     try {
