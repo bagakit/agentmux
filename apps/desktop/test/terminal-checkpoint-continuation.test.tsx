@@ -893,6 +893,67 @@ it('reports the handoff cut separately from the first xterm raw-byte receipt', a
   expect(requested()?.metadata).toMatchObject({ latestOutputBytes: fence + 4, cursorBytes: fence + 4, parserAppliedBytes: fence + 4 })
 })
 
+for (const [query, response] of [['\x1b[5n', '\x1b[0n'], ['\x1b[6n', '\x1b[1;6R']] as const) {
+  it.each(['live', 'history', 'missing-prefix', 'discontinuous'] as const)(
+    'merges %s output under refresh without changing the origin of ' + JSON.stringify(query), async origin => {
+      const terminal = await ready(continuation('seed'))
+      const before = fixture.writes.length
+      const first = 'A'
+      const fragment = origin === 'discontinuous' ? '\x1b[' : ''
+      const absent = origin === 'missing-prefix' ? '\x1b[5n' : origin === 'discontinuous' ? '!' : ''
+      const suffix = (origin === 'discontinuous' ? '5n\x1b[1;6H' : '') + query + 'Q'
+      const throughByte = fence + first.length
+      const start = throughByte + fragment.length + absent.length
+      const result = continuation('seed', first + fragment + absent + suffix, [
+        { throughByte, resizeRevision: 4, size: { cols: 72, rows: 24 } }
+      ])
+      vi.spyOn(api.sessions, 'refresh').mockResolvedValue(result.session)
+      const replay = vi.spyOn(api.sessions, 'replay').mockResolvedValue(origin === 'discontinuous'
+        ? { gap: { requestedAfterByte: throughByte + fragment.length, firstAvailableByte: start }, replay: [] }
+        : { gap: null, replay: result.replay })
+      let reply!: (value: SessionAttachResult) => void
+      const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockReturnValue(new Promise(resolve => { reply = resolve }))
+      fixture.holdCallbacks = true
+      try {
+        await act(async () => {
+          const done = refreshObservation!()
+          await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+          receive(output(fence, first))
+          await vi.waitFor(() => expect(fixture.callbacks).toHaveLength(1))
+          receive(resized(throughByte, 4, 72, 24))
+          if (fragment) receive(output(throughByte, fragment))
+          if (origin !== 'history') {
+            receive(output(start, suffix.slice(0, 2)))
+            receive(output(start + 2, suffix.slice(2)))
+          }
+          reply(result)
+          await yieldTerminalWork()
+          terminal.input(response)
+          fixture.holdCallbacks = false
+          fixture.callbacks.shift()!()
+          await done
+          await vi.waitFor(() => expect(contents(terminal)).toContain('seedAQ'))
+        })
+        expect(terminal.cols).toBe(72)
+        expect(fixture.terminals).toEqual([terminal])
+        expect(write.mock.calls.map(([, data, source]) => [data, source])).toEqual([
+          [response, 'user'], ...(origin === 'history' ? [] : [[response, 'terminal-protocol']])
+        ])
+        expect(replay).toHaveBeenCalledTimes(absent ? 1 : 0)
+        if (origin !== 'discontinuous') {
+          expect(Buffer.concat(fixture.writes.slice(before)).toString()).toBe(first + absent + suffix)
+        }
+      } finally {
+        fixture.holdCallbacks = false
+        await act(async () => {
+          fixture.callbacks.splice(0).forEach(callback => callback())
+          reply(result)
+          await yieldTerminalWork()
+        })
+      }
+    })
+}
+
 it.each([1, 1024])('refreshes the original terminal with %i later output events still arriving', async laterEvents => {
   const terminal = await ready(continuation('seed'))
   const writesBefore = fixture.writes.length

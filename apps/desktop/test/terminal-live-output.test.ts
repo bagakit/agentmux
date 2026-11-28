@@ -31,6 +31,17 @@ function totalBytes(chunks: readonly TerminalLiveOutputChunk[]): number {
   return chunks.reduce((sum, item) => sum + (item.endByte - item.startByte), 0)
 }
 
+it('leaves a gap at the head of the next parser batch while joining contiguous bytes', () => {
+  const pending = new TerminalLiveOutputQueue()
+  const before = [chunk(0, 2), chunk(2, 3)]
+  const after = [chunk(7, 1), chunk(8, 4)]
+  for (const part of [...before, ...after]) pending.admit(part)
+  expect(pending.take().batch).toEqual(before)
+  expect(pending.byteLength).toBe(5)
+  expect(pending.take().batch).toEqual(after)
+  expect(pending.length).toBe(0)
+})
+
 /** 把一串块逐个喂进去，模拟真实的逐事件入队。 */
 function admitAll(
   sizes: readonly number[],

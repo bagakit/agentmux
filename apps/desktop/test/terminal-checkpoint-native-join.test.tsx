@@ -82,6 +82,16 @@ attrs[6][termios.VMIN]=1;attrs[6][termios.VTIME]=0;termios.tcsetattr(0,termios.T
 os.write(1,b''.join(('ROW%03d\r\n'%i).encode() for i in range(30)))
 if sys.argv[1]=='alternate':os.write(1,b'\x1b[?1049h\x1b[?1003h\x1b[?1006h')
 os.write(1,b'\x1b[1;1Hframe\x1b[2;1HREADY500')
+if sys.argv[1]=='refresh':
+ assert os.read(0,1)==b'a'
+ os.write(1,b'X')
+ assert os.read(0,1)==b'b'
+ os.write(1,b'\x1b[5n\x1b[6n')
+ expected=b'\x1b[0n\x1b[2;10R'
+ data=b''
+ while len(data)<len(expected):data+=os.read(0,4096)
+ assert data==expected,repr(data)
+ os.write(1,b'\x1b[3;1HACK')
 index=500;pending=b''
 while True:
  chunk=os.read(0,4096)
@@ -163,20 +173,22 @@ afterEach(async () => {
   expect(cleanupErrors).toEqual([])
 })
 
-it.each(['normal', 'alternate'] as const)('joins a pinned Runtime checkpoint through public Core into TerminalView for %s wheel input', async mode => {
+async function mountNativeTerminal(mode: 'normal' | 'alternate' | 'refresh') {
+  let refresh!: () => Promise<void>
   run = await client.createTerminal({ workspacePath: directory, command: '/usr/bin/python3', args: ['-u', '-c', python, mode], cols: 12, rows: 4 })
   const originalPid = run.pid
   await vi.waitFor(async () => {
     const result = await client.readRunReplay({ runId: run!.runId }, 0, 'raw')
     expect(result.replay.map(chunk => chunk.data).join('')).toContain('READY500')
-  })
+  }, { timeout: 8000 })
   const session = project(run)
   const tab = createWorkbenchTab(origin.tabId, { regionId: origin.regionId, kind: 'terminal', phase: 'attached', workspaceId: origin.workspaceId, sessionId: session.id })
   useAppStore.setState({ sessions: [session], tabs: { [tab.id]: tab }, layouts: { [origin.workspaceId]: createWorkspaceLayout(origin.tabGroupId, [tab.id]) },
     activeWorkspaceId: origin.workspaceId, config, closingWorkbenchViews: {}, regionCaretFocus: null, timelines: {},
     pendingAgentLaunches: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [], viewModes: {}, agentNames: {} })
   await act(async () => root!.render(createElement(TerminalView, { session, interactiveResize: false, visible: true,
-    autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: origin })))
+    autoFocus: false, themeId: config.appearance.terminalTheme, linkOrigin: origin,
+    onObservationRefresh: (callback: (() => Promise<void>) | null) => { if (callback) refresh = callback } })))
   await act(async () => await vi.waitFor(() => expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id,
     runId: run!.runId })).toMatchObject({ liveReady: true }), { timeout: 8000 }))
   expect(fixture.terminals).toHaveLength(1)
@@ -187,6 +199,54 @@ it.each(['normal', 'alternate'] as const)('joins a pinned Runtime checkpoint thr
   expect(contents(terminal)).toContain('READY500')
   expect(terminal.buffer.normal.getLine(0)!.translateToString(true)).toBe('ROW000')
   expect([terminal.cols, terminal.rows]).toEqual([12, 4])
+  return { terminal, refresh, session, originalPid }
+}
+
+it('delivers covered live queries to the original waiting PTY during refresh', async () => {
+  const { terminal, refresh, session, originalPid } = await mountNativeTerminal('refresh')
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
+  let release: (() => void) | undefined
+  const write = terminal.write.bind(terminal)
+  vi.spyOn(terminal, 'write').mockImplementationOnce((data, callback) => {
+    write(data, () => { release = callback })
+  })
+  const observe = vi.spyOn(api.sessions, 'refreshAttachment').mockImplementation(async (control, id, afterByte) => {
+    expect(id).toBe(session.id)
+    await send('a')
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'), { timeout: 5000 })
+    let seen = ''
+    const remove = client.onEvent(event => {
+      if (event.type === 'terminal-output' && event.run.runId === session.id) seen += new TextDecoder().decode(event.dataBytes)
+    })
+    try {
+      await send('b')
+      await vi.waitFor(() => expect(seen).toBe('\x1b[5n\x1b[6n'), { timeout: 5000 })
+      const current = await client.refreshRunAttachment(control.run, afterByte, 'terminal')
+      expect(current.run.latestOutputBytes).toBe(afterByte + 1 + seen.length)
+      return { attachmentId: session.id, session: project(current.run), gap: current.gap,
+        currentSize: { cols: current.run.cols!, rows: current.run.rows! }, resizeRevision: current.resizeRevision,
+        replay: current.replay.map(chunk => ({ ...chunk, type: 'data' as const })), terminal: current.terminal }
+    } finally { remove() }
+  })
+  await act(async () => {
+    const done = refresh()
+    try {
+      await vi.waitFor(() => expect(observe).toHaveBeenCalledOnce())
+      await observe.mock.results[0]!.value
+      await new Promise(resolve => setTimeout(resolve, 0))
+    } finally { release?.() }
+    await done
+    await vi.waitFor(() => expect(contents(terminal)).toContain('ACK'), { timeout: 5000 })
+    await Promise.all(pendingWrites)
+  })
+  expect(writes.map(item => item.data)).toEqual(['a', 'b', '\x1b[0n', '\x1b[2;10R'])
+  expect((await client.listRuns()).find(item => item.runId === session.id)).toMatchObject({
+    pid: originalPid, state: 'running', acceptedInputBytes: inputByte
+  })
+}, 30000)
+
+it.each(['normal', 'alternate'] as const)('joins a pinned Runtime checkpoint through public Core into TerminalView for %s wheel input', async mode => {
+  const { terminal, originalPid } = await mountNativeTerminal(mode)
   const before = terminal.buffer.active.viewportY
   if (mode === 'normal') {
     expect(terminal.buffer.active.type).toBe('normal')
