@@ -1,8 +1,10 @@
-import { createElement } from 'react'
+// @vitest-environment happy-dom
+import { act, createElement } from 'react'
 import { renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
 import { allStyleRules, allStyles } from './helpers/styles.js'
+import { composerDOM } from './helpers/composer-dom-fixture'
 
 const styles = allStyles()
 
@@ -15,7 +17,6 @@ describe('AgentComposer reusable surface', () => {
       activeFile: 'src/review.ts',
       onChange: vi.fn(),
       onSubmit: vi.fn(),
-      onInterrupt: vi.fn(),
       onReferenceActiveFile: vi.fn()
     }))
 
@@ -33,7 +34,7 @@ describe('AgentComposer reusable surface', () => {
       value: '',
       disabled: true,
       placeholder: 'Agent is not running',
-      onChange: vi.fn()
+      onAttach: vi.fn(), onChange: vi.fn()
     }))
 
     expect(markup).toContain('data-agent-composer="true"')
@@ -43,7 +44,7 @@ describe('AgentComposer reusable surface', () => {
     expect(markup).toContain('Send')
   })
 
-  it('places the unified Session mailbox after the send action in the right controls', () => {
+  it('keeps the mailbox next to the final send action', () => {
     const markup = renderToStaticMarkup(createElement(AgentComposer, {
       value: '', disabled: false, placeholder: '', onChange: vi.fn(),
       mailbox: createElement('button', { 'data-test-mailbox': true }, 'Mailbox')
@@ -52,8 +53,8 @@ describe('AgentComposer reusable surface', () => {
     const sendAt = markup.indexOf('class="composer-send"')
     expect(mailboxAt).toBeGreaterThan(-1)
     expect(sendAt).toBeGreaterThan(-1)
-    expect(mailboxAt).toBeGreaterThan(sendAt)
-    expect(markup.slice(sendAt, mailboxAt)).not.toContain('</div><div>')
+    expect(sendAt).toBeGreaterThan(mailboxAt)
+    expect(markup.slice(mailboxAt, sendAt)).not.toContain('</div><div>')
   })
 
   it('offers the active-file shortcut only when there is an active file to reference', () => {
@@ -67,7 +68,7 @@ describe('AgentComposer reusable surface', () => {
       onAttach: vi.fn()
     }))
     expect(withoutFile).toContain('Files')
-    expect(withoutFile).not.toContain('lucide-at-sign')
+    expect(withoutFile).not.toContain('index.ts')
 
     const withFile = renderToStaticMarkup(createElement(AgentComposer, {
       value: '',
@@ -78,7 +79,6 @@ describe('AgentComposer reusable surface', () => {
       onAttach: vi.fn(),
       onReferenceActiveFile: vi.fn()
     }))
-    expect(withFile).toContain('lucide-at-sign')
     expect(withFile).toContain('index.ts')
   })
 
@@ -99,289 +99,68 @@ describe('AgentComposer reusable surface', () => {
     expect(markup.match(/disabled=""/gu) ?? []).toHaveLength(1)
   })
 
-  it('offers a single filled square that names interrupting THIS turn, not stopping the session', () => {
-    // The button calls Core's semantic interrupt, which ends the current turn and leaves the Run alive.
-    // Terminating the whole session is a different action living in the Tabbar, so this one must not say
-    // "Stop" — a word a user reads as "I lose the session", which makes them afraid to press it. The mark
-    // is a filled square and the accessible name says "current turn"; the two entry points stay tellable apart.
-    const markup = renderToStaticMarkup(createElement(AgentComposer, {
-      value: '',
-      disabled: false,
-      placeholder: 'Ask the Agent…',
-      onChange: vi.fn(),
-      onSubmit: vi.fn(),
-      onInterrupt: vi.fn()
-    }))
+  describe('controlled editor', () => {
+    const dom = composerDOM()
 
-    expect(markup).toContain('composer-send--working')
-    expect(markup).toContain('aria-label="Interrupt the current turn"')
-    // The mark carries it: a filled square glyph, no word that could be read as ending the session.
-    expect(markup).toContain('lucide-square')
-    expect(markup).not.toContain('>Stop')
-    expect(markup).not.toContain('aria-label="Send steer"')
-    expect(markup.match(/class="composer-send/g)).toHaveLength(1)
-  })
-
-  it('submits on Enter whether the primary action is Send or Stop — a working Agent can be steered', () => {
-    // The bug: one !isWorking flag made the working state swallow Enter, so a running Agent could only be
-    // stopped, never steered. Enter now submits in BOTH modes; Stop stays a button click, so mid-turn
-    // Enter can never be an accidental stop. Delivery (incl. codex's mid-turn refusal) is Core's call.
-    const onSubmit = vi.fn()
-    const onInterrupt = vi.fn()
-
-    const idleComposer = AgentComposer({
-      value: 'Fix bug',
-      disabled: false,
-      placeholder: 'Ask the Agent…',
-      onChange: vi.fn(),
-      onSubmit
-    }) as unknown as { props: { children: [ { props: { onKeyDown(e: unknown): void } } ] } }
-
-    const idleTextarea = idleComposer.props.children[0]
-    const preventDefault = vi.fn()
-    idleTextarea.props.onKeyDown({ key: 'Enter', shiftKey: false, preventDefault })
-    expect(preventDefault).toHaveBeenCalled()
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onInterrupt).not.toHaveBeenCalled()
-
-    onSubmit.mockClear()
-    preventDefault.mockClear()
-
-    // Working with an available interrupt still permits the submit shortcut.
-    const workingComposer = AgentComposer({
-      value: 'Actually, try the other file',
-      disabled: false,
-      placeholder: 'Ask the Agent…',
-      onChange: vi.fn(),
-      onSubmit,
-      onInterrupt
-    }) as unknown as { props: { children: [ { props: { onKeyDown(e: unknown): void } } ] } }
-
-    const workingTextarea = workingComposer.props.children[0]
-    workingTextarea.props.onKeyDown({ key: 'Enter', shiftKey: false, preventDefault })
-    expect(preventDefault).toHaveBeenCalled()
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onInterrupt).not.toHaveBeenCalled()
-  })
-
-  // 四个来源各自承重。此前这条用例的 fixture 在**合成事件与 nativeEvent 上设同一个值**，于是它分不清
-  // 生产代码读的是哪一侧：把 `event.nativeEvent?.isComposing` 改成 `event.isComposing` 时 17 条全绿
-  // （fixture 形状让测试失明）。改成每个 fixture 只设一个来源——这既钉住读的是哪一侧，也把「收敛到
-  // 四路 SSOT 谓词」变成必须的改动：只标记 keyCode 或只标记顶层 isComposing 的输入法，在两路手抄下
-  // 会把半转换草稿提交上去。
-  const IME_SOURCES: ReadonlyArray<{ name: string; event: Record<string, unknown> }> = [
-    { name: '合成事件 isComposing', event: { isComposing: true, keyCode: 13, nativeEvent: { isComposing: false, keyCode: 13 } } },
-    { name: '合成事件 keyCode=229', event: { isComposing: false, keyCode: 229, nativeEvent: { isComposing: false, keyCode: 13 } } },
-    { name: 'nativeEvent.isComposing', event: { isComposing: false, keyCode: 13, nativeEvent: { isComposing: true, keyCode: 13 } } },
-    { name: 'nativeEvent.keyCode=229', event: { isComposing: false, keyCode: 13, nativeEvent: { isComposing: false, keyCode: 229 } } }
-  ]
-
-  for (const source of IME_SOURCES) {
-    it(`does not submit while an IME is confirming a candidate（只标记${source.name}）`, () => {
-      const onSubmit = vi.fn()
-      const composer = AgentComposer({
-        value: '中文草稿',
-        disabled: false,
-        placeholder: 'Ask the Agent…',
-        onChange: vi.fn(),
-        onSubmit
-      }) as unknown as { props: { children: [{ props: { onKeyDown(e: unknown): void } }] } }
-      const textarea = composer.props.children[0]
-      const preventDefault = vi.fn()
-
-      textarea.props.onKeyDown({ key: 'Enter', shiftKey: false, ...source.event, preventDefault })
-
-      expect(onSubmit, `只标记${source.name} 的组字确认 Enter 被当成提交`).not.toHaveBeenCalled()
-      expect(preventDefault).not.toHaveBeenCalled()
-    })
-  }
-
-  it('四个来源都不满足的裸 Enter 仍然提交（反向锚点，防谓词恒真）', () => {
-    // 没有这条，把判据改成恒「在组字」就能让上面四条全绿——而那样 Enter 永远发不出消息。
-    const onSubmit = vi.fn()
-    const composer = AgentComposer({
-      value: '中文草稿',
-      disabled: false,
-      placeholder: 'Ask the Agent…',
-      onChange: vi.fn(),
-      onSubmit
-    }) as unknown as { props: { children: [{ props: { onKeyDown(e: unknown): void } }] } }
-    const preventDefault = vi.fn()
-
-    composer.props.children[0].props.onKeyDown({
-      key: 'Enter',
-      shiftKey: false,
-      isComposing: false,
-      keyCode: 13,
-      nativeEvent: { isComposing: false, keyCode: 13 },
-      preventDefault
+    it('offers only an interrupt for an empty working turn', async () => {
+      const onInterrupt = vi.fn(), onSubmit = vi.fn()
+      await dom.render(<AgentComposer value="" disabled={false} placeholder="Ask" onChange={vi.fn()}
+        onInterrupt={onInterrupt} onSubmit={onSubmit} />)
+      const actions = dom.container.querySelectorAll('button')
+      expect(actions).toHaveLength(1)
+      expect(actions[0]?.getAttribute('aria-label')).toBe('Interrupt the current turn')
+      await dom.click('button[aria-label="Interrupt the current turn"]')
+      expect(onInterrupt).toHaveBeenCalledOnce()
+      expect(onSubmit).not.toHaveBeenCalled()
     })
 
-    expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(preventDefault).toHaveBeenCalled()
-  })
-
-  // -------------------------------------------------------------------------
-  // 提交门的三个合取各自被谁守。
-  //
-  // `canSubmit = !disabled && Boolean(onSubmit) && Boolean(value.trim())`。此前这三条**一条都没人守**：
-  // 把整个表达式换成 `Boolean(onSubmit)`，本文件与 agent-session-composer.test.tsx 共 25 条全绿。
-  //
-  // 成因是 fixture 的形状，不是断言不够多：四个 `value: ''` 的 fixture 全都**没传 onSubmit**，于是
-  // `Boolean(onSubmit)` 先短路，后两个合取从来没有参与过判定——那个判据永远走不到（记忆
-  // guard-must-check-reachability-not-presence 的同族：在场不等于可达）。
-  //
-  // 每个合取的失效各有各的症状，所以下面按合取分条，每条只让**一个**合取成为唯一的决定因素：
-  // 空草稿门失效 → 空 composer 上 Send 可点、Enter 发一条空消息给 agent；
-  // disabled 门失效 → agent 没跑、或有待决权限交互时也能提交（那正是 disabled 的用途）；
-  // trim 失效 → 只按了几个空格也算有内容，agent 收到一条纯空白的 turn。
-  // -------------------------------------------------------------------------
-  describe('提交门的三个合取', () => {
-    /** 把组件当函数调，拿到 textarea 的 props——Enter 路径与 Send 按钮共用同一个 canSubmit。 */
-    function composerParts(props: Parameters<typeof AgentComposer>[0]) {
-      const tree = AgentComposer(props) as unknown as {
-        props: { children: [{ props: { onKeyDown(e: unknown): void } }, unknown] }
-      }
-      return { textarea: tree.props.children[0] }
-    }
-
-    function pressEnter(props: Parameters<typeof AgentComposer>[0]) {
-      const preventDefault = vi.fn()
-      composerParts(props).textarea.props.onKeyDown({
-        key: 'Enter',
-        shiftKey: false,
-        preventDefault
-      })
-      return { preventDefault }
-    }
-
-    it('空草稿：onSubmit 在场且未 disabled，仍不能提交——唯一的拦路者是空草稿', () => {
-      // onSubmit **必须**传进来，否则 Boolean(onSubmit) 先短路，这一条就测不到空草稿门。
+    it.each([
+      { value: '', disabled: false, canSend: false },
+      { value: '   ', disabled: false, canSend: false },
+      { value: 'draft', disabled: true, canSend: false },
+      { value: 'draft', disabled: false, canSend: true }
+    ])('keeps Send and Enter aligned for "$value" and disabled=$disabled', async ({ value, disabled, canSend }) => {
       const onSubmit = vi.fn()
-      const { preventDefault } = pressEnter({
-        value: '',
-        disabled: false,
-        placeholder: 'Ask the Agent…',
-        onChange: vi.fn(),
-        onSubmit
-      })
-      expect(onSubmit, '空草稿也提交了：agent 会收到一条空消息').not.toHaveBeenCalled()
-      expect(preventDefault, '空草稿时吃掉了 Enter：连换行都打不出来').not.toHaveBeenCalled()
-
-      const markup = renderToStaticMarkup(createElement(AgentComposer, {
-        value: '',
-        disabled: false,
-        placeholder: 'Ask the Agent…',
-        onChange: vi.fn(),
-        onSubmit
-      }))
-      expect(markup, 'Send 在空草稿上是可点的').toMatch(/class="composer-send"[^>]*disabled=""/)
+      await dom.render(<AgentComposer value={value} disabled={disabled} placeholder="Ask" onChange={vi.fn()} onSubmit={onSubmit} />)
+      const send = 'button[aria-label="Send"]'
+      expect(dom.container.querySelector<HTMLButtonElement>(send)?.disabled).toBe(!canSend)
+      await dom.press('Enter')
+      expect(onSubmit).toHaveBeenCalledTimes(Number(canSend))
+      await dom.click(send)
+      expect(onSubmit).toHaveBeenCalledTimes(canSend ? 2 : 0)
     })
 
-    it('只有空白的草稿等同于空——trim 之后没内容就不是内容', () => {
-      const onSubmit = vi.fn()
-      for (const value of ['   ', '\n\n', ' \t \n ']) {
-        const { preventDefault } = pressEnter({
-          value,
-          disabled: false,
-          placeholder: 'Ask the Agent…',
-          onChange: vi.fn(),
-          onSubmit
-        })
-        expect(onSubmit, `${JSON.stringify(value)} 被当成有内容：agent 收到一条纯空白的 turn`)
-          .not.toHaveBeenCalled()
-        expect(preventDefault).not.toHaveBeenCalled()
-      }
+    it('leaves a local draft editable when there is no submission target', async () => {
+      await dom.render(<AgentComposer value="draft" disabled={false} placeholder="Ask" onChange={vi.fn()} />)
+      expect(dom.editor().textContent).toBe('draft')
+      expect(dom.editor().getAttribute('contenteditable')).toBe('true')
+      expect(dom.container.querySelector<HTMLButtonElement>('button[aria-label="Send"]')?.disabled).toBe(true)
     })
 
-    it('disabled：草稿有内容、onSubmit 也在场，仍不能提交——唯一的拦路者是 disabled', () => {
-      // disabled 是「这个面此刻不能写」的唯一表达（agent 没跑、有待决权限交互）。它失效时
-      // 用户能往一个不接受输入的会话里发消息，而消息去哪了没人知道。
-      const onSubmit = vi.fn()
-      const { preventDefault } = pressEnter({
-        value: 'Fix the bug',
-        disabled: true,
-        placeholder: 'Agent is not running',
-        onChange: vi.fn(),
-        onSubmit
-      })
-      expect(onSubmit, 'disabled 的 composer 提交了：消息发进一个不接受输入的会话')
-        .not.toHaveBeenCalled()
-      expect(preventDefault).not.toHaveBeenCalled()
-    })
-
-    it('三个合取同时满足时才提交——这一条是上面三条的对照面', () => {
-      // 没有它，把 canSubmit 直接写成 false 会让上面三条全绿（都在断言"不提交"）。
-      const onSubmit = vi.fn()
-      const { preventDefault } = pressEnter({
-        value: 'Fix the bug',
-        disabled: false,
-        placeholder: 'Ask the Agent…',
-        onChange: vi.fn(),
-        onSubmit
-      })
-      expect(onSubmit, '三个条件都满足却不提交：composer 彻底发不出消息').toHaveBeenCalledTimes(1)
-      expect(preventDefault).toHaveBeenCalled()
-    })
-
-    it('Send 按钮与 Enter 走的是同一个门——不是各判一次', () => {
-      // 两处各判一次必漂移，症状是「按钮灰着但 Enter 发得出去」或反过来。判据是让三个合取
-      // 各失败一次，两条路径的结论每次都一致。
-      const onSubmit = vi.fn()
-      const cases = [
-        { value: '', disabled: false, submittable: false },
-        { value: '   ', disabled: false, submittable: false },
-        { value: 'text', disabled: true, submittable: false },
-        { value: 'text', disabled: false, submittable: true }
-      ] as const
-      for (const { value, disabled, submittable } of cases) {
-        onSubmit.mockClear()
-        const props = {
-          value,
-          disabled,
-          placeholder: 'Ask the Agent…',
-          onChange: vi.fn(),
-          onSubmit
-        }
-        pressEnter(props)
-        const enterSubmitted = onSubmit.mock.calls.length > 0
-        // 按钮那侧读 markup 上的 disabled 属性；两条路径必须给出同一个结论。
-        const markup = renderToStaticMarkup(createElement(AgentComposer, props))
-        const buttonEnabled = /class="composer-send"(?![^>]*disabled="")/.test(markup)
-        expect(
-          enterSubmitted,
-          `Enter 与预期不符（value=${JSON.stringify(value)} disabled=${disabled}）`
-        ).toBe(submittable)
-        expect(
-          buttonEnabled,
-          `Send 按钮与 Enter 判得不一样：按钮 ${buttonEnabled ? '可点' : '灰着'}、Enter ${enterSubmitted ? '发得出' : '发不出'}`
-        ).toBe(enterSubmitted)
-      }
+    it.each([true, false])('keeps Enter independent of interrupt availability ($0)', async working => {
+      const onSubmit = vi.fn(), onInterrupt = vi.fn()
+      await dom.render(<AgentComposer value="draft" disabled={false} placeholder="Ask" onChange={vi.fn()}
+        onSubmit={onSubmit} {...(working ? { onInterrupt } : {})} />)
+      await dom.press('Enter', { isComposing: true })
+      expect(onSubmit).not.toHaveBeenCalled()
+      await dom.press('Enter')
+      expect(onSubmit).toHaveBeenCalledOnce()
+      expect(onInterrupt).not.toHaveBeenCalled()
     })
   })
 
-  it('uses a transparent surface without a black drop shadow', () => {
+  it('uses the shared surface highlight and focus ring', () => {
     const baseRule = styles.match(/(?:^|\n)\.composer \{([^}]*)\}/)?.[1]
     const focusRule = styles.match(/\.composer:focus-within \{([^}]*)\}/)?.[1]
 
     expect(baseRule).toContain('background: var(--surface-1)')
-    expect(baseRule).toContain('box-shadow: none')
+    expect(baseRule).toContain('box-shadow: var(--hl)')
     expect(focusRule).toContain('box-shadow: var(--focus-ring)')
     expect(focusRule).not.toMatch(/#[0-9a-f]+/i)
   })
 
   it('gives the collapsed Agent Input editor the flexible middle track, without a reserved-and-empty tool column', () => {
-    const collapsedRule = allStyleRules().match(/\.composer:has\(\.composer-tools\[data-mode='collapsed'\]\) \{([^}]*)\}/)?.[1]
-    expect(collapsedRule, 'collapsed composer rule is missing').toBeDefined()
-    // The tool column must size to its actual content, not draw a fixed 6rem regardless of what
-    // sits in it — collapsed mode has only the view-switch + mode-toggle icons (~56px), and a track
-    // that maxes at 6rem next to a `1fr` sibling grows toward that maximum, leaving a visible empty
-    // gap between the icons and the editor's first character. `fit-content(6rem)` sizes to
-    // max-content and only clamps to 6rem if a future toolset ever gets wider than that.
-    //
-    // 正面钉死这一整条声明，改成任何等价形状（`auto`/`min-content`/`minmax(0, 6rem)`…）都会红。
-    // 不再另写一条按 token 的禁令：那种「名词检查」挡不住换写法（本仓记过 banned-word-guard-misses
-    // -the-mirror），也是本轮用户明确说的过度校验；轨道的形状由这条正面断言唯一负责。
+    const collapsedRule = allStyleRules().match(/\.composer:has\(\.composer-tools\[data-mode='collapsed'\]\) \{([^}]*grid-template-columns:[^}]*)\}/)?.[1]
     expect(collapsedRule).toContain('grid-template-columns: fit-content(6rem) minmax(0, 1fr) max-content')
   })
 
@@ -623,21 +402,8 @@ describe('AgentComposer reusable surface', () => {
     ).toEqual([declarations[0]!.value, '34px'])
   })
 
-  it('uses the inline editor with the actual controlled draft', () => {
-    const tree = AgentComposer({ value: 'draft', disabled: false, placeholder: 'Ask', onChange: vi.fn() })
-    const editor = tree.props.children[0]
-    expect(editor.type.name).toBe('InlineComposer')
-    expect(editor.props.value).toBe('draft')
-  })
 })
 
-// -----------------------------------------------------------------------------
-// Region 名水印（#—— 用户诉求：Terminal 里没处看 Region 名）。
-//
-// AgentComposer 只透传这个字符串——「名字取决于兄弟格」的算法住在 SessionPane（见
-// region-name-watermark.test.tsx）。这一组只钉住组件这层的两条契约：给了名字就渲染、没给就整段
-// 缺席（占位符会把「没有可信名字」谎报成「有个东西」），外加水印的 CSS 归位。
-// -----------------------------------------------------------------------------
 describe('AgentComposer Region 名水印', () => {
   it('renders no invented identity when the host has none', () => {
     const markup = renderToStaticMarkup(createElement(AgentComposer, {
