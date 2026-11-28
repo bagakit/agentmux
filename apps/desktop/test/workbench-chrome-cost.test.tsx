@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { parseRendererPerformanceSnapshot } from '@agentmux/core/control'
+import { parseRendererPerformanceSnapshot, type AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands'
 import { rpcControlRequest } from '../../../packages/core/src/rpc-business-codec'
 import { App } from '../src/renderer/src/App'
@@ -12,6 +12,8 @@ import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWork
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { api } from '../src/renderer/src/lib/api'
+import { createSpatialSessionSelector, spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
+import { replaceSessionPresentation, sessionPresentationById } from '../src/renderer/src/lib/session-presentation'
 import { createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import type { SessionSnapshot } from '../src/shared/contracts'
@@ -48,6 +50,7 @@ const region = (id: string) => dom.container.querySelector<HTMLElement>(`[data-w
 const terminal = (id: string) => dom.container.querySelector<HTMLElement>(`[data-test-terminal="run-${id}"]`)!
 let checks = 0
 let layoutCalls: string[]
+let spatialRows: string[], directories: AgentMuxSpaceCatalog[]
 let restorePopover: () => void
 
 beforeEach(() => {
@@ -61,6 +64,9 @@ beforeEach(() => {
   vi.stubGlobal('__agentmuxCountWorkbenchChromeRead', () => { checks++ })
   layoutCalls = []
   vi.stubGlobal('__agentmuxCountWorkbenchLayout', (workspaceId: string) => { layoutCalls.push(workspaceId) })
+  spatialRows = []; directories = []
+  vi.stubGlobal('__agentmuxSpatialRow', (id: string) => spatialRows.push(id))
+  vi.stubGlobal('__agentmuxSpatialDirectory', (catalog: AgentMuxSpaceCatalog) => directories.push(catalog))
   vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -108,6 +114,10 @@ function scene(count: number) {
 
 it('loads only the actual requested surface and confirms it through its original public reader', async () => {
   const original = scene(4)
+  // Focus observes these fixture Sessions, which the Web Preview's own directory does not contain.
+  useAppStore.setState({ timelines: Object.fromEntries(original.sessions.map(({ id, control }) => [id, {
+    agentSessionId: control.agentSessionId, sourceHostId: control.hostId, revision: 1, items: []
+  }])) })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
     x: 0, y: 0, top: 0, left: 0, right: 600, bottom: 400, width: 600, height: 400, toJSON: () => ({})
   })
@@ -382,6 +392,84 @@ it('keeps later Settings focus when a cold Quick detail becomes ready', async ()
   await act(async () => { surfaceLoad.release!(); await vi.dynamicImportSettled() })
   expect(dom.container.querySelector('[data-quick-view="mesh-share"]')).not.toBeNull()
   expect(document.activeElement).toBe(later)
+})
+
+it.each([4, 88])('limits App spatial directory comparisons to the changed presentation among %i Workspaces', async count => {
+  const original = scene(count), watched = original.sessions.at(-1)!, unrelated = composerSession('outside-directory')
+  surfaceLoad.held = 'Survey'
+  useAppStore.setState({ mainSurface: 'survey', sessions: [...original.sessions, unrelated] })
+  await dom.render(<App />)
+  const current = () => directories.at(-1)?.regions.find(region => region.regionId === 'region-' + watched.id)
+  expect(current()).toMatchObject({ agentSessionId: watched.id, runId: watched.control.run.runId })
+  const replace = async (id: string, update: (row: typeof watched) => SessionSnapshot) => {
+    const { sessions } = useAppStore.getState(), row = sessionPresentationById(sessions).get(id)
+    if (row?.kind !== 'agent') throw Error('Expected the original Agent presentation')
+    await act(async () => useAppStore.setState({ sessions: replaceSessionPresentation(sessions, row, update(row)) }))
+  }
+  const initial = directories.length
+  spatialRows = []
+  for (let i = 0; i < 8; i++) await act(async () => useAppStore.setState({ agentNames: { unrelated: 'Name ' + i } }))
+  expect.soft(spatialRows, 'Unrelated Store writes').toHaveLength(0)
+  spatialRows = []
+  await replace(unrelated.id, row => ({ ...row, workspacePath: row.workspacePath + '/elsewhere' }))
+  expect.soft(spatialRows, 'Unprojected replacement').toHaveLength(0)
+  spatialRows = []
+  for (let i = 0; i < 8; i++) await replace(watched.id, row => ({ ...row, updatedAt: row.updatedAt + 1, latestOutputBytes: i + 1 }))
+  expect.soft(spatialRows, 'Eight clock/output replacements').toHaveLength(8)
+  expect(new Set(spatialRows)).toEqual(new Set([watched.id]))
+  expect(directories).toHaveLength(initial)
+  spatialRows = []
+  const batch = useAppStore.getState().sessions.slice().reverse().map(row => ({ ...row }))
+  await act(async () => useAppStore.setState({ sessions: batch }))
+  expect(new Set(spatialRows)).toEqual(new Set([...Object.keys(original.layouts), 'retained-neighbor']))
+  expect(directories).toHaveLength(initial)
+  const groups = [{ groupId: 'current-projects', name: 'Current projects', projectIds: [original.active.id] }]
+  await act(async () => useAppStore.setState({ projectGroups: groups }))
+  expect(directories.at(-1)?.projectGroups).toEqual(groups)
+  await replace(watched.id, row => ({ ...row, control: { ...row.control, run: { runId: 'next-run' } } }))
+  expect(current()?.runId).toBe('next-run')
+  await replace(watched.id, row => ({ ...row, hostId: 'next-host', control: { ...row.control, hostId: 'next-host' } }))
+  expect(current()?.execution?.hostId).toBe('next-host')
+  await replace(watched.id, row => ({ ...row, workspacePath: row.workspacePath + '/current' }))
+  expect(current()?.execution?.cwd).toBe(watched.workspacePath + '/current')
+  await act(async () => useAppStore.setState({ mainSurface: 'workbench' }))
+  const hidden = directories.length
+  spatialRows = []
+  await act(async () => useAppStore.setState({ projectGroups: [] }))
+  await replace(watched.id, row => ({ ...row, control: { ...row.control, agentSessionId: 'revealed-agent' } }))
+  expect(spatialRows).toHaveLength(0)
+  expect(directories).toHaveLength(hidden)
+  await act(async () => useAppStore.setState({ mainSurface: 'survey' }))
+  expect(current()?.agentSessionId).toBe('revealed-agent')
+  expect(directories.at(-1)?.projectGroups).toEqual([])
+  expect(useAppStore.getState().agentComposerDrafts).toBe(original.drafts)
+})
+
+it('keeps interleaved spatial directory snapshots, duplicate presentations and exact Runtime bindings distinct', () => {
+  const original = scene(4), row = original.sessions[0]!
+  const state = useAppStore.getState(), select = createSpatialSessionSelector(state.tabs)
+  const first = select(state)
+  const duplicate = { ...row, workspacePath: row.workspacePath + '/shadow' }
+  const duplicateRows = [duplicate, ...state.sessions]
+  expect(select({ sessions: duplicateRows })).toBe(first)
+  expect(select({ sessions: replaceSessionPresentation(duplicateRows, duplicate, row) })).toBe(first)
+  const catalog = spatialCatalog(state, []), id = 'region-' + row.id
+  const originalSpatialGraph = { ...catalog, layouts: state.layouts, resources: {},
+    tabLayouts: Object.fromEntries(Object.values(state.tabs).map(tab => [tab.id, tab.layout])),
+    regions: catalog.regions.map(region => region.regionId === id
+      ? { ...region, execution: { ...region.execution!, runtimeId: 'original-runtime' } } : region) }
+  const runtime = (sessions: SessionSnapshot[]) => spatialCatalog({ ...state, sessions, originalSpatialGraph }, [])
+    .regions.find(region => region.regionId === id)?.execution?.runtimeId
+  const moved = replaceSessionPresentation(duplicateRows, row, { ...row, control: { ...row.control, hostId: 'other-control-host' } })
+  const second = select({ sessions: moved })
+  expect(second).not.toBe(first)
+  expect(runtime(duplicateRows)).toBe('original-runtime')
+  expect(runtime(moved)).toBeUndefined()
+  expect(select(state)).toBe(first)
+  expect(select({ sessions: moved })).toBe(second)
+  expect(select({ sessions: [] })).not.toBe(second)
+  const empty = createSpatialSessionSelector({})
+  expect(empty(state)).toBe(empty({ sessions: [] }))
 })
 
 it.each([4, 88])('only observes global window controls in the current owner among %i mounted Workspaces', async count => {

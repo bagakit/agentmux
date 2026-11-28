@@ -7,6 +7,9 @@ const chromeGate = 'surfaceVisible && !conversationChrome && <TopRowLeadingChrom
 const surfaceEntries = { Focus: 'GlobalFocusSurface', Recall: 'GlobalRecallSurface', Survey: 'GlobalSurveySurface', Goals: 'GlobalBoardSurface' } as const
 const goalsLoader = "const loadGoals = () => import('./components/GlobalBoardSurface').then(module => module.GlobalBoardSurface)"
 const mutations = {
+  'rescan-spatial-directory': ['/lib/space-agent-control.ts', 'if (known) return known', 'if (false && known) return known'],
+  'scan-spatial-replacement': ['/lib/space-agent-control.ts', 'const owner = sessionPresentationReplacementOwner(previous, sessions)', 'const owner = undefined'],
+  'ignore-spatial-execution-host': ['/lib/space-agent-control.ts', 'left.control.hostId !== right.control.hostId', 'false'],
   parked: ['/components/WorkspaceWorkbench.tsx', chromeGate, '!conversationChrome && <TopRowLeadingChrome />'],
   conversation: ['/components/WorkspaceWorkbench.tsx', chromeGate, 'surfaceVisible && <TopRowLeadingChrome />'],
   'wide-layout-inputs': ['/hooks/useWorkbenchObjectLayout.ts', 'scratchTopicSnapshots: state.scratchTopicSnapshots,',
@@ -32,7 +35,12 @@ export default defineConfig({
         assert.equal(original.split(from).length, 2, 'Unique original Workbench mutation anchor')
         process.stderr.write(`MUTATION_APPLIED=${mutation}\n`)
         original = original.replace(from, to)
-        if (mutation !== 'eager-browser-pane') return { code: original, map: null }
+        if (mutation !== 'eager-browser-pane' && !id.endsWith('/lib/space-agent-control.ts')) return { code: original, map: null }
+      }
+      if (id.endsWith('/lib/space-agent-control.ts')) {
+        const read = 'const left = before.get(id), right = after.get(id)'
+        assert.equal(original.split(read).length, 2, 'Observe the actual directory row comparison')
+        return { code: original.replace(read, read + '\n    globalThis.__agentmuxSpatialRow?.(id)'), map: null }
       }
       if (id.endsWith('/components/BrowserRegionContent.tsx') || id.endsWith('/documentation/DocumentationOverlay.tsx')) {
         const browser = id.endsWith('/components/BrowserRegionContent.tsx')
@@ -60,6 +68,9 @@ export default defineConfig({
         }
       }
       if (id.endsWith('/App.tsx')) {
+        const catalog = 'const catalog = spatialCatalog(useAppStore.getState(), surveyTopics ?? [])'
+        assert.equal(original.split(catalog).length, 2, 'Observe the actual App directory projection')
+        original = original.replace(catalog, catalog + '\n      globalThis.__agentmuxSpatialDirectory?.(catalog)')
         const code = Object.entries(surfaceEntries).reduce((current, [surface, module]) => {
           const before = `import('./components/${module}')`
           assert.equal(current.split(before).length, 2, `Unique original ${surface} loader`)
