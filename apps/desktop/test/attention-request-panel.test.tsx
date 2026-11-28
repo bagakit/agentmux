@@ -220,8 +220,8 @@ describe('Needs you request panel', () => {
   })
 
   it.each([
-    ['Allow once', { outcome: 'selected', optionId: 'once' }],
-    ['Deny', { outcome: 'selected', optionId: 'deny' }],
+    ['Allow once This request', { outcome: 'selected', optionId: 'once' }],
+    ['Deny This request', { outcome: 'selected', optionId: 'deny' }],
     ['Cancel', { outcome: 'cancelled' }]
   ])('reviews a permission from the actual Focus card and sends %s to its original owner', async (label, decision) => {
     const permission = {

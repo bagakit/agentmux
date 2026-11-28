@@ -28,7 +28,7 @@ async function render(content: ReactNode) {
 }
 function button(label: string): HTMLButtonElement {
   const found = [...host.querySelectorAll('button')].find(node => node.getAttribute('aria-label') === label || node.textContent?.trim() === label ||
-    [...node.children].some(child => child.textContent?.trim() === label))
+    node.querySelector('.agent-interaction__label')?.textContent === label || [...node.children].some(child => child.textContent?.trim() === label))
   expect(found, `Rendered native action: ${label}`).toBeDefined()
   return found!
 }

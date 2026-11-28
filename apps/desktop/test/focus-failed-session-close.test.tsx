@@ -138,7 +138,7 @@ it.each(['question', 'permission'] as const)('keeps a real %s answer on an error
   expect(closeButton()).toBeUndefined()
   const requestCard = panel()?.querySelector(`[aria-label="${kind === 'question' ? 'Agent question' : 'Agent permission request'}"]`)
   expect(requestCard, 'The original typed card remains usable beside the current error facts').not.toBeNull()
-  const answer = [...requestCard!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === (kind === 'question' ? 'Stable' : 'Allow once'))!
+  const answer = [...requestCard!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === (kind === 'question' ? 'Stable' : 'Allow once This request'))!
   expect(answer.disabled).toBe(false)
   await act(async () => answer.click())
   expect(response).toHaveBeenCalledExactlyOnceWith(running.control, kind === 'question'

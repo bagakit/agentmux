@@ -33,7 +33,8 @@ async function click(element: Element): Promise<void> {
   await act(async () => { element.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 }
 function button(element: HTMLElement, name: string): HTMLButtonElement {
-  const found = [...element.querySelectorAll('button')].find(candidate => candidate.getAttribute('aria-label') === name || candidate.textContent?.trim() === name)
+  const found = [...element.querySelectorAll('button')].find(candidate => candidate.getAttribute('aria-label') === name || candidate.textContent?.trim() === name ||
+    candidate.querySelector('.agent-interaction__label')?.textContent === name)
   expect(found, `Actual rendered action ${name}`).toBeDefined()
   return found!
 }

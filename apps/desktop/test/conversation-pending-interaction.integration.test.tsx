@@ -291,13 +291,13 @@ it('native source context stays inside the original request disclosure', async (
   expect(api.sessions.respondInteraction).not.toHaveBeenCalled()
 })
 it.each([
-  ['Allow once', {outcome:'selected',optionId:'allow-once'}, '1'],
-  ['Deny', {outcome:'selected',optionId:'reject-once'}, '\x1b'],
+  ['Allow once This request', {outcome:'selected',optionId:'allow-once'}, '1'],
+  ['Deny This request', {outcome:'selected',optionId:'reject-once'}, '\x1b'],
   ['Cancel', {outcome:'cancelled'}, '\x1b']
 ] as const)('permission %s sends the declared semantic decision once', async (label,decision,bytes) => {
   await act(async () => ingress('permission-decisions', [], 'Edit', 'PermissionRequest')); await mount()
   const buttons=[...container.querySelectorAll<HTMLButtonElement>('.agent-interaction button')]
-  expect(buttons.map(button=>button.textContent?.trim())).toEqual(["Allow once","Allow & don't ask againThis tool, this directory.",'Cancel','Deny'])
+  expect(buttons.map(button=>button.textContent?.trim())).toEqual(["Allow once This request","Allow & don't ask again AlwaysThis tool, this directory.",'Cancel','Deny This request'])
   const target=buttons.find(button=>button.textContent?.trim()===label)!
   expect(target).toBeDefined()
   await act(async()=>target.click())

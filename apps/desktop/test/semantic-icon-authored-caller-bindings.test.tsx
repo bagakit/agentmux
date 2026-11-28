@@ -134,7 +134,7 @@ it('permission rejection remains the original typed rejection and never becomes 
   const respond = vi.fn().mockResolvedValue(undefined)
   const request = { kind: 'permission' as const, id: 'same-permission', agentSessionId: 'same-session', title: 'Original tool request', toolName: 'Original tool', options: [{ id: 'same-allow', label: 'Allow original', kind: 'allow-once' as const }, { id: 'same-reject', label: 'Reject original', kind: 'reject-once' as const }], evidence: { source: 'native-hook' as const, observedAt: _historyFixtureEpoch(0, 0, 1), run: { runId: 'same-run' }, hookReceiptId: 'same-permission' } }
   await dom.render(<AgentInteractionCard request={request} onRespond={respond} />)
-  const reject = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Reject original')!
+  const reject = [...dom.container.querySelectorAll('button')].find(button => button.textContent === 'Reject original This request')!
   drawing(reject, 'action.reject')
   await click(reject)
   expect(respond).toHaveBeenCalledOnce()
