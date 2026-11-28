@@ -32,7 +32,7 @@ export class ReadingRulerResizeObserver {
     this.ruler = element
     queueMicrotask(() => {
       if (this.ruler !== element) return
-      this.callback([{ target: element, borderBoxSize: [{ inlineSize: 500, blockSize: 64 }] } as ResizeObserverEntry], this)
+      this.callback([{ target: element, borderBoxSize: [{ inlineSize: 500, blockSize: 8 }] } as ResizeObserverEntry], this)
     })
   }
 
