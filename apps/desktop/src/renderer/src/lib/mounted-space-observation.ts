@@ -28,8 +28,10 @@ export function observeSourceTabProjections(input: Pick<OriginalSpaceSelectionSt
           reference.workspaceId !== source.workspaceId || reference.tabId !== source.tabId ||
           surface.regionId !== originalSourceRegionProjectionId(source, reference.regionId)) break
       const original = index.get(occurrence(reference.tabId, reference.regionId))
+      // An unavailable Source Region occupies a Launcher-shaped placeholder with its original kind.
+      const projectedKind = surface.kind === 'launcher' ? surface.sourceUnavailable?.kind ?? surface.kind : surface.kind
       if (!original || original.tab.zoneId !== source.zoneId || original.tab.workspaceId !== source.workspaceId ||
-          original.tab.regionIds.length !== surfaces.length || !original.tab.regionIds.includes(reference.regionId) || surface.kind !== original.region.kind ||
+          original.tab.regionIds.length !== surfaces.length || !original.tab.regionIds.includes(reference.regionId) || projectedKind !== original.region.kind ||
           (original.region.agentSessionId ?? undefined) !== reference.agentSessionId ||
           (original.region.runId ?? undefined) !== reference.runId) break
       regions.push({ regionId: surface.regionId, sourceRegionId: reference.regionId })
