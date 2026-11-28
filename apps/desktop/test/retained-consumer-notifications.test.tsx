@@ -12,6 +12,8 @@ import { indexScratchTopicPaths, scratchTopicDirectoryName, scratchTopicIdFromWo
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { ComposerResubmitGuard, RESUBMIT_WINDOW_MS } from '../src/renderer/src/lib/composer-resubmit-guard'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
+import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
+import { currentNotificationRows, expandNotificationGroups, toggleNotificationCenter } from './helpers/notification-center'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { useAppStore } from '../src/renderer/src/store'
 import { CONNECTION_OBSERVATION_SOURCE_STEP, type RuntimeEndpointWarning, type RuntimeEvent } from '../src/shared/contracts'
@@ -22,7 +24,7 @@ import { useWorkbenchObjectLayout } from '../src/renderer/src/hooks/useWorkbench
 import { api } from '../src/renderer/src/lib/api'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices'
-import { serviceNoticeFingerprint } from '../src/renderer/src/lib/use-service-notices'
+import { serviceNoticeFingerprint, useServiceNotices, type ServiceNoticeItem } from '../src/renderer/src/lib/use-service-notices'
 import * as topics from '../src/renderer/src/lib/scratch-topic-snapshots'
 import * as spatial from '../src/renderer/src/lib/space-agent-control'
 import * as workbenchTabs from '../src/renderer/src/lib/workbench-tabs'
@@ -1080,11 +1082,178 @@ it.each([1, 29])('retained receipt selectors ignore unrelated input, status and 
   } finally { Reflect.deleteProperty(globalThis, '__agentmuxReceiptSelection') }
 })
 
+it.each([1, 29])('reading another Session in the global inbox bypasses %i different shared keys', async count => {
+  const { first, target, show, checkOriginal } = await retainedNoticeScene(count)
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({ ...session,
+    timelineObservation: { run: session.control.run, code: 'HISTORY_READ_FAILED', message: 'Original observation failed' }
+  })) })))
+  const center = document.createElement('div'), root = createRoot(center)
+  const noticeKey = (session: typeof first) => JSON.stringify([session.hostId, session.id, 'timeline-observation'])
+  const row = (session: typeof first) => currentNotificationRows(center).find(item => item.dataset.noticeId === noticeKey(session))
+  const reads = { local: 0, shared: 0 }
+  try {
+    await act(async () => root.render(<GlobalSystemNotices />))
+    await toggleNotificationCenter(center, 'open')
+    await expandNotificationGroups(center)
+    expect(row(first)?.dataset.unread).toBe('true')
+    expect(row(target)?.dataset.unread).toBe('true')
+    vi.stubGlobal('__agentmuxReceiptSelection', (kind: keyof typeof reads, scope: string) => {
+      if (!scope.startsWith('global:')) reads[kind]++
+    })
+    const before = checks()
+    await act(async () => row(first)!.querySelector<HTMLButtonElement>('.notification-item__read')!.click())
+    expect(row(first)?.dataset.unread).toBe('false')
+    expect(row(target)?.dataset.unread).toBe('true')
+    expect(useAppStore.getState().noticeReadReceipts['global:sessions']?.[noticeKey(first)]).toBeTruthy()
+    console.log('OTHER_SESSION_READ ' + JSON.stringify({ count, ...reads, commits: checks().commits - before.commits }))
+    expect(reads).toEqual({ local: 0, shared: 0 })
+    expect(checks()).toEqual(before)
+    await act(async () => row(target)!.querySelector<HTMLButtonElement>('.notification-item__read')!.click())
+    expect(row(target)?.dataset.unread).toBe('false')
+    expect(reads.shared).toBeGreaterThan(0)
+    expect(dom.container.querySelector('button[aria-label^="Mailbox:"]')?.getAttribute('aria-label')).toContain('Notices 1 need attention')
+    await show(true)
+    checkOriginal()
+  } finally {
+    Reflect.deleteProperty(globalThis, '__agentmuxReceiptSelection')
+    await act(async () => root.unmount())
+  }
+})
+
+it.each([1, 2048])('a single acknowledgement avoids a second traversal of %i unrelated inboxes and receipts', async count => {
+  const owner = 'global:sessions'
+  const prior = Object.fromEntries(Array.from({ length: count }, (_, i) => [`old-${i}`, 'read']))
+  const receipts: Record<string, Record<string, string>> = { ...Object.fromEntries(Object.keys(prior).map(id => [id, { local: 'read' }])), [owner]: prior }
+  const item: ServiceNoticeItem = { id: 'current', readKey: 'original', cause: 'original', notice: { kind: 'indeterminate',
+    notice: { step: 'Observing', mode: 'Incomplete', restore: 'Refresh' } } }
+  function Reader() {
+    const inbox = useServiceNotices('local-owner', [item])
+    return <button onClick={() => inbox.acknowledge(inbox.unread)}>{inbox.unread.length}</button>
+  }
+  useAppStore.setState({ noticeReadReceipts: receipts })
+  await dom.render(<Reader />)
+  expect(dom.container.textContent).toBe('1')
+  const keys = Object.keys
+  let visited = 0
+  const spy = vi.spyOn(Object, 'keys').mockImplementation(object => {
+    const result = keys(object)
+    const next = useAppStore.getState().noticeReadReceipts
+    if (object === receipts || object === prior || object === next || object === next[owner]) visited += result.length
+    return result
+  })
+  try {
+    await act(async () => dom.container.querySelector('button')!.click())
+    expect(dom.container.textContent).toBe('0')
+  } finally { spy.mockRestore() }
+  const next = useAppStore.getState().noticeReadReceipts
+  expect(next[owner]?.original).toBe(serviceNoticeFingerprint(item))
+  expect(next[owner]?.[`old-${count - 1}`]).toBe('read')
+  expect(next['old-0']).toBe(receipts['old-0'])
+  console.log('RECEIPT_KEYS_VISITED ' + JSON.stringify({ count, visited }))
+  expect(visited).toBe(0)
+})
+
+it('rebinds an existing notice reader from a Session to the original lifecycle event, then its local owner', async () => {
+  const original = composerSession('original')
+  original.timelineObservation = { run: original.control.run, code: 'HISTORY_READ_FAILED', message: 'Directory failed' }
+  const notice = sessionServiceNotices(original).find(item => item.id === 'timeline-observation')!
+  const event: ServiceNoticeItem = { ...notice, readKey: 'original-event', readScope: 'global:events' }
+  const local: ServiceNoticeItem = { id: 'local', notice: notice.notice }
+  function Reader({ item }: { item: ServiceNoticeItem }) {
+    const inbox = useServiceNotices('local-owner', [item])
+    return <output>{inbox.unread.length}</output>
+  }
+  const update = (scope: string, key: string, value: string) => act(async () => useAppStore.setState(state => ({
+    noticeReadReceipts: { ...state.noticeReadReceipts, [scope]: { [key]: value } }
+  })))
+  useAppStore.setState({ noticeReadReceipts: {} })
+  await dom.render(<Reader item={notice} />)
+  await update('global:sessions', notice.readKey!, serviceNoticeFingerprint(notice))
+  expect(dom.container.textContent).toBe('0')
+  await dom.render(<Reader item={event} />)
+  expect(dom.container.textContent).toBe('1')
+  let notifications = 0
+  vi.stubGlobal('__agentmuxRetainedListener', (action: string) => { if (action === 'notify') notifications++ })
+  try {
+    await update('global:sessions', notice.readKey!, 'new-cause')
+    expect(notifications).toBe(0)
+    await update('global:events', event.readKey!, 'read')
+    expect(notifications).toBe(1)
+    expect(dom.container.textContent).toBe('0')
+    await dom.render(<Reader item={local} />)
+    expect(dom.container.textContent).toBe('1')
+    await update('global:events', event.readKey!, 'removed')
+    expect(notifications).toBe(1)
+    await update('local-owner', local.id, serviceNoticeFingerprint(local))
+    expect(notifications).toBe(2)
+    expect(dom.container.textContent).toBe('0')
+  } finally { Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener') }
+})
+
 function directoryObservation(hostId: string, warning: RuntimeEndpointWarning | null): RuntimeEvent {
   return { type: 'core', hostId, endpointObservation: { step: 'Reading Session directory', warning },
     event: { type: 'session-observation-state', observation: { state: warning ? 'unavailable' : 'ready', hasSnapshot: true },
       evidence: { source: 'agentmux', observedAt: Date.now() } } }
 }
+
+it.each([1, 29])('remote failure, reading and recovery bypass %i unrelated mounted pairs', async count => {
+  const { second, show, checkOriginal } = await retainedNoticeScene(count)
+  const hostId = 'another-host', step = 'Reading Session directory', key = JSON.stringify([hostId, step])
+  const issue: RuntimeEndpointWarning = { hostId, step, scope: 'observation', availability: 'unverified',
+    code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED', message: 'Remote directory incomplete', recovery: 'Refresh' }
+  const center = document.createElement('div'), root = createRoot(center)
+  const row = () => currentNotificationRows(center).find(item => item.dataset.noticeId === key)
+  const reads = { local: 0, shared: 0 }
+  let visits = 0, receiptVisits = 0, notified = 0
+  vi.stubGlobal('__agentmuxReceiptSelection', (kind: keyof typeof reads, scope: string) => {
+    if (!scope.startsWith('global:')) reads[kind]++
+  })
+  vi.stubGlobal('__agentmuxRetainedListener', (action: string) => {
+    if (action === 'notify') notified++
+  })
+  vi.stubGlobal('__agentmuxRetainedScopeVisit', (kind: string) => {
+    visits++
+    if (kind === 'noticeReceipts') receiptVisits++
+  })
+  const write = vi.spyOn(useAppStore.persist.getOptions().storage!, 'setItem')
+  const sample = async (phase: string, action: () => PromiseLike<void>, expected: number) => {
+    const before = checks()
+    visits = notified = reads.local = reads.shared = 0
+    write.mockClear()
+    await action()
+    const after = checks()
+    const work = { visits, notified, ...reads, pane: after.pane - before.pane, composer: after.composer - before.composer,
+      commits: after.commits - before.commits, writes: write.mock.calls.length }
+    console.log('ENDPOINT_READERS ' + JSON.stringify({ count, phase, ...work }))
+    expect.soft(work).toEqual({ visits: 0, notified: expected, local: 0, shared: 0, pane: 0, composer: 0, commits: 0, writes: expected })
+  }
+  const publish = (warning: RuntimeEndpointWarning | null) => act(async () => useAppStore.getState().applyEvent(directoryObservation(hostId, warning)))
+  try {
+    await act(async () => root.render(<GlobalSystemNotices />))
+    visits = receiptVisits = notified = 0
+    await act(async () => { expect(useAppStore.getState().focusExecutionSession(second.id)).toBe(true) })
+    expect(useAppStore.getState().workbenchSpaceSelection?.tabId).toBe(`tab-${second.id}`)
+    console.log('ENDPOINT_FOCUS ' + JSON.stringify({ count, visits, receiptVisits, notified }))
+    expect.soft(receiptVisits).toBe(0)
+    await sample('failure', () => publish(issue), 0)
+    await toggleNotificationCenter(center, 'open')
+    await expandNotificationGroups(center)
+    expect(row()?.dataset.unread).toBe('true')
+    await sample('read', () => act(async () => row()!.querySelector<HTMLButtonElement>('.notification-item__read')!.click()), 1)
+    expect(row()?.dataset.unread).toBe('false')
+    await sample('recovery', () => publish(null), 1)
+    expect(row()).toBeUndefined()
+    await sample('recurrence', () => publish(issue), 0)
+    expect(row()?.dataset.unread).toBe('true')
+    await show(true)
+    checkOriginal()
+  } finally {
+    Reflect.deleteProperty(globalThis, '__agentmuxReceiptSelection')
+    Reflect.deleteProperty(globalThis, '__agentmuxRetainedListener')
+    Reflect.deleteProperty(globalThis, '__agentmuxRetainedScopeVisit')
+    await act(async () => root.unmount())
+  }
+})
 
 it.each([1, 29])('cleared endpoint observations leave %i mounted pairs and the save writer idle', async count => {
   const { target, first, show, checkOriginal } = await retainedNoticeScene(count)

@@ -7,11 +7,16 @@ import base from './vitest.mote-context.config.mts'
 
 const configurationInverses = {
   'republish-cleared-warning': ['store.ts', 'warnings?.length === retained.length ? warnings : retained', 'retained'],
-  'ignore-local-native-warning': ['components/SessionPane.tsx', "unobservedIdentity && executionHostId === 'local' &&", 'false &&'],
+  'broadcast-endpoint': ['lib/use-observed-app-store.ts', "sessionPane: ['config',", "sessionPane: ['runtimeEndpointWarnings', 'config',"],
+  'broadcast-receipts': ['lib/use-observed-app-store.ts', 'if (changedReaders) {',
+    'if (changedReaders) { for (const inbox of listenersByReceipt.values()) for (const group of inbox.values()) for (const reader of group) changedReaders.add(reader)'],
+  'broadcast-shared-key': ['lib/use-observed-app-store.ts', 'inbox.get(key) ?? []', 'Array.from(inbox.values()).flatMap(group => [...group])'],
+  'rescan-inboxes': ['lib/use-observed-app-store.ts', 'const edit = directReceiptEdit(beforeReads, afterReads)', 'const edit = undefined'],
+  'ignore-local-native-warning': ['components/SessionPane.tsx', "const observeRepair = unobservedIdentity && executionHostId === 'local'", 'const observeRepair = false'],
   'restore-unused-host-warning': ['components/SessionPane.tsx', 'const localNativeWarning = useObservedAppStore',
-    "useObservedAppStore('sessionPane', observationVisible, consumerScope, state => (state.runtimeEndpointWarnings ?? []).some(warning => warning.hostId === executionHostId && warning.availability !== 'connected'))\n  const localNativeWarning = useObservedAppStore"],
-  'direct-local-receipts': ['lib/use-service-notices.ts', "const receipts = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE,", 'const receipts = useAppStore('],
-  'direct-shared-receipts': ['lib/use-service-notices.ts', "const shared = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE,", 'const shared = useAppStore('],
+    "useAppStore(state => (state.runtimeEndpointWarnings ?? []).some(warning => warning.hostId === executionHostId && warning.availability !== 'connected'))\n  const localNativeWarning = useObservedAppStore"],
+  'direct-local-receipts': ['lib/use-service-notices.ts', "const receipts = useObservedAppStore('noticeReceipts', true, localScope,", 'const receipts = useAppStore('],
+  'direct-shared-receipts': ['lib/use-service-notices.ts', "const shared = useObservedAppStore('noticeReceipts', true, sharedScope,", 'const shared = useAppStore('],
   'direct-reveal': ['components/SessionPane.tsx', "const incomingReveal = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const incomingReveal = useAppStore('],
   'direct-derived': ['components/SessionPane.tsx', "const derivedRequest = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const derivedRequest = useAppStore('],
   'lose-previous-reveal': ['lib/use-observed-app-store.ts', '[previous.conversationRevealIntent, current.conversationRevealIntent]', '[current.conversationRevealIntent]'],
@@ -54,7 +59,7 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
       for (const [kind, object, field] of [['local', 'state', 'noticeReadReceipts[scope]'], ['shared', 'notices', 'map(item => item.readKey']] as const) {
         const anchor = `state => ${object}.${field}`
         assert.equal(code.split(anchor).length - 1, 1)
-        code = code.replace(anchor, `state => ((globalThis as any).__agentmuxReceiptSelection?.('${kind}'), ${object}).${field}`)
+        code = code.replace(anchor, `state => ((globalThis as any).__agentmuxReceiptSelection?.('${kind}', scope), ${object}).${field}`)
       }
     }
     const zoneInverse = process.env.AGENTMUX_ZONE_CONTEXT_INVERSE
@@ -104,6 +109,15 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
     }
     const paneInverse = process.env.AGENTMUX_PANE_NOTIFICATION_INVERSE
     if (path === 'apps/desktop/src/renderer/src/lib/use-observed-app-store.ts') {
+      const visit = 'for (const [scope, group] of listenersByScope) {'
+      assert.equal(code.split(visit).length - 1, 1)
+      code = code.replace(visit, visit + "\n      ;(globalThis as any).__agentmuxRetainedScopeVisit?.(group.kind)")
+      const receipt = 'for (const reader of changedReaders ?? []) reader()'
+      assert.equal(code.split(receipt).length - 1, 1)
+      code = code.replace(receipt, `for (const reader of changedReaders ?? []) {
+        ;(globalThis as any).__agentmuxRetainedListener?.('notify', 'noticeReceipts')
+        reader()
+      }`)
       const dispatch = 'for (const listener of listenersByScope.get(scope)?.listeners ?? []) listener()'
       assert.equal(code.split(dispatch).length - 1, 1)
       code = code.replace(dispatch, `for (const listener of listenersByScope.get(scope)?.listeners ?? []) {
