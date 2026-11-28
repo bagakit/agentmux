@@ -178,6 +178,37 @@ it('Launcher files use project A while prestart Skills use independently selecte
   }
 })
 
+it('Launcher keeps the open project directory when the original Executor revision changes', async () => {
+  const { runtime, resource } = seed('remote', 'remote')
+  const listFiles = vi.mocked(api.files.readDirectory).mockImplementation(async (_id, path) => path === '' ?
+    [{ path: 'nested', name: 'nested', isDirectory: true, isSymlink: false }] :
+    [{ path: 'nested/keep.txt', name: 'keep.txt', isDirectory: false, isSymlink: false }])
+  const selection = (revision: string) => {
+    const native = { executorId: 'codex', providerId: 'codex', label: 'Codex', command: 'codex',
+      source: 'registered' as const, configRevision: revision, availability: 'available' as const }
+    return { tabs: { launcher: createWorkbenchTab('launcher', { kind: 'launcher', regionId: 'region', workspaceId: resource.id,
+      agentWorkspaceId: runtime.id, agentExecutor: { hostId: runtime.hostId, executorId: native.executorId, executorRevision: revision } }) },
+      hostExecutorInventories: { remote: { state: 'ready' as const, input: useAppStore.getState().config!.hosts.find(host => host.id === 'remote')!,
+        observedAt: 1, result: { routeHostId: 'remote', runtimeId: 'original-runtime', executors: [native] } } } }
+  }
+  useLauncherState.setState({ sections: { resource: { agents: 'expanded', terminal: 'hidden' } } })
+  useAppStore.setState({ activeWorkspaceId: resource.id, ...selection('old') })
+  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+  await text('Keep the project draft')
+  await dom.click('[aria-label="Reference files for the Agent"]')
+  await wait(() => expect(document.querySelector('[data-reference-path="nested"]')).not.toBeNull())
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-reference-path="nested"]')!.click())
+  await wait(() => expect(document.querySelector('[data-reference-path="nested/keep.txt"]')).not.toBeNull())
+  const dialog = document.querySelector('.launcher-file-references')
+  await act(async () => useAppStore.setState(selection('new')))
+  expect(document.querySelector('.launcher-file-references')).toBe(dialog)
+  expect(dialog?.querySelector('[data-reference-path="nested/keep.txt"]')).not.toBeNull()
+  expect(listFiles.mock.calls).toEqual([[resource.id, ''], [resource.id, 'nested']])
+  expect(dom.draft('region')).toBe('Keep the project draft')
+  await act(async () => dialog?.querySelector<HTMLButtonElement>('[data-reference-path="nested/keep.txt"]')!.click())
+  expect(expandSemanticReferences(dom.draft('region')!)).toContain('@nested/keep.txt')
+})
+
 it('duplicate exact registrations require the original selected owner instead of an arbitrary first match', () => {
   const { session, resource } = seed('local', 'remote')
   const config = { ...useAppStore.getState().config!, workspaces: [resource, { ...resource, id: 'second' }] }

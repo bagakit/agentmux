@@ -257,6 +257,19 @@ it('real ordinary Launcher uses selected D declarations and the complete Source 
   expect(f.opens[1]).toEqual(retained.request); expect(f.route.creation).not.toHaveBeenCalled()
 })
 
+it('the Launcher requests Skills from the same adopted execution target as the selected Executor', async () => {
+  const f = await routedLauncher()
+  const inventory = await f.route.original.client.listHostExecutors({ executorId: 'same-executor', refresh: false })
+  const executor = inventory.executors.find(item => item.executorId === 'same-executor')!
+  await dom.click('[aria-label="Choose a skill"]')
+  await vi.waitFor(() => expect(f.methods.find(call => call.method === 'skill.preview')?.params).toEqual({
+    hostId: f.source.agentTarget.hostId, expectedRuntimeId: f.source.agentTarget.runtimeId, adoptedRoute: f.source.agentTarget.adoptedRoute,
+    executorId: executor.executorId, executorRevision: executor.configRevision, workspacePath: null
+  }))
+  expect(f.opens).toHaveLength(0)
+  expect(dom.draft('original-slot')).toBe('  original task\n')
+})
+
 it('the actual target configuration leads unchecked Provider defaults, which remain explicitly selectable through the same Source route', async () => {
   const f = await routedLauncher(undefined, false)
   const selected = dom.container.querySelector('[data-executor-id="same-executor"]')!
