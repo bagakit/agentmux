@@ -2,7 +2,7 @@ import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, URL as NodeURL } from 'node:url'
 import { supportedCtxmuxArtifactPlatform } from '@agentmux/core'
-import { activateRuntime } from '../../../../packages/core/node_modules/@ctxmux/sdk/dist/index.js'
+import { activateRuntime, CtxmuxActivationError } from '../../../../packages/core/node_modules/@ctxmux/sdk/dist/index.js'
 import { fixturePath } from '../../scripts/lib/fixture-values.mjs'
 
 export interface ToolkitRuntimeCleanup {
@@ -33,7 +33,18 @@ export async function toolkitRuntime(): Promise<{
     // RunSpec.env is additive. The private producer must not leave the caller's
     // original Agent credentials available to later fixture Runs that omit them.
     env: { AGENTMUX_AGENT_SESSION_ID: undefined, AGENTMUX_AGENT_CAPABILITY: undefined },
-    timeoutMs: 5000, childDisposition: { mode: 'detached', stdout: 'ignore', stderr: 'pipe' } })
+    timeoutMs: 5000, childDisposition: { mode: 'detached', stdout: 'ignore', stderr: 'pipe' } }).catch(async error => {
+    // A readiness timeout retains ownership of this private child. Keep observing
+    // that same activation, never spawn another daemon or orphan the first one.
+    if (!(error instanceof CtxmuxActivationError) || !error.pending) throw error
+    try {
+      if (error.code === 'readiness_timeout') return await error.pending.wait()
+      throw error
+    } catch (failure) {
+      await error.pending.dispose({ shutdown: true })
+      throw failure
+    }
+  })
 
   async function cleanup({ retainNamespace = false }: { retainNamespace?: boolean } = {}): Promise<ToolkitRuntimeCleanup> {
     const handle = activation

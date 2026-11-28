@@ -39,6 +39,7 @@ vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ B
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
 vi.mock('../src/main/browser-view-manager.js', () => ({ BrowserViewManager: class {
   setPresentationWindowOwner() {}
+  capsuleDocumentIds() { return [] }
   release() {}
   async flushProfileActivity() {}
   resourceProcessIds() { return [] } resourceOwnerCounts() { return { browserViews: 0, releasedBrowserViews: 0 } } dispose() {}
@@ -71,9 +72,9 @@ export async function until(check: () => void | Promise<void>, ms = 10000) {
   const end = Date.now() + ms
   for (;;) { try { await check(); return } catch (error) { if (Date.now() > end) throw error; await new Promise(resolve => setTimeout(resolve,20)) } }
 }
+const cliPath = () => process.env.AGENTMUX_TOOLKIT_CLI ?? resolve('packages/core/dist/agentmux.js')
 export function cli(...args: string[]) {
-  expect(process.env.AGENTMUX_TOOLKIT_CLI).toBeTruthy()
-  const child = spawn(process.execPath, [process.env.AGENTMUX_TOOLKIT_CLI!, '--endpoint', process.env.AGENTMUX_RPC_ENDPOINT!, ...args], { env:process.env, stdio:['ignore','pipe','pipe'] })
+  const child = spawn(process.execPath, [cliPath(), '--endpoint', process.env.AGENTMUX_RPC_ENDPOINT!, ...args], { env:process.env, stdio:['ignore','pipe','pipe'] })
   children.push(child)
   let stdout = '', stderr = '', code: number | null | undefined
   child.stdout!.on('data', b => { stdout += b }); child.stderr!.on('data', b => { stderr += b }); child.once('close', value => { code = value })
@@ -96,7 +97,7 @@ export async function nativeMain(options: { beforeRegister?(directory: string): 
   const controlPath=desktopBusinessSocketPath();process.env.AGENTMUX_RPC_ENDPOINT='unix:'+controlPath
   cleanups.push(async()=>{for(const n of names) if(old[n]===undefined)delete process.env[n];else process.env[n]=old[n]})
   await mkdir(join(directory,'work'))
-  vi.spyOn(assets,'performanceLaunch').mockReturnValue({ runner:process.execPath, cli:process.env.AGENTMUX_TOOLKIT_CLI!,
+  vi.spyOn(assets,'performanceLaunch').mockReturnValue({ runner:process.execPath, cli:cliPath(),
     script:process.env.AGENTMUX_TOOLKIT_ASSET ?? resolve('apps/desktop/resources/toolkit/performance.mjs'),cwd:join(directory,'work'),env:{ELECTRON_RUN_AS_NODE:'1'} })
   const sessionStore = () => options.fileSessionStore ? new AgentMuxFileAgentSessionStore(join(directory, 'agent-sessions.json')) : new AgentMuxMemoryAgentSessionStore()
   let sampler=new ProcessResourceSampler()
