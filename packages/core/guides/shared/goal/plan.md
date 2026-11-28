@@ -146,7 +146,14 @@ containing `nodeId`, `delegationOperationId` and `replyMessageId`.
    attempts and reviews for unaffected work. Trace changed evidence or a
    changed upstream completion through the dependencies that actually
    reference it.
-3. Revise the plan through its current revision. Use a new node for changed
+3. Attach an optional `explanation` to `goal plan revise` (inside `revision`)
+   or to the input document for `goal plan append`. Record what changed in
+   `reason`, cite up to eight original check receipts or versioned artifacts in
+   `evidence`, and name the exact outstanding decision in `decisionNeeded`
+   when another authorization is required. The next reader can find these
+   fields under the same operation in `plan.history`. To establish which
+   checks still pass, use the independent Ticket reviews and their prerequisites.
+   Revise the plan through its current revision. Use a new node for changed
    work when the published node already has an attempt. Rerun the relevant
    checks against the exact delivery version and record the independent
    verdict through the original review path. Preserve earlier evidence and
