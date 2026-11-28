@@ -1,6 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { TextInput } from '@agentmux/client-ui/input'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NOTE_CONTENT_WIDTHS, NOTE_FONT_SIZE_MIN, NOTE_FONT_SIZE_MAX, resolveNotesPreferences, validNoteFontSize, type NotesPreferences } from '../../../../shared/notes-preferences'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
@@ -19,25 +19,46 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
   onSave(value: Required<NotesPreferences>, expected: Required<NotesPreferences>): Promise<void>
   onOpenNotes(): void
 }) {
-  const [storage, setStorage] = useState<NotesStorageInspection | null>(null), [directory, setDirectory] = useState(''), [directoryIssue, setDirectoryIssue] = useState<string | null>(null), [moving, setMoving] = useState(false)
+  const [storage, setStorage] = useState<NotesStorageInspection | null>(null), [directoryIssue, setDirectoryIssue] = useState<string | null>(null), [moving, setMoving] = useState(false)
   const [intent, setIntent] = useState<import('@agentmux/core/notebook-store').NotesStorageChange | null>(null)
-  const workspaces = useAppStore(state => state.config?.workspaces)
+  const [proposed, setProposed] = useState<string | null>(null)
+  const directory = intent?.directory ?? proposed ?? storage?.directory ?? ''
+  const inspection = useRef(0)
+  const workspaces = useAppStore(state => state.config?.workspaces)?.filter(workspace => workspace.id !== NOTES_WORKSPACE_ID)
   const [library, setLibrary] = useState<{ id?: string; issue?: string }>({})
+  const [libraryAttempt, setLibraryAttempt] = useState(0)
   useEffect(() => {
     let current = true
     void api.notebooks.readLibrary().then(({ libraryId }) => {
       if (current) setLibrary(libraryId ? { id: libraryId } : { issue: 'The original library is not yet confirmed.' })
     }).catch(error => { if (current) setLibrary({ issue: String(error) }) })
     return () => { current = false }
+  }, [libraryAttempt])
+  async function inspectDirectory(refresh: boolean) {
+    const request = ++inspection.current
+    try {
+      if (refresh) await useAppStore.getState().refreshNotesStorage()
+      const value = await api.notesStorage.inspect()
+      if (request !== inspection.current) return
+      setStorage(value)
+      setDirectoryIssue(null)
+      if (value.operation) setIntent(original => original ?? value.operation)
+    } catch (error) {
+      if (request === inspection.current) setDirectoryIssue(String(error))
+    }
+  }
+  useEffect(() => {
+    void inspectDirectory(false)
+    return () => { inspection.current++ }
   }, [])
-  useEffect(() => { let active = true; void api.notesStorage.inspect().then(value => { if (active) { setStorage(value); setDirectory(value.operation?.phase === 'prepared' ? value.operation.directory : value.directory); if (value.operation) setIntent(value.operation) } }).catch(error => { if (active) setDirectoryIssue(String(error)) }); return () => { active = false } }, [])
   async function moveDirectory() {
     if (!storage || moving) return
     return changeStorage(intent ?? { operationId: mintObjectId(), expectedDirectory: storage.directory, directory: directory.trim() })
   }
   async function changeStorage(original: import('@agentmux/core/notebook-store').NotesStorageChange) {
+    inspection.current++
     setIntent(original); setMoving(true); setDirectoryIssue(null)
-    try { const confirmed = await api.notesStorage.change(original); setStorage(confirmed); setDirectory(confirmed.directory); setIntent(null); await useAppStore.getState().refreshNotesStorage() } catch (error) { setDirectoryIssue(error instanceof Error ? error.message : String(error)); try { const actual = await api.notesStorage.inspect(original.operationId); setStorage(actual); if (!actual.operation) setIntent(null) } catch { /* Keep the same move intent until its original result can be inspected. */ } } finally { setMoving(false) }
+    try { const confirmed = await api.notesStorage.change(original); setStorage(confirmed); setProposed(null); setIntent(null); await useAppStore.getState().refreshNotesStorage() } catch (error) { setDirectoryIssue(error instanceof Error ? error.message : String(error)); try { const actual = await api.notesStorage.inspect(original.operationId); setStorage(actual); if (!actual.operation) setIntent(null) } catch { /* Keep the same move intent until its original result can be inspected. */ } } finally { setMoving(false) }
   }
   const saved = resolveNotesPreferences(preferences)
   const draft = useSettingDraftRecord({ ...saved, fontSize: String(saved.fontSize) }, sameSetting)
@@ -54,6 +75,10 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
   }
   return <div className="settings-pane-stack settings-recall">
     <RecallIntroduction />
+    <div className="settings-workflows__inline-action">
+      <p className="settings-workflows__note">Continue where you left off.</p>
+      <Button type="button" data-settings-field="notes-open" onClick={onOpenNotes}>Open Recall</Button>
+    </div>
     <section className="settings-group">
       <header><span>Reading</span><small>Saved: {saved.fontSize} px · {saved.contentWidth === 'wide' ? 'Wide' : 'Standard'}</small></header>
       <div className="settings-recall__reading"><div className="settings-recall__controls">
@@ -73,45 +98,62 @@ export function NotesSettingsPane({ preferences, onSave, onOpenNotes }: {
       </div>
       <div className="settings-reading-preview" data-width={draft.value.contentWidth} aria-label="Notes reading preview">
         <div style={{ fontSize: valid ? fontSize : saved.fontSize }}><span>Reading preview</span><h3>Keep the useful details</h3>
-          <p>Capture a finding, add its source, and return to it when the work needs it. Reading preferences change the presentation; your original note stays editable.</p>
+          <p>Keep the source next to each finding. A short quote can bring the whole conversation back into focus.</p>
         </div>
       </div></div>
     </section>
-    <div className="settings-workflows__inline-action"><p className="settings-workflows__note">Organize notebooks, pages and sources in Recall.</p>
-      <Button type="button" onClick={onOpenNotes}>Open Recall</Button>
-    </div>
     <section className="settings-group">
-      <header><span>External file moves</span></header>
-      <label><input type="checkbox" checked={draft.value.autoConfirmMoves} onChange={event => draft.setField('autoConfirmMoves', event.target.checked)} /> Automatically confirm moved Notes on this device</label>
-      <fieldset><legend>Additional directories for this library</legend>
-        {library.issue && <p role="status">{library.issue}</p>}
+      <header><span>Find moved notes</span></header>
+      <label className="settings-recall__choice" data-settings-field="notes-confirm-moves">
+        <input type="checkbox" checked={draft.value.autoConfirmMoves} onChange={event => draft.setField('autoConfirmMoves', event.target.checked)} />
+        <span><strong>Automatically confirm moved notes on this device</strong>
+          <small>{draft.value.autoConfirmMoves
+            ? 'When only one file matches, Recall updates the saved location without asking.'
+            : 'Review matches in Recall before updating saved locations.'}</small></span>
+      </label>
+      <fieldset className="settings-recall__roots" data-settings-field="notes-recovery-roots">
+        <legend>Extra folders for this library</legend>
+        <p className="settings-workflows__note">Recall already checks the original workspace and notebook folder.</p>
+        {library.issue ? <div className="settings-recall__missing" role="status">
+          <span>Couldn’t load the library. {library.issue}</span>
+          <Button type="button" onClick={() => { setLibrary({}); setLibraryAttempt(value => value + 1) }}>Retry</Button>
+        </div> : !library.id ? <p className="settings-workflows__note" role="status">Checking the library…</p>
+          : !workspaces?.length && <p className="settings-workflows__note">No other workspaces available.</p>}
         {library.id && draft.value.recoveryRoots.filter(root => root.libraryId === library.id && !workspaces?.some(workspace =>
           workspace.id === root.workspaceId && workspace.hostId === root.hostId && workspace.path === root.workspacePath)).map(root =>
-          <div key={JSON.stringify(root)}><span>{root.hostId} · {root.workspacePath} · Unavailable</span>{' '}
-            <Button type="button" onClick={() => draft.setField('recoveryRoots', draft.value.recoveryRoots.filter(item => item !== root))}>Remove directory</Button></div>
+          <div className="settings-recall__missing" key={JSON.stringify(root)}>
+            <span><strong>Unavailable · {root.hostId}</strong><small>{root.workspacePath}</small></span>
+            <Button type="button" onClick={() => draft.setField('recoveryRoots', draft.value.recoveryRoots.filter(item => item !== root))}>Remove from search</Button>
+          </div>
         )}
-        {library.id && workspaces?.filter(workspace => workspace.id !== NOTES_WORKSPACE_ID).map(workspace => {
+        {library.id && workspaces?.map(workspace => {
           const selected = { libraryId: library.id!, workspaceId: workspace.id, workspacePath: workspace.path, hostId: workspace.hostId }
           const pin = (root: typeof selected) => root.libraryId === selected.libraryId && root.workspaceId === selected.workspaceId
           const exact = draft.value.recoveryRoots.find(pin)
-          return <label key={workspace.id}><input type="checkbox" checked={exact?.workspacePath === workspace.path && exact.hostId === workspace.hostId} onChange={event => {
+          return <label className="settings-recall__choice" key={workspace.id}><input type="checkbox" checked={exact?.workspacePath === workspace.path && exact.hostId === workspace.hostId} onChange={event => {
             const other = draft.value.recoveryRoots.filter(root => !pin(root))
             draft.setField('recoveryRoots', event.target.checked ? [...other, selected] : other)
-          }} /> {workspace.name} · {workspace.hostId} · {workspace.path}</label>
+          }} /><span><strong>{workspace.name} · {workspace.hostId}</strong><small>{workspace.path}</small></span></label>
         })}
       </fieldset>
     </section>
-    <section className="settings-group" data-settings-field="notes-storage"><header><span>Notebook storage</span><small>{storage?.directory ?? (directoryIssue ? 'Directory unavailable' : 'Reading the saved directory…')}</small></header>
-      <label className="settings-reading-size settings-notes-directory"><span><strong>Notes directory</strong><small>Move your notebook directory and stored notes together.</small></span>
-        <TextInput aria-label="Notes directory" value={directory} disabled={moving || !!intent} onChange={event => setDirectory(event.target.value)} /></label>
-      <div className="settings-recall__storage-actions"><Button type="button" disabled={!storage || moving || (!intent && directory.trim() === storage.directory)} onClick={() => void moveDirectory()}>{moving ? 'Moving…' : intent ? 'Retry original move' : 'Move notes'}</Button>
-      <Button type="button" disabled={moving} onClick={() => { void useAppStore.getState().refreshNotesStorage().then(() => api.notesStorage.inspect()).then(value => { setStorage(value); setDirectoryIssue(null); if (!directory) setDirectory(value.directory) }).catch(error => setDirectoryIssue(String(error))) }}>Refresh directory</Button></div>
+    <section className="settings-group" data-settings-field="notes-storage">
+      <header><span>Notebook storage</span><small>Default · notes in the AgentMux home folder</small></header>
+      <div className="settings-recall__location">
+        <strong>Current folder</strong>
+        <span role="status">{storage?.directory ?? (directoryIssue ? 'Directory unavailable' : 'Reading the saved directory…')}</span>
+      </div>
+      <label className="settings-reading-size settings-notes-directory"><span><strong>Move to</strong>
+        <small>Enter an absolute path. “Move notes” starts the transfer immediately. External files stay in place.</small></span>
+        <TextInput aria-label="Notes directory" value={directory} placeholder="Enter an absolute path" disabled={moving || !!intent} onChange={event => setProposed(event.target.value)} /></label>
+      <div className="settings-recall__storage-actions"><Button type="button" disabled={!storage || moving || (!intent && (!directory.trim() || directory.trim() === storage.directory))} onClick={() => void moveDirectory()}>{moving ? 'Moving…' : intent ? 'Retry original move' : 'Move notes'}</Button>
+      <Button type="button" disabled={moving} onClick={() => void inspectDirectory(true)}>Refresh directory</Button></div>
       {directoryIssue && <p role="alert" className="settings-workflows__note">{directoryIssue}</p>}
       {!!storage?.conversionIssues?.length && <div className="settings-workflows__note" role="status"><p>Some original Notes still need conversion. Other local Notes remain available.</p>
         <ul>{storage.conversionIssues.map((issue, index) => <li key={index}><strong>{issue.noteId ?? 'Original resource not confirmed'}</strong>{issue.resource ? <code>{issue.resource.hostId} · {issue.resource.workspaceId} / {issue.resource.path}</code> : null}<p>{issue.message}</p></li>)}</ul>
         <Button type="button" disabled={moving} onClick={() => void changeStorage(storage.operation ?? { operationId: mintObjectId(), expectedDirectory: storage.directory, directory: storage.directory })}>Retry original Note conversion</Button>
       </div>}
     </section>
-    <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
+    <SettingsSaveBar label="Save preferences" scopeLabel="Reading and recovery" save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
   </div>
 }

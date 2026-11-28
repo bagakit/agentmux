@@ -8,8 +8,32 @@
 .settings-recall .settings-reading-preview[data-width='wide'] > div { max-width: none; }
 .settings-recall .settings-reading-preview > div > span { display: block; margin-bottom: var(--sp-3); }
 .settings-recall .settings-reading-preview h3 { font-weight: 550; }
-.settings-recall [data-settings-field='notes-storage'] > header { align-items: start; flex-wrap: wrap; }
-.settings-recall [data-settings-field='notes-storage'] > header small { max-width: 100%; overflow-wrap: anywhere; }
+.settings-recall .settings-workflows__inline-action { flex-flow: row wrap; align-items: center; justify-content: space-between; }
+.settings-recall .settings-group > header { flex-wrap: wrap; gap: var(--sp-2); }
+/* A new focus inside the pane replaces the temporary search highlight. */
+.settings-recall:focus-within [data-settings-search-highlight]:not(:focus-within) { outline: none; animation: none; }
+.settings-recall__choice, .settings-recall__missing { display: flex; align-items: center; gap: var(--sp-3); padding-block: var(--sp-2); }
+.settings-recall__choice { cursor: pointer; }
+.settings-recall__choice input { margin: 0; accent-color: var(--green); flex: none; }
+.settings-recall__choice > span, .settings-recall__missing > span, .settings-recall__location { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+.settings-recall__choice strong, .settings-recall__missing strong, .settings-recall__roots legend, .settings-recall__location strong { font-size: var(--fs-body); font-weight: 500; }
+.settings-recall__choice small, .settings-recall__missing small, .settings-recall__location > span, .settings-recall .settings-notes-directory small { font-size: var(--fs-meta); line-height: 1.5; color: var(--text-2); }
+.settings-recall__roots { min-width: 0; border: 0; padding: 0; margin: var(--sp-4) 0 0; }
+.settings-recall__roots legend { padding: 0; margin-bottom: var(--sp-1); }
+.settings-recall__roots > p { margin-bottom: var(--sp-2); }
+.settings-recall__missing { flex-wrap: wrap; justify-content: space-between; font-size: var(--fs-body); overflow-wrap: anywhere; }
+.settings-recall__missing > span { flex: 1 1 200px; }
+.settings-recall__location { margin-bottom: var(--sp-4); }
+.settings-recall [data-settings-field='notes-storage'] { overflow-wrap: anywhere; }
 .settings-recall .settings-notes-directory input { font-size: var(--fs-body); }
 .settings-recall__storage-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-@container (max-width: 620px) { .settings-recall__reading { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); } .settings-recall .settings-reading-width { grid-template-columns: repeat(2, minmax(0, 1fr)); } .settings-recall .settings-reading-preview { min-height: 0; } }
+@container (max-width: 620px) {
+  .settings-recall__reading { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .settings-recall .settings-reading-width { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-recall .settings-reading-preview { min-height: 0; }
+  .settings-recall__roots { margin-top: var(--sp-2); }
+  .settings-recall__roots > p { margin-bottom: 0; }
+  .settings-recall__location { margin-bottom: var(--sp-2); }
+  .settings-recall__choice, .settings-recall__missing { min-height: 42px; padding-block: var(--sp-1); }
+}
+@container (max-width: 380px) { .settings-recall .settings-reading-width { grid-template-columns: minmax(0, 1fr); } }
