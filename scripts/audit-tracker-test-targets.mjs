@@ -1,4 +1,4 @@
-import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, normalize, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -41,8 +41,9 @@ export function auditTrackerTestTargets({ root, features }) {
   }
   const missing = named.filter(entry => {
     const absolute = join(root, entry.path)
-    // A .test.ts filter also selects .test.tsx; an exact extension is not required.
-    return !existsSync(absolute) && globSync(`${absolute}*`).length === 0
+    // A named .test.ts filter can also refer to a .test.tsx file.
+    const candidates = absolute.endsWith('s') ? [absolute, `${absolute}x`] : [absolute]
+    return !candidates.some(path => statSync(path, { throwIfNoEntry: false })?.isFile())
   })
   return { state: commands > 0 && named.length > 0 ? 'audited' : 'unconfirmed', commands, named, missing }
 }
