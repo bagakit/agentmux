@@ -40,21 +40,22 @@ If the current Supervisor needs a separate planning request, use
 `goal discuss --goal ID --mode plan --operation-id OP`. As Supervisor, publish directly.
 A delivered request or textual breakdown does not prove a plan was saved.
 Read `goal plan --goal ID` for the saved plan, state, history and Ticket links.
-Use `goal plan --help` for planning, workflows and proof verification with `goal plan verify`.
+Use `goal plan --help` for commands and `amux --help --full goal plan` for planning,
+workflows and proof verification with `goal plan verify`.
 
 ### Reconcile existing work
 
 Before dispatch, handoff or result reporting, match existing work to the original Ticket.
 If work already exists, verify its exact artifact and check on that Ticket. Keep the current
 attempt or use the original Ticket for a first attempt. Preserve unrelated completed work.
-The detailed procedure is in `goal plan --help`.
+The detailed procedure is in `amux --help --full goal plan`.
 
 ## Execute and supervise
 
 - **Executor** reads the original assignment and frozen criteria. Use `goal plan active`
   and `goal plan claim` for open Tickets, then wait for dispatch. Record progress or a blocker
   with `goal progress`, and file evidence with `goal report`. Read `goal report --help` for
-  report, handoff and original Run closeout.
+  report fields and `amux --help --full goal report` for handoff and original Run closeout.
 - **Supervisor** uses `goal plan assignment` for a Ticket and `goal assign` or `goal handoff` for
   Goal responsibility. Use `goal delegate` to dispatch a ready Ticket, `goal collect` to collect
   its exact report, and `goal delegations` to read attempts and execution facts.
@@ -69,7 +70,8 @@ The detailed procedure is in `goal plan --help`.
 
 A Start or delivery receipt records input, while the plan, review and result have separate
 receipts. Retain the original Goal, attempt and Session on unknown outcomes. Read
-`goal delegations --help` for role, report, input and recovery details.
+`goal delegations --help` for arguments and `amux --help --full goal delegations` for role,
+report, input and recovery details.
 
 A Goal Loop can continue on a new Run of the same Supervisor after Core confirms the
 original native conversation recovered. Inspect the Loop with `goal inspect` and use

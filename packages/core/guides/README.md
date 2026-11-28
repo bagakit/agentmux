@@ -131,6 +131,14 @@ package. Build Core before following them in a checkout; edit the corresponding
 `src/` implementation. Keep packaged Markdown links within the shipped Core package;
 repository-only contributor references may be written as code paths here.
 
+### Keep help paths discoverable
+
+The command registry supplies paths, usage and command summaries. Add a one-line purpose
+in `src/agentmux-cli-group-summaries.ts` for each intermediate group without its own
+command. Module summaries come from the module guides. When a command has an extended
+manual, keep essential conditions and arguments in brief help. Direct links to the manual
+use `amux --help --full <path ...>`, which reads the same local guide offline.
+
 ### Preserve static consumer scope
 
 `src/generated/agentmux-guides.ts` contains named documents and their required fact
@@ -165,6 +173,7 @@ To inspect actual CLI output after a current build, use the built entry explicit
 node packages/core/dist/agentmux.js --skill
 node packages/core/dist/agentmux.js message --skill
 node packages/core/dist/agentmux.js browser run --help
+node packages/core/dist/agentmux.js --help --full browser run
 ```
 
 Choose the affected module, group, leaf or manual read; these are examples, not a demand

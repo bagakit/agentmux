@@ -92,7 +92,7 @@ new work after confirmed cancellation needs a fresh explicitly chosen Takeover i
 To create from an existing Browser, first read browser --skill and browser agent-workspace
 prepare --help. Its ready receipt supplies the original execution Workspace; preparation
 does not create an Agent. Choose the display target separately through space --skill and
-agent open --help, retaining the Browser's original source and unknown preparation facts.
+amux --help --full agent open, retaining the Browser's original source and unknown preparation facts.
 
 Use agent provider ls --host HOST [--provider ID] for the original Host’s pure Provider
 declarations, including launch choices and addressable posture modes. It never probes
@@ -130,6 +130,7 @@ No task category is inferred from names, and one registered role is not a multi-
 For original A2A messages or evidence that a recipient fetched a specific MID, start with
 `amux message --skill`.
 
+Use `amux --help --full agent conversation inspect` for history selectors and cursor rules.
 Read only the needed history: agent conversation inspect --limit 3 for a small recent
 window, then its original cursor. For folded process reading, add --process-details deferred
 and keep that representation on inspect/changes continuations. Deferred records retain exact
@@ -249,7 +250,8 @@ Load only the journey needed now:
   your review.” As learner, compare the approved lesson with the closest entry
   and leave a match intact.
 - Independent Session communication: amux message --skill for the full shared contract.
-- Create an Agent: amux agent open --help for configured Executor discovery and opening workflow.
+- Use `amux agent open --help` for launch modes and `amux --help --full agent open`
+  for configured Executor discovery and the opening workflow.
   For a new Agent with separate project tools, use --execution-workspace AGENT_WORKSPACE
   and --tool-workspace RESOURCE_WORKSPACE. This requires a transport-authenticated user/device
   without a managed Agent caller. It cannot be combined with native resume, fork or new Zone
@@ -304,6 +306,8 @@ reading, input admission, native adoption and task completion remain separate fa
 
 Inspect an original tool operation with `amux agent execution inspect --help`. This metadata-only query requires a transport-authenticated user or device and the exact Host, binding, stream generation and JSON-encoded native request ID from the original machine protocol. Numeric `0` and string `"0"` are different identities. It returns no request or response bytes and never searches other Hosts. An unknown outcome is not permission to replay or replace the original request.
 
+Read `amux --help --full agent execution` for the cross-Host workflow and recovery steps.
+
 For cross-Host execution, `amux agent execution create --input FILE|-` consumes one exact authorized Agent/resource binding and the original Agent creation identity. Read its help before forming JSON. The two Host roles may be reversed in a new binding; an existing Session keeps its original pair and each direction needs its own resource authorization. `amux agent execution binding --input FILE|-` reads `{bindingId}` at the original coordinator endpoint. `amux agent execution rejoin --input FILE|-` reconnects only retained helper readers: it does not restart a helper, restore an Agent CLI, or replay a native operation. Keep an unknown creation’s original full input and IDs; inspection does not grant retry permission. These commands require a transport-authenticated user or device.
 
 Use `amux agent execution admit --input FILE|-` when another owner needs the complete frozen intent acknowledged before publishing its placement. It accepts the same complete packet as create, but only authorizes and durably freezes it in the original journal; no endpoint preparation, helper Start, Agent creation or input occurs. Its reply contains only the original binding/Session/create reference. Existing create combines intake and advancement in the same lane. Keep the original packet after a lost ACK; binding's association view can expose safe original launch coordinates and the optional Source request digest, never its private prompt or Source contribution. Missing original facts remain unknown and cannot be rebuilt from current settings.
@@ -350,7 +354,7 @@ saves do not claim Provider-native title synchronization or Agent health.
 
 ## Promote work into a Mote
 
-Use `agent open --help` for the shared Takeover workflow, including existing
+Use `amux --help --full agent open` for the shared Takeover workflow, including existing
 Mote discovery and the initial Main of a prepared Mote. Read `space --skill` for
 exact navigation. To start a project-linked Handson Thread from a Mote, read
 `space mote dialogue handson open --help`.
@@ -359,7 +363,7 @@ exact navigation. To start a project-linked Handson Thread from a Mote, read
 
 This section covers records already accepted by the original `agent promote`
 operation. Current Takeover receipt inspection uses the original `agent.open`
-operation described in `agent open --help`.
+operation described in `amux --help --full agent open`.
 
 `agent promote inspect --input FILE|-` retains the original accepted record for
 `{"target":{"hostId":"HOST","agentSessionId":"SID"},"operationId":"ORIGINAL"}`.

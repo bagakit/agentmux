@@ -86,7 +86,7 @@ Survey environment view so the saved row remains visible; this never rebinds a p
 Mixed or unknown Profile facts do not manufacture a default environment.
 `space focus` navigates Space; switching back to Survey does not select that item there.
 
-Read `browser capture --help` and the capture section of `browser run --help` for clean PNG
+Read `browser capture --help` and the capture section of `amux --help --full browser run` for clean PNG
 export from this same Browser. `app capture --help` instead captures a presented App Region
 with its original workface chrome. These are different pixel scopes.
 

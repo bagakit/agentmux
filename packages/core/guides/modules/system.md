@@ -10,6 +10,7 @@ when: "Inspect reachability, resource facts or retained failure evidence"
 System readers expose original owner observations, not a replacement Runtime ledger.
 system endpoint discovers the selected service without connecting; its inspect form reads
 the published owner. A responded endpoint certifies that response, not all Hosts or Agents.
+Read `amux --help --full system endpoint` for transports, authentication and Host routing.
 system doctor/storage/crash-log/metrics keep source identity, observation time and partial
 coverage. Use current help to discover exact reader contracts and authorization.
 

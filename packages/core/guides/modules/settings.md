@@ -56,7 +56,7 @@ Read amux settings --help to select the exact configuration domain, then the mat
 help for its fields, authority, revision and save receipt. Discovering settings saves nothing.
 
 Creation-source trust and message-source trust are separate approvals that only the
-authenticated person can grant, one direction at a time. amux settings --help defines their
+authenticated person can grant, one direction at a time. amux --help --full settings defines their
 reads, exact input fields and authority; amux message --skill explains when a remote reply
 needs message-source trust and how the original sender synchronizes it.
 

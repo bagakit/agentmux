@@ -155,7 +155,7 @@ Keep each original operation and bytes after unknown; file share inspect reads t
 per-file history and current observations separately. A current matching file cannot certify
 an earlier lost receipt. Never manufacture a second body/relationship store.
 For removing saved shared include occurrences while preserving ordinary draft edits, read
-amux file share undo --help, then the shared-content section of amux notebook --help for partial
+amux file share undo --help, then the shared-content section of amux --help --full notebook for partial
 undo results and for combining new promotions with removed uses in one file.share save.
 For saved-version recovery or actor-batch undo, read amux file restore --help or amux file undo --help.
 Only for Note links, attribution or history, read amux notebook --skill. Unknown edits never authorize automatic replay.

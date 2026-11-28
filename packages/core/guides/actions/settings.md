@@ -9,7 +9,8 @@ does not launch an Agent or certify Agent health. No Runtime is started or conne
 
 Agent availability checks continue behind the restored workspace. A pending or failed
 check does not disable an existing healthy Agent or certify that an Agent is available.
-Use settings executors refresh for the exact configured Executor and Host to check again.
+Use `amux settings executors refresh <executor-id> --host <host-id>` for the exact configured
+Executor and Host to check again.
 
 Use settings inspect notes or settings inspect goals to discover reading and starting-view
 preferences, including their legal values and defaults. For example, settings set notes.fontSize 16
@@ -106,9 +107,12 @@ supported launch environment. Additional launch configuration is refused before 
 the owner; it is not copied into deployment receipts, and the refused upgrade leaves existing
 Runs available.
 Exit 0 means the Host diagnostic returned facts, including unsupported/check-failed; it
-does not prove the connection is healthy. Workspace register accepts {hostId,path,name?}; paths remain literal. It
-registers an existing directory, does not run Git/create a worktree, and returns Workspace
-identity rather than Project identity. Discover the actual Project again with app snapshot.
+does not prove the connection is healthy.
+
+`amux settings workspaces register --input <file|->` accepts {hostId,path,name?,expectedHost?}.
+Supply the full saved Host record as expectedHost to require the original connection configuration.
+This registers an existing directory without running Git or creating a worktree. It returns
+Workspace identity. Discover the actual Project again with app snapshot.
 Paths are preserved including trailing spaces; no shell expansion or trimming occurs.
 The owner interprets the optional name and reports changed=false for an unchanged registration.
 

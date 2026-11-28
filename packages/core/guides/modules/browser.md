@@ -23,7 +23,7 @@ not select or create a whole research. Registration/save failure retains the hea
 Read `space --skill` for the creation → exact registration → `app focus --surface survey`
 selection workflow and its SDK calls. `browser create` belongs to standalone Browser hosts;
 Desktop uses the spatial `browser open` owner. Read `browser capture --help` and the capture
-section of `browser run --help` for the same page's PNG export and precise pixel scope.
+section of `amux --help --full browser run` for the same page's PNG export and precise pixel scope.
 
 Before creating an Agent from an existing Browser, use browser agent-workspace prepare
 --browser ID. Read that leaf's help for --expected, which freezes the original
@@ -200,7 +200,8 @@ Read only the matching local help:
   keeps normal Browser controls and other Profiles available. Public source labels, origins and hashes identify acquired bytes; original local paths and complete
   online addresses stay inside the original trusted Main owner and human confirmation. Package signatures establish
   integrity, not trusted publisher or store provenance; declared update sources remain visible.
-- amux browser targets --help: discover available exact targets and their readiness.
+- Use `amux browser targets --help` for target selection and readiness. Read
+  `amux --help --full browser targets` for navigation, control and recovery facts.
   A target's optional objectLink is its stable original resource reference; url remains the
   actual document loading address, including its route. Neither grants input permission.
   Keep a Capsule's amux://capsule/ID reference when copying or saving it, and use the
@@ -216,7 +217,8 @@ Read only the matching local help:
   The separate `@agentmux/browser-mcp` stdio adapter reuses that connection and original managed
   credentials; its `--help` describes setup. Browser/operation IDs stay explicit, stream Gap
   facts remain visible, and cancelling an observation never substitutes for browser.stop.
-- amux browser run --help: page-program API, capability names and original result/receipt reads.
+- Read `amux browser run --help` for invocation and `amux --help --full browser run`
+  for the page-program API, capability names and original result/receipt reads.
 - For visual reading in Desktop, focus the webpage or its Browser toolbar. The person can
   use `Cmd+-` to fit more content (try 75%) or `Cmd+=` to enlarge small text (try 125%).
   Use Ctrl on other platforms. `Cmd+0` or `Ctrl+0` restores the Desktop default of 90%.
@@ -234,7 +236,8 @@ Read only the matching local help:
   and restores its original touch and pixel density. User agent, real hardware and OS identity
   are unchanged. Human control and Stop remain authoritative. Keep unknown operation IDs
   and inspect rather than replay. Screenshot sampling is separate: `browser capture --pixel-ratio 2`.
-- amux browser task --help: source/draft discovery, draft edit/publish, original create receipts,
+- Read `amux browser task --help` for commands and `amux --help --full browser task`
+  for source/draft discovery, draft edit/publish, original create receipts,
   version reliability, run, batch, explicit parallel targets and stop.
   `browser task parallel --browser SOURCE --asset ID --version N --input FILE|-` accepts
   `{operationId, concurrency?, targets:[{id,browserId,profileId,parameters,calls?}]}`.

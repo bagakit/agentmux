@@ -18,7 +18,7 @@ Use `topic ls --motes all` for the complete Mote directory, including archived M
 Use `topic ls --motes new-targets` to discover candidates for new work. It omits
 confirmed archived Motes. Read `archiveState` for each returned item and `unavailable`
 for observation gaps. An item absent from a partial result may still exist. Keep the
-returned original identity and follow `agent open --help` for Promotion admission.
+returned original identity and follow `amux --help --full agent open` for Promotion admission.
 A Mote display location is not its knowledge directory. Missing/unavailable sources stay
 explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 
@@ -112,5 +112,5 @@ New Topic promotions also honor the original `promotion.enabled` setting. Disabl
 admission refuses only the new promotion; existing Agents, Motes and original
 partial-operation inspection/explicit continuation remain available. Promotion
 configuration is in Settings → Promotion. An ordinary Agent's work enters a
-chosen Mote through Takeover. Read `agent --skill` and `agent open --help` for
+chosen Mote through Takeover. Read `agent --skill` and `amux --help --full agent open` for
 that path and its original Agent and Main boundaries.
