@@ -6,9 +6,9 @@ import {
   AgentTerminalScreenEvidence,
   type AgentTerminalScreenEvidenceEvent
 } from './agent-terminal-screen.js'
-import { CtxmuxRunAdapter } from './ctxmux-run-adapter.js'
+import type { CtxmuxAdapterAttachment, CtxmuxRunAdapter } from './ctxmux-run-adapter.js'
 import { AgentMuxError, agentMuxCancellationError } from './errors.js'
-import type { AgentMuxAgentSession } from './types.js'
+import type { AgentMuxAgentSession, AgentMuxTerminalCheckpoint } from './types.js'
 import { terminalContinuationSteps } from './terminal-continuation.js'
 
 // One-time frame metadata lookback, in bytes, independent of retained history.
@@ -36,6 +36,7 @@ type ScreenEvidenceDeps = {
   kernel: CtxmuxRunAdapter
   providers: AgentProviderRegistry
 }
+type FrameCheckpoint = Pick<AgentMuxTerminalCheckpoint, 'throughByte' | 'resizeRevision'>
 
 /**
  * 有界屏幕证据 owner（f-23q8faabh / T-002）：每个活跃 Session 只保留一份长命增量 xterm 屏幕
@@ -49,6 +50,7 @@ export class AgentScreenEvidenceStore {
   private readonly evidence = new Map<string, {
     runId: string
     frameFence?: { outputByte: number; resizeRevision: number }
+    frameCheckpoint?: FrameCheckpoint
     evidence: AgentTerminalScreenEvidence
     close: () => void
   }>()
@@ -242,10 +244,9 @@ export class AgentScreenEvidenceStore {
       await observation.close().catch(() => {})
       throw error
     }
-    const continuation = observation.terminal
-    const size = continuation.type === 'basic-vt' ? continuation.checkpoint.size
-      : observation.run.cols === null || observation.run.rows === null ? null
-        : { cols: observation.run.cols, rows: observation.run.rows }
+    const checkpoint = observation.terminal.type === 'basic-vt' ? observation.terminal.checkpoint : undefined
+    const size = checkpoint?.size ?? (observation.run.cols === null || observation.run.rows === null ? null
+      : { cols: observation.run.cols, rows: observation.run.rows })
     if (size === null) {
       await observation.close().catch(() => {})
       throw new AgentMuxError(
@@ -257,10 +258,9 @@ export class AgentScreenEvidenceStore {
       size.cols,
       size.rows,
       matcher ? { start: matcher.frameStart, end: matcher.frameEnd } : null,
-      continuation.type === 'basic-vt' ? continuation.checkpoint.throughByte
-        : observation.gap?.firstAvailableByte ?? startByte,
+      checkpoint?.throughByte ?? observation.gap?.firstAvailableByte ?? startByte,
       startByte === 0 && observation.gap === null && observation.resizeRevision === 0,
-      continuation.type === 'basic-vt' ? continuation.checkpoint.resizeRevision : observation.resizeRevision
+      checkpoint?.resizeRevision ?? observation.resizeRevision
     )
     try {
       for (const step of terminalContinuationSteps(observation)) {
@@ -281,32 +281,45 @@ export class AgentScreenEvidenceStore {
       unsubscribe()
       void observation.close().catch(() => {})
     })
+    const runId = session.run.runId
+    const frameCheckpoint = matcher && checkpoint && checkpoint.throughByte > 0
+      ? { throughByte: checkpoint.throughByte, resizeRevision: checkpoint.resizeRevision } : undefined
     this.evidence.set(session.agentSessionId, {
-      runId: session.run.runId,
+      runId,
       ...(frameFence ? { frameFence: { ...frameFence } } : {}),
+      ...(frameCheckpoint ? { frameCheckpoint } : {}),
       evidence: built,
       close: () => {
         unsubscribe()
         void observation.close().catch(() => {})
       }
     })
-    const runId = session.run.runId
-    if (continuation.type === 'basic-vt' && matcher && continuation.checkpoint.throughByte > 0 && !this.frameReads.has(runId)) {
-      const { throughByte, resizeRevision } = continuation.checkpoint
-      const geometryBoundary = resizeRevision === 0 ? 0
-        : frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined
-      // The SDK cannot cancel this read. Rebuilding the screen must not open another
-      // historical attachment while the original request for this Run is pending.
-      this.frameReads.add(runId)
-      void this.deps.kernel.replay(runId, Math.max(0, throughByte - FRAME_OBSERVATION_LOOKBACK_BYTES), 'raw')
-        .then(frames => {
-          if (frames.gap === null && frames.run.runId === runId && frames.run.latestOutputBytes >= throughByte) {
-            built.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })
-          }
-        }, () => { /* The ordered attachment can still observe the next complete frame. */ })
-        .finally(() => { this.frameReads.delete(runId) })
-    }
+    if (frameCheckpoint) void this.readFrameHistory(session.agentSessionId, runId, frameCheckpoint)
     return built
+  }
+
+  private async readFrameHistory(agentSessionId: string, runId: string, { throughByte, resizeRevision }: FrameCheckpoint): Promise<void> {
+    if (this.frameReads.has(runId)) return
+    this.frameReads.add(runId)
+    let frames: CtxmuxAdapterAttachment
+    try {
+      frames = await this.deps.kernel.replay(runId, Math.max(0, throughByte - FRAME_OBSERVATION_LOOKBACK_BYTES), 'raw')
+    } catch {
+      // The ordered attachment can still observe the next complete frame.
+      return
+    } finally {
+      // Release and resolve the recipient in the same turn. A handshake that
+      // has yet to register can then start its own read after this one settles.
+      this.frameReads.delete(runId)
+    }
+    if (frames.gap !== null || frames.run.runId !== runId || frames.run.latestOutputBytes < throughByte) return
+    const current = this.evidence.get(agentSessionId)
+    if (current?.runId !== runId || !current.frameCheckpoint ||
+      current.frameCheckpoint.throughByte !== throughByte || current.frameCheckpoint.resizeRevision !== resizeRevision) return
+    const frameFence = current.frameFence
+    const geometryBoundary = resizeRevision === 0 ? 0
+      : frameFence?.resizeRevision === resizeRevision ? frameFence.outputByte : undefined
+    current.evidence.accept({ type: 'frame-history', chunks: frames.replay, resizeRevision, geometryBoundaryByte: geometryBoundary })
   }
 
   /**
