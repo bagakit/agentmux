@@ -234,11 +234,13 @@ Renderer 桥使用 Core [`conversation-changes`](../../packages/core/src/convers
 
 ### Session Timeline 的快照与观察失败
 
-Desktop 的 `RuntimeController.snapshot` 分别读取 Runtime membership 与 Session Timeline：
+Desktop 的 [`RuntimeController.snapshot`](../../apps/desktop/src/main/runtime-controller.ts) 发布 Runtime 成员。Renderer 依据当前读者或需要核对的原输入，沿准确 Host／Session 独立读取 Timeline。
+
+实时助手答复首次追加时，Main 按原 Host／Session 和窗口导航代次选择 Electron 事件的内容。窗口已确认没有该来源的正文需求时，Main 使用 [Core 的有界摘要](../../packages/core/src/session-timeline.ts)，携带原提交位置与版本，供 Renderer 按原顺序更新展示。打开阅读面或核对原输入的窗口继续接收完整事件。打开期间迟到的摘要只触发同源补读，已读正文保留。工具、原输入、upsert 和 update 沿既有完整事件路径。Core 到 Main 的 Hosted 传输仍发送原事件。
 
 - 单个 Session 的 Timeline 读不到时，已确认的同 Host 成员与 Run 事实照常发布；失败只附在该 Session 的 `SessionSnapshot.timelineObservation` 上，带着它的 Run 与具体原因。
 - Renderer 对齐成员时保留该 Session 最后一次可读的页，[`sessionServiceNotices`](../../apps/desktop/src/renderer/src/lib/session-service-notices.ts) 在该 Session 的本地与全局服务窗里说明重读动作。整个 Host 不因此被标为不可用，缺页也不被补成成功的空记录。
-- 只有该 Host／Session／Run 的 Timeline 在完整快照中读成功，或被显式重读成功，才收起这次观察失败；别的 Session、Run 或连接的恢复不能代替。
+- 准确 Host／Session／Run 的 Timeline 读取成功后，收起该次观察失败。摘要、其他 Session 或连接恢复各自保留原含义。
 - 状态读取已明确切换到新 Run 时，旧 Run 的观察诊断不再投影；旧页仍由持久 Session 保留，旧 Run 迟到的读取不能清除新 Run 的失败。Timeline 返回另一个 Session 的身份时明确拒绝。
 
 ### 共同呈现的职责分层
