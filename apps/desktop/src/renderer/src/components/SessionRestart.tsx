@@ -60,14 +60,21 @@ export function useSessionRestart(active = true) {
   return {
     requestRestart,
     dialog: request !== null ? <AgentOperationConfirmation key={request.operationId} title="Restart Session?"
-      subject={request.identity.projectName ? <span className="confirmation-dialog__object">
-        <span className="confirmation-dialog__object-part" data-confirmation-object="executor" aria-label={`Executor: ${request.identity.executorName}`}>
-          <AgentProviderIcon providerId={request.identity.providerId} size={15} /><span>{request.identity.executorName}</span>
+      subject={<>
+        <span className="confirmation-dialog__agent" data-confirmation-object="agent">{request.name}</span>
+        <span className="confirmation-dialog__address">
+          <span data-confirmation-object="host">Host {request.target.control.hostId}</span>
+          <span data-confirmation-object="session">Session {request.target.control.agentSessionId}</span>
         </span>
-        <span className="confirmation-dialog__object-part" data-confirmation-object="project" aria-label={`Project: ${request.identity.projectName}`}>
-          <span className="confirmation-dialog__object-separator" aria-hidden="true">·</span><ProjectIcon size={15} aria-hidden="true" /><span>{request.identity.projectName}</span>
+        <span className="confirmation-dialog__object">
+          <span className="confirmation-dialog__object-part" data-confirmation-object="executor" aria-label={`Executor: ${request.identity.executorName}`}>
+            <AgentProviderIcon providerId={request.identity.providerId} size={15} /><span>{request.identity.executorName}</span>
+          </span>
+          {request.identity.projectName ? <span className="confirmation-dialog__object-part" data-confirmation-object="project" aria-label={`Project: ${request.identity.projectName}`}>
+            <span className="confirmation-dialog__object-separator" aria-hidden="true">·</span><ProjectIcon size={15} aria-hidden="true" /><span>{request.identity.projectName}</span>
+          </span> : null}
         </span>
-      </span> : request.name}
+      </>}
       description="Stop this Session’s current Run and restore the same conversation. Running work will be interrupted; previous messages will not be sent again."
       confirmLabel="Restart Session"
       feedback={feedback ? <p role="status" className="confirmation-dialog__description">{feedback}</p> : undefined}

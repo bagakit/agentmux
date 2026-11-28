@@ -72,8 +72,12 @@ export function ConfirmationDialog({
             {intent === 'danger' ? <ThemeStatusWarningIcon size={14} aria-hidden="true" /> : null}
             <Dialog.Title className="confirmation-dialog__title">{title}</Dialog.Title>
           </header>
-          {subject ? <p className="confirmation-dialog__subject">{subject}</p> : null}
-          <Dialog.Description className="confirmation-dialog__description">{description}</Dialog.Description>
+          <Dialog.Description asChild>
+            <div>
+              {subject ? <p className="confirmation-dialog__subject">{subject}</p> : null}
+              <p className="confirmation-dialog__description">{description}</p>
+            </div>
+          </Dialog.Description>
           {feedback}
           <footer>
             <Button ref={cancelRef} type="button" className="confirmation-dialog__cancel" disabled={closeDisabled} onClick={onCancel}>{cancelLabel}</Button>

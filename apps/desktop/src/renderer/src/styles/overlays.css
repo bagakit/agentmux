@@ -50,6 +50,8 @@ body:has(> #agentmux-window-overlay-host [data-overlay-modal-scope]:not([hidden]
 .confirmation-dialog__heading > svg { flex: none; color: var(--red-text); }
 .confirmation-dialog__title { min-width: 0; margin: 0; font-size: var(--fs-title); font-weight: 600; line-height: 1.4; letter-spacing: -.015em; overflow-wrap: anywhere; }
 .confirmation-dialog__subject { margin: var(--sp-3) 0 0; color: var(--text); font-size: var(--fs-body); font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.confirmation-dialog__agent { font-weight: 600; }
+.confirmation-dialog__address { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; margin: var(--sp-1) 0 var(--sp-2); }
 .confirmation-dialog__object { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-2); }
 .confirmation-dialog__object-part { display: inline-flex; min-width: 0; max-width: 100%; align-items: flex-start; gap: 6px; }
 .confirmation-dialog__object-part > svg,
