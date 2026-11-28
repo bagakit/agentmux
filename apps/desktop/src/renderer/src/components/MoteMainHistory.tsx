@@ -4,13 +4,13 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { MoteConversationHistory, moteConversationHistoryRows, motePreviousMainSource, type MoteConversationHistorySource } from '@agentmux/client-ui/components/MoteConversationStart'
-import { MoteOriginalConversation, MotePeriodConversation } from '@agentmux/client-ui/components/MoteConversationThreads'
 import { useMoteDialogue } from '@agentmux/client-ui/use-mote-dialogue'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import { sessionPresentationById } from '../lib/session-presentation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
+import { DesktopMotePeriodConversation, MoteSessionConversation } from './MoteSessionConversation'
 
 const mainOnly = { kind: 'main' } as const
 
@@ -62,14 +62,14 @@ export function MoteMainHistory({ name, initialSource, invoker, onClose }: {
             issue={issue ? <p role="status">{issue} {target ? <Button type="button" onClick={history.refresh}>重新读取</Button> : null}</p> :
               history.page && !items.length && !history.loading ? <p>还没有可读的主对话历史。</p> : null} />
         </div>
-        {source ? <div className="mote-main-history__body" data-mote-history-reader>
+        {source ? <div className="mote-main-history__body" data-mote-history-reader data-original-reading={original || undefined}>
           <div className="mote-main-history__reader-actions">
             <Button type="button" onClick={() => { if (original) setOriginal(false); else setSource(undefined) }}>
               <SemanticIcon name="navigation.back" size={14} aria-hidden="true" />{original ? '返回这段历史' : '返回历史列表'}</Button>
             <Button type="button" onClick={onClose}>返回当前主对话</Button>
           </div>
-          {original ? <MoteOriginalConversation source={source} client={api.conversation} visible name={originalName} />
-            : <MotePeriodConversation source={source} client={api.conversation} visible name={name} onOpenOriginal={() => setOriginal(true)} />}
+          {original ? <MoteSessionConversation hostId={source.reference.hostId} agentSessionId={source.reference.sessionId} identity="mote-main-history" active originalSessionName={originalName} />
+            : <DesktopMotePeriodConversation source={source} visible name={name} onOpenOriginal={() => setOriginal(true)} />}
         </div> : null}
       </Dialog.Content>
     </DocumentOverlayPortal>

@@ -14,6 +14,18 @@ export function consumeProgrammaticReadingScroll(viewport: HTMLElement): Reading
   return scroll?.top === viewport.scrollTop ? scroll.kind : null
 }
 
+/** Explicit viewport navigation may clear its own selection, never another pane's. */
+export function clearSelectionForReadingNavigation(viewport: HTMLElement): boolean {
+  const selection = viewport.ownerDocument.defaultView?.getSelection()
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return true
+  const range = selection.getRangeAt(0)
+  if (viewport.contains(range.startContainer) && viewport.contains(range.endContainer)) {
+    selection.removeAllRanges()
+    return true
+  }
+  return !range.intersectsNode(viewport)
+}
+
 /** Read the completed physical movement once, before applying the host's readable-tail geometry. */
 export function observeReadingScroll(viewport: HTMLElement, last: { current: ScrollGeometry | null }): { geometry: ScrollGeometry; origin: ReadingScrollOrigin } {
   const current = { scrollTop: viewport.scrollTop, clientHeight: viewport.clientHeight, scrollHeight: viewport.scrollHeight }

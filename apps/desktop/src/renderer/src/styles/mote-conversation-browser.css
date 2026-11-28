@@ -15,13 +15,12 @@
 .mote-conversation-browser__heading > strong { flex: 1; min-width: 0; color: var(--text); font-size: var(--fs-body); font-weight: 550; overflow-wrap: anywhere; }
 .mote-conversation-browser__heading > button { flex: none; }
 .mote-conversation-browser__reading { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.mote-conversation-browser__choice > [data-mote-member] { display: contents; }
 .mote-session-conversation { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.mote-session-conversation__scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; padding: var(--sp-4); }
-.mote-session-conversation__content, .mote-session-conversation__footer { min-width: 0; display: grid; gap: var(--sp-3); }
-.mote-session-conversation__footer > details { min-width: 0; color: var(--text-3); font-size: var(--fs-meta); }
-.mote-session-conversation__footer > details > summary { cursor: pointer; padding-block: var(--sp-1); }
-.mote-session-conversation__footer > details > code { overflow-wrap: anywhere; }
-.mote-session-conversation__latest { position: absolute; inset-block-end: var(--sp-3); inset-inline-end: var(--sp-3); z-index: 2; max-width: calc(100% - 24px); }
+.mote-session-conversation > .activity-feed-frame { flex: 1; }
+.mote-session-source { min-width: 0; color: var(--text-3); font-size: var(--fs-meta); }
+.mote-session-source > summary { cursor: pointer; }
+.mote-session-source > code { overflow-wrap: anywhere; }
 .mote-conversation-browser__list > p { margin: var(--sp-2) var(--sp-3) var(--sp-3); font-size: var(--fs-meta); color: var(--text-3); line-height: 1.5; }
 .mote-conversation-browser__list > .mote-chat-actions { margin-top: var(--sp-3); }
 .mote-conversation-browser__locations { flex: none; position: relative; color: var(--text-3); font-size: var(--fs-meta); }
@@ -31,7 +30,6 @@
 
 .mote-threads__members > .mote-cooperation--threads { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
-.mote-session-conversation__footer { margin-top: var(--sp-3); }
 .mote-work-event__sources { list-style: none; margin: 0; padding: 0; }
 .mote-work-event__sources > li { --focus-creation-depth: 1; }
 .mote-conversation-browser__list .focus-task-list__trailing, .mote-work-event__summary--focus .focus-task-list__trailing { color: var(--text-3); font-size: var(--fs-micro); }
@@ -64,15 +62,15 @@
   padding-block: var(--sp-1);
 }
 .mote-conversation-browser[data-list-first] .focus-task-list__mark:empty { display: none; }
-.mote-conversation-browser[data-list-first] .focus-task-list__line {
+.mote-conversation-browser[data-list-first] .focus-task-list__line:has(> .focus-task-list__mark:empty) {
   grid-template-columns: minmax(26px, max-content) minmax(0, 1fr) auto;
   column-gap: 9px;
 }
-.mote-conversation-browser[data-list-first] .focus-task-list__copy {
+.mote-conversation-browser[data-list-first] .focus-task-list__mark:empty + .focus-task-list__copy {
   display: grid;
   gap: 3px;
 }
-.mote-conversation-browser[data-list-first] .focus-task-list__title {
+.mote-conversation-browser[data-list-first] .focus-task-list__mark:empty + .focus-task-list__copy .focus-task-list__title {
   font-size: var(--fs-body);
   font-weight: 570;
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { initFollowState, onContentChange, onScroll, type ContentSignature, type ScrollGeometry } from './activity-autoscroll.js'
-import { markProgrammaticReadingScroll, observeReadingScroll } from './reading-scroll.js'
+import { clearSelectionForReadingNavigation, markProgrammaticReadingScroll, observeReadingScroll } from './reading-scroll.js'
 import { conversationReadingAnchor, restoreConversationAnchor } from './conversation-reading-anchor.js'
 import type { ConversationReadingGeometry } from './conversation-body-work.js'
 
@@ -53,14 +53,10 @@ export function useConversationReadingPosition(identity: string, active: boolean
   }, [rawGeometry, readingHeight, syncPosition])
   const detach = useCallback(() => { state.current = { ...state.current, following: false }; capture(); syncPosition(); save() }, [capture, syncPosition, save])
   const latest = useCallback(() => {
-    const node = viewport.current, selection = node?.ownerDocument.defaultView?.getSelection()
-    if (node && selected() && selection?.rangeCount) {
-      const range = selection.getRangeAt(0)
-      if (!node.contains(range.startContainer) || !node.contains(range.endContainer)) return false
-      selection.removeAllRanges()
-    }
+    const node = viewport.current
+    if (node && !clearSelectionForReadingNavigation(node)) return false
     anchor.current = null; state.current = { ...state.current, following: true }; pin(); save(); return true
-  }, [pin, selected, save])
+  }, [pin, save])
   const readingGeometry = useMemo<ConversationReadingGeometry>(() => ({ viewport: () => viewport.current, content: () => content.current,
     following: () => state.current.following && !selected(), pinToBottom: pin, captureAnchor: capture, restoreAnchor: restore,
     onLayout: cause => {

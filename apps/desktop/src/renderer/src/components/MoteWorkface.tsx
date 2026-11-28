@@ -30,7 +30,7 @@ import { MotePageNavigation } from './MotePageNavigation'
 import { MoteCalendar } from './MoteCalendar'
 import { MoteStartupStatus } from './MoteStartupStatus'
 import { moteEntryDraftKey, useMoteHeldEntryInput } from '../lib/mote-entry-hold'
-import { MotePeriodConversation, MoteOriginalConversation } from '@agentmux/client-ui/components/MoteConversationThreads'
+import { DesktopMotePeriodConversation, MoteSessionConversation } from './MoteSessionConversation'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import { sameMoteDefaultConversation, sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { api } from '../lib/api'
@@ -440,12 +440,12 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       {scope && entry === 'welcome' ? <MoteConversationStart scope={scope} active={visible} mode={currentLocal.start ? 'new' : 'start'} automatic={currentLocal.rollover}
         held={!currentLocal.start ? entryHold.held : null} onHeldSettled={entryHold.settle}
         onConfigure={openSettings} onOpenMain={openMain} onOpenCreated={created => { showThread(created) }} onOpenPeriod={period => setLocal(previous => ({ ...previous, owner, period, periodOriginal: false }))} /> : null}
-      {scope && section === 'discussion' && currentLocal.period && !showOriginal ? <div className="mote-workface__period"><Button type="button" onClick={() => setLocal(previous => {
+      {scope && section === 'discussion' && currentLocal.period && !showOriginal ? <div className="mote-workface__period" data-original-reading={currentLocal.periodOriginal || undefined}><Button type="button" onClick={() => setLocal(previous => {
         if (previous.periodOriginal) return { ...previous, periodOriginal: false }
         const { period, periodOriginal, ...rest } = previous; return rest
       })}>{currentLocal.periodOriginal ? '← 返回这段历史' : '← 返回对话'}</Button>
-        {currentLocal.periodOriginal ? <MoteOriginalConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} />
-          : <MotePeriodConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} onOpenOriginal={() => setLocal(previous => ({ ...previous, periodOriginal: true }))} />}</div> : null}
+        {currentLocal.periodOriginal ? <MoteSessionConversation hostId={currentLocal.period.reference.hostId} agentSessionId={currentLocal.period.reference.sessionId} identity="mote-workface-history" active={visible} originalSessionName={scope.topic.title} />
+          : <DesktopMotePeriodConversation source={currentLocal.period} visible={visible} name={scope.topic.title} onOpenOriginal={() => setLocal(previous => ({ ...previous, periodOriginal: true }))} />}</div> : null}
       {scope ? <MoteThreadsPanel key={owner} scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} view={threadView} externalKind={externalKind} counts={currentThreads.counts} onViewChange={showThreads} onSelectCategory={(view, kind) => { if (view === threadView && (!kind || kind === externalKind)) return; if (kind) showExternalKind(kind); showThreads(view) }} onCount={reportCount} onSelect={showThread} onOpenDiscussion={showDiscussion} onOpenOriginal={openOriginalWork}
         onOpenProject={next => openOriginalWork(next, 'workbench')} /> : null}
       {scope && section === 'discussion' && !showOriginal && !currentMain && main?.current ? <p role="status" className="mote-conversation__issue">原主对话的角色或位置尚未确认，原身份、工作和输入仍保留。<Button type="button" onClick={dialogue?.refresh}>重新核对</Button><Button type="button" onClick={() => showThreads()}>查看 Threads</Button></p> : null}

@@ -61,6 +61,11 @@
 .mote-main-history__title { display: inline-flex; align-items: center; gap: var(--sp-2); margin: 0; font-size: var(--fs-body); font-weight: 600; outline: none; }
 .mote-main-history__body { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3) var(--sp-4); overscroll-behavior: contain; }
 .mote-main-history__body[hidden] { display: none; }
+.mote-main-history__body:is([data-original-reading], :has([data-shared-range-activity])),
+.mote-workface__period:is([data-original-reading], :has([data-shared-range-activity])) { display: flex; flex-direction: column; overflow: hidden; }
+.mote-workface__period:is([data-original-reading], :has([data-shared-range-activity])) > button { align-self: flex-start; }
+[data-shared-range-activity].mote-conversation__earlier { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+[data-shared-range-activity] > .activity-feed-frame { flex: 1; }
 .mote-main-history__body .mote-start-history > footer { display: flex; justify-content: flex-end; margin-block-start: var(--sp-2); border-top: 1px solid var(--line-soft); }
 .mote-main-history__reader-actions { flex-wrap: wrap; }
 /* Shared non-modal popover: the native overlay projection sees its open dialog role and state. */

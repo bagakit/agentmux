@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryPage, AgentSessionHistorySource } from '@agentmux/core'
-import { useConversationView, type ConversationReadProgress, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
+import { useConversationView, type BoundedConversationReading, type ConversationReadProgress, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
 import { conversationDirectionCursor, createConversationDirectionProgress } from '@agentmux/client-ui/use-conversation-read-ahead'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { CONVERSATION_MAX_WINDOW_RECORDS, type ConversationItemRef, type ConversationReadOptions, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
@@ -17,6 +17,7 @@ export type ConversationReading = {
   /** A live Run fences the window; a retired Session needs no invented Run. */
   identity: string
   enabled: boolean
+  range?: BoundedConversationReading
   opened?: boolean
   onClose?: (() => void) | undefined
   readCaptured?: boolean
@@ -75,7 +76,15 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const [directionProgress] = useState(createConversationDirectionProgress)
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
-  const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
+  const range = reading?.range
+  const rangeSnapshot = range?.snapshot ?? null
+  const pendingRange = range?.pending
+  const pendingRangeProjection = useMemo(() => pendingRange ? projectConversationWindow(pendingRange.snapshot) : null, [pendingRange])
+  const admitRange = () => {
+    if (reading?.enabled && pendingRange && pendingRangeProjection && beforeCommit(pendingRangeProjection, rangeSnapshot ? 'newer' : 'seed')) pendingRange.accept()
+  }
+  useLayoutEffect(admitRange, [reading?.enabled, pendingRange])
+  const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true && !range, {
     processDetails: 'outline', retainLatest: true,
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep
@@ -111,6 +120,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     }
   })
   const projection = view.snapshot ? projectConversationWindow(view.snapshot) : null
+  const rangeProjection = useMemo(() => rangeSnapshot ? projectConversationWindow(rangeSnapshot) : null, [rangeSnapshot])
   const page = projection?.historyPage ?? null
   // Headers retain the original position and time even when their unread body
   // is absent from the complete-record compatibility projection.
@@ -232,7 +242,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
   const previousRecord = nativeMetadata[boundaryIndex - 1]
-  return { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
+  const session = { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
     captured: projection?.captured.items ?? null, capturedLoading: view.loading, capturedHasMore: view.hasMore,
     workingTurnId: acceptedBinding.current.key === key ? reading?.workingTurnId : undefined,
     readCapturedEarlier: readEarlier,
@@ -243,6 +253,11 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       recordedAt: previousRecord?.completedAt ?? previousRecord?.startedAt } : null,
     canOpenFreshCurrent, currentOutside, newerOutside: currentOutside, hasNewer: view.hasNewer, hasMore: view.hasMore,
     windowFullDirection, readEarlier, readNewer: () => { cancelCoverage(); void navigate('newer') },
+    refreshOriginal: () => {
+      cancelCoverage()
+      if (error || view.observationError) void view.retry()
+      else { intent.current = 'live'; void view.returnToLatest() }
+    },
     canReadDirection, prepareDirection, cancelCoverage,
     retryLabel: expiredHistorical ? 'Read current records' : 'Retry',
     retry: () => {
@@ -263,4 +278,13 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       void (!retainedLatest && error && (!staleWindow || previousSource || bindingChanged) ? view.refresh() : view.returnToLatest())
     },
     showCurrentSource: () => selectSource(currentSource), showPreviousSource: () => selectSource(handleSource(reading?.nativeSourceFacts?.nativeConfirmation?.previousNativeHandle)) }
+  if (!range) return session
+  // Activity presents the range Reader's accepted frame while its live view stays inactive.
+  return { ...session, snapshot: range.snapshot, projection: rangeProjection, page: rangeProjection?.historyPage ?? null,
+    captured: rangeProjection?.captured.items ?? null, capturedSnapshot: rangeProjection?.captured,
+    readActivity: { sourceRead: null, loading: range.loading }, loading: range.loading, issueLoading: range.loading,
+    error: range.issue, issue: range.issue ? { kind: 'read' as const, message: range.issue } : null,
+    held: Boolean(pendingRange), hasNewer: Boolean(range.snapshot && range.hasMore),
+    showLatestAutomatically: admitRange, showCurrent: admitRange, readNewer: () => { void range.read() }, retry: () => { void range.read() },
+    readProcessDetail: range.readProcessDetail }
 }

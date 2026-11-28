@@ -8,7 +8,7 @@ import type { ConversationPresentationController } from '@agentmux/client-ui/use
 import { type AgentConversationRecord, type ConversationItemRef } from '@agentmux/core/conversation'
 import { projectConversationWindow, type ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { conversationReadSourceKey, unreadSubmissionReadSource } from '@agentmux/client-ui/conversation-sources'
-import { observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import { clearSelectionForReadingNavigation, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
@@ -340,7 +340,7 @@ export function ActivityView({
     page.agentSessionId === nativeHistoryPage.agentSessionId && page.sourceHostId === nativeHistoryPage.sourceHostId &&
     page.source.providerId === nativeHistoryPage.source.providerId && page.source.nativeSessionId === nativeHistoryPage.source.nativeSessionId)
   const suppliedAnswerContext = recentNativePage && sameQuestionSource(recentNativePage) ? recentNativePage : null
-  const needsCurrentAnswers = readingActive && (readingWindow.historical || readingWindow.held) && !suppliedAnswerContext &&
+  const needsCurrentAnswers = readingActive && !conversationReading?.range && (readingWindow.historical || readingWindow.held) && !suppliedAnswerContext &&
     nativeHistoryPage?.items.some(item => item.questionRequest !== undefined) === true
   const answers = useConversationView(conversationReading?.port ?? api.conversation, conversationReading?.reference, needsCurrentAnswers,
     { identity: JSON.stringify([conversationReading?.identity, 'question-answer-context']) })
@@ -551,6 +551,7 @@ export function ActivityView({
     const target = Math.max(0, scrollHeight - clientHeight)
     if (el.scrollTop !== target) el.scrollTop = target
     markProgrammaticReadingScroll(el)
+    followRef.current = { ...followRef.current, lastScrollTop: el.scrollTop }
     const geometry = { scrollTop: el.scrollTop, scrollHeight, clientHeight }
     setAtLoadedTail(isAtReadingTail(geometry))
     return geometry
@@ -969,8 +970,9 @@ export function ActivityView({
     : Boolean(readingWindow.hasMore || readingWindow.automaticReadError)
   const hasNewer = emptyInterruption ? !readingWindow.loading && readingWindow.canReadDirection('newer') : readingWindow.hasNewer
   // Reading navigation belongs to the message flow; the ruler keeps temporal facts only.
+  const canRefreshOriginal = conversationReading?.opened && !conversationReading.range
   const readingEntry = conversationReading && (hasEarlier || hasNewer ||
-    conversationReading.opened && conversationReading.onClose || readingAction || conversationReading.nativeSourceFacts?.nativeConfirmation) ? (
+    canRefreshOriginal || conversationReading.opened && conversationReading.onClose || readingAction || conversationReading.nativeSourceFacts?.nativeConfirmation) ? (
     <div ref={earlierRef} className="activity-feed__reading" data-conversation-reading={readingWindow.historical ? 'earlier' : 'current'}>
       <div className="activity-feed__reading-entry">
         <ConversationDirectionActions progress={directionProgress} hasEarlier={hasEarlier}
@@ -984,6 +986,9 @@ export function ActivityView({
           <button type="button" className="activity-feed__reading-action" disabled={!conversationReading.enabled}
             onClick={() => { readAhead.cancel(); readingWindow.showPreviousSource() }}>Previous source</button>
         </> : null}
+        {canRefreshOriginal ? <button type="button" className="activity-feed__reading-action"
+          disabled={readingWindow.loading || !readingEnabled}
+          onClick={() => { readAhead.cancel(); readingWindow.refreshOriginal() }}>重读原对话</button> : null}
         {conversationReading.opened && conversationReading.onClose ? <button ref={returnRef} type="button"
           className="activity-feed__reading-action" aria-label={`Return to ${conversationReading.returnLabel ?? 'Activity'}`}
           onClick={conversationReading.onClose}><ThemeNavigationBackIcon size={12} aria-hidden="true" />Return</button> : null}
@@ -1024,7 +1029,7 @@ export function ActivityView({
       {needsReturnToLatest ? <ConversationLatestButton className="activity-feed__jump" data-conversation-current-entry
         label={currentActionLabel} disabled={!readingEnabled}
         title={readingWindow.held ? '原阅读位置和选区已保留，取消选择或移开当前阅读位置后可滚动到最新' : currentActionLabel}
-        onClick={returnToLatest} /> : null}
+        onClick={() => { if (feedEl && clearSelectionForReadingNavigation(feedEl)) returnToLatest() }} /> : null}
     </div>
   ) : null
 
@@ -1081,10 +1086,10 @@ export function ActivityView({
     if (!initialReading && !emptyInterruption) {
       if (capability === 'unavailable') emptyBody = <div className="activity-feed__empty">This executor does not provide structured activity. Terminal remains available.</div>
       else if (!showEmptyState(displayState, items)) emptyBody = <WorkingIndicator active={activitySemantic === 'active'} />
-      else if ((!readPending || hasAcceptedFrame) && !readingWindow.error) emptyBody = <div className="activity-feed__empty">No structured activity yet. Terminal remains available.</div>
+      else if ((!readPending || hasAcceptedFrame) && !readingWindow.error) emptyBody = <div className="activity-feed__empty">{conversationReading?.opened ? '此读取范围尚无对话记录。' : 'No structured activity yet. Terminal remains available.'}</div>
     }
     return renderSurface(findTrigger => (
-      <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+      <div className="activity-feed" role="region" tabIndex={0} aria-label="对话消息" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
         {moteMainService ? null : readingNotice}
         <ConversationCoverage coverage={conversationCoverage} summary={savedInputIssue ? coverageSummary : undefined} onLocate={revealLoadedRecord}>{coverageDetail}</ConversationCoverage>
@@ -1157,7 +1162,7 @@ export function ActivityView({
 
   return renderSurface(findTrigger => {
     const tools = <>{collapseTraces}{findTrigger}{renderReadingTools?.(readingEnabled, revealLoadedRecord)}</>
-    return <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+    return <div className="activity-feed" role="region" tabIndex={0} aria-label="对话消息" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
       {moteMainService ? null : readingNotice}
       {fileReferenceNotice}

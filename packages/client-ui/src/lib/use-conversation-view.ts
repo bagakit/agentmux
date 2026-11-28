@@ -18,13 +18,22 @@ export type ConversationViewClient = Pick<AgentMuxClient, 'readAgentConversation
 export type { OpenConversationGroup } from './read-conversation-group.js'
 export type ConversationViewOperation = 'latest' | 'older' | 'newer' | 'changes' | 'resume' | 'reopen'
 export type { ConversationProcessDetailReader } from './read-conversation-process-detail.js'
+export type BoundedConversationReading = {
+  snapshot: ConversationWindowSnapshot | null
+  pending: { snapshot: ConversationWindowSnapshot; accept(): void } | null
+  loading: boolean
+  issue: string | null
+  hasMore: boolean
+  read(): Promise<void>
+  readProcessDetail: ConversationProcessDetailReader
+}
 type Operation = ConversationViewOperation
 export type ConversationSourceRead = { reference: ConversationRef; nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']> }
 /** Hosts may render an operation's progress in its control without republishing the whole view. */
 export type ConversationReadProgress = (sourceRead: ConversationSourceRead | null) => (() => void) | undefined
 type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
-type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean }
+type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean; directional?: boolean | undefined }
 type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; directional?: boolean; yieldLiveSource?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
 } }
@@ -160,14 +169,15 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const heldReason = useRef(options.heldReason); heldReason.current = options.heldReason
   const diagnostics = useRef(options.diagnostics); diagnostics.current = options.diagnostics
   const operation = useRef<(kind: Operation, selection?: Selection, recoverObservation?: boolean, readOptions?: ViewReadOptions) => Promise<void>>(async () => {})
-  const retryOperation = useRef<{ client: ConversationViewClient | null; key: string; kind: Operation; selection: Selection }>({ client, key, kind: 'latest', selection: {} })
+  const retryOperation = useRef<ReadIntent & { client: ConversationViewClient | null; key: string }>({ client, key, kind: 'latest', selection: {} })
   const nextActiveRead = useRef<(ReadIntent & { client: ConversationViewClient; key: string }) | null>(null)
   const readExplicitly = useCallback((intent: ReadIntent, afterActivation?: boolean) => {
     if (afterActivation && client && !committed.current.active) {
       nextActiveRead.current = { client, key, ...intent }
       return Promise.resolve()
     }
-    return operation.current(intent.kind, intent.selection, intent.recoverObservation, { explicit: afterActivation === true })
+    return operation.current(intent.kind, intent.selection, intent.recoverObservation,
+      { explicit: afterActivation === true, directional: intent.directional === true })
   }, [client, key])
 
   useEffect(() => {
@@ -732,7 +742,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // retry intent with another replay of that same unavailable coverage.
           if (sourceError && !(readOptions.directional && prior?.window.navigation.available) && kind !== 'resume' && (!liveSource || complete.coverage.some(coverage =>
             conversationSourceKey(coverage.source) === conversationSourceKey(liveSource) && coverage.current === 'unavailable')))
-            retryOperation.current = { client, key, kind, selection }
+            retryOperation.current = { client, key, kind, selection, directional: readOptions.directional }
           setState(value => {
             // The exact full-window recovery resolves its relative base failure.
             const recoveredBase = kind === 'resume' && (value.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_BASE_MISMATCH'
@@ -763,7 +773,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           note({ phase: 'read-failed', attemptId: attempt.id, operation: kind, reason: diagnosticErrorReason(error) })
           flush('failure')
           releaseComplete()
-          retryOperation.current = { client, key, kind, selection }
+          retryOperation.current = { client, key, kind, selection, directional: readOptions.directional }
           setState(value => ({ ...value, error: errorOf(error), errorOperation: kind }))
           const code = (error as { code?: string })?.code
           if (code === 'AGENT_CONVERSATION_BASE_MISMATCH') retryOperation.current = { client, key, kind: 'resume', selection: {} }
@@ -813,7 +823,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
     // A user returning to the Reader can explicitly replace its usual resume with the original failed request.
     const explicit = nextActiveRead.current
     nextActiveRead.current = null
-    if (explicit?.client === client && explicit.key === key) void read(explicit.kind, explicit.selection, explicit.recoverObservation, { explicit: true })
+    if (explicit?.client === client && explicit.key === key) void read(explicit.kind, explicit.selection, explicit.recoverObservation,
+      { explicit: true, directional: explicit.directional === true })
     else void read(parked ? 'resume' : 'latest')
     return () => {
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
@@ -900,7 +911,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const intent: ReadIntent = (snapshot || !options?.afterActivation) && recoverObservation && !value.error && !value.sourceError
       ? { kind: 'resume' }
       : retryOperation.current
-    return readExplicitly({ kind: intent.kind, selection: intent.selection, recoverObservation }, options?.afterActivation)
+    return readExplicitly({ ...intent, recoverObservation }, options?.afterActivation)
   }, [readExplicitly])
   const acceptHeld = useCallback(() => {
     const current = owner.current
