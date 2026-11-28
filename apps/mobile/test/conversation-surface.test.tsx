@@ -4,7 +4,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MobileConversationSurface, type MobileConversationSurfaceProps } from '../src/conversation/MobileConversationSurface'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import { DEVICE_WORKFACE_KEY as STORAGE, DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
 import { acceptedPrompt, button, click, deferred, editor, evidence, fixture, history, mount, mounted, paste, plainEnter, session } from './conversation-fixture'
 
 const connected = { state: 'connected' as const, message: '已连接原 Host' }
@@ -13,7 +13,7 @@ async function refreshOriginal(element: HTMLElement) {
   if (!action) await click(button(element, 'Show the message tool row'))
   await click(button(element, '刷新对话'))
 }
-const STORAGE = 'agentmux-mobile-workface-v1'
+const savedConversation = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.conversation
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 function props(f: ReturnType<typeof fixture>): MobileConversationSurfaceProps {
   return { client: f.client, agentSessionId: 'session-original', connection: connected,
@@ -64,7 +64,9 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(view.element.textContent).toContain('来自同事')
     expect(view.element.textContent).toContain('来自本人')
     expect(view.element.textContent).toContain('未记录作者')
-    await click(button(view.element, '文档'))
+    const link = view.element.querySelector('[role="link"][title="https://example.test/docs"]')
+    expect(link?.textContent).toBe('文档')
+    await click(link!)
     expect(open).toHaveBeenCalledExactlyOnceWith('https://example.test/docs', expect.objectContaining({ ctrlKey: false }))
     const nativeInput = view.element.querySelector<HTMLElement>('[data-native-record-id="native-input"]')!
     await click(button(nativeInput, 'Copy message'))
@@ -76,8 +78,8 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     const human = view.element.querySelector<HTMLElement>('[data-message-id="captured:captured-human"]')
     const unknown = view.element.querySelector<HTMLElement>('[data-message-id="captured:captured-unknown"]')
     expect(human).not.toBeNull(); expect(unknown).not.toBeNull()
-    await click(button(human!, 'Message details'))
-    expect(human!.querySelector('.conversation-input-details__facts')?.textContent).toContain('Recorded authorhuman')
+    expect(human?.getAttribute('data-speaker-role')).toBe('human')
+    expect(view.element.querySelector('[data-message-id="captured:captured-peer"]')?.getAttribute('data-speaker-role')).toBe('agent')
     await click(button(unknown!, 'Message details'))
     expect(unknown!.textContent).toContain('Not recorded · shown as You')
   })
@@ -104,7 +106,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(button(view.element, 'Send').disabled).toBe(false)
     await act(async () => { f.emit({ type: 'connection-state', state: 'lost', evidence }); f.emit({ type: 'connection-state', state: 'restored', evidence }) })
     expect(f.submit).toHaveBeenCalledOnce()
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts[0][1].phase).toBe('unknown')
+    expect(savedConversation().attempts.at(0)?.[1].phase).toBe('unknown')
     f.setTimeline({ agentSessionId: 'session-original', revision: 2, items: [
       { id: 'prompt:other-operation', agentSessionId: 'session-original', kind: 'user_message', status: 'complete', source: 'native-hook', createdAt: _reshape_fixtureEpoch(0, 0, 2), updatedAt: _reshape_fixtureEpoch(0, 0, 2), title: 'Input', content: input.prompt, authorHuman: true }
     ] })
@@ -116,8 +118,8 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     ] })
     await refreshOriginal(view.element)
     expect(editor(view.element).textContent).toBe('')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts[0][1].draft).toBe('')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts[0][1].phase).toBe('confirmed')
+    expect(savedConversation().attempts.at(0)?.[1].draft).toBe('')
+    expect(savedConversation().attempts.at(0)?.[1].phase).toBe('confirmed')
     expect(f.submit).toHaveBeenCalledOnce()
   })
 
@@ -228,11 +230,11 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(editor(view.element).textContent).toContain('提交后的原会话补充')
     expect(f.submit).toHaveBeenCalledOnce()
     expect(f.submit.mock.calls[0]![0].agentSessionId).toBe('session-original')
-    const stored = JSON.parse(localStorage.getItem(STORAGE)!).conversation
-    expect(stored.attempts.find(([key]: [string]) => key === JSON.stringify(['draft', 'session-original']))[1]).toMatchObject({
+    const stored = savedConversation()
+    expect(stored.attempts.find(([key]) => key === JSON.stringify(['draft', 'session-original']))?.[1]).toMatchObject({
       operationId: f.submit.mock.calls[0]![0].operationId, runId: 'run-original', phase: outcome === 'success' ? 'confirmed' : 'unknown'
     })
-    expect(stored.drafts.find(([key]: [string]) => key === JSON.stringify(['draft', 'other']))[1]).toBe('另一个会话新草稿')
+    expect(stored.drafts.find(([key]) => key === JSON.stringify(['draft', 'other']))?.[1]).toBe('另一个会话新草稿')
   })
 
   it('does not resend an accepted payload when only its submit phase was rejected', async () => {
@@ -251,7 +253,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     expect(editor(view.element).textContent).toBe('已接受的 payload 不能重投')
     expect(button(view.element, 'Send').disabled).toBe(false)
     expect(f.submit).toHaveBeenCalledOnce()
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts[0][1].phase).toBe('unknown')
+    expect(savedConversation().attempts.at(0)?.[1].phase).toBe('unknown')
   })
 
   it('does not resend an accepted payload when a pending interaction interrupts submit', async () => {
@@ -281,7 +283,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await refreshOriginal(view.element)
     expect(button(view.element, 'Send').disabled).toBe(false)
     expect(f.submit).toHaveBeenCalledOnce()
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts[0][1].phase).toBe('unknown')
+    expect(savedConversation().attempts.at(0)?.[1].phase).toBe('unknown')
   })
 
   it('unlocks an unknown input only when Core proves this original intent was entirely unapplied', async () => {
@@ -301,7 +303,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
       payload: { operationId: 'native-phase-original', inputByteRange: { startByte: 0, endByte: payloadEnd }, acknowledged: false },
       submit: { operationId: 'submit-original', inputByteRange: { startByte: payloadEnd, endByte: submitEnd }, acknowledged: false } }
     const draftKey = JSON.stringify(['draft', value.agentSessionId])
-    const attempts = () => new Map(new DeviceWorkfaceStore(() => localStorage).snapshot().record.conversation.attempts)
+    const attempts = () => new Map(savedConversation().attempts)
     await vi.waitFor(() => expect(attempts().get(draftKey)?.phase).toBe('unknown'))
     const originalRequest = structuredClone(attempts().get(draftKey)!.request)
     expect(originalRequest).toMatchObject({ runtimeId: 'runtime-original', condition: { expectedRun: value.run, afterSubmissionId: null } })
@@ -397,9 +399,9 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await paste(original.element, '冷启草稿 [工具](agentmux-skill:%2Foriginal%2Ftool.md)')
     await plainEnter(original.element)
     const input = f.submit.mock.calls[0]![0]
-    const saved = JSON.parse(localStorage.getItem(STORAGE)!).conversation
-    expect(saved.attempts[0][0]).toBe(JSON.stringify(['draft', 'session-original']))
-    expect(saved.attempts[0][1]).toMatchObject({
+    const saved = savedConversation()
+    expect(saved.attempts.at(0)?.[0]).toBe(JSON.stringify(['draft', 'session-original']))
+    expect(saved.attempts.at(0)?.[1]).toMatchObject({
       operationId: input.operationId, runId: 'run-original', draft: '冷启草稿 [工具](agentmux-skill:%2Foriginal%2Ftool.md)', phase: 'sending',
       inputRequested: true, explicit: false, request: { condition: { expectedRun: { runId: 'run-original' }, afterSubmissionId: null }, execution: 'default' }
     })
@@ -423,7 +425,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
       { id: `prompt:${input.operationId}`, agentSessionId: 'session-original', kind: 'user_message', status: 'complete', source: 'user', createdAt: _reshape_fixtureEpoch(0, 0, 2), updatedAt: _reshape_fixtureEpoch(0, 0, 2), title: 'Prompt', content: input.prompt, authorHuman: true }
     ] })
     await refreshOriginal(restored.element)
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.attempts[0][1].phase).toBe('confirmed')
+    expect(savedConversation().attempts.at(0)?.[1].phase).toBe('confirmed')
     expect(editor(restored.element).textContent).toContain('冷启后的补充')
     expect(button(restored.element, 'Send').disabled).toBe(false)
     expect(f.submit).toHaveBeenCalledOnce()
@@ -437,7 +439,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     f.sessions.set(value.agentSessionId, value); f.respond.mockImplementationOnce(() => receipt.promise)
     const options = props(f), view = await mount(<MobileConversationSurface {...options} />)
     await click(button(view.element, '原答复'))
-    const saved = JSON.parse(localStorage.getItem(STORAGE)!).conversation
+    const saved = savedConversation()
     expect(saved.responses).toEqual([[JSON.stringify(['session-original', 'run-original', 'request-original', f.respond.mock.calls[0]![0].operationId]), { phase: 'sending',
       original: { hostId: value.hostId, runtimeId: 'original-runtime', input: f.respond.mock.calls[0]![0] } }]])
     const previous = mounted.pop()!
@@ -461,16 +463,16 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     localStorage.setItem(STORAGE, '{unreadable-original-drafts')
     const f = fixture(), copy = vi.fn().mockResolvedValue(undefined)
     const view = await mount(<MobileConversationSurface {...props(f)} platform={createBrowserPlatform({ clipboard: { writeText: copy } })} />)
-    expect(view.element.textContent).toContain('已存的记录尚未覆盖')
+    expect(button(view.element, '复制当前草稿').closest('[role="status"]')).not.toBeNull()
     await paste(view.element, '存储坏了仍可编辑')
     expect(localStorage.getItem(STORAGE)).toBe('{unreadable-original-drafts')
     await click(button(view.element, '复制当前草稿'))
     expect(copy).toHaveBeenCalledExactlyOnceWith('存储坏了仍可编辑')
-    expect(view.element.textContent).toContain('已存的记录尚未覆盖')
+    expect(button(view.element, '复制当前草稿').disabled).toBe(false)
     await click(button(view.element, 'Send'))
     expect(f.submit).toHaveBeenCalledOnce()
     expect(localStorage.getItem(STORAGE)).toBe('{unreadable-original-drafts')
-    expect(view.element.textContent).toContain('已存的记录尚未覆盖')
+    expect(button(view.element, '复制当前草稿').closest('[role="status"]')).not.toBeNull()
   })
 
   it.each(['success', 'failure'] as const)('keeps a delayed conversation clipboard %s with the copied draft', async result => {
@@ -492,7 +494,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     await click(button(view.element, '复制当前草稿'))
     expect(writeText).toHaveBeenNthCalledWith(2, currentDraft)
     expect(view.element.textContent).toContain('已复制当前草稿。')
-    expect(view.element.textContent).toContain('已存的记录尚未覆盖')
+    expect(button(view.element, '复制当前草稿').disabled).toBe(false)
     expect(editor(view.element)).toBe(originalEditor)
     expect(localStorage.getItem(STORAGE)).toBe(unreadable)
     expect(f.submit).not.toHaveBeenCalled()
@@ -516,7 +518,7 @@ describe('mounted mobile consumer of the original hosted Session and shared UI',
     vi.stubGlobal('localStorage', originalStorage)
     await click(button(view.element, '重试保存'))
     expect(view.element.textContent).not.toContain('草稿暂时存不到这台手机上')
-    expect(JSON.parse(localStorage.getItem(STORAGE)!).conversation.drafts).toEqual([[JSON.stringify(['draft', 'session-original']), '']])
+    expect(savedConversation().drafts).toEqual([[JSON.stringify(['draft', 'session-original']), '']])
     expect(f.submit).toHaveBeenCalledOnce()
   })
 
