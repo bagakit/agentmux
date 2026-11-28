@@ -155,10 +155,19 @@ it('changing the content of a fixed presentation slot does not recheck unchanged
 })
 
 it('a held source failure remains an operation service error while displayed coverage stays with its accepted body', async () => {
-  const x = await fixture(), accepted = x.view().snapshot!
+  const x = await fixture()
+  // Until both cuts and the watch are settled, changes() may only join the opening captured page.
+  await wait(() => {
+    const state = x.view().inspect()
+    expect(state).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true, binding: false } })
+    expect(state.snapshot!.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(expect.arrayContaining(['captured', 'native']))
+  })
+  const accepted = x.view().snapshot!, before = x.f.nativeChanges.mock.calls.length
+  const failure = new AgentMuxError('Exact native read temporarily unavailable.', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
   x.hold(true)
-  x.f.nativeChanges.mockRejectedValueOnce(new AgentMuxError('Exact native read temporarily unavailable.', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
+  x.f.nativeChanges.mockRejectedValueOnce(failure)
   await act(async () => { await x.view().changes() })
+  expect(x.f.nativeChanges.mock.settledResults[before]).toEqual({ type: 'rejected', value: failure })
   expect(x.view().held).toBe(true); expect(x.view().snapshot).toBe(accepted)
   expect(x.view().snapshot!.coverage).toEqual(accepted.coverage)
   expect(x.view().error, 'An accurately failed current read needs a service action even while its frame is held').toBeTruthy()
