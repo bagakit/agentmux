@@ -134,7 +134,9 @@
     "workflow-reviewer-selection": "apps/desktop/test/goal-workflow-settings.test.tsx",
     "workflow-delivery-review": "apps/desktop/test/goal-plan-delivery-workflow.test.tsx",
     "a2a-pending-sent-receipt": "apps/desktop/test/mailbox-a2a.test.tsx",
-    "recall-history-receipt": "apps/desktop/test/note-file-session.test.ts"
+    "recall-history-receipt": "apps/desktop/test/note-file-session.test.ts",
+    "run-service-membership": "apps/desktop/test/run-service-projection.test.ts",
+    "terminal-viewport-cost": "apps/desktop/scripts/verify-terminal-render-visibility.mjs"
   },
   "coverage": {
     "performance": [
@@ -198,7 +200,9 @@
       "recall-version-excerpts",
       "workflow-reviewer-selection",
       "a2a-pending-sent-receipt",
-      "recall-history-receipt"
+      "recall-history-receipt",
+      "run-service-membership",
+      "terminal-viewport-cost"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -298,7 +302,10 @@
       "recall-version-history",
       "workflow-delivery-review",
       "a2a-pending-sent-receipt",
-      "recall-history-receipt"
+      "recall-history-receipt",
+      "run-service-membership",
+      "terminal-viewport-cost",
+      "retained-session-notification-cost"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -313,5 +320,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "7aaddbb567e4252e024359902bebc53c657d02298428538bdbcd4075da393105"
+  "revision": "2cc0febfdc31fbdc40b08185902392ff08bca5836f655e0c1fcaa9498d6ca337"
 }
