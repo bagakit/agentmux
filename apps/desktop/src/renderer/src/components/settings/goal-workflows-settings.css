@@ -11,6 +11,10 @@
 .goal-workflow-row :is(input, select) { width: 100%; min-width: 0; }
 .goal-workflow-row input.goal-workflow-identity { font: var(--fs-meta)/1.4 var(--font-mono); }
 .goal-workflow-row--number :is(input, select) { max-width: 6rem; justify-self: end; }
+.goal-workflow-row .selection-field { min-width: 0; width: 100%; max-width: none; }
+.goal-workflow-details > summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-meta); }
+.goal-workflow-details > summary:hover { color: var(--text); }
+.goal-workflow-details .goal-workflow-row { margin-top: var(--sp-3); }
 @media (max-width: 620px) {
   .goal-workflow-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
   .goal-workflow-row--number { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 6rem); gap: var(--sp-3); }
