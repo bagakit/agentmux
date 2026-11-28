@@ -33,6 +33,7 @@ type LaneReceipt = { latestConfirmed: ToolkitConfirmedResult | null; admission: 
   preparationPending?: true; releasedLaunches?: ToolkitAdmission[]; manualStartRequired?: boolean }
 type Receipt = LaneReceipt & { display?: LaneReceipt }
 type PendingLaunchAction = { kind: 'cancel' | 'release'; signal: AbortSignal }
+type Startup = { revision: string; running: boolean; again: boolean; observeOnly: boolean }
 // A code unit may cost six JSON bytes; leave room for the fixed owner explanation.
 const message = (error: unknown) => String(error instanceof Error ? error.message : error).slice(0, 512)
 const ref = (execution: Execution) => {
@@ -44,6 +45,7 @@ const ref = (execution: Execution) => {
 export class CustomToolkitOwner {
   private readonly tools = new Map<string, Tool>()
   private autoStartingTools = new Set<string>()
+  private readonly unfinishedLoads = new Map<string, Startup>()
   private loadWork: Promise<void> = Promise.resolve()
   private closed = false
   constructor(private readonly args: { config: ConfigOwner; receipts: Pick<ToolkitReceiptStore, 'read' | 'save'>
@@ -134,38 +136,73 @@ export class CustomToolkitOwner {
   /** Each owner load and inactive-to-active transition admits at most one configured intent. */
   loadConfigured(): Promise<void> {
     if (this.closed) return this.loadWork
-    const enabled = new Set(toolkitTools(this.args.config.current).filter(tool => tool.enabled && tool.autoStart !== false).map(tool => tool.id))
+    const revisions = new Map(toolkitTools(this.args.config.current).filter(tool => tool.enabled && tool.autoStart !== false).map(tool => [tool.id, tool.revision]))
+    const enabled = new Set(revisions.keys())
     const added = [...enabled].filter(id => !this.autoStartingTools.has(id))
     this.autoStartingTools = enabled
-    const work = Promise.all(added.map(async id => {
-      let tool: Tool | undefined
+    for (const [id, load] of this.unfinishedLoads) {
+      if (revisions.get(id) !== load.revision) this.unfinishedLoads.delete(id)
+    }
+    for (const id of added) this.unfinishedLoads.set(id, {
+      revision: revisions.get(id)!, running: false, again: false, observeOnly: false })
+    return this.resumeLoads(added)
+  }
+  /** Restoration advances only incomplete startup checks. It never creates a load cycle. */
+  runtimeRestored(): Promise<void> {
+    return this.resumeLoads([...this.unfinishedLoads.keys()])
+  }
+  private resumeLoads(ids: string[]): Promise<void> {
+    if (this.closed || !ids.length) return this.loadWork
+    const work = ids.map(async id => {
+      const load = this.unfinishedLoads.get(id)!
+      if (load.running) { load.again = true; return }
+      load.running = true
       try {
-        tool = await this.load(id)
-        tool.loadError = null
-        if (tool.error || this.closed) return
-        if (tool.live?.starting) { await tool.live.starting; return }
-        if (tool.admission) {
-          if (!tool.admission.run && tool.admission.definition.mode === 'tui') {
-            await this.observeOriginalExecution(tool)
-            return
-          }
-          await this.observeOriginalExecution(tool)
-          if (tool.admission) return
-        }
-        const { definition } = await this.resolve(tool)
-        if (!definition.enabled || definition.autoStart === false || tool.manualStartRequired || tool.latest?.cancelledPendingLaunch || this.closed) return
-        await this.admit(id, { invocationId: mintObjectId(), expectedRevision: definition.revision,
-          expectedLatestExecutionId: tool.latest?.executionId ?? null }, null, new AbortController().signal)
-      } catch (error) {
-        // A concurrent explicit admission owns its own state, including any unknown outcome.
-        if (tool && !tool.admission && this.configuredIds().has(id)) {
-          tool.loadError = 'Tool startup is unconfirmed: ' + message(error)
-          this.publish(tool)
-        }
-      }
-    })).then(() => {})
-    this.loadWork = Promise.all([this.loadWork, work]).then(() => {})
+        do {
+          load.again = false
+          const waiting = await this.loadTool(id, load)
+          if (this.unfinishedLoads.get(id) !== load) return
+          if (!waiting) { this.unfinishedLoads.delete(id); return }
+        } while (load.again && !this.closed)
+      } finally { load.running = false }
+    })
+    this.loadWork = Promise.all([this.loadWork, ...work]).then(() => {})
     return this.loadWork
+  }
+  private async loadTool(id: string, load: Startup): Promise<'waiting' | void> {
+    const current = () => !this.closed && this.unfinishedLoads.get(id) === load
+    let tool: Tool | undefined
+    let connecting = false
+    try {
+      tool = await this.load(id)
+      if (tool.error || !current()) return
+      tool.loadError = null
+      if (tool.admission) {
+        if (!tool.admission.run && tool.admission.definition.mode === 'tui') load.observeOnly = true
+        await this.observeOriginalExecution(tool)
+        if (tool.admission?.state === 'unknown' && (!tool.live || !tool.admission.run || tool.live.uncertain)) return 'waiting'
+        if (tool.admission) return
+      }
+      if (load.observeOnly || !current()) return
+      const resolved = await this.resolve(tool), { definition } = resolved
+      if (!definition.enabled || definition.autoStart === false || tool.manualStartRequired || tool.latest?.cancelledPendingLaunch || !current()) return
+      // Resolve the connection before admitting a new automatic request. No command
+      // has been submitted if the local Runtime is unavailable at this step.
+      connecting = true
+      const port = await this.args.openRunPort()
+      connecting = false
+      if (!current()) return
+      load.observeOnly = true
+      const result = await this.admit(id, { invocationId: mintObjectId(), expectedRevision: definition.revision,
+        expectedLatestExecutionId: tool.latest?.executionId ?? null }, null, new AbortController().signal, false, { load, port, resolved })
+      if (result.kind === 'script' && result.admission?.state === 'unknown' && !result.admission.run) return 'waiting'
+    } catch (error) {
+      if (tool && current() && !tool.admission) {
+        tool.loadError = 'Tool startup is unconfirmed: ' + message(error)
+        this.publish(tool)
+        if (connecting) return 'waiting'
+      }
+    }
   }
   /** Private launch intent is never part of the public Toolkit execution DTO. */
   private packageEntry(admission: ToolkitAdmission, display: boolean): string | undefined {
@@ -464,7 +501,8 @@ export class CustomToolkitOwner {
       expectedLatestExecutionId: input.sourceExecutionId }, { id: actionId, sourceExecutionId: input.sourceExecutionId,
       expectedAdmissionExecutionId: input.expectedAdmissionExecutionId }, signal)
   }
-  private async admit(id: string, input: ToolkitRunInput, action: NonNullable<ToolkitExecution['action']> | null, signal: AbortSignal, display = false): Promise<ToolkitSnapshot> {
+  private async admit(id: string, input: ToolkitRunInput, action: NonNullable<ToolkitExecution['action']> | null, signal: AbortSignal,
+    display = false, startup?: { load: Startup; port: ToolkitRunPort; resolved: Awaited<ReturnType<CustomToolkitOwner['resolve']>> }): Promise<ToolkitSnapshot> {
     const root = await this.load(id), tool = display ? this.displayTool(root) : root
     const repeated = await this.args.config.inspect(current => {
       const record = this.configurationFrom(current, id)
@@ -504,11 +542,12 @@ export class CustomToolkitOwner {
       return this.current(tool)
     }
     // Filesystem work is outside the configuration commit queue.
-    const resolved = await this.resolve(root)
+    const resolved = startup?.resolved ?? await this.resolve(root)
     let execution: Execution | null = null
     await this.args.config.inspect(current => {
       if (signal.aborted) throw new AgentMuxError('Tool admission cancelled.', 'CONTROL_CANCELLED')
       if (this.closed) throw new AgentMuxError('Toolkit owner is closed.', 'CONTROL_UNAVAILABLE')
+      if (startup && this.unfinishedLoads.get(id) !== startup.load) return
       const record = this.configurationFrom(current, id), definition = resolved.definition
       if (record.revision !== resolved.record.revision) throw new AgentMuxError('Tool configuration changed during package capture.', 'CONFIG_CONFLICT')
       if (definition.revision !== input.expectedRevision) throw new AgentMuxError('Tool configuration changed; inspect it before running.', 'CONFIG_CONFLICT')
@@ -535,6 +574,8 @@ export class CustomToolkitOwner {
       tool.loadError = null
       tool.pendingLaunch = undefined
       execution = this.execution(tool, admission); execution.capture = resolved.capture; tool.live = execution
+      if (startup) execution.port = startup.port
+      else if (!display) this.unfinishedLoads.delete(id)
       const admitted = execution
       // Register the entire admitted work before any durable wait, so disposal cannot return ahead of a late create.
       admitted.starting = Promise.resolve().then(async () => {
@@ -556,7 +597,7 @@ export class CustomToolkitOwner {
   private async start(execution: Execution, retained = false): Promise<void> {
     if (execution.admission.definition.mode === 'tui') return await this.startTui(execution, retained)
     try {
-      execution.port = await this.args.openRunPort()
+      execution.port ??= await this.args.openRunPort()
       if (this.closed) {
         if (retained) this.unknown(execution, 'Owner closed before the original request could be confirmed.')
         else await this.confirm(execution, 'stopped', 'Owner closed before the script started.', null)
@@ -646,7 +687,7 @@ export class CustomToolkitOwner {
   }
   private async startTui(execution: Execution, retained: boolean): Promise<void> {
     try {
-      execution.port = await this.args.openRunPort()
+      execution.port ??= await this.args.openRunPort()
       if (this.closed) {
         this.unknown(execution, 'Owner closed before this TUI creation could be confirmed.')
         return
@@ -717,6 +758,9 @@ export class CustomToolkitOwner {
             execution.uncertain = false; execution.tool.loadError = null; execution.tool.launchSaveError = null
             this.publish(execution.tool)
           }
+          // A manual inspection can also finish the startup check before the next restoration.
+          const load = this.unfinishedLoads.get(execution.tool.id)
+          if (load && !load.running) this.unfinishedLoads.delete(execution.tool.id)
         } while (execution.statusAgain && !this.closed)
         return 'running' as const
       } catch (error) { this.unknown(execution, error) }
@@ -781,6 +825,8 @@ export class CustomToolkitOwner {
       return false
     }
     if (original?.observation.availability === 'retained' && original.observation.runtime && original.run) {
+      const load = !tool.parent && this.unfinishedLoads.get(tool.id)
+      if (load) load.observeOnly = true
       admission.run = { hostId: 'local', runId: original.run.runId }
       await this.save(tool)
       return true

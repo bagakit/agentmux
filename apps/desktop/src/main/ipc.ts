@@ -513,6 +513,13 @@ export async function registerIpc(args: {
     config: configOwner, receiptPath: join(app.getPath('userData'), 'toolkit-receipts.json'),
     enabled: () => resolvePerformancePreferences(configOwner.current).enabled })
   const releaseToolkitConfiguration = configOwner.subscribe(() => toolkit.configurationChanged())
+  const releaseToolkitRuntime = args.runtime.observeCoreEvents(['connection-state', 'connection-observation'], (hostId, event) => {
+    if (hostId === 'local' && (event.type === 'connection-state' || event.type === 'connection-observation') &&
+        event.state === 'restored' && event.observationOrigin?.kind === 'runtime-connection') {
+      // The transport can serve an exact Run before unrelated Session observation completes.
+      void toolkit.runtimeRestored().catch(error => process.stderr.write('Toolkit recovery remains unconfirmed: ' + String(error) + '\n'))
+    }
+  })
   void toolkit.load().catch(error => process.stderr.write('Toolkit loading remains unconfirmed: ' + String(error) + '\n'))
   const files = args.workspaceFiles ?? new WorkspaceFiles((id) => args.runtime.executionHost(id), {
     primaryMoteWorkspace: async () => config.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
@@ -3161,7 +3168,7 @@ export async function registerIpc(args: {
       { owner: 'goal-change-reader', dispose: disposeGoalChanges },
       { owner: 'notebook', dispose: () => { notebookObservation.requests.dispose(); disposeNotebook() } },
       { owner: 'toolkit-ipc', dispose: () => disposeToolkitIpc() },
-      { owner: 'toolkit', dispose: () => { releaseToolkitConfiguration(); return toolkit.dispose() } },
+      { owner: 'toolkit', dispose: () => { releaseToolkitRuntime(); releaseToolkitConfiguration(); return toolkit.dispose() } },
       { owner: 'spatial-links', dispose: () => args.spatialLinks?.unavailable() },
       { owner: 'web-links', dispose: () => args.webLinks?.unavailable() },
       { owner: 'web-files', dispose: () => args.webFiles?.unavailable() },

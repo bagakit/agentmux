@@ -692,8 +692,9 @@ export class ToolkitOwner implements AgentMuxToolkitPort {
     return prepareToolkitConfig(current, next, id => this.custom.guardDelete(id))
   }
   configurationChanged() { this.custom.configurationChanged() }
-  /** Load enabled TUI intents once; passive list/get/watch remain observations. */
+  /** Load enabled tools once; passive list/get/watch remain observations. */
   async load(): Promise<void> { await this.custom.loadConfigured() }
+  async runtimeRestored(): Promise<void> { await this.custom.runtimeRestored() }
   async execute(request: ToolkitRequest, signal: AbortSignal, context?: AgentMuxNameContext): Promise<ToolkitResult> {
     if (request.operation === 'toolkit.list') return { operation: request.operation, tools: [
       { kind: 'metrics', toolId: 'performance', name: 'Performance', readonly: true },
