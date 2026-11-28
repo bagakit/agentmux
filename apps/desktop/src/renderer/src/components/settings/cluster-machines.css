@@ -301,6 +301,7 @@
   .cluster-machine-chevron { transition: none; }
 }
 
+.cluster-mesh-group { padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
 .cluster-discovered-device { display: grid; gap: 8px; }
 .cluster-discovered-device__identity { display: grid; gap: 3px; min-width: 0; }
 .cluster-discovered-device .cluster-machine-path-actions { gap: 8px; }

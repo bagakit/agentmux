@@ -74,17 +74,22 @@ export function MeshPathsPane({ active, hosts, locations, separateRuntimeId, onG
   const actions = <><Button type="button" aria-expanded={editingLocation !== undefined} onClick={() => { const local = hosts.find(host => host.kind === 'local'); if (local) editHost(local.id) }}>My map annotations</Button>
     <SettingsRefreshButton label="Refresh network" reading={busy} onRefresh={refresh} /></>
   const network = issue || !snapshot ? 'Unknown' : { active: 'Active', disabled: 'Disabled', starting: 'Starting', unavailable: 'Unavailable' }[snapshot.apply.state]
-  const connected = !issue && snapshot?.network
-    ? snapshot.network.peers.filter(peer => peer.state === 'connected').length : undefined
+  const currentNetwork = issue ? undefined : snapshot?.network
+  const connected = currentNetwork?.peers.filter(peer => peer.state === 'connected').length
+  const membership = currentNetwork?.membership
+  const memberCount = membership?.members.length ?? 0
   return <section className="mesh-paths-pane" aria-label="Mesh network overview" data-settings-field="mesh-paths">
     <dl className="cluster-network-facts" aria-label="Current network participation">
       <div><dt>Network identity</dt><dd>{separateRuntimeId ? 'Separate Mesh identity' : 'This Mac'}</dd></div>
-      <div><dt>Participation</dt><dd>{network}{!issue && snapshot?.network ? <small title={snapshot.network.networkId ?? undefined}>{snapshot.network.networkId}</small> : null}</dd></div>
-      <div><dt>Connected peers</dt><dd>{connected ?? 'Unobserved'}</dd></div>
+      <div><dt>Participation</dt><dd>{network}{currentNetwork?.networkId ? <small title={currentNetwork.networkId}>{currentNetwork.networkId}</small> : null}</dd></div>
+      <div><dt>Direct neighbors</dt><dd>{connected ?? 'Unobserved'}</dd></div>
       <div><dt>{issue && snapshot ? 'Last confirmed' : 'Observed'}</dt><dd>{snapshot
         ? <time dateTime={new Date(snapshot.observedAt).toISOString()}>{new Date(snapshot.observedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
         : busy ? 'Reading…' : 'Unobserved'}</dd></div>
     </dl>
+    {currentNetwork?.state === 'active' ? <p className="mesh-paths-scope">{membership
+      ? <><strong>{memberCount} signed group {memberCount === 1 ? 'member' : 'members'}.</strong> Open members from Devices when a route is available.</>
+      : <><strong>Manual peer network.</strong> This Mac verifies paths using its saved peer approvals. The map may list other peers.</>}</p> : null}
     {issue ? <div className="mesh-paths-issue" role="status"><strong>Network observation unavailable.</strong><p>{snapshot ? 'Showing the last confirmed network.' : 'Current network state is unknown.'}</p><details><summary>Read details</summary><p>{issue}</p></details></div> : null}
     <div ref={locationEditor} hidden={editingLocation === undefined}>
       <MeshLocationsPanel targets={targets} peerLocations={peerLocations} locations={locations} active={active} editing={editingLocation} onEdit={editLocation} />

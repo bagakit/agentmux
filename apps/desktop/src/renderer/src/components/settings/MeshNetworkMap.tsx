@@ -402,7 +402,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     : reading ? 'Reading Mesh Relay…'
       : snapshot?.network ? 'No Relay peers observed' : 'Mesh Relay observation unavailable'
   const relaySummary = snapshot?.network && hasRelayPeers
-    ? `${model.peers.length} Relay peers · ${model.edges.length} reciprocal link${model.edges.length === 1 ? '' : 's'} · ${model.routes.length} reachable endpoint${model.routes.length === 1 ? '' : 's'}`
+    ? `${model.peers.length} known ${model.peers.length === 1 ? 'peer' : 'peers'} · ${model.edges.length} confirmed link${model.edges.length === 1 ? '' : 's'} · ${model.routes.length} reachable endpoint${model.routes.length === 1 ? '' : 's'}`
     : networkState
   const legend = hasMap ? <span className="mesh-explorer__legend" aria-label="Link styles">
     {hosts.length || devices.length ? <><i className="mesh-explorer__legend-saved" aria-hidden="true" /> Saved connection</> : null}

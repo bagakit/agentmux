@@ -81,6 +81,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
   const remotePeers = discovered.peers.filter(peer => !peer.own)
   const reachablePeers = new Set(discovered.routes.map(route => route.originPeerId))
   const group = matchingMesh?.network?.membership
+  const groupMembers = new Set(group?.members)
   const groupRoutes = new Map<string, typeof discovered.routes>()
   for (const route of discovered.routes) {
     if (!route.endpoint) continue
@@ -103,7 +104,43 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
       setMeshOpening({ routeId: meshRouteId(route), pending: false, issue: cause instanceof Error ? cause.message : String(cause) })
     }
   }
+  const meshDevices = remotePeers.length || meshIssue || mainGroup || separateGroup ? <section className={group ? 'cluster-machine-details cluster-mesh-group' : 'cluster-machine-details'} aria-label={group ? 'Mesh group devices' : 'Discovered Mesh nodes'}>
+    <header className="cluster-machine-detail-heading"><h4>{group ? 'Mesh group devices' : `Discovered on ${matchingMesh?.network?.networkId ?? 'Mesh'}`}</h4>
+      {remotePeers.length ? <Button onClick={() => onNavigate('hosts')}>View in Mesh</Button> : null}
+    </header>
+    {mainGroup || separateGroup ? <small className="field-hint">
+      {matchingMesh?.network?.networkId} · {observeSeparate ? 'Separate Mesh identity' : 'This Mac'}
+    </small> : null}
+    {hasIndependentSources ? <div role="group" aria-label="Mesh observation source">
+      <Button type="button" aria-pressed={!observeSeparate} onClick={() => setMeshSource('original')}>This Mac</Button>
+      <Button type="button" aria-pressed={observeSeparate} onClick={() => setMeshSource('separate')}>Separate Mesh identity</Button>
+    </div> : null}
+    {meshIssue ? <details className="field-hint"><summary>Mesh discovery unavailable</summary>{meshIssue}</details> : null}
+    {group && groupRoutes.size > 0 ? <p className="field-hint">The target device checks your access when you connect.</p> : null}
+    {group && !remotePeers.length ? <p className="field-hint">No other group members.</p> : null}
+    <ul className="cluster-machine-paths">
+      {remotePeers.map(peer => {
+        const routes = groupRoutes.get(peer.id) ?? []
+        const opening = routes.some(route => meshRouteId(route) === meshOpening?.routeId) ? meshOpening : undefined
+        const pathState = !reachablePeers.has(peer.id) ? 'No endpoint path observed' :
+          !group ? 'Endpoint path observed' : routes.length ? 'Route available' : 'Endpoint identity unconfirmed'
+        return <li key={peer.id} className="cluster-machine-path cluster-discovered-device">
+          <div className="cluster-discovered-device__identity">
+            <strong>{meshPeerLabel(peer)}</strong>
+            <small>{groupMembers.has(peer.id) ? 'Group member' : meshPeerState(peer)} · {pathState}</small>
+            {opening?.issue ? <small role="status">{opening.issue}</small> : null}
+          </div>
+          {group && routes.length ? <div className="cluster-machine-path-actions">{routes.map(route => <Button key={meshRouteId(route)} type="button" disabled={meshOpening?.pending}
+            onClick={() => void openGroupDevice(route)} aria-label={routes.length > 1 ? 'Remote View for ' + route.endpoint!.runtimeId : undefined}>
+            {opening?.pending && opening.routeId === meshRouteId(route) ? 'Opening…' :
+              routes.length > 1 ? 'Remote View · ' + route.endpoint!.runtimeId : 'Remote View'}
+          </Button>)}</div> : null}
+        </li>
+      })}
+    </ul>
+  </section> : null
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">
+    {group ? meshDevices : null}
     <ClusterMachinesPane hosts={config.hosts} devices={devices} active={observing} reveal={navigationRequest} relayEdges={relayEdges} pairedChecks={pairedChecks}
       relayIssue={relayIssue} directoryReading={reading} refreshRevision={resourceRefresh} onRefreshDirectory={refresh}
       separateMeshRuntime={separateMeshRuntime} onSeparateNode={separateMeshRuntime ? () => onNavigate('network-node', separateNodePublicationPrefix + separateMeshRuntime) : undefined}
@@ -119,38 +156,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
         {relayLink ? <MeshDeviceAccess /> : null}
       </div> : null}
       onConnections={hostId => onNavigate('network-node', 'connection', hostId)} />
-    {remotePeers.length || meshIssue || mainGroup || separateGroup ? <section className="cluster-machine-details" aria-label="Discovered Mesh nodes">
-      <header className="cluster-machine-detail-heading"><h4>Discovered on {matchingMesh?.network?.networkId ?? 'Mesh'}</h4>
-        {remotePeers.length ? <Button onClick={() => onNavigate('hosts')}>View in Mesh</Button> : null}
-      </header>
-      {mainGroup || separateGroup ? <small className="field-hint">
-        {observeSeparate ? 'Separate Mesh identity' : 'This Mac'} · Runtime {matchingMesh?.owner.runtimeId}
-      </small> : null}
-      {hasIndependentSources ? <div role="group" aria-label="Mesh observation source">
-        <Button type="button" aria-pressed={!observeSeparate} onClick={() => setMeshSource('original')}>This Mac</Button>
-        <Button type="button" aria-pressed={observeSeparate} onClick={() => setMeshSource('separate')}>Separate Mesh identity</Button>
-      </div> : null}
-      {meshIssue ? <details className="field-hint"><summary>Mesh discovery unavailable</summary>{meshIssue}</details> : null}
-      {group && !remotePeers.length ? <p className="field-hint">No other group members.</p> : null}
-      <ul className="cluster-machine-paths">
-        {remotePeers.map(peer => {
-          const routes = groupRoutes.get(peer.id) ?? []
-          const opening = routes.some(route => meshRouteId(route) === meshOpening?.routeId) ? meshOpening : undefined
-          return <li key={peer.id} className="cluster-machine-path cluster-discovered-device">
-            <div className="cluster-discovered-device__identity">
-              <strong>{meshPeerLabel(peer)}</strong>
-              <small>{meshPeerState(peer)} · {reachablePeers.has(peer.id) ? 'Endpoint path observed' : 'No endpoint path observed'}</small>
-              {opening?.issue ? <small role="status">{opening.issue}</small> : null}
-            </div>
-            {group && routes.length ? <div className="cluster-machine-path-actions">{routes.map(route => <Button key={meshRouteId(route)} type="button" disabled={meshOpening?.pending}
-              onClick={() => void openGroupDevice(route)} aria-label={routes.length > 1 ? 'Remote View for ' + route.endpoint!.runtimeId : undefined}>
-              {opening?.pending && opening.routeId === meshRouteId(route) ? 'Opening…' :
-                routes.length > 1 ? 'Remote View · ' + route.endpoint!.runtimeId : 'Remote View'}
-            </Button>)}</div> : null}
-          </li>
-        })}
-      </ul>
-    </section> : null}
+    {!group ? meshDevices : null}
     {unreadableLinks > 0 ? <p role="status" className="field-hint">{unreadableLinks === 1
       ? 'A saved device link needs its original complete address.'
       : `${unreadableLinks} saved device links need their original complete addresses.`}</p> : null}

@@ -14,8 +14,8 @@ export function MeshAccessLinks({ active, target, separateRuntimeId, deviceLabel
   const [expanded, setExpanded] = useState(false)
   const endpoint = snapshot?.endpoint.state === 'available' ? snapshot.endpoint.offer : undefined
   return <details className="mesh-advanced mesh-access-links" onToggle={e => setExpanded(e.currentTarget.open)}>
-    <summary>Share a device access link</summary>
-    <p>Use a gateway that can reach the original endpoint. The device receiving the link still needs approval on the target.</p>
+    <summary>Create an access link manually</summary>
+    <p>Open group members directly from Devices. Create a link here when you want to share a specific gateway route to a device. The target device approves who can open it.</p>
     {endpoint ? <div className="mesh-endpoint-source"><strong>{deviceLabel} · {endpoint.serverId}</strong>
       <button type="button" className="small-button" onClick={() => copy(JSON.stringify(endpoint))}>Copy endpoint offer</button></div>
       : snapshot?.endpoint.state === 'not-provided' ? <p>This Core forwards traffic without a local endpoint.</p> : null}

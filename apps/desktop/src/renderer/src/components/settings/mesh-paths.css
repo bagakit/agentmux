@@ -1,4 +1,6 @@
 .mesh-paths-pane { display: grid; min-width: 0; gap: 8px; margin-bottom: var(--sp-5); }
+.mesh-paths-scope { margin: 0 0 4px; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
+.mesh-paths-scope strong { color: var(--text); }
 .mesh-paths-issue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; background: var(--surface-1); padding: 8px 12px; border-radius: var(--radius); }
 .mesh-paths-issue p { color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; margin: 0; }
 .mesh-paths-issue details { color: var(--text-3); font-size: var(--fs-meta); }
