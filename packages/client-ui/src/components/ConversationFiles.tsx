@@ -3,18 +3,19 @@ import type { ConversationFile } from '../lib/conversation-files.js'
 import { referenceRevealLocation } from '../lib/markdown-file-reference.js'
 import type { OpenWorkspaceFile } from './AgentMarkdown.js'
 import { ContentCopyButton } from './ContentCopyButton.js'
-import { ConversationFileBadge } from './ConversationFileBadge.js'
+import { ConversationFileVisual } from './ConversationFileVisual.js'
 
-export function ConversationFiles({ files, openFile, snapshot = false }: { files: readonly ConversationFile[]; openFile: OpenWorkspaceFile; snapshot?: boolean }) {
+export function ConversationFiles({ files, openFile, active, snapshot = false }: { files: readonly ConversationFile[]; openFile: OpenWorkspaceFile; active: boolean; snapshot?: boolean }) {
   function items(values: readonly ConversationFile[]) {
-    return values.map(({ reference, name }) => {
+    return values.map(({ reference, name, source }) => {
       const location = reference.line === undefined ? '' : `:${reference.line}${reference.column === undefined ? '' : `:${reference.column}`}`
       const directory = reference.path.slice(0, reference.path.lastIndexOf('/') + 1)
       return <div className="conversation-files__item" key={JSON.stringify([reference.path, location])}>
         <button type="button" className="conversation-file"
           title={`Open ${reference.path}${location}`} aria-label={`Open ${reference.path}${location}`}
           onClick={event => openFile(reference.path, referenceRevealLocation(reference), event)}>
-          <ConversationFileBadge name={name} />
+          <ConversationFileVisual name={name} path={reference.path}
+            renderThumbnail={active && source === 'markdown' ? openFile.renderThumbnail : undefined} />
           <span className="conversation-file__label">
             <span className="conversation-file__heading"><bdi className="conversation-file__name">{name}{location}</bdi>
               <SemanticIcon name="navigation.next" size={12} aria-hidden="true" /></span>

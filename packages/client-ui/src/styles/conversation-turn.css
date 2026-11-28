@@ -108,12 +108,10 @@
 .log-turn__resource { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0; font-size: var(--fs-meta); }
 .log-turn__resource code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .log-turn__resource small { color: var(--text-3); font-size: var(--fs-micro); }
-.conversation-file-badge { --file-ink: var(--blue); display: inline-grid; place-items: center; flex: none; width: 34px; height: 36px; border-radius: var(--radius-sm); color: var(--file-ink); background: color-mix(in srgb, currentColor 11%, transparent); }
-.conversation-file-badge:is([data-type="file.spreadsheet"], [data-type="file.image"]) { --file-ink: var(--green-text); }
-.conversation-file-badge:is([data-type="file.presentation"], [data-type="file.archive"]) { --file-ink: var(--amber-text); }
-.conversation-file-badge:is([data-type="file.json"], [data-type="file.code"], [data-type="file.video"], [data-type="file.audio"]) { --file-ink: var(--purple); }
-.conversation-file-badge[data-type="file.generic"] { --file-ink: var(--text-2); }
-.conversation-file-badge[data-format="pdf"] { --file-ink: var(--red-text); }
+.conversation-file-visual { position: relative; display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; color: var(--text-2); }
+.conversation-file-visual img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius-sm); outline: 1px solid var(--line-soft); outline-offset: -1px; visibility: hidden; }
+.conversation-file-visual img[data-loaded="true"] { visibility: visible; }
+.conversation-file-visual:has(img[data-loaded="true"]) svg { visibility: hidden; }
 .conversation-files { display: grid; gap: var(--sp-2); margin-top: var(--sp-3); white-space: normal; }
 .conversation-files__caption { display: flex; align-items: center; gap: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
 .conversation-files__items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(244px, 100%), 1fr)); gap: var(--sp-2); }

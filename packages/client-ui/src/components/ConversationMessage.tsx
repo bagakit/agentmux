@@ -748,7 +748,7 @@ export function ConversationMessage({
               <small>Resource reference; preview is not available here.</small>
             </div>
           })}
-          {files.length > 0 && openWorkspaceFile ? <ConversationFiles files={files} openFile={openWorkspaceFile} snapshot={replySnapshot} /> : null}
+          {files.length > 0 && openWorkspaceFile ? <ConversationFiles active={active} files={files} openFile={openWorkspaceFile} snapshot={replySnapshot} /> : null}
         </ConversationMessageBody>
       ) : null
   }

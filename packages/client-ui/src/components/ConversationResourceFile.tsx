@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSessionHistoryContentPart } from '@agentmux/core'
-import { ConversationFileBadge } from './ConversationFileBadge.js'
+import { ConversationFileVisual } from './ConversationFileVisual.js'
 import { getExtension } from '../theme/file-type-icons.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { ContentCopyButton } from './ContentCopyButton.js'
@@ -78,7 +78,7 @@ export function ConversationResourceFile({ active = true, part, partIndex, recor
     : size < 1048576 ? `${+(size / 1024).toFixed(1)} KB` : `${+(size / 1048576).toFixed(1)} MB`
   const action = current?.loading ? 'Preparing file…' : current?.error ? 'Retry download' : 'Download file'
   return <div className="conversation-resource-file" aria-busy={Boolean(current?.loading)}>
-    <ConversationFileBadge name={name} />
+    <ConversationFileVisual name={name} />
     <div className="conversation-resource-file__body">
       <bdi className="conversation-resource-file__name">{name?.trim() ? name : 'Attachment'}</bdi>
       <div className="conversation-resource-file__metadata">

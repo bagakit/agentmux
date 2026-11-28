@@ -21,11 +21,15 @@ import { useVisibleWork } from '../lib/use-visible-work.js'
 import { useHorizontalReading } from '../lib/use-horizontal-reading.js'
 import { ConversationProgressiveBody, needsProgressiveText } from './ConversationProgressiveBody.js'
 import { markProgrammaticReadingScroll } from '../lib/reading-scroll.js'
+import type { RenderFileThumbnail } from './ConversationFileVisual.js'
 import { ConversationLinkCard } from './ConversationLinkCard.js'
 
 export type LinkClickModifiers = { metaKey: boolean; ctrlKey: boolean; altKey?: boolean; clientX: number; clientY: number }
 export type OpenHttpLink = (url: string, event: LinkClickModifiers) => void
-export type OpenWorkspaceFile = (path: string, location?: { line: number; column?: number }, event?: LinkClickModifiers) => void
+export type OpenWorkspaceFile = {
+  (path: string, location?: { line: number; column?: number }, event?: LinkClickModifiers): void
+  readonly renderThumbnail?: RenderFileThumbnail
+}
 export type RenderWorkspaceImage = (path: string, alt: string, linked?: boolean) => ReactNode
 export type RenderMarkdownImage = (href: string, alt: string, linked?: boolean) => ReactNode | undefined
 type ImageNode = Extract<InlineNode, { kind: 'image' }>
