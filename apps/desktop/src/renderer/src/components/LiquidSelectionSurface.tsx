@@ -26,9 +26,8 @@ export function LiquidSelectionSurface({ selected, active, targetAttribute }: {
     let observedTarget: HTMLElement | null = null
     let alive = true
 
-    const bounds = (node: Element): Bounds => {
+    const bounds = (node: Element, container = host.getBoundingClientRect()): Bounds => {
       const rect = node.getBoundingClientRect()
-      const container = host.getBoundingClientRect()
       return { x: rect.left - container.left + host.scrollLeft - host.clientLeft, y: rect.top - container.top + host.scrollTop - host.clientTop, width: rect.width, height: rect.height }
     }
     const remember = (capture = true) => {
@@ -46,7 +45,7 @@ export function LiquidSelectionSurface({ selected, active, targetAttribute }: {
       lens.style.removeProperty('--liquid-pointer-x')
       lens.style.removeProperty('--liquid-pointer-y')
     }
-    const update = (flow = false) => {
+    const update = (flow = false, hostRect?: DOMRect) => {
       if (!alive) return
       if (!active || document.hidden) {
         remember(false)
@@ -64,7 +63,7 @@ export function LiquidSelectionSurface({ selected, active, targetAttribute }: {
         if (target) resize.observe(target)
         observedTarget = target
       }
-      const next = target && bounds(target)
+      const next = target && bounds(target, hostRect)
       const visible = active && !document.hidden && target?.getClientRects().length && next && next.width > 0 && next.height > 0
         && next.y + next.height > host.scrollTop && next.y < host.scrollTop + host.clientHeight
       if (!visible || !next) {
@@ -104,13 +103,13 @@ export function LiquidSelectionSurface({ selected, active, targetAttribute }: {
       lens.style.setProperty('--liquid-pointer-x', `${clamp((event.clientX - rect.left) / rect.width * 100)}%`)
       lens.style.setProperty('--liquid-pointer-y', `${clamp((event.clientY - rect.top) / rect.height * 100)}%`)
     }
-    const resize = new ResizeObserver(() => sync())
+    const resize = new ResizeObserver(refresh)
     const mutation = new MutationObserver(() => {
       // A filter may remove the selected control without changing the selection fact.
       update()
     })
     const onScroll = () => update()
-    const sync = () => {
+    const sync = (flow = false) => {
       if (!alive) return
       const watch = active && !document.hidden
       if (watch && !watching) resize.observe(host)
@@ -140,13 +139,13 @@ export function LiquidSelectionSurface({ selected, active, targetAttribute }: {
         host.removeEventListener('pointerleave', clearGlint)
       }
       pointing = pointer
-      update()
+      update(flow, rect ?? undefined)
     }
-    update(true)
-    sync()
+    function refresh() { sync() }
+    sync(true)
     if (active) {
-      reduced.addEventListener('change', sync)
-      document.addEventListener('visibilitychange', sync)
+      reduced.addEventListener('change', refresh)
+      document.addEventListener('visibilitychange', refresh)
     }
     return () => {
       remember()
@@ -156,8 +155,8 @@ export function LiquidSelectionSurface({ selected, active, targetAttribute }: {
       host.removeEventListener('scroll', onScroll)
       host.removeEventListener('pointermove', onPointer)
       host.removeEventListener('pointerleave', clearGlint)
-      reduced.removeEventListener('change', sync)
-      document.removeEventListener('visibilitychange', sync)
+      reduced.removeEventListener('change', refresh)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [selected, active, targetAttribute])
 
