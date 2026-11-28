@@ -3942,8 +3942,8 @@ export class AgentMuxClient {
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
         const page = fileStore && input.processDetails !== undefined && query.recordId === undefined
-          ? await fileStore[readCapturedProcessHistory](input.agentSessionId, query, input.maxBytes)
-          : await this.store.readCapturedHistory(input.agentSessionId, query)
+          ? await fileStore[readCapturedProcessHistory](input.agentSessionId, query, input.maxBytes, signal)
+          : await this.store.readCapturedHistory(input.agentSessionId, query, signal)
         signal?.throwIfAborted()
         return { ...page, stream: applyInputCut(page.stream, cut) }
       },
@@ -3961,7 +3961,7 @@ export class AgentMuxClient {
         active || previous ? undefined : { descriptor: storedDescriptor, ...(held?.captured ? { held } : {}) }),
       nativeCheckpoint: async (position, snapshot) => (await this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions,
         ...(position === 'beginning' ? { head: true as const } : { tail: true as const }), ...(snapshot ? { snapshot } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source)).checkpoint,
-      nativeChanges: (checkpoint, limit, through, recover, supplementalRecords) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(options.signal ? { signal: options.signal } : {}) }, source),
+      nativeChanges: (checkpoint, limit, through, recover, supplementalRecords, signal = options.signal) => this.nativeHistoryChangesPage(input.agentSessionId, { ...sourceOptions, checkpoint, limit, ...(through ? {through} : {}), ...(recover ? {recover} : {}), ...(supplementalRecords ? { supplementalRecords } : {}), ...(signal ? { signal } : {}) }, source),
       nativeRecord: (source, id, checkpoint) => this.readConversationNativeRecord(input.agentSessionId, source, id, options.signal, checkpoint ? { nativeSnapshotCursor: checkpoint.cursor } : {}) } }
   }
 
@@ -4094,6 +4094,7 @@ export class AgentMuxClient {
       const { scope, coverage } = original ?? await cutUnifiedConversation(ref, owner.port)
       opening = parseConversationWatchOpening({ hostId: input.hostId, agentSessionId: input.agentSessionId, sourceHostId: ref.hostId, scope,
         coverage }, input)
+      if (input.view) unbindOpening = this.conversationReadState.observeView(input.view, ref, kind => invalidate(kind, CONVERSATION_SOURCE_OPENING_READY))
       const source = opening.scope.sources.find(s => s.kind === 'native')
       if (source?.kind === 'native') {
         const checkpointCoverage = opening.coverage
@@ -4136,7 +4137,6 @@ export class AgentMuxClient {
           if (!observationFailureReported) unavailable(error instanceof AgentMuxError ? error.code : 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE', error instanceof Error ? error.message : 'Native observation is unavailable; explicit reading remains available.')
         }
       }
-      if (input.view) unbindOpening = this.conversationReadState.observeOpening(input.view, ref, kind => invalidate(kind, CONVERSATION_SOURCE_OPENING_READY))
       if (pendingCaptured) invalidate('captured')
       if (pendingNativeEnd) invalidate('native')
       controller.signal.throwIfAborted()

@@ -505,7 +505,7 @@ export type AgentMuxAgentSessionStore = {
     next: AgentMuxStoredAgentSession | null,
     stop?: AgentMuxAgentStopRecord, committed?: SessionMetadataCommitted
   ): Promise<AgentMuxRetiredAgentSession | null>
-  readCapturedHistory(agentSessionId: string, input?: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
+  readCapturedHistory(agentSessionId: string, input?: AgentCapturedTimelineRead, signal?: AbortSignal): Promise<AgentCapturedTimelinePage>
   readInputConversationProjection(agentSessionId: string, after?: string): Promise<ReturnType<typeof readCapturedInputProjection>>
   recordInputConversationProjection(agentSessionId: string, cut: import('./agent-input-conversation.js').AgentInputJournalCut): Promise<void>
   hasCapturedActivity(agentSessionId: string, activityId: string): Promise<boolean>
@@ -4580,11 +4580,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return { session, sessions: session ? [session] : [], retired: retired ? [retired] : [] }
   }
 
-  private async withCapturedRead<T>(read: (db: DatabaseSync) => T): Promise<T> {
+  private async withCapturedRead<T>(read: (db: DatabaseSync) => T, signal?: AbortSignal): Promise<T> {
     // Reuse the original connection/cleanup owner, with a committed public reader.
     return await this.withReadDatabase(read, () => {
       throw new AgentMuxError('Original Session persistence is unavailable for this captured read.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-    }, undefined, true)
+    }, signal, true)
   }
 
   private readCapturedStream(db: DatabaseSync, id: string): ReturnType<typeof capturedStream> {
@@ -4706,38 +4706,39 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }
   }
 
-  private async readPreparedCaptured<T>(id: string, read: (db: DatabaseSync) => T) {
-    await this.timelineTails.get(id);
-    await this.sessionWrites(id);
+  private async readPreparedCaptured<T>(id: string, read: (db: DatabaseSync) => T, signal?: AbortSignal) {
+    await observeRead(Promise.resolve(this.timelineTails.get(id)), signal);
+    await this.sessionWrites(id, signal);
     // A ready stream, its original-file witness and the bounded body belong to one committed snapshot.
     const readSnapshot = (requireReady: boolean) => this.withCapturedRead(db => {
       this.assertRecordReadable(db, id);
       const stream = this.readCapturedStream(db, id);
       if (!requireReady && stream?.state !== 'ready') return undefined;
       return { value: read(db), witness: stream?.source_witness ?? null };
-    });
+    }, signal);
     let snapshot = await readSnapshot(false);
     if (!snapshot) {
-      await this.prepareCapturedHistory(id);
+      await this.prepareCapturedHistory(id, signal);
       // Each page reader already requires a ready stream after handover.
       snapshot = (await readSnapshot(true))!;
     }
-    return { value: snapshot.value, gaps: await this.observeCapturedOriginal(id, snapshot.witness) };
+    return { value: snapshot.value, gaps: await observeRead(this.observeCapturedOriginal(id, snapshot.witness), signal) };
   }
 
-  async readCapturedHistory(agentSessionId: string, input: AgentCapturedTimelineRead = {}): Promise<AgentCapturedTimelinePage> {
-    const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedPage(db, agentSessionId, input));
+  async readCapturedHistory(agentSessionId: string, input: AgentCapturedTimelineRead = {}, signal?: AbortSignal): Promise<AgentCapturedTimelinePage> {
+    const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedPage(db, agentSessionId, input), signal);
     page.stream.gaps.push(...gaps);
     return page;
   }
 
-  private async readProcessProjection<T>(id: string, read: (db: DatabaseSync, repair: CapturedProcessRepair) => T) {
+  private async readProcessProjection<T>(id: string, read: (db: DatabaseSync, repair: CapturedProcessRepair) => T, signal?: AbortSignal) {
     const versions: CapturedProcessVersion[] = []
     let epoch: string | undefined
     const snapshot = await this.readPreparedCaptured(id, db => read(db, (selectedEpoch, version) => {
       epoch = selectedEpoch
       versions.push(version)
-    }))
+    }), signal)
+    signal?.throwIfAborted()
     if (epoch !== undefined) {
       const selectedEpoch = epoch
       try { this.withCapturedProjection(db => repairCapturedProcessHeaders(db, id, selectedEpoch, versions)) }
@@ -4749,9 +4750,9 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return snapshot
   }
 
-  async [readCapturedProcessHistory](agentSessionId: string, input: AgentCapturedTimelineRead = {}, maxBytes?: number) {
+  async [readCapturedProcessHistory](agentSessionId: string, input: AgentCapturedTimelineRead = {}, maxBytes?: number, signal?: AbortSignal) {
     const { value: page, gaps } = await this.readProcessProjection(agentSessionId,
-      (db, repair) => readCapturedProcessPage(db, agentSessionId, input, maxBytes, repair))
+      (db, repair) => readCapturedProcessPage(db, agentSessionId, input, maxBytes, repair), signal)
     page.stream.gaps.push(...gaps)
     return page
   }
