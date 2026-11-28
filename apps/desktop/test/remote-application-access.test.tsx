@@ -85,6 +85,77 @@ it('application-original: lost apply response keeps the original operation and r
   expect(dom.container.textContent).toContain('Target account and scopes verified')
 })
 
+it.each(['succeeded', 'failed', 'unknown', 'pending'] as const)('application-refresh: a lost response is reconciled with its %s record', async status => {
+  await dom.render(panel())
+  await click('Compare access')
+  await click('Synchronize selected access')
+  const original = applied[0]!
+  expect(dom.container.textContent).toContain('Synchronization result not confirmed')
+  operations = [{ ...record(original, status === 'succeeded'), status }]
+  await click('Refresh')
+  plan = { ...plan, planId: 'comparison-2', disposition: 'reuse',
+    target: { ...observation(false), status: 'ready', accountId: plan.accountId, scopes: plan.scopes } }
+  await click('Compare access')
+  const verify = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Verify existing target access')
+  const unresolved = status === 'pending' || status === 'unknown'
+  expect(verify?.disabled).toBe(unresolved)
+  expect(applied).toEqual([original])
+  expect(queried).toEqual([])
+  if (unresolved) {
+    operations = []
+    await click('Refresh')
+    expect(verify!.disabled).toBe(true)
+    await click('Check original operation')
+    expect(queried).toEqual([original])
+    expect(applied).toEqual([original])
+  } else {
+    await act(async () => verify!.click())
+    expect(applied).toHaveLength(2)
+    expect(applied[1]).not.toBe(original)
+  }
+})
+
+it.each(['source', 'target', 'scopes', 'planId', 'operationId'] as const)('application-refresh: a different %s cannot resolve the original request', async field => {
+  await dom.render(panel())
+  await click('Compare access')
+  await click('Synchronize selected access')
+  const original = applied[0]!, result = record(original, true)
+  operations = [{ ...result, [field]: field === 'source' || field === 'target'
+    ? { ...result[field], runtimeId: 'other-runtime' } : field === 'scopes' ? ['other:read'] : 'other-id' }]
+  await click('Refresh')
+  expect(dom.container.textContent).toContain('Synchronization result not confirmed')
+  expect(dom.container.textContent).not.toContain('Target account and scopes verified')
+  await click('Check original operation')
+  expect(queried).toEqual([original])
+  expect(applied).toEqual([original])
+})
+
+it('application-refresh: direct verification cannot substitute another operation for the lost response', async () => {
+  await dom.render(panel())
+  await click('Compare access')
+  await click('Synchronize selected access')
+  vi.mocked(api.applications.call).mockResolvedValueOnce(record('another-operation', true))
+  await click('Check original operation')
+  expect(dom.container.textContent).toContain('does not match the original request')
+  expect(dom.container.textContent).not.toContain('Target account and scopes verified')
+  await click('Check original operation')
+  expect(queried).toEqual(applied)
+  expect(applied).toHaveLength(1)
+})
+
+it.each([true, false])('application-refresh: another unresolved rule blocks only overlapping target scopes, overlap=%s', async overlap => {
+  const other = record('other-operation')
+  operations = [{ ...other, planId: 'other-plan', profileId: 'other-rule',
+    target: { ...other.target, hostId: 'another-route-to-the-original-runtime' },
+    scopes: overlap ? [...other.scopes, 'project:write'] : ['project:write'] }]
+  await dom.render(panel())
+  await click('Compare access')
+  const synchronize = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent === 'Synchronize selected access')
+  expect(synchronize?.disabled).toBe(overlap)
+  await act(async () => synchronize!.click())
+  expect(applied).toHaveLength(overlap ? 0 : 1)
+})
+
 it('application-rejection: a typed pre-dispatch rejection preserves the comparison and permits a fresh one', async () => {
   rejectApply = true
   await dom.render(panel())
