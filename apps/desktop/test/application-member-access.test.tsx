@@ -8,7 +8,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ()
 vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
 import { connectorJourneyFixture } from './fixtures/connector-journey'
 import { ExternalConnectionsSettings } from '../src/renderer/src/components/settings/ExternalConnectionsSettings'
-import { useAppStore } from '../src/renderer/src/store'
+import { retainConnectorRoomIntent, useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { copyConnectorIdentity } from './helpers/connector-identity-copy'
 import { channelMetadataSubjectKey, type ChannelMetadataSubject } from '@agentmux/core/connections'
@@ -230,6 +230,7 @@ it.each([{ capabilities: [] }, { capabilities: ['input'] }] as Array<{ capabilit
 it('uses the original effective source, saves an empty local override and explicitly inherits without touching the application rule', async () => {
   const binding = await bind(); await setApp(['input', 'answer', 'permission'])
   await f.mount(); await f.journey('details')
+  await click(document.querySelector<HTMLElement>('[role="tab"][id$="-group-members-tab"]')!)
   await wait(() => expect(groupRow()).toBeDefined())
   await click(groupRow().querySelector<HTMLElement>('[data-member-edit]')!)
   await wait(() => expect(groupRow().querySelector<HTMLSelectElement>('select')?.value).toBe('application'))
@@ -244,12 +245,60 @@ it('uses the original effective source, saves an empty local override and explic
   expect(local.access?.find(item => item.actor.userId === creatorId)?.local).toMatchObject({ kind: 'override', grant: { state: 'revoked', capabilities: [] } })
   await changeSource(groupRow(), 'application')
   expect(groupRow().textContent).toContain('Bot settings will apply after Save')
+  await wait(() => expect(choices(groupRow()).map(input => input.checked)).toEqual([true, true, true]))
+  expect(choices(groupRow()).every(input => input.closest('fieldset')?.disabled)).toBe(true)
+  expect(groupRow().textContent).toContain('Permission requests and limited tool details')
+  expect(groupRow().textContent).toContain('No Agent access')
+  expect(f.calls.some(call => call.method === 'connection.binding.member.inherit')).toBe(false)
+  const limit = await f.forward('connection.application.access.configure', {
+    operationId: 'limit-application-rule', connectionId: f.config.connectionId, expectedConnectionRevision: 1,
+    grantId: 'application-creator', expectedRevision: 1, actor: actor(), capabilities: ['answer'], state: 'active'
+  }, f.hostingTarget)
+  expect(limit.state).toBe('applied')
+  await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
+  await wait(() => expect(groupRow().textContent).toContain('Bot settings changed'))
+  expect(choices(groupRow()).map(input => input.checked)).toEqual([false, true, false])
+  expect(f.calls.some(call => call.method === 'connection.binding.member.inherit')).toBe(false)
   await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
   await wait(() => expect(groupRow().textContent).toContain('Inherited from this bot'))
   const inherited = await f.forward('connection.binding.inspect', { bindingId: binding.bindingId }, f.hostingTarget)
-  expect(inherited.access?.find(item => item.actor.userId === creatorId)).toMatchObject({ local: { kind: 'none', previousDecision: true }, effective: { capabilities: ['input', 'answer', 'permission'], source: { kind: 'application' } } })
-  expect(applicationWrites()).toHaveLength(1)
+  expect(inherited.access?.find(item => item.actor.userId === creatorId)).toMatchObject({ local: { kind: 'none', previousDecision: true }, effective: { capabilities: ['answer'], source: { kind: 'application' } } })
+  expect(applicationWrites()).toHaveLength(2)
   expect(f.calls.filter(call => call.method === 'connection.grant')).toHaveLength(1)
   expect(f.calls.filter(call => call.method === 'connection.binding.member.inherit')).toHaveLength(1)
   facts.inheritance = { local: local.access, inherited: inherited.access, appWrites: applicationWrites().length }
+})
+
+it('reviews the bot rule before continuing the original undispatched inheritance', async () => {
+  const binding = await bind()
+  await setApp(['answer', 'permission'])
+  const revoked = await f.forward('connection.grant', {
+    operationId: 'revoke-for-group', bindingId: binding.bindingId, expectedBindingRevision: binding.revision,
+    grantId: 'revoked-group-access', expectedRevision: null, actor: actor(), capabilities: [], state: 'revoked'
+  }, f.hostingTarget)
+  expect(revoked.state).toBe('applied')
+  const input = { operationId: 'inherit-after-review', bindingId: binding.bindingId, expectedBindingRevision: binding.revision,
+    actor: actor(), expectedGrant: { grantId: 'revoked-group-access', revision: 1 } }
+  await f.mount()
+  await act(async () => {
+    const saved = await retainConnectorRoomIntent({ method: 'connection.binding.member.inherit',
+      target: { executionHostId: binding.executionHostId, agentSessionId: binding.agentSessionId, regionAnchor: binding.regionAnchor },
+      hostingTarget: f.hostingTarget, phase: 'not-dispatched', input })
+    expect(saved.clientStateWritten).toBe(true)
+  })
+  await f.journey('details')
+  await click(document.querySelector<HTMLElement>('[role="tab"][id$="-group-members-tab"]')!)
+  await wait(() => expect(groupRow().textContent).toContain('Continue original change'))
+  expect(choices(groupRow()).slice(-3).map(choice => choice.checked)).toEqual([false, true, true])
+  const inheritance = () => f.calls.filter(call => call.method === 'connection.binding.member.inherit')
+  expect(inheritance()).toHaveLength(0)
+  await click(groupRow().querySelector<HTMLElement>('[data-member-save]')!)
+  await wait(() => {
+    expect(groupRow().dataset.memberState).toBe('saved')
+    expect(groupRow().textContent).toContain('Answer questions · Permission decisions')
+    expect(groupRow().textContent).toContain('Bot settings')
+  })
+  expect(inheritance().map(call => call.input)).toEqual([input])
+  const result = await f.forward('connection.binding.inspect', { bindingId: binding.bindingId }, f.hostingTarget)
+  expect(result.access?.find(item => item.actor.userId === creatorId)?.effective?.source.kind).toBe('application')
 })
