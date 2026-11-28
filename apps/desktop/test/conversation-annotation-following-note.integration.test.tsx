@@ -52,6 +52,9 @@ let nativePage: AgentSessionHistoryPage
 let reading: Awaited<ReturnType<typeof conversationPagePortFixture>> | undefined
 let rectTop = 100
 async function flush() { await act(async () => { for (let n = 0; n < 15; n++) await Promise.resolve() }) }
+function originalSnapshotToggle(recordId: string) {
+  return host.querySelector<HTMLButtonElement>(`[data-captured-reply-observation="${recordId}"] > .conversation-reply-observation__controls button[aria-controls]`)
+}
 async function render(node: ReactNode) {
   const first = !reading
   if (first) {
@@ -60,13 +63,16 @@ async function render(node: ReactNode) {
   }
   await act(async () => root.render(node)); await flush()
   if (first) {
+    const items = useAppStore.getState().timelines.a!.items
     const disclosures = await vi.waitFor(async () => {
       await flush()
-      const rows = host.querySelectorAll<HTMLButtonElement>('[aria-label="展开采集内容"]')
-      expect(rows.length, host.textContent ?? '').toBe(useAppStore.getState().timelines.a!.items.length)
+      const rows = items.map(item => originalSnapshotToggle(item.id)).filter(row => row !== null)
+      expect(rows, host.textContent ?? '').toHaveLength(items.length)
       return rows
     })
-    for (const trigger of disclosures) await click(trigger)
+    for (const trigger of disclosures) {
+      if (trigger.getAttribute('aria-expanded') !== 'true') await click(trigger)
+    }
     await vi.waitFor(async () => { await flush(); expect(host.querySelector('.log-turn__body p')).not.toBeNull() })
   }
 }
@@ -453,7 +459,9 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     const original = host.querySelector('[data-message-id="live-original-id"]')!
     const replacement = host.querySelector('[data-message-id="replacement-id"]')!
     expect(body(original).textContent).toBe(body(replacement).textContent)
-    await click(host.querySelector<HTMLButtonElement>('[aria-label="收起采集内容"]')!)
+    const disclosure = originalSnapshotToggle('live-original-id')!
+    expect(disclosure.getAttribute('aria-expanded')).toBe('true')
+    await click(disclosure)
     expect(replacement.isConnected).toBe(true)
     expect(document.querySelectorAll('.conversation-annotation-underline')).toHaveLength(0)
     expect(document.querySelector('.log-turn__annotation:not([hidden])')!.getAttribute('data-anchor-state')).toBe('unavailable')
@@ -522,9 +530,12 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); expect(selection.toString().length).toBeGreaterThan(0)
     await act(async () => body(records[1]!).dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))); await flush()
     expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull()
-    const label = records[0]!.querySelector('[title="Copy message"]')!
+    expect(document.querySelector('.conversation-selection-actions')).toBeNull()
+    const label = originalSnapshotToggle('live-original-id')!
     range.selectNodeContents(label); selection.removeAllRanges(); selection.addRange(range)
+    expect(selection.toString().trim()).not.toBe('')
     await act(async () => body(records[0]!).dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))); await flush()
+    expect(document.querySelector('.conversation-selection-actions')).toBeNull()
     expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull(); expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
   })
 })
@@ -621,7 +632,13 @@ describe('Side question from the real SessionPane selection', () => {
     expect(sideEditor()?.value).toBe(sideQuestion); expect(sideEditor()?.readOnly).toBe(true)
     expect(document.body.textContent).toContain(requestId)
     await click(button('关闭侧问')); await click(button('继续侧问')); expect(sideEditor()?.value).toBe(sideQuestion)
-    await click(button('检查原请求'))
+    const inspect = await vi.waitFor(async () => {
+      await flush()
+      const target = button('检查原请求')
+      expect(target.disabled).toBe(false)
+      return target
+    })
+    await click(inspect)
     expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1)
     expect(control.mock.calls.at(-1)?.[0]).toMatchObject({ operation: 'space.inspect', target: { requestId } })
     expect(sideEditor()).toBeNull()
