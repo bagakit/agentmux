@@ -1044,11 +1044,24 @@ describe('RuntimeController configuration transaction', () => {
     expect(prepared.hosts).toHaveLength(1)
     expect(prepared.hosts[0]?.warning).toMatchObject({ hostId: 'remote', step: 'Connecting to Runtime', availability: 'unverified' })
     controller.commit(prepared)
-    await vi.waitFor(async () => expect((await controller.snapshot(next)).runtimeEndpointWarnings)
-      .toContainEqual(expect.objectContaining({ hostId: 'remote', step: 'Connecting to Runtime', message: 'Runtime discovery failed' })))
-    expect(controller.executionHost('remote')).toMatchObject({ id: 'remote' })
-    expect(runtimeFixture.FakeClient.instances[1]!.dispose).not.toHaveBeenCalled()
-    await controller.dispose()
+    try {
+      await vi.waitFor(async () => {
+        const issues = (await controller.snapshot(next)).runtimeEndpointWarnings?.filter(item => item.hostId === 'remote')
+        expect(issues?.find(item => item.scope !== 'observation' && item.step === 'Connecting to Runtime'))
+          .toMatchObject({ availability: 'unverified', code: 'RUNTIME_UNAVAILABLE' })
+        expect(issues?.find(item => item.scope === 'observation' && item.observationOrigin?.boundary === 'consumer-core'))
+          .toMatchObject({ step: 'Core control connection', code: 'RUNTIME_UNAVAILABLE', message: 'Runtime discovery failed' })
+      })
+      const [local, remote] = runtimeFixture.FakeClient.instances
+      const control = { kind: 'terminal', hostId: 'local', runId: 'local-control', run: { runId: 'local-control' } } as const
+      await controller.write(control, 'Local input', 'user')
+      expect(local!.writeTerminalBytes).toHaveBeenCalledTimes(1)
+      expect(local!.writeTerminalBytes.mock.calls[0]?.slice(0, 2)).toEqual([control.run, 'Local input'])
+      expect(remote!.writeTerminalBytes).not.toHaveBeenCalled()
+      expect(controller.executionHost('remote')).toMatchObject({ id: 'remote' })
+      expect(local!.dispose).not.toHaveBeenCalled()
+      expect(remote!.dispose).not.toHaveBeenCalled()
+    } finally { await controller.dispose() }
   })
 
   it('does not reserve or replace a live owner when only its display label changes', async () => {
