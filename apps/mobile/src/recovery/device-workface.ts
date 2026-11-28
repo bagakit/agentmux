@@ -777,8 +777,9 @@ export class DeviceWorkfaceStore {
       record => ({ intent: find(record)!, recordId: record.recordId ?? null }))
   }
   forgetPostureIntent(operationId: string, expectedRecordId: string | null): Promise<void> {
+    // A concurrent selection must still see the original query until the write settles.
     return this.update(record => ({ ...record,
-      postureIntents: record.postureIntents?.filter(item => item.request.operationId !== operationId) ?? [] }), expectedRecordId)
+      postureIntents: record.postureIntents?.filter(item => item.request.operationId !== operationId) ?? [] }), expectedRecordId, undefined, undefined, false)
   }
   /** Preserve other tabs and refuse a replacement device record or changed original packet. */
   retainAgentResume(intent: MobileAgentResumeIntent, expectedRecordId: string | null): Promise<void> {

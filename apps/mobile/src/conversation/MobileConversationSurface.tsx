@@ -64,7 +64,7 @@ import { readMobileConversationSession } from './mobile-conversation-session'
 import type { MobileConversationStatus } from './MobileConversationStatus'
 import { MobileComposerSource, mobileSessionComposerSource, useMobileMoteComposer } from './mote-composer'
 import { getDeviceWorkface } from '../recovery/device-workface'
-import { mobilePostureIntentKey, mobilePostureSelectionKey } from '../recovery/posture-intents'
+import { mobilePostureIntentKey, mobilePostureSelectionKey, type MobilePostureIntent } from '../recovery/posture-intents'
 
 const inShellSlot = (target: HTMLElement | null | undefined, node: ReactNode) =>
   target === undefined ? node : target && node ? createPortal(node, target) : null
@@ -94,6 +94,7 @@ function retainFocusedMessageActions(reading: HTMLElement, target: EventTarget) 
 
 export type { MobileConnection } from './use-hosted-conversation'
 const postureInFlight = new WeakMap<MobileConversationClient, Set<string>>()
+type PostureCleanupRetry = { intent: MobilePostureIntent; recordId: string | null }
 
 export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink'> & {
@@ -331,16 +332,16 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     }
   }
   const postureFeedbackVersion = useRef(0)
-  const [postureNotice, setPostureNotice] = useState<(typeof current.current & { message: string }) | null>(null)
+  const [postureNotice, setPostureNotice] = useState<(typeof current.current & { message: string; cleanup?: PostureCleanupRetry | undefined }) | null>(null)
   const postureMessage = postureNotice && postureNotice.client === client && postureNotice.agentSessionId === agentSessionId
     && postureNotice.runId === runId ? postureNotice.message : null
   async function changePosture({ providerId, ...choice }: PostureChoice) {
     if (!client?.setAgentPosture || !session || !agentSessionId) return
     let version = postureFeedbackVersion.current
-    const showResult = (message: string | null) => {
+    const showResult = (message: string | null, cleanup?: PostureCleanupRetry) => {
       const target = current.current
       if (version === postureFeedbackVersion.current && mounted.current && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId) {
-        setPostureNotice(message === null ? null : { ...target, message })
+        setPostureNotice(message === null ? null : { ...target, message, cleanup })
       }
     }
     try {
@@ -359,10 +360,19 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
       version = ++postureFeedbackVersion.current
       const device = getDeviceWorkface()
       let operationId: string | undefined, recordId: string | null = null, applying = false
+      let retry: PostureCleanupRetry | undefined
+      const forget = async (id: string) => {
+        try { await device.forgetPostureIntent(id, recordId); return '' }
+        catch (error) { return `本机查询记录清理尚未确认。${errorMessage(error)}` }
+      }
       try {
         const { record } = device.snapshot()
         recordId = record.recordId ?? null
+        // Another view can finish publishing a committed cleanup before this notice is retried.
+        const retained = postureNotice?.cleanup
+        if (retained?.recordId === recordId && mobilePostureIntentKey(retained.intent) === key) retry = retained
         let intent = record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)
+          ?? retry?.intent
         if (!intent) {
           const declaration = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: { ...originalSession.run } })
           if (declaration.kind !== 'declaration') throw new Error('The original Provider declares no addressable posture control.')
@@ -383,33 +393,38 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           const original = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, operationId })
           receipt = original.kind === 'operation' ? original.operation : null
         }
-        if (!receipt) throw new Error('原模式切换回执未确认。再次选择同一模式可查询。')
+        if (!receipt) throw new Error('尚未收到原回执。')
         if (receipt.target.runtimeId !== intent.request.target.runtimeId || !postureReceiptMatches(receipt, operationId, agentSessionId, originalSession.run.runId, { providerId, ...choice })) {
           throw new Error('返回了另一项操作的回执。请查询原回执。')
         }
-        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') await device.forgetPostureIntent(operationId, recordId)
-        if (receipt.outcome !== 'applied' || receipt.diskDurability !== 'confirmed') {
-          throw new Error(`原模式操作 ${receipt.outcome}，回执存储 ${receipt.diskDurability}。${receipt.issue ?? ''}`)
+        if (receipt.phase !== 'settled' || receipt.diskDurability !== 'confirmed' || receipt.outcome === 'unknown') {
+          showResult(`原姿态操作 ${operationId} 的回执尚未确认。再次选择同一模式可查询原回执。${receipt.issue ?? ''}`, retry)
+          return
         }
+        const cleanupIssue = await forget(operationId)
+        const cleanup = cleanupIssue ? ` ${cleanupIssue} 恢复设备存储后，再次选择同一模式可核对原回执并重试清理。` : ''
+        const message = receipt.outcome === 'applied'
+          ? (cleanup ? `Mac 已确认收到原姿态输入（${operationId}）。${cleanup}` : null)
+          : `Mac 确认原姿态操作 ${operationId} 未应用。${receipt.issue ?? ''}${cleanup}`
+        showResult(message, cleanup ? { intent, recordId } : undefined)
       } catch (error) {
         if (applying && operationId && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
-          await device.forgetPostureIntent(operationId, recordId)
+          const cleanupIssue = await forget(operationId)
           const latest = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: originalSession.run }).catch(() => null)
           const target = current.current
+          const refusal = `Mac 拒绝了原姿态操作 ${operationId}。`
           if (latest?.kind === 'declaration' && latest.target.agentSessionId === agentSessionId && latest.target.providerId === providerId &&
               latest.target.expectedRun.runId === runId && target.client === client && target.agentSessionId === agentSessionId && target.runId === runId &&
               mounted.current && version === postureFeedbackVersion.current) {
             setPostureCorrection({ ...target, previousDigest: activeCorrection?.previousDigest ?? choice.expectedControlDigest, control: latest.control })
-            throw new Error('原 Provider 的权限选项已更新，请从当前选项重新选择。')
-          }
-          throw new Error('原 Provider 的权限选项已变化，当前选项未能读取。再次选择可重新核对。')
-        }
-        if (operationId) throw new Error(`原操作 ${operationId} · ${errorMessage(error)}`)
-        throw error
+            showResult(`${refusal}原 Provider 的权限选项已更新，请从当前选项重新选择。 ${cleanupIssue}`.trim())
+          } else showResult(`${refusal}原 Provider 的权限选项已变化，当前选项未能读取。 ${cleanupIssue}`.trim())
+        } else if (operationId) {
+          showResult(`原姿态操作 ${operationId} 的回执尚未确认。再次选择同一模式可查询原回执。 ${errorMessage(error)}`, retry)
+        } else throw error
       } finally { pending.delete(key) }
-      showResult(null)
     } catch (error) {
-      showResult(`模式切换未完成：${errorMessage(error)}`)
+      showResult(`姿态操作未发起：${errorMessage(error)}`)
     }
   }
   // A reader is scoped to its exact Host connection and persistent Agent, not to a replaceable Run.
