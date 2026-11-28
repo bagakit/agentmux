@@ -29,6 +29,13 @@ const show = (visible: boolean, revision = 0) => dom.render(<div data-parent-rev
   <SessionPane sessionId={session.id} surfaceKind="agent" visible={visible} linkOrigin={origin} interactiveResize={false} />
 </div>)
 
+function coreSnapshot() {
+  return { kind: 'agent' as const, agentSessionId: session.id, hostId: session.hostId,
+    workspacePath: session.workspacePath, run: session.control.run, providerId: session.providerId, executorId: session.executorId,
+    retiredRuns: [], createdAt: session.createdAt, updatedAt: session.updatedAt,
+    nativeHandle: { kind: 'provider' as const, providerId: session.providerId, sessionId: 'original-native' } }
+}
+
 function observe(target: typeof session, observedAt: number, state: 'working' | 'done' = 'working') {
   useAppStore.getState().applyEvent({ type: 'core', hostId: target.hostId, event: {
     type: 'agent-status', agentSessionId: target.id, state,
@@ -86,6 +93,50 @@ it.each(['unchanged', 'advancing'] as const)('the mounted hidden pane and compos
   expect(dom.container.textContent).toContain('Plan weekend trip')
   await act(async () => capture(11, 12))
   expect(terminal.dataset.activeAt).toBe('12')
+})
+
+it('keeps the original hidden workface through full Core snapshots whose only change is freshness', async () => {
+  const snapshot = { ...coreSnapshot(),
+    contextWindowUsage: { usedTokens: 100, capacityTokens: 1000, observedAt: 1 } }
+  const apply = (observed: Omit<typeof snapshot, 'contextWindowUsage'> & { contextWindowUsage?: typeof snapshot.contextWindowUsage }) =>
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId,
+      event: { type: 'agent-session', session: structuredClone(observed) } })
+  await act(async () => apply({ ...snapshot, updatedAt: 2 }))
+  await show(true)
+  const editor = dom.container.querySelector<HTMLElement & { editor: Editor }>('.tiptap')!
+  const terminal = dom.container.querySelector<HTMLElement>('[data-run]')!
+  await act(async () => { editor.editor.commands.setTextSelection({ from: 3, to: 6 }) })
+  await show(false)
+  const current = useAppStore.getState().sessions.find(row => row.id === session.id)!
+  const before = rendererPerformance.snapshot().consumers
+  for (let updatedAt = 3; updatedAt <= 16; updatedAt++) await act(async () => apply({ ...snapshot, updatedAt }))
+  const after = rendererPerformance.snapshot().consumers
+  expect(after.sessionPane.hidden).toEqual(before.sessionPane.hidden)
+  expect(after.composer.hidden).toEqual(before.composer.hidden)
+  const retained = () => useAppStore.getState().sessions.find(row => row.id === session.id)
+  expect(retained()).toMatchObject({ agentSessionUpdatedAt: 16, updatedAt: 16 })
+  expect(retained()?.control).toBe(current.control)
+  await show(true)
+  expect(dom.container.querySelector('.tiptap')).toBe(editor)
+  expect(dom.container.querySelector('[data-run]')).toBe(terminal)
+  expect(terminal.dataset).toMatchObject({ run: session.control.run.runId, activeAt: '16' })
+  expect(editor.editor.state.selection).toMatchObject({ from: 3, to: 6 })
+  expect(dom.draft()).toBe('Keep my draft')
+  const contextUsed = () => dom.container.querySelector('.composer__context')?.textContent
+  expect(contextUsed()).toContain('10%')
+
+  await act(async () => apply({ ...snapshot, updatedAt: 16, contextWindowUsage: { ...snapshot.contextWindowUsage, usedTokens: 200 } }))
+  expect(retained()).toMatchObject({ contextWindowUsage: { usedTokens: 200 } })
+  expect(contextUsed()).toContain('20%')
+  const { contextWindowUsage: _removed, ...withoutUsage } = snapshot
+  await act(async () => apply({ ...withoutUsage, updatedAt: 16 }))
+  expect(retained()).not.toHaveProperty('contextWindowUsage')
+  expect(contextUsed()).toContain('—')
+  expect(retained()?.control).toBe(current.control)
+  await act(async () => apply({ ...snapshot, updatedAt: 15 }))
+  expect(retained()).not.toHaveProperty('contextWindowUsage')
+  expect(contextUsed()).toContain('—')
+  expect(dom.draft()).toBe('Keep my draft')
 })
 
 it('checks local name metadata only when the retained Session Pane and Composer can present it', async () => {
@@ -150,7 +201,13 @@ it.each(['original status clock', 'another Session status clock', 'parent refres
 
 it('updates the open Agent status details without committing the Composer', async () => {
   const now = Math.floor(Date.now() / 1000) * 1000
-  observe(session, now - 1000)
+  const publish = (observedAt: number) => {
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: { type: 'agent-session', session: {
+      ...coreSnapshot(), updatedAt: observedAt, semanticStatus: { state: 'working', source: 'native-hook', observedAt }
+    } } })
+    observe(session, observedAt)
+  }
+  publish(now - 1000)
   await show(true)
   const editor = dom.container.querySelector('.tiptap')
   await dom.click('.composer-agent-identity button')
@@ -158,7 +215,7 @@ it('updates the open Agent status details without committing the Composer', asyn
   const details = testedDetails()
   expect(details?.textContent).toContain(new Date(now - 1000).toLocaleString())
   const before = rendererPerformance.snapshot().consumers.composer.visible.commits
-  await act(async () => observe(session, now))
+  await act(async () => publish(now))
   expect(testedDetails()).toBe(details)
   expect(details?.textContent).toContain(new Date(now).toLocaleString())
   expect(rendererPerformance.snapshot().consumers.composer.visible.commits).toBe(before)
@@ -204,13 +261,10 @@ it('sends through the real Store with the mounted Composer’s original pending 
   await act(async () => { await useAppStore.getState().flushAgentSteerQueue(original.id) })
   const [entry] = useAppStore.getState().agentSteerQueues[original.id] ?? []
   expect(entry).toMatchObject({ text: 'Keep my draft', inputReceipt: { status: 'unknown' } })
-  expect(inspect.mock.calls[0]?.slice(0, 2)).toEqual([original.control,
-    { kind: 'prompt', agentSessionId: original.id, expectedRun: original.control.run, submissionId: entry!.operationId }])
+  expect(inspect).not.toHaveBeenCalled()
   expect(submit).toHaveBeenCalledOnce()
   expect(submit.mock.calls[0]?.slice(0, 4)).toEqual([original.control, 'Keep my draft', entry!.operationId,
-    { expectedRun: original.control.run, inputEpoch: 'original-epoch', admissionIntent: {
-      kind: 'native-conversation', source: { providerId: original.providerId, nativeSessionId: 'original-native' }
-    } }])
+    { expectedRun: original.control.run, inputEpoch: 'original-epoch', admissionIntent: { kind: 'session-conversation' } }])
   expect(useAppStore.getState().sessions[0]).toMatchObject({ pendingInteraction: { id: 'original-permission' }, control: original.control })
 })
 

@@ -5,7 +5,9 @@ const inverses = {
   'parent-refresh': ['/components/SessionPane.tsx', 'const PaneAgentComposer = memo(AgentSessionComposer)',
     'const PaneAgentComposer = AgentSessionComposer'],
   'status-clock': ['/components/AgentSessionComposer.tsx', 'processState, state: status.state,',
-    'processState, state: status.state, observedAt: status.observedAt,']
+    'processState, state: status.state, observedAt: status.observedAt,'],
+  'snapshot-field-identities': ['/lib/session-state.ts', 'else projected[key] = previous[key]', 'else continue'],
+  'snapshot-activity-clock': ['/lib/session-presentation.ts', " || key === 'agentSessionUpdatedAt'", '']
 } as const
 const inverse = process.env.AGENTMUX_COMPOSER_PRESENTATION_INVERSE as keyof typeof inverses | undefined
 if (inverse && !inverses[inverse]) throw new Error(`Unknown Composer presentation inverse ${inverse}`)
