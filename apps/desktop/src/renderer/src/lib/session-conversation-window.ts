@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { hasCurrentNativeMainBinding, nativeTargetSourceUnconfirmed } from '@agentmux/core/agent-status'
 import type { AgentSessionHistoryPage, AgentSessionHistorySource } from '@agentmux/core'
 import { useConversationView, type BoundedConversationReading, type ConversationReadProgress, type ConversationViewOperation } from '@agentmux/client-ui/use-conversation-view'
 import { conversationDirectionCursor, createConversationDirectionProgress } from '@agentmux/client-ui/use-conversation-read-ahead'
@@ -89,9 +90,16 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const key = reading ? JSON.stringify([reading.reference.hostId, reading.reference.agentSessionId, reading.identity]) : ''
   // Confirming the same target changes authority, not the source of this open reading window.
   const bindingKey = reading?.nativeSourceFacts ? nativeSourceKey(reading.nativeSourceFacts) : ''
-  const requestedBinding = useRef({ key, bindingKey })
-  if (requestedBinding.current.key !== key) requestedBinding.current = { key, bindingKey }
-  const acceptedBinding = useRef(requestedBinding.current)
+  const currentSource = handleSource(reading?.nativeSourceFacts?.nativeHandle)
+  const runId = reading?.consumer?.runId
+  const target = runId && reading && currentSource && { ...reading.nativeSourceFacts, run: { runId },
+    providerId: currentSource.providerId, agentSessionId: reading.reference.agentSessionId }
+  const confirmedHere = Boolean(target && hasCurrentNativeMainBinding(target) && !nativeTargetSourceUnconfirmed(target))
+  const initial = currentSource ? bindingKey : undefined
+  const binding = useRef({ key, runId, requested: initial, accepted: initial, opening: null as AbortController | 'settled' | null })
+  useLayoutEffect(() => {
+    if (binding.current.key !== key) binding.current = { key, runId, requested: initial, accepted: initial, opening: null }
+  }, [key, runId, initial])
   const coverageDemand = useRef<CoverageDemand>({ key, duration: coverageDuration, remaining: 2, openingContext: 0 })
   const [directionProgress] = useState(createConversationDirectionProgress)
   const displacedTail = useRef<ConversationWindowSnapshot['window'] | null>(null)
@@ -104,7 +112,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     if (reading?.enabled && pendingRange && pendingRangeProjection && beforeCommit(pendingRangeProjection, rangeSnapshot ? 'newer' : 'seed')) pendingRange.accept()
   }
   useLayoutEffect(admitRange, [reading?.enabled, pendingRange])
-  const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, documentVisible && reading?.enabled === true && !range, {
+  const active = documentVisible && reading?.enabled === true && !range
+  const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, active, {
     processDetails: 'outline', retainLatest: true, initialRecord: reading?.initialRecord,
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep
@@ -138,7 +147,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
         presentationIntent.current++
       }
       // Catch-up and paging continue the accepted source even if a new binding has appeared.
-      if (operation === 'latest') acceptedBinding.current = requestedBinding.current
+      if (operation === 'latest' && snapshot.scope.sources.some(source => source.kind === 'native')) binding.current.accepted = binding.current.requested
       return true
     }
   })
@@ -150,9 +159,39 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const nativeMetadata = useMemo(() => [...view.snapshot?.units ?? []].reverse().flatMap(unit =>
     unit.records.flatMap<{ id: string; startedAt?: number; completedAt?: number }>(record => record.original.kind === 'native' ? [record.original.item]
       : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? [record.original.item.item] : [])), [view.snapshot])
-  const currentSource = handleSource(reading?.nativeSourceFacts?.nativeHandle)
   const previousSource = Boolean(page && currentSource && !matchesSource(page.source, currentSource))
-  const bindingChanged = acceptedBinding.current.key === key && acceptedBinding.current.bindingKey !== bindingKey
+  const bindingChanged = binding.current.key === key && binding.current.accepted !== undefined && binding.current.accepted !== bindingKey
+  // The initial read and its one-shot observation may both precede the first
+  // binding. Only the first confirmed locator of this reader's Run can finish it.
+  useLayoutEffect(() => {
+    const owner = binding.current
+    if (!confirmedHere || runId !== owner.runId) return
+    owner.requested ??= bindingKey
+    return () => {
+      if (owner.opening && owner.opening !== 'settled') {
+        owner.opening.abort()
+        owner.opening = null
+      }
+    }
+  }, [key, active, bindingKey, confirmedHere, runId])
+  useEffect(() => {
+    const owner = binding.current
+    if (!active || !confirmedHere || !currentSource || !view.snapshot || view.loading || owner.opening ||
+        runId !== owner.runId || owner.requested !== bindingKey || owner.accepted !== undefined ||
+        intent.current !== 'seed' || reading?.initialRecord) return
+    // Core may have already delivered this source before its Session projection.
+    if (view.snapshot.scope.sources.some(source => source.kind === 'native' && matchesSource(source, currentSource))) {
+      owner.accepted = bindingKey
+      return
+    }
+    const controller = new AbortController()
+    const pending = view.completeFirstSource(view.snapshot, currentSource, controller.signal)
+    if (pending) {
+      owner.opening = controller
+      // A protected frame remains cancellable after its last page arrived.
+      void pending.finally(() => { if (owner.opening === controller && !view.inspect().pending) owner.opening = 'settled' })
+    }
+  }, [active, key, runId, confirmedHere, bindingKey, view.snapshot, view.loading, view.settledReads, view.completeFirstSource, view.inspect, reading?.initialRecord])
   const markNavigation = (operation: ConversationViewOperation) => {
     intent.current = operation === 'older' ? 'earlier' : operation === 'newer' ? 'newer' : operation === 'latest' ? 'current' : 'live'
     if (operation === 'older' && !boundary.current) boundary.current = nativeMetadata[0]?.id ?? null
@@ -223,7 +262,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   }, [page, projection, nativeMetadata, view.loading, view.settledReads, view.held, view.hasMore, view.error, view.snapshot, view.inspect, view.earlier,
     reading?.enabled, bindingChanged, coverageDuration, coverageDocument, documentVisible, openingFitsViewport])
   const selectSource = (source?: AgentSessionHistorySource) => {
-    requestedBinding.current = { key, bindingKey }
+    binding.current.requested = bindingKey
     intent.current = 'current'; boundary.current = null; cancelCoverage()
     if (source) void view.selectSource(source); else void view.refresh()
   }
@@ -271,7 +310,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       : conversationObservationKind(observationError, view.inspect().watch.closed), message: observationError.message } : null
   const error = issue?.message ?? null
   const issueLoading = issue?.kind === 'source'
-    ? view.loading && view.operation === 'latest' && requestedBinding.current.bindingKey === bindingKey
+    ? view.loading && view.operation === 'latest' && binding.current.requested === bindingKey
     : view.loading
   const currentOutside = Boolean(view.snapshot?.window.navigation.newer || view.newerAvailable || view.held)
   // Only a failed original version or window gives opening a fresh cut a different outcome from Retry.
@@ -283,7 +322,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const previousRecord = nativeMetadata[boundaryIndex - 1]
   const session = { page, projection, settledReads: view.settledReads, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
     captured: projection?.captured.items ?? null, capturedLoading: view.loading, capturedHasMore: view.hasMore,
-    workingTurnId: acceptedBinding.current.key === key ? reading?.workingTurnId : undefined,
+    workingTurnId: binding.current.key === key ? reading?.workingTurnId : undefined,
     readCapturedEarlier: readEarlier,
     historical: view.historical || previousSource || bindingChanged, hasEarlierNavigation: Boolean(boundary.current) || previousSource,
     previousSource, coverageLoading, loading: view.loading, error, issue, issueLoading, automaticReadError,
@@ -310,7 +349,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
       return view.selectRecord(record, readOptions)
     },
     showCurrent: () => {
-      requestedBinding.current = { key, bindingKey }
+      binding.current.requested = bindingKey
       cancelCoverage()
       markNavigation('latest')
       const retainedLatest = view.snapshot?.window.navigation.latest && !previousSource && !bindingChanged

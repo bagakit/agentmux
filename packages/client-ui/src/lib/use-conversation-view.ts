@@ -37,7 +37,7 @@ type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' |
 type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean; directional?: boolean | undefined }
 type BackfillOptions = { background?: boolean; onDeferred?(): void }
 type ViewReadOptions = ConversationReadOptions & BackfillOptions & { explicit?: boolean; directional?: boolean; yieldLiveSource?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
-  source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
+  capturedKey: string; discovery?: { source: CurrentSourceObservation; recoverNativeCut: boolean; transfer(): void }
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
 type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean; operation: Operation; selection: Selection;
@@ -429,7 +429,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // Source identity can be known before the original page supplies its cut.
           // Use the same admission in both cases; the observer supplies no records.
           await read('latest', { nativeSource: { providerId: next.providerId, nativeSessionId: next.nativeSessionId } }, false,
-            { sourceSupplement: { source, capturedKey, recoverNativeCut: sameNative, transfer() { transferred = true } } })
+            { sourceSupplement: { capturedKey, discovery: { source, recoverNativeCut: sameNative, transfer() { transferred = true } } } })
           return
         }
         if (!sameNative) reportSourceNotice('The current native conversation differs from this window. Read Current to switch sources; the original records are retained.')
@@ -466,7 +466,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         deferred(kind, 'in-flight'); return current.inFlight
       }
       if (kind !== 'latest' && !current.snapshot || kind === 'older' && !current.snapshot?.window.navigation.older || kind === 'newer' && !current.snapshot?.window.navigation.newer) return Promise.resolve()
-      if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement) current.intent++
+      if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement?.discovery) current.intent++
       if (kind === 'latest' && sourceNotice) { sourceNotice = null; reportObservationError(watchError(current.failures)) }
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
@@ -671,11 +671,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
           if (!isCurrent() || !complete) return
           const supplement = readOptions.sourceSupplement
-          if (supplement && !complete.scope.sources.some(value => conversationSourceKey(value) === supplement.capturedKey)) {
+          if (supplement && (complete.sourceHostId !== prior?.sourceHostId ||
+              !complete.scope.sources.some(value => conversationSourceKey(value) === supplement.capturedKey))) {
             reportSourceNotice('The captured conversation changed while opening the current native source. The original records are retained; read Current to switch.')
             return
           }
-          if (supplement?.recoverNativeCut && !complete.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return
+          if (supplement?.discovery?.recoverNativeCut && !complete.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')) return
           if (selection.record && !complete.units.some(unit => unit.records.some(record => record.id === conversationRecordId(selection.record!))))
             throw Object.assign(new Error('The requested original record is absent from this complete location window. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           note({ phase: 'assembly-complete', attemptId: attempt.id, operation: kind, ...conversationDiagnosticFrame(complete) })
@@ -695,12 +696,12 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // A replacement may carry a source gap. Keep the old cut only when
           // that gap would remove records the reader already had.
           if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
-          const cancellableRecord = Boolean(selection.record && readOptions.signal)
+          const cancellable = Boolean((selection.record || supplement) && readOptions.signal)
           const publishBeforeWatch = kind === 'latest' && (!prior || latestOfAcceptedSource || Boolean(supplement)) && !selection.record && !request.anchor && !continuation ||
             Boolean(openingCursor && firstViewWatch?.viewId !== complete.window.id)
-          const presentedView = !cancellableRecord && committed.current.snapshot?.window.id === complete.window.id
+          const presentedView = !cancellable && committed.current.snapshot?.window.id === complete.window.id
           const recoverWatch = recoverObservation || kind === 'resume'
-          try { if (!continuation && !publishBeforeWatch && !presentedView && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverWatch, attempt.id, requestSignal, cancellableRecord) }
+          try { if (!continuation && !publishBeforeWatch && !presentedView && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverWatch, attempt.id, requestSignal, cancellable) }
           catch (error) { if (isCurrent()) {
             note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(complete) }); flush('failure')
             reportObservationError(errorOf(error)); reconnect()
@@ -718,7 +719,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           const original = (kind === 'resume' || kind === 'changes') && current.pending?.snapshot.window.id === complete.window.id ? current.pending : null
           const frame: PendingFrame = continuation ?? { snapshot: complete, historical: current.historical, operation: original?.operation ?? kind, selection: original?.selection ?? selection }
           frame.snapshot = complete; frame.historical = current.historical
-          if (cancellableRecord) {
+          if (cancellable) {
             let resolved = false
             const releasePrior = prior ? holdFrame(prior) : () => {}
             const finishAdmission = () => {
@@ -732,6 +733,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
               accept: () => {
                 if (resolved) return
                 finishAdmission(); prepared?.install(); prepared = undefined
+                // A held first binding cannot replace the displayed view's
+                // observation until presentation actually accepts that frame.
+                if (publishBeforeWatch) void openFirstViewWatch(frame.snapshot, attempt.id, undefined)
               },
               cancel: () => {
                 if (resolved) return
@@ -787,11 +791,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
           // The first watch follows the accepted view while reading may advance its pages.
           // Keep the original source witness through the handoff, independent of later reads.
-          if (publishBeforeWatch) {
-            const originalSource = currentSource ?? supplement?.source ??
+          if (publishBeforeWatch && !cancellable) {
+            const originalSource = currentSource ?? supplement?.discovery?.source ??
               (discoverCurrent || latestOfAcceptedSource && !request.nativeSource && !retainedLatest ? openCurrentSource() : undefined)
             currentSource = undefined
-            supplement?.transfer()
+            supplement?.discovery?.transfer()
             originalSource?.detachFromRead()
             void openFirstViewWatch(complete, attempt.id, originalSource)
           } else if (!continuation && presentedView) {
@@ -830,7 +834,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           note({ phase: 'read-ended', attemptId: attempt.id, operation: kind,
             ...(requestSignal.aborted ? { reason: 'cancelled' as const } : {}) })
           flush('progress')
-          // A held record retains the same cancellation lease until admission.
+          // A held candidate retains the same cancellation lease until admission.
           // Ordinary completed reads leave no operation listener behind.
           if (!admission || current.pending?.admission !== admission) detachCancellation()
           if (requestSignal.aborted) admission?.cancel()
@@ -907,6 +911,16 @@ export function useConversationView(client: ConversationViewClient | null, refer
   }, [])
   const newer = useCallback(async () => { await operation.current('newer'); return owner.current?.snapshot ?? null }, [])
   const selectSource = useCallback((nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']>) => operation.current('latest', { nativeSource }), [])
+  // A host may learn the first binding after the one-shot discovery finished.
+  // Reuse the original supplement transaction without opening another discovery.
+  const completeFirstSource = useCallback((displayed: ConversationWindowSnapshot, nativeSource: ConversationSourceRead['nativeSource'], signal: AbortSignal) => {
+    const current = owner.current
+    if (!current || current.snapshot !== displayed || current.inFlight || current.historical || current.held ||
+        !displayed.scope.sources.some(value => value.kind === 'native-unavailable' && value.providerId === nativeSource.providerId)) return
+    const captured = displayed.scope.sources.find(value => value.kind === 'captured' && value.epoch)
+    if (!captured) return
+    return operation.current('latest', { nativeSource }, false, { signal, sourceSupplement: { capturedKey: conversationSourceKey(captured) } })
+  }, [])
   const selectRecord = useCallback((record: NonNullable<ConversationTimelineReadInput['record']>, readOptions?: ConversationReadOptions) => operation.current('latest', { record }, false, readOptions), [])
   const reveal = useCallback((anchor: NonNullable<ConversationTimelineReadInput['anchor']>) => operation.current('latest', { anchor }), [])
   const refresh = useCallback((options?: { afterActivation?: boolean }) => readExplicitly({ kind: 'latest' }, options?.afterActivation), [readExplicitly])
@@ -987,5 +1001,5 @@ export function useConversationView(client: ConversationViewClient | null, refer
   const progress = attempt?.localProgress
   const fullOperation = (state.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL' ? state.errorOperation : null
   const windowFullDirection = fullOperation === 'older' ? 'earlier' as const : fullOperation === 'newer' ? 'newer' as const : null
-  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
+  return { ...state, ...progress, windowFullDirection, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && (state.loading || Boolean(progress)), explicitReading: active && attempt?.explicit === true, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), openProcessGroup, readProcessDetail, earlier, newer, readDirection, refresh, returnToLatest, resume, settle, changes, retry, inspect, acceptHeld, selectSource, completeFirstSource, selectRecord, reveal, noteDiagnostic }
 }
