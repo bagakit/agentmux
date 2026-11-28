@@ -78,6 +78,24 @@ it('recovers first input storage through the hosted SDK used by Desktop and Mobi
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
 })
 
+it('keeps a visible human input out of background capture until its original journal is confirmed', async () => {
+  const f = await fixture(), capture = vi.spyOn(f.queue, 'readConversationInput')
+  await f.queue.readJournal()
+  const save = f.queue.savePromptInput.bind(f.queue)
+  vi.spyOn(f.queue, 'savePromptInput').mockImplementationOnce(async (...args) => {
+    noSpace.file = f.queue.path; noSpace.blocked = true
+    return await save(...args)
+  })
+  const observed = await f.hosted.submitAgentPrompt(f.input)
+  expect(observed).toMatchObject({ persistence: 'observed', key: f.key, status: 'waiting' })
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(capture).not.toHaveBeenCalled()
+  noSpace.file = ''; noSpace.blocked = false
+  await vi.waitFor(async () => expect((await f.hosted.inspectAgentInput({ key: f.key }))?.status).toBe('terminal-confirmed'), { timeout: 5000 })
+  await vi.waitFor(() => expect(capture).toHaveBeenCalledWith(f.key, expect.any(AbortSignal)), { timeout: 5000 })
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+})
+
 it('keeps a controlled message on its hosted owner after the first durable acknowledgement is unavailable', async () => {
   const f = await fixture()
   await f.queue.readJournal()

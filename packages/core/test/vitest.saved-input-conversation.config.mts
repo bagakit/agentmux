@@ -8,6 +8,8 @@ const root = resolve(import.meta.dirname, '../../..'), mutant = process.env.AGEN
 const marker = process.env.AGENTMUX_SAVED_INPUT_LOADED
 const dependency = createRequire(resolve(root, 'packages/connectors/package.json'))
 const mutations: Record<string, [string, string, string]> = {
+  'await-intake-capture': ['packages/core/src/client.ts', 'await this.publishInputReceipt(receipt, input.authorHuman === true)', 'await this.publishInputReceipt(receipt)'],
+  'await-dispatched-capture': ['packages/core/src/client.ts', "      if (inputOwner === 'controlled-prompt') return\n", ''],
   'stop-on-external-key-conflict': ['packages/core/src/client.ts', " || error.code === 'EXTERNAL_RECORD_CONFLICT')", ')'],
   'stop-after-first-key-gap': ['packages/core/src/client.ts', '          failure ??= error\n          unresolved.push', '          throw error\n          unresolved.push'],
   'claim-cut-across-key-gap': ['packages/core/src/client.ts', 'unresolved.length ? { ...page.cut, sequence: unresolved[0]!.preceding } : page.cut', 'page.cut'],
@@ -15,7 +17,7 @@ const mutations: Record<string, [string, string, string]> = {
   'disconnect-original-record': ['packages/core/src/client.ts', "await this.persistAndPublishTimeline({ type: 'upsert', agentSessionId: key.agentSessionId, item },", "return; await this.persistAndPublishTimeline({ type: 'upsert', agentSessionId: key.agentSessionId, item },"],
   'replace-original-key': ['packages/core/src/client.ts', 'const recordId = `prompt:${key.submissionId}`, original =', 'const recordId = `prompt:${key.submissionId}:${receipt.status}`, original ='],
   'pretend-native-admission': ['packages/core/src/client.ts', 'inputSubmission: { status: receipt.status, observation: receipt.observation },', "inputSubmission: { status: 'admitted', observation: receipt.observation },"],
-  'reject-after-effect-read': ['packages/core/src/client.ts', '} catch (error) { this.publishInputConversationFailure(inputRef, error); return }', '} catch (error) { throw error }'],
+  'reject-after-effect-read': ['packages/core/src/client.ts', '} catch (error) { if (!signal.aborted) this.publishInputConversationFailure(key, error) }', '} catch (error) { if (!signal.aborted) throw error }'],
   'skip-memory-pending-keys': ['packages/core/src/agent-session-store.ts', '.sort((a, b) => a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0).slice(0, 101)', '.sort((a, b) => a.item.id.localeCompare(b.item.id)).slice(0, 101)'],
   'ignore-input-source-failure': ['packages/core/src/client-event-publisher.ts', "event.type === 'agent-error' && event.code === 'AGENT_INPUT_CONVERSATION_UNCONFIRMED'", "event.type === 'agent-error' && event.code === 'MUTATED_SOURCE_FAILURE'"],
   'ignore-input-source-intake': ['packages/core/src/client-event-publisher.ts', "if (event.type === 'agent-input') return event.receipt.key.agentSessionId", "if (event.type === 'agent-input') return undefined"],

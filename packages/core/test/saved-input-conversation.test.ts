@@ -24,6 +24,108 @@ async function owner() {
   return f
 }
 
+it('foreground input saves and dispatches in order while the first capture write is held', async () => {
+  const f = await owner(), journal = Reflect.get(f.client, 'messageQueue') as core.DurableAgentMuxMessageQueue
+  const rpc = new core.AgentMuxRpcService({ coreClients: f.coreClients }); cleanup.push(() => rpc.dispose())
+  const user = { principal: { kind: 'user' as const, id: 'foreground-person' } }
+  const send = (id: string) => {
+    const { authorHuman: _author, agentMuxNote: _note, ...request } = input(id)
+    return rpc.call('agent.input.submit', { ...request, prompt: `Original foreground ${id}` }, user)
+  }
+  f.inner.connected = true; f.inner.kernel.isConnected = () => true
+  const baseline = await send('unloaded')
+  expect(baseline.input).toMatchObject({ key: key('unloaded'), persistence: 'confirmed' })
+  await vi.waitFor(async () => expect((await rpc.call('agent.input.inspect', { key: key('unloaded') }, user)).input?.status).toBe('terminal-confirmed'))
+  await f.client.readAgentConversation(reference)
+  const unrelated = Array.from({ length: 32 }, (_, i) => ({ ...key(`unrelated-${i}`), agentSessionId: 'other', expectedRun: { runId: 'run-other' } }))
+  for (const other of unrelated) await journal.savePromptInput({ key: other, admissionIntent: { kind: 'manual-actor', expectedRun: other.expectedRun },
+    execution: 'immediate', environment: { providerId: 'codex', executorId: 'codex' }, source: { kind: 'prompt', authorHuman: true, prompt: 'Unrelated saved history' } })
+
+  const readOrigin = vi.spyOn(journal, 'readConversationInputOrigin'), readCut = vi.spyOn(journal, 'readConversationInputCut'), pages = vi.spyOn(journal, 'readConversationInputPage')
+  const observe = vi.spyOn(journal, 'observeInput'), project = vi.spyOn(journal, 'readConversationInput')
+  let unblockCapture!: () => void, unblockAck!: () => void
+  const heldCapture = new Promise<void>(resolve => { unblockCapture = resolve })
+  const heldAck = new Promise<void>(resolve => { unblockAck = resolve })
+  const persist = f.store.applyTimelineMutation.bind(f.store)
+  let held = false
+  const mutations = vi.spyOn(f.store, 'applyTimelineMutation').mockImplementation(async (...args) => {
+    const [mutation] = args
+    if (!held && mutation.type === 'upsert' && mutation.item.id === 'prompt:first-foreground') {
+      held = true
+      await heldCapture
+    }
+    return persist(...args)
+  })
+  const deliver = f.inner.kernel.input as (...args: unknown[]) => Promise<unknown>
+  const wire = vi.fn(async (...args: Parameters<typeof deliver>) => {
+    const result = await deliver(...args)
+    if ((args[1] as { data: string }).data.includes('first-foreground')) await heldAck
+    return result
+  })
+  f.inner.kernel.input = wire
+  const events: core.AgentInputSubmissionReceipt[] = []
+  const off = f.client.onEvent(event => { if (event.type === 'agent-input') events.push(event.receipt) }, { observeMessages: false }); cleanup.push(off)
+  let firstReturned = false
+  const first = send('first-foreground').then(receipt => { firstReturned = true; return receipt })
+  try {
+    await vi.waitFor(() => expect(held, 'the original captured writer started').toBe(true), { timeout: 5000 })
+    await vi.waitFor(() => expect(firstReturned, 'first public intake must return while projection is held').toBe(true), { timeout: 3500 })
+    expect((await first).input).toMatchObject({ key: key('first-foreground'), persistence: 'confirmed' })
+    const second = await send('second-foreground')
+    expect(second.input).toMatchObject({ key: key('second-foreground'), persistence: 'confirmed' })
+    unblockAck()
+    await vi.waitFor(() => expect(events.filter(event => event.status === 'terminal-confirmed').map(event => event.key),
+      'both original terminal receipts must arrive in order while projection is held').toEqual([key('first-foreground'), key('second-foreground')]), { timeout: 3500 })
+    expect(wire.mock.calls.map(([, input]) => (input as { data: string }).data)).toEqual([
+      expect.stringContaining('Original foreground first-foreground'), expect.stringContaining('Original foreground second-foreground')])
+    expect(mutations).toHaveBeenCalledOnce()
+    expect(project.mock.calls.map(([original]) => original)).toEqual([key('first-foreground')])
+    expect(readOrigin).not.toHaveBeenCalled(); expect(readCut).not.toHaveBeenCalled(); expect(pages).not.toHaveBeenCalled()
+    expect(observe.mock.calls.map(([selector]) => 'key' in selector ? selector.key : selector)).toEqual([key('first-foreground'), key('second-foreground')])
+  } finally { unblockCapture(); unblockAck(); await first }
+
+  await vi.waitFor(async () => {
+    const history = await f.store.readCapturedHistory('recipient')
+    const projected = history.records.filter(row => row.item?.id.endsWith('-foreground'))
+    expect(projected).toHaveLength(2)
+    expect(projected.every(row => row.item?.inputSubmission?.status === 'terminal-confirmed')).toBe(true)
+  })
+  await f.client.dispose()
+  const reopened = new core.AgentMuxClient({ store: new core.AgentMuxFileAgentSessionStore(f.store.path) })
+  cleanup.push(() => reopened.dispose())
+  const read = new core.AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: reopened }] }); cleanup.push(() => read.dispose())
+  const history = await read.call('agent.conversation.inspect', reference)
+  const saved = inputs(history).flatMap(({ original }) => original.kind === 'captured' && original.item?.id.endsWith('-foreground') ? [original.item] : [])
+  expect(saved).toEqual([
+    expect.objectContaining({ id: 'prompt:second-foreground', content: 'Original foreground second-foreground', inputRef: key('second-foreground'), inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } }),
+    expect.objectContaining({ id: 'prompt:first-foreground', content: 'Original foreground first-foreground', inputRef: key('first-foreground'), inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } })])
+  expect(wire).toHaveBeenCalledTimes(2)
+})
+
+it('foreground input remains recoverable when Core closes during its captured write', async () => {
+  const f = await owner()
+  let writing = false
+  vi.spyOn(f.store, 'applyTimelineMutation').mockImplementation(async (_mutation, signal) => {
+    writing = true
+    signal!.throwIfAborted()
+    return await new Promise((_done, reject) => {
+      signal!.addEventListener('abort', () => reject(signal!.reason), { once: true })
+    })
+  })
+  const receipt = await f.client.submitAgentPrompt(input('original-before-dispose'))
+  expect(receipt).toMatchObject({ persistence: 'confirmed', key: key('original-before-dispose') })
+  await vi.waitFor(() => expect(writing).toBe(true), { timeout: 5000 })
+  await f.client.dispose()
+  expect((await f.store.readCapturedHistory('recipient')).records).toHaveLength(0)
+  const reopened = new core.AgentMuxClient({ store: new core.AgentMuxFileAgentSessionStore(f.store.path) })
+  cleanup.push(() => reopened.dispose())
+  const page = await reopened.readAgentConversation(reference)
+  expect(inputs(page).map(record => record.original.item)).toEqual([expect.objectContaining({
+    inputRef: key('original-before-dispose'), content: input('original-before-dispose').prompt,
+    inputSubmission: { status: 'waiting', observation: 'rejoin-needed' } })])
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
 it('saved waiting input reaches original public Conversation and compiled CLI before any native dispatch', async () => {
   const f = await owner(), receipt = await f.client.submitAgentPrompt(input('original-wait'))
   expect(receipt).toMatchObject({ persistence: 'confirmed', status: 'waiting' })
@@ -55,12 +157,16 @@ it('stop, rejoin and terminal ACK update the same original record and keep admis
   const f = await owner(), saved = await f.client.submitAgentPrompt(input('same-original')) as core.AgentInputSubmissionReceipt
   const before = await f.client.readAgentConversation(reference), original = inputs(before)[0]!
   await f.client.stopAgentInputWaiting({ ref: saved.ref, cancelOperationId: 'stop-original' })
-  let page = await f.client.readAgentConversation(reference)
-  expect(inputs(page)).toHaveLength(1)
-  expect(inputs(page)[0]!.original.item).toMatchObject({ inputSubmission: { status: 'stopped' } })
+  expect((await f.client.inspectAgentInput({ key: saved.key }))?.status).toBe('stopped')
+  await vi.waitFor(async () => {
+    const page = await f.client.readAgentConversation(reference)
+    expect(inputs(page)).toHaveLength(1)
+    expect(inputs(page)[0]!.original.item).toMatchObject({ inputSubmission: { status: 'stopped' } })
+  })
   f.inner.connected = true; f.inner.kernel.isConnected = () => true
   await f.client.rejoinAgentInputWaiting({ ref: saved.ref })
   await vi.waitFor(async () => expect((await f.client.inspectAgentInput({ key: key('same-original') }))?.status).toBe('terminal-confirmed'))
+  let page!: core.AgentConversationReadPage
   await vi.waitFor(async () => {
     page = await f.client.readAgentConversation(reference)
     expect(inputs(page)).toHaveLength(1)
@@ -74,8 +180,12 @@ it('stop, rejoin and terminal ACK update the same original record and keep admis
 
 it('journal-first capture failure recovers original membership before a new cut without replay or public-content inference', async () => {
   const f = await owner(), failure = vi.spyOn(f.store, 'applyTimelineMutation').mockRejectedValue(new Error('Capture write unavailable'))
+  const events: core.AgentMuxClientEvent[] = []
+  cleanup.push(f.client.onEvent(event => { events.push(event) }, { observeMessages: false }))
   const saved = await f.client.submitAgentPrompt(input('before-later-cut')) as core.AgentInputSubmissionReceipt
   expect(saved.status).toBe('waiting'); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ type: 'agent-error', agentSessionId: 'recipient',
+    code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED', message: 'Capture write unavailable' })))
   expect((await f.client.readAgentInputMailbox({ agentSessionId: 'recipient' })).items).toHaveLength(1)
   await f.client.dispose(); failure.mockRestore()
   const store = new core.AgentMuxFileAgentSessionStore(f.store.path), reader = new core.AgentMuxClient({ store })
@@ -242,6 +352,7 @@ it('an input projection failure preserves unrelated captured reading and never t
   await f.client.submitAgentPrompt({ ...input('unknown-author'), authorHuman: undefined })
   expect(records(await f.client.readAgentConversation(reference))).toHaveLength(0)
   const saved = await f.client.submitAgentPrompt(input('qualified-original')) as core.AgentInputSubmissionReceipt
+  await vi.waitFor(async () => expect((await f.store.readCapturedHistory('recipient', { recordId: 'prompt:qualified-original' })).records).toHaveLength(1))
   const broken = vi.spyOn(f.store, 'readInputConversationProjection').mockRejectedValue(new Error('Projection index unavailable'))
   const page = await f.client.readAgentConversation(reference)
   expect(records(page).map(record => record.original.item.id)).toContain('prompt:qualified-original')
@@ -260,10 +371,12 @@ it('current Send and stop do not recover historical inputs, and unchanged public
   const recovery = vi.spyOn(queue, 'readConversationInputPage'), mutations = vi.spyOn(f.store, 'applyTimelineMutation')
   const saved = await f.client.submitAgentPrompt(input('current-bounded')) as core.AgentInputSubmissionReceipt
   await f.client.stopAgentInputWaiting({ ref: saved.ref, cancelOperationId: 'bounded-stop' })
+  await vi.waitFor(async () => expect((await f.store.readCapturedHistory('recipient', { recordId: 'prompt:current-bounded' })).records[0]?.item?.inputSubmission?.status).toBe('stopped'))
   expect(recovery).not.toHaveBeenCalled()
   expect(new Set(mutations.mock.calls.map(([mutation]) => mutation.type === 'update' ? mutation.itemId : mutation.item.id))).toEqual(new Set(['prompt:current-bounded']))
   const first = await f.store.readCapturedHistory('recipient'), revision = first.stream.revision
   await f.client.stopAgentInputWaiting({ ref: saved.ref, cancelOperationId: 'bounded-stop' })
+  await (Reflect.get(f.client, 'humanInputProjectionWork') as Promise<void> | undefined)
   expect((await f.store.readCapturedHistory('recipient')).stream.revision).toBe(revision)
   await f.client.readAgentConversation(reference)
   expect(recovery.mock.calls.length).toBeGreaterThan(1)
@@ -318,6 +431,7 @@ it('unknown original input bytes remain unknown without rejoin replay and retain
 it('a generic content mutation cannot corrupt the saved original input across File commit and reopening', async () => {
   const f = await owner()
   await f.client.submitAgentPrompt({ ...input('immutable-original'), agentMuxNote: undefined })
+  await vi.waitFor(async () => expect((await f.store.readCapturedHistory('recipient', { recordId: 'prompt:immutable-original' })).records).toHaveLength(1))
   const initial = await f.store.readCapturedHistory('recipient'), original = initial.records[0]!
   await expect(f.store.applyTimelineMutation({ type: 'update', agentSessionId: 'recipient', itemId: original.item.id,
     updatedAt: original.item.updatedAt + 1, content: 'A replacement must never inherit the original input witness' }))
@@ -359,15 +473,18 @@ it('a generic content mutation cannot corrupt the saved original input across Fi
   const originalRecord = Reflect.get(reader, 'recordPromptMessageAfterSideEffect').bind(reader)
   const afterEffect = vi.spyOn(reader as unknown as { recordPromptMessageAfterSideEffect(...args: unknown[]): Promise<void> }, 'recordPromptMessageAfterSideEffect')
     .mockImplementation(async (...args) => {
-      const lookup = vi.spyOn(Reflect.get(reader, 'messageQueue') as core.DurableAgentMuxMessageQueue, 'inspectInput').mockRejectedValueOnce(new Error('Saved-input projection lookup unavailable after the native ACK'))
-      try { await originalRecord(...args) } finally { lookup.mockRestore() }
+      vi.spyOn(Reflect.get(reader, 'messageQueue') as core.DurableAgentMuxMessageQueue, 'readConversationInput')
+        .mockRejectedValueOnce(new Error('Saved-input projection lookup unavailable after the native ACK'))
+      await originalRecord(...args)
     })
   const failedReceipt = vi.spyOn(store, 'applyTimelineMutation').mockRejectedValue(new Error('Receipt projection unavailable after reader warmup'))
   const saved = (await reader.inspectAgentInput({ key: key('immutable-original') }))!
   await reader.rejoinAgentInputWaiting({ ref: saved.ref })
   await vi.waitFor(async () => expect((await reader.inspectAgentInput({ key: saved.key }))?.status).toBe('terminal-confirmed'))
-  await vi.waitFor(() => expect(notifications.some(event => event.message?.includes('after the native ACK'))).toBe(true))
-  await vi.waitFor(() => expect(failedReceipt.mock.calls.some(([mutation]) => mutation.type !== 'update' && mutation.item.inputSubmission?.status === 'terminal-confirmed')).toBe(true))
+  await vi.waitFor(() => expect(notifications.some(event => event.message?.includes('after the native ACK'))).toBe(true), { timeout: 5000 })
+  const missingReceipt = await reader.readAgentConversation(reference)
+  expect(missingReceipt.coverage.flatMap(source => source.gaps).some(gap => gap.code === 'AGENT_INPUT_CONVERSATION_UNCONFIRMED')).toBe(true)
+  expect(failedReceipt.mock.calls.some(([mutation]) => mutation.type !== 'update' && mutation.item.inputSubmission?.status === 'terminal-confirmed')).toBe(true)
   expect(afterEffect).toHaveBeenCalledOnce(); afterEffect.mockRestore()
   await vi.waitFor(() => expect(observed.mock.calls.filter(([value]) => value.kind === 'invalidated' && value.source.kind === 'captured')).toHaveLength(expectedInvalidations.length))
   expect(expectedInvalidations.length).toBeGreaterThanOrEqual(2); expect(expectedInvalidations.length).toBeLessThan(10)
@@ -388,6 +505,7 @@ it('retains unqualified historical prompt keys and projects independent later in
   const f = await owner()
   const write = vi.spyOn(f.store, 'applyTimelineMutation').mockRejectedValue(new Error('Captured writer was offline'))
   for (const id of ['before-gap', 'missing-key', 'foreign-run', 'after-gap']) await f.client.submitAgentPrompt(input(id))
+  await (Reflect.get(f.client, 'humanInputProjectionWork') as Promise<void> | undefined)
   write.mockRestore()
   for (const id of ['missing-key', 'foreign-run']) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: 'recipient', item: {
     id: 'prompt:' + id, agentSessionId: 'recipient', kind: 'user_message', source: 'user', status: 'complete',
