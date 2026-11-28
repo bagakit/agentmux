@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { candidateAlias, candidateModule, candidateResolve } from './candidate-package-resolve.mjs'
+import { candidateAlias, candidateModule, candidateResolve, createCandidateResolver } from './candidate-package-resolve.mjs'
 
 const root = path.resolve(import.meta.dirname, '../../..')
 test('current Core, Host and connector exports resolve from their original checkout manifests', async () => {
@@ -78,6 +78,22 @@ test('workspace membership and manifest names select app packages independently 
   for (const [file, bytes] of observed) assert.deepEqual(bytes, await readFile(file))
   await writeFile(path.join(root, 'pnpm-workspace.yaml'), "packages:\n  - packages/*\n  - apps/*\n  - '!apps/different-directory'\n")
   assert.throws(() => candidateResolve(root, '@agentmux/app-owner/capability'), /Expected one declared candidate package/u)
+}))
+
+test('one proof reads each declaration once and the next proof observes a changed export', async () => fixture(async ({ root, pkg }) => {
+  const reads = []
+  const resolve = createCandidateResolver(root, { browser: true, onManifest: file => reads.push(file) })
+  for (let i = 0; i < 12; i++) {
+    assert.equal(resolve('@agentmux/new-owner/exact'), path.join(pkg, 'src/chosen.js'))
+    assert.equal(resolve('@agentmux/new-owner/capability'), path.join(pkg, 'src/capability.ts'))
+  }
+  const file = path.join(pkg, 'package.json')
+  assert.deepEqual(reads.sort(), [file, path.join(root, 'pnpm-workspace.yaml')].sort())
+  const manifest = JSON.parse(await readFile(file, 'utf8'))
+  manifest.exports['./exact'].browser = './src/capability.ts'
+  await writeFile(file, JSON.stringify(manifest))
+  const next = createCandidateResolver(root, { browser: true })
+  assert.equal(next('@agentmux/new-owner/exact'), path.join(pkg, 'src/capability.ts'))
 }))
 
 test('duplicate manifest identities are rejected rather than selected by directory order', async () => fixture(async ({ root, pkg }) => {
