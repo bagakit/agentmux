@@ -621,7 +621,6 @@ export class RelayMeshNetwork {
       path: string[];
       rttMs: number;
     }>([[self, { path: [self], rttMs: 0 }]]);
-    const unsettled = new Set(config.members.map(m => m.peerId));
     const compare = (a: {
       path: string[];
       rttMs: number;
@@ -629,21 +628,25 @@ export class RelayMeshNetwork {
       path: string[];
       rttMs: number;
     }) => a.path.length - b.path.length || Math.floor(a.rttMs / 20) - Math.floor(b.rttMs / 20) || a.path.join('/').localeCompare(b.path.join('/'));
-    while (unsettled.size) {
-      const from = [...unsettled].filter(id => distances.has(id)).sort((a, b) => compare(distances.get(a)!, distances.get(b)!))[0];
-      if (!from)
-        break;
-      unsettled.delete(from);
-      const previous = distances.get(from)!;
-      for (const { peerId: to } of this.records.get(from)?.neighbors ?? []) {
-        if (!unsettled.has(to)) continue;
-        const metric = this.edge(from, to);
-        if (metric === null)
-          continue;
-        const next = { path: [...previous.path, to], rttMs: previous.rttMs + metric }, prior = distances.get(to);
-        if (!prior || compare(next, prior) < 0)
-          distances.set(to, next);
+    // Hops are the primary metric. Finish the entire previous level before
+    // selecting a path within the next distance bucket.
+    let frontier = new Set([self]);
+    while (frontier.size) {
+      const nextLevel = new Set<string>();
+      for (const from of frontier) {
+        const previous = distances.get(from)!;
+        for (const { peerId: to } of this.records.get(from)?.neighbors ?? []) {
+          if (!this.memberPins.has(to)) continue;
+          const prior = distances.get(to);
+          if (prior && prior.path.length <= previous.path.length) continue;
+          const metric = this.edge(from, to);
+          if (metric === null) continue;
+          const next = { path: [...previous.path, to], rttMs: previous.rttMs + metric };
+          if (!prior || compare(next, prior) < 0) distances.set(to, next);
+          nextLevel.add(to);
+        }
       }
+      frontier = nextLevel;
     }
     const selected = exact;
     for (const [originPeerId, record] of this.records) {

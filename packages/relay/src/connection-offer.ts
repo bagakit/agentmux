@@ -53,15 +53,16 @@ export function parseConnectionOffer(value: unknown): ConnectionOffer {
  * short. The Mac's full public key always travels in it: the phone checks the Mac and derives the
  * end-to-end key from it, so it is never shortened or swapped for a code the phone would have to trade.
  *
- *   byte 0      format and flags: 0x02 = this layout, | 0x01 when the Relay endpoint is written out
+ *   byte 0      format and flags: 0x02 = this layout, | 0x01 for an explicit Relay, | 0x08 for a Mesh origin
  *   bytes 1-32  the Mac's X25519 public key
  *   byte 33     serverId length n, then n ASCII bytes of serverId
- *   if flagged: endpoint length m, then m UTF-8 bytes of host:port
+ *   if explicit: endpoint length m, then m UTF-8 bytes of host:port
+ *   if scoped: 32 raw bytes of the original Mesh peer fingerprint
  *
  * Without the flag the Relay endpoint is the page's own host:port and its TLS follows the page scheme.
  */
 const FORMAT = 0x02, EXPLICIT_ENDPOINT = 0x01, SCOPED_ORIGIN = 0x08, KEY_BYTES = 32
-// One format byte, the key, two length bytes, the longest Host ID and endpoint.
+// One format byte, the key, two length bytes, the longest Host ID and endpoint, and the Mesh origin.
 const MAX_FRAGMENT = Math.ceil((1 + KEY_BYTES + 1 + 160 + 1 + 255 + KEY_BYTES) / 3) * 4
 const decodeText = (bytes: Uint8Array) => {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
