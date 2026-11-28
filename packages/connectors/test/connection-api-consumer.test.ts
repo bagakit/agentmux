@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -14,7 +15,7 @@ import type { ConnectionApiIdentity, ConnectionApiOperation, ConnectionApiReques
 const clean: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of clean.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 const secret = 'private-original-bot-secret', derived = 'private-original-derived-token', returned = 'native-returned-secret/a?b'
-type Wire = { path: string; data: Buffer; contentType: string }
+type Wire = { path: string; data: Buffer; contentType: string; method: string; authorization: string | undefined }
 async function fixture(platform: 'feishu' | 'discord') {
   const owner = await rpcOwnerFixture(['original-agent'], undefined, root => {
     const path = join(root, 'original-native.jsonl')
@@ -42,8 +43,14 @@ async function fixture(platform: 'feishu' | 'discord') {
         response.end(JSON.stringify({ id: nativeDiscordApplication, bot: { id: '100000000000000004' } }))
         return
       }
-      wire.push({ path: nativeOrigin + request.url, data: body, contentType: String(request.headers['content-type'] ?? '') })
+      wire.push({ path: nativeOrigin + request.url, data: body, contentType: String(request.headers['content-type'] ?? ''),
+        method: request.method!, authorization: request.headers.authorization })
       const value = await effect(request.url!)
+      if (Buffer.isBuffer(value)) {
+        response.writeHead(200, { 'content-type': 'application/octet-stream' })
+        response.end(value)
+        return
+      }
       response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(value))
     } catch { response.destroy() }
   })
@@ -148,6 +155,59 @@ it('real managed request cannot borrow another Session binding or invoke credent
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   expect((await f.client.readAgentSession('original-agent'))!.run.runId).toBe('run-original-agent')
 }, 20_000)
+
+it('reads exact Feishu post and standalone images through the managed RPC and CLI without recording opaque bytes', async () => {
+  const f = await fixture('feishu')
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
+  const revision = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+  const messagePath = nativePath('feishu')
+  const resourceId = 'img_original', threadId = 'thread_original'
+  expect(f.identity.api).toMatchObject({ messageImageRead: true, responseFormats: ['json', 'empty'] })
+  const identity = f.request('unused', { method: 'GET', path: messagePath }).identity
+  const selection = { identity, messageId: 'om_post', resourceId, threadId, maxBytes: 4096 }
+  f.setEffect(path => {
+    if (path.includes('/resources/')) {
+      if (path.includes('/om_refused/')) return { code: 230002, msg: 'Native media refusal' }
+      return bytes
+    }
+    const messageId = path.slice(path.lastIndexOf('/') + 1)
+    const post = messageId !== 'om_direct'
+    return { code: 0, data: { items: [{
+      message_id: messageId, chat_id: messageId === 'om_foreign' ? 'oc_foreign-binding' : 'oc_self-binding',
+      thread_id: threadId, msg_type: post ? 'post' : 'image', deleted: messageId === 'om_deleted',
+      body: { content: JSON.stringify(post ? { zh_cn: { content: [[{ tag: 'img', image_key: resourceId }]] } } : { image_key: resourceId }) }
+    }] } }
+  })
+
+  const selected = await f.sdk.call('connection.api.image', selection)
+  expect(selected).toEqual({ identity, messageId: 'om_post', resourceId, threadId,
+    image: { status: 'read', mimeType: 'image/png', width: 1, height: 1, byteLength: bytes.length, revision, dataBase64: bytes.toString('base64') } })
+  const path = join(f.root, 'original-image.png')
+  const exported = await f.cli(['image', '--input', '-', '--output', path], { ...selection, messageId: 'om_direct' })
+  expect(exported.image).toEqual({ status: 'read', mimeType: 'image/png', width: 1, height: 1, byteLength: bytes.length, revision })
+  expect(readFileSync(path)).toEqual(bytes)
+  expect(statSync(path).mode & 0o777).toBe(0o600)
+  expect(f.wire.filter(row => row.path.includes('/resources/')).map(row => row.path)).toEqual([
+    'https://open.feishu.cn' + messagePath + '/om_post/resources/img_original?type=image',
+    'https://open.feishu.cn' + messagePath + '/om_direct/resources/img_original?type=image'
+  ])
+  expect(f.wire.every(row => row.method === 'GET' && !row.data.length && row.authorization === 'Bearer ' + derived)).toBe(true)
+
+  const noDownload = f.wire.filter(row => row.path.includes('/resources/')).length
+  for (const changed of [{ resourceId: 'img_wrong' }, { messageId: 'om_foreign' }, { messageId: 'om_deleted' }, { threadId: 'thread_wrong' }])
+    expect((await f.sdk.call('connection.api.image', { ...selection, ...changed })).image).toEqual({
+      status: 'unavailable', phase: 'message', reason: 'mismatch', httpStatus: 200
+    })
+  await expect(f.sdk.call('connection.api.image', { ...selection, identity: { ...identity, bindingId: 'foreign-binding' } }))
+    .rejects.toMatchObject({ code: 'CONNECTION_API_IDENTITY_UNAVAILABLE' })
+  expect(f.wire.filter(row => row.path.includes('/resources/'))).toHaveLength(noDownload)
+  expect((await f.sdk.call('connection.api.image', { ...selection, maxBytes: 8 })).image).toMatchObject({ status: 'unavailable', phase: 'resource', reason: 'too-large' })
+  expect((await f.sdk.call('connection.api.image', { ...selection, messageId: 'om_refused' })).image).toEqual({
+    status: 'unavailable', phase: 'resource', reason: 'native-refusal', httpStatus: 200, nativeCode: 230002
+  })
+  expect(f.services.database!.prepare('SELECT COUNT(*) AS n FROM connection_api_operation').get()!.n).toBe(0)
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+}, 25_000)
 it('native HTTP200 refusal and original ambiguous effect are useful, independent, inspectable and never replayed', async () => {
   const f = await fixture('feishu')
   f.setEffect(async () => ({ code: 230002, msg: 'Bot is not in this chat' }))
