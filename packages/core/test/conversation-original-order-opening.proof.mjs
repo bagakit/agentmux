@@ -658,6 +658,24 @@ async function proveDenseProcessCoverage() {
     console.log(JSON.stringify({ proof:'dense-process-coverage', limit:count + 1, budget:65536,
       sourceGaps:sourceGaps.length, selectedGaps:count, pages, orderPending }))
   })
+  await withIsolatedStore(async ({ client, store, db }) => {
+    await capture(store, 'original-before-order-failure', 1)
+    prepare(db)
+    db.exec('DELETE FROM captured_order_roots')
+    const sourceGaps = Array.from({ length: 100 }, (_, i) => ({ code: 'source-' + i, message: 'Retained original gap' }))
+    db.prepare('UPDATE captured_streams SET gaps_json=? WHERE session_id=?').run(JSON.stringify(sourceGaps), agentSessionId)
+    const input = { ...reference, inputProjection: 'committed', limit: 2 }
+    const opening = await complete(client, input)
+    await capture(store, 'original-after-order-failure', 2)
+    const changed = await complete(client, { ...input, view: opening.window.view, checkpoint: opening.window.checkpoint }, 'readConversationChanges')
+    assert(ids(changed).includes('original-after-order-failure'))
+    for (const page of [opening, changed]) {
+      const captured = page.coverage.find(source => source.source.kind === 'captured')
+      assert.equal(captured.current, 'partial', 'Accept the original ordering fact even when all diagnostic slots are filled')
+      assert.deepEqual(captured.gaps, sourceGaps)
+    }
+    console.log(JSON.stringify({ proof: 'saturated-order-coverage', originalGaps: 100, remainedPartial: true }))
+  })
 }
 
 async function proveOrderedProcessHeader() {
