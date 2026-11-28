@@ -16,6 +16,7 @@ import { showMoteConversation } from '../lib/mote-conversation-mode'
 import { confirmedMoteReference } from '../lib/mote-materials-actions'
 import { sessionPresentationById } from '../lib/session-presentation'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
+import { workbenchDisplayReferenceMatches } from '../lib/workbench-resource-display'
 import { useMoteSpace } from './MoteSpaceFrame'
 import { MoteCooperation } from './MoteCooperation'
 import { MoteFirstCooperation } from './MoteFirstCooperation'
@@ -257,8 +258,23 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const readingMain = matchesSelection(currentMain) ? currentMain : matchesSelection(retainedMain) ? retainedMain :
     main?.identity?.hostId === scope?.workspace.hostId && main?.identity?.moteId === scope?.topic.id ? main?.current : null
   const selectedMain = matchesSelection(readingMain)
+  // Control already resolves the canonical Space address. A confirmed member
+  // has a direct Work entry even while the logical Main source is being read.
+  const explicitWorkface = useAppStore(state => {
+    const choice = state.workbenchSpaceSelection
+    return !floating && scope && state.mainSurface === 'workbench' && state.workbenchNavigationInputPolicy !== null &&
+      choice?.workspaceId === workspaceId && choice.topicId === scope.topic.id && choice.groupId && choice.tabId && choice.regionId &&
+      state.tabs[choice.tabId]?.regions[choice.regionId] &&
+      workbenchDisplayReferenceMatches(state.layouts[choice.workspaceId], { groupId: choice.groupId, tabId: choice.tabId }) ? choice : null
+  })
+  const observedWorkface = useRef<typeof explicitWorkface>(null)
+  const revealWorkface = explicitWorkface !== null && observedWorkface.current !== explicitWorkface && !selectedMain
+  useEffect(() => {
+    if (revealWorkface) setLocal({ owner, section: 'discussion', member: false, original: true })
+    observedWorkface.current = explicitWorkface
+  }, [explicitWorkface, owner, revealWorkface])
   const standaloneFile = selectedFile && !selectedMain && section === 'discussion' && !currentLocal.start && !currentLocal.period
-  const presentation = currentLocal.original || standaloneFile ? 'workface' as const : 'conversation' as const
+  const presentation = currentLocal.original || standaloneFile || revealWorkface ? 'workface' as const : 'conversation' as const
   const showOriginal = !scope || presentation === 'workface' || section === 'threads' && memberIntent ||
     section === 'discussion' && selectedMain && !currentLocal.start && !currentLocal.period
   // Only the original role owner can say there is no current Main. Reading, unknown or an unselected current Main is never the start welcome.
@@ -457,9 +473,11 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       {settings && scope && openSettingsFile ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={openSettingsFile} onClose={() => setSettings(false)} onContinue={showDiscussion} returnFocus={() => settingsInvoker.current?.isConnected ? settingsInvoker.current : null} /> : null}
     </div>
   </MoteComposerPresentation>
-  return scope ? <DesktopMoteComposerHost scope={scope} sourceKey={composerSource} reference={currentMain} active={composerActive}
+  // The workspace also owns borrowed Views when a different Topic is selected.
+  // Keep the same provider ancestry when that selection has no logical Mote Main.
+  return <DesktopMoteComposerHost scope={scope} sourceKey={composerSource} reference={currentMain} active={composerActive}
     consumeSelectedSubmit={heldOperationId ? consumeSelectedSubmit : undefined}
     placeholder={entryHold.held ? '接着写，下一条在这里' : entry || !showOriginal ? '写下你想聊的事…' : '主对话输入待确认，可继续编辑草稿…'}
     feedback={showOriginal && composerActive ? <div className="mote-conversation__issue" role="status">原主对话的消息工具尚未接通，草稿已保留。 <Button type="button" onClick={showDiscussion}>重新打开主对话</Button></div> : undefined}
-    onHold={entry === 'reading' && !entryHold.held ? entryHold.hold : undefined}>{body}</DesktopMoteComposerHost> : body
+    onHold={entry === 'reading' && !entryHold.held ? entryHold.hold : undefined}>{body}</DesktopMoteComposerHost>
 }

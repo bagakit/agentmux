@@ -384,15 +384,21 @@ function DesktopApp() {
     }
     const targets = pmoTeamsTopicFloatingViewTargets(
       moteFloating, tabs, layouts[SCRATCH_WORKSPACE_ID], agentFocus.pmo.sessionId, moteProjection.projection)
-    const held = moteFloating.reference, tab = held ? tabs[held.tabId] : undefined
-    // A stale Region does not invalidate its still-confirmed exact parent. Only an
-    // actual local selection supplies the new Region; an unknown parent stays unconfirmed.
-    if (!moteProjection.projection && held && tab && targets?.[tab.id]?.length === 1 &&
-      held.tabId === pmoTeamsTopicFloatingTargetTabId(moteFloating, tabs, layouts[SCRATCH_WORKSPACE_ID], agentFocus.pmo.sessionId) &&
-      tab.topicId === pmoTeamsTopicFloatingTargetTopicId(moteFloating, tabs) &&
-      workbenchDisplayReferenceMatches(layouts[held.displayWorkspaceId], held)) {
-      return retain({ ...targets, [tab.id]: targets[tab.id]!.map(target => ({ ...target,
-        onSelectRegion: (regionId: string) => selectMoteReference({ ...held, regionId }) })) })
+    const retainedTabId = moteProjection.retainedTabId
+    const previous = retainedMoteViews.current
+    if (!moteProjection.projection && moteProjection.issueKind === 'location' && retainedTabId &&
+      targets?.[retainedTabId] && previous.owner === owner) {
+      // The matching Workbench retains its last committed slots. Keep the
+      // original editor there while the current address has no routing authority.
+      const candidates = previous.targets[retainedTabId]?.filter(target => target.visible && target.reference && target.projection)
+      const retained = candidates?.length === 1 ? candidates[0] : undefined
+      if (retained?.projection) {
+        const { onSelectRegion: _onSelectRegion, ...view } = retained
+        return retain({ ...targets, [retainedTabId]: [{
+          ...view, active: moteFloating.open, visible: true,
+          projection: { ...retained.projection, placementConfirmed: false }
+        }] })
+      }
     }
     return retain(targets)
   }, [moteFloating.open, moteFloating.preview, moteFloating.targetTopicId, moteFloating.targetTabId, moteFloating.reference, moteFloating.agentTarget, moteFloating.targetAgent, moteFloating.conversationIntent, moteFloating.conversationEntry,

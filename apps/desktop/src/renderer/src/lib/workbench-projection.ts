@@ -19,13 +19,13 @@ export type WorkbenchProjection = {
   composition?: WorkspaceLayout
   /** A retained parent occurrence can present its Tab while its raw Region is unconfirmed. */
   selectionMode?: 'occurrence' | 'parent-occurrence'
+  /** Retained composition stays readable without authorizing placement writes. */
+  placementConfirmed?: boolean
   selection: readonly WorkbenchProjectionSelection[]
   onSelect(reference: WorkbenchProjectionSelection): void
 }
 export const WorkbenchProjectionContext = createContext<(WorkbenchProjection & {
   unsupportedTabIds: ReadonlySet<string>
-  /** Retained composition stays readable without authorizing placement writes. */
-  placementConfirmed?: boolean
 }) | null>(null)
 
 type WorkbenchCatalogMembership = {

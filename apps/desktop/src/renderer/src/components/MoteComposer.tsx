@@ -21,13 +21,13 @@ export function useMoteComposerText(key: string | null): string {
 
 /** Existing Launcher persistence owns this text before and after a Main is loaded. */
 export function DesktopMoteComposerHost({ scope, sourceKey, reference, active, placeholder, feedback, onHold, consumeSelectedSubmit, children }: {
-  scope: MoteWorkfaceScope; sourceKey: string; reference?: MoteDefaultConversation | null | undefined; active: boolean
+  scope: MoteWorkfaceScope | null; sourceKey: string; reference?: MoteDefaultConversation | null | undefined; active: boolean
   placeholder: string; feedback?: ReactNode; onHold?: (() => void) | undefined
   consumeSelectedSubmit?: ((submit: SubmitFrozenComposerInput) => void) | undefined; children: ReactNode
 }) {
-  const key = moteEntryDraftKey(scope), value = useMoteComposerText(key)
-  const onChange = useCallback((text: string) => { useAppStore.getState().setAgentComposerDraft(reference?.sessionId ?? null, text, key) }, [key, reference?.sessionId])
-  return <ComposerHost ownerKey={key} sourceKey={sourceKey} value={value} onChange={onChange} active={active}
+  const key = scope ? moteEntryDraftKey(scope) : null, value = useMoteComposerText(key)
+  const onChange = useCallback((text: string) => { if (key !== null) useAppStore.getState().setAgentComposerDraft(reference?.sessionId ?? null, text, key) }, [key, reference?.sessionId])
+  return <ComposerHost ownerKey={key ?? ''} sourceKey={sourceKey} value={value} onChange={onChange} active={key !== null && active}
     unbound={{ disabled: false, placeholder, feedback, ...(onHold ? { onSubmit: onHold } : {}) }} consumeSelectedSubmit={consumeSelectedSubmit}>
     {children}
   </ComposerHost>

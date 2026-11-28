@@ -97,6 +97,17 @@ export function readFocusAgentPresentation(target: FocusAgentTarget | null): Age
 function queryIdentity(attribute: string, id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[${attribute}=${CSS.escape(id)}]`)
 }
+
+function matchesPrimaryRegion(region: HTMLElement, tab: WorkbenchTab, reference: {
+  displayWorkspaceId: string; groupId: string; tabId: string; regionId: string
+}): boolean {
+  const native = region.closest<HTMLElement>('.retained-workbench-region')
+  if (native) return native.dataset.workbenchRegionReference === workbenchRegionProjectionSlotId('primary', reference)
+  const primary = region.closest<HTMLElement>('[data-workbench-primary-tab-id]')
+  return primary?.dataset.workbenchPrimaryTabId === tab.id && Object.keys(tab.regions).some(regionId =>
+    primary.dataset.workbenchPrimaryReference === workbenchRegionProjectionSlotId('primary', { ...reference, regionId }))
+}
+
 /** Read the original View's committed occurrence, independently of secondary DOM order. */
 function primaryRegion(selection: AgentMuxDesktopSelection['space'], tabs: Readonly<Record<string, WorkbenchTab>>): HTMLElement | null {
   if (!selection?.tabId || !selection.regionId || !selection.groupId) return null
@@ -104,16 +115,20 @@ function primaryRegion(selection: AgentMuxDesktopSelection['space'], tabs: Reado
   if (!tab || !Object.hasOwn(tab.regions, selection.regionId)) return null
   const reference = { displayWorkspaceId: selection.workspaceId, groupId: selection.groupId,
     tabId: selection.tabId, regionId: selection.regionId }
-  const exactRegion = workbenchRegionProjectionSlotId('primary', reference)
   const selectedRegionId = selection.regionId
-  const matches = [...new Set([document, ...workbenchDocuments()])].flatMap(doc => Array.from(doc.querySelectorAll<HTMLElement>(`[data-workbench-region-id=${CSS.escape(selectedRegionId)}]`))).filter(region => {
-    const native = region.closest<HTMLElement>('.retained-workbench-region')
-    if (native) return native.dataset.workbenchRegionReference === exactRegion
-    const primary = region.closest<HTMLElement>('[data-workbench-primary-tab-id]')
-    return primary?.dataset.workbenchPrimaryTabId === tab.id && Object.keys(tab.regions).some(regionId =>
-      primary.dataset.workbenchPrimaryReference === workbenchRegionProjectionSlotId('primary', { ...reference, regionId }))
-  })
+  const matches = [...new Set([document, ...workbenchDocuments()])].flatMap(doc => Array.from(doc.querySelectorAll<HTMLElement>(`[data-workbench-region-id=${CSS.escape(selectedRegionId)}]`)))
+    .filter(region => matchesPrimaryRegion(region, tab, reference))
   return matches.length === 1 ? matches[0]! : null
+}
+
+/** A renderer or receipt can qualify only the same committed original Region. */
+export function desktopSpacePrimaryRegionMatches(region: HTMLElement | null, selection: AgentMuxDesktopSelection['space'],
+  tabs: Readonly<Record<string, WorkbenchTab>>): boolean {
+  if (!region || !selection?.tabId || !selection.groupId || !selection.regionId ||
+    region.dataset.workbenchRegionId !== selection.regionId) return false
+  const tab = tabs[selection.tabId]
+  return Boolean(tab?.regions[selection.regionId] && matchesPrimaryRegion(region, tab,
+    { displayWorkspaceId: selection.workspaceId, groupId: selection.groupId, tabId: selection.tabId, regionId: selection.regionId }))
 }
 function browserModulePending(region: HTMLElement | null): boolean {
   return Boolean(region?.hasAttribute('data-workbench-region-id') && region.querySelector('[data-browser-module-pending]'))
@@ -315,4 +330,19 @@ export function desktopInputPreserved(before: DesktopInputCapture, after: Deskto
     before.fact.windowId === after.fact.windowId && before.fact.documentGeneration === after.fact.documentGeneration &&
     before.fact.scope === after.fact.scope && before.fact.ownerKind === after.fact.ownerKind &&
     before.fact.tabId === after.fact.tabId && before.fact.regionId === after.fact.regionId && before.fact.sessionId === after.fact.sessionId
+}
+
+export function desktopSpaceInputReceived(input: DesktopInputCapture, selection: AgentMuxDesktopSelection['space'],
+  presentation: AgentMuxDesktopPresentation, tabs: Readonly<Record<string, WorkbenchTab>>): boolean {
+  const { element, fact } = input
+  if (!element || !selection?.tabId || !selection.groupId || !selection.regionId ||
+    fact.tabId !== selection.tabId || fact.regionId !== selection.regionId ||
+    fact.connected !== true || fact.visible !== true || fact.inert !== false) return false
+  const scopeMatches = presentation.state === 'main-visible' && fact.scope === 'main' ||
+    presentation.state === 'floating' && fact.scope === 'floating' && fact.ownerKind === 'terminal' ||
+    presentation.state === 'window' && fact.scope === 'window' && fact.windowId === presentation.windowId &&
+      fact.documentGeneration === presentation.documentGeneration
+  if (!scopeMatches) return false
+  const region = element.closest<HTMLElement>('[data-workbench-region-id]')
+  return desktopSpacePrimaryRegionMatches(region, selection, tabs)
 }

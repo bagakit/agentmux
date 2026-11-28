@@ -903,6 +903,9 @@ function WorkbenchRegionContent({
   }
 
   const selectFrameRegion = (target?: WorkbenchViewTarget, floating = false): void => {
+    // The original native editor remains operable in a retained Mote slot.
+    // Its unconfirmed address cannot turn that input into spatial navigation.
+    if ((target?.projection ?? browserPresentation.projection)?.placementConfirmed === false) return
     if (target?.onSelectRegion) target.onSelectRegion(node.regionId)
     else if (!target && browserPresentation.onSelectRegion) browserPresentation.onSelectRegion(node.regionId)
     else if (!((target?.surface === 'survey' || !target && browserPresentation.survey) && surface?.kind === 'browser')) {
@@ -2009,7 +2012,7 @@ export function WorkspaceWorkbench({
 
   useEffect(() => {
     const element = workbenchRef.current
-    if (!element || !visible || !onTabSelect || projection) return
+    if (!element || !visible || !onTabSelect || projection || retainUnplacedTab) return
     let current = true
     // Retained View contents arrive through a portal owned by another Workbench.
     // Native events follow the visible DOM host, so both Tab clicks and a Region
@@ -2038,7 +2041,7 @@ export function WorkspaceWorkbench({
       element.removeEventListener('click', select)
       element.removeEventListener('focusin', select)
     }
-  }, [visible, onTabSelect, workspaceId, topicId, layout, projection])
+  }, [visible, onTabSelect, workspaceId, topicId, layout, projection, retainUnplacedTab])
 
   useEffect(() => {
     const element = workbenchRef.current
@@ -2296,7 +2299,8 @@ export function WorkspaceWorkbench({
         const visibleExternal = activityOnly ? targets.filter(target => target.visible !== false && target.surface !== 'space') : []
         const confirmedReferenceGroup = (target: WorkbenchViewTarget | undefined) => {
           const ref = target?.reference
-          return target && ref?.tabId === tab.id && Object.hasOwn(tab.regions, ref.regionId) &&
+          return target && ref?.tabId === tab.id &&
+            (Object.hasOwn(tab.regions, ref.regionId) || target.projection?.selectionMode === 'parent-occurrence') &&
             (target.surface === 'space' || target.surface === 'mote' ? workbenchDisplayReferenceMatches(ordinaryLayouts[ref.displayWorkspaceId], ref)
               : target.projection?.catalog.locations.some(location => sameWorkbenchProjectionSelection(location, ref)))
             ? ref.groupId : undefined

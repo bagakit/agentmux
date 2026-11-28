@@ -51,6 +51,19 @@ export function moteWorkbenchProjection(catalog: AgentMuxSpaceCatalog | null, ta
         projection.selection.find(reference => reference.groupId === layout?.activeGroupId) ?? projection.selection[0]
       return { catalog, projection, activeReference, choices: [], retainedTabId: activeReference?.tabId, issue: null, issueKind: null }
     }
+    // A confirmed Tab parent keeps the same Zone composition while the held
+    // child is gone. Returning from that state must not replace its live slot.
+    if (zoneId && held && targetMatches && held.displayWorkspaceId === resourceLayout?.workspaceId && repeatedGroups.size === 1) {
+      const retained = moteOccurrenceProjection(catalog, tab, floating, onSelect, layouts)
+      if (retained.issueKind !== 'parent-available') return retained
+      const zone = resolveWorkbenchZone(zoneId, catalog, layouts, tabs,
+        PMO_FLOATING_TAB_SLOT_PREFIX.replace(/-slot$/, ''), preferences, onSelect)
+      if (zone?.selection.some(reference => reference.groupId === held.groupId && reference.tabId === held.tabId)) {
+        return { ...retained, projection: { ...zone, selectionMode: 'parent-occurrence',
+          selection: zone.selection.map(reference => reference.groupId === held.groupId ? held : reference) } }
+      }
+      return retained
+    }
   }
   return moteOccurrenceProjection(catalog, tab, floating, onSelect, layouts)
 }

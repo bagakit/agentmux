@@ -198,7 +198,7 @@ import { mainRegionReference, desktopMainSurface, desktopSelection, desktopSpace
 import type { FocusAgentReveal, FocusAgentTarget } from './lib/focus-agent-navigation'
 import { locateRecallLink, openLocatedRecallLink } from './lib/recall-object-links'
 import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
-import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved } from './lib/desktop-presentation'
+import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved, desktopSpaceInputReceived } from './lib/desktop-presentation'
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue, AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
@@ -9983,9 +9983,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           observed.overlays.settingsPage?.sectionId === request.target.sectionId && observed.overlays.settingsPage.visible === true && (request.target.hostId === undefined || observed.overlays.settingsPage.hostId === request.target.hostId)
         if (request.target.kind === 'focus-agent') return get().focusAgentReveal?.requestId !== revealRequestId ||
           observed.presentation.state === 'covered' || readFocusAgentPresentation(get().focusAgentReveal)?.state === 'visible' || !get().focusAgentReveal?.pending
-        return observed.presentation.state === 'covered' ||
-          ((observed.presentation.state === 'main-visible' || observed.presentation.state === 'floating' || observed.presentation.state === 'window') &&
-            (request.inputPolicy === 'preserve' || captureDesktopInput(get().tabs).fact.regionId === expected.space?.regionId))
+        if (observed.presentation.state === 'covered') return true
+        if (request.inputPolicy === 'preserve') return observed.presentation.state === 'main-visible' ||
+          observed.presentation.state === 'floating' || observed.presentation.state === 'window'
+        const state = get()
+        return desktopSpaceInputReceived(captureDesktopInput(state.tabs), expected.space, observed.presentation, state.tabs)
       }, signal)
       const save = request.target.kind === 'settings' || groupTarget ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
         diskDurability: 'unconfirmed' as const, reason: 'This view does not persist a workbench selection.' } : navigationState === 'rejected' ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
@@ -10064,10 +10066,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const after = captureDesktopInput(get().tabs)
       const inputOutcome = request.inputPolicy === 'preserve' ? desktopInputPreserved(before, after) ? 'preserved'
         : after.fact.provenance === 'observed' ? 'unavailable' : 'unconfirmed'
-        : navigationState !== 'rejected' && navigationState !== 'unconfirmed' && after.fact.regionId === expected.space?.regionId &&
-          after.fact.connected === true && after.fact.visible === true && after.fact.inert === false ? 'transferred'
+        : navigationState !== 'rejected' && navigationState !== 'unconfirmed' &&
+          desktopSpaceInputReceived(after, expected.space, observed.presentation, get().tabs) ? 'transferred'
           : after.fact.provenance === 'observed' ? 'unavailable' : 'unconfirmed'
-      if (request.inputPolicy === 'target' && inputOutcome !== 'transferred' && caretIntentNonce !== undefined) {
+      if (caretIntentNonce !== undefined) {
         get().clearRegionCaretFocus(caretIntentNonce)
       }
       // A borrowed Region remains visible in Mote, but only a Group request targets the floating surface itself.

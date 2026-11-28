@@ -103,7 +103,8 @@ export function focusedSecondaryWorkbenchTarget(tab: WorkbenchTab, targets: read
 export function committedSecondaryWorkbenchTarget(tab: WorkbenchTab, target: WorkbenchViewTarget | undefined, homeId: string,
   homeReference: WorkbenchProjectionSelection | null | undefined): WorkbenchViewTarget | undefined {
   const reference = target?.reference
-  if (target?.visible !== true || reference?.tabId !== tab.id || !Object.hasOwn(tab.regions, reference.regionId) ||
+  if (target?.visible !== true || reference?.tabId !== tab.id ||
+    !Object.hasOwn(tab.regions, reference.regionId) && target.projection?.selectionMode !== 'parent-occurrence' ||
     homeReference?.tabId !== tab.id || !Object.hasOwn(tab.regions, homeReference.regionId)) return
   const home = document.getElementById(homeId)
   const primary = home && [...home.children].filter(child => htmlElement(child) && child.dataset.workbenchPrimaryTabId === tab.id)

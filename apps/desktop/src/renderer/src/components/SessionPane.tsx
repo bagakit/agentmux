@@ -16,7 +16,7 @@ import { useConversationReactions } from '../lib/conversation-reactions'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
-import { cloneElement, memo, useContext, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type ReactElement, type ComponentProps, type RefObject } from 'react'
+import { cloneElement, memo, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ReactElement, type ComponentProps, type RefObject } from 'react'
 import { agentRegionNameReference, useAppStore, currentCoreSpatialGraph } from '../store'
 import { sameAgentControl } from '../lib/agent-menu-target'
 import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
@@ -73,6 +73,8 @@ import { sessionRegionProjectionPolicy } from '../lib/session-region-projection'
 import { SessionResultReview } from './SessionResultReview'
 import { SessionResultReviewContent } from './SessionResultReviewContent'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
+import { desktopElementVisible, desktopPresentationCommitted, desktopSpacePrimaryRegionMatches } from '../lib/desktop-presentation'
+import { useWorkbenchDocument } from '../lib/workbench-document'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { SessionRecap } from './SessionRecap'
 import { AgentRegionHeader } from './AgentRegionHeader'
@@ -108,16 +110,83 @@ const PaneAgentComposer = memo(AgentSessionComposer)
 
 // The primary editor stays under the same process provider and input slot as
 // Core confirms the original Session. The connecting slot has no layout box.
-function PrimarySessionSurface({ surfaceRef, mode, composer, children }: {
+function PrimarySessionSurface({ surfaceRef, mode, composer, children, caretRegionId }: {
   surfaceRef: RefObject<HTMLElement | null>
   mode: 'unconfirmed' | 'connecting' | 'terminal' | 'activity'
   composer?: ReactNode
   children: ReactNode
+  caretRegionId?: string | undefined
 }) {
   const inputMode = mode === 'terminal' || mode === 'activity' ? mode : undefined
+  const inputStack = useRef<HTMLDivElement>(null)
+  const hostDocument = useWorkbenchDocument()
+  const caretNonce = useAppStore(state => state.workbenchNavigationInputPolicy === 'target' && caretRegionId &&
+    state.regionCaretFocus?.regionId === caretRegionId && state.regionCaretFocus.target !== 'terminal'
+    ? state.regionCaretFocus.nonce : undefined)
+  useLayoutEffect(() => {
+    if (caretNonce === undefined || !inputStack.current || !hostDocument.defaultView) return
+    const stack = inputStack.current
+    const documents = new Set([hostDocument, document])
+    const originalFocus = new Set([...documents].map(doc => doc.activeElement))
+    let attempted: HTMLElement | null = null
+    const release = () => {
+      observer.disconnect()
+      for (const doc of documents) {
+        doc.removeEventListener('focusin', laterFocus, true)
+        doc.removeEventListener('pointerdown', cancel, true)
+        doc.removeEventListener('keydown', cancel, true)
+      }
+    }
+    const cancel = () => {
+      release()
+      useAppStore.getState().clearRegionCaretFocus(caretNonce)
+    }
+    const laterFocus = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null
+      if (!target || originalFocus.has(target) || target === attempted ||
+        target === target.ownerDocument.body || target === target.ownerDocument.documentElement) return
+      cancel()
+    }
+    const attempt = () => {
+      const state = useAppStore.getState()
+      if (state.regionCaretFocus?.nonce !== caretNonce) { release(); return }
+      const region = stack.closest<HTMLElement>('[data-workbench-region-id]')
+      if (stack.ownerDocument !== hostDocument || stack.closest('[data-pmo-teams-topic-floating]') ||
+        !desktopSpacePrimaryRegionMatches(region, state.workbenchSpaceSelection, state.tabs)) return
+      const editor = stack.querySelector<HTMLElement>('.composer__editor [contenteditable="true"]')
+      if (!editor || editor === attempted || !desktopElementVisible(editor)) return
+      attempted = editor
+      editor.focus({ preventScroll: true })
+      if (hostDocument.activeElement === editor) { cancel(); desktopPresentationCommitted() }
+    }
+    // Only this Editor and its placement ancestors can make the request
+    // actionable. Unrelated terminal output never wakes this observer.
+    const placementAttributes = ['inert', 'hidden', 'aria-hidden', 'data-workbench-primary-reference', 'data-workbench-region-reference']
+    const observePlacement = () => {
+      observer.disconnect()
+      observer.observe(stack, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] })
+      for (let parent = stack.parentElement; parent; parent = parent.parentElement) {
+        observer.observe(parent, { childList: true, attributes: true, attributeFilter: placementAttributes })
+      }
+    }
+    const observer = new hostDocument.defaultView.MutationObserver(records => {
+      const moved = records.some(record => record.type === 'childList' && !stack.contains(record.target) &&
+        [...record.addedNodes, ...record.removedNodes].some(node => node.contains(stack)))
+      if (moved) observePlacement()
+      if (moved || records.some(record => record.type === 'attributes' || stack.contains(record.target))) attempt()
+    })
+    for (const doc of documents) {
+      doc.addEventListener('focusin', laterFocus, true)
+      doc.addEventListener('pointerdown', cancel, true)
+      doc.addEventListener('keydown', cancel, true)
+    }
+    observePlacement()
+    attempt()
+    return release
+  }, [caretNonce, hostDocument])
   return <LoadedConversationProseScope><ConversationProcessSurface><section ref={surfaceRef} className="agent-surface" data-agent-surface-mode={mode}>
     {children}
-    {composer ? <div className={inputMode ? 'agent-input-stack' : 'agent-input-stack--connecting'} data-input-surface={inputMode}
+    {composer ? <div ref={inputStack} className={inputMode ? 'agent-input-stack' : 'agent-input-stack--connecting'} data-input-surface={inputMode}
       aria-label={inputMode === 'terminal' ? 'Agent input channel' : undefined}>{composer}</div> : null}
   </section></ConversationProcessSurface></LoadedConversationProseScope>
 }
@@ -1497,6 +1566,7 @@ export function SessionPane({
         {...(tabName ? { tabName } : {})} /> } : {})}
     />) : null}
     <PrimarySessionSurface surfaceRef={surfaceRef} mode={session.kind === 'agent' ? viewMode : 'terminal'}
+      caretRegionId={hasAgentComposer && !readOnly && session.kind === 'agent' && viewMode === 'activity' ? linkOrigin.regionId : undefined}
       composer={hasAgentComposer && session.kind === 'agent'
         ? <PaneAgentComposer {...composerExecutionProps} pendingDeliveryObscured={promotionCoversPrimary} aboveInput={COMPOSER_PROCESS_DOCK}
           resourceWorkspaceId={fileContext.workspaceId} pendingLayout={pendingLayout} reading={mailboxReading}
