@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
@@ -10,7 +11,7 @@ import type { AgentMuxStoredAgentSession } from '../src/types.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityResult } from '../src/agent-session-recovery.js'
 import { prepareContinuityLaunchInput, bindContinuityLaunchInput } from '../src/agent-session-recovery/input.js'
 import { AgentMuxError } from '../src/errors.js'
-import type { CtxmuxAdapterRun } from '../src/ctxmux-run-adapter.js'
+import type { CtxmuxAdapterRun, CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 
 const cleanup: (() => Promise<unknown>)[] = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -27,6 +28,7 @@ async function fixture(options: { resume?: boolean; missing?: boolean; detached?
   })
   inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), pid: 123 }))
   inner.kernel.start = vi.fn()
+  inner.kernel.startPrepared = inner.kernel.start
   inner.queueNativeIdentityCapture = vi.fn()
   inner.ensureTerminalFrontendObservation = vi.fn(async () => true)
   inner.ensureTerminalHandshakeOrDegrade = vi.fn(async (value: AgentMuxStoredAgentSession) => value)
@@ -120,22 +122,36 @@ async function replacementAfterInitialization(origin: 'initialization' | 'fronte
     capabilities: provider.catalog.capabilities }))
   f.inner.requireHookIngressOwner = vi.fn(async () => {})
   f.inner.ensureManagedHooks = vi.fn(async () => {})
-  f.inner.hookServer.createBinding = vi.fn(() => ({ bindingId: 'replacement-hook',
-    endpoint: { url: 'http://127.0.0.1:0', token: 'replacement-token' }, bindRun: async () => {}, close: async () => {} }))
+  f.inner.hookServer.createBinding = vi.fn((_id: string, _provider: string, bindingId: string) => ({ bindingId,
+    endpoint: { url: 'http://127.0.0.1:0', token: 't'.repeat(43) }, bindRun: async () => {}, close: async () => {} }))
   const managed = vi.spyOn(provider as Required<typeof provider>, 'prepareManagedLaunch').mockImplementation(async (plan, operationId) => ({ plan,
     nativeActor: { ...f.actor, actorId: 'replacement-actor', lifecycleOperationId: operationId, token: 'b'.repeat(64) } }))
   if (provider.readPromptExecutionEvidence) vi.spyOn(provider as Required<typeof provider>, 'readPromptExecutionEvidence').mockResolvedValue(null)
   let successor: CtxmuxAdapterRun | undefined, observable = !loseStartReply
   const ended: CtxmuxAdapterRun = { ...f.run(f.original.expectedRun.runId), state: { type: 'interrupted', reason: 'daemon_restart' } }
   f.inner.kernel.status = vi.fn(async (runId: string) => runId === ended.runId ? ended : successor!)
-  f.inner.kernel.start = vi.fn(async (input: { operationKey: string; program: string; args: string[] }) => {
-    successor = { ...f.run('replacement-run'), pid: 456, program: input.program, args: input.args,
-      lifecycleOperationId: input.operationKey }
+  const runtime = { runtimeId: 'persistent-fixture', instanceId: 'fixture-runtime', buildIdentity: 'fixture', protocolVersion: 1 }
+  f.inner.kernel.creationRuntimeIdentity = () => runtime
+  let originalRequest: ReturnType<CtxmuxRunAdapter['prepareStart']> | undefined
+  f.inner.kernel.startPrepared = vi.fn<CtxmuxRunAdapter['startPrepared']>(async (request, operationKey, source) => {
+    expect(source).toEqual(runtime)
+    expect(request.env.AGENTMUX_LIFECYCLE_OPERATION_ID).toBe(operationKey)
+    originalRequest = structuredClone(request)
+    successor = { ...f.run('replacement-run'), pid: 456, program: request.program, args: request.args,
+      lifecycleOperationId: operationKey }
     if (loseStartReply) throw new AgentMuxError('Original replacement Start reply unknown', 'CONTROL_UNAVAILABLE')
     return successor
   })
-  f.inner.kernel.inspectCreation = vi.fn(async (operationId: string) =>
-    observable && successor?.lifecycleOperationId === operationId ? successor : null)
+  f.inner.kernel.inspectPreparedStart = vi.fn<CtxmuxRunAdapter['inspectPreparedStart']>(async (request, operationKey, runId, source) => {
+    expect(source).toEqual(runtime)
+    expect(isDeepStrictEqual(request, originalRequest)).toBe(true)
+    expect(runId).toBeUndefined()
+    expect(operationKey).toBe(successor?.lifecycleOperationId)
+    return observable ? successor! : null
+  })
+  f.inner.kernel.observePreparedStartRetirement = vi.fn(async () => {
+    throw new AgentMuxError('Original Start retirement unconfirmed', 'CONTROL_UNAVAILABLE')
+  })
   f.inner.kernel.prepareStop = vi.fn(async (runId: string, operationKey: string) => ({ daemonInstance: 'fixture-runtime', operationKey, runId }))
   f.inner.kernel.stop = vi.fn(async (operation: { runId: string }) => {
     expect(operation.runId).toBe(successor!.runId)
@@ -171,9 +187,11 @@ async function expectReplacementCanClose(f: Awaited<ReturnType<typeof replacemen
     expect(event.session!.continuity?.frontendReconnect).toBeUndefined()
   }
   expect(await f.store.readLifecycleReservation('recipient')).toBeNull()
-  expect(f.inner.kernel.start).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.startPrepared).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.start).not.toHaveBeenCalled()
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  await expect(f.client.stopAgent('recipient', saved.run)).resolves.toBeUndefined()
+  await expect(f.client.stopAgent('recipient', saved.run)).resolves.toMatchObject({
+    agentSessionId: 'recipient', expectedRun: saved.run, admission: 'new', retiredAt: expect.any(Number) })
   expect(f.inner.kernel.stop).toHaveBeenCalledOnce()
   expect(await f.store.readMetadata('recipient')).toBeNull()
   expect(await f.store.readRetiredAgentSession('recipient')).toMatchObject({
@@ -197,9 +215,13 @@ it.each(['initialization', 'frontend'] as const)('reconciles the original prepar
   const unknown = await f.client.ensureAgentContinuity(f.original)
   expect(unknown.kind).toBe('pending')
   expect(await f.store.readLifecycleReservation('recipient')).toEqual(reservation)
-  await expect(f.client.stopAgent('recipient', f.original.expectedRun)).rejects.toMatchObject({ code: 'AGENT_SESSION_BUSY' })
+  // A Stop may supersede a prepared resume only with the exact Native retirement witness.
+  await expect(f.client.stopAgent('recipient', f.original.expectedRun)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(f.inner.kernel.observePreparedStartRetirement).toHaveBeenCalledWith(reservation!.operationId, f.inner.kernel.creationRuntimeIdentity())
+  expect(await f.store.readLifecycleReservation('recipient')).toEqual(reservation)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
-  expect(f.inner.kernel.start).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.startPrepared).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.start).not.toHaveBeenCalled()
   f.observeStart()
   const restored = await f.client.ensureAgentContinuity(f.original)
   expect(restored, JSON.stringify(restored)).toMatchObject({ kind: 'resumed', run: { runId: 'replacement-run' } })
@@ -214,7 +236,8 @@ it('connection recovery commits the retained successor before any manual continu
     initializationRecovery: expect.any(Object), frontendReconnect: expect.any(Object) } } })
   f.observeStart()
   await f.inner.recoverStaleLifecycles()
-  expect(f.inner.kernel.inspectCreation).toHaveBeenCalledWith(reservation!.operationId)
+  expect(f.inner.kernel.inspectPreparedStart).toHaveBeenCalledWith(expect.any(Object), reservation!.operationId,
+    undefined, f.inner.kernel.creationRuntimeIdentity())
   await expectReplacementCanClose(f, f.client.agentSession('recipient'))
 })
 
