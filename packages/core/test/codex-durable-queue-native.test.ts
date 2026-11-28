@@ -1,3 +1,4 @@
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
@@ -246,7 +247,9 @@ it.runIf(process.platform === 'darwin')('actual ctxmux Run and source Core survi
     expect(adopted?.conversation?.adoptedInput?.purpose).toBe('a2a-notification')
     expect(adopted?.turnId).toEqual(expect.any(String))
     const conversation = await vi.waitFor(async () => {
-      let page = await client!.readAgentConversation({ hostId: 'local', agentSessionId: 'recipient', limit: 100 }), pending: ConversationWindowAssembly | undefined
+      let page = await settledConversationOpening(input => client!.readAgentConversation(input),
+        { hostId: 'local', agentSessionId: 'recipient', limit: 100 })
+      let pending: ConversationWindowAssembly | undefined
       for (let pages = 0; pages < 10; pages++) {
         const result = consumeConversationWindowPage(page, pending)
         if (result.kind === 'complete') {
