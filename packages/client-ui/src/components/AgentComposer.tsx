@@ -14,6 +14,7 @@ export type AgentComposerProps = ComposerCompletionProps & {
   onFocusCapture?: FocusEventHandler<HTMLDivElement>
   onBlurCapture?: FocusEventHandler<HTMLDivElement>
   onCompositionActivity?: import('./InlineComposer.js').InlineComposerProps['onCompositionActivity']
+  onSelectionChange?: import('./InlineComposer.js').InlineComposerProps['onSelectionChange']
   active?: boolean
   value: string
   /** The host may own selected content that becomes text when explicitly submitted. */
@@ -58,6 +59,7 @@ export function AgentComposer({
   onFocusCapture,
   onBlurCapture,
   onCompositionActivity,
+  onSelectionChange,
   active = true,
   value,
   hasPendingContent = false,
@@ -158,6 +160,7 @@ export function AgentComposer({
         {...(historyNavigation ? { historyNavigation } : {})}
         onValueChange={onChange}
         {...(onCompositionActivity ? { onCompositionActivity } : {})}
+        {...(onSelectionChange ? { onSelectionChange } : {})}
         commands={commands} skills={skills} references={references} promptKeywords={promptKeywords}
         {...(completionConfig ? { completionConfig } : {})}
         {...(onCompletionQuery ? { onCompletionQuery } : {})}

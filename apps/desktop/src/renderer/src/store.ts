@@ -1519,7 +1519,7 @@ export type AppState = GitReadingActions & {
   capsuleQuestionEditors: Record<string, CapsuleQuestionEditor>
   browserOpinionDrafts: Record<string, BrowserOpinionDraft>
   agentComposerHistory: Record<string, readonly string[]>
-  agentComposerHistoryNavigation: Record<string, Omit<HistoryState, 'entries'> & { entries?: readonly string[] }>
+  agentComposerHistoryNavigation: Record<string, Omit<HistoryState, 'entries'> & { entries?: readonly string[]; olderBefore?: string | null }>
   /** Launcher producer context shares the draft's durable Region owner; editing only changes body. */
   agentComposerNotes: Record<string, string>
   agentSteerInFlight: Record<string, string>
@@ -2087,7 +2087,7 @@ export type AppState = GitReadingActions & {
   deleteBrowserAnnotation(browserId: string, annotationId: string): void
   clearBrowserAnnotations(browserId: string): void
   recordAgentComposerHistory(sessionId: string, text: string): void
-  recallAgentComposerHistory(sessionId: string, direction: 'older' | 'newer', draft: string, entries?: readonly string[], moteDraftKey?: string): string | null
+  recallAgentComposerHistory(sessionId: string, direction: 'older' | 'newer', draft: string, entries?: readonly string[], moteDraftKey?: string, olderBefore?: string | null): string | null
   setAgentComposerDraft(sessionId: string | null, text: string, moteDraftKey?: string): void
   /**
    * 写启动对话框的一格名字。`field` 只有 'agentName' | 'tabName' 两种，两格共用一条 action：
@@ -14860,19 +14860,26 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     })
   },
-  recallAgentComposerHistory(sessionId, direction, draft, candidates, moteDraftKey) {
+  recallAgentComposerHistory(sessionId, direction, draft, candidates, moteDraftKey, olderBefore) {
     const owner = moteDraftKey ?? sessionId
     const state = get(), navigation = state.agentComposerHistoryNavigation[owner]
     const browsing = navigation?.entries && navigation.cursor < navigation.entries.length
-    const entries = browsing ? navigation.entries! : [...(candidates ?? state.agentComposerHistory[sessionId] ?? [])]
-    const result = navigateHistory({ entries, cursor: browsing ? navigation.cursor : entries.length,
+    // Extend the frozen snapshot only on a requested step beyond its oldest known record.
+    const prefix = browsing && navigation.olderBefore !== undefined && direction === 'older' && navigation.cursor === 0
+      ? candidates : undefined
+    const entries = browsing ? prefix?.length ? [...prefix, ...navigation.entries!] : navigation.entries!
+      : [...(candidates ?? state.agentComposerHistory[sessionId] ?? [])]
+    const cursor = browsing ? navigation.cursor + (prefix?.length ?? 0) : entries.length
+    // An empty prefix settles this browse. An ordinary step keeps its unread boundary.
+    if (browsing && !prefix) olderBefore = navigation.olderBefore
+    const result = navigateHistory({ entries, cursor,
       stash: browsing ? navigation.stash : null }, direction, draft)
     if (!result) return null
     if (moteDraftKey) useLauncherState.getState().setDraft(moteDraftKey, 'prompt', result.value)
     setAuthoredWorkbench({ ...(!moteDraftKey ? { agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, sessionId, result.value) } : {}),
       agentComposerHistoryNavigation: { ...state.agentComposerHistoryNavigation,
         [owner]: { cursor: result.state.cursor, stash: result.state.stash,
-          ...(result.state.cursor < entries.length ? { entries } : {}) } } })
+          ...(result.state.cursor < entries.length ? { entries, ...(olderBefore !== undefined ? { olderBefore } : {}) } : {}) } } })
     return result.value
   },
   setAgentComposerDraft(sessionId, text, moteDraftKey) {

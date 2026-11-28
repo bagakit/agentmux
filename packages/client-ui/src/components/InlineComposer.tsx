@@ -556,6 +556,13 @@ function PresentedInlineComposer(props: InlineComposerProps) {
     })
   }, [editor, props.disabled, platform])
   useImperativeHandle(props.insertionRef, () => ({
+    atFirstVisualLine: () => {
+      if (!editor || editor.isDestroyed) return false
+      // Layout can reflow without an editor transaction. Read the two caret boxes on this keypress.
+      const { $head } = editor.state.selection
+      const first = editor.view.coordsAtPos($head.start()), caret = editor.view.coordsAtPos($head.pos)
+      return (caret.top + caret.bottom) / 2 <= first.bottom
+    },
     replaceRange: (range, value) => {
       if (!editor || editor.isDestroyed || !editor.isEditable || latest.current.disabled || !editor.view.dom.isConnected || editor.view.composing) return false
       if (range.from < 0 || range.to > editor.state.doc.content.size || editor.state.doc.textBetween(range.from, range.to, '\n', '\ufffc') !== range.expected) return false

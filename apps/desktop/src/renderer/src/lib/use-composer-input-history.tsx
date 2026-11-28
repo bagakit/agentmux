@@ -39,7 +39,7 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   insertion: RefObject<ComposerInsertionHandle | null>; timeline?: AgentTimelineSnapshot
   originalReading?: ComposerInputReading | undefined
 }) {
-  const [focused, setFocused] = useState(false), [mailboxOpen, setMailboxOpen] = useState(false)
+  const [mailboxOpen, setMailboxOpen] = useState(false)
   const reference = originalReading?.reference ?? control
   const sid = reference?.agentSessionId ?? sessionId
   const scope = JSON.stringify([reference?.hostId, sid, originalReading?.conversation.identity, draftOwner ?? sid])
@@ -48,12 +48,17 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   const action = useRef<AbortController | null>(null)
   const read = useCallback<InputHistoryRead>((input, signal) => {
     if (!reference) return Promise.reject(new Error('当前 Agent 历史引用未提供。草稿仍可使用。'))
-    return (originalReading ? originalReading.readHistory(input, signal) : api.sessions.readHistory(reference, input, { signal })).then(page => {
+    return (originalReading ? originalReading.readHistory(input, signal) : api.sessions.readHistory({ hostId: reference.hostId, agentSessionId: sid }, input, { signal })).then(page => {
       if (page.hostId !== reference.hostId || page.agentSessionId !== sid) throw new Error('历史结果不属于当前 Agent，原草稿和发送能力保留。')
       return page
     })
   }, [reference?.hostId, sid, originalReading])
-  const enabled = visible && Boolean(reference) && (focused || mailboxOpen)
+  const [recall, setRecall] = useState<{
+    scope: string; editor: ComposerInsertionHandle | null; before: string | null; apply(entries: readonly string[]): void
+    release(): void
+  }>()
+  const recalling = recall?.scope === scope && !readOnly
+  const enabled = visible && Boolean(reference) && (recalling || mailboxOpen)
   // Reuse the existing scoped live reader. Both consumers share its original watch and page.
   const native = useSessionUserMessages(control, { enabled, ...(originalReading ? { reading: originalReading.conversation } : {}) })
   const selectCaptured = useMemo(createCapturedInputSelector, [])
@@ -63,6 +68,13 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
   const nativeMessages = native.sourceMessages.length ? native.sourceMessages : EMPTY_MESSAGES
   const initialMessages = useMemo(() => [...nativeMessages, ...captured], [nativeMessages, captured])
   const history = useAgentInputHistory({ scope, enabled, read, initialMessages })
+  // Closing a filtered list releases its query. Reset while inactive, without opening another reader.
+  useEffect(() => {
+    if (!enabled && !mailboxOpen && visible && history.query) {
+      history.search('')
+      history.setDraftQuery('')
+    }
+  }, [enabled, mailboxOpen, visible, history.query, history.search, history.setDraftQuery])
   // Apply the current accepted entity membership after every original query/page,
   // including search. Raw source seeds never acquire an author of their own.
   const userMessages = useMemo(() => userInputHistoryMessages(history.messages, native.messages,
@@ -73,17 +85,55 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     history.refresh()
     return native.refresh()
   }, [history.refresh, native.refresh])
-  const sourceHosts = new Set([history.sourceHostId, native.conversation?.reading?.timeline.reference?.hostId,
-    ...native.messages.map(input => input.sourceHostId)].filter((host): host is string => Boolean(host)))
-  const sourceHostId = sourceHosts.size === 1 ? [...sourceHosts][0] : undefined
+  const nativeHost = native.conversation?.reading?.timeline.reference?.hostId
+  const sourceHostId = useMemo(() => {
+    const hosts = new Set([history.sourceHostId, nativeHost, ...native.messages.map(input => input.sourceHostId)]
+      .filter((host): host is string => Boolean(host)))
+    return hosts.size === 1 ? [...hosts][0] : undefined
+  }, [history.sourceHostId, nativeHost, native.messages])
   const groups = useMemo(() => projectSessionInputs({ hostId: reference?.hostId ?? '', agentSessionId: sid,
     ...(sourceHostId ? { sourceHostId } : {}), messages: userMessages, inputs: native.messages }),
   [reference?.hostId, sid, sourceHostId, userMessages, native.messages])
   useEffect(() => () => action.current?.abort(), [scope, visible, mailboxOpen, history.query])
   const local = useAppStore(state => Object.hasOwn(state.agentComposerHistory, sessionId)
     ? state.agentComposerHistory[sessionId] ?? EMPTY : EMPTY)
-  const entries = useMemo(() => [...groups.flatMap(group => group.primary ? [group.primary] : []).filter(message =>
-    message.contentParts.every(part => part.kind === 'text')).map(message => message.content).reverse(), ...local], [local, groups])
+  const records = useMemo(() => groups.filter(group => group.primary?.contentParts.every(part => part.kind === 'text')).reverse(), [groups])
+  const entries = useMemo(() => [...records.map(record => record.primary!.content), ...local], [local, records])
+  const olderBefore = !reference || mailboxOpen && history.complete ? undefined : records[0]?.id ?? null
+  const localEntries = useMemo(() => local.map((text, index) => ({ id: `local:${scope}:${index}`, text })).reverse(), [local, scope])
+  // Skip the opening render: a retained empty page is not the result of this read.
+  const wasEnabled = useRef(false)
+  const watching = useRef<(() => void) | null>(null)
+  const cancelRecall = useCallback(() => {
+    if (!watching.current) return
+    watching.current()
+    watching.current = null
+    setRecall(undefined)
+  }, [])
+  const selection = useRef<{ from: number; to: number } | null>(null)
+  const onSelectionChange = useCallback((next: { from: number; to: number; composing: boolean }) => {
+    if (next.composing || next.from !== selection.current?.from || next.to !== selection.current?.to) cancelRecall()
+    selection.current = next
+  }, [cancelRecall])
+  useEffect(() => () => watching.current?.(), [])
+  useEffect(() => {
+    const opening = enabled && !wasEnabled.current
+    wasEnabled.current = enabled
+    if (!recall || watching.current !== recall.release) return
+    const current = visible && recalling && recall.editor === insertion.current
+    if (current && (opening || userHistory.loading)) return
+    cancelRecall()
+    if (current) {
+      const end = recall.before === null ? records.length : records.findIndex(record => record.id === recall.before)
+      if (end > 0 || end === 0 && history.complete) recall.apply(entries.slice(0, end))
+    }
+  }, [enabled, recall, visible, recalling, insertion, userHistory.loading, history.complete, entries, records, cancelRecall])
+  function requestRecall(before: string | null, observeDraft: (cancel: () => void) => () => void, apply: (entries: readonly string[]) => void) {
+    if (watching.current) return
+    const release = observeDraft(cancelRecall)
+    watching.current = release
+    setRecall({ scope, editor: insertion.current, before, apply, release })
+  }
   const resourceReader = useCallback(async (request: AgentSessionHistoryResourceRequest) => {
     if (originalReading) return originalReading.resource(request)
     if (!control) throw new Error('原 Agent 资源来源未提供。')
@@ -136,9 +186,9 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     assertCurrent(controller)
     return copyRecordedText(result.originalText)
   }
-  return { history: userHistory, localEntries: local.map((text, index) => ({ id: `local:${scope}:${index}`, text })).reverse(),
+  return { history: userHistory, localEntries,
     fill, fillText, fillLocal, copy, canFill: visible && !readOnly, resourceReader,
     nativeReading: { error: native.error, observationError: native.observationError, windowFrozen: native.windowFrozen, refresh },
-    entries, messages: userMessages, sourceMessages: history.messages, inputs: native.messages, sourceHostId, reference,
-    inputMailboxRead: originalReading?.inputMailbox, setMailboxOpen, setFocused }
+    entries, olderBefore, messages: userMessages, sourceMessages: history.messages, inputs: native.messages, sourceHostId, reference,
+    inputMailboxRead: originalReading?.inputMailbox, setMailboxOpen, requestRecall, cancelRecall, onSelectionChange }
 }

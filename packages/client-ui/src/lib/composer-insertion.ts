@@ -11,6 +11,7 @@ export type ComposerInsert = (
   options?: ComposerInsertOptions
 ) => Promise<void>
 export type ComposerInsertionHandle = {
+  atFirstVisualLine?(): boolean
   insert: ComposerInsert
   replace(value: string): void
   /** Replace a confirmed original editor range; returns false if that exact text no longer exists. */

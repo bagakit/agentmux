@@ -512,12 +512,38 @@ export function AgentSessionComposer({
   // Enter history only at the editing boundary. Once browsing, every plain arrow navigates,
   // including a multiline entry whose editor selection is at its end.
   function historyRecall(direction: 'older' | 'newer', draft: string, caret: number): string | null {
+    if (!inputHistory.canFill) return null
     const state = useAppStore.getState()
     const navigation = state.agentComposerHistoryNavigation[draftOwner]
     const browsing = navigation?.entries && navigation.cursor < navigation.entries.length
-    if (!browsing && direction === 'older' && !caretAtFirstLine(draft, caret)) return null
-    if (!browsing && direction === 'newer' && !caretAtLastLine(draft, caret)) return null
-    return state.recallAgentComposerHistory(ownerKey, direction, draft, inputHistory.entries, moteDraftKey)
+    if (direction === 'newer') {
+      inputHistory.cancelRecall()
+      if (!browsing && !caretAtLastLine(draft, caret)) return null
+    } else if (!browsing && (!caretAtFirstLine(draft, caret) || caret > 0 && insertionRef.current?.atFirstVisualLine?.() === false)) {
+      inputHistory.cancelRecall()
+      return null
+    }
+    if (direction === 'older' && !browsing && inputHistory.entries.length) {
+      return state.recallAgentComposerHistory(ownerKey, direction, draft, inputHistory.entries, moteDraftKey, inputHistory.olderBefore)
+    }
+    if (direction === 'older' && inputHistory.reference && (!browsing || navigation.olderBefore !== undefined && navigation.cursor === 0)) {
+      const local = state.agentComposerHistory[ownerKey]
+      // Listen only for this outstanding keypress. Even a change back to the old value retires it.
+      inputHistory.requestRecall(navigation?.olderBefore ?? null, cancel => moteDraftKey
+        ? useLauncherState.subscribe((next, previous) => {
+            if (next.drafts[moteDraftKey] !== previous.drafts[moteDraftKey]) cancel()
+          })
+        : useAppStore.subscribe((next, previous) => {
+            if (next.agentComposerDrafts[ownerKey] !== previous.agentComposerDrafts[ownerKey]) cancel()
+          }), entries => {
+        const current = useAppStore.getState()
+        if (current.agentComposerHistoryNavigation[draftOwner] !== navigation ||
+            current.agentComposerHistory[ownerKey] !== local || readDraft().text !== draft) return
+        current.recallAgentComposerHistory(ownerKey, direction, draft, entries, moteDraftKey)
+      })
+      return browsing || !inputHistory.history.complete ? draft : null
+    }
+    return state.recallAgentComposerHistory(ownerKey, direction, draft, undefined, moteDraftKey)
   }
 
 
@@ -681,6 +707,7 @@ export function AgentSessionComposer({
     {fileReferencesOpen && workspace && visible ? <ComposerFileReferences key={attachmentScope} workspace={workspace}
       onClose={() => setFileReferencesOpen(false)} onSelect={path => { void attachments.referencePaths([path]) }} /> : null}
     <SessionComposerSurface source={sourceProps} inputOwner={inputOwner} surfaceRef={composerRef} key={sessionId}
+      onSelectionChange={inputHistory.onSelectionChange}
       {...(!source && !moteComposer && control ? { onCompositionActivity: (active, interrupted) => {
         observeAgentInputComposition(compositionOwner.current, active ? control : null)
         if (interrupted) {
@@ -688,8 +715,8 @@ export function AgentSessionComposer({
           if (current === interrupted.base) store.setAgentComposerDraft(draftOwner, interrupted.draft)
         }
       } } : {})}
-      onFocusCapture={event => { inputHistory.setFocused(true); attachments.claimScreenshotTarget(event) }}
-      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) inputHistory.setFocused(false) }} active={visible} aboveInput={draft => <>
+      onFocusCapture={attachments.claimScreenshotTarget}
+      onBlurCapture={inputHistory.cancelRecall} active={visible} aboveInput={draft => <>
         {!moteComposer ? aboveInput : null}{pending}
         {rollovers.length > 0 && moteWorkface?.startRollover ? <details ref={rolloverSurface} className="mote-conversation__muted" open={rollovers.length === 1}><summary>待承接到新对话的输入</summary>{rollovers.map(entry => <div className="mote-conversation__handoff" data-mote-rollover={entry.operationId} key={entry.operationId}><p style={{ margin: 0, flex: '1 1 12rem' }}>{entry.text.slice(0, 80)}</p><button className="small-button" style={{ flexShrink: 0 }} type="button" onClick={() => openRollover(entry)}>接到新对话</button></div>)}</details> : null}
         {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} draft={draft} /> : null}
