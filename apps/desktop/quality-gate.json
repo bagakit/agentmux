@@ -2,15 +2,17 @@
   "checks": {
     "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
-    "resource-lifetime": "package.json#scripts.test:resources",
-    "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts"
+    "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
+    "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
+    "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs"
   },
   "coverage": {
     "performance": [
       "local-render-work"
     ],
     "fluency": [
-      "conversation-frames"
+      "conversation-frames",
+      "conversation-fluency-gate"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -19,5 +21,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "ae79264572ff4e2410fef9642bf762a02d42d87c22dc7688cbcbbe964bd36eec"
+  "revision": "d18a9208d48f32e4c579fe6add80eca584115f933e1a285adb1a02956149ae18"
 }

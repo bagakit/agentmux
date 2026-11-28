@@ -1,6 +1,7 @@
 {
   "checks": {
-    "runtime-and-bundle": "packages/identity/package.json#scripts.test"
+    "runtime-and-bundle": "packages/identity/test/runtime.mjs",
+    "bundled-runtime": "packages/identity/test/runtime-bundle.mjs"
   },
   "coverage": {
     "performance": {
@@ -16,5 +17,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ff3ad4abfb609e08dcf2ea9f3d2fd7e6c4f7ce9af9b7afc4dc69a70e5e557729"
+  "revision": "18cae38ceea675c184e9184f4a4544413e6f6640fba48f8b015556e276621926"
 }

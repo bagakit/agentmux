@@ -1,7 +1,7 @@
 {
   "checks": {
-    "runtime-consumer": "packages/capsule/package.json#scripts.test:runtime",
-    "runtime-mutations": "packages/capsule/package.json#scripts.test:runtime:mutation"
+    "runtime-consumer": "packages/capsule/test/runtime.node-test.mjs",
+    "runtime-mutations": "packages/capsule/scripts/runtime-mutation.mjs"
   },
   "coverage": {
     "performance": {
@@ -17,5 +17,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "ee871dc083c13a3916d7cc44e666c788b08de0319d55b233df00df0ca6ef4831"
+  "revision": "2dba102b4dfb2f945b79ff3a65f747fe08ae261f2743dedce0db58ca176aa301"
 }
