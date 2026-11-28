@@ -5,6 +5,7 @@ import { app } from 'electron'
 import { z } from 'zod'
 import type { DesktopPackageIdentity } from '../shared/client-observation.js'
 import type { RuntimeStartup, RuntimeVersion } from '../shared/native-runtime-repair.js'
+import { singleFlight } from './single-flight.js'
 import { installedAppPath } from './native-runtime-repair.js'
 
 const execute = promisify(execFile)
@@ -35,7 +36,7 @@ export async function checkStartupRuntime(stamp: DesktopPackageIdentity | null):
 }
 
 /** Settings refresh is read-only, even if startup failed or has not finished. */
-export async function readRuntimeVersion(stamp: DesktopPackageIdentity | null): Promise<RuntimeVersion | null> {
+export const readRuntimeVersion = singleFlight(async (stamp: DesktopPackageIdentity | null): Promise<RuntimeVersion | null> => {
   if (!installedAppPath()) return null
   if (stamp) try {
     const result = check.parse(await worker(stamp, '--check-installed'))
@@ -44,4 +45,4 @@ export async function readRuntimeVersion(stamp: DesktopPackageIdentity | null): 
     console.warn('The running Runtime version could not be confirmed.', error)
   }
   return { image: 'unknown', bundled: null, startup }
-}
+})
