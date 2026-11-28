@@ -36,7 +36,15 @@ export function selectedConversationReadingNode(root: HTMLElement, selector: str
   }
   return first
 }
-export function conversationReadingAnchor(viewport: HTMLElement, observedScope?: HTMLElement | null, nativeOnly = false, visibleShells?: Iterable<Element>): ReadingAnchor | null {
+// A prepended placeholder can now be the first visible row. Its own top
+// will not move when its body expands, but the reader's original row will.
+export function readingAnchorInPlace(node: HTMLElement, bounds: DOMRect, offset: number): boolean {
+  const rect = node.getBoundingClientRect()
+  return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom && rect.top - bounds.top === offset
+}
+
+export function conversationReadingAnchor(viewport: HTMLElement, observedScope?: HTMLElement | null, nativeOnly = false,
+  visibleShells?: Iterable<Element>, retained?: ReadingAnchor | null): ReadingAnchor | null {
   const bounds = viewport.getBoundingClientRect()
   if (bounds.height <= 0) return null
   const selector = nativeOnly ? '[data-native-record-id], [data-conversation-process-key]' : '[data-segment-key], [data-native-record-id], [data-conversation-process-key], [data-conversation-layout-key]:not([data-conversation-process-key])'
@@ -44,6 +52,10 @@ export function conversationReadingAnchor(viewport: HTMLElement, observedScope?:
     () => visibleShells ?? (observedScope ?? viewport).querySelectorAll<HTMLElement>(selector))
   const selectedAnchor = selected && anchorFromRows([selected], bounds)
   if (selectedAnchor) return selectedAnchor
+  if (retained) {
+    const row = anchorNode(observedScope ?? viewport, retained)
+    if (row && readingAnchorInPlace(row, bounds, retained.offset)) return retained
+  }
   if (visibleShells) {
     // The host already observes these shells for its visible reading band. Reuse
     // those candidates rather than measuring every earlier record on scroll.
@@ -76,13 +88,17 @@ function anchorFromRows(rows: Iterable<HTMLElement>, bounds: DOMRect): ReadingAn
   return null
 }
 
-export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): ReadingAnchor {
+function anchorNode(viewport: HTMLElement, anchor: ReadingAnchor, regroup = false): HTMLElement | null {
   const id = CSS.escape(anchor.id)
-  const row = anchor.kind === 'group'
-    ? foldedAnchor(viewport, id, anchor.member)
+  return anchor.kind === 'group'
+    ? foldedAnchor(viewport, id, regroup ? anchor.member : undefined)
     : anchor.kind === 'segment' ? viewport.querySelector<HTMLElement>(`[data-segment-key='${id}']`)
     : anchor.kind === 'layout' ? viewport.querySelector<HTMLElement>(`[data-conversation-layout-key='${id}']`)
     : viewport.querySelector<HTMLElement>(`[data-native-record-id='${id}']`)
+}
+
+export function restoreConversationAnchor(viewport: HTMLElement, anchor: ReadingAnchor): ReadingAnchor {
+  const row = anchorNode(viewport, anchor, true)
   if (!row) return anchor
   const bounds = viewport.getBoundingClientRect(), rect = row.getBoundingClientRect()
   if (bounds.height <= 0 || rect.height <= 0) return anchor

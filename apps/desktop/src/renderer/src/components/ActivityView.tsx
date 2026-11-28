@@ -290,7 +290,7 @@ export function ActivityView({
     if (paging || intent === 'record') followRef.current = { ...followRef.current, following: false }
     const keepAnchor = intent !== 'current' && intent !== 'record' && !followRef.current.following
     if (presentation.current?.canPresent(frame, { ...(beforeRecordId ? { beforeRecordId } : {}), preserveAnchor: keepAnchor && !paging }) === false) return false
-    anchorRef.current = keepAnchor && feedEl ? captureReadingAnchor(feedEl) : null
+    anchorRef.current = keepAnchor && feedEl ? captureLayoutAnchor(feedEl) : null
     if (intent === 'current') {
       followRef.current = { ...followRef.current, following: true }
     }
@@ -400,7 +400,7 @@ export function ActivityView({
         } : undefined
       const pending = readingWindow.prepareDirection(direction, progress, allowWindowShift)
       if (pending) {
-        if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
+        if (feedEl) anchorRef.current = captureLayoutAnchor(feedEl)
         followRef.current = { ...followRef.current, following: false }
       }
       return pending
@@ -457,7 +457,8 @@ export function ActivityView({
     if (!conversationReading) return
     return registerConversationConsumer(consumerId, query => inspectConsumer.current?.(query) ?? null)
   }, [consumerId, Boolean(conversationReading)])
-  const positionedFrame = useRef<{ page: typeof nativeHistoryPage; items: typeof capturedItems;
+  const windowId = readingWindow.snapshot?.window.id
+  const positionedFrame = useRef<{ windowId: typeof windowId; page: typeof nativeHistoryPage; items: typeof capturedItems;
     error: typeof readingWindow.error; newerOutside: boolean;
     feed: HTMLElement; document: Document; phase: 'parked' | 'awaiting-layout' | 'positioned' } | null>(null)
   function takeReadingPosition(viewport: HTMLElement): void {
@@ -519,13 +520,19 @@ export function ActivityView({
 
   const placed = useMemo(() => placeSegments(segments), [segments])
   const segmentEls = useRef(new Map<string, HTMLElement>())
-  function captureReadingAnchor(viewport: HTMLElement, target?: EventTarget | null): ReturnType<typeof conversationReadingAnchor> {
+  function captureLayoutAnchor(viewport: HTMLElement): ReturnType<typeof conversationReadingAnchor> {
+    const previous = positionedFrame.current
+    const sameWindow = windowId && previous?.windowId === windowId && previous.feed === viewport && previous.document === viewport.ownerDocument
+    return captureReadingAnchor(viewport, undefined, sameWindow ? anchorRef.current : null)
+  }
+  function captureReadingAnchor(viewport: HTMLElement, target?: EventTarget | null,
+    retained?: ReturnType<typeof conversationReadingAnchor>): ReturnType<typeof conversationReadingAnchor> {
     const node = target instanceof Node ? target : conversationSelectedRange(viewport.ownerDocument.getSelection())?.startContainer
     const element = node instanceof Element ? node : node?.parentElement
     const segment = element?.closest<HTMLElement>('[data-segment-key]')
     if (segment && viewport.contains(segment)) return { kind: 'segment', id: segment.dataset.segmentKey!, offset: segment.getBoundingClientRect().top - viewport.getBoundingClientRect().top }
     const observed = visibleShells.current
-    return conversationReadingAnchor(viewport, undefined, false, observed?.feed === viewport && observed.sessionId === sessionId ? observed.shells : undefined)
+    return conversationReadingAnchor(viewport, undefined, false, observed?.feed === viewport && observed.sessionId === sessionId ? observed.shells : undefined, retained)
   }
   const readEntryImage = useCallback<ReadPastedImage>(path => readingEnabled && readPastedImage
     ? readPastedImage(path) : Promise.resolve(null), [readingEnabled, readPastedImage])
@@ -1083,7 +1090,7 @@ export function ActivityView({
     // Reuse the body observer; changed frames and notices still restore in their commit.
     const awaitingLayout = !frameChanged && !noticeChanged && previous.phase !== 'positioned' &&
       hasConversationContent && !moteConversation && Boolean(feedEl.ownerDocument.defaultView?.ResizeObserver)
-    positionedFrame.current = { page: nativeHistoryPage, items: capturedItems, error: readingWindow.error,
+    positionedFrame.current = { windowId, page: nativeHistoryPage, items: capturedItems, error: readingWindow.error,
       newerOutside: readingWindow.newerOutside, feed: feedEl, document: feedEl.ownerDocument,
       phase: awaitingLayout ? 'awaiting-layout' : 'positioned' }
     if (awaitingLayout) return
@@ -1095,7 +1102,7 @@ export function ActivityView({
       // Mote can already display its own messages while the original Reader waits.
       else if (hasAcceptedFrame || moteConversation) pinToBottom()
     }
-  }, [nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, consumerDocument,
+  }, [windowId, nativeHistoryPage, capturedItems, readingWindow.error, readingWindow.newerOutside, feedEl, consumerDocument,
     readingActive, hasAcceptedFrame, hasConversationContent, moteConversation])
   const readPending = readingEnabled && readingWindow.loading
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
@@ -1400,7 +1407,7 @@ export function ActivityView({
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
           following: followingCurrent, pinToBottom: () => acceptObservedLayout() && pinToBottom() !== null,
           captureAnchor: () => {
-            if (feedEl && positionedFrame.current?.phase !== 'awaiting-layout') anchorRef.current = captureReadingAnchor(feedEl)
+            if (feedEl && positionedFrame.current?.phase !== 'awaiting-layout') anchorRef.current = captureLayoutAnchor(feedEl)
           },
           restoreAnchor: restoreAfterObservedLayout,
           onLayout: syncTailAfterLayout }}

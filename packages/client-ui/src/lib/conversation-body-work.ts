@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type RefObject } from 'react'
 import { useClientUiOwnerDocument } from '../overlay-host.js'
 import { observeVisibleWork } from './use-visible-work.js'
 import { markProgrammaticReadingScroll } from './reading-scroll.js'
-import { selectedConversationReadingNode } from './conversation-reading-anchor.js'
+import { readingAnchorInPlace, selectedConversationReadingNode } from './conversation-reading-anchor.js'
 
 /** The host owns follow intent. Layout changes apply its current choice. */
 export type ConversationReadingGeometry = {
@@ -152,6 +152,9 @@ export class ConversationBodyWork {
     if (selectedNode && selectedRect && selectedRect.height > 0 && selectedRect.bottom > bounds.top && selectedRect.top < bounds.bottom) {
       this.anchor = { node: selectedNode, viewport, offset: selectedRect.top - bounds.top }; this.anchorCaptured = true; return true
     }
+    const retained = this.anchor
+    if (retained?.viewport === viewport && this.root?.contains(retained.node) &&
+      readingAnchorInPlace(retained.node, bounds, retained.offset)) return true
     let first: Anchor | null = null
     for (const shell of candidates) {
       if (!this.shells.has(shell)) continue
@@ -161,7 +164,10 @@ export class ConversationBodyWork {
       if (rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom && (!first || rect.top < first.offset + bounds.top))
         first = { node, viewport, offset: rect.top - bounds.top }
     }
-    if (first) { this.anchor = first; this.anchorCaptured = true }
+    // A physical scroll can outrun the observer. Do not restore a stale row
+    // on resize while waiting for the next visible band.
+    this.anchor = first
+    this.anchorCaptured = Boolean(first)
     return Boolean(first)
   }
   restore(cause?: 'resize', preserveAnchor = true): void {
