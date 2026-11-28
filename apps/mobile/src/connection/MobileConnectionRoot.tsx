@@ -8,7 +8,7 @@ import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { prepareMobileApp } from './prepare-mobile-app'
 import { LoadFailure } from '../navigation/defer-mobile-surface'
 import type { MobileConnection } from '../conversation/use-hosted-conversation'
-import { getDeviceWorkface } from '../recovery/device-workface'
+import { DEVICE_WORKFACE_KEY, DeviceHostMismatchError, DeviceWorkfaceRecordChangedError, getDeviceWorkface } from '../recovery/device-workface'
 import { withDeviceStorageLock } from '../recovery/device-storage-lock'
 import { deviceRelayIdentity, existingDeviceRelayIdentity } from './relay-identity'
 import { exportPublicKey, type KeyPair } from '@agentmux/relay/e2ee'
@@ -86,6 +86,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     const controller = new AbortController()
     const metadata = new AbortController()
     let owned: AgentMuxHostedClient | undefined, release: (() => void) | undefined, timer: ReturnType<typeof setTimeout> | undefined
+    let checkBoundWorkface: (() => void) | undefined
     let pinKey: KeyPair | undefined
     let attempt = 0, working = false, pinAwaitingRetry = false, bindingNotice = '', offerNotice = ''
     // Saving the verified link only lets this device reconnect later without opening it again.
@@ -95,7 +96,8 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
       catch { offerNotice = '这次的连接链接没有保存到这台设备；当前连接可继续使用，下次请从 Mac 重新打开连接链接。'; return false }
     }
     let selected: ConnectionOffer | undefined, original: ConnectionOffer | undefined, saved: string | null = null, unpaired = false
-    const pinOrigin = location.origin, { recordId: pinRecord, host: originalHost } = getDeviceWorkface().snapshotIdentity()
+    const workface = getDeviceWorkface()
+    const pinOrigin = location.origin, { recordId: pinRecord, host: originalHost } = workface.snapshotIdentity()
     const pinSourceCurrent = () => {
       try { return !controller.signal.aborted && location.origin === pinOrigin && getDeviceWorkface().recordIdentity() === pinRecord && localStorage.getItem(OFFER_KEY) === saved }
       catch { return false }
@@ -202,20 +204,46 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           const options = { offer: selectedOffer, keyPair, signal: controller.signal, sessions: 'summary' as const,
             ...(savedRuntime ? { expectedRuntimeId: savedRuntime } : {}),
             ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) }
-          if (reopenSavedWorkface) {
-            value = (await openRelayHostedWorkface(options)).client
-            if (controller.signal.aborted || !pinSourceCurrent()) {
-              await value.dispose()
-              if (controller.signal.aborted) return
-              pinAwaitingRetry = true
-              setConnection({ state: 'unavailable', message: '连接期间原工作面或连接记录已变化，请核对后重新检查。', paired: true })
-              return
-            }
-          } else {
+          if (reopenSavedWorkface) value = (await openRelayHostedWorkface(options)).client
+          else {
             value = await connectRelayHostedClient({ ...options, ...(savedRuntime ? {} : { name }), waitForReady: false })
           }
         }
         if (controller.signal.aborted) { await value.dispose(); return }
+        const runtimeId = !deviceAccess ? value.runtimeOwnerIdentity?.()?.runtimeId : undefined
+        const devicePublicKeyB64 = exportPublicKey(keyPair.publicKey)
+        const matchesWorkface = () => {
+          const current = workface.snapshotIdentity(), host = current.host
+          return location.origin === pinOrigin && current.recordId === pinRecord &&
+            (host ? host.hostId === selectedOffer.serverId && (!pairedHost || host.origin === pinOrigin) &&
+              (!host.runtimeId || host.runtimeId === runtimeId && host.devicePublicKeyB64 === devicePublicKeyB64) : !originalHost)
+        }
+        const retireChangedWorkface = () => {
+          pinAwaitingRetry = true
+          if (owned === value) {
+            release?.()
+            if (binding.current?.client === value) binding.current = null
+            checkBoundWorkface = undefined
+            owned = undefined
+            setClient(null)
+          }
+          setConnection({ state: 'unavailable', message: '原工作面或设备身份已变化，请核对后重新检查。', paired: true })
+          void value.dispose().catch(() => {})
+        }
+        if (pairedHost) {
+          let currentKey: KeyPair | null | undefined
+          try { currentKey = await existingDeviceRelayIdentity() }
+          catch { bindingNotice = '暂时无法重新读取本机设备密钥，当前认证连接仍可使用。' }
+          if (controller.signal.aborted) { await value.dispose(); return }
+          if (currentKey !== undefined && (!currentKey || exportPublicKey(currentKey.publicKey) !== devicePublicKeyB64)) {
+            retireChangedWorkface()
+            return
+          }
+        }
+        if (!deviceAccess && (!matchesWorkface() || reopenSavedWorkface && !pinSourceCurrent())) {
+          retireChangedWorkface()
+          return
+        }
         if (pin) {
           if (!pinSourceCurrent()) { pinAwaitingRetry = true; await value.dispose(); throw new Error('连接期间原工作面或连接记录已变化，请核对后重新读取。') }
           if (keepOffer(selected!)) {
@@ -262,12 +290,16 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
               : { state: 'disconnected', message: '连接中断，正在自动重连。' }
           publish()
         })
-        const runtimeId = !deviceAccess ? value.runtimeOwnerIdentity?.()?.runtimeId : undefined
+        if (!deviceAccess) checkBoundWorkface = () => { if (owned === value && !matchesWorkface()) retireChangedWorkface() }
         try {
-          await getDeviceWorkface().confirmHost({ origin: pinOrigin, hostId: selected!.serverId,
-            ...(runtimeId ? { runtimeId, devicePublicKeyB64: exportPublicKey(keyPair.publicKey) } : {}) }, !deviceAccess ? pinRecord : undefined)
+          await workface.confirmHost({ origin: pinOrigin, hostId: selected!.serverId,
+            ...(runtimeId ? { runtimeId, devicePublicKeyB64 } : {}) }, !deviceAccess ? pinRecord : undefined, controller.signal)
         }
-        catch { bindingNotice = '设备工作面保存尚未确认，当前连接可继续使用；请保全工作面或恢复设备存储。' }
+        catch (error) {
+          if (controller.signal.aborted || owned !== value) return
+          if (error instanceof DeviceWorkfaceRecordChangedError || error instanceof DeviceHostMismatchError) { retireChangedWorkface(); return }
+          bindingNotice = '设备工作面保存尚未确认，当前连接可继续使用；请保全工作面或恢复设备存储。'
+        }
         publish()
       } catch (error) {
         if (controller.signal.aborted || metadata.signal.aborted) return
@@ -290,9 +322,19 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
       }
     }
     const resume = () => { if (document.visibilityState !== 'hidden') { clearTimeout(timer); void connect() } }
+    const releaseWorkface = workface.subscribeRecordReplacement(() => checkBoundWorkface?.())
+    const workfaceChanged = (event: StorageEvent) => { if (event.key === DEVICE_WORKFACE_KEY || event.key === null) checkBoundWorkface?.() }
     window.addEventListener('online', resume); document.addEventListener('visibilitychange', resume)
+    window.addEventListener('storage', workfaceChanged)
     void connect()
-    return () => { controller.abort(); metadata.abort(); if (cancelMetadata.current === cancelObservation) cancelMetadata.current = null; clearTimeout(timer); release?.(); if (binding.current?.client === owned) binding.current = null; void owned?.dispose(); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume) }
+    return () => {
+      controller.abort(); metadata.abort()
+      if (cancelMetadata.current === cancelObservation) cancelMetadata.current = null
+      clearTimeout(timer); release?.(); releaseWorkface()
+      if (binding.current?.client === owned) binding.current = null
+      void owned?.dispose().catch(() => {})
+      window.removeEventListener('storage', workfaceChanged); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume)
+    }
   }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening])
   const observationPanel = metadataPending ? <div className="mobile-startup-observation" role="status"><button type="button" onClick={() => cancelMetadata.current?.()}>取消本次读取</button></div>
     : connection.state === 'unavailable' && pin ? <div className="mobile-startup-observation"><button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button></div> : null

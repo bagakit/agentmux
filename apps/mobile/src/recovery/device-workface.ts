@@ -1052,7 +1052,7 @@ export class DeviceWorkfaceStore {
       return { ...value, goalIntents: next }
     }, expectedRecordId).catch(error => { if (error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error }).finally(() => this.notifyGoalIntents())
   }
-  confirmHost(host: DeviceWorkfaceHost, expectedRecordId?: string | null): Promise<void> {
+  confirmHost(host: DeviceWorkfaceHost, expectedRecordId?: string | null, signal?: AbortSignal): Promise<void> {
     return this.update(value => {
       validateHost(host)
       const previous = value.host
@@ -1066,7 +1066,7 @@ export class DeviceWorkfaceStore {
         return value
       }
       return { ...value, host: { ...host } }
-    }, expectedRecordId)
+    }, expectedRecordId, undefined, signal)
   }
   private recoverUnconfirmed(record: DeviceWorkface): DeviceWorkface {
     let conversation = record.conversation
