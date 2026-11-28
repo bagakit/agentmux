@@ -18,6 +18,7 @@ export type { WorkbenchUserStateFailure, WorkbenchUserStateReceipt, WorkbenchUse
 import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '../shared/workbench-user-state.js'
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
   type FileViewReadingOwner, type FileViewReadingRecord, type FileViewReadingReceipt } from '../shared/workbench-user-state.js'
+import { readKnowledgeDraft, type SavedKnowledgeDraft } from '../shared/topic-knowledge-draft.js'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../shared/side-question-draft.js'
 import { attentionQuestionDraftAddress, validateAttentionQuestionAnswers,
   type AttentionQuestionDraft, type AttentionQuestionDraftOwner } from '../shared/attention-question-draft.js'
@@ -362,18 +363,34 @@ export class WorkbenchUserStateStore {
   }
 
   readSideQuestionDraft(owner: SideQuestionDraftOwner): Promise<SavedSideQuestionDraft | null> {
-    const key = sideQuestionDraftKey(owner)
+    return this.readDraft('sideQuestionDraft', sideQuestionDraftKey(owner), value => readSideQuestion(value, owner))
+  }
+
+  readKnowledgeDraft(key: string): Promise<SavedKnowledgeDraft | null> {
+    return this.readDraft('topicKnowledgeDraft', digest(key), value => readKnowledgeDraft(value, key))
+  }
+
+  private readDraft<T>(scope: 'sideQuestionDraft' | 'topicKnowledgeDraft', key: string, decode: (value: unknown) => T): Promise<T | null> {
     return this.queue(async () => {
       if (!await this.openRoot()) return null
-      const original = await this.database.readSideQuestionDraft(key)
-      return original === null ? null : readSideQuestion(original, owner)
+      const original = await this.database.readDraft(scope, key)
+      return original === null ? null : decode(original)
     })
   }
 
   writeSideQuestionDraft(owner: SideQuestionDraftOwner, expected: string | null, value: SavedSideQuestionDraft | null): Promise<string | null> {
-    const key = sideQuestionDraftKey(owner)
-    if (expected !== null && (typeof expected !== 'string' || !expected)) throw new Error('The original side-question draft revision is invalid.')
-    const record = value === null ? null : readSideQuestion(value, owner)
+    return this.writeDraft('sideQuestionDraft', sideQuestionDraftKey(owner), expected, value === null ? null : readSideQuestion(value, owner))
+  }
+
+  writeKnowledgeDraft(key: string, expected: string | null, value: SavedKnowledgeDraft | null): Promise<string | null> {
+    return this.writeDraft('topicKnowledgeDraft', digest(key), expected, value === null ? null : readKnowledgeDraft(value, key))
+  }
+
+  private writeDraft(scope: 'sideQuestionDraft' | 'topicKnowledgeDraft', key: string, expected: string | null,
+    record: SavedSideQuestionDraft | SavedKnowledgeDraft | null): Promise<string | null> {
+    if (expected !== null && (typeof expected !== 'string' || !expected || scope === 'topicKnowledgeDraft' && expected === record?.revision)) {
+      throw new Error('A valid original draft revision and a distinct new revision are required.')
+    }
     return this.queue(async () => {
       if (!await this.openRoot()) {
         if (expected !== null) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_UNAVAILABLE')
@@ -381,7 +398,7 @@ export class WorkbenchUserStateStore {
         const empty = JSON.stringify({ version: 1, state: {} })
         await this.confirmReceipt(await this.database.create(empty, decodeWorkbenchUserState(empty)))
       }
-      const stamp = await this.database.writeSideQuestionDraft(key, expected, record === null ? null : JSON.stringify(record))
+      const stamp = await this.database.writeDraft(scope, key, expected, record === null ? null : JSON.stringify(record))
       // Preserve the root writer's separate view of a competing root write.
       if (this.confirmedDatabaseFile === stamp.before) this.confirmedDatabaseFile = stamp.after
       return record?.revision ?? null

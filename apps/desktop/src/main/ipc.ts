@@ -1836,6 +1836,15 @@ export async function registerIpc(args: {
   handleWithEvent('ui:writeFileViewReading', (_event, record: import('../shared/workbench-user-state').FileViewReadingRecord) => ipcResult(() => {
     return workbenchUserState.writeFileViewReading(record)
   }))
+  handleWithEvent('ui:readKnowledgeDraft', (event, key: string) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.readKnowledgeDraft(key)
+  }))
+  handleWithEvent('ui:writeKnowledgeDraft', (event, key: string, expected: string | null,
+    value: import('../shared/topic-knowledge-draft').SavedKnowledgeDraft | null) => ipcResult(() => {
+    assertAppDocumentSender(event, contents, args.appDocumentSources())
+    return workbenchUserState.writeKnowledgeDraft(key, expected, value)
+  }))
   handleWithEvent('ui:readSideQuestionDraft', (event, owner: import('../shared/side-question-draft').SideQuestionDraftOwner) => ipcResult(() => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     return workbenchUserState.readSideQuestionDraft(owner)

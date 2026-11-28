@@ -14,6 +14,7 @@ import { meshDeviceMapId, readMeshDeviceLink } from '../shared/mesh-device-link.
 
 type JsonObject = Record<string, unknown>
 type Document = JsonObject & { state: JsonObject; version: number; inputQueueDelta?: WorkbenchInputQueueDelta & { draftRows?: ComposerDraftChanges } }
+type DraftScope = 'sideQuestionDraft' | 'topicKnowledgeDraft'
 type ArchiveReceipt = Pick<WorkbenchUserStateReceipt, 'inputQueueArchiveOwners' | 'inputQueueArchived'>
 type Metadata = { incarnation: string; contentDigest: string; sizeBytes: number } & ArchiveReceipt
 const applicationId = 0x414d5857
@@ -367,26 +368,30 @@ export class WorkbenchUserDatabase {
     })
   }
 
-  async readSideQuestionDraft(key: string): Promise<unknown> {
+  async readDraft(scope: DraftScope, key: string): Promise<unknown> {
     return this.use(database => {
-      const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(key)
+      const row = database.prepare("SELECT body FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)
       return row ? JSON.parse(String(row.body)) : null
     }, true)
   }
 
-  async writeSideQuestionDraft(key: string, expected: string | null, body: string | null): Promise<{ before: string; after: string }> {
+  async writeDraft(scope: DraftScope, key: string, expected: string | null, body: string | null): Promise<{ before: string; after: string }> {
     return this.use(database => {
       const before = transaction(database, () => {
         const original = this.fileStamp()
-        const row = database.prepare("SELECT json_extract(body, '$.revision') AS revision FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(key)
-        if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected) throw issue('This side question changed in another view. Its saved text is retained.', 'SIDE_QUESTION_DRAFT_CONFLICT')
-        const changed = body === null ? database.prepare("DELETE FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").run(key)
-          : database.prepare(`INSERT INTO document_rows VALUES ('sideQuestionDraft', ?, ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(key, body)
+        const row = database.prepare("SELECT json_extract(body, '$.revision') AS revision FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)
+        if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected) {
+          throw scope === 'sideQuestionDraft'
+            ? issue('This side question changed in another view. Its saved text is retained.', 'SIDE_QUESTION_DRAFT_CONFLICT')
+            : issue('This knowledge draft changed in another view. Its saved text is retained.', 'KNOWLEDGE_DRAFT_CONFLICT')
+        }
+        const changed = body === null ? database.prepare("DELETE FROM document_rows WHERE scope = ? AND name = ?").run(scope, key)
+          : database.prepare(`INSERT INTO document_rows VALUES (?, ?, ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(scope, key, body)
         // Backups may reuse a prior immutable snapshot when this source's
         // revision is unchanged. The root document's receipt stays independent.
-        if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', 'sideQuestionDraft', ?)
-          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(JSON.stringify(randomUUID()))
+        if (changed.changes) database.prepare(`INSERT INTO document_rows VALUES ('recoveryRevisions', ?, ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body`).run(scope, JSON.stringify(randomUUID()))
         return original
       })
       return { before, after: this.fileStamp() }
@@ -605,11 +610,13 @@ export class WorkbenchUserDatabase {
     await snapshotRecoverySqlite(this.path, destination)
     const snapshot = databaseAt(destination, incarnation)
     try {
-      const root = metadata(snapshot).contentDigest
-      const sideQuestion = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = 'sideQuestionDraft'").get()?.body
-      const attentionQuestion = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = 'attentionQuestionDraft'").get()?.body
-      const revision = typeof sideQuestion === 'string' ? digest(JSON.stringify([root, sideQuestion])) : root
-      return typeof attentionQuestion === 'string' ? digest(JSON.stringify([revision, attentionQuestion])) : revision
+      let revision = metadata(snapshot).contentDigest
+      const marker = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'recoveryRevisions' AND name = ?")
+      for (const scope of ['sideQuestionDraft', 'attentionQuestionDraft', 'topicKnowledgeDraft']) {
+        const body = marker.get(scope)?.body
+        if (typeof body === 'string') revision = digest(JSON.stringify([revision, body]))
+      }
+      return revision
     } finally { snapshot.close() }
   }
 }

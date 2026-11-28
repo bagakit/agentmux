@@ -418,6 +418,7 @@ async function mockHistorySources(options?: { observation: true; hostId?: string
   return options?.observation ? { sources, warnings: [] } : sources
 }
 
+const previewKnowledgeDrafts = new Map<string, import('../../../shared/topic-knowledge-draft').SavedKnowledgeDraft>()
 const previewSideQuestionDrafts = new Map<string, SavedSideQuestionDraft>()
 const previewAttentionQuestionDrafts = new Map<string, Map<string, import('@agentmux/core').AgentMuxQuestionAnswer[]>>()
 const mockApi: AgentMuxDesktopApi = {
@@ -931,6 +932,13 @@ const mockApi: AgentMuxDesktopApi = {
     writeTerminalRegionReading: async () => {},
     readFileViewReading: async () => null,
     writeFileViewReading: async () => null,
+    readKnowledgeDraft: async key => previewKnowledgeDrafts.get(key) ?? null,
+    writeKnowledgeDraft: async (key, expected, value) => {
+      if ((previewKnowledgeDrafts.get(key)?.revision ?? null) !== expected) throw new Error('The saved knowledge draft changed.')
+      if (value) previewKnowledgeDrafts.set(key, value)
+      else previewKnowledgeDrafts.delete(key)
+      return value?.revision ?? null
+    },
     readSideQuestionDraft: async owner => previewSideQuestionDrafts.get(sideQuestionDraftKey(owner)) ?? null,
     readAttentionQuestionDraft: async owner => {
       const { original, version } = attentionQuestionDraftAddress(owner)
