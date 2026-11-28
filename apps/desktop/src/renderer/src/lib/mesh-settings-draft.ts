@@ -16,11 +16,14 @@ const unreadable = (): never => { throw new Error('The original Mesh edit cannot
 const fields = ['networkId', 'host', 'port', 'ingress', 'peers', 'clientKeys', 'keyPath', 'certPath', 'publishers'] as const
 function readableForm(value: unknown): value is MeshForm { return record(value) && ['disabled', 'participant', 'gateway'].includes(value.role as string) && typeof value.listen === 'boolean' && fields.every(key => typeof value[key] === 'string') }
 export function meshDraftRecord(value: unknown): Record<string, unknown> { if (value === undefined) return {}; return record(value) ? value : unreadable() }
-export function meshDraftForRuntime(value: unknown, runtimeId: string): MeshSettingsDraft | undefined {
-  const draft = meshDraftRecord(value)[runtimeId]
+export function meshDraftKey(runtimeId: string, domain?: string) {
+  return domain === undefined ? runtimeId : JSON.stringify([runtimeId, domain])
+}
+export function meshDraftForRuntime(value: unknown, runtimeId: string, domain?: string): MeshSettingsDraft | undefined {
+  const draft = meshDraftRecord(value)[meshDraftKey(runtimeId, domain)]
   if (draft === undefined) return undefined
   if (!record(draft) || !record(draft.baseline) || !record(draft.baseline.owner) || draft.baseline.owner.runtimeId !== runtimeId || typeof draft.baseline.revision !== 'string' ||
-      !record(draft.baseline.configuration) || !readableForm(draft.form)) return unreadable()
+      !record(draft.baseline.configuration) || domain !== undefined && draft.baseline.domain !== domain || !readableForm(draft.form)) return unreadable()
   if (draft.pairingInput !== undefined && typeof draft.pairingInput !== 'string') return unreadable()
   if (draft.linkInput !== undefined && typeof draft.linkInput !== 'string') return unreadable()
   if (draft.pending !== undefined && (!record(draft.pending) || typeof draft.pending.operationId !== 'string' || !draft.pending.operationId ||
@@ -33,9 +36,13 @@ export function meshDraftForRuntime(value: unknown, runtimeId: string): MeshSett
 export function restoredMeshDrafts(value: unknown): unknown {
   if (!record(value)) return value
   let result: Record<string, unknown> | undefined
-  for (const runtimeId of Object.keys(value)) try {
-    const entry = meshDraftForRuntime(value, runtimeId)
-    if (entry?.pending?.phase === 'in-flight') { result ??= { ...value }; result[runtimeId] = { ...entry, pending: { ...entry.pending, phase: 'unknown' } } }
+  for (const [key, draft] of Object.entries(value)) try {
+    if (!record(draft) || !record(draft.baseline) || !record(draft.baseline.owner) || typeof draft.baseline.owner.runtimeId !== 'string') continue
+    const runtimeId = draft.baseline.owner.runtimeId
+    const domain = key !== runtimeId && typeof draft.baseline.domain === 'string' ? draft.baseline.domain : undefined
+    if (key !== meshDraftKey(runtimeId, domain)) continue
+    const entry = meshDraftForRuntime(value, runtimeId, domain)
+    if (entry?.pending?.phase === 'in-flight') { result ??= { ...value }; result[key] = { ...entry, pending: { ...entry.pending, phase: 'unknown' } } }
   } catch { /* Keep unknown original entries opaque. Their own editor reports the gap. */ }
   return result ?? value
 }

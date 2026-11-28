@@ -114,7 +114,7 @@ import { executeGlobalGoalPatrol } from './lib/goal-global-patrol'
 import { initializeGoalResponsibilityObservation, refreshKnownGoalResponsibilities } from './lib/goal-delegation-work'
 import { goalCreationDraftKey, restoredGoalAgentCreationDrafts, restoredGoalAgentSelectionDrafts, type GoalAgentSelectionDraft, type GoalAgentCreationDraft } from './lib/goal-agent-selection'
 import { nodePublicationDraftRecord, nodePublicationDraftForRuntime, restoredNodePublicationDrafts, type NodePublicationDraft } from './lib/node-publication-draft'
-import { meshDraftRecord, meshDraftForRuntime, restoredMeshDrafts, type MeshSettingsDraft } from './lib/mesh-settings-draft'
+import { meshDraftRecord, meshDraftKey, meshDraftForRuntime, restoredMeshDrafts, type MeshSettingsDraft } from './lib/mesh-settings-draft'
 import type { DemandContentReference } from '@agentmux/demand'
 import { confirmedGoalContentReference, goalContentSource } from '../../shared/goal-content-references'
 import { describeError } from '@agentmux/client-ui/error-presentation'
@@ -6589,13 +6589,14 @@ export async function updateNodePublicationDraft(runtimeId: string,
   } catch (cause) { useAppStore.getState().reportWorkbenchSaveFailure(cause, 'local-storage'); throw cause }
 }
 /** Authored Mesh edits use the same original private user-document owner. */
-export async function updateMeshSettingsDraft(runtimeId: string, update: (current: MeshSettingsDraft | undefined) => MeshSettingsDraft | undefined, flush = false): Promise<void> {
-  const raw = useAppStore.getState().meshSettingsDrafts, entries = meshDraftRecord(raw), current = meshDraftForRuntime(raw, runtimeId), next = update(current)
-  if (next && next.baseline.owner.runtimeId !== runtimeId) throw new Error('This Mesh edit belongs to another original Runtime. Its input is retained.')
-  if (!configValuesEqual(entries[runtimeId], next)) {
+export async function updateMeshSettingsDraft(runtimeId: string, update: (current: MeshSettingsDraft | undefined) => MeshSettingsDraft | undefined, flush = false, domain?: string): Promise<void> {
+  const raw = useAppStore.getState().meshSettingsDrafts, entries = meshDraftRecord(raw), key = meshDraftKey(runtimeId, domain)
+  const current = meshDraftForRuntime(raw, runtimeId, domain), next = update(current)
+  if (next && (next.baseline.owner.runtimeId !== runtimeId || domain !== undefined && next.baseline.domain !== domain)) throw new Error('This Mesh edit belongs to another Runtime or network. Its input is retained.')
+  if (!configValuesEqual(entries[key], next)) {
     const values = { ...entries }
-    if (next) values[runtimeId] = next
-    else delete values[runtimeId]
+    if (next) values[key] = next
+    else delete values[key]
     setAuthoredWorkbench({ meshSettingsDrafts: values })
   }
   if (!flush) return

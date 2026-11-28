@@ -17,28 +17,34 @@ type JoinView = {
   onOriginalIdentity: () => void
 }
 
-export function MeshGroupControls({ settings, target, separateRuntimeId, configuration, refresh, joinView }: {
-  settings: MeshNetworkSettings
+export function MeshGroupControls({ settings, target, separateRuntimeId, domain, suppliedInvitation, configuration, refresh, joinView }: {
+  settings: MeshNetworkSettings | undefined
   target: MeshOwnerTarget | undefined
   separateRuntimeId: string | undefined
+  domain?: string | undefined
+  suppliedInvitation?: string | undefined
   configuration(): MeshNetworkConfiguration
   refresh(): void
   joinView?: JoinView
 }) {
   const [observation, setObservation] = useState<MeshNetworkResults['mesh.group.inspect']>()
-  const [invitation, setInvitation] = useState('')
+  const [invitationInput, setInvitation] = useState('')
+  const invitation = suppliedInvitation ?? invitationInput
   const [expires, setExpires] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [issue, setIssue] = useState('')
   const reader = useRef<AbortController>(null)
   const original = useRef<{ request: string; operationId: string }>(null)
-  const selected = target ? { target } : {}
-  const options = { expectedOwner: settings.owner, ...(separateRuntimeId ? { separateRuntimeId } : {}) }
-  const { runtimeId, ownerInstanceId } = settings.owner
-  const sameOwner = observation?.owner.runtimeId === runtimeId && observation.owner.ownerInstanceId === ownerInstanceId
+  const selected = { ...(target ? { target } : {}), ...(domain ? { domain } : {}) }
+  const options = { ...(settings ? { expectedOwner: settings.owner } : {}), ...(separateRuntimeId ? { separateRuntimeId } : {}) }
+  const runtimeId = settings?.owner.runtimeId, ownerInstanceId = settings?.owner.ownerInstanceId
+  const sameOwner = observation && observation.owner.runtimeId === runtimeId && observation.owner.ownerInstanceId === ownerInstanceId &&
+    (domain === undefined || observation.domain === domain)
   const group = sameOwner ? observation.group : undefined
   const localJoin = sameOwner ? observation.localJoin : undefined
+  const configured = settings?.configuration.group
+  const canInspect = Boolean(settings && (!joinView || settings.configuration.role === 'disabled' || configured || joinView.snapshot?.network?.membership))
 
   async function run(action: () => Promise<void>) {
     setBusy(true)
@@ -48,25 +54,26 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
   }
 
   const read = useCallback(async () => {
+    if (!runtimeId || !ownerInstanceId) return
     reader.current?.abort()
     const controller = new AbortController()
     reader.current = controller
     try {
-      const result = await api.mesh.call('mesh.group.inspect', target ? { target } : {}, {
+      const result = await api.mesh.call('mesh.group.inspect', selected, {
         signal: controller.signal, expectedOwner: { runtimeId, ownerInstanceId }, ...(separateRuntimeId ? { separateRuntimeId } : {})
       })
       if (!controller.signal.aborted) setObservation(result)
     } catch (error) {
       if (!controller.signal.aborted) throw error
     }
-  }, [runtimeId, ownerInstanceId, separateRuntimeId, target?.hostId, target?.expectedRuntimeId, target?.expectedOwnerInstanceId])
+  }, [runtimeId, ownerInstanceId, separateRuntimeId, domain, target?.hostId, target?.expectedRuntimeId, target?.expectedOwnerInstanceId])
 
   useEffect(() => {
-    if (!joinView?.active) return
+    if (!joinView?.active || !canInspect) return
     setIssue('')
     void read().catch(error => setIssue(error instanceof Error ? error.message : String(error)))
     return () => reader.current?.abort()
-  }, [joinView?.active, read, settings.revision])
+  }, [joinView?.active, read, canInspect, settings?.revision])
 
   function operation(request: object) {
     const value = JSON.stringify(request)
@@ -75,7 +82,9 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
   }
 
   async function join() {
+    if (!settings) return
     const invite = JSON.parse(invitation)
+    if (domain !== undefined && invite.networkId !== domain) throw new Error('The invitation belongs to another Mesh network.')
     const config = configuration()
     const request = { ...selected, expectedRevision: settings.revision,
       configuration: { ...config, networkId: invite.networkId, role: config.role === 'gateway' ? 'gateway' as const : 'participant' as const,
@@ -91,6 +100,7 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
   }
 
   async function create() {
+    if (!settings) return
     const config = configuration()
     if (config.role !== 'gateway') throw new Error('Choose Provide a gateway and enter its reachable address before creating a group.')
     const request = { ...selected, expectedRevision: settings.revision, configuration: { ...config, members: [], peers: [] },
@@ -105,9 +115,9 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
   }
 
   async function copy() {
-    const entry = settings.configuration.advertisedIngress?.[0], identity = observation?.identity
+    const entry = settings?.configuration.advertisedIngress?.[0], identity = observation?.identity
     if (!entry || !identity || !group) throw new Error('Publish a reachable gateway address before sharing this entry.')
-    const issuer = group.issuer ? entry : settings.configuration.group?.issuer
+    const issuer = group.issuer ? entry : configured?.issuer
     await api.ui.writeClipboardText(JSON.stringify({ networkId: group.directory.networkId, entryPeerId: identity.peerId,
       authorityPublicKey: group.authorityPublicKey, entry, ...(issuer ? { issuer } : {}) }))
     setNotice('Invitation copied.')
@@ -131,22 +141,22 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
     </section>
   }
 
-  const application = settings.configuration.role === 'disabled' && !group ? <>
-    <label className="mesh-form-field"><span>Group invitation</span><Textarea value={invitation} onChange={event => setInvitation(event.target.value)} rows={3} /></label>
+  const application = settings?.configuration.role === 'disabled' && !group ? <>
+    {suppliedInvitation === undefined ? <label className="mesh-form-field"><span>Group invitation</span><Textarea value={invitation} onChange={event => setInvitation(event.target.value)} rows={3} /></label> : null}
     {!joinView && localJoin ? <p role="status">{localJoin.networkId} · {localJoin.status === 'revoked' ? 'Withdrawn' : 'Application in progress'}</p> : null}
     <Button type="button" disabled={busy || !invitation.trim()} onClick={() => void run(join)}>{localJoin ? 'Check application at this entry' : 'Join group'}</Button>
   </> : null
 
-  const configured = settings.configuration.group
-  const signed = Boolean(configured || group || localJoin)
-  if (joinView && (signed || !sameOwner || issue)) {
+  const signed = canInspect && Boolean(configured || group || localJoin)
+  let journey: ReactNode
+  if (settings && joinView && canInspect && (signed || !sameOwner || issue || suppliedInvitation !== undefined)) {
     const { snapshot, networkIssue } = joinView
     const network = snapshot?.network
     const identity = settings.identity?.peerId
     const liveNetwork = configured && !networkIssue && snapshot?.apply.state === 'active' &&
       snapshot.activeRevision === settings.revision && snapshot.desiredRevision === settings.revision && network?.state === 'active' &&
       network.networkId === settings.configuration.networkId && identity && network.identity?.peerId === identity && network.membership ? network : undefined
-    const networkId = configured ? settings.configuration.networkId : group?.directory.networkId ?? localJoin?.networkId
+    const networkId = configured ? settings.configuration.networkId : group?.directory.networkId ?? localJoin?.networkId ?? domain
     const directory = group && group.directory.networkId === networkId && (!configured || group.authorityPublicKey === configured.authorityPublicKey) ? group.directory : undefined
     const currentApplication = localJoin?.networkId === networkId ? localJoin : undefined
     const liveDirectory = liveNetwork?.membership
@@ -160,7 +170,7 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
     const revoked = currentApplication?.status === 'revoked'
     const member = !revoked && listedMember && validDirectory
     const connected = member && authenticated
-    let status = signed || issue ? 'Mesh group status unconfirmed' : 'Checking Mesh group…', detail: string | undefined
+    let status = signed || issue ? 'Mesh group status unconfirmed' : sameOwner && suppliedInvitation !== undefined ? 'Ready to join Mesh group' : 'Checking Mesh group…', detail: string | undefined
     if (revoked) {
       status = 'Group application withdrawn'
       if (authenticated) detail = 'The last network observation still showed an authenticated group neighbor.'
@@ -176,7 +186,7 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
       detail = 'This device is waiting to apply the signed directory.'
     }
 
-    return <section className="mesh-network-settings mesh-group-journey" data-settings-field="mesh-join" aria-label="Mesh group connection">
+    journey = <>
       <div className="mesh-network-section mesh-join-result" role="status">
         <h4>{status}</h4>
         {networkId ? <p>{networkId}{memberCount === undefined ? null : ` · ${memberCount} ${memberCount === 1 ? 'member' : 'members'}`}</p> : null}
@@ -189,18 +199,18 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
           {separateRuntimeId ? <Button type="button" onClick={joinView.onOriginalIdentity}>Use original identity</Button> : null}
         </div>
       </div>
-      {!member && application && (signed || issue) ? <details className="mesh-advanced">
-        <summary>{currentApplication ? 'Check using a group invitation' : 'Enter a group invitation'}</summary>
-        <div className="mesh-network-section mesh-group-entry">{application}</div>
-      </details> : null}
+      {!member && application && (suppliedInvitation !== undefined ? sameOwner : signed || issue) ?
+        suppliedInvitation !== undefined ? <div className="mesh-network-section mesh-group-entry">{application}</div>
+          : <details className="mesh-advanced">
+            <summary>{currentApplication ? 'Check using a group invitation' : 'Enter a group invitation'}</summary>
+            <div className="mesh-network-section mesh-group-entry">{application}</div>
+          </details> : null}
       {notice && !member ? <p role="status">{notice}</p> : null}
       {issue ? <p role="alert">{issue}</p> : null}
-      {!signed ? <details className="mesh-advanced"><summary>Manual gateway connection</summary>{joinView.manual}</details> : null}
-    </section>
+    </>
   }
 
-  return <>
-  <details className="mesh-advanced" onToggle={event => { if (event.currentTarget.open && (!joinView || !sameOwner)) void run(read) }}>
+  const controls = settings && canInspect && !journey ? <details className="mesh-advanced" onToggle={event => { if (event.currentTarget.open && (!joinView || !sameOwner)) void run(read) }}>
     <summary>Mesh group</summary>
     {group ? <>
       <p>{group.directory.networkId} · {group.directory.members.length} members</p>
@@ -221,7 +231,15 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
     <Button type="button" disabled={busy} onClick={() => void run(read)}>Refresh group</Button>
     {notice ? <p role="status">{notice}</p> : null}
     {issue ? <p role="alert">{issue}</p> : null}
-  </details>
-  {joinView?.manual}
-  </>
+  </details> : null
+  if (!joinView) return controls
+  const discloseManual = Boolean(journey && issue)
+  return <section className={journey ? 'mesh-network-settings mesh-group-journey' : undefined}
+    data-settings-field={journey ? 'mesh-join' : undefined} aria-label={journey ? 'Mesh group connection' : undefined}>
+    {journey ?? controls}
+    {!signed && joinView.manual ? <details className={discloseManual ? 'mesh-advanced' : undefined} open={!discloseManual}>
+      <summary hidden={!discloseManual}>Manual gateway connection</summary>
+      {joinView.manual}
+    </details> : null}
+  </section>
 }

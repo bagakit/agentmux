@@ -26,6 +26,7 @@ type Props = {
   reading: boolean
   saving: boolean
   pending: MeshSettingsDraft['pending']
+  suppliedCode?: string | undefined
   onConnect(form: MeshForm, code: string): void
   onCheck(): void
   onCheckConnection(signal: AbortSignal): Promise<boolean>
@@ -38,7 +39,7 @@ type Props = {
   onDone: (() => void) | undefined
   identityRecovery: ReturnType<typeof useLocalRuntimeRecovery>
   separate: boolean
-  onPrepareIdentity(): void
+  onPrepareIdentity: (() => void) | undefined
   preparingIdentity: boolean
   identitySetupIssue: string
   onOriginalIdentity(): void
@@ -46,7 +47,7 @@ type Props = {
 
 type ConnectionCheck = { state: 'checking' } | { state: 'checked' | 'unavailable'; dial: MeshPeerDial | null; dialUnavailable: boolean }
 
-export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peerCode, issue, draftIssue, notice, reading, saving, pending,
+export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peerCode, issue, draftIssue, notice, reading, saving, pending, suppliedCode,
   onConnect, onCheck, onCheckConnection, onInspectPeerDial, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
   const authored = useAppStore(state => state.meshGatewayCode)
   const [confirmIdentity, setConfirmIdentity] = useState(false)
@@ -56,7 +57,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   const connectionReader = useRef<AbortController | undefined>(undefined)
   const field = useRef<HTMLInputElement>(null)
   const codeLabelId = useId()
-  const code = pending?.gatewayCode ?? authored
+  const code = pending?.gatewayCode ?? suppliedCode ?? authored
   const trimmed = code.trim()
   useLayoutEffect(() => {
     setConnectionCheck(undefined)
@@ -85,7 +86,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   }
   function change(value: string) {
     setClipboardIssue('')
-    setAuthoredWorkbench({ meshGatewayCode: value })
+    if (suppliedCode === undefined) setAuthoredWorkbench({ meshGatewayCode: value })
   }
 
   async function paste() {
@@ -175,10 +176,11 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
       <div className="mesh-join-result" role="status">
         <strong>{preparingIdentity ? 'Preparing a separate identity' : separate ? 'Check the separate Mesh identity' : recovery ? 'Reconnect this Mac’s Node' : 'This Mac’s Mesh identity couldn’t be verified'}</strong>
         <p>{preparingIdentity ? 'AgentMux is verifying its background service. You can continue here once the identity is ready.'
-          : (recovery ? identityRecovery.guidance : undefined) ?? (separate ? 'Check its background service, or switch back to the original identity.' : 'Check the original Mesh identity again, or prepare a separate one here.')}</p>
+          : (recovery ? identityRecovery.guidance : undefined) ?? (separate ? 'Check its background service, or switch back to the original identity.'
+            : onPrepareIdentity ? 'Check the original Mesh identity again, or prepare a separate one here.' : 'Check this Mac’s original Mesh identity again.')}</p>
         <div className="mesh-recovery-actions">
           {separate ? <Button type="button" variant="primary" disabled={preparingIdentity} onClick={onPrepareIdentity}>Check this identity</Button> :
-            !recovery ? <Button type="button" variant="primary"
+            !recovery && onPrepareIdentity ? <Button type="button" variant="primary"
               disabled={preparingIdentity} onClick={() => setConfirmIdentity(true)}>{identitySetupIssue ? 'Retry new identity…' : 'Create a new identity…'}</Button> : null}
           {separate ? <Button type="button" disabled={preparingIdentity} onClick={onOriginalIdentity}>Use original identity</Button> :
             <Button type="button" onClick={recovery ? identityRecovery.retry : onCheck} disabled={identityRecovery.restoring || preparingIdentity}>{recovery ? 'Reconnect' : 'Check this Mac again'}</Button>}
@@ -198,7 +200,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
       if (submit) { change(code); onConnect(submit, trimmed) }
       else if (!gateway && canPaste) void paste()
     }}>
-      {!configured ? codeField : null}
+      {!configured && suppliedCode === undefined ? codeField : null}
       {gateway ? <div className="mesh-join-target mesh-peer-preview">
         <SemanticIcon name="object.node" size={18} aria-hidden="true" />
         <div><h4>{gateway.networkId}</h4>
@@ -209,7 +211,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
           <details><summary>Gateway identity</summary><code>{gateway.peerId}</code></details></div>
       </div> : null}
       {!identityIssue && (codeIssue || reviewIssue || clipboardIssue) ? <p className="settings-inline-error" role="alert">{codeIssue || reviewIssue || clipboardIssue}</p> : null}
-      {!gateway && canEnterCode ? <>
+      {!gateway && canEnterCode && suppliedCode === undefined ? <>
         <Button type="submit" variant="primary" disabled={!canPaste}><span className="mesh-join-action-label">{pasting ? 'Reading clipboard…' : 'Paste gateway code'}</span></Button>
         <details><summary>Where do I get a code?</summary><p>Ask the operator to copy the saved gateway connection code from Mesh → Relay settings.</p>
           {onManage ? <Button type="button" onClick={onManage}>Open gateway settings</Button> : null}</details>
@@ -253,7 +255,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
             }, null, 2)
           }) }]} />
       </div> : null}
-      {configured ? <details className="mesh-join-code-disclosure"><summary id={codeLabelId}>Gateway connection code</summary>{codeField}</details> : null}
+      {configured && suppliedCode === undefined ? <details className="mesh-join-code-disclosure"><summary id={codeLabelId}>Gateway connection code</summary>{codeField}</details> : null}
       {!identityIssue && !settings ? <div className="mesh-join-result" role="status">
         <strong>{issue ? 'This Mac’s Mesh settings couldn’t be read' : 'Reading this Mac’s Mesh settings…'}</strong>
         {issue ? <><Button type="button" onClick={onCheck} disabled={checking}>Read settings again</Button><details><summary>Technical details</summary>{issue}</details></> : null}
@@ -277,6 +279,6 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
       title="Create a separate identity?"
       description="AgentMux will verify a separate background identity and continue here. Your original work stays with its current identity."
       confirmLabel="Create identity" onCancel={() => setConfirmIdentity(false)}
-      onConfirm={() => { setConfirmIdentity(false); onPrepareIdentity() }} />
+      onConfirm={() => { setConfirmIdentity(false); onPrepareIdentity?.() }} />
   </div>
 }

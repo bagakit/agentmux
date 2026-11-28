@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { gatewaySettingsField } from '../../SettingsNavigation'
+import { gatewaySettingsField, meshAddNetworkField, meshDomainSettingsField } from '../../SettingsNavigation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
@@ -13,6 +13,7 @@ import '../cluster-settings.css'
 
 const tasks = [
   { id: 'mesh-join', title: 'Connect to a Relay Gateway', description: 'Join a network using a code from its operator.', Icon: semanticIconComponent('object.topology') },
+  { id: meshAddNetworkField, title: 'Add a Mesh network', description: 'Use a group invitation or gateway code.', Icon: semanticIconComponent('object.topology') },
   { id: 'mesh-share', title: 'Share a device', description: 'Create an access link, then approve the other device.', Icon: semanticIconComponent('object.node') },
   { id: 'open-device', title: 'Open a device', description: 'Use a saved device or an access link to open its workspace.', Icon: semanticIconComponent('object.host') },
   { id: 'prepare', title: 'Start cross-device work', description: 'Choose where your project lives and where the Agent runs.', Icon: semanticIconComponent('object.agent') },
@@ -31,6 +32,7 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
     && !config.hosts.some(host => host.kind === 'local' && host.id === navigationRequest.hostId) ? navigationRequest.hostId : undefined
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set())
   const showJoin = field === 'mesh-join' && !remoteHost
+  const showAddNetwork = field === meshAddNetworkField
   const showShare = field === 'mesh-share'
   const home = !task && !work
   const lastTask = useRef<string | undefined>(undefined)
@@ -94,6 +96,12 @@ export function ClusterQuickSettingsPane(props: SettingsPaneProps) {
       {showJoin || visited.has('mesh-join') ? <MeshNetworkSettings join active={active && showJoin}
         onStorageRecovery={() => onNavigate('diagnostics-recovery', 'mesh-join')}
         onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')} onManage={() => onNavigate('network-node', gatewaySettingsField(separateRuntimeId))} /> : null}
+    </div>
+    <div hidden={!showAddNetwork} inert={!showAddNetwork} className="cluster-panel">
+      {showAddNetwork || visited.has(meshAddNetworkField) ? <MeshNetworkSettings addNetwork active={active && showAddNetwork}
+        onStorageRecovery={() => onNavigate('diagnostics-recovery', meshAddNetworkField)}
+        onDone={() => onNavigate('hosts')} onAccess={() => onNavigate('devices')}
+        onManage={domain => onNavigate('network-node', domain ? meshDomainSettingsField(domain) : gatewaySettingsField())} /> : null}
     </div>
     {showShare ? <section className="cluster-panel cluster-task-content" data-settings-field="mesh-share">
       <header className="cluster-landing cluster-landing--compact"><img src={meshArt} width="1100" height="619" alt="" draggable={false} />

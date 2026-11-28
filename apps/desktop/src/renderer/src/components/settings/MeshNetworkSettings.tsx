@@ -1,9 +1,9 @@
 import { Button } from '@agentmux/client-ui/components/Button'
-import { separateNodeRuntime, type SettingsNavigationRequest } from '../SettingsNavigation'
+import { meshDomainSettingsPrefix, meshDomainSettingsTarget, separateNodeRuntime, type SettingsNavigationRequest } from '../SettingsNavigation'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Switch, Textarea, TextInput } from '@agentmux/client-ui/input'
 import { mintObjectId } from '@agentmux/core/object-id'
-import type { MeshPeerCode } from '@agentmux/core/mesh-peer-code'
+import { decodeMeshPeerCode, type MeshPeerCode } from '@agentmux/core/mesh-peer-code'
 import type { MeshNetworkInspection, MeshNetworkSettings, MeshOwnerTarget } from '@agentmux/core/mesh-network'
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench, useAppStore, updateMeshSettingsDraft } from '../../store'
@@ -35,13 +35,53 @@ function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSetting
   return retained({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
 }
 
-type EditorProps = { active: boolean; recoveryInNode?: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; onAccess?: () => void; onManage?: () => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; onStorageRecovery?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
+type EditorProps = { active: boolean; recoveryInNode?: boolean; onSelectDevice?: (hostId?: string, separateRuntimeId?: string) => void; onConnections?: () => void; join?: boolean; addNetwork?: boolean; onAccess?: () => void; onManage?: (domain?: string) => void; onDone?: () => void; onJoin?: () => void; onShare?: () => void; onStorageRecovery?: () => void; operatorRequest?: SettingsNavigationRequest | undefined }
+type JoinEntry = { domain: string; kind: 'gateway' | 'group'; input: string }
+
+function parseJoinEntry(input: string): JoinEntry {
+  const value = input.trim()
+  if (value.startsWith('amux-mesh:')) {
+    const peer = decodeMeshPeerCode(value)
+    if (peer.direct === false || !peer.endpoints.length) throw new Error('Copy the connection code from a Mesh gateway.')
+    return { domain: peer.networkId, kind: 'gateway', input: value }
+  }
+  let invitation: unknown
+  try { invitation = JSON.parse(value) } catch { throw new Error('Paste a Mesh group invitation or gateway connection code.') }
+  if (!invitation || typeof invitation !== 'object' || !('networkId' in invitation) || typeof invitation.networkId !== 'string' || !invitation.networkId.trim() ||
+      !('authorityPublicKey' in invitation) || !('entryPeerId' in invitation) || !('entry' in invitation))
+    throw new Error('Copy the full invitation from the Mesh group settings.')
+  return { domain: invitation.networkId, kind: 'group', input: value }
+}
+
+function AddMeshNetwork(props: EditorProps) {
+  const [input, setInput] = useState('')
+  const [entry, setEntry] = useState<JoinEntry>()
+  const [issue, setIssue] = useState('')
+  if (entry) return <>
+    <Button type="button" onClick={() => setEntry(undefined)}>Use a different invitation or code</Button>
+    <MeshNetworkEditor {...props} join domain={entry.domain} joinEntry={entry} target={undefined} separateRuntimeId={undefined} deviceLabel="This device" />
+  </>
+  return <form className="mesh-network-settings mesh-network-section" onSubmit={event => {
+    event.preventDefault()
+    try { setEntry(parseJoinEntry(input)); setIssue('') } catch (cause) { setIssue(message(cause)) }
+  }}>
+    <label className="mesh-form-field"><span>Group invitation or gateway connection code</span>
+      <Textarea value={input} onChange={event => { setInput(event.target.value); setIssue('') }} rows={3} spellCheck={false} />
+    </label>
+    {issue ? <p role="alert">{issue}</p> : null}
+    <Button type="submit" variant="primary" disabled={!input.trim()}>Review network</Button>
+  </form>
+}
 
 export function MeshNetworkSettings(props: EditorProps) {
   const separateRuntimeId = useAppStore(state => state.meshGatewayRuntimeId) ?? undefined
+  if (props.addNetwork) return <AddMeshNetwork {...props} />
   if (props.join) return <MeshNetworkEditor key={separateRuntimeId ?? "original"} {...props} target={undefined} separateRuntimeId={separateRuntimeId} deviceLabel="This device" />
   const field = props.operatorRequest?.field
-  const requestedRuntimeId = separateNodeRuntime(field)
+  const scoped = meshDomainSettingsTarget(field)
+  if (field?.startsWith(meshDomainSettingsPrefix) && !scoped) return <div className="mesh-availability" role="status">The requested Mesh network is unavailable.</div>
+  const domain = scoped?.domain
+  const requestedRuntimeId = scoped?.separateRuntimeId ?? separateNodeRuntime(field)
   const separateRequested = !props.operatorRequest?.hostId && (requestedRuntimeId !== undefined || field === 'mesh-separate-gateway' ||
     Boolean(separateRuntimeId && (field === 'mesh-link' || field === 'mesh-device-approval')))
   if (separateRequested && (!separateRuntimeId || requestedRuntimeId !== undefined && requestedRuntimeId !== separateRuntimeId)) return <div className="mesh-availability" role="status">
@@ -52,11 +92,13 @@ export function MeshNetworkSettings(props: EditorProps) {
   const separate = separateRequested ? separateRuntimeId : undefined
   return <MeshOperatorTarget label="Device to manage" active={props.active} request={props.operatorRequest}
     onSelectHost={hostId => props.onSelectDevice?.(hostId, hostId === undefined ? separate : undefined)} localLabel={separate ? "Separate Mesh identity" : "This device"}>{(target, label) =>
-    <MeshNetworkEditor key={target?.hostId ?? separate ?? "original"} {...props} target={target} separateRuntimeId={target ? undefined : separate} deviceLabel={label} />
+    <MeshNetworkEditor key={JSON.stringify([target?.hostId ?? separate, domain])} {...props} domain={domain} target={target} separateRuntimeId={target ? undefined : separate} deviceLabel={label} />
   }</MeshOperatorTarget>
 }
 
-function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, onStorageRecovery, operatorRequest, target, deviceLabel, separateRuntimeId }: EditorProps & { target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined }) {
+function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAccess, onManage, onDone, onJoin, onShare, onStorageRecovery, operatorRequest, target, deviceLabel, separateRuntimeId, domain, joinEntry }: EditorProps & {
+  target: MeshOwnerTarget | undefined; deviceLabel: string; separateRuntimeId: string | undefined; domain?: string | undefined; joinEntry?: JoinEntry
+}) {
   const [settings, setSettings] = useState<MeshNetworkSettings>(), [networkSnapshot, setSnapshot] = useState<MeshNetworkInspection>()
   const [issue, setIssue] = useState(''), [networkIssue, setNetworkIssue] = useState(''), [notice, setNotice] = useState('')
   const [storageIssue, setStorageIssue] = useState(false)
@@ -69,12 +111,15 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   const pairingField = useRef<HTMLInputElement>(null)
   const edits = useAppStore(state => state.meshSettingsDrafts)
   const current = useRef(settings); current.current = settings
+  const draftDomain = useRef(domain)
   const networkReading = useRef<{ scope: string; signal: AbortSignal | undefined; promise: Promise<boolean> } | undefined>(undefined)
   const readEpoch = useRef(0), reader = useRef<AbortController | undefined>(undefined), visible = useRef(active)
   useLayoutEffect(() => { visible.current = active; return () => { visible.current = false } }, [active])
-  const destination = target ? { target } : {}
+  const owner = target ? { target } : {}
+  const destination = { ...owner, ...(domain ? { domain } : {}) }
+  const manage = onManage ? () => onManage(domain) : undefined
   let edit: MeshSettingsDraft | undefined, editIssue = ''
-  try { if (settings) edit = meshDraftForRuntime(edits, settings.owner.runtimeId) } catch (cause) { editIssue = message(cause) }
+  try { if (settings) edit = meshDraftForRuntime(edits, settings.owner.runtimeId, draftDomain.current) } catch (cause) { editIssue = message(cause) }
   const saved = edit?.baseline ?? settings, form = edit?.form ?? (settings ? meshForm(settings.configuration, settings.identity?.peerId) : undefined)
   const dirty = Boolean(saved && form && !configValuesEqual(form, meshForm(saved.configuration, saved.identity?.peerId)))
   const originalOffer = edit?.linkInput ?? ''
@@ -87,7 +132,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   }
   const inspectNetwork = useCallback((signal?: AbortSignal) => {
     const original = current.current?.owner
-    const scope = JSON.stringify([target, separateRuntimeId, original])
+    const scope = JSON.stringify([target, separateRuntimeId, domain, original])
     const inFlight = networkReading.current
     if (inFlight?.scope === scope && !inFlight.signal?.aborted) return inFlight.promise
     const isCurrent = () => !signal?.aborted && visible.current && networkReading.current?.promise === promise
@@ -107,7 +152,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     })
     networkReading.current = { scope, signal, promise }
     return promise
-  }, [target?.hostId, target?.expectedRuntimeId, separateRuntimeId])
+  }, [target?.hostId, target?.expectedRuntimeId, target?.expectedOwnerInstanceId, separateRuntimeId, domain])
 
   async function inspectPeerDial(peerId: string, signal: AbortSignal) {
     const original = current.current
@@ -126,18 +171,27 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     if (!settingsOnly) void inspectNetwork(controller.signal)
     try {
       // A restarted original Core may have a new process fence, never a replacement Runtime.
-      const result = await api.mesh.call('settings.mesh.inspect', { ...destination, ...(operationId ? { operationId } : {}) }, { signal: controller.signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) })
+      const options = { signal: controller.signal, ...(separateRuntimeId ? { separateRuntimeId } : {}) }
+      const networks = domain && !originalRuntime ? await api.mesh.call('mesh.networks', owner, options) : undefined
+      const result = await api.mesh.call('settings.mesh.inspect', { ...destination, ...(operationId ? { operationId } : {}) }, {
+        ...options, ...(networks ? { expectedOwner: networks.owner } : {})
+      })
       if (controller.signal.aborted || epoch !== readEpoch.current) return
       if (originalRuntime && result.owner.runtimeId !== originalRuntime) throw new Error('Another Core answered. The original Mesh draft and request are retained for their Runtime.')
+      if (networks) {
+        if (!configValuesEqual(networks.owner, result.owner)) throw new Error('Another Core answered the Mesh settings read. Retry the network.')
+        draftDomain.current = domain === networks.originalDomain ? undefined : domain
+      }
       current.current = result; setSettings(result)
-      const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, result.owner.runtimeId)
+      const scope = draftDomain.current
+      const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, result.owner.runtimeId, scope)
       if (operationId && held?.pending?.operationId === operationId) {
         if (result.operation?.status === 'confirmed' && result.operation.expectedRevision === held.pending.expectedRevision) {
           await updateMeshSettingsDraft(result.owner.runtimeId, value => {
             if (value?.pending?.operationId !== operationId) return value
             return confirmMeshDraft(value, result)
-          }, true)
-          const remaining = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, result.owner.runtimeId)
+          }, true, scope)
+          const remaining = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, result.owner.runtimeId, scope)
           if (!join && (result.operation.revision !== result.revision || remaining && remaining.baseline.revision !== result.revision)) setNewer(result)
           setNotice('Original Mesh save confirmed')
         } else setIssue(result.operation === null ? 'The original save is not recorded. Your draft and operation are retained; inspect the original Core before another save.' : 'The original save remains unconfirmed. Its input and operation are retained.')
@@ -169,11 +223,12 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     if (!saved || !form) return
     setNotice('')
     void updateMeshSettingsDraft(saved.owner.runtimeId, value => retained({ ...value, baseline: value?.baseline ?? saved,
-      form: { ...(value?.form ?? form), ...patch }, ...(pairingInput !== undefined ? { pairingInput } : {}), ...(value?.pending ? { pending: value.pending } : {}) })).catch(cause => setIssue(message(cause)))
+      form: { ...(value?.form ?? form), ...patch }, ...(pairingInput !== undefined ? { pairingInput } : {}), ...(value?.pending ? { pending: value.pending } : {}) }), false, draftDomain.current).catch(cause => setIssue(message(cause)))
   }
   async function save(connection?: { form: MeshForm; gatewayCode?: string; peerApproval?: string }) {
     const baseline = connection ? settings : saved
     if (!baseline || !form || saving || pending || (!connection && newer) || editIssue) return
+    const scope = draftDomain.current
     let sent = false, savingDraft = false, operationId = ''
     setStorageIssue(false)
     setIssue(''); setNotice(''); setSaving(true); reader.current?.abort(); ++readEpoch.current
@@ -187,7 +242,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
         return { ...value, baseline: value?.baseline ?? baseline, form: value?.form ?? form,
           pending: { operationId, expectedRevision: baseline.revision, submitted: configuration, submittedForm, phase: 'in-flight',
             ...(connection?.gatewayCode ? { gatewayCode: connection.gatewayCode } : {}), ...(connection?.peerApproval ? { peerApproval: connection.peerApproval } : {}) } }
-      }, true)
+      }, true, scope)
       savingDraft = false
       sent = true
       const result = await api.mesh.call('settings.mesh.configure', { ...destination, expectedRevision: baseline.revision, operationId, configuration }, { expectedOwner: settings!.owner, ...(separateRuntimeId ? { separateRuntimeId } : {}) })
@@ -197,10 +252,10 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       await updateMeshSettingsDraft(runtimeId, value => {
         if (value?.pending?.operationId !== operationId) return value
         return confirmMeshDraft(value, result.settings)
-      }, true)
+      }, true, scope)
       savingDraft = false
       current.current = result.settings; setSettings(result.settings); setNotice('Mesh settings saved')
-      const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, runtimeId)
+      const held = meshDraftForRuntime(useAppStore.getState().meshSettingsDrafts, runtimeId, scope)
       setNewer(!join && held && held.baseline.revision !== result.settings.revision ? result.settings : undefined)
       if (visible.current) void inspectNetwork()
     } catch (cause) {
@@ -211,7 +266,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
         if (value?.pending?.operationId !== operationId) return value
         if (!notApplied) return { ...value, pending: { ...value.pending, phase: 'unknown' } }
         return retained({ ...value, pending: undefined })
-      }, true).catch(() => {})
+      }, true, scope).catch(() => {})
       setIssue(message(cause))
       if (visible.current && connection && (!notApplied || failure?.code === 'MESH_REVISION_CHANGED')) {
         const read = await inspect(notApplied ? undefined : operationId)
@@ -221,7 +276,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   }
   async function resolveDraft(keep: boolean) {
     if (!newer) return
-    await updateMeshSettingsDraft(newer.owner.runtimeId, value => value ? retained({ ...value, baseline: newer, form: keep ? value.form : meshForm(newer.configuration, newer.identity?.peerId) }) : undefined, true)
+    await updateMeshSettingsDraft(newer.owner.runtimeId, value => value ? retained({ ...value, baseline: newer, form: keep ? value.form : meshForm(newer.configuration, newer.identity?.peerId) }) : undefined, true, draftDomain.current)
     setSettings(newer); setNewer(undefined); setIssue('')
   }
   function approvePeer(code: string, peer: MeshPeerCode) {
@@ -234,6 +289,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   const identityRecovery = useLocalRuntimeRecovery(active && !target && !separateRuntimeId && !settings, () => { void inspect() })
   const refresh = () => { if (!settings && !target && !separateRuntimeId) identityRecovery.retry(); void inspect() }
   async function prepareIdentity() {
+    if (domain) return
     if (preparing.current) return
     preparing.current = true; setPreparingIdentity(true); setIdentitySetupIssue('')
     try {
@@ -261,18 +317,33 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
 
   if (join) {
     const useOriginalIdentity = () => setAuthoredWorkbench({ meshGatewayRuntimeId: null })
-    const manual = <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
+    const manual = joinEntry?.kind === 'group' ? undefined : <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
       issue={issue} draftIssue={editIssue} notice={notice} reading={reading} saving={saving} pending={pending}
+      suppliedCode={joinEntry?.input}
       onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onInspectPeerDial={inspectPeerDial} onCopy={copy} copyFeedback={copyFeedback}
-      onAccess={onAccess} onManage={onManage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
-      identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
+      onAccess={onAccess} onManage={manage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
+      identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={domain ? undefined : () => void prepareIdentity()}
       preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}
       onOriginalIdentity={useOriginalIdentity} />
+    if (joinEntry && !settings && joinEntry.kind === 'group') return <section className="mesh-network-section" aria-label="Mesh group connection">
+      <h3>{joinEntry.domain}</h3>
+      <p role="status">{issue || 'Reading network settings…'}</p>
+      {issue ? <Button type="button" onClick={refresh}>Read settings again</Button> : null}
+    </section>
+    if (joinEntry && settings && (joinEntry.kind === 'group' && settings.configuration.role !== 'disabled' && !settings.configuration.group ||
+      joinEntry.kind === 'gateway' && settings.configuration.group)) return <section className="mesh-network-section" aria-label="Mesh network setup">
+      <h3>{joinEntry.domain}</h3>
+      <p role="alert">This network already has a different connection setup.</p>
+      {manage ? <Button type="button" onClick={manage}>Manage network</Button> : null}
+    </section>
     return <>
-      {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group || network?.membership) ?
-        <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId}
-          configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh}
-          joinView={{ active, snapshot, networkIssue, manual, onNetwork: onDone, onDevices: onAccess, onOriginalIdentity: useOriginalIdentity }} /> : manual}
+      <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId} domain={domain}
+        suppliedInvitation={joinEntry?.kind === 'group' ? joinEntry.input : undefined}
+        configuration={() => {
+          if (!settings || !form) throw new Error('Read the original Mesh configuration before joining.')
+          return meshConfiguration(form, settings.configuration, settings.identity ?? undefined)
+        }} refresh={refresh}
+        joinView={{ active, snapshot, networkIssue, manual, onNetwork: onDone, onDevices: onAccess, onOriginalIdentity: useOriginalIdentity }} />
       {diagnoseStorage}
     </>
   }
@@ -281,7 +352,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     data-settings-editor-state={active && !settings && !issue && !identityRecovery.notice && (operatorRequest?.field === 'mesh-link' || operatorRequest?.field === 'mesh-device-approval') ? 'loading' : undefined}>
     {onShare && (operatorRequest?.field === 'mesh-link' || operatorRequest?.field === 'mesh-device-approval') ? <Button type="button" onClick={onShare}>Back to sharing guide</Button> : null}
     {!identityRecovery.notice ? <header className="mesh-network-heading">
-      <div className="mesh-connection-intro"><div><h3>{separateRuntimeId ? 'Separate Mesh identity' : `${deviceLabel}’s network`}</h3><p>Add a trusted peer or publish a gateway address for other devices.</p></div></div>
+      <div className="mesh-connection-intro"><div><h3>{domain ?? (separateRuntimeId ? 'Separate Mesh identity' : `${deviceLabel}’s network`)}</h3><p>Add a trusted peer or publish a gateway address for other devices.</p></div></div>
       {settings || !issue ? <button className="small-button" onClick={refresh} disabled={reading || saving}>{reading ? 'Reading…' : 'Refresh'}</button> : null}
     </header> : null}
     {identityRecovery.notice ? recoveryInNode ? null : <div className="mesh-identity-recovery">
@@ -305,19 +376,19 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
     {form && saved ? <>
       {snapshot?.source === 'static' ? <p className="mesh-network-note">A startup gateway configuration is active. Saving these complete Mesh settings replaces that configuration and its publisher admissions; the original file is kept.</p> : null}
       {editIssue ? <p role="alert" className="settings-inline-error">{editIssue}</p> : <section className="mesh-network-section">
-        <header><h4>Network participation</h4>{form.role === 'participant' ? <button className="small-button" onClick={() => change({ role: 'disabled' })}>Leave network</button> : null}</header>
+        <header><h4>Network participation</h4>{form.role !== 'disabled' ? <button className="small-button" onClick={() => change({ role: 'disabled' })}>Leave network</button> : null}</header>
         <div className="mesh-task-options" data-guided={onJoin ? true : undefined} role="group" aria-label="Network participation">
           {!target && onJoin ? null : <button type="button" aria-pressed={form.role !== 'disabled'} onClick={() => { change({ role: form.role === 'gateway' ? 'gateway' : 'participant' }); pairingField.current?.focus() }}><span className="mesh-task-label"><strong>Connect this device upstream</strong><span aria-hidden="true">→</span></span><span>This device can join using an outbound connection.</span></button>}
           {!onJoin || form.role !== 'gateway' ? <button type="button" aria-pressed={form.role === 'gateway'} onClick={() => change({ role: 'gateway' })}><span className="mesh-task-label"><strong>Provide a gateway</strong><span aria-hidden="true">{form.role === 'gateway' ? '✓' : '↗'}</span></span><span>Let devices connect here, including while this device uses an upstream gateway.</span></button> : null}
         </div>
         {!target && onJoin ? <div className="mesh-code-action"><Button type="button" onClick={onJoin}>Connect to an existing gateway</Button></div> : null}
-        <MeshPeerPairing input={edit?.pairingInput ?? ''} form={form} ownPeerId={settings?.identity?.peerId} inputRef={pairingField} allowNewNetwork={saved.configuration.role === 'disabled' && form.networkId === saved.configuration.networkId}
+        <MeshPeerPairing input={edit?.pairingInput ?? ''} form={form} ownPeerId={settings?.identity?.peerId} inputRef={pairingField} allowNewNetwork={!domain && saved.configuration.role === 'disabled' && form.networkId === saved.configuration.networkId}
           onInput={value => change({}, value)} onAdd={patch => change(patch, '')}
           onApprove={settings?.configuration.role === 'gateway' && snapshot?.source === 'managed' ? approvePeer : undefined} busy={saving || Boolean(pending)} />
         {pending?.peerApproval ? pendingAction : null}
         <div className="mesh-code-action">{peerCode ? <><button className="small-button" onClick={() => void copy(peerCode)}>Copy saved connection code</button><span className="field-hint">{dirty ? 'Save changes before sharing the updated code.' : 'Exchange codes with the other device. Each device adds its peer and saves.'}</span></> : <p className="field-hint">Add the peer and save. Then copy this device’s code back to its operator.</p>}</div>
         <details className="mesh-advanced"><summary>Network name and peer codes{form.peers.trim() ? ` · ${form.peers.trim().split(/\s+/u).length} saved or pending` : ''}</summary>
-          <label className="mesh-form-field"><span>Network name</span><TextInput aria-label="Mesh network" value={form.networkId} onChange={event => change({ networkId: event.target.value })} /></label>
+          <label className="mesh-form-field"><span>Network name</span><TextInput aria-label="Mesh network" value={form.networkId} readOnly={Boolean(domain)} onChange={event => change({ networkId: event.target.value })} /></label>
           <label className="mesh-form-field"><span>Trusted peer codes</span><Textarea aria-label="Mesh peer codes" value={form.peers} onChange={event => change({ peers: event.target.value })} rows={3} /></label>
         </details>
         {form.role === 'gateway' ? <div className="mesh-gateway-fields"><header><h4>Gateway address</h4><p className="field-hint">Use an address the other devices can reach, such as an internal IP or hostname.</p></header><label className="mesh-toggle"><Switch aria-label="Own Mesh listener" checked={form.listen} onChange={event => change({ listen: event.target.checked })} /><span>Listen on a dedicated address</span></label>{form.listen ? <div className="mesh-form-grid"><label><span>Listen address</span><TextInput aria-label="Mesh listen address" value={form.host} onChange={event => change({ host: event.target.value })} /></label><label><span>Port</span><TextInput aria-label="Mesh listen port" value={form.port} inputMode="numeric" onChange={event => change({ port: event.target.value })} /></label></div> : <p className="field-hint">Enable a dedicated listener, or use this Core’s existing HTTP listener.</p>}<label className="mesh-form-field"><span>Address to share with other devices</span><Textarea aria-label="Mesh published origins" value={form.ingress} onChange={event => change({ ingress: event.target.value })} rows={2} placeholder="http://your-gateway:8444" /></label><p className="field-hint">Other devices use this address to connect.</p><button className="small-button" onClick={() => change({ role: 'participant' })}>Stop providing a gateway</button><p className="field-hint">Saving this change removes the listener and shared addresses. Outbound connections remain available.</p></div> : null}
@@ -335,11 +406,11 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       {notice ? <p role="status" className="mesh-network-notice">{notice}</p> : null}
     </> : null}
     {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group) ?
-      <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId}
+      <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId} domain={domain}
         configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh} /> : null}
-    {settings && form && saved ? <div ref={linkSection} className="mesh-settings-share"><MeshAccessLinks active={active} target={target} separateRuntimeId={separateRuntimeId} deviceLabel={deviceLabel} snapshot={snapshot} offerText={originalOffer} copy={copy}
+    {settings && form && saved ? <div ref={linkSection} className="mesh-settings-share"><MeshAccessLinks active={active} target={target} separateRuntimeId={separateRuntimeId} domain={domain} deviceLabel={deviceLabel} snapshot={snapshot} offerText={originalOffer} copy={copy}
       onInput={text => { void updateMeshSettingsDraft(saved.owner.runtimeId, value => retained({ ...value, baseline: value?.baseline ?? saved,
-        form: value?.form ?? form, linkInput: text })).catch(cause => setIssue(message(cause))) }} /></div> : null}
+        form: value?.form ?? form, linkInput: text }), false, draftDomain.current).catch(cause => setIssue(message(cause))) }} /></div> : null}
     {copyFeedback ? <p role="status" className="mesh-copy-feedback">{copyFeedback}</p> : null}
   </div>
 }

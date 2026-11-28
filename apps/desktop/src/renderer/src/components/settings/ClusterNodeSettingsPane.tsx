@@ -11,7 +11,7 @@ import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
 import type { SettingsPaneProps } from './settings-catalog'
-import { gatewaySettingsField, separateGatewayPrefix, separateNodePublicationPrefix } from '../SettingsNavigation'
+import { gatewaySettingsField, meshAddNetworkField, meshDomainSettingsPrefix, meshDomainSettingsTarget, separateGatewayPrefix, separateNodePublicationPrefix } from '../SettingsNavigation'
 import './cluster-settings.css'
 
 const tabs = [
@@ -26,7 +26,7 @@ const gatewayFields = new Set(['mesh-configuration', 'mesh-link', 'mesh-device-a
 
 function nodeTab(field?: string): NodeTab {
   if (!field || field === 'publishing' || field === 'monitoring' || field.startsWith(separateNodePublicationPrefix)) return 'publishing'
-  if (gatewayFields.has(field) || field.startsWith(separateGatewayPrefix)) return 'mesh-configuration'
+  if (gatewayFields.has(field) || field.startsWith(separateGatewayPrefix) || field.startsWith(meshDomainSettingsPrefix)) return 'mesh-configuration'
   if (field === 'incoming') return 'incoming'
   return 'mesh-devices'
 }
@@ -84,12 +84,15 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
         className="cluster-panel" data-cluster-node-panel={value}>
         {shown || visited.has(value) ? {
           publishing: <NetworkNodeSettingsPane {...props} active={active && shown} navigationRequest={request} />,
-          'mesh-configuration': <div data-settings-field={request?.field?.startsWith(separateGatewayPrefix) ? request.field : 'mesh-separate-gateway'}>
+          'mesh-configuration': <div data-settings-field={request?.field?.startsWith(separateGatewayPrefix) || request?.field?.startsWith(meshDomainSettingsPrefix) ? request.field : 'mesh-separate-gateway'}>
             <MeshNetworkSettings active={active && shown} operatorRequest={request} recoveryInNode
               onStorageRecovery={() => onNavigate('diagnostics-recovery', nodeTab(request?.field) === 'mesh-configuration' ? request?.field : 'mesh-configuration')}
               onSelectDevice={(hostId, separateRuntimeId) => onNavigate('network-node', gatewaySettingsField(separateRuntimeId), hostId)}
               onConnections={() => onNavigate('network-node', 'mesh-devices')}
-              onJoin={() => onNavigate('remote-execution', 'mesh-join')}
+              onJoin={() => {
+                const scoped = meshDomainSettingsTarget(request?.field)
+                onNavigate('remote-execution', scoped && !scoped.separateRuntimeId ? meshAddNetworkField : 'mesh-join')
+              }}
               onShare={() => onNavigate('remote-execution', 'mesh-share')} />
           </div>,
           incoming: <>
