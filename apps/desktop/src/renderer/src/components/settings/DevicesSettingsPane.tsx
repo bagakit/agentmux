@@ -119,7 +119,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
         {relayLink ? <MeshDeviceAccess /> : null}
       </div> : null}
       onConnections={hostId => onNavigate('network-node', 'connection', hostId)} />
-    {remotePeers.length || meshIssue ? <section className="cluster-machine-details" aria-label="Discovered Mesh nodes">
+    {remotePeers.length || meshIssue || mainGroup || separateGroup ? <section className="cluster-machine-details" aria-label="Discovered Mesh nodes">
       <header className="cluster-machine-detail-heading"><h4>Discovered on {matchingMesh?.network?.networkId ?? 'Mesh'}</h4>
         {remotePeers.length ? <Button onClick={() => onNavigate('hosts')}>View in Mesh</Button> : null}
       </header>
@@ -131,6 +131,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
         <Button type="button" aria-pressed={observeSeparate} onClick={() => setMeshSource('separate')}>Separate Mesh identity</Button>
       </div> : null}
       {meshIssue ? <details className="field-hint"><summary>Mesh discovery unavailable</summary>{meshIssue}</details> : null}
+      {group && !remotePeers.length ? <p className="field-hint">No other group members.</p> : null}
       <ul className="cluster-machine-paths">
         {remotePeers.map(peer => {
           const routes = groupRoutes.get(peer.id) ?? []
