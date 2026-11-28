@@ -4650,7 +4650,7 @@ function refreshSessionNames(hostId: string | undefined, generation: number, res
             recovery: 'Refresh the Session snapshot to retry reading saved names.' }
         }))
         if (generation !== sessionObservationGeneration || pendingSessionNames.get(hostId) !== read) return
-        useAppStore.setState(state => {
+        publishRuntimeObservation(state => {
           if (hostId !== undefined && state.config && !state.config.hosts.some(host => host.id === hostId && (host.kind === 'ssh') === remote)) return state
           const sessionNameMetadata = result.sessionNameMetadata === undefined ? state.sessionNameMetadata
             : sessionNameMetadataRecord(result.sessionNameMetadata, state.sessionNameMetadata, hostId)
@@ -4922,11 +4922,11 @@ function startSessionMembershipRead(
         const currentBinding = () => entry.generation === sessionObservationGeneration && bindingRead === latestBindingReads.get(hostId)
         void api.sessions.syncRuntimeBindings(hostId).then(warnings => {
           if (currentBinding()) {
-            useAppStore.setState(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
+            publishRuntimeObservation(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
               state.runtimeEndpointWarnings, RUNTIME_BINDING_SAVE_STEP, warnings, hostId) }))
           }
         }, error => {
-          if (currentBinding()) useAppStore.getState().reportError(error)
+          if (currentBinding()) publishRuntimeObservation(state => projectErrorObservation(state, error))
         }).finally(() => {
           if (currentBinding()) latestBindingReads.delete(hostId)
         })
