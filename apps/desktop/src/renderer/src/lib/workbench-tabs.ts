@@ -100,6 +100,8 @@ export type LauncherWorkbenchSurface = {
   agentExecutor?: { hostId: string; executorId: string; executorRevision: string }
   /** Explicit future Executor stays with this durable Launcher when its target changes. */
   executorId?: string
+  /** The originating Derived Action's exact range stays with the prepared task. */
+  allowedExecutorIds?: string[]
 }
 
 export type BrowserWorkbenchSurface = BrowserSnapshot & {

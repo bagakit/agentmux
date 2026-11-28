@@ -19,6 +19,7 @@ import { currentHostCheck } from '../lib/host-check'
 import { formatPathForDisplay } from '../lib/copy-path-display'
 import { defaultExecutorChoice, hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { executorAllowsInteraction, executorLaunchOptions } from '@agentmux/core/executor-contract'
+import { allowsAgentDerivedExecutor } from '@agentmux/core/agent-derived-actions'
 import { useLauncherExecutorRecovery } from '../hooks/useLauncherExecutorRecovery'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useLauncherInputs } from '../lib/launcher-inputs'
@@ -294,10 +295,11 @@ export function NewTabSurface({
     launcherId
   })
   const { slotHeld: warmSlotHeld } = warmPreview
-  const executors = useMemo(
-    () => sourceMode ? sourceLauncher.executors : executorsForHost(config, agentWorkspace?.hostId, detections, inventory, splitExecution ? 'host' : undefined),
-    [sourceMode, sourceLauncher.executors, config?.executors, config?.hosts, detections, agentWorkspace, inventory, splitExecution]
-  )
+  const allowedExecutorIds = agentTarget?.allowedExecutorIds
+  const executors = useMemo(() => {
+    const choices = sourceMode ? sourceLauncher.executors : executorsForHost(config, agentWorkspace?.hostId, detections, inventory, splitExecution ? 'host' : undefined)
+    return allowedExecutorIds === undefined ? choices : choices.filter(executor => allowsAgentDerivedExecutor({ allowedExecutorIds }, executor.id))
+  }, [sourceMode, sourceLauncher.executors, config?.executors, config?.hosts, detections, agentWorkspace, inventory, splitExecution, allowedExecutorIds])
   // An unconfirmed discovery check is not evidence that the configured Agent cannot work.
   const installedExecutors = executors.filter(executor => executor.detection?.state !== 'missing')
   const detecting = sourceMode ? sourceLauncher.inventoryState === 'pending'
@@ -622,7 +624,9 @@ export function NewTabSurface({
   } }} actions={sourceMode || agentWorkspace ? <Button type="button" disabled={detecting}
     onClick={() => sourceMode ? sourceLauncher.refresh() : agentWorkspace && void checkAgents(agentWorkspace.hostId)}>{detecting ? 'Checking…' : 'Check again'}</Button> : undefined} />
 
-  const executorPicker = <AgentExecutorPicker executors={executors} selected={selectedExecutor?.id ?? null}
+  const executorPicker = allowedExecutorIds && confirmedEmptyExecutors
+    ? <p role="status">No allowed Executor is configured on this Host. Review the Derived Action’s range or choose another Agent location.</p>
+    : <AgentExecutorPicker executors={executors} selected={selectedExecutor?.id ?? null}
     {...(compact ? { presentation: 'field' as const, label: 'Agent configuration', unsetLabel: 'Choose Agent' } : { presentation: 'catalog' as const })}
     active={visible && presentationActive} onSelect={chooseExecutor}
     onConfigure={usesHostInventory && agentWorkspace && settings ? () => settings.openHostExecutors

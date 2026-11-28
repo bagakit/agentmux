@@ -8,7 +8,7 @@ import { detachedFileSurface, knowledgeSurfacePresented } from './lib/knowledge-
 import { isWorkbenchSurfaceDetached, type WorkbenchSurface as KnowledgeSurface } from './lib/workbench-window-registry'
 import { readBrowserOperationResult } from '@agentmux/browser/model'
 import { parseFocusTaskReference, type AgentMuxFocusTaskReference } from '@agentmux/core/focus-control'
-import type { AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { requireAgentDerivedExecutor, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { focusTaskHandoffNote, isFocusTaskHandoffNote } from '@agentmux/core/focus-task-guidance'
 import { agentInputGuidance } from '@agentmux/core/agent-input-submit'
 import { readFocusAgents, readFocusGroups } from './lib/focus-read-projection'
@@ -1806,6 +1806,7 @@ export type AppState = GitReadingActions & {
   setTabDisplayPlacement(tabId: string, displayWorkspaceId: string, groupId: string, present: boolean): Promise<AgentMuxSpaceBindingReport>
   openLauncher(target: { workspaceId: string; displayWorkspaceId?: string; tabGroupId?: string; topicId?: string; zoneId?: string; reveal: boolean;
     initialExecution?: LauncherExecutionSelection
+    initialTask?: { prompt: string; focusTask?: AgentMuxFocusTaskReference | undefined; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined }
     /** Claim an empty Group's original input in its new real Region, without navigating another surface. */
     initialInputs?: { prompt: string; names: LauncherNames; optionsByProvider: LauncherProviderOptions; sourceLauncherId?: string; retainSource?: boolean }
   }): string | undefined
@@ -2079,7 +2080,6 @@ export type AppState = GitReadingActions & {
   recordAgentComposerHistory(sessionId: string, text: string): void
   recallAgentComposerHistory(sessionId: string, direction: 'older' | 'newer', draft: string, entries?: readonly string[], moteDraftKey?: string): string | null
   setAgentComposerDraft(sessionId: string | null, text: string, moteDraftKey?: string): void
-  setAgentComposerTask(regionId: string, prompt: string, focusTask?: AgentMuxFocusTaskReference): void
   /**
    * 写启动对话框的一格名字。`field` 只有 'agentName' | 'tabName' 两种，两格共用一条 action：
    * 一格一个 setter 会让"启动成功要清掉这个 region 的名字草稿"变成两处要记得改的地方。
@@ -10448,7 +10448,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (result.operation !== 'space.bind' && result.operation !== 'space.unbind') throw new Error('The binding owner returned a different operation.')
     return result
   },
-  openLauncher({ workspaceId, displayWorkspaceId, tabGroupId, topicId: requestedTopicId, zoneId, reveal, initialInputs, initialExecution }) {
+  openLauncher({ workspaceId, displayWorkspaceId, tabGroupId, topicId: requestedTopicId, zoneId, reveal, initialInputs, initialExecution, initialTask }) {
     const state = get()
     if (initialExecution && initialExecution.resourceWorkspaceId !== workspaceId) {
       throw new Error('Initial execution must use this Launcher project. Open the other project with its own draft instead.')
@@ -10497,6 +10497,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let created = newLauncherTab(workspaceId, topicId)
     if (initialExecution) created = updateWorkbenchRegion(created, created.layout.activeRegionId,
       surface => launcherWithExecution(state.config, surface as LauncherWorkbenchSurface, initialExecution))
+    const taskNote = initialTask?.focusTask ? focusTaskHandoffNote(parseFocusTaskReference(initialTask.focusTask)) : undefined
+    if (initialTask?.executorId || initialTask?.allowedExecutorIds) {
+      created = updateWorkbenchRegion(created, created.layout.activeRegionId, surface => ({
+        ...surface,
+        ...(initialTask.executorId === undefined ? {} : { executorId: initialTask.executorId }),
+        ...(initialTask.allowedExecutorIds === undefined ? {} : { allowedExecutorIds: [...initialTask.allowedExecutorIds] })
+      }))
+    }
     const tab = space ? { ...created, space } : created
     // Placement failure is visible without leaving an orphan View or throwing from a UI handler.
     const nextLayout = addTabPlacement(layout, targetTabGroupId, tab.id)
@@ -10520,7 +10528,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(reveal ? { activeWorkspaceId: displayId, mainSurface: 'workbench' as const, regionCaretFocus: null,
         workbenchSpaceSelection: selectedObject, workbenchNavigationInputPolicy: null, retainedSpatialFocus: null } : {}),
       tabs: { ...state.tabs, [tab.id]: tab },
-      ...(initialInputs ? {
+      ...(initialTask ? {
+        agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, tab.layout.activeRegionId, initialTask.prompt),
+        ...(taskNote === undefined ? {} : { agentComposerNotes: { ...state.agentComposerNotes, [tab.layout.activeRegionId]: taskNote } })
+      } : initialInputs ? {
         agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, tab.layout.activeRegionId, initialInputs.prompt),
         launcherNameDrafts: { ...state.launcherNameDrafts, [tab.layout.activeRegionId]: initialInputs.names },
         launcherOptionDrafts: { ...state.launcherOptionDrafts, [tab.layout.activeRegionId]: initialInputs.optionsByProvider }
@@ -13400,6 +13411,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (launcher && launcherSurface?.kind !== 'launcher') {
       throw new Error('Launcher Region is no longer available')
     }
+    if (launcherSurface?.kind === 'launcher') requireAgentDerivedExecutor(launcherSurface, executorId)
     const workspaceId = resolveLauncherWorkspaceId({
       launcherWorkspaceId: launcherSurface?.kind === 'launcher' ? launcherSurface.workspaceId : undefined,
       launcherTabWorkspaceId: launcherTab?.workspaceId,
@@ -14531,12 +14543,6 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         [owner]: { cursor: result.state.cursor, stash: result.state.stash,
           ...(result.state.cursor < entries.length ? { entries } : {}) } } })
     return result.value
-  },
-  setAgentComposerTask(regionId, prompt, focusTask) {
-    const note = focusTask ? focusTaskHandoffNote(parseFocusTaskReference(focusTask)) : undefined
-    if (get().agentComposerDrafts[regionId] === prompt && (note === undefined || get().agentComposerNotes[regionId] === note)) return
-    setAuthoredWorkbench(state => ({ agentComposerDrafts: editComposerDraft(state.agentComposerDrafts, regionId, prompt),
-      ...(note === undefined ? {} : { agentComposerNotes: { ...state.agentComposerNotes, [regionId]: note } }) }))
   },
   setAgentComposerDraft(sessionId, text, moteDraftKey) {
     const state = get()

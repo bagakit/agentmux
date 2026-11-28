@@ -17,13 +17,13 @@ import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../
 
 export type MoteTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
 export type MoteTaskActionItem = {
-  id: string; label: string; description?: string; icon?: SemanticIconId; executorId?: string | undefined
+  id: string; label: string; description?: string; icon?: SemanticIconId; executorId?: string | undefined; allowedExecutorIds?: string[] | undefined
   previewPrompt?(recipient: MoteTaskRecipient): string
   createTask(recipient: MoteTaskRecipient): Promise<MoteTaskPacket>
 }
 type NewAgentPreparation = { kind: 'prepared'; open(): void } | { kind: 'refused'; detail: string }
 type NewAgentTarget = { key: string; label?: string; details?: ReactNode
-  onTask(prompt: string, current: () => boolean, focusTask?: PreparedMoteTask['focusTask'], executorId?: string): NewAgentPreparation | undefined }
+  onTask(prompt: string, current: () => boolean, focusTask?: PreparedMoteTask['focusTask'], executorId?: string, allowedExecutorIds?: string[]): NewAgentPreparation | undefined }
 type TaskResult = PreparedMoteTask & { state: 'queued' | 'not-queued' | 'retained' | 'unconfirmed' | 'prepared'; detail?: string; reason?: string; code?: string; draftSaved?: boolean; delivery?: MoteTaskDelivery; openPrepared?: () => void }
 type RecordedTaskResult = TaskResult & { actionLabel: string }
 const hasRetainedTask = (result: TaskResult | undefined) => Boolean(result && (result.state !== 'not-queued' || result.draftSaved))
@@ -116,7 +116,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
         await create()
         if (!current()) return
         // The caller prepares the exact original Launcher; only its explicit submit starts an Agent.
-        const preparation = newAgent!.onTask(task.prompt, current, task.focusTask, action.executorId)
+        const preparation = newAgent!.onTask(task.prompt, current, task.focusTask, action.executorId, action.allowedExecutorIds)
         if (!preparation) return
         remember(preparation.kind === 'prepared'
           ? { state: 'prepared', ...task, openPrepared: preparation.open, detail: 'Task prepared in the original Launcher. Choose an Executor there to start an Agent.' }

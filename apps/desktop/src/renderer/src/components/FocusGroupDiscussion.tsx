@@ -70,7 +70,7 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
       previewPrompt: (recipient: MoteTaskRecipient) => focusGroupTaskPrompt(action.id, recipient.kind),
       createTask: async (recipient: MoteTaskRecipient) => packet(focusGroupTaskPrompt(action.id, recipient.kind)) })),
       ...(source.actions ?? []).filter(action => action.base === 'new-agent' && supportsAgentDerivedActionSources(action, sourceCount)).map(action => ({
-        id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action' as const, executorId: action.executorId,
+        id: `custom:${action.id}`, label: action.label, icon: 'action.derived-action' as const, executorId: action.executorId, allowedExecutorIds: action.allowedExecutorIds,
         previewPrompt: () => action.instruction,
         createTask: async () => packet(action.instruction)
       }))]}
@@ -82,10 +82,10 @@ export function FocusGroupDiscussion({ active, container, ...input }: {
         missingOptionLabel="Choose a project" missingOptionDescription="Choose the exact project and Host for this new Agent."
         onValueChange={projectKey => setChoice({ scopeKey, projectKey })} />}
         <small>The task opens in this project’s Launcher. Choose an Executor there to start.</small></div>,
-      onTask(prompt, current, focusTask, executorId) {
+      onTask(prompt, current, focusTask, executorId, allowedExecutorIds) {
         if (!project) return { kind: 'refused', detail: 'Choose the exact project for this new Agent. Nothing was started; the group and its task are kept.' }
         try {
-          const target = openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId)
+          const target = openFocusGroupAgentLauncher(project, prompt, current, focusTask, executorId, allowedExecutorIds)
           if (!target) return
           const projectKey = focusGroupProjectKey(project)
           return { kind: 'prepared', open() {
