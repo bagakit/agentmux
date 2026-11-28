@@ -118,8 +118,13 @@ it('switches real Recall modes and reopens the same dirty editor, caret and spat
   await dom.render(<DesktopClientUiProvider><App /></DesktopClientUiProvider>)
   await act(async () => { await vi.dynamicImportSettled() })
   await click('[aria-label="Recall: keep and revisit knowledge"]')
-  await settled(() => expect(useNotebookLibrary.getState().state?.revision).toBe(catalog.revision))
-  await click(`.survey-notebook-page[data-note-id="${noteId}"]`)
+  const originalPage = `.survey-notebook-page[data-note-id="${noteId}"]`
+  await settled(() => {
+    expect(useNotebookLibrary.getState().state?.revision).toBe(catalog.revision)
+    expect(useAppStore.getState().recallNotebookId).toBe(bookId)
+    expect(dom.container.querySelector(originalPage)?.textContent).toContain('Original finding')
+  })
+  await click(originalPage)
   await act(async () => { await vi.dynamicImportSettled() })
   await settled(() => { expect(useAppStore.getState().recallNoteId).toBe(noteId); expect(editor()).toBeDefined() })
   stage('original Note opened through App and original canonical file path')
@@ -167,6 +172,7 @@ it('switches real Recall modes and reopens the same dirty editor, caret and spat
   stage('real tabs and Graph consumed; same dirty editor retained without extra editor file IO')
 
   await click('[aria-label="Cards view"]')
+  const reopen = vi.spyOn(useAppStore.getState(), 'openFile')
   await click(`.recall-note-card[data-note-id="${noteId}"]`)
   await settled(() => expect(dom.container.querySelector('.recall-preserved-workbench')?.hasAttribute('hidden')).toBe(false))
   expect(editor()).toBe(originalEditor)
@@ -178,8 +184,11 @@ it('switches real Recall modes and reopens the same dirty editor, caret and spat
   expect(useAppStore.getState().tabs[reference.tabId]!.regions[reference.regionId]).toMatchObject({ workspaceId: notes.id, path })
   expect(useAppStore.getState().documents[noteKey]).toBe(draft)
   expect(useAppStore.getState().dirtyDocuments[noteKey]).toBe(true)
-  // Reopening explicitly confirms the canonical original, then reuses the dirty editor.
-  expect(api.files.read).toHaveBeenCalledTimes(apiReads + 1)
+  // The file owner confirms the original Note ID on the retained document.
+  expect(reopen).toHaveBeenCalledExactlyOnceWith(path, locations[0]!.groupId, undefined, notes.id, true,
+    expect.objectContaining({ expectedNoteId: noteId, reference: expect.objectContaining(locations[0]!) }), undefined)
+  await expect(reopen.mock.results[0]!.value).resolves.toBe(true)
+  expect(api.files.read).toHaveBeenCalledTimes(apiReads)
   expect(api.files.write).not.toHaveBeenCalled()
   expect(api.notebooks.apply).not.toHaveBeenCalled()
   expect(catalog).toEqual(source)
