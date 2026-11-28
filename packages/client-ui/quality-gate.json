@@ -3,6 +3,7 @@
     "detail-projection-cost": "packages/client-ui/test/conversation-detail-level.test.tsx",
     "presentation-invariants": "packages/client-ui/test/conversation-presentation.test.tsx",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
+    "conversation-history-grouping": "packages/client-ui/test/conversation-history-grouping.test.tsx",
     "folded-message-markdown": "packages/client-ui/test/conversation-long-message.test.tsx",
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "reading-activation-cost": "packages/client-ui/test/conversation-progressive-content.test.tsx",
@@ -59,6 +60,7 @@
     ],
     "fluency": [
       "conversation-frames",
+      "conversation-history-grouping",
       "folded-message-markdown",
       "conversation-fluency-gate",
       "visible-conversation-latest",
@@ -92,5 +94,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "c922b4b79d1fb42cde0c02ac11875056f57f3263e3e02acb73fb9b30be9f99f6"
+  "revision": "03643de0fd39b1c9267ea542f0dab5ab71ecf0d9b290e17411431c8f41349492"
 }

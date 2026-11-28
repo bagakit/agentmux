@@ -11,6 +11,7 @@
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
+    "focus-agent-navigation": "apps/desktop/test/focus-agent-navigation.test.tsx",
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
     "focus-message-reading": "apps/desktop/test/focus-card-message-connections.test.tsx",
     "focus-relation-routing-cost": "apps/desktop/test/focus-card-link-path.test.ts",
@@ -176,6 +177,7 @@
       "mote-page-ownership",
       "mote-profile-entry",
       "focus-consumer-cost",
+      "focus-agent-navigation",
       "focus-fork-receipt",
       "focus-ticket-reading",
       "focus-message-reading",
@@ -258,6 +260,7 @@
       "focus-card-order",
       "focus-addressing",
       "focus-addressing-restart",
+      "focus-agent-navigation",
       "focus-relation-terminal-capture",
       "focus-task-and-resume-presentation",
       "focus-resume-cards-and-list-capture",
@@ -383,5 +386,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "9003454f8fdf6bc8d7348fca21b6c85e7d7a63c1415196e0d5848337b6a8942e"
+  "revision": "75157372502d72e18b7d6e7cd4b397c9a6fc4eedf46e18cf42786166c8d43310"
 }
