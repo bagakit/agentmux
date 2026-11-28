@@ -278,7 +278,12 @@ function DesktopApp() {
     else if (!previous[mainSurface] && previousDetached.current[mainSurface]) useAppStore.getState().setMainSurface(previousWorkSurface.current)
   }, [mainSurface, surveyDetached, recallDetached])
   const focusSurfaceVisible = mainSurface === 'agents' && !settingsOpen
-  const focusVisible = focusSurfaceVisible && focusMode === 'list'
+  const [expandMap, setMapExpanded] = useState(false)
+  const mapExpanded = focusMode === 'map' && expandMap
+  useLayoutEffect(() => {
+    if (focusMode !== 'map') setMapExpanded(false)
+  }, [focusMode])
+  const focusVisible = focusSurfaceVisible && !mapExpanded
   const goalsVisible = mainSurface === 'board' && !settingsOpen
   const focusEntry = useDeferredSurface('focus', !loading && focusSurfaceVisible, loadFocus)
   const recallEntry = useDeferredSurface('recall', !loading && recallVisible, loadRecall)
@@ -297,7 +302,7 @@ function DesktopApp() {
   const RecallSurface = recallEntry?.status === 'loaded' ? recallEntry.Component : null
   const SurveySurface = surveyEntry?.status === 'loaded' ? surveyEntry.Component : null
   const GoalsSurface = goalsEntry?.status === 'loaded' ? goalsEntry.Component : null
-  const surfaceModuleReady = mainSurface === 'agents' && focusMode === 'list' ? Boolean(FocusSurface)
+  const surfaceModuleReady = mainSurface === 'agents' ? Boolean(FocusSurface)
     : mainSurface === 'recall' ? Boolean(RecallSurface) : mainSurface === 'survey' ? Boolean(SurveySurface)
       : mainSurface === 'board' ? Boolean(GoalsSurface) : true
   const surveyBindings = useAppStore(state => state.spaceZoneBindings)
@@ -425,7 +430,7 @@ function DesktopApp() {
   const timelineCurrentReference = useMemo(() => focusTimelineCurrentReference(workbenchSpaceSelection,
     workbenchSpaceSelection ? layouts[workbenchSpaceSelection.workspaceId] : undefined, tabs, surveyCatalog),
   [workbenchSpaceSelection, layouts, tabs, surveyCatalog])
-  const focusProjection = mainSurface === 'agents' && focusMode === 'list' ? focusPresentation.projection : null
+  const focusProjection = mainSurface === 'agents' && !mapExpanded ? focusPresentation.projection : null
   const focusTab = focusProjection?.selection.length === 1 ? tabs[focusProjection.selection[0]!.tabId] : null
   const surveyOccurrence = useRef<WorkbenchProjectionSelection | null>(null)
   function selectSurveyTarget(target: Extract<import('@agentmux/core/control').AgentMuxDesktopFocusTarget, { kind: 'survey' }>) {
@@ -949,7 +954,7 @@ function DesktopApp() {
                     : recallVisible ? <SurfaceLoadNotice name="Recall" detached={recallDetached} failure={recallEntry?.status === 'failed' ? recallEntry : undefined} /> : null}
                 </WorkbenchSurfaceHost>
               </div>
-              {FocusSurface ? <FocusSurface visible={focusSurfaceVisible} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
+              {FocusSurface ? <FocusSurface visible={focusSurfaceVisible} mapExpanded={mapExpanded} onMapExpandedChange={setMapExpanded} workspaceOpen={focusWorkfaceView !== 'closed' && Boolean(workbenchSpaceSelection || focusWorkfaceView === 'unconfirmed')} onCloseWorkspace={() => setFocusWorkfaceView('closed')} onSelectContext={selectFocusContext} onSelectCard={selectFocusCard} onSelectLocation={focusWorkfaceView === 'unconfirmed' ? undefined : selectFocusReference} onOpenWorkface={selectFocusReference} regionOnly={focusRegionOnly} onToggleRegion={() => setFocusWorkfaceView(value => value === 'region' ? 'tab' : 'region')} presentation={focusPresentation} currentReference={timelineCurrentReference} directoryIssue={spatialDirectory.issue} viewTargets={viewTargets} />
                 : focusSurfaceVisible ? <SurfaceLoadNotice name="Focus" failure={focusEntry?.status === 'failed' ? focusEntry : undefined} /> : null}
               {mainSurface === 'board' ? GoalsSurface ? <GoalsSurface />
                 : goalsVisible ? <SurfaceLoadNotice name="Goals" failure={goalsEntry?.status === 'failed' ? goalsEntry : undefined} /> : null : null}

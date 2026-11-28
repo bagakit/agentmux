@@ -11,6 +11,7 @@ export const focusSettingsModule = {
   description: 'Project and Collection scanning, selected-card appearance, Topic presentation, Agent previews, Map contours and zoom levels, and where message and terminal links open.',
   keywords: 'focus work recent activity hours window project collection topic card sections lanes timeline time ruler time zone reply excerpt density selection selected background fill edge border emphasis accent color preview hover keyboard inputs links demo map motion animation reduced system polygon bezier contours LOD zoom levels information',
   searchTargets: [
+    { id: 'default-view', title: 'Default Focus view', keywords: 'start opening list cards map addressing' },
     { id: 'recent-activity', title: 'Recent activity window', keywords: 'hours projects timeline' },
     { id: 'default-agent-pin-mode', title: 'Default Agent pin placement', keywords: 'newly pinned agents pinned and in list pinned only group' },
     { id: 'topic-presentation', title: 'Topics in Collections', keywords: 'topic collection card source sections grouping layout' },

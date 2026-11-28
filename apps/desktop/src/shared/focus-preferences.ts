@@ -4,7 +4,13 @@ import type { FocusZonePresentation } from './focus-zone-presentation'
 
 import { resolveFocusRecentActivityHours, type FocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
 export { FOCUS_RECENT_ACTIVITY_HOURS, DEFAULT_FOCUS_RECENT_ACTIVITY_HOURS, resolveFocusRecentActivityHours, type FocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
-export type FocusPreferences = { recentActivityHours: FocusRecentActivityHours; topicPresentation?: FocusTopicPresentation; defaultAgentPinMode?: FocusAgentPinMode; zonePresentations?: readonly FocusZonePresentation[]; linkDestination?: FocusLinkDestination; replyLines?: FocusReplyLines; previewTrigger?: FocusPreviewTrigger; recentInputs?: FocusRecentInputs; mapMotion?: FocusMapMotion; map?: FocusMapPreferences; projects?: readonly FocusProjectPreference[]; selectionFillPercent?: number; selectionBorderPercent?: number; selectionAccent?: FocusSelectionAccent }
+export const FOCUS_ADDRESSING_VIEWS = ['list', 'cards', 'map'] as const
+export type FocusAddressingView = typeof FOCUS_ADDRESSING_VIEWS[number]
+export function resolveFocusDefaultView(value: unknown): FocusAddressingView {
+  return value === 'list' || value === 'map' ? value : 'cards'
+}
+
+export type FocusPreferences = { defaultView?: FocusAddressingView; recentActivityHours: FocusRecentActivityHours; topicPresentation?: FocusTopicPresentation; defaultAgentPinMode?: FocusAgentPinMode; zonePresentations?: readonly FocusZonePresentation[]; linkDestination?: FocusLinkDestination; replyLines?: FocusReplyLines; previewTrigger?: FocusPreviewTrigger; recentInputs?: FocusRecentInputs; mapMotion?: FocusMapMotion; map?: FocusMapPreferences; projects?: readonly FocusProjectPreference[]; selectionFillPercent?: number; selectionBorderPercent?: number; selectionAccent?: FocusSelectionAccent }
 /** Minimum project visibility guarantee, independent of a shorter sorting preference. */
 export const FOCUS_RECENT_PROJECT_HOURS = 48
 
@@ -66,7 +72,7 @@ export function resolveFocusSelectionAccent(value: unknown): FocusSelectionAccen
 }
 /** General Focus choices do not own personal project notes, pin order or collapse intent. */
 export function resolveFocusPreferences(value: FocusPreferences | undefined): Required<Omit<FocusPreferences, 'projects' | 'zonePresentations'>> {
-  return { recentActivityHours: resolveFocusRecentActivityHours(value?.recentActivityHours), topicPresentation: resolveFocusTopicPresentation(value?.topicPresentation), linkDestination: resolveFocusLinkDestination(value?.linkDestination),
+  return { defaultView: resolveFocusDefaultView(value?.defaultView), recentActivityHours: resolveFocusRecentActivityHours(value?.recentActivityHours), topicPresentation: resolveFocusTopicPresentation(value?.topicPresentation), linkDestination: resolveFocusLinkDestination(value?.linkDestination),
     defaultAgentPinMode: resolveFocusAgentPinMode(value?.defaultAgentPinMode), replyLines: resolveFocusReplyLines(value?.replyLines), previewTrigger: resolveFocusPreviewTrigger(value?.previewTrigger), recentInputs: resolveFocusRecentInputs(value?.recentInputs), mapMotion: resolveFocusMapMotion(value?.mapMotion), map: resolveFocusMapPreferences(value?.map),
     selectionFillPercent: resolveFocusSelectionFillPercent(value?.selectionFillPercent), selectionBorderPercent: resolveFocusSelectionBorderPercent(value?.selectionBorderPercent), selectionAccent: resolveFocusSelectionAccent(value?.selectionAccent) }
 }

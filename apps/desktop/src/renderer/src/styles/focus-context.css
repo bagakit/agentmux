@@ -578,6 +578,7 @@
 @container focus-workface (max-width: 560px) {
   .global-focus-layout { flex-direction: column; }
   .global-focus-surface.global-board-surface--session-open .global-focus-main { flex: 0 0 min(32%, 180px); }
+  .global-focus-surface.global-board-surface--session-open .global-focus-layout[data-addressing-map] .global-focus-main { flex-basis: 60%; }
   .focus-workspace-resize-handle { display: none; }
   .global-focus-surface .global-session-workspace { flex: 1 1 auto; width: 100%; border-left: 0; border-top: 1px solid var(--line); }
 }

@@ -8,8 +8,8 @@ const CardsIcon = semanticIconComponent('layout.grid')
 const ListIcon = semanticIconComponent('object.list')
 const MapIcon = semanticIconComponent('object.map')
 const options = [
-  { value: 'cards', ariaLabel: 'Cards', label: <><CardsIcon size={14} /><span>Cards</span></> },
   { value: 'list', ariaLabel: 'List', label: <><ListIcon size={14} /><span>List</span></> },
+  { value: 'cards', ariaLabel: 'Cards', label: <><CardsIcon size={14} /><span>Cards</span></> },
   { value: 'map', ariaLabel: 'Map', label: <><MapIcon size={14} /><span>Map</span></> }
 ] as const
 

@@ -1,3 +1,4 @@
+import { resolveFocusDefaultView } from '../../shared/focus-preferences'
 import { editComposerDraft } from './lib/composer-draft-edits'
 import { AgentConfigurationRequestError } from './lib/agent-configuration-request'
 import { recallIntentKey, relocateRecallCardIntents, restoreRecallCardIntents, type RecallCardIntent, type RecallCardIntents } from './lib/recall-card-intent'
@@ -5430,6 +5431,8 @@ export function restorePersistedUiState(
   >,
   graph: import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph | null = currentCoreSpatialGraph()
 ): RestoredUiState {
+  const openingView = persisted.mainSurface === 'agents' && persisted.focusView
+    ? null : resolveFocusDefaultView(config.focus?.defaultView)
   const surveyPages = readSurveyPagePreferences(persisted.surveyPageReferences)
   const surveyView = readSurveyProfileView(persisted.surveyProfileView)
   const persistedSelection: AppState['workbenchSpaceSelection'] = restoreWorkbenchSpaceSelection(persisted.workbenchSpaceSelection, persisted.mountedSpaceInputs)
@@ -5447,8 +5450,8 @@ export function restorePersistedUiState(
     mountedSpaceInputs: persisted.mountedSpaceInputs === undefined ? {} : persisted.mountedSpaceInputs,
     workspaceAgentOrder: restoreWorkspaceAgentOrder(persisted.workspaceAgentOrder),
     workbenchSpaceSelection,
-    focusView: persisted.focusView === 'map' ? 'map' : 'list',
-    focusTaskLayout: persisted.focusTaskLayout === 'list' ? 'list' : 'cards',
+    focusView: (openingView ?? persisted.focusView) === 'map' ? 'map' : 'list',
+    focusTaskLayout: openingView === 'list' || openingView !== 'cards' && persisted.focusTaskLayout === 'list' ? 'list' : 'cards',
     focusTimelineNameWidth: clampFocusTimelineNameWidth(persisted.focusTimelineNameWidth),
     focusTimelineHeight: clampFocusTimelineHeight(persisted.focusTimelineHeight),
     focusTimelineRuler: restoreFocusRuler(persisted.focusTimelineRuler),

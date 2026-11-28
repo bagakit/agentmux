@@ -96,6 +96,8 @@ const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 const ConversationSearchIcon = semanticIconComponent('object.conversation')
 const ThemeObjectTeamIcon = semanticIconComponent('object.team')
 const WorkfacesIcon = semanticIconComponent('object.tab')
+const ExpandMapIcon = semanticIconComponent('layout.close-right')
+const RestoreWorkspaceIcon = semanticIconComponent('layout.open-right')
 const TaskScanIcon = semanticIconComponent('object.clipboard')
 const NO_WORKFACE_WORKSPACES = [] as const
 const MOTE_COORDINATION_DEFAULT_LIMIT = 6
@@ -124,9 +126,11 @@ function FocusLocationChoice({ reference, workspaceName, groupIndex, onSelect }:
   </Button>
 }
 
-export function GlobalFocusSurface({ presentation, currentReference = null, directoryIssue = null, viewTargets, regionOnly, onToggleRegion, workspaceOpen, onCloseWorkspace, onSelectContext, onSelectCard, onSelectLocation, onOpenWorkface, visible: hostVisible = true }: {
+export function GlobalFocusSurface({ presentation, currentReference = null, directoryIssue = null, viewTargets, regionOnly, onToggleRegion, workspaceOpen, mapExpanded = false, onMapExpandedChange, onCloseWorkspace, onSelectContext, onSelectCard, onSelectLocation, onOpenWorkface, visible: hostVisible = true }: {
   visible?: boolean
   workspaceOpen?: boolean
+  mapExpanded?: boolean
+  onMapExpandedChange?: (expanded: boolean) => void
   onCloseWorkspace?: (() => void) | undefined
   onSelectContext?: ((id: string, reference?: WorkbenchProjectionSelection) => boolean | void) | undefined
   onSelectCard?: ((id: string, click: WorkfaceClickTiming) => void) | undefined
@@ -144,8 +148,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const mapMode = useAppStore(state => state.focusView === 'map')
   const mapTarget = useAppStore(state => state.collaborationMapTarget)
   const addressingVisible = hostVisible && surfaceVisible
+  const workspaceVisible = addressingVisible && !mapExpanded
   const visible = addressingVisible && !mapMode
   const [mapAddress, setMapAddress] = useState<string | null>(null)
+  const [mapReading, setMapReading] = useState<HTMLDivElement | null>(null)
   const [mapTools, setMapTools] = useState<HTMLDivElement | null>(null)
   const [mapLocate, setMapLocate] = useState<{ agentId: string; token: object }>()
   useEffect(() => {
@@ -443,7 +449,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const resizingFocusRef = useRef(false)
   const adjustWorkspaceRatio = (next: number) => setWorkspaceRatio(Math.min(0.76, Math.max(0.38, next)))
   useEffect(() => {
-    if (!visible) return
+    if (!workspaceVisible) return
     const onPointerMove = (event: PointerEvent) => {
       if (!resizingFocusRef.current || !focusLayoutRef.current) return
       const rect = focusLayoutRef.current.getBoundingClientRect()
@@ -456,7 +462,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     window.addEventListener('pointercancel', stop)
     window.addEventListener('blur', stop)
     return () => { stop(); window.removeEventListener('pointermove', onPointerMove); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', stop); window.removeEventListener('blur', stop) }
-  }, [visible])
+  }, [workspaceVisible])
   const { facts, errors: hierarchyErrors, completedReads: hierarchyReads, refresh: refreshHierarchy } = useFocusHierarchy(laneContexts, config, visible)
   const taskLayout = useAppStore(state => state.focusTaskLayout)
   const list = taskLayout === 'list'
@@ -1055,8 +1061,16 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   </> : undefined
   return <SpaceSourceReaders><FocusListActivityContext.Provider value={listActivity}>
     <FocusListActivitySource activity={listActivity} subjects={activitySubjects} enabled={visible && documentActive} />
-    <section className={`global-board-surface global-focus-surface ${showWorkspace && !mapMode ? 'global-board-surface--session-open' : ''}`} aria-label="Focus" data-desktop-focus-view={mapMode ? undefined : 'list'} data-task-layout={taskLayout} data-focus-reply-lines={replyLines} data-focus-topic-presentation={topicPresentation} hidden={!surfaceVisible} inert={!addressingVisible} aria-hidden={!surfaceVisible} style={{ ...focusSelectionStyle(config?.focus), display: surfaceVisible ? undefined : 'none', '--focus-workspace-width': `calc(${workspaceRatio * 100}% - 6px)`, '--focus-reply-lines': replyLines, '--focus-card-track-height': `${focusCardTrackHeight(replyLines)}px` } as CSSProperties}>
-    <FocusToolbar actions={<div className="focus-map-tools" ref={setMapTools} hidden={!mapMode || activeSearchSegment !== 'contexts'} />} layoutRows={boardRowsRef} onOpenCollaboration={!mapMode && !projectLauncher && !sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={addressingVisible} selectedId={mapMode || projectLauncher ? null : sourceSelection?.context.id ?? shownSessionId} selected={mapMode ? undefined : selected} tabId={mapMode || projectLauncher || sourceSelection ? null : selectedTab?.id ?? null} reference={!projectLauncher && projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={!projectLauncher && (projection || sourceSelection) ? onToggleRegion : undefined}>
+    <section className={`global-board-surface global-focus-surface ${showWorkspace && !mapExpanded ? 'global-board-surface--session-open' : ''}`} aria-label="Focus" data-desktop-focus-view={mapMode ? undefined : 'list'} data-task-layout={taskLayout} data-focus-reply-lines={replyLines} data-focus-topic-presentation={topicPresentation} hidden={!surfaceVisible} inert={!addressingVisible} aria-hidden={!surfaceVisible} style={{ ...focusSelectionStyle(config?.focus), display: surfaceVisible ? undefined : 'none', '--focus-workspace-width': `calc(${workspaceRatio * 100}% - 6px)`, '--focus-reply-lines': replyLines, '--focus-card-track-height': `${focusCardTrackHeight(replyLines)}px` } as CSSProperties}>
+    <FocusToolbar actions={<div className="focus-map-tools" hidden={!mapMode}>
+      <div ref={setMapTools} hidden={activeSearchSegment !== 'contexts'} />
+      {showWorkspace && onMapExpandedChange ? <IconButton type="button"
+        aria-label={mapExpanded ? 'Restore Focus workspace' : 'Expand map'}
+        title={mapExpanded ? 'Restore Focus workspace' : 'Expand map'}
+        onClick={() => onMapExpandedChange(!mapExpanded)}>
+        {mapExpanded ? <RestoreWorkspaceIcon size={15} /> : <ExpandMapIcon size={15} />}
+      </IconButton> : null}
+    </div>} layoutRows={boardRowsRef} onOpenCollaboration={!mapMode && !projectLauncher && !sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={addressingVisible} selectedId={mapMode || projectLauncher ? null : sourceSelection?.context.id ?? shownSessionId} selected={mapMode ? undefined : selected} tabId={mapMode || projectLauncher || sourceSelection ? null : selectedTab?.id ?? null} reference={!projectLauncher && projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={!projectLauncher && (projection || sourceSelection) ? onToggleRegion : undefined}>
       <div className="focus-filters">
         <div className="global-board-toolbar__controls">
           {onOpenWorkface && !mapMode ? <button type="button" className="focus-workface-control" aria-pressed={workfaceScan}
@@ -1104,7 +1118,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         </div>
       </div>
     </FocusToolbar>
-    {visible ? <SourceCloseFeedback active placement="focus-toolbar" /> : null}
+    {workspaceVisible ? <SourceCloseFeedback active placement="focus-toolbar" /> : null}
     <div ref={focusLayoutRef} className="global-focus-layout" data-addressing-map={mapMode || undefined}>
       <div className="global-board-main global-focus-main" data-agent-reveal={!mapMode && !workfaceScan && agentReveal ? true : undefined}>
       {sourceFacts.readers}
@@ -1168,7 +1182,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {!mapMode && !workfaceScan && !filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
       {mapTarget ? <div className="focus-addressing-map" hidden={!mapMode || Boolean(trimmedQuery) && activeSearchSegment !== 'contexts'}>
         <AgentCollaborationMap request={mapTarget} active={addressingVisible && mapMode && (!trimmedQuery || activeSearchSegment === 'contexts')}
-          addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, selected: mapContext ? {
+          addressing={{ history: catalogue, scope: mapScope, creation, tools: mapTools, reading: mapReading, selected: mapContext ? {
             hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id
           } : undefined, onSelect: setMapAddress, locate: mapLocate }}
           onViewInFocus={(subject, presentationSessionId) => useAppStore.getState().revealFocusAgent(subject, presentationSessionId)}
@@ -1193,7 +1207,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       </div>
     {showWorkspace ? <><div
       className="focus-workspace-resize-handle"
-      hidden={mapMode} inert={mapMode}
+      hidden={mapExpanded} inert={mapExpanded}
       role="separator"
       tabIndex={0}
       aria-label="Resize Focus workspace"
@@ -1214,7 +1228,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
         if (event.key === 'Home') { event.preventDefault(); adjustWorkspaceRatio(0.38) }
         if (event.key === 'End') { event.preventDefault(); adjustWorkspaceRatio(0.76) }
       }}
-    /><aside className="global-session-workspace" aria-label="Focus workspace" hidden={mapMode} inert={mapMode}>
+    /><aside className="global-session-workspace" aria-label="Focus workspace" hidden={mapExpanded} inert={mapExpanded}>
       {projectLauncher ?? (sourceChoices ? <div className="focus-location-choices" role="group" aria-label="Choose original workface">
         <p>Choose the exact workface for this Agent.</p>{sourceChoices.locations.map(location => <Button type="button" className="focus-location-choice" key={JSON.stringify(location)} onClick={() => { sourceChoices.choose(location); setSourceChoices(null) }}><strong>Tab {location.tabId}</strong><small>Region {location.regionId}</small>{location.originalPosition ? <small>Group {location.originalPosition.groupId} · {location.originalPosition.displayWorkspaceId}</small> : null}</Button>)}
         <Button type="button" onClick={() => setSourceChoices(null)}>Dismiss location choices</Button>
@@ -1223,14 +1237,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           data-focus-zone-id={projection.entity.kind === 'zone' ? projection.entity.zoneId : undefined}>
           {directoryIssue || presentation?.issue ? <ServiceWindowNotice
             disclosure={{ scope: JSON.stringify([projection.presentationId, projection.displayWorkspaceId, projection.entity, projection.selection]),
-              id: 'focus-workface-directory', cause: JSON.stringify([directoryIssue, presentation?.issue]), visible }}
+              id: 'focus-workface-directory', cause: JSON.stringify([directoryIssue, presentation?.issue]), visible: workspaceVisible }}
             title="Workface location unconfirmed" notice={{ kind: 'indeterminate', notice: {
               step: 'Focus work surface directory', mode: [directoryIssue, presentation?.issue].filter(Boolean).join('\n'),
               restore: 'The original work surface remains available. Recheck its current location to confirm the Space and Zone.'
             } }} inlineActions={presentation?.issue && projection.selection[0] ? <Button type="button"
               onClick={() => (onSelectLocation ?? projection.onSelect)(projection.selection[0]!)}>Use current location</Button> : null} /> : null}
           <WorkspaceWorkbench workspaceId={projection.displayWorkspaceId} projection={projection}
-            viewOwnership="projection" viewTargets={viewTargets} visible={visible} />
+            viewOwnership="projection" viewTargets={viewTargets} visible={workspaceVisible} />
         </div>
         : presentation?.issue || directoryIssue
           ? <div className="global-session-workspace__empty focus-location-recovery">
@@ -1256,6 +1270,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
           </div> : <><AgentTopologySummary sessionIds={selectedSessionIds} sessions={sessions} tabs={tabs} config={config} /><SessionObservationRegions sessionIds={selectedSessionIds} contextId={`agent:${selectedId}`} /></>)}
     </aside></> : null}
     </div>
+    <div ref={setMapReading} className="focus-map-reading" hidden={!mapMode || Boolean(trimmedQuery) && activeSearchSegment !== 'contexts'} />
     <div className="focus-addressing-history" hidden={mapMode}><RecentFocusTimeline projectScope={timelineProjectScope} onToggleProjectScope={!filters.projects.length && timelineProject ? toggleTimelineProjects : undefined} entries={executionHistory} currentSessionId={selectedId} currentContext={currentContext} contexts={executionRows} lanes={allLanes} hierarchy={facts} onSelect={focusExecutionSession} onSelectContext={selectTimelineContext} onReveal={revealFocusRecord} historyWindowRequest={historyWindowRequest} catalogue={catalogue} visible={visible}
       sourceStatus={sourceStatus} /></div>
     {visible && requestId ? <AttentionRequestPanel sessionId={requestId} onClose={() => setRequestId(null)} onReturnFocus={() => {

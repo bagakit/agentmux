@@ -60,6 +60,12 @@ export function FocusSettingsPane({ preferences, active = true, onSave }: {
     <div className="focus-settings__workspace">
       <div className="focus-settings__controls">
         <section className="settings-group" data-settings-preview-group="project-scanning"><header><span>Project scanning</span></header>
+          <Choices id="default-view" legend="Default Focus view" value={draft.value.defaultView} options={[
+            { value: 'list', label: 'List', hint: 'Structure and assignments' },
+            { value: 'cards', label: 'Cards', hint: 'Tasks and updates' },
+            { value: 'map', label: 'Map', hint: 'Collaboration and connections' }
+          ]} onChange={value => draft.setField('defaultView', value)} />
+          <p className="focus-settings-description">Used when you first enter Focus after startup. An open Focus workspace resumes its previous view.</p>
           <Choices id="recent-activity" legend="Recent activity window" value={draft.value.recentActivityHours} options={FOCUS_RECENT_ACTIVITY_HOURS.map(value => ({ value, label: value === 168 ? '1 week' : `${value}h` }))} onChange={value => change('recentActivityHours', value, 'board')} />
           <p className="focus-settings-description">Used when you choose Arrange by recent activity. Pinned projects keep your order; other positions stay fixed until you arrange them.</p>
           <Choices id="default-agent-pin-mode" legend="Default Agent pin placement" value={draft.value.defaultAgentPinMode}

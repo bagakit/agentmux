@@ -67,6 +67,22 @@
   gap: 6px;
   min-height: 24px;
 }
+.focus-context-group__cards[data-focus-card-layout='list'] .focus-task-list__line {
+  grid-template-columns: minmax(18px, max-content) minmax(0, 1fr) max-content 14px;
+}
+.focus-context-group__cards .focus-task-list__line:has(> .focus-task-list__level) {
+  grid-template-columns: minmax(18px, max-content) max-content minmax(0, 1fr) max-content 14px;
+}
+.focus-context-group__cards[data-focus-card-layout='list'] .focus-task-list__mark { order: 1; }
+.focus-context-group__cards .focus-task-list__title { font-size: var(--fs-body); font-weight: 400; }
+.focus-task-list__level {
+  padding-inline: 3px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface-1);
+  color: var(--text-2);
+  font: 600 10px/14px var(--font-mono);
+}
 .focus-task-list__line .agent-avatar__status { display: none; }
 .focus-task-list__mark { display: inline-flex; justify-content: center; }
 .focus-task-list__mark .focus-state-mark { width: 14px; height: 14px; background: transparent; }
@@ -143,6 +159,7 @@
   outline-offset: -2px;
 }
 @container focus-task-rows (max-width: 399px) {
+  .focus-context-group__cards .focus-task-list__line { gap: 4px; }
   .focus-task-list__clock { flex: none; inline-size: auto; }
 }
 @container focus-task-rows (max-width: 559px) {
@@ -180,7 +197,7 @@
 }
 
 [data-focus-creation-tree] {
-  --focus-creation-step: min(14px, 3cqi);
+  --focus-creation-step: min(16px, 4cqi);
 }
 [data-focus-creation-tree] > [data-focus-card-key] {
   position: relative;
@@ -200,6 +217,22 @@
   border-end-start-radius: 4px;
   opacity: .68;
   pointer-events: none;
+}
+/* Auto-contained rows clip outside ink. Keep the elbow inside the child's padding. */
+.focus-context-group__cards[data-focus-creation-tree] > [data-focus-creation-depth] {
+  margin-inline-start: calc(2px + (var(--focus-creation-depth) - 1) * var(--focus-creation-step));
+  padding-inline-start: calc(16px + var(--focus-creation-step));
+}
+.focus-context-group__cards [data-focus-creation-depth]::before {
+  inset-inline-start: 8px;
+  width: calc(var(--focus-creation-step) + 4px);
+  opacity: .52;
+}
+.focus-context-group__cards [data-focus-creation-depth][data-focus-creation-parent]::before {
+  width: max(3px, var(--focus-creation-step) - 6px);
+}
+.focus-context-group__cards [data-focus-creation-depth] > .focus-creation-disclosure {
+  inset-inline-start: calc(var(--focus-creation-step) + 2px);
 }
 .focus-creation-disclosure {
   position: absolute;
