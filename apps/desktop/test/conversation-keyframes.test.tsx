@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useLayoutEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useConversationKeyframes } from '../src/renderer/src/lib/use-conversation-keyframes'
@@ -6,13 +6,14 @@ import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-m
 import type { RulerRecord } from '../src/renderer/src/lib/conversation-ruler'
 
 let root: Root, host: HTMLDivElement, feed: HTMLDivElement, visible: (target: Element, value: boolean) => void
-let records: RulerRecord[], frames: ReadonlyMap<string, string>, draw: ReturnType<typeof vi.fn>, encoded: number
+let records: RulerRecord[], frames: ReadonlyMap<string, string>, draw: ReturnType<typeof vi.fn>, encoded: number, commits: number
 function record(session = 'session', content = 'image') {
   return { id: 'record', kind: 'ruler-record', sourceKey: conversationMessageSourceKey(session, { kind: 'captured', recordId: 'original' }),
     speaker: { role: 'agent', id: session }, target: { kind: 'observed', index: 0 }, record: { id: 'original', kind: 'assistant_message', agentSessionId: session, content } } as RulerRecord
 }
 function Probe({ session = 'session', active = true }: { session?: string; active?: boolean }) {
   frames = useConversationKeyframes(feed, session, active, records)
+  useLayoutEffect(() => { commits += 1 })
   return null
 }
 function image(className = 'md-diagram-image__thumb', sourceKey = records[0]!.sourceKey!) {
@@ -22,7 +23,7 @@ function image(className = 'md-diagram-image__thumb', sourceKey = records[0]!.so
   return img
 }
 beforeEach(() => {
-  encoded = 0; records = [record()]; draw = vi.fn()
+  encoded = 0; commits = 0; records = [record()]; draw = vi.fn()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('IntersectionObserver', class { constructor(callback: IntersectionObserverCallback) {
     visible = (target, value) => callback([{ target, isIntersecting: value } as IntersectionObserverEntry], this as unknown as IntersectionObserver)
@@ -58,6 +59,25 @@ it('invalidates on URL or content changes and requires a new decoded observation
   records = [record('session', 'changed body')]
   await act(async () => root.render(<Probe />))
   expect(frames.size).toBe(0)
+})
+it('changes the observer without committing a second preview state on workface visibility', async () => {
+  const img = image()
+  await act(async () => root.render(<Probe />))
+  expect(commits).toBe(1)
+  const empty = frames
+  await act(async () => root.render(<Probe active={false} />))
+  expect(commits).toBe(2); expect(frames).toBe(empty)
+  await act(async () => root.render(<Probe />))
+  await act(async () => visible(img, true))
+  const captured = frames
+  expect(captured.get('record')).toBe('data:image/webp;base64,frame1')
+  const before = commits
+  await act(async () => root.render(<Probe active={false} />))
+  await act(async () => root.render(<Probe />))
+  await act(async () => visible(img, true))
+  expect(commits - before).toBe(2)
+  expect(frames).toBe(captured)
+  expect(draw).toHaveBeenCalledTimes(1)
 })
 it('isolates sessions and evicts records outside the current loaded reading window', async () => {
   const img = image()
