@@ -13,6 +13,7 @@ import { markerBits, markerRecord } from './fixtures/terminal-product-response/m
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { measureConversationNavigation } from './fixtures/terminal-product-response/chat-navigation.mjs'
+import { runTerminalKeyBurst, verifyKeyboardLoad } from './fixtures/terminal-product-response/keyboard-load.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
@@ -55,6 +56,7 @@ const receipt = {
   runs: [],
   clocks: { latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
     terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
+    keyboardLoad: 'Probe monotonic clock; original Run status or reader counts inside the first and last key, loopback delta writes flushed between observations',
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
   passed: false,
 }
@@ -233,11 +235,10 @@ async function verifyHiddenProtocol(sdk, foreground, background) {
   }
 }
 
-async function runCase(label, keys, foreground, sdk, background, reader) {
+async function runCase(label, keys, foreground, sdk, { background, reader } = {}) {
   const measurement = { label, samples: [], ...(reader && { reader }) }
   receipt.runs.push(measurement)
   const before = await sdk.status(foreground.runId)
-  const backgroundBefore = background && await sdk.status(background.runId)
   if (background) assert.equal(await view(background.regionId), null, 'Expected a hidden background PTY View')
   const terminal = await waitFor('the visible focused terminal', () => view(foreground.regionId))
   assert.equal(terminal.focused, true)
@@ -248,18 +249,19 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
     return metrics.find(metric => metric.name === 'TaskDuration').value
   }
   const busyBefore = await readBusy()
-  const requestsBefore = reader?.readers.map(connection => connection.requests)
-  for (const key of keys) {
+  const burst = await runTerminalKeyBurst(keys, async key => {
     const byte = key.charCodeAt(0)
     try {
       const observed = await main.evaluate(`probe.type(${JSON.stringify({ key, expected: markerRecord(byte), bits: markerBits(byte), box: terminal.box })})`)
-      measurement.samples.push({ key, ...observed })
+      return { key, ...observed }
     } catch (error) {
-      measurement.samples.push({ key, error: error.message })
+      return { key, error: error.message }
     }
-  }
-  if (reader) {
-    measurement.historyResponsesDuringInput = reader.readers.map((connection, index) => connection.requests - requestsBefore[index])
+  }, background ? { readStatus: runId => sdk.status(runId), background: background.original, chat: background.chat } : reader)
+  measurement.samples = burst.samples
+  if (burst.activity) {
+    const { originalBackground, originalChat, chatDeltas, ...window } = burst.activity
+    measurement.keyboardLoadWindow = window
   }
   const busyAfter = await readBusy()
   measurement.renderer = await renderer.evaluate('productResponseWindow.stop()')
@@ -294,17 +296,13 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   measurement.ptyMs = stats(measurement.samples.map(row => row.rawMs))
   measurement.matchingFrameCallbackMs = stats(measurement.samples.map(row => row.matchingFrameCallbackMs))
   measurement.requested = keys.length
-  if (backgroundBefore) {
-    const current = await sdk.status(background.runId)
-    assert.equal(current.pid, backgroundBefore.pid)
-    measurement.backgroundPtyBytes = current.latest_output_bytes - backgroundBefore.latest_output_bytes
-    assert.ok(measurement.backgroundPtyBytes > 0)
-  }
   assert.equal(measurement.appliedInputBytes, keys.length)
   assert.equal(measurement.ptyMs.count, keys.length, label + ' must witness every original PTY echo')
   assert.equal(measurement.matchingFrameCallbackMs.count, keys.length, label + ' must capture matching pixels for every key')
-  if (reader) {
-    assert.ok(measurement.historyResponsesDuringInput.every(count => count > 0), 'Every reader must make progress during keyboard input')
+  if (burst.activity) {
+    const { chat, ...progress } = verifyKeyboardLoad(burst)
+    Object.assign(measurement, progress)
+    if (chat) Object.assign(receipt.chat, chat)
   }
 }
 
@@ -440,17 +438,12 @@ try {
   phase = 'idle'
   await runCase('idle', 'abcdefghijklmnopqrst', foreground, sdk)
   phase = 'background-pty'
-  await withBackgroundOutput(background, sdk, async () => {
-    const chatBefore = chat && await sdk.status(receipt.chat.runId)
-    if (chat) chat.release()
-    await runCase(chat ? 'background-pty-and-chat' : 'background-pty', 'ABCDEFGHIJKLMNOPQRST', foreground, sdk, background)
-    if (chat) {
-      assert.ok(chat.observed.deltasWritten > 1, 'No streamed chat data during the input window')
-      const chatAfter = await sdk.status(receipt.chat.runId)
-      assert.deepEqual([chatAfter.id, chatAfter.pid], [chatBefore.id, chatBefore.pid])
-      receipt.chat.deltasDuringInput = chat.observed.deltasWritten
-      receipt.chat.nativeOutputBytesDuringInput = chatAfter.latest_output_bytes - chatBefore.latest_output_bytes
-    }
+  await withBackgroundOutput(background, sdk, async original => {
+    const originalChat = chat && await sdk.status(receipt.chat.runId)
+    await runCase(chat ? 'background-pty-and-chat' : 'background-pty', 'ABCDEFGHIJKLMNOPQRST', foreground, sdk, {
+      background: { regionId: background.regionId, original: { id: original.id, pid: original.pid },
+        ...(chat && { chat: { original: { id: originalChat.id, pid: originalChat.pid }, release: chat.release, readDeltas: chat.readDeltas } }) }
+    })
   })
   if (chat) {
     await waitFor('original loopback chat settled', () => chat.observed.completed)
@@ -484,7 +477,7 @@ try {
       history.push(await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } }))
     }
     await contendWithProviderReads(history, { hostId: 'local', executorId: 'probe-history', workspacePath: workspace },
-      nativeSessionId, observed => runCase('background-public-history', '0123456789uvwxyzUVWX', foreground, sdk, null, observed))
+      nativeSessionId, reader => runCase('background-public-history', '0123456789uvwxyzUVWX', foreground, sdk, { reader }))
   } catch (error) {
     historyFailure = error
     receipt.historyFailure = error.stack

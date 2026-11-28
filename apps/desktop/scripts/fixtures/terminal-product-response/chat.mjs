@@ -10,6 +10,7 @@ export async function startChatFixture(executable, home) {
   let request, released
   const release = new Promise(resolve => { released = resolve })
   const observed = { requests: 0, deltasWritten: 0, completed: false, failure: null }
+  const deltaWrites = []
   const server = createServer(async (incoming, response) => {
     try {
       let body = ''
@@ -21,7 +22,7 @@ export async function startChatFixture(executable, home) {
       response.flushHeaders()
       await release
       if (response.destroyed) return
-      const event = value => response.write('event: ' + value.type + '\ndata: ' + JSON.stringify(value) + '\n\n')
+      const event = (value, written) => response.write('event: ' + value.type + '\ndata: ' + JSON.stringify(value) + '\n\n', written)
       const id = 'probe-response', itemId = 'probe-assistant'
       const message = { type: 'message', id: itemId, role: 'assistant' }
       event({ type: 'response.created', response: { id, status: 'in_progress', output: [] } })
@@ -32,8 +33,12 @@ export async function startChatFixture(executable, home) {
       for (let index = 0; index < 100 && !response.destroyed; index++) {
         const delta = 'Background conversation record ' + index + '.\n'
         text += delta
-        event({ type: 'response.output_text.delta', output_index: 0, item_id: itemId, content_index: 0, delta })
-        observed.deltasWritten++
+        const startedAtMs = performance.now()
+        event({ type: 'response.output_text.delta', output_index: 0, item_id: itemId, content_index: 0, delta }, error => {
+          if (error) return
+          deltaWrites.push({ startedAtMs, flushedAtMs: performance.now() })
+          observed.deltasWritten++
+        })
         await new Promise(resolve => setTimeout(resolve, 30))
       }
       if (response.destroyed) return
@@ -62,6 +67,7 @@ export async function startChatFixture(executable, home) {
         '-c', 'features.memories=false', '-c', 'features.chronicle=false'],
       env: { CODEX_HOME: home }, injectAgentMuxGuide: false },
     release() { assert.ok(request && !request.destroyed); released() },
+    readDeltas() { return deltaWrites.slice() },
     async close() { released(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) },
   }
 }
