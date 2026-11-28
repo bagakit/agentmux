@@ -5,7 +5,7 @@ import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import { moteInputSource } from '../lib/mote-input-source'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
-import { useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
+import { sessionPresentationSettings, useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
 import { reportMessageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { NativeConfigurationPicker, PosturePicker } from './PosturePicker'
@@ -17,7 +17,8 @@ import { useShallow } from 'zustand/react/shallow'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { AgentContextUsage } from './AgentContextUsage'
 import { AgentComposerTools } from './AgentComposerTools'
-import type { ComposerShortcut, SessionSnapshot } from '../../../shared/contracts'
+import type { AppConfig, ComposerShortcut, SessionSnapshot } from '../../../shared/contracts'
+import { configValuesEqual } from '../../../shared/config-edit'
 import type { AgentCatalogEntry } from '@agentmux/core'
 import { postureChoice } from '@agentmux/core/agent-posture'
 import { agentInputDeliveryKey } from '@agentmux/core/agent-input-receipt'
@@ -83,6 +84,35 @@ function createComposerSessionReader(sessionId: string, owner: ComposerSessionOw
     const session = sessionPresentationById(state.sessions).get(sessionId)
     return !owner || session?.kind === 'agent' && session.control.hostId === owner.hostId &&
       session.control.agentSessionId === owner.agentSessionId ? session : undefined
+  }
+}
+
+// Directory scans publish both a reading flag and a result. Only a changed
+// resource or execution Workspace changes the Composer's reference owner.
+function createComposerResourceReader(session: Parameters<typeof sessionResourceContext>[1],
+  mountedSource: boolean, resourceWorkspaceId: string | undefined) {
+  type Facts = Pick<ReturnType<typeof useAppStore.getState>, 'config' | 'scratchTopicSnapshots'>
+  function read(config: AppConfig | null, topics: ReturnType<typeof scratchTopicsForConfig>) {
+    if (mountedSource) {
+      const workspace = config?.workspaces.find(item => item.id === resourceWorkspaceId)
+      return { runtimeWorkspace: undefined, resource: workspace ? { workspace, address: { hostId: workspace.hostId, path: workspace.path } }
+        : { issue: 'The original project file Workspace is unconfirmed. Your draft and message queue are kept; open the original project to reference its files.' } }
+    }
+    const runtimeWorkspace = config?.workspaces.find(item =>
+      session?.kind === 'agent' && workspaceOwnsSessionPath(item, session, topics))
+    return { runtimeWorkspace, resource: sessionResourceContext(config, session, topics, resourceWorkspaceId) }
+  }
+  let workspaces: AppConfig['workspaces'] | undefined
+  let snapshots: Facts['scratchTopicSnapshots'] | undefined
+  let previous: ReturnType<typeof read> | undefined
+  return ({ config, scratchTopicSnapshots }: Facts) => {
+    if (!previous || workspaces !== config?.workspaces || snapshots !== scratchTopicSnapshots) {
+      workspaces = config?.workspaces
+      snapshots = scratchTopicSnapshots
+      const next = read(config, scratchTopicsForConfig(config, scratchTopicSnapshots))
+      if (!previous || !configValuesEqual(previous, next)) previous = next
+    }
+    return previous
   }
 }
 
@@ -289,7 +319,7 @@ export function AgentSessionComposer({
     if (moteWorkface.startRollover(rollover)) feedback.dismiss()
     else feedback.report('这条输入属于原 Mote，当前页面未接纳。原问题和操作已保留；返回所属 Mote 后继续。')
   }
-  const executors = useObservedAppStore('composer', visible, consumerScope, (state) => state.config?.executors)
+  const executors = useObservedAppStore('composer', visible, consumerScope, state => sessionPresentationSettings(state)?.executors)
   const readSession = useMemo(() => createComposerSessionReader(sessionId, paneSession), [sessionId, paneSession])
   const includeRecoveryFacts = queuedEntries.some(entry => entry.resumeInputIntent && entry.errorCode === 'AGENT_NATIVE_IDENTITY_UNCONFIRMED')
   const fields = useObservedAppStore('composer', visible, consumerScope, useShallow(state =>
@@ -327,22 +357,10 @@ export function AgentSessionComposer({
   const displayName = session?.kind === 'agent' ? agentDisplayName({
     userName, firstPrompt, fallbackLabel: tabName || session.label, providerLabel: agentProviderLabel(session.providerId)
   }) : undefined
-  const config = useObservedAppStore('composer', visible, consumerScope, state => state.config)
-  const topicSnapshots = useObservedAppStore('composer', visible, consumerScope, state => state.scratchTopicSnapshots)
-  const topics = useMemo(() => scratchTopicsForConfig(config, topicSnapshots), [config, topicSnapshots])
-  const toolExecution = session?.kind === 'agent' ? session.toolExecution : undefined
-  const runtimeWorkspace = useMemo(() => !source ? config?.workspaces.find(item =>
-    session?.kind === 'agent' && workspaceOwnsSessionPath(item, session, topics)
-  ) : undefined, [source, config, topics, session?.kind, session?.hostId, session?.workspacePath])
-  const resource = useMemo(() => {
-    if (source) {
-      const workspace = config?.workspaces.find(item => item.id === resourceWorkspaceId)
-      return workspace ? { workspace, address: { hostId: workspace.hostId, path: workspace.path } }
-        : { issue: 'The original project file Workspace is unconfirmed. Your draft and message queue are kept; open the original project to reference its files.' }
-    }
-    return sessionResourceContext(config, session, topics, resourceWorkspaceId)
-  }, [source, config, topics, resourceWorkspaceId, session?.kind, session?.hostId, session?.workspacePath,
-      toolExecution?.resourceHostId, toolExecution?.workspacePath, session?.kind === 'agent' ? session.workPlacement?.resourceHostId : undefined])
+  const config = useObservedAppStore('composer', visible, consumerScope, state => sessionPresentationSettings(state)?.completion ?? null)
+  const readResources = useMemo(() => createComposerResourceReader(session, Boolean(source), resourceWorkspaceId),
+    [session, Boolean(source), resourceWorkspaceId])
+  const { runtimeWorkspace, resource } = useObservedAppStore('composer', visible, consumerScope, readResources)
   const workspace = resource.workspace
   const activeFile = useObservedAppStore('composer', visible, consumerScope, (state) =>
     workspace ? state.lastActiveFileByWorkspace[workspace.id] : undefined

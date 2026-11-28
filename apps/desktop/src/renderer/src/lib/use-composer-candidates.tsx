@@ -34,7 +34,7 @@ export function skillComposerSuggestion(skill: AgentSkill): ComposerSuggestion {
 
 /** Data from existing owners, read only for the actual open completion or explicit tool action. */
 export function useComposerCandidates({ scope: callerScope, active, config, resourceWorkspace, runtimeWorkspace, resourceIssue, providerId, sessionId, sessionHostId, originalSkills, commands, insertion }: {
-  scope: string; active: boolean; config: AppConfig | null
+  scope: string; active: boolean; config: Pick<AppConfig, 'composerShortcuts' | 'messageToolCompletion'> | null
   resourceWorkspace: WorkspaceRecord | undefined; runtimeWorkspace: WorkspaceRecord | undefined
   resourceIssue?: string | undefined
   providerId?: string | undefined; sessionId?: string | undefined; sessionHostId?: string | undefined

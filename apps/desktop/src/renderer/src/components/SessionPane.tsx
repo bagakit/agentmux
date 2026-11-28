@@ -10,7 +10,7 @@ import { usePendingDeliveryLayout, type PendingDeliveryLayout } from '../lib/pen
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ConversationLandmarkList, renderConversationLandmarkAction } from './ConversationLandmarks'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
-import { useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
+import { sessionPresentationSettings, useObservedAppStore, useObservedConsumerCommit } from '../lib/use-observed-app-store'
 import { useSessionLinkOpening } from '../lib/session-link-opening'
 import { useConversationReactions } from '../lib/conversation-reactions'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
@@ -398,15 +398,16 @@ export function SessionPane({
     : unobservedReference ? unobservedReference.source?.hostId
       : pendingLaunch ? pendingLaunch.request?.hostId
       : retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? retainedHistory.hostId : recoveryCandidate?.hostId
-  const configuredExecutionHost = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => state.config?.hosts.find(host => host.id === executionHostId))
+  const configuredExecutionHost = useObservedAppStore('sessionPane', observationVisible, consumerScope,
+    state => sessionPresentationSettings(state)?.hosts.find(host => host.id === executionHostId))
   const runtimeHostUnavailable = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => (state.runtimeEndpointWarnings ?? []).some(
     warning => warning.hostId === executionHostId && warning.availability !== 'connected'))
   const localNativeWarning = useObservedAppStore('sessionPane', observationVisible, consumerScope, state =>
     Boolean(unobservedIdentity && executionHostId === 'local' && (state.runtimeEndpointWarnings ?? []).some(
       warning => warning.hostId === 'local' && warning.observationOrigin?.boundary === 'core-ctxmux')))
   const connectingExecutorId = pendingLaunch?.request?.executorId ?? (session?.kind === 'agent' ? session.executorId : recoveryCandidate?.executorId ?? retainedHistory?.history?.executorId)
-  const connectingExecutor = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => connectingExecutorId ? state.config?.executors[connectingExecutorId] : undefined)
-  const connectingAppearance = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => connectingExecutorId ? state.config?.executors?.[connectingExecutorId]?.avatar : undefined)
+  const connectingExecutor = useObservedAppStore('sessionPane', observationVisible, consumerScope,
+    state => connectingExecutorId ? sessionPresentationSettings(state)?.executors[connectingExecutorId] : undefined)
   const tabName = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => linkOrigin.tabId ? state.tabs?.[linkOrigin.tabId]?.name : undefined)
   const sourceWorkspaceId = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => linkOrigin.tabId ? state.tabs[linkOrigin.tabId]?.workspaceId : undefined)
   const moteOwner = useMoteConversationOwner(linkOrigin.workspaceId, linkOrigin.tabId,
@@ -1219,7 +1220,7 @@ export function SessionPane({
           request={pendingLaunch?.request}
           requestIssue={pendingLaunch?.requestIssue}
           executor={connectingExecutor}
-          appearance={connectingAppearance}
+          appearance={connectingExecutor?.avatar}
           session={agentControl ?? { hostId: executionHostId ?? '', agentSessionId: sessionId }}
           presentationId={session?.id}
           actions={unobservedActions}

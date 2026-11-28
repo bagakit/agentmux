@@ -1,6 +1,7 @@
 import { goalDiscussionSessionBindings } from '@agentmux/host/goal-discussion-bindings'
 import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useAppStore, currentCoreSpatialGraph } from '../store'
+import { configValuesEqual } from '../../../shared/config-edit'
 import { composerDraftEditOwner } from './composer-draft-edits'
 import { rendererPerformance } from './renderer-performance'
 import { agentSessionPresentationIndex, onlyAgentActivityTimeChanged, sessionPresentationById, sessionPresentationReplacementOwner } from './session-presentation'
@@ -56,6 +57,47 @@ let observedGoalGraph: CurrentGraph = null
 const timelineRevisions = new Map<string, number | undefined>()
 const nameAliasesByGraph = new WeakMap<NonNullable<CurrentGraph>, Map<string, Set<string>>>()
 
+type Config = NonNullable<State['config']>
+type PresentationSettings = Pick<Config, 'hosts' | 'executors'> & {
+  completion: Pick<Config, 'messageToolCompletion' | 'composerShortcuts'>
+}
+
+// IPC replaces the whole tree. Preserve only references to equal display sections
+// so that the next unrelated notification cannot replay the same settings edit.
+const settingsByReceipt = new WeakMap<Config, PresentationSettings>()
+export function sessionPresentationSettings({ config }: Pick<State, 'config'>) {
+  if (!config) return null
+  let settings = settingsByReceipt.get(config)
+  if (!settings) {
+    const { hosts, executors, composerShortcuts, messageToolCompletion } = config
+    const completion = { ...(composerShortcuts && { composerShortcuts }), ...(messageToolCompletion && { messageToolCompletion }) }
+    settings = { hosts, executors, completion }
+    settingsByReceipt.set(config, settings)
+  }
+  return settings
+}
+
+function changedConfiguration(before: State['config'], after: State['config']): Partial<Record<ConsumerKind, boolean>> | undefined {
+  if (before === after) return undefined
+  const prior = sessionPresentationSettings({ config: before })
+  const next = sessionPresentationSettings({ config: after })
+  const workspace = !configValuesEqual(before?.workspaces, after?.workspaces)
+  if (prior && next) {
+    if (configValuesEqual(prior.hosts, next.hosts)) next.hosts = prior.hosts
+    if (configValuesEqual(prior.executors, next.executors)) next.executors = prior.executors
+    if (configValuesEqual(prior.completion, next.completion)) next.completion = prior.completion
+  }
+  const executor = prior?.executors !== next?.executors
+  return {
+    sessionPane: workspace || executor || prior?.hosts !== next?.hosts ||
+      before?.appearance.terminalTheme !== after?.appearance.terminalTheme ||
+      before?.appearance.terminalFontSize !== after?.appearance.terminalFontSize,
+    composer: workspace || executor || prior?.completion !== next?.completion,
+    reactions: prior?.completion.composerShortcuts !== next?.completion.composerShortcuts,
+    workbenchTab: true
+  }
+}
+
 function namePresentationAliases(graph: NonNullable<CurrentGraph>): Map<string, Set<string>> {
   const held = nameAliasesByGraph.get(graph)
   if (held) return held
@@ -100,8 +142,9 @@ function notify(current: State, previous: State): void {
   // Pane autofocus reads navigation facts; Composer and hidden Pane do not.
   const navigationChanged = navigationFacts.some(key => current[key] !== previous[key])
   const tabsChanged = current.tabs !== previous.tabs && workbenchNavigationTabs(current.tabs) !== workbenchNavigationTabs(previous.tabs)
+  const configuration = changedConfiguration(previous.config, current.config)
   const sharedChanged = new Set<ConsumerKind>((Object.keys(sharedFacts) as ConsumerKind[])
-    .filter(kind => sharedFacts[kind].some(key => current[key] !== previous[key])))
+    .filter(kind => sharedFacts[kind].some(key => key === 'config' ? configuration?.[kind] : current[key] !== previous[key])))
   if (sharedChanged.size || tabsChanged || navigationChanged) {
     for (const [scope, group] of listenersByScope) {
       if (sharedChanged.has(group.kind) || (group.kind === 'sessionPane' || group.kind === 'workbenchTab') && tabsChanged ||
