@@ -241,6 +241,11 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-home-settings strong { font-size: var(--fs-lead); font-weight: 500; }
 .mobile-home-settings small, .mobile-menu-row small { display: block; color: var(--text-3); overflow-wrap: anywhere; font-size: var(--fs-meta); margin-top: 2px; }
 .mobile-home-settings input { accent-color: var(--green); width: 18px; height: 18px; }
+.agent-dropdown-menu--action-list .agent-dropdown-menu__action {
+  min-height: var(--mobile-menu-row);
+  padding-inline: var(--mobile-gutter);
+  font-size: var(--fs-body);
+}
 .mobile-menu-row { width: 100%; border-top: 0; border-left: 0; border-right: 0; color: var(--text); background: transparent; text-align: left; font: inherit; cursor: pointer; min-height: var(--mobile-menu-row); padding: 6px 0; gap: 10px; font-size: var(--fs-body); }
 .mobile-menu-row[aria-current='page'] { color: var(--green); background: var(--surface-1); border-radius: var(--mobile-radius-sm); padding-inline: 8px; }
 .mobile-mote-profile { color: var(--text); font-size: var(--fs-body); }
