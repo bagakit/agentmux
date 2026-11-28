@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import type { AppConfig, BrowserSnapshot, RuntimeEvent, RuntimeSnapshot, SessionSnapshot } from '../src/shared/contracts.js'
 import { RUNTIME_BINDING_SAVE_STEP } from '../src/shared/contracts.js'
 import { originalSessionNameMetadata } from '../src/renderer/src/lib/session-name-metadata.js'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
+import { createWorkbenchTab, fileViewPointerKey } from '../src/renderer/src/lib/workbench-tabs.js'
+import { originalSourceRegionProjectionId, originalSourceTabProjectionId, originalSourceWorkspaceId } from '../src/renderer/src/lib/original-space-navigation.js'
 import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 
@@ -128,6 +129,147 @@ async function savedWorkbench() {
 }
 
 describe('actual Store persistence relevance', () => {
+  it.each([
+    { count: 1, owner: 'core' }, { count: 256, owner: 'core' },
+    { count: 1, owner: 'source' }, { count: 256, owner: 'source' },
+    { count: 1, owner: 'unplaced' }, { count: 256, owner: 'unplaced' },
+    { count: 1, owner: 'unready' }, { count: 256, owner: 'unready' }
+  ])('saves Space selection without rebuilding $count unrelated Tabs in the $owner projection', async ({ count, owner }) => {
+    await initialize()
+    const chosen = agentTab('chosen')
+    const source = { reference: { runtimeId: 'other-runtime', spaceId: 'space' }, zoneId: 'zone', workspaceId: 'other', tabId: 'source' }
+    const display = originalSourceWorkspaceId(source)
+    const sourceTab = { ...createWorkbenchTab(originalSourceTabProjectionId(source, source.tabId), {
+      kind: 'agent', phase: 'attached', sessionId: 'source-agent', workspaceId: display,
+      regionId: originalSourceRegionProjectionId(source, 'leaf'), source: { ...source, regionId: 'leaf' }
+    }), source }
+    let local = false, reads = 0, saves = 0, sourceReads = 0, orderReads = 0
+    const files = Array.from({ length: count }, (_, index) => createWorkbenchTab(`file-${index}`,
+      { kind: 'file', path: `file-${index}.txt`, workspaceId, regionId: `leaf-${index}` }))
+    const hasSource = owner === 'source' || owner === 'unplaced'
+    const tabs = Object.fromEntries([...files, chosen, ...(hasSource ? [sourceTab] : [])].map(tab => [tab.id, tab]))
+    const group = createWorkspaceLayout('group', [...files.map(tab => tab.id), chosen.id])
+    const layouts = { [workspaceId]: group, ...(owner === 'source' ? { [display]: createWorkspaceLayout('other-group', [sourceTab.id]) } : {}) }
+    store.setState({ tabs, layouts, workbenchSpaceSelection: null })
+    await savedWorkbench()
+    // The Core ACK can replace the original Tabs. Observe the actual current objects without changing their identity.
+    const current = store.getState()
+    for (const file of files) {
+      const tab = current.tabs[file.id]!, regions = tab.regions
+      Object.defineProperty(tab, 'regions', { configurable: true, enumerable: true, get() { if (local) reads++; return regions } })
+      const source = tab.source
+      Object.defineProperty(tab, 'source', { configurable: true, get() { if (local) sourceReads++; return source } })
+    }
+    const order = current.layouts[workspaceId]!.groups[0]!.tabOrder
+    order.forEach((id, index) => Object.defineProperty(order, index, { configurable: true, enumerable: true,
+      get() { if (local) orderReads++; return id } }))
+    // The independent Core graph subscriber also sees this change. Count only the actual local writer.
+    const partialize = store.persist.getOptions().partialize!
+    store.persist.setOptions({ partialize(state) {
+      saves++
+      local = true
+      try { return partialize(state) } finally { local = false }
+    } })
+    const { DesktopSpatialPersistence } = await import('../src/renderer/src/lib/desktop-spatial-state.js')
+    const unavailable = owner === 'unready' ? vi.spyOn(DesktopSpatialPersistence.prototype, 'ready', 'get').mockReturnValue(false) : null
+    try {
+      store.setState({ tabs: { ...current.tabs } })
+      store.getState().setAgentComposerDraft(sessionId, 'Still unsent')
+      vi.advanceTimersByTime(400)
+      const initial = saved().state.restoredWorkbench
+      if (owner === 'core') expect(initial).toBeUndefined()
+      else expect(initial?.layouts[workspaceId]?.groups[0]?.activeTabId).toBe(files[0]!.id)
+      if (owner !== 'core') {
+        expect(reads).toBeGreaterThanOrEqual(count)
+        expect(orderReads).toBeGreaterThanOrEqual(count)
+      }
+      if (owner === 'unplaced') expect(sourceReads).toBeGreaterThanOrEqual(count)
+      writes.length = reads = saves = sourceReads = orderReads = 0
+      store.getState().activateTab(workspaceId, 'group', chosen.id, 'local')
+      expect(saves).toBeGreaterThan(0)
+      expect(reads).toBe(0)
+      expect(sourceReads).toBe(0)
+      vi.advanceTimersByTime(400)
+      expect(writes).toHaveLength(1)
+      const savedState = saved().state
+      expect(savedState.workbenchSpaceSelection).toMatchObject({ workspaceId, groupId: 'group', tabId: chosen.id, regionId: 'chosen-region' })
+      expect(savedState.agentComposerDrafts?.[sessionId]).toBe('Still unsent')
+      if (owner === 'core') expect(savedState.restoredWorkbench).toBeUndefined()
+      else {
+        expect(savedState.restoredWorkbench?.tabs).toEqual(initial!.tabs)
+        expect(savedState.restoredWorkbench?.layouts[workspaceId]?.groups[0]).toMatchObject({
+          activeTabId: chosen.id, recentTabIds: [files[0]!.id, chosen.id]
+        })
+        if (hasSource) expect(savedState.restoredWorkbench?.tabs[sourceTab.id]?.source).toEqual(source)
+      }
+      if (owner === 'source') {
+        store.setState({ workbenchSpaceSelection: null })
+        orderReads = 0
+        store.getState().activateTab(display, 'other-group', sourceTab.id, 'local')
+        expect(store.getState().workbenchSpaceSelection?.tabId).toBe(sourceTab.id)
+        expect(orderReads).toBe(0)
+        const ordinaryLayout = store.getState().layouts[workspaceId]!
+        store.setState({ layouts: { [workspaceId]: ordinaryLayout } })
+        vi.advanceTimersByTime(400)
+        const unplaced = saved().state.restoredWorkbench
+        expect(unplaced?.tabs[sourceTab.id]?.source).toEqual(source)
+        expect(unplaced?.layouts[display]).toBeUndefined()
+      }
+      if (owner === 'unplaced') {
+        const { [sourceTab.id]: removed, ...ordinary } = store.getState().tabs
+        expect(removed?.source).toEqual(source)
+        store.setState({ tabs: ordinary })
+        vi.advanceTimersByTime(400)
+        expect(saved().state.restoredWorkbench).toBeUndefined()
+        store.setState({ tabs: { ...ordinary, [sourceTab.id]: sourceTab } })
+        vi.advanceTimersByTime(400)
+        expect(saved().state.restoredWorkbench?.tabs[sourceTab.id]?.source).toEqual(source)
+      }
+    } finally {
+      unavailable?.mockRestore()
+      store.persist.setOptions({ partialize })
+    }
+  })
+
+  it('retains current local Tabs when only a Source layout appears or disappears', async () => {
+    await initialize()
+    const source = originalSourceWorkspaceId({ reference: { runtimeId: 'runtime', spaceId: 'space' }, zoneId: 'zone', workspaceId })
+    const tab = agentTab()
+    const layouts = { [workspaceId]: createWorkspaceLayout('group', [tab.id]) }
+    store.setState({ tabs: { [tab.id]: tab }, layouts })
+    await savedWorkbench()
+    const current = store.getState()
+    store.setState({ layouts: { ...current.layouts, [source]: createWorkspaceLayout('source-group') } })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.restoredWorkbench?.layouts[source]).toEqual(createWorkspaceLayout('source-group'))
+    expect(saved().state.restoredWorkbench?.tabs[tab.id]?.regions[tab.titleRegionId]).toMatchObject({ sessionId })
+    store.setState({ layouts: current.layouts })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.restoredWorkbench).toBeUndefined()
+  })
+
+  it('retains current local Tabs and file pointers only for the original file occurrence', async () => {
+    await initialize()
+    const file = { kind: 'file' as const, workspaceId, regionId: 'file-region', path: 'entry.md' }
+    const tab = createWorkbenchTab('file', file)
+    const pointer = fileViewPointerKey(tab.id, file.regionId)
+    const base = { hostId: 'local', workspaceId, workspacePath: session.workspacePath }
+    const source = { target: { hostId: 'local', expectedRuntimeId: 'source-runtime' },
+      resource: { ...base, zonePath: session.workspacePath, zoneId: 'zone', path: file.path },
+      query: { zoneId: 'zone', path: file.path, expectedResource: base } }
+    const readSources = { [pointer]: { workspaceId, path: file.path, source } }
+    store.setState({ tabs: { [tab.id]: tab }, layouts: { [workspaceId]: createWorkspaceLayout('group', [tab.id]) },
+      sourceFilesInputs: { ...store.getState().sourceFilesInputs, readSources } })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.sourceFilesInputs?.readSources).toEqual(readSources)
+    store.setState({ tabs: { [tab.id]: createWorkbenchTab(tab.id, { ...file, path: 'replacement.md' }) } })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.sourceFilesInputs?.readSources).toEqual({})
+    store.setState({ tabs: { [tab.id]: tab } })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.sourceFilesInputs?.readSources).toEqual(readSources)
+  })
+
   it.each([1, 32, 100])('reuses the local projection across real Browser events beside %i independent file Tabs', async count => {
     await initialize()
     const browser: BrowserSnapshot = {
@@ -570,7 +712,7 @@ describe('actual Store persistence relevance', () => {
     vi.advanceTimersByTime(400)
     expect(Object.keys((await savedWorkbench()).tabs)).toEqual([tab.id])
     store.getState().applyEvent({ type: 'core', hostId: 'local', event: {
-      type: 'process-state', agentSessionId: sessionId, run: { runId }, state: 'exited',
+      type: 'process-state', agentSessionId: sessionId, run: { runId }, state: 'exited', pid: null,
       evidence: { source: 'run-process', observedAt: 2, run: { runId } }
     } })
     expect(store.getState().sessions[0]?.processState).toBe('exited')

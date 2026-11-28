@@ -62,7 +62,7 @@ async function fixture(initial = 'Original unsent draft', unreadable = false, qu
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   vi.spyOn(api.sessions, 'refresh').mockResolvedValue(session)
   vi.spyOn(api.sessions, 'stop').mockResolvedValue(undefined)
   if (question) { vi.spyOn(api.sessions, 'replyQuestion'); vi.spyOn(api.sessions, 'submitPrompt') }
@@ -237,6 +237,56 @@ it('actual Desktop hydration and user editing use the host file and preserve ori
   expect((await f.spatial.read())!.graph.regions.find(region => region.regionId === 'original-region')).toMatchObject({ agentSessionId: 'original-agent', runId: 'original-run' })
   expect(f.api.sessions.stop).not.toHaveBeenCalled()
   expect(f.user.observe().lastConfirmedWrite?.diskDurability).toBe('confirmed')
+})
+
+it('reopens the latest Source Tab selection and edited Regions from the native user document', async () => {
+  const f = await fixture()
+  const { desktopUserDocument } = await import('../src/renderer/src/lib/desktop-user-state')
+  const { createWorkbenchTab, addWorkbenchRegion } = await import('../src/renderer/src/lib/workbench-tabs')
+  const { originalSourceWorkspaceId, originalSourceTabProjectionId, originalSourceRegionProjectionId } =
+    await import('../src/renderer/src/lib/original-space-navigation')
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+  const origin = { reference: { runtimeId: 'remote-runtime', spaceId: 'remote-space' }, zoneId: 'remote-zone', workspaceId: 'remote-workspace' }
+  const workspaceId = originalSourceWorkspaceId(origin)
+  const surface = (tabId: string, regionId: string) => ({
+    kind: 'agent' as const, phase: 'attached' as const, workspaceId, sessionId: `remote-${regionId}`,
+    regionId: originalSourceRegionProjectionId(origin, regionId), source: { ...origin, tabId, regionId }
+  })
+  const tab = (tabId: string) => ({
+    ...createWorkbenchTab(originalSourceTabProjectionId(origin, tabId), surface(tabId, tabId)), source: { ...origin, tabId }
+  })
+  const first = tab('first'), chosen = tab('chosen')
+  const state = f.store.getState()
+  f.store.setState({ workbenchSpaceSelection: null, tabs: { ...state.tabs, [first.id]: first, [chosen.id]: chosen },
+    layouts: { ...state.layouts, [workspaceId]: createWorkspaceLayout('source-group', [first.id, chosen.id]) } })
+  await prepareRendererUpdate()
+  const split = addWorkbenchRegion(chosen, chosen.titleRegionId, 'right', surface('chosen', 'new-leaf'))
+  f.store.setState({ tabs: { ...f.store.getState().tabs, [chosen.id]: split } })
+  f.store.getState().setAgentComposerDraft('original-region', 'Retained beside Source')
+  await prepareRendererUpdate()
+  vi.mocked(f.api.ui.writeWorkbenchState).mockClear()
+  f.store.getState().activateTab(workspaceId, 'source-group', chosen.id, 'local')
+  const selection = f.store.getState().workbenchSpaceSelection
+  expect(selection).toMatchObject({ workspaceId, sourceRuntimeId: origin.reference.runtimeId, tabId: chosen.id, regionId: split.layout.activeRegionId })
+  await desktopUserDocument.persistent.flush()
+  expect(f.api.ui.writeWorkbenchState).toHaveBeenCalledOnce()
+  expect(f.user.observe().lastConfirmedWrite?.diskDurability).toBe('confirmed')
+  const saved = JSON.parse((await new WorkbenchUserStateStore(f.user.path).read())!).state
+  expect(saved.restoredWorkbench.layouts[workspaceId].groups[0]).toMatchObject({ activeTabId: chosen.id, recentTabIds: [first.id, chosen.id] })
+  expect(saved.workbenchSpaceSelection).toEqual(selection)
+  expect(saved.restoredWorkbench.tabs[chosen.id]).toEqual(split)
+  expect((await f.spatial.read())!.graph.tabs.map(item => item.tabId)).toEqual(['original-tab'])
+  dispose?.()
+  dispose = undefined
+  vi.restoreAllMocks()
+  vi.resetModules()
+  const reopened = await fixture('Unrelated browser copy', false, undefined, undefined, false)
+  const restored = reopened.store.getState()
+  expect(restored.tabs[chosen.id]).toEqual(split)
+  expect(restored.layouts[workspaceId]?.groups[0]?.activeTabId).toBe(chosen.id)
+  expect(restored.workbenchSpaceSelection).toEqual(selection)
+  expect(restored.agentComposerDrafts['original-region']).toBe('Retained beside Source')
+  expect(restored.sessions.find(item => item.id === f.session.id)?.control).toEqual(f.session.control)
 })
 
 it('a failed native user save leaves the latest draft and healthy original Agent available for retry', async () => {
