@@ -1,6 +1,6 @@
 import { projectConversationTimeline } from '../src/conversation-timeline.js'
 import { projectConversationWindow } from '../src/conversation.js'
-import { composeAgentPrompt, formatAmuxTriggerNote, type AmuxTriggerKind } from '../src/agent-outbound-message.js'
+import { composeAgentPrompt, formatAmuxTriggerNote } from '../src/agent-outbound-message.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -29,7 +29,7 @@ afterEach(async () => {
   try { for (const close of closes.splice(0).reverse()) await close() }
   finally { vi.restoreAllMocks(); vi.unstubAllEnvs() }
 })
-async function fixture(kind: 'prompt' | 'message' = 'prompt', trigger?: AmuxTriggerKind) {
+async function fixture(kind: 'prompt' | 'message' = 'prompt', trigger?: Parameters<typeof formatAmuxTriggerNote>[0]) {
   const f = await paginatedFixture([], 'paginated', process.env.AGENTMUX_NATIVE_ADOPTION_COMPILED === '1'), key = kind === 'prompt' ? { kind, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'original-submission' } : { kind, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, messageId: 'original-submission' }
   closes.push(f.close)
   const token = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor', sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: trigger ? 'queue-idle' as const : 'start-or-steer' as const, clientCorrelation: token }

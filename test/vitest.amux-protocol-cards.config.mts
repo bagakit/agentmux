@@ -15,6 +15,7 @@ const tests = {
     'apps/desktop/test/amux-protocol-consumers.test.tsx',
     'apps/desktop/test/conversation-message-wrapper.integration.test.tsx'],
   quotes: ['apps/desktop/test/channel-quote-input-consumer.test.tsx'],
+  events: ['packages/client-ui/test/conversation-event-reading.test.tsx'],
   inspector: ['apps/desktop/test/a2a-input-reading-boundary.test.tsx', 'apps/desktop/test/conversation-message-wrapper.integration.test.tsx',
     'apps/desktop/test/input-mailbox-body-boundary.test.tsx', 'apps/desktop/test/conversation-sender-context.integration.test.tsx',
     'apps/desktop/test/conversation-input-cards.integration.test.tsx', 'packages/client-ui/test/conversation-leading-context.test.tsx',
@@ -22,13 +23,14 @@ const tests = {
   settings: ['apps/desktop/test/amux-protocol-settings.test.tsx']
 }
 const mutations = {
+  'show-resume-marker': ['packages/client-ui/src/components/ConversationMessage.tsx', 'renderBody={continuationMarker ? undefined : card.renderBody}', 'renderBody={card.renderBody}'],
   'repeat-automatic-heading': ['packages/client-ui/src/components/ConversationMessage.tsx', 'triggerInHeading={index === 0 && Boolean(triggerCard)}', 'triggerInHeading={false}'],
   'repeat-a2a-protocol-in-body': ['packages/client-ui/src/components/ConversationMessage.tsx', 'a2aProtocolInMessageDetails={index === 0 && Boolean(envelopeDetails)}', 'a2aProtocolInMessageDetails={false}'],
   'context-before-request': ['packages/client-ui/src/components/ConversationInputText.tsx', ': reading}\n    {contexts}', ': <>{contexts}{reading}</>}\n    {a2a || trigger ? contexts : null}'],
   'drop-generic': ['packages/core/src/agent-message-render.ts', 'const protocol = parseStandaloneProtocol(text)', 'const protocol = null'],
   'allow-invalid-known': ['packages/core/src/agent-message-render.ts', 'if (Object.values(AMUX_PROTOCOL_DEFINITIONS).some(definition => definition.tag === tag)) return null', 'if (false) return null'],
   'lose-opaque-body': ['packages/core/src/agent-message-render.ts', 'const body = selfClosing ? null : text.slice(header[0].length, -closing.length)', 'const body = null'],
-  'ignore-body-boundary': ['packages/client-ui/src/components/ConversationMessage.tsx', "contentBoundary !== 'wire' || hasQuestionAnswers", 'false || hasQuestionAnswers'],
+  'ignore-body-boundary': ['packages/client-ui/src/components/ConversationMessage.tsx', "contentBoundary !== 'wire' && !isContinuation", 'false'],
   'skip-resource-reader': ['packages/client-ui/src/components/ConversationResourceText.tsx', 'const parsed = parseAgentMuxMessagePrefix(text)', 'const parsed = null'],
   'skip-special-card': ['packages/client-ui/src/components/ConversationInputText.tsx', "const a2a = prefix?.kind === 'references' || prefix?.declaredMessageId !== undefined", 'const a2a = false'],
   'lose-question-resource-boundary': ['packages/client-ui/src/components/ConversationMessage.tsx', "contentBoundary={hasQuestionAnswers ? 'body' : contentBoundary}", 'contentBoundary={contentBoundary}'],

@@ -28,6 +28,24 @@ async function click(root: ParentNode, selector: string) {
   expect(target, selector).not.toBeNull()
   await act(async () => target!.click())
 }
+
+it('renders a confirmed continuation on one event line and preserves the original protocol', async () => {
+  const content = '<amux:continue />'
+  await draw({ ...captured, content, declaredTrigger: 'continuation' })
+  const row = host.querySelector<HTMLElement>('[data-conversation-event-kind="continuation"]')!
+  expect(row.querySelector('.log-turn__event-title')?.textContent).toBe('恢复后继续')
+  expect(row.querySelector('.log-turn__event-time .log-turn__time')).not.toBeNull()
+  for (const selector of ['.log-turn__event-reading', '.log-turn__who', '.log-turn__system-toggle']) expect(row.querySelector(selector)).toBeNull()
+  expect(row.textContent).not.toContain(content)
+  await click(row, '[aria-label="查看 AMUX 协议"]')
+  expect(row.querySelector('.conversation-detail-popover pre')?.textContent).toBe(content)
+
+  for (const authorHuman of [true, undefined]) {
+    await draw({ ...captured, content, ...(authorHuman ? { authorHuman } : {}) })
+    expect(host.querySelector('[data-conversation-event-kind="continuation"]')).toBeNull()
+    expect(host.querySelector('.log-turn__body')?.textContent).toBe(content)
+  }
+})
 it.each(['heartbeat', 'calendar', 'automation'] as const)('puts short %s events in the reading line without an original-body toggle', async kind => {
   await draw({ ...captured, declaredTrigger: kind })
   const row = host.querySelector<HTMLElement>('[data-conversation-event-kind]')!

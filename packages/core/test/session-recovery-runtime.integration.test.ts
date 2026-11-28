@@ -145,6 +145,10 @@ describe('Real private ctxmux recovery through the public Core owner', () => {
       expect(delivery.systemContext).toBeUndefined()
       expect((await client.inspectAgentPromptSubmission(delivery.key))?.admission).toMatchObject({ acknowledged: true,
         intent: { prompt: '<amux:continue />', message: { userContent: '<amux:continue />' } } })
+      const history = await until(() => rpc.call('agent.history', { hostId: 'local', agentSessionId: original.agentSessionId,
+        source: 'captured', kind: 'user-message', limit: 20 }), value => Boolean(value.userMessages?.some(message =>
+        message.inputRef?.kind === 'prompt' && message.inputRef.submissionId === delivery.key.submissionId)), 'the recovery dispatch reaches public history')
+      expect(history.userMessages).toContainEqual(expect.objectContaining({ inputRef: delivery.key, declaredTrigger: 'continuation' }))
     } else expect(client.agentSession(original.agentSessionId).continuity?.recoveryDelivery).toBeUndefined()
     await client.ensureAgentContinuity(request)
     const received = await witnesses(witness), processes = received.filter(value => value.kind === 'process' && value.isResume)

@@ -1,5 +1,7 @@
 import { join } from 'node:path'
-import { startHeadlessAgentMux, AgentProviderRegistry } from '../../dist/index.js'
+const { startHeadlessAgentMux, AgentProviderRegistry } = await import(
+  process.env.AGENTMUX_TEST_RECOVERY_CORE ?? new URL('../../dist/index.js', import.meta.url).href
+)
 
 const original = new AgentProviderRegistry().get('codex')
 const provider = process.env.AGENTMUX_RECOVERY_NATIVE_UNSUPPORTED === '1'

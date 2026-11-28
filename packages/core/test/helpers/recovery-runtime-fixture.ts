@@ -26,6 +26,7 @@ export async function recoveryRuntimeFixture(options: { nativeUnsupported?: bool
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))),
     HOME: join(root, 'home'), AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state,
     AGENTMUX_AGENT_SESSION_STORE: join(state, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(state, 'messages.ndjson'),
+    ...(process.env.AGENTMUX_TEST_RECOVERY_CORE ? { AGENTMUX_TEST_RECOVERY_CORE: process.env.AGENTMUX_TEST_RECOVERY_CORE } : {}),
     ...(options.nativeUnsupported ? { AGENTMUX_RECOVERY_NATIVE_UNSUPPORTED: '1' } : {})
   }
   const clients: AgentMuxHostedClient[] = [], rpcs: AgentMuxRpcClient[] = [], children: ChildProcess[] = []
