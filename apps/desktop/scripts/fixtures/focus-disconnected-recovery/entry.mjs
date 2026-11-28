@@ -35,6 +35,22 @@ function reset(unknown = false) {
     activeWorkspaceId: workspace.id, mainSurface: 'agents', focusView: 'list', agentComposerDrafts: drafts,
     agentFocus: { execution: { sessionId: target.id, history: [] }, pmo: { sessionId: null } }, error: null, lastError: null, errorDismissed: false }, true)
 }
+function showResumeMarks(layout) {
+  const time = Date.now() - 3600_000
+  const candidate = (id, label) => ({ ...target, id, label, processState: 'interrupted',
+    control: { ...target.control, agentSessionId: id, run: { runId: id + '-run' } },
+    status: { state: 'disconnected', source: 'run-process', detail: 'The Runtime restarted and interrupted this Run.', observedAt: time },
+    semanticStatus: { state: 'done', source: 'native-transcript', observedAt: time },
+    continuity: { operationId: id + '-recovery', agentSessionId: id, previousRun: { runId: id + '-run' }, kind: 'pending', reason: 'idle-window-expired' }
+  })
+  const result = candidate('saved-result', '原对话双 Provider 验收')
+  const idle = candidate('saved-idle', '终端稳定性排查')
+  const item = { id: 'saved-result-record', agentSessionId: result.id, kind: 'assistant_message', status: 'complete', source: 'native-hook',
+    title: '原任务结果', content: '原对话验收已完成，保留原生回执与验收记录。', createdAt: time, updatedAt: time }
+  useAppStore.setState({ sessions: [neighbor, result, idle], agentNames: {}, focusTaskLayout: layout,
+    agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } },
+    timelines: { [result.id]: { agentSessionId: result.id, revision: 1, items: [item] } } })
+}
 reset()
 const select = reference => useAppStore.getState().focusRegion(reference.displayWorkspaceId, reference.tabId, reference.regionId, 'pointer', reference.groupId)
 function Probe() {
@@ -43,7 +59,7 @@ function Probe() {
   return h(GlobalFocusSurface, { presentation, onSelectContext: state.focusExecutionSession, onSelectLocation: select })
 }
 createRoot(document.getElementById('root')).render(h(DesktopClientUiProvider, {}, h(Probe)))
-window.recoveryProof = { ready: true, reset,
+window.recoveryProof = { ready: true, reset, showResumeMarks,
   facts() { const state = useAppStore.getState(); return { calls: [...calls], controlEffects, draftsKept: state.agentComposerDrafts === drafts,
     controls: state.sessions.map(session => session.control), selected: state.agentFocus.execution.sessionId,
     regions: Object.values(state.tabs).flatMap(tab => Object.values(tab.regions).filter(region => region.kind === 'agent').map(region => ({ tabId: tab.id, sessionId: region.sessionId, phase: region.phase }))) } } }

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict'), fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
-const [html, privateRoot, evidence] = process.argv.slice(2)
+const [html, privateRoot, evidence, mode] = process.argv.slice(2)
 app.setPath('userData', path.join(privateRoot, 'user-data')); app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 let win; const result = { passed: false, frames: [], errors: [], boundary: 'Actual GlobalFocusSurface/Store/projection/card/common menu/SessionStop/navigation/CSS. Typed preview transport; PTY/editor paint isolated. No user App, true Runtime/PID, original user Stop, native restart or installation proof.' }
 app.whenReady().then(async () => { try {
@@ -10,12 +10,32 @@ app.whenReady().then(async () => { try {
   const read = js => win.webContents.executeJavaScript(js, true)
   const until = async (name, js) => { const end = Date.now() + 12000; while (Date.now() < end) { if (await read(js)) return; await new Promise(resolve => setTimeout(resolve, 40)) } throw Error('Unconfirmed scene: ' + name) }
   const click = async selector => { await until(selector, `Boolean(document.querySelector(${JSON.stringify(selector)}))`); await read(`document.querySelector(${JSON.stringify(selector)}).click()`) }
-  const shot = async file => { await new Promise(resolve => setTimeout(resolve, 180)); await fs.writeFile(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); result.frames.push({ file, width: await read('innerWidth') }) }
+  const shot = async file => {
+    await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+    await win.webContents.capturePage()
+    const frame = await win.webContents.capturePage()
+    await fs.writeFile(path.join(evidence, file), frame.toPNG())
+    result.frames.push({ file, width: await read('innerWidth') })
+  }
   const openStop = async () => {
     await read(`(()=>{const node=document.querySelector('button[data-session-id="original-retained"]');node.focus();node.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:120,clientY:160}))})()`)
     await until('common original Stop menu', `[...document.querySelectorAll('[role="menuitem"]')].some(node=>node.textContent==='Stop Agent')`)
     await read(`[...document.querySelectorAll('[role="menuitem"]')].find(node=>node.textContent==='Stop Agent').click()`)
     await until('original Stop confirmation', `Boolean(document.querySelector('[role="dialog"]'))`)
+  }
+  if (mode === 'resume-marks') {
+    await until('original Focus ready', 'window.recoveryProof?.ready')
+    win.setContentSize(1200, 820)
+    await read('window.recoveryProof.showResumeMarks("cards")')
+    await until('original result and idle keep separate pending recovery marks', `document.querySelector('button[data-session-id="saved-result"]')?.dataset.bucket === 'results' &&
+      document.querySelector('button[data-session-id="saved-idle"]')?.dataset.bucket === 'idle' && document.querySelectorAll('[data-recovery="pending"]').length >= 2`)
+    await shot('pending-resume-cards-wide.png')
+    win.setContentSize(480, 760)
+    await read('window.recoveryProof.showResumeMarks("list")')
+    await until('compact Result row shows its own pending mark', `Boolean(document.querySelector('button[data-session-id="saved-result"] [data-recovery="pending"]'))`)
+    await shot('pending-resume-list-narrow.png')
+    result.passed = true
+    return
   }
   await until('retained Session ready', `window.recoveryProof?.ready&&Boolean(document.querySelector('[data-focus-open-placeless]'))`)
   await shot('exited-placeless-wide.png')

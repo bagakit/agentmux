@@ -954,6 +954,8 @@ function Scene() {
     prepareFocusState: () => {
       catalog.agentPresentation![1]!.stateMark = 'unknown'
       catalog.agentPresentation![1]!.stateLabel = 'Activity not confirmed'
+      const completed = catalog.agentPresentation!.find(row => row.agentSessionId === result.agentSessionId)!
+      Object.assign(completed, { group: 'results', state: 'done', stateMark: 'results', stateLabel: 'Result', recovery: 'pending' })
     },
     prepareDirectoryNotices: () => {
       const reason = '部分项目资料读取未完成。已知的项目和对话仍可继续使用，可重新读取目录。\n[SOURCE_UNAVAILABLE] Host=host-original; Space=other-space; request=directory-original-read. 完整技术原因保留在同一对象。'

@@ -14,6 +14,8 @@ import { WorkspaceAgentsTool } from '../src/renderer/src/components/SurfaceToolD
 import { readAgentPresentation } from '../src/renderer/src/lib/mobile-presentation'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { focusMatchesState } from '../src/renderer/src/lib/focus-filters'
+import { FocusContextRow } from '../src/renderer/src/components/FocusContextRow'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -72,10 +74,10 @@ it('lets a same-Run authoritative interruption replace pending provenance despit
   expect(useAppStore.getState().recoveryCandidates).toBe(candidates)
   expect(useAppStore.getState().sessions[0]!.interruptionReason).toBeUndefined()
   expect(columns()).toEqual({ missing: 'idle' })
-  expect(select(useAppStore.getState()).contexts[0]!.stateLabel).toBe('Interrupted')
+  expect(select(useAppStore.getState()).contexts[0]).toMatchObject({ stateLabel: 'Activity not confirmed', recovery: 'unconfirmed' })
   expect(container.querySelector('[aria-label="Disconnected projects"]')).toBeNull()
-  expect(row()!.textContent).toContain('Run interrupted')
-  expect(row()!.querySelector('[data-focus-state-icon="interrupted"]')).not.toBeNull()
+  expect(row()!.getAttribute('aria-label')).toContain('Recovery unconfirmed')
+  expect(container.querySelector('[data-recovery="unconfirmed"]')?.getAttribute('title')).toContain('was interrupted')
 })
 it('does not let a wrong Host, old Run or older process observation clear the retained projection', async () => {
   await render(); const original = useAppStore.getState().sessions[0]
@@ -94,7 +96,7 @@ it('uses a canonical snapshot to replace the placeholder and invalidates the ori
   await act(async () => useAppStore.setState(state => reduceAgentMembershipSnapshot(state, {
     sessions: [confirmed], timelines: { missing: { agentSessionId: 'missing', revision: 1, items: [] } }, recoveryCandidates: []
   })))
-  expect(select(useAppStore.getState()).contexts[0]!.stateLabel).toBe('Interrupted')
+  expect(select(useAppStore.getState()).contexts[0]).toMatchObject({ stateLabel: 'Activity not confirmed', recovery: 'unconfirmed' })
   expect(columns()).toEqual({ missing: 'idle' })
 })
 it('keeps real running connection loss visible, confirmed interrupted tasks visible and recovery errors in Attention', async () => {
@@ -137,8 +139,8 @@ it('never treats stale starting, working or done facts and an old complete respo
   for (const session of sessions) {
     expect(columns()[session.id]).toBe('idle')
     const card=row(session.id)!
-    expect(card.textContent).toContain(session.runUnobserved ? 'Run not observed' : 'Run interrupted')
-    expect(card.querySelector('[data-focus-state-icon="'+(session.runUnobserved ? 'unknown' : 'interrupted')+'"]')).not.toBeNull()
+    expect(card.getAttribute('aria-label')).toContain(session.runUnobserved ? 'Run not observed' : 'Activity not confirmed')
+    expect(card.getAttribute('aria-label')).toContain('Recovery unconfirmed')
     expect(card.querySelector('.focus-context__recap')).toBeNull()
   }
 })
@@ -170,4 +172,37 @@ it('closing the original Tab with Keep Session and then stopping its Run does no
   expect(columns()).toEqual({missing:'idle'});expect(row()).not.toBeNull()
   expect(useAppStore.getState().agentFocus.execution.sessionId).toBe('missing')
   expect(useAppStore.getState().agentComposerDrafts.missing).toBe('Keep my original unsent draft')
+})
+
+
+it.each(['card', 'list'] as const)('keeps the original Result and a separate pending-resume mark in the %s', async layout => {
+  const target = composerSession('result-pending'), observedAt = Date.now() - 60_000
+  const continuation = {
+    operationId: 'startup-pending', agentSessionId: target.control.agentSessionId, previousRun: target.control.run,
+    kind: 'pending', reason: 'idle-window-expired',
+    trigger: 'startup', admittedAt: observedAt, observedAt, rechecks: 0,
+    evidence: { kind: 'run-ended', state: 'interrupted', observedAt },
+    policy: { retryMaxAttempts: 0 }
+  } as unknown as NonNullable<typeof target.continuity>
+  const session = { ...target, processState: 'interrupted' as const,
+    status: { state: 'disconnected' as const, source: 'run-process' as const, observedAt, detail: 'The Runtime restarted and interrupted this Run.' },
+    semanticStatus: { state: 'done' as const, source: 'native-transcript' as const, observedAt }, continuity: continuation }
+  const timeline = {
+    agentSessionId: target.control.agentSessionId, sourceHostId: target.control.hostId, updatedAt: observedAt, revision: 1,
+    items: [{ id: 'result', agentSessionId: target.id, kind: 'assistant_message', status: 'complete', source: 'native-hook',
+      title: 'Original result', content: 'The original result is still here.', createdAt: observedAt, updatedAt: observedAt }]
+  } as const
+  const state = { ...useAppStore.getState(), sessions: [session], timelines: { [target.id]: timeline } }
+  const project = createFocusProjectionSelector()
+  const choose = vi.fn()
+  const context = project(state).contexts[0]!
+  expect(context).toMatchObject({ bucket: 'results', stateLabel: 'Result', recovery: 'pending' })
+  expect(focusMatchesState(context, ['recovery'])).toBe(true)
+  await act(async () => root.render(<FocusContextRow context={context} selected={false} onSelect={choose} list={layout === 'list'} />))
+  expect(container.querySelector('[data-focus-state-icon="results"]')).not.toBeNull()
+  expect(container.querySelector('[data-recovery="pending"]')?.textContent).toBe('Pending resume')
+  await act(async () => container.querySelector<HTMLButtonElement>(layout === 'list' ? 'button[data-session-id]' : '.focus-context__recovery-route')?.click())
+  expect(choose).toHaveBeenCalledWith(target.id, expect.anything())
+  const updated = project({ ...state, sessions: [{ ...session, continuity: { ...continuation, kind: 'starting' } }] }).contexts[0]!
+  expect(updated).toMatchObject({ bucket: 'results', stateLabel: 'Result', recovery: 'restoring' })
 })

@@ -9,6 +9,10 @@ import { join, relative, resolve } from 'node:path'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 
 assert.equal(process.argv[2], '--evidence'); assert.ok(process.argv[3])
+const resumeMarks = process.argv[4] === '--resume-marks'
+assert.ok(process.argv.length === 4 || process.argv.length === 5 && resumeMarks)
+const expected = resumeMarks ? ['pending-resume-cards-wide.png','pending-resume-list-narrow.png']
+  : ['exited-placeless-wide.png','exited-close-wide.png','exited-stop-unconfirmed-narrow.png','unknown-stop-unconfirmed-narrow.png']
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop'), evidence = resolve(process.argv[3])
 const fixture = join(desktop, 'scripts/fixtures/focus-disconnected-recovery')
 const require = createRequire(join(desktop, 'package.json')), { build } = browserSourceBuild(createRequire(require.resolve('vite/package.json'))('esbuild'))
@@ -18,8 +22,7 @@ if (process.env.AGENTMUX_FOCUS_RECOVERY_SCENE_RECEIPT) {
   assert.equal(saved.capturedPass, true); assert.equal(saved.captureOnly, true); assert.equal(saved.userAppControlled, false)
   assert.equal(saved.actual?.passed, true); assert.equal(saved.cleanup?.removed, true); assert.deepEqual(saved.cleanup.remaining, [])
   assert.deepEqual(saved.parallelInputChanges, []); assert.deepEqual(saved.sourceAfter, saved.inputs)
-  assert.ok(Object.keys(saved.inputs).length > 0); assert.equal(saved.frames.length, 4)
-  const expected = ['exited-placeless-wide.png','exited-close-wide.png','exited-stop-unconfirmed-narrow.png','unknown-stop-unconfirmed-narrow.png']
+  assert.ok(Object.keys(saved.inputs).length > 0); assert.equal(saved.frames.length, expected.length)
   assert.deepEqual(saved.frames.map(frame => frame.file), expected)
   assert.match(saved.compiled.renderer, /^[a-f0-9]{64}$/); assert.match(saved.compiled.css, /^[a-f0-9]{64}$/)
   for (const [file, sha] of Object.entries(saved.inputs)) assert.equal(hash(await readFile(join(root,file))), sha, 'Original scene input: '+file)
@@ -69,15 +72,16 @@ try {
   await build({ entryPoints: [join(fixture, 'entry.mjs')], outfile: join(out, 'app.js'), bundle: true, platform: 'browser', format: 'esm',
     target: 'es2022', jsx: 'automatic', plugins: [sources], logLevel: 'silent',
     alias: { react: join(desktop,'node_modules/react'), 'react-dom': join(desktop,'node_modules/react-dom'), 'react-dom/server': join(desktop,'node_modules/react-dom/server.browser.js') },
-    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.png':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file' } })
+    define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, loader: { '.png':'file','.jpg':'file','.avif':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file' } })
   const html = join(out, 'index.html'); await writeFile(html, '<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="app.css"><style>html,body,#root{height:100%;margin:0}body{background:var(--bg-1)}</style><div id="root"></div><script type="module" src="app.js"></script></html>')
   receipt.inputs = Object.fromEntries([...inputs].map(([path, sha]) => [relative(root,path),sha]))
   for (const file of ['GlobalFocusSurface.tsx','SessionStop.tsx','FocusContextMenu.tsx','AgentMenuContent.tsx','ConfirmationDialog.tsx','store.ts']) assert.ok([...inputs.keys()].some(path => path.endsWith('/'+file)), file)
   receipt.compiled = { renderer: hash(await readFile(join(out,'app.js'))), css: hash(await readFile(join(out,'app.css'))) }
   const env = { ...process.env, AGENTMUX_DESKTOP_USER_DATA: join(privateRoot,'user-data'), AGENTMUX_RUNTIME_DIRECTORY: join(privateRoot,'runtime'), AGENTMUX_STATE_DIRECTORY: join(privateRoot,'state') }; delete env.ELECTRON_RUN_AS_NODE
-  receipt.process = await runProbeProcess(require('electron'), [join(fixture,'main.cjs'),html,privateRoot,evidence], { temporaryRoot: privateRoot, cwd: root, env, timeoutMs: 60000, onLine: line => logs.push(line) })
+  receipt.process = await runProbeProcess(require('electron'), [join(fixture,'main.cjs'),html,privateRoot,evidence,resumeMarks ? 'resume-marks' : 'stop'], { temporaryRoot: privateRoot, cwd: root, env, timeoutMs: 60000, onLine: line => logs.push(line) })
   receipt.actual = JSON.parse(await readFile(join(evidence,'actual.json'),'utf8'))
-  assert.equal(receipt.process.exitCode, 0, receipt.actual.failure?.message); assert.equal(receipt.actual.passed, true); assert.equal(receipt.actual.frames.length, 4)
+  assert.equal(receipt.process.exitCode, 0, receipt.actual.failure?.message); assert.equal(receipt.actual.passed, true); assert.equal(receipt.actual.frames.length, expected.length)
+  assert.deepEqual(receipt.actual.frames.map(frame => frame.file), expected)
   receipt.frames = await Promise.all(receipt.actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence,frame.file))) })))
   receipt.sourceAfter = Object.fromEntries(await Promise.all([...inputs].map(async ([path]) => [relative(root,path),hash(await readFile(path))])))
   receipt.parallelInputChanges = Object.keys(receipt.inputs).filter(path => receipt.sourceAfter[path] !== receipt.inputs[path])

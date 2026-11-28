@@ -14,6 +14,7 @@ import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { createHostSpatialPresentation } from '../src/spatial-presentation'
+import { MobileAgentRowContent } from '../../mobile/src/navigation/MobileAgentRow'
 import { MobileSpatialNavigation } from '../../mobile/src/navigation/MobileSpatialNavigation'
 import { useMobileAttentionCatalog } from '../../mobile/src/navigation/use-mobile-attention-catalog'
 import { executeSpatialControl } from '../../desktop/src/renderer/src/lib/space-agent-control'
@@ -21,6 +22,7 @@ import { readAgentPresentation } from '../../desktop/src/renderer/src/lib/mobile
 import { ClientUiProvider } from '@agentmux/client-ui/platform'
 import { createBrowserPlatform } from '../../mobile/src/platform/browser'
 import { mount, mounted, deferred } from '../../mobile/test/conversation-fixture'
+import { normalizeAgentContinuityPolicy } from '../../../packages/core/src/agent-session-recovery/continuity-contract'
 import type { AgentMuxSpatialGraph } from '../../../packages/core/src/spatial-graph'
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }; for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
@@ -73,6 +75,37 @@ it.each([1, 12])('status RPC and original scoped full reading retain their disti
   expect(full.catalog.agentPresentation).toMatchObject([{ agentSessionId: 'selected', recap: { text: 'ORIGINAL SELECTED ANSWER' } }])
   expect(h.timeline.mock.calls.map(([id]) => id), 'Unrelated Sessions never enlarge selected content history').toEqual(['selected'])
   await facts({ case: 'status-and-scoped-full', unrelated: extra, statusRows: light.catalog.agentPresentation!.length, statusTimeline: 0, fullTimelineIds: h.timeline.mock.calls.map(([id]) => id) })
+})
+
+it('the scoped public presentation keeps recorded Results and reports pending resume independently', async () => {
+  const h = await fixture(12)
+  const held = (await h.f.store.readMetadata('selected'))!
+  const observedAt = Date.now(), turnAt = observedAt - 1000
+  const continuity = {
+    operationId: 'selected-startup-pending', agentSessionId: held.agentSessionId,
+    kind: 'pending', reason: 'idle-window-expired', trigger: 'startup', previousRun: held.run,
+    admittedAt: observedAt, observedAt, rechecks: 0, policy: normalizeAgentContinuityPolicy(),
+    evidence: { kind: 'run-ended', state: 'interrupted', observedAt }
+  } as const
+  await h.f.store.compareAndSwap(held, { ...held, updatedAt: observedAt, continuity,
+    semanticStatus: { state: 'done', source: 'native-transcript', stateEnteredAt: turnAt, observedAt: turnAt },
+    continuityOperations: { [continuity.operationId]: continuity } })
+  h.f.inner.kernel.status.mockImplementation(async (runId: string) => ({
+    ...h.f.run(runId), ...(runId === held.run.runId ? { state: { type: 'interrupted', reason: 'daemon_restart' }, pid: null } : {})
+  }))
+  const target = { tabId: 'tab-selected' }
+  const light = await h.rpc.call('space.inspect', { target, presentation: 'status' })
+  expect(light.catalog.agentPresentation).toMatchObject([{ agentSessionId: 'selected', stateLabel: 'Idle', recovery: 'pending', recap: null }])
+  expect(h.timeline).not.toHaveBeenCalled()
+  const full = await h.rpc.call('space.inspect', { target, presentation: true })
+  expect(full.catalog.agentPresentation).toMatchObject([{ agentSessionId: 'selected', group: 'results', stateMark: 'results',
+    stateLabel: 'Result', recovery: 'pending', recap: { text: 'ORIGINAL SELECTED ANSWER' } }])
+  expect(h.timeline.mock.calls.map(([id]) => id)).toEqual(['selected'])
+  const row = await mount(<ClientUiProvider platform={createBrowserPlatform()}>
+    <MobileAgentRowContent title="Original selected" presentation={full.catalog.agentPresentation![0]} />
+  </ClientUiProvider>)
+  expect(row.element.querySelector('[data-focus-state-icon="results"]')).not.toBeNull()
+  expect(row.element.textContent).toContain('待恢复')
 })
 
 it('status Survey composition reaches the original Renderer callback without reviving the cached full Focus history projection', async () => {
