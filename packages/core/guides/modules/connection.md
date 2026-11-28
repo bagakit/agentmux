@@ -75,6 +75,23 @@ HTTP200 does not establish business success. Sanitization is explicit in respons
 Unsupported/too-large/unreadable bodies stay unavailable rather than fabricated empty success.
 No credentials enter Agent argv/env or native API results.
 
+### Read an original message image
+
+If the bound identity reports `api.messageImageRead: true`, use
+`amux connection api image --input FILE|- --output IMAGE_FILE`. Pass
+`{identity:{bindingId,bindingRevision,connectionId,connectionRevision},messageId,resourceId,threadId?,maxBytes?}`.
+Use the native record's message ID and image resource ID from `channelQuote` or an authorized
+native detail from the same conversation. Preserve its thread ID when available. The adapter
+checks the original message and its image reference before reading the bytes. It supports
+standalone images and images embedded in supported rich text. An older message may be read by
+its exact native identity without changing the retained quote's range or coverage.
+
+The image result includes a byte digest, size, MIME and dimensions. With `--output` you can
+open the new private local file using your image tool. Without it the result carries base64.
+An unavailable result names the failed phase and carries no bytes. HTTP 200 alone, an image
+key, and a successful write to disk each say different things about what the Agent has seen.
+Use the original input/upload or explicit share capabilities for separately authorized delivery.
+
 A third-party CLI can represent this identity only through an explicit integration with the
 same bound-identity owner. Arbitrary CLI credential inheritance is not provided. Use the native
 request entry for supported operations; report an exact format or permission gap when needed,

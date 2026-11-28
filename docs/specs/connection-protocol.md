@@ -155,11 +155,12 @@ Core 不构造平台 adapter，也不保存凭据。宿主通过 `AgentMuxRpcSer
 
 ## 原生 API
 
-方法：`connection.api.identities`、`connection.api.request`、`connection.api.inspect`。合同：[connection-api-contract](../../packages/core/src/connection-api-contract.ts)。行为要求见[绑定身份与原生 OpenAPI](../design/behavior/conversation-channels.md#绑定身份与原生-openapi)。
+方法：`connection.api.identities`、`connection.api.request`、`connection.api.inspect`、`connection.api.image`。合同：[connection-api-contract](../../packages/core/src/connection-api-contract.ts)。行为要求见[绑定身份与原生 OpenAPI](../design/behavior/conversation-channels.md#绑定身份与原生-openapi)。
 
 - `identities` 列出某个 Session 可用的绑定身份（Binding 与 Connection 修订、应用、外部会话）及 adapter 声明的请求、响应格式和文档地址，不返回凭据。
 - `request` 以选定身份调用平台原生 API：`method`、相对路径、`query`、JSON `body` 或 multipart `files`（文件以 base64 随请求传入，不读取执行 Host 上的路径）。平台 origin 与认证由 adapter 负责。回执只记录方法、路径和覆盖完整请求（含文件字节）的摘要，不保存正文。
 - 回执状态为 `responded`（带 HTTP 状态和响应体，可能已脱敏）或 `unknown`。HTTP 响应不代表平台业务操作成功。同一 `operationId` 只返回原结果，改动目标或正文时报冲突。
+- `image` 用于发现结果声明 `api.messageImageRead` 的身份。输入选择准确 binding/connection 修订、原消息与资源 ID，可带原线程 ID 和字节预算（沿文件上传的 4 MiB 上限）。只读返回回显准确资源和 `read` 字节及 SHA-256 版本，或 `unavailable` 及失败阶段。二进制不进入通用 API 回执或消息引用 journal。CLI 的 `--output` 仅在本机发布新的私有文件。
 
 ## 管理认证、应用接入与资料
 
