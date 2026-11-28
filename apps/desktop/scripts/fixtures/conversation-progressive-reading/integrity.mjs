@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { integrityCode, integrityNativeId, integrityNativePayload, integrityNativeTime, integrityTailTime } from './scene.mjs'
+import { integrityCode, integrityNativeCallId, integrityNativeCallPayload, integrityNativeId, integrityNativePayload, integrityNativeTime, integrityTailTime } from './scene.mjs'
 import { fixtureEpoch } from '../../../../../test/fixture-values.mjs'
 import { focusReadingRuler, rulerFractionAt, rulerSelection, rulerTrack, visibleRulerOriginal } from './integrity-ruler.mjs'
 
@@ -8,9 +8,22 @@ const refreshedPayload = 'integrity captured updated original payload'
 export const integrityCapturedId = 'integrity-captured-tool'
 const beforeCapturedId = 'integrity-captured-before', afterCapturedId = 'integrity-captured-after'
 const integrityRecordedAt = fixtureEpoch(1, 102)
-export function updateIntegrityCaptured(store, agentSessionId) {
-  return store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: integrityCapturedId,
+const versionOperation = 'integrity-original-inspection', versionEvidenceId = `device-operation:${versionOperation}`
+export async function updateIntegrityCaptured(store, core, agentSessionId) {
+  const commit = await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: integrityCapturedId,
     updatedAt: integrityRecordedAt + 2, toolOutput: refreshedPayload })
+  assert.equal(commit.changed, true, 'The original FileStore commits a new revision of the captured tool')
+  // FileStore writes do not publish a Client invalidation on their own. Record
+  // the completed inspection through the original same-source SDK producer.
+  const device = { hostId: 'local', deviceId: 'reading-integrity-device', name: 'Private Desktop reading proof' }
+  await core.recordDeviceOperation(agentSessionId, versionOperation, 'agent.conversation.inspect', device, 'confirmed')
+  const evidence = await store.readCapturedHistory(agentSessionId, { recordId: versionEvidenceId, limit: 1 })
+  assert.equal(evidence.records.length, 1)
+  const [record] = evidence.records
+  assert.equal(record.item.id, versionEvidenceId)
+  assert.deepEqual(record.item.sourceDevice, device)
+  assert.ok(record.sequence > commit.position.sequence, 'The same-source evidence follows the exact captured update')
+  return { updated: commit.position, evidence: { recordId: record.item.id, sequence: record.sequence, revision: record.revision } }
 }
 export function integrityCaptured(agentSessionId) {
   const message = (id, content, at) => ({ id, agentSessionId, kind: 'user_message', status: 'complete', source: 'user',
@@ -24,9 +37,11 @@ export function integrityCaptured(agentSessionId) {
 
 export function integrityReadReceipt(page) {
   const groups = page.items.flatMap(entry => entry.kind === 'group' ? [entry.group] : [])
-  const records = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
-    .filter(record => record.reference?.source.recordId === integrityCapturedId || record.reference?.source.recordId === integrityNativeId)
-    .map(({ reference, revision, original }) => ({ reference, revision, kind: original.kind }))
+  const targets = new Set([integrityCapturedId, integrityNativeCallId, integrityNativeId, versionEvidenceId])
+  const records = page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records
+    .filter(record => targets.has(record.reference?.source.recordId))
+    .map(({ reference, revision, original }) => ({ reference, revision, kind: original.kind,
+      invocations: entry.item.event.relations.filter(relation => relation.kind === 'invocation-member').map(relation => relation.invocation) })) : [])
   return { groups, records }
 }
 
@@ -34,7 +49,7 @@ export function integrityReadReceipt(page) {
  * input. DOM access observes the real result and prepares focus, not handlers. */
 export async function exerciseIntegrity({ read, click, shot, until, native, append, appendRow, phase, updateCaptured }) {
   const result = { nativeInputs: [], query: null, navigation: [], captured: null, follow: null }
-  const payload = phase === 'restore' ? refreshedPayload : integrityPayload
+  const payload = integrityPayload
   const locate = selector => `document.querySelector(${JSON.stringify(selector)})`
   const ready = (expression, label) => until(() => read(expression), label ?? expression)
   // The production reader pins this existing content-end sentinel. Physical
@@ -250,6 +265,7 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
     const [nativeIssued] = nativeParent
     const nativeGroup = `[data-conversation-process-group=${JSON.stringify(nativeIssued.id)}]`
     const nativeHead = locate(nativeGroup + ' .wf-head'), nativeStep = locate(nativeGroup + ` [data-deferred-process-id=${JSON.stringify(integrityNativeId)}]`)
+    const nativeCall = locate(nativeGroup + ` [data-deferred-process-id=${JSON.stringify(integrityNativeCallId)}]`)
     const nativeToggle = `${nativeStep}?.querySelector(':scope > button')`
     const nativeSessionId = await read('readingProof.ids.nativeSessionId')
     const nativeReference = { hostId: 'local', agentSessionId: reference.agentSessionId,
@@ -261,6 +277,8 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
     const nativeOpen = (await requests()).length
     await click(nativeHead)
     await ready(`${nativeToggle}?.getAttribute('aria-expanded') === 'false'`, 'The native child has the exact original header, still closed')
+    assert.equal(await read(`${nativeToggle}.hidden && ${nativeCall}.querySelector(':scope > button').checkVisibility()`), true,
+      'The normal native result shares its visible invocation control with the original call')
     const nativeHeader = await read(`readingProof.reads.findLast(read => read.input.cursor === ${JSON.stringify(nativeIssued.read)} && read.window.complete)`)
     assert.deepEqual(nativeHeader.window.group, { id: nativeIssued.id, revision: nativeIssued.revision, count: nativeIssued.count, offset: 0 })
     assert.equal(nativeHeader.input.processDetails, 'deferred')
@@ -268,13 +286,22 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
     assert.ok(nativeRecord)
     assert.deepEqual(nativeRecord.reference, nativeReference)
     assert.equal(nativeRecord.kind, 'deferred')
+    const [nativeCallRecord] = nativeHeader.integrity.records.filter(record => record.reference.source.recordId === integrityNativeCallId)
+    assert.deepEqual(nativeCallRecord.reference, { ...nativeReference, source: { ...nativeReference.source, recordId: integrityNativeCallId } })
+    assert.equal(nativeCallRecord.kind, 'deferred')
+    assert.equal(nativeRecord.invocations.length, 1)
+    assert.deepEqual(nativeCallRecord.invocations, nativeRecord.invocations)
     assert.deepEqual((await requests()).slice(nativeOpen), [request(nativeHeader.input)])
-    const nativeView = visibleRulerOriginal(nativeStep, nativeSource, integrityNativePayload)
+    const nativeView = visibleRulerOriginal(nativeStep, nativeSource, integrityNativePayload, true)
     const calibration = await selectAfterCaptured()
     const fraction = rulerFractionAt(nativeAt, { at: integrityRecordedAt + 1, fraction: calibration.afterTick.fraction },
       { at: Date.parse(integrityTailTime), fraction: calibration.tail.fraction })
     const firstPointer = await click(rulerTrack, fraction)
     const firstNativePosition = await ready(nativeView, 'The trusted ruler pointer reads the original of the accepted native header')
+    assert.equal(firstNativePosition.controlId, integrityNativeCallId)
+    const callBody = `${nativeCall}.querySelector(':scope > .wf-native-process__body')`
+    assert.equal(await read(`${callBody}.hidden && !${callBody}.textContent.includes(${JSON.stringify(integrityNativeCallPayload)})`), true,
+      'Reading a result does not load its adjacent call body')
     const nativeOriginal = await read(`readingProof.reads.findLast(read => read.window.anchor?.record.source.recordId === ${JSON.stringify(integrityNativeId)})`)
     assert.deepEqual(nativeOriginal.input.anchor, { record: nativeReference, revision: nativeRecord.revision, frontier: nativeHeader.window.checkpoint })
     assert.deepEqual(nativeOriginal.window.anchor, nativeOriginal.input.anchor)
@@ -286,25 +313,35 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
       'Closing only the parent keeps the original native step open inside the hidden group')
     const pointer = await click(rulerTrack, fraction)
     const nativePosition = await ready(nativeView, 'The trusted ruler pointer reveals the exact previously read native step')
+    assert.equal(nativePosition.controlId, integrityNativeCallId)
+    assert.equal(await read(`${callBody}.hidden && !${callBody}.textContent.includes(${JSON.stringify(integrityNativeCallPayload)})`), true)
     assert.equal(await read(`${nativeStep}===integrityNativeOriginal&&${nativeStep}.querySelector('.wf-native-process__body')===integrityNativeBody`), true)
     assert.deepEqual((await requests()).slice(nativeOpen), [request(nativeHeader.input), request(nativeOriginal.input)], 'The native ruler consumes just the previously accepted group and exact original')
     result.nativeRuler = { group: nativeHeader.window.group, anchor: nativeOriginal.window.anchor, nativeRelease, calibration, fraction,
       firstPointer, firstNativePosition, pointer, nativePosition }
     await shot('ruler-native')
 
-    if (phase === 'seed') {
+    if (phase === 'restore') {
       const oldCount = (await rulerSelection(read)).count
       const oldGroupRelease = await read(`readingProof.events.some(event => event.type === 'view-released' && event.detail.result.viewId === ${JSON.stringify(header.window.id)})`)
       assert.equal(oldGroupRelease, false, 'Folding keeps the accepted group child available')
-      await updateCaptured()
+      const beforeVersion = await read('readingProof.consumer()?.accepted')
+      const write = await updateCaptured()
       const newParent = await ready(`(() => {
         const accepted = readingProof.consumer()?.accepted;
+        if (accepted?.id !== ${JSON.stringify(beforeVersion.id)} || accepted.revision <= ${beforeVersion.revision} ||
+            !accepted.checkpoint.frontier.cuts.some(cut => cut.kind === 'captured' && cut.sequence >= ${write.evidence.sequence})) return null;
         const response = readingProof.reads.findLast(read => read.window.id === accepted?.id && read.window.revision <= accepted.revision &&
+          read.method === 'readConversationChanges' && read.input.source?.kind === 'captured' &&
           read.integrity.groups.some(group => group.id === ${JSON.stringify(issued.id)} && group.revision !== ${JSON.stringify(issued.revision)}));
         const group = response?.integrity.groups.find(group => group.id === ${JSON.stringify(issued.id)});
-        return group && { group, accepted };
+        const evidence = readingProof.reads.flatMap(read => read.window.id === accepted?.id && read.window.revision <= accepted.revision ? read.integrity.records : [])
+          .find(record => record.reference.source.recordId === ${JSON.stringify(versionEvidenceId)} && record.revision === ${JSON.stringify(write.evidence.revision)});
+        return group && evidence && { group, accepted, evidence };
       })()`, 'The same accepted parent publishes the revised captured group')
-      await ready(`Number(${rulerTrack}.getAttribute('aria-valuemax')) === ${oldCount - 1}`, 'The changed parent withdraws the old captured point')
+      const evidenceSource = JSON.stringify([reference.agentSessionId, 'captured', versionEvidenceId])
+      await ready(`${locate(`.log-turn[data-message-source-key=${JSON.stringify(evidenceSource)}]`)}?.isConnected &&
+        Number(${rulerTrack}.getAttribute('aria-valuemax')) === ${oldCount}`, 'The captured observation adds one record while the changed group withdraws one old point')
       assert.equal(await read(`${stepNode}===integrityCapturedOriginal && integrityCapturedBody.textContent.includes(${JSON.stringify(payload)})`), true,
         'The original group keeps its old body until explicit refresh')
       const refresh = `[...${locate(group)}.querySelectorAll('button')].find(button => button.textContent === '读取更新后的步骤')`
@@ -315,8 +352,9 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
       assert.equal(newHeader.integrity.records.length, 1)
       assert.deepEqual(newHeader.integrity.records[0].reference, reference)
       assert.notEqual(newHeader.integrity.records[0].revision, header.integrity.records[0].revision)
+      assert.equal(newHeader.integrity.records[0].revision, write.updated.revision)
       const groupRelease = await released(header.window.id)
-      await ready(`${stepNode}?.isConnected && Number(${rulerTrack}.getAttribute('aria-valuemax')) === ${oldCount}`, 'The accepted new headers return the point to the time ruler')
+      await ready(`${stepNode}?.isConnected && Number(${rulerTrack}.getAttribute('aria-valuemax')) === ${oldCount + 1}`, 'The accepted new headers return the point to the time ruler')
       if (await read(`${toggle}.getAttribute('aria-expanded')`) === 'false') await click(toggle)
       await ready(`${stepNode}.querySelector('.wf-native-process__body').textContent.includes(${JSON.stringify(refreshedPayload)})`, 'The updated step displays its new original body')
       const nextOriginal = await read(`readingProof.reads.findLast(read => read.window.anchor?.record.source.recordId === ${JSON.stringify(integrityCapturedId)})`)
@@ -324,7 +362,8 @@ export async function exerciseIntegrity({ read, click, shot, until, native, appe
       assert.deepEqual(nextOriginal.input.anchor, nextOriginal.window.anchor)
       const nextRelease = await released(nextOriginal.window.id)
       assert.deepEqual(await read(`readingProof.consumer()?.accepted`), newParent.accepted, 'Releasing group and detail children leaves the accepted parent in place')
-      result.rulerVersion = { previous: header.window.group, current: newHeader.window.group, groupRelease, anchor: nextOriginal.window.anchor, nextRelease }
+      result.rulerVersion = { write, evidence: newParent.evidence, previous: header.window.group, current: newHeader.window.group,
+        groupRelease, anchor: nextOriginal.window.anchor, nextRelease }
     }
     const beforeReturn = await read(`({ ...${tailGeometry}, eventIndex: readingProof.events.length })`)
     const wheel = await read(`(()=>{const f=document.querySelector('.activity-feed'),r=f.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,deltaY:-f.clientHeight}})()`)

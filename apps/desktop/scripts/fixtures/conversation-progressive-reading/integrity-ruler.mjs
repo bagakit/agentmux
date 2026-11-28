@@ -31,18 +31,22 @@ export function rulerFractionAt(at, first, second) {
   return fraction
 }
 
-export function visibleRulerOriginal(step, sourceKey, payload) {
+export function visibleRulerOriginal(step, sourceKey, payload, grouped = false) {
   return `(() => {
     const node = ${step}, feed = document.querySelector('.activity-feed');
     if (!node?.isConnected || node.dataset.messageSourceKey !== ${JSON.stringify(sourceKey)} ||
         node.closest('[hidden], [inert]') || !node.closest('[data-conversation-process-group]')?.querySelector('.wf-head[aria-expanded="true"]')) return null;
-    const head = node.querySelector(':scope > button[aria-expanded="true"]'), body = node.querySelector('.wf-native-process__body');
-    if (!head?.checkVisibility() || !body?.checkVisibility() || !body.textContent.includes(${JSON.stringify(payload)})) return null;
-    const v = feed.getBoundingClientRect(), h = head.getBoundingClientRect(), b = body.getBoundingClientRect();
+    const control = node.querySelector(':scope > button'), body = node.querySelector(':scope > .wf-native-process__body');
+    if (!control?.matches('[aria-expanded="true"]') || !body?.checkVisibility() || !body.textContent.includes(${JSON.stringify(payload)})) return null;
+    const shared = ${grouped} ? [...node.closest('[data-conversation-process-group]').querySelectorAll('button[data-observation-step-id][aria-expanded="true"]')].find(button =>
+      button.checkVisibility() && button.getAttribute('aria-controls')?.split(' ').includes(body.id)) : null;
+    if (${grouped} ? control.checkVisibility() || !shared : !control.checkVisibility()) return null;
+    const v = feed.getBoundingClientRect(), h = (shared ?? control).getBoundingClientRect(), b = body.getBoundingClientRect();
     const top = Math.max(v.top, feed.querySelector('.activity-ruler').getBoundingClientRect().bottom);
     const current = feed.querySelector('.activity-feed__jump');
     const bottom = current?.checkVisibility() ? Math.min(v.bottom, current.getBoundingClientRect().top) : v.bottom;
-    return h.height > 0 && h.top >= top - 2 && h.bottom < bottom && b.height > 0 && b.top < bottom
-      ? { sourceKey: node.dataset.messageSourceKey, top, bottom, stepTop: h.top, stepBottom: h.bottom, bodyTop: b.top } : null;
+    return h.height > 0 && (${grouped} || h.top >= top - 2 && h.bottom < bottom) && b.height > 0 && b.top >= top - 2 && b.top < bottom
+      ? { sourceKey: node.dataset.messageSourceKey, controlId: (shared ?? control).dataset.observationStepId,
+        top, bottom, stepTop: h.top, stepBottom: h.bottom, bodyTop: b.top } : null;
   })()`
 }

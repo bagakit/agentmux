@@ -489,7 +489,7 @@ app.whenReady().then(async () => {
     else if (scene === 'surfaces') result.surfaces = await exerciseSurfaces({ read, click, shot, until, copies,
       resize: async (width: number) => { win.setContentSize(width, win.getContentSize()[1]); await ready(`innerWidth === ${width}`) } })
     else if (scene === 'integrity') result.integrity = await exerciseIntegrity({ read, click, shot, until, append, appendRow, phase,
-      updateCaptured: () => updateIntegrityCaptured(store, result.ids.sessionId),
+      updateCaptured: () => updateIntegrityCaptured(store, core, result.ids.sessionId),
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
     else {
     for (let n = 0; n < 8; n++) {

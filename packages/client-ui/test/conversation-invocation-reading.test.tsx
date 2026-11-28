@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { consumeConversationWindowPage, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session'
+import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening'
 import { projectConversationWindow } from '../src/lib/conversation-records'
 import { conversationMessageSourceKey } from '../src/lib/conversation-message-location'
 import { readConversationProcessDetail } from '../src/lib/read-conversation-process-detail'
@@ -46,8 +47,10 @@ async function fixture(options: { correlated?: boolean; subject?: 'main' | 'chil
   await captured(options.correlated ?? true)
   const read = async (deferred = false) => {
     let pending: ConversationWindowAssembly | undefined, cursor: string | undefined
+    const input = { ...ref, limit: 100, ...(deferred ? { processDetails: 'deferred' as const } : {}) }
     for (;;) {
-      const page = await f.client.readAgentConversation({ ...ref, limit: 100, ...(deferred ? { processDetails: 'deferred' } : {}), ...(cursor ? { cursor } : {}) })
+      const page = cursor ? await f.client.readAgentConversation({ ...input, cursor })
+        : await settledConversationOpening(request => f.client.readAgentConversation(request), input)
       const value = consumeConversationWindowPage(page, pending)
       if (value.kind === 'complete') return value.snapshot
       pending = value.pending; cursor = page.nextCursor!
