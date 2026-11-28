@@ -17,7 +17,7 @@ import { keepPmoTeamsTopicFloatingPreview, leavePmoTeamsTopicFloatingPreview, pi
   createPmoTeamsTopicTargetSelector, requestPmoTeamsTopicFloatingClose, requestPmoTeamsTopicFloatingOpen, PMO_FLOATING_TAB_SLOT_PREFIX,
   readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState, pmoTeamsTopicFloatingTargetTopicId,
   requestAgentConversationFloatingOpen, initializeMoteFloatingPreferences, moteFloatingPreferencesReady,
-  pmoTeamsTopicFloatingAgentIssue, resolvePmoTeamsTopicFloatingSize, editMoteInboxGroups, type PmoTeamsTopicFloatingSize,
+  pmoTeamsTopicFloatingAgentIssue, DEFAULT_MOTE_FLOATING_SIZE, resolvePmoTeamsTopicFloatingSize, editMoteInboxGroups, type PmoTeamsTopicFloatingSize,
   type PmoTeamsTopicFloatingState } from '../lib/pmo-teams-topic-floating'
 import { moteTargetStatusFact, usePmoTeamsTopicTarget } from '../lib/pmo-teams-topic-target'
 import { pmoFocusSessionId } from '../lib/agent-focus'
@@ -46,7 +46,7 @@ import { DesktopLinkedMoteRow, LinkMoteAction } from './DesktopLinkedMote'
 import { MoteArchiveNotice, useMoteArchiveAction } from './MoteArchiveNotice'
 import { primaryMoteHasBot } from '../lib/primary-mote-executor'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
-import { workbenchZoneUnplacedGroupId, workbenchProjectionLocationsMatchOwner, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
+import { workbenchProjectionSlotId, workbenchZoneUnplacedGroupId, workbenchProjectionLocationsMatchOwner, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import type { MoteWorkbenchProjectionResult } from '../lib/mote-workbench-projection'
 import { workbenchDisplayReferenceMatches } from '../lib/workbench-resource-display'
 import { spatialCatalog } from '../lib/space-agent-control'
@@ -583,6 +583,8 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     return panel?.matches(':popover-open') ? panel.querySelector<HTMLButtonElement>('[data-mote-topic-id="' + actionTopicId.current + '"]') ?? null : null
   }, [])
   const positionRef = useRef<(() => void) | undefined>(undefined)
+  const selectedHome = useAppStore(state => readingMote && state.mainSurface === 'workbench' &&
+    state.workbenchSpaceSelection?.tabId === target.tabId ? state.workbenchSpaceSelection : null)
   const geometryRevision = useRef(0)
   const availableSize = useRef<PmoTeamsTopicFloatingSize>({ width: 0, height: 0 })
   const drag = useRef<{ pointerId: number; handle: HTMLElement; x: number; y: number; left: number; bottom: number;
@@ -697,6 +699,11 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     if (!panel) return
     if (!visible) { if (panel.matches(':popover-open')) panel.hidePopover(); return }
     if (!anchor) return
+    const homeId = selectedHome?.tabId && selectedHome.groupId ? workbenchProjectionSlotId('workbench-tab-slot', {
+      displayWorkspaceId: selectedHome.workspaceId, groupId: selectedHome.groupId, tabId: selectedHome.tabId
+    }) : null
+    const home = homeId ? document.getElementById(homeId) : null
+    let notice: HTMLElement | null = null
     let revealFocus: Element | null = null
     if (!panel.matches(':popover-open')) {
       revealFocus = document.activeElement
@@ -715,8 +722,17 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
         const revision = geometryRevision.current
         try {
           const result = await computePosition(anchor, panel, { placement: 'top-start', strategy: 'fixed', middleware: [offset(6), shift({ padding: 8 }), size({ padding: 8,
-              apply({ availableWidth, availableHeight }) {
+              apply({ availableWidth, availableHeight, x, y, rects }) {
                 if (disposed) return
+                // A borrowed View leaves its recovery instructions in Space. Only clamp the
+                // current placement, so returning the View restores the user's preferred size.
+                if (notice && !notice.closest('[hidden], [inert]')) {
+                  const box = notice.getBoundingClientRect()
+                  const bottom = y + rects.floating.height
+                  if (box.height && x < box.right && x + rects.floating.width > box.left && box.bottom < bottom - 8) {
+                    availableHeight = Math.min(availableHeight, bottom - box.bottom - 8)
+                  }
+                }
                 availableSize.current = { width: availableWidth, height: availableHeight }
                 if (revision !== geometryRevision.current) return
                 const dimensions = resolvePmoTeamsTopicFloatingSize(drag.current?.size ?? floatingRef.current.size,
@@ -743,9 +759,20 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     const stop = autoUpdate(anchor, panel, position, { elementResize: false })
     const anchorResize = new ResizeObserver(position)
     anchorResize.observe(anchor)
-    return () => { disposed = true; stop(); anchorResize.disconnect(); if (pending !== null) cancelAnimationFrame(pending)
+    // The notice is a portal. Its DOM may arrive after the original slot or be replaced in place.
+    const bindNotice = () => {
+      const next = home?.querySelector<HTMLElement>(':scope > [data-workbench-borrowed-view-notice="mote"]') ?? null
+      if (next === notice) return
+      if (notice) anchorResize.unobserve(notice)
+      notice = next
+      if (notice) anchorResize.observe(notice)
+      position()
+    }
+    const placement = home ? new MutationObserver(bindNotice) : null
+    if (home) { placement?.observe(home, { childList: true }); bindNotice() }
+    return () => { disposed = true; stop(); placement?.disconnect(); anchorResize.disconnect(); if (pending !== null) cancelAnimationFrame(pending)
       if (positionRef.current === position) positionRef.current = undefined }
-  }, [visible, railMode, scratch, topics])
+  }, [visible, railMode, scratch, topics, selectedHome])
   useLayoutEffect(() => { positionRef.current?.() }, [floating.size?.width, floating.size?.height])
   useEffect(() => {
     if (!visible) return
@@ -996,7 +1023,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
         event.currentTarget.setPointerCapture(event.pointerId)
         drag.current = { pointerId: event.pointerId, handle: event.currentTarget, x: event.clientX, y: event.clientY, left: rect.left, bottom: rect.bottom,
           start: { width: rect.width, height: rect.height }, size: { width: rect.width, height: rect.height },
-          preferred: floatingRef.current.size ?? { width: rect.width, height: rect.height }, changedX: false, changedY: false,
+          preferred: floatingRef.current.size ?? DEFAULT_MOTE_FLOATING_SIZE, changedX: false, changedY: false,
           cursor: document.body.style.cursor, userSelect: document.body.style.userSelect }
         document.body.style.cursor = 'nesw-resize'; document.body.style.userSelect = 'none'; setResizing(true)
       }}
@@ -1019,7 +1046,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
         const dimensions = resolvePmoTeamsTopicFloatingSize({ width: rect.width + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0),
           height: rect.height + (event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0) }, availableSize.current, railMode, window.innerWidth)
         if (horizontal ? dimensions.width === rect.width : dimensions.height === rect.height) return
-        const preferred = floatingRef.current.size ?? rect
+        const preferred = floatingRef.current.size ?? DEFAULT_MOTE_FLOATING_SIZE
         setFloating({ size: { width: horizontal ? dimensions.width : preferred.width,
           height: horizontal ? preferred.height : dimensions.height } })
       }} /> : null}

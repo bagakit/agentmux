@@ -25,12 +25,13 @@ type FloatingOpenOptions = { targetTopicId?: string; targetTabId?: string; refer
 export const PMO_FLOATING_TAB_SLOT_PREFIX = 'mote-floating-tab-slot'
 
 export type PmoTeamsTopicFloatingSize = { width: number; height: number }
+export const DEFAULT_MOTE_FLOATING_SIZE = { width: 720, height: 520 } as const
 export function resolvePmoTeamsTopicFloatingSize(preferred: PmoTeamsTopicFloatingSize | undefined,
   available: PmoTeamsTopicFloatingSize, railMode: 'cards' | 'avatars', viewportWidth: number): PmoTeamsTopicFloatingSize {
   const rail = railMode === 'avatars' ? 56 : viewportWidth <= 560 ? 136 : 216
   const clamp = (value: number, minimum: number, maximum: number) => Math.min(Math.max(0, maximum), Math.max(minimum, value))
-  return { width: clamp(preferred?.width ?? 720, rail + 232, available.width),
-    height: clamp(preferred?.height ?? 520, 250, available.height) }
+  return { width: clamp(preferred?.width ?? DEFAULT_MOTE_FLOATING_SIZE.width, rail + 232, available.width),
+    height: clamp(preferred?.height ?? DEFAULT_MOTE_FLOATING_SIZE.height, 250, available.height) }
 }
 function sameSize(a: PmoTeamsTopicFloatingSize | undefined, b: PmoTeamsTopicFloatingSize | undefined): boolean {
   return a?.width === b?.width && a?.height === b?.height

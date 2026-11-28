@@ -1725,7 +1725,7 @@ const WorkbenchContentHost = memo(function WorkbenchContentHost({ workspaceId, t
           surface={tabProjection?.surface} returnSelection={tabProjection?.returnSelection} moteInputIntent={tabProjection?.moteInputIntent} moteContextKey={tabProjection?.moteContextKey}
           survey={tabProjection?.surface === 'survey'} controlsOpen={tabProjection?.controlsOpen ?? false}
           onBrowserControlConfirmation={onBrowserControlConfirmation}
-          homeNotice={tabProjection && showBorrowedNotice ? <div data-workbench-borrowed-view-notice>
+          homeNotice={tabProjection && showBorrowedNotice ? <div data-workbench-borrowed-view-notice={tabProjection.surface}>
             <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: {
               step: tabProjection.surface === 'focus' ? 'Selected View is in Focus' : tabProjection.surface === 'survey' ? 'Selected View is in Survey' : 'Selected View is in Mote',
               mode: tabProjection.surface === 'focus' || tabProjection.surface === 'survey'
