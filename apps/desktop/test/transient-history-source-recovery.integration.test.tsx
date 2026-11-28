@@ -379,7 +379,7 @@ it.each(['captured', 'native'] as const)('Activity keeps the first original sele
 })
 
 it('Activity returns from a historical record to the selected native latest while its captured opening remains held', async () => {
-  const resume = holdSourceOpening(), entered = holdSourceOpening()
+  const resume = holdSourceOpening(), deliverPreparation = holdSourceOpening()
   const { ActivityView } = await import('../src/renderer/src/components/ActivityView')
   let locate!: (request: ConversationRevealRequest | null) => void
   function Reader({ control }: { control: RetainedControl }) {
@@ -395,32 +395,60 @@ it('Activity returns from a historical record to the selected native latest whil
     await waitOriginal(() => expect(f.reading()).toMatchObject({ inFlight: false, dirty: false, watch: { bound: true } }))
     expect(f.host.querySelector('[data-native-record-id="original"]')).toBeNull()
     const record = { hostId: 'local', agentSessionId: f.control.agentSessionId, source: { kind: 'native' as const, ...f.source, recordId: 'original' } }
+    const inspect = vi.mocked(api.conversation.readAgentConversation), read = inspect.getMockImplementation()!
+    let preparationSignal: AbortSignal | undefined
+    inspect.mockImplementation(async (...args) => {
+      const [input, options] = args
+      const page = await read(...args)
+      if (input.background && input.retainLatest && !input.cursor && input.nativeSource?.nativeSessionId === f.source.nativeSessionId) {
+        // Hold delivery of the real background page after Core opened its sources.
+        // The captured opening measured below then belongs to the explicit return.
+        preparationSignal = options?.signal
+        await deliverPreparation.promise
+      }
+      return page
+    })
     await act(async () => locate({ generation: 1, record, signal: new AbortController().signal,
       sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source)!, isCurrent: () => true, present: () => true, complete() {} }))
     await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull(), { timeout: 25_000 })
     await waitOriginal(() => expect(f.host.querySelector('button[data-message-tool-control="jump-to-latest"]')).not.toBeNull())
+    await waitOriginal(() => expect(preparationSignal?.aborted).toBe(false))
     const prior = f.reading()!.accepted!
     const captured = f.store[readCapturedHistoryOpening].bind(f.store)
     const opening = vi.spyOn(f.store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
-      entered.resolve(); await resume.promise; return await captured(...args)
+      await resume.promise; return await captured(...args)
     })
     await f.append('actual-latest')
     const latest = f.host.querySelector<HTMLButtonElement>('button[data-message-tool-control="jump-to-latest"]')
     expect(latest).not.toBeNull()
+    const beforeReturn = inspect.mock.calls.length
+    const preparations = inspect.mock.calls.filter(([input]) => input.background && input.retainLatest && !input.cursor)
+    expect(preparations.map(([input]) => input)).toEqual([
+      expect.objectContaining({ hostId: 'local', agentSessionId: f.control.agentSessionId, nativeSource: f.source })
+    ])
     // Record location focuses the original message. Move focus to the return control
     // before activating it, as a keyboard reader would, so that message may leave.
     await act(async () => { latest!.focus(); latest!.click() })
-    await entered.promise
-    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="actual-latest"]')).not.toBeNull())
+    await waitOriginal(() => {
+      expect(preparationSignal?.aborted).toBe(true)
+      expect(opening).toHaveBeenCalledOnce()
+    })
+    await act(async () => deliverPreparation.resolve())
+    const latestRecord = () => f.host.querySelector('[data-native-record-id="actual-latest"]')
+    await waitOriginal(() => expect(latestRecord()).not.toBeNull())
+    const originalLatestNode = latestRecord()
     const first = f.reading()!.accepted!
     expect(first.id).not.toBe(prior.id)
     expect(first.scope.sources).toContainEqual({ kind: 'native', ...f.source })
-    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) =>
-      input.nativeSource?.nativeSessionId === f.source.nativeSessionId && !input.cursor)).toBe(true)
+    expect(first.scope.sources).not.toContainEqual(expect.objectContaining({ kind: 'captured', epoch: expect.any(String) }))
+    const explicitOpenings = inspect.mock.calls.slice(beforeReturn).map(([input]) => input)
+      .filter(input => !input.background && !input.cursor && !input.view)
+    expect(explicitOpenings).toEqual([expect.objectContaining({ hostId: 'local', agentSessionId: f.control.agentSessionId, nativeSource: f.source })])
     await act(async () => resume.resolve())
     await waitOriginal(() => expect(f.reading()!.accepted!.scope.sources).toContainEqual(expect.objectContaining({ kind: 'captured', epoch: expect.any(String) })))
     expect(f.reading()!.accepted!.id).toBe(first.id)
+    expect(latestRecord()).toBe(originalLatestNode)
     expect(opening).toHaveBeenCalledOnce()
     expect(f.core.agentSession(f.control.agentSessionId).run).toEqual(f.control.run)
-  } finally { resume.resolve(); await f.close() }
+  } finally { deliverPreparation.resolve(); resume.resolve(); await f.close() }
 })
