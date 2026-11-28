@@ -115,7 +115,7 @@ describe('prompt readiness refusal diagnostics', () => {
     const { coordinator, currentRun, kernel, registry, screenEvidence } = await coordinatorFixture(stored)
     const plan = new AgentProviderRegistry().get('codex').planPromptInput('hello')
     await coordinator.submitInputPlan(stored, currentRun, 'submission-new', 'hello', plan, agentPromptCondition(stored))
-    expect(kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['hello', '\r'])
+    expect(kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['\x1b[200~hello\x1b[201~', '\r'])
     expect(screenEvidence.wait).toHaveBeenCalledTimes(1)
     expect(registry.get('agent-1').terminalPromptSubmission?.readinessEvidence).toBeUndefined()
     expect(registry.get('agent-1').terminalPromptSubmission?.submit.acknowledged).toBe(true)
@@ -148,7 +148,7 @@ describe('prompt readiness refusal diagnostics', () => {
     const plan = new AgentProviderRegistry().get('codex').planPromptInput('must remain private')
 
     await coordinator.submitInputPlan(stored, currentRun, 'submission-contender', 'must remain private', plan, agentPromptCondition(stored), undefined, undefined, true)
-    expect(kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['must remain private', '\r'])
+    expect(kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['\x1b[200~must remain private\x1b[201~', '\r'])
 
   })
 
@@ -199,7 +199,7 @@ describe('prompt readiness refusal diagnostics', () => {
       true
     )
 
-    expect(restarted.kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['old draft', '\r', 'after restart', '\r'])
+    expect(restarted.kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['\x1b[200~old draft\x1b[201~', '\r', '\x1b[200~after restart\x1b[201~', '\r'])
     expect(restarted.registry.get(original.agentSessionId).terminalPromptSubmission?.submissionId).toBe('submission-new')
     expect(restarted.registry.get(original.agentSessionId).terminalPromptReadiness?.consumedBySubmissionId).toBe('submission-old')
   })
@@ -493,7 +493,7 @@ describe('prompt readiness observation', () => {
     screenEvidence.wait.mockRejectedValue(new AgentMuxError('History evicted', 'OUTPUT_GAP'))
     const plan = new AgentProviderRegistry().get('codex').planPromptInput('hello')
     await coordinator.submitInputPlan(stored, currentRun, 'without-observation', 'hello', plan, agentPromptCondition(stored))
-    expect(kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['hello', '\r'])
+    expect(kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['\x1b[200~hello\x1b[201~', '\r'])
     expect(registry.get('agent-1').terminalPromptDelivery).toMatchObject({ state: 'unverified', reason: 'screen-evidence-gap' })
     expect(registry.get('agent-1').terminalPromptSubmission?.readinessEvidence).toBeUndefined()
   })
@@ -649,7 +649,7 @@ it('rejects a stale automatic completion at the durable input claim, while leavi
     .rejects.toMatchObject({ code: 'AGENT_COMPLETION_CHANGED' })
   expect(fixture.kernel.input).not.toHaveBeenCalled()
   await fixture.coordinator.submitInputPlan(fixture.registry.get(stored.agentSessionId), fixture.currentRun, 'manual', 'next', plan, agentPromptCondition(fixture.registry.get(stored.agentSessionId)), undefined, undefined, true)
-  expect(fixture.kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['next', '\r'])
+  expect(fixture.kernel.input.mock.calls.map(([, operation]) => operation.data)).toEqual(['\x1b[200~next\x1b[201~', '\r'])
 })
 
 it('checks cancellation at the durable claim, after any input queue wait', async () => {
@@ -693,13 +693,13 @@ it('recovers a lost acknowledgement after submit was accepted and the Agent is w
     .mockRejectedValueOnce(new Error('receipt persistence interrupted'))
   await expect(fixture.coordinator.submitInputPlan(stored, fixture.currentRun, 'auto', 'next', plan, agentPromptCondition(stored), '["run-1",1]', undefined, false, undefined, 0)).rejects.toThrow('receipt persistence interrupted')
   spy.mockRestore()
-  expect(cursor).toBe(5)
+  expect(cursor).toBe(Buffer.byteLength('\x1b[200~next\x1b[201~\r'))
   expect(fixture.registry.get(stored.agentSessionId).terminalPromptSubmission?.submit.acknowledged).toBe(false)
   await update(stored.agentSessionId, stored.run, (current) => ({ ...current,
     semanticStatus: { state: 'working', source: 'native-hook', observedAt: 2 }, updatedAt: Date.now() }))
   await fixture.coordinator.submitInputPlan(fixture.registry.get(stored.agentSessionId), run(cursor), 'auto', 'next', plan, agentPromptCondition(fixture.registry.get(stored.agentSessionId)), '["run-1",1]', undefined, false, undefined, cursor)
   expect(accepted.size).toBe(2)
-  expect(cursor).toBe(5)
+  expect(cursor).toBe(Buffer.byteLength('\x1b[200~next\x1b[201~\r'))
   expect(fixture.registry.get(stored.agentSessionId).terminalPromptSubmission?.submit.acknowledged).toBe(true)
 })
 
@@ -724,19 +724,20 @@ it.each(['single-phase', 'two-phase'] as const)('consumes done atomically for ma
   const plan = kind === 'single-phase' ? { kind: 'single-phase' as const, data: 'next\r' }
     : new AgentProviderRegistry().get('codex').planPromptInput('next')
   await fixture.coordinator.submitInputPlan(stored, fixture.currentRun, 'manual-1', 'next', plan, agentPromptCondition(stored))
+  const bytes = Buffer.byteLength(kind === 'single-phase' ? 'next\r' : '\x1b[200~next\x1b[201~\r')
   const afterManual = fixture.registry.get(stored.agentSessionId)
   expect(afterManual.semanticStatus?.state).toBe('done')
-  expect(afterManual.promptCompletionAdmission).toMatchObject({ completionId: '["run-1",1]', startByte: 0, endByte: 5 })
+  expect(afterManual.promptCompletionAdmission).toMatchObject({ completionId: '["run-1",1]', startByte: 0, endByte: bytes })
   const writes = fixture.kernel.input.mock.calls.length
   expect(writes).toBe(kind === 'single-phase' ? 1 : 2)
-  await expect(fixture.coordinator.submitInputPlan(afterManual, run(5), 'auto-stale', 'next', plan, agentPromptCondition(afterManual), '["run-1",1]', undefined, false, undefined, 5))
+  await expect(fixture.coordinator.submitInputPlan(afterManual, run(bytes), 'auto-stale', 'next', plan, agentPromptCondition(afterManual), '["run-1",1]', undefined, false, undefined, bytes))
     .rejects.toMatchObject({ code: 'AGENT_COMPLETION_CHANGED' })
   expect(fixture.kernel.input).toHaveBeenCalledTimes(writes)
-  await fixture.coordinator.submitInputPlan(afterManual, run(5), 'manual-2', 'next', plan, agentPromptCondition(afterManual), undefined, undefined, true)
+  await fixture.coordinator.submitInputPlan(afterManual, run(bytes), 'manual-2', 'next', plan, agentPromptCondition(afterManual), undefined, undefined, true)
   expect(fixture.kernel.input).toHaveBeenCalledTimes(writes * 2)
   await fixture.registry.update(stored.agentSessionId, stored.run, (current) => ({ ...current,
     semanticStatus: { state: 'done', source: 'native-hook', observedAt: 2 }, updatedAt: Date.now() }))
-  await fixture.coordinator.submitInputPlan(fixture.registry.get(stored.agentSessionId), run(10), 'auto-new', 'next', plan, agentPromptCondition(fixture.registry.get(stored.agentSessionId)), '["run-1",2]', undefined, false, undefined, 10)
+  await fixture.coordinator.submitInputPlan(fixture.registry.get(stored.agentSessionId), run(bytes * 2), 'auto-new', 'next', plan, agentPromptCondition(fixture.registry.get(stored.agentSessionId)), '["run-1",2]', undefined, false, undefined, bytes * 2)
   expect(fixture.kernel.input).toHaveBeenCalledTimes(writes * 3)
 })
 it('reuses the original single-phase operation and byte range after an unknown outcome', async () => {
