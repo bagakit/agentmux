@@ -27,7 +27,7 @@ export function focusLaneOrigins(lanes: readonly FocusProjectLane[], catalog: Ag
   const spaces = new Map(catalog.spaces.map(space => [space.spaceId, space]))
   const bound = new Map<string, typeof catalog.spaces>()
   const objectZones = new Map<string, Set<string>>()
-  const categoryIds = new Set(content.categories.map(category => category.spaceId))
+  let categoryIds: Set<string> | undefined
   const zoneFacts = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
   const contentZones = new Map<string, Set<string>>()
   for (const [zoneId, binding] of Object.entries(content.bindings)) {
@@ -74,7 +74,11 @@ export function focusLaneOrigins(lanes: readonly FocusProjectLane[], catalog: Ag
     }
     const locations = new Map<string, string>()
     for (const zone of zones) for (const space of bound.get(zone) ?? []) {
-      if (space.hostId === zoneFacts.get(zone)?.hostId && (categoryIds.has(space.spaceId) || (lane.objectKind === 'mote' && space.kind === 'folder'))) locations.set(space.spaceId, space.name)
+      if (space.hostId !== zoneFacts.get(zone)?.hostId) continue
+      if ((lane.objectKind === 'mote' && space.kind === 'folder') ||
+        (categoryIds ??= new Set(content.categories.map(category => category.spaceId))).has(space.spaceId)) {
+        locations.set(space.spaceId, space.name)
+      }
     }
     const surveyed = [...zones].filter(zone => explorations.has(zone))
     for (const zone of surveyed) locations.set(zone, lane.objectKind ? `Survey · ${explorations.get(zone)!}` : explorations.get(zone)!)

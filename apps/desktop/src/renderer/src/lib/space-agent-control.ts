@@ -111,8 +111,8 @@ export function spatialCatalog(state: SpatialReadFacts, topics: readonly Scratch
   const projectedTabs = onlyTabId === undefined ? Object.values(state.tabs) : selectedTab ? [selectedTab] : []
   for (const tab of projectedTabs) {
     const workspace = state.config?.workspaces.find(workspace => workspace.id === tab.workspaceId)
-    const topic = tab.topicId ? topics.find(topic => topic.id === tab.topicId) : undefined
-    const source = topic && !(tab.topicPreparation && !tab.space && topic.readError)
+    const topic = !tab.space && tab.topicId ? topics.find(topic => topic.id === tab.topicId) : undefined
+    const source = topic && !(tab.topicPreparation && topic.readError)
       ? topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories) : undefined
     const referencedZoneId = tab.space?.zoneId ?? (workspace ? tab.topicId
       ? source?.zoneId ?? null
