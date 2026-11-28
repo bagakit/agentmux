@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type RefObj
 import { useClientUiOwnerDocument } from '../overlay-host.js'
 
 type Endpoints = { start: Node; startOffset: number; end: Node; endOffset: number }
-type ReadingSelection = { rangeCount: number; isCollapsed: boolean; ranges: readonly Endpoints[]; focused: Element | null }
+export type ReadingSelection = { rangeCount: number; isCollapsed: boolean; ranges: readonly Endpoints[]; focused: Element | null }
 const emptySelection: ReadingSelection = { rangeCount: 0, isCollapsed: true, ranges: [], focused: null }
 const serverSnapshot = () => emptySelection
 const sameEndpoints = (a: Endpoints, b: Endpoints) => a.start === b.start && a.startOffset === b.startOffset && a.end === b.end && a.endOffset === b.endOffset
@@ -13,7 +13,7 @@ export function conversationRangeIntersects(root: HTMLElement, range: Range): bo
 }
 
 /** DOM facts only. React rechecks them before committing each candidate frame. */
-export function useConversationReadingSelection(root: RefObject<HTMLElement | null>, candidate: unknown, active: boolean, onChange: () => void): void {
+export function useConversationReadingSelection(root: RefObject<HTMLElement | null>, candidate: unknown, active: boolean, onChange: () => void): ReadingSelection {
   const platformDocument = useClientUiOwnerDocument()
   const document = root.current?.ownerDocument ?? platformDocument
   const committedOnChange = useRef(onChange)
@@ -24,7 +24,8 @@ export function useConversationReadingSelection(root: RefObject<HTMLElement | nu
     const node = root.current
     const document = node?.ownerDocument ?? platformDocument
     if (!active || !node || !document) return cached.current = emptySelection
-    const focused = document.activeElement && node.contains(document.activeElement) ? document.activeElement : null
+    const activeElement = document.activeElement
+    const focused = activeElement && node.contains(activeElement) ? activeElement : null
     const selection = document.defaultView?.getSelection()
     const ranges: Endpoints[] = []
     let intersects = false
@@ -63,5 +64,5 @@ export function useConversationReadingSelection(root: RefObject<HTMLElement | nu
   // A new getSnapshot identity registers this frame's real DOM consistency
   // check even if selectionchange has not reached the document listener yet.
   const getSnapshot = useCallback(() => readSnapshot(), [readSnapshot, candidate])
-  useSyncExternalStore(subscribe, getSnapshot, serverSnapshot)
+  return useSyncExternalStore(subscribe, getSnapshot, serverSnapshot)
 }

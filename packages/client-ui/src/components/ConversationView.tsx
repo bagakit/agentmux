@@ -21,7 +21,7 @@ import { conversationDeferredMountKey, useConversationRecordLayout, type Convers
 import type { AgentCapabilities, AgentMuxRunRef, AgentSessionHistorySource, AgentSessionHistoryItem, AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import { conversationMessageEvidence, conversationRecordTurnOutcome, type ConversationRecord } from '../lib/conversation-records.js'
 import { ConversationTurnFailure } from './ConversationTurnFailure.js'
-import { memo, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { buildNativeContinuationPrompt } from '../lib/native-continuation.js'
 import { ConversationSpeakerScope, type DescribeSpeaker } from '../lib/conversation-speaker.js'
@@ -105,11 +105,15 @@ export const ConversationView = memo(function ConversationView({
   const locatedMessageKey = locateRequest?.sourceKey ?? highlightedSource
   const scopedSpeaker = useContext(ConversationSpeakerScope)
   const describeSpeaker = describeCurrentSpeaker ?? (scopedSpeaker?.sessionId === sessionId ? scopedSpeaker.describeSpeaker : undefined)
-  const detailLevel = resolveConversationDetailLevel(useClientUiPlatform().conversationDetailLevel)
+  const preferredDetailLevel = resolveConversationDetailLevel(useClientUiPlatform().conversationDetailLevel)
   const frame = useMemo(() => ({ outline, records: acceptedRecords, originalRecords: acceptedOriginals ?? acceptedRecords,
     coverage: coverage ?? acceptedRecords[0]?.coverage ?? [], page: acceptedPage, recordBoundary: acceptedBoundary, insertions: acceptedInsertions }),
     [outline, acceptedRecords, acceptedOriginals, coverage, acceptedPage, acceptedBoundary, acceptedInsertions])
   const sourceKey = JSON.stringify([reading.executionHostId, sessionId, timeline?.stream?.epoch])
+  // Parking also freezes visibility if a detail preference changes in another workface.
+  const retainedDetail = useRef<{ source: string; level: typeof preferredDetailLevel; keys: ReadonlySet<string> } | null>(null)
+  const parkedDetail = reading.active === false && retainedDetail.current?.source === sourceKey ? retainedDetail.current : null
+  const detailLevel = parkedDetail?.level ?? preferredDetailLevel
   const detailScope = JSON.stringify([sourceKey, detailLevel])
   const [extraDetails, setExtraDetails] = useState({ scope: detailScope, expanded: false })
   if (extraDetails.scope !== detailScope) setExtraDetails({ scope: detailScope, expanded: false })
@@ -175,18 +179,27 @@ export const ConversationView = memo(function ConversationView({
   const questions = useMemo(() => new Map(showReading && page ? projectConversationQuestions({ agentSessionId: sessionId,
     executionHostId: reading.executionHostId, historyPage: page, answerContext: questionAnswerContext })
     .map(question => [question.recordId, question]) : []), [showReading, page, sessionId, reading.executionHostId, questionAnswerContext])
+  const showAdditional = extraDetails.scope === detailScope && extraDetails.expanded
+  // A parked workface keeps its last protected records without observing the new foreground selection.
+  const protectedRecords = useMemo(() => {
+    if (parkedDetail) return parkedDetail.keys
+    return showAdditional ? new Set<string>() : protectedConversationDetailRecords(layout.root.current, additionalKeys, layout.selection)
+  }, [parkedDetail, showAdditional, layout.root, layout.selection, additionalKeys])
+  useLayoutEffect(() => {
+    if (reading.active !== false) retainedDetail.current = { source: sourceKey, level: detailLevel, keys: protectedRecords }
+  }, [reading.active, sourceKey, detailLevel, protectedRecords])
   if (!showReading) return null
   const locatedRecord = locatedMessageKey ? describedRecords.find(record => conversationMessageSourceKey(sessionId, record.source) === locatedMessageKey
     || record.deferred?.records.some(source => conversationMessageSourceKey(sessionId, source.reference!.source) === locatedMessageKey)
     || record.records?.some(source => originals.has(source.id) && conversationMessageSourceKey(sessionId, originals.get(source.id)!.source) === locatedMessageKey)) : undefined
-  const protectedRecords = protectedConversationDetailRecords(layout.root.current, additionalKeys)
   const locatedKey = locatedRecord ? conversationPresentationKey(locatedRecord) : undefined
-  if (locatedKey && additionalKeys.has(locatedKey)) protectedRecords.add(locatedKey)
-  const additionalCount = additionalKeys.size - protectedRecords.size
-  const showAdditional = extraDetails.scope === detailScope && extraDetails.expanded
+  const isProtected = (key: string) => protectedRecords.has(key) || locatedKey === key
+  let additionalCount = additionalKeys.size
+  for (const key of protectedRecords) if (additionalKeys.has(key)) additionalCount--
+  if (locatedKey && additionalKeys.has(locatedKey) && !protectedRecords.has(locatedKey)) additionalCount--
   const isRecordVisible = (record: ConversationRecord) => {
     const key = conversationPresentationKey(record)
-    return showAdditional || !additionalKeys.has(key) || protectedRecords.has(key)
+    return showAdditional || !additionalKeys.has(key) || isProtected(key)
   }
   const readingSource = reading.active !== false && readActivity?.loading && readActivity.sourceRead ? conversationReadSourceKey(readActivity.sourceRead) : undefined
   function renderCaptured(record: ConversationRecord, canonicalDisclosure?: ConversationProcessProps['disclosure'], feed = false, nativeResourceRecord?: ConversationMessageProps['nativeResourceRecord'], receiptOriginals?: ConversationMessageProps['receiptOriginals']): ReactNode {
@@ -403,7 +416,7 @@ export const ConversationView = memo(function ConversationView({
       <span>{recordCount} {recordCount === 1 ? 'record' : 'records'} · Current window</span>
     </div> : null}
     <ConversationRecordSequence records={describedRecords} sequence={layout.sequence} sourceKey={sourceKey} openProcessGroup={openProcessGroup} groupTargets={groupTargets} registerGroup={registerGroup} groupPinned={groupPinned} active={reading.active !== false}
-      groupVisible={id => { const key = JSON.stringify(['anchor', id]); return showAdditional || !additionalKeys.has(key) || protectedRecords.has(key) }} isRecordVisible={isRecordVisible}
+      groupVisible={id => { const key = JSON.stringify(['anchor', id]); return showAdditional || !additionalKeys.has(key) || isProtected(key) }} isRecordVisible={isRecordVisible}
       locatedRecordId={locatedRecord ? locatedRecord.presentationKey ?? locatedRecord.id : undefined} locateRequest={locateRequest}
       {...(page ? { nativeSourceKey: JSON.stringify([page.source.providerId, page.source.nativeSessionId]) } : {})}
       {...(insertions ? { insertions } : {})}

@@ -211,7 +211,7 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
       }
     }
   })
-  useConversationReadingSelection(root, incoming, active, () => {
+  const selection = useConversationReadingSelection(root, incoming, active, () => {
     if ((held || presentation?.pending || presentation?.watchSelection)
       && (held || presentation?.pending || root.current?.ownerDocument.defaultView?.getSelection()?.isCollapsed !== false)) presentation?.onRelease()
   })
@@ -227,5 +227,5 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
     return () => viewport.removeEventListener('scroll', update)
   }, [held, reason, document, active, presentation?.pending, presentation?.watchSelection, presentation?.onRelease])
   useLayoutEffect(() => () => { if (presentation) presentation.controller.current = null }, [presentation?.controller])
-  return { ...accepted.frame, sequence: accepted.sequence, root, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
+  return { ...accepted.frame, sequence: accepted.sequence, root, selection, bodyWork, preserve, held: held || Boolean(presentation?.pending), reason: reason ?? (presentation?.pending ? pendingReason.current : null) }
 }
