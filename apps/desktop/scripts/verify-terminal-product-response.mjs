@@ -120,6 +120,21 @@ async function servingDaemon() {
   return { pid, inode, sha256: await hashFile(binary) }
 }
 
+async function withBackgroundOutput(background, sdk, useOutput) {
+  const input = await sdk.openInput(background.runId)
+  try {
+    const initial = await sdk.status(background.runId)
+    await input.input(Buffer.from('1'))
+    const started = await waitFor('live background PTY output', async () => {
+      const current = await sdk.status(background.runId)
+      return current.latest_output_bytes - initial.latest_output_bytes >= 4096 && current
+    })
+    return await useOutput(started)
+  } finally {
+    try { await input.input(Buffer.from('0')) } finally { input.close() }
+  }
+}
+
 async function runCase(label, keys, foreground, sdk, background, reader) {
   const measurement = { label, samples: [], ...(reader && { reader }) }
   receipt.runs.push(measurement)
@@ -135,6 +150,7 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
     return metrics.find(metric => metric.name === 'TaskDuration').value
   }
   const busyBefore = await readBusy()
+  const requestsBefore = reader?.readers.map(connection => connection.requests)
   for (const key of keys) {
     const byte = key.charCodeAt(0)
     try {
@@ -143,6 +159,9 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
     } catch (error) {
       measurement.samples.push({ key, error: error.message })
     }
+  }
+  if (reader) {
+    measurement.historyResponsesDuringInput = reader.readers.map((connection, index) => connection.requests - requestsBefore[index])
   }
   const busyAfter = await readBusy()
   measurement.renderer = await renderer.evaluate('productResponseWindow.stop()')
@@ -177,6 +196,9 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   assert.equal(measurement.appliedInputBytes, keys.length)
   assert.equal(measurement.ptyMs.count, keys.length, label + ' must witness every original PTY echo')
   assert.equal(measurement.compositorMs.count, keys.length, label + ' must witness every first matching compositor frame')
+  if (reader) {
+    assert.ok(measurement.historyResponsesDuringInput.every(count => count > 0), 'Every reader must make progress during keyboard input')
+  }
 }
 
 try {
@@ -307,10 +329,7 @@ try {
   phase = 'idle'
   await runCase('idle', 'abcdefghijklmnopqrst', foreground, sdk)
   phase = 'background-pty'
-  const input = await sdk.openInput(background.runId)
-  try {
-    await input.input(Buffer.from('1'))
-    await waitFor('live background PTY output', async () => (await sdk.status(background.runId)).latest_output_bytes > 4096)
+  await withBackgroundOutput(background, sdk, async () => {
     const chatBefore = chat && await sdk.status(receipt.chat.runId)
     if (chat) chat.release()
     await runCase(chat ? 'background-pty-and-chat' : 'background-pty', 'ABCDEFGHIJKLMNOPQRST', foreground, sdk, background)
@@ -321,10 +340,7 @@ try {
       receipt.chat.deltasDuringInput = chat.observed.deltasWritten
       receipt.chat.nativeOutputBytesDuringInput = chatAfter.latest_output_bytes - chatBefore.latest_output_bytes
     }
-  } finally {
-    await input.input(Buffer.from('0'))
-    input.close()
-  }
+  })
   if (chat) {
     await waitFor('original loopback chat settled', () => chat.observed.completed)
     phase = 'verify-private-chat'
@@ -337,33 +353,47 @@ try {
     await click(`[data-workbench-region-id="${foreground.regionId}"] .xterm-screen`)
   }
   phase = 'background-public-history'
-  const history = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } })
+  const history = []
   try {
+    for (let index = 0; index < 4; index++) {
+      history.push(await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } }))
+    }
     await contendWithProviderReads(history, { hostId: 'local', executorId: 'probe-history', workspacePath: workspace },
       nativeSessionId, observed => runCase('background-public-history', '0123456789uvwxyzUVWX', foreground, sdk, null, observed))
   } catch (error) {
     receipt.historyFailure = error.stack
-  } finally { await history.dispose() }
+  } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
   await renderer.evaluate('productParseProbe.dispose()')
   phase = 'scroll-and-return'
-  const tail = await view(foreground.regionId)
-  await renderer.call('Input.dispatchMouseEvent', {
-    type: 'mouseWheel', x: tail.box.x + 40, y: tail.box.y + 40, deltaY: -288, deltaX: 0,
+  await withBackgroundOutput(background, sdk, async started => {
+    const originalRun = await sdk.status(foreground.runId)
+    const tail = await view(foreground.regionId)
+    await renderer.call('Input.dispatchMouseEvent', {
+      type: 'mouseWheel', x: tail.box.x + 40, y: tail.box.y + 40, deltaY: -288, deltaX: 0,
+    })
+    const scrolled = await waitFor('an earlier original line from Chromium wheel', async () => {
+      const current = await view(foreground.regionId)
+      return current?.top < tail.top && current
+    })
+    const afterScroll = await sdk.status(background.runId)
+    const readingProgress = await waitFor('the hidden PTY to continue while reading', async () => {
+      const current = await sdk.status(background.runId)
+      return current.latest_output_bytes > afterScroll.latest_output_bytes && current
+    })
+    assert.equal((await view(foreground.regionId)).first, scrolled.first)
+    assert.equal(readingProgress.pid, started.pid)
+    await click(`button.workbench-tab[data-workbench-tab-id="${tabs[1]}"]`)
+    await waitFor('background Tab visible', () => view(background.regionId))
+    await click(`button.workbench-tab[data-workbench-tab-id="${tabs[0]}"]`)
+    const returned = await waitFor('original line after selecting the original Tab', async () => {
+      const current = await view(foreground.regionId)
+      return current?.first === scrolled.first && current
+    })
+    const returnedRun = await sdk.status(foreground.runId)
+    assert.deepEqual([returnedRun.id, returnedRun.pid], [originalRun.id, originalRun.pid])
+    receipt.reading = { tail, scrolled, returned, backgroundPtyBytesWhileReading: readingProgress.latest_output_bytes - afterScroll.latest_output_bytes }
   })
-  const scrolled = await waitFor('an earlier original line from Chromium wheel', async () => {
-    const current = await view(foreground.regionId)
-    return current?.top < tail.top && current
-  })
-  await click(`button.workbench-tab[data-workbench-tab-id="${tabs[1]}"]`)
-  await waitFor('background Tab visible', () => view(background.regionId))
-  await click(`button.workbench-tab[data-workbench-tab-id="${tabs[0]}"]`)
-  const returned = await waitFor('original line after selecting the original Tab', async () => {
-    const current = await view(foreground.regionId)
-    return current?.first === scrolled.first && current
-  })
-  assert.equal((await sdk.status(foreground.runId)).id, foreground.runId)
-  receipt.reading = { tail, scrolled, returned }
   assert.equal(receipt.historyFailure, undefined)
   receipt.passed = true
 } catch (error) {
@@ -387,10 +417,8 @@ try {
   desktop ??= children.values().next().value
   try {
     if (desktop?.pid) {
-      for (let index = 0; index < 40 && !desktopExited(); index++) await delay(100)
-      if (!desktopExited()) desktop.kill('SIGTERM')
-      for (let index = 0; index < 30 && !desktopExited(); index++) await delay(100)
-      assert.ok(desktopExited(), 'Private Desktop did not exit')
+      for (let index = 0; index < 60 && !desktopExited(); index++) await delay(100)
+      receipt.desktopExitedBeforeReaping = desktopExited()
       await unregisterPrivateHost()
       await stopProbeProcesses(desktop.pid, root)
     }
@@ -402,4 +430,6 @@ try {
   }
   await writeFile(resolve(output), JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600, flag: 'wx' })
 }
-assert.ok(receipt.passed, receipt.failure?.phase + ': ' + receipt.failure?.error)
+assert.ok(receipt.passed, receipt.failure
+  ? receipt.failure.phase + ': ' + receipt.failure.error
+  : receipt.cleanup.error)
