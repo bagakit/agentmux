@@ -209,8 +209,10 @@ describe('original workface native presentation owner', () => {
     const confirmed = focused && !laterClick
     const expected = { input, ...identity, state: confirmed ? 'confirmed' : 'unknown',
       message: confirmed ? null : expect.stringContaining('Native focus') }
-    await vi.waitFor(async () => expect((await f.owner.call('app.window.ls', { operationId: input.operationId }, context)).recordedOperation).toMatchObject(expected))
-    expect(snapshot(f).recordedOperation).toMatchObject(expected)
+    await vi.waitFor(async () => {
+      expect((await f.owner.call('app.window.ls', { operationId: input.operationId }, context)).recordedOperation).toMatchObject(expected)
+      expect(snapshot(f).recordedOperation).toMatchObject(expected)
+    })
     expect(focus).toHaveBeenCalledTimes(laterClick ? 2 : 1)
   })
   it('confirms Show window when exact native focus follows the Renderer ACK during receipt persistence', async () => {
