@@ -48,26 +48,18 @@ function workingFiles() {
   return files
 }
 
-function checkReference(reference, files) {
-  if (!nonempty(reference)) throw new Error('Expected a repository-relative file or package script reference')
-  const [path, fragment, ...extra] = reference.split('#')
-  if (!files.has(path) || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error('Missing file ' + path)
-  if (fragment === undefined) {
-    if (!/\.(?:test|spec|proof|node-test)\.[cm]?[jt]sx?$/.test(path) &&
-        !/(?:^|\/)(?:verify|measure|lint|audit)-[^/]+\.[cm]?[jt]s$/.test(path)) {
-      throw new Error('Expected a test or verification command entry at ' + path)
-    }
-    return files.get(path)
+function checkReference(file, files) {
+  if (!nonempty(file) || !/\.[cm]?[jt]sx?$/.test(file) ||
+      (!/(?:^|\/)(?:scripts|tests?)\//.test(file) && !/\.(?:test|spec|proof|node-test)\.[cm]?[jt]sx?$/.test(file))) {
+    throw new Error('Declare the repository-relative test or verification script file, got ' + file)
   }
-  if (extra.length || posix.basename(path) !== 'package.json' || !fragment.startsWith('scripts.')) {
-    throw new Error('Expected package.json#scripts.<name> at ' + reference)
-  }
-  const script = fragment.slice('scripts.'.length)
-  const scripts = json(path).scripts
-  if (!object(scripts) || !Object.hasOwn(scripts, script) || !nonempty(scripts[script])) {
-    throw new Error('Missing package script ' + reference)
-  }
-  return scripts[script]
+  if (!files.has(file) || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('Missing file ' + file)
+  return files.get(file)
+}
+
+function explanatoryMarkdown(path) {
+  if (path.endsWith('.amux.prompt.md')) return false
+  return /^README(?:\.[\w-]+)?\.md$/i.test(path) || (path.startsWith('docs/') && path.endsWith('.md'))
 }
 
 function verifyGate(module, files, update) {
@@ -93,7 +85,9 @@ function verifyGate(module, files, update) {
     }
     throw new Error('Invalid coverage for ' + dimension + '. Name existing checks or state a gap or reason for non-applicability')
   }
-  const owned = [...files.keys()].filter(file => file.startsWith(module + '/') && file !== path).sort()
+  const prefix = module + '/'
+  const owned = [...files.keys()].filter(file => file.startsWith(prefix) && file !== path &&
+    !explanatoryMarkdown(file.slice(prefix.length))).sort()
   const inputs = [owned.map(file => [file, files.get(file)]), references, gate.coverage]
   const revision = createHash('sha256').update(JSON.stringify(inputs)).digest('hex')
   if (update) writeFileSync(path, JSON.stringify({ ...gate, revision }, null, 2) + '\n')
