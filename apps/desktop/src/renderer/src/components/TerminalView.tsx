@@ -81,7 +81,7 @@ import {
   TERMINAL_SEARCH_HIGHLIGHT_LIMIT,
   subscribeTerminalSearchCount
 } from '../lib/terminal-search-count'
-import { boundedTerminalHistoryRead, finishTerminalReplayRecovery, terminalContinuationOutcome, terminalReplayGeometryOutcome, terminalViewportSyncOutcome, type TerminalContinuationAbsence } from '../lib/terminal-replay'
+import { boundedTerminalHistoryRead, terminalHistoryPage, type TerminalHistoryRead, finishTerminalReplayRecovery, terminalContinuationOutcome, terminalReplayGeometryOutcome, terminalViewportSyncOutcome, type TerminalContinuationAbsence } from '../lib/terminal-replay'
 import { TERMINAL_REPLAY_RESIZES_PER_TASK, batchTerminalReplay, hydrateTerminalReplay, recoverTerminalRetainedOutput, restoreTerminalCheckpoint, terminalHistoryBoundary, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { acquireTerminalResourceOwners } from '../lib/terminal-resource-owners'
 import { TerminalViewportSynchronizer } from '../lib/terminal-viewport-sync'
@@ -416,7 +416,11 @@ function TerminalViewOwner({
   const [hasOutput, setHasOutput] = useState(false)
   const [replayGap, setReplayGap] = useState(false)
   const [runtimeHistoryGap, setRuntimeHistoryGap] = useState(false)
-  const [historyReadFailure, setHistoryReadFailure] = useState(false)
+  const noticeScope = JSON.stringify(['terminal', session.hostId, session.id, session.control.run])
+  const [historyResult, setHistoryRead] = useState<{ scope: string; read: TerminalHistoryRead } | null>(null)
+  const historyRead = historyResult?.scope === noticeScope ? historyResult.read : null
+  const historyAction = useRef<((action: 'read' | 'close') => void) | null>(null)
+  const historyReadFailure = historyRead !== null && historyRead.page?.end !== historyRead.throughByte
   const [readingPositionUnavailable, setReadingPositionUnavailable] = useState(false)
   const [historyPolicyFailure, setHistoryPolicyFailure] = useState<string | null>(null)
   const [historyBoundary, setHistoryBoundary] = useState<string | null>(null)
@@ -741,7 +745,7 @@ function TerminalViewOwner({
     setHasOutput(false)
     setReplayGap(false)
     setRuntimeHistoryGap(false)
-    setHistoryReadFailure(false)
+    setHistoryRead(null)
     setReadingPositionUnavailable(false)
     setHistoryPolicyFailure(null)
     setHistoryBoundary(null)
@@ -1512,6 +1516,43 @@ function TerminalViewOwner({
         historicalOutputDepth--
       }
     }
+    let missed: TerminalHistoryRead | null = null
+    const publishHistory = (next: TerminalHistoryRead | null) => {
+      missed = next
+      setHistoryRead(next ? { scope: noticeScope, read: next } : null)
+    }
+    const recordMissedHistory = (throughByte: number): void => {
+      // One range per mounted Run. Further omissions extend the original unresolved interval.
+      const unresolved = missed && missed.page?.end !== missed.throughByte ? missed : null
+      publishHistory({ afterByte: unresolved?.page?.end ?? unresolved?.afterByte ?? cursor,
+        throughByte: Math.max(throughByte, unresolved?.throughByte ?? 0) })
+    }
+    historyAction.current = async action => {
+      const range = missed
+      if (!range || range.pending || disposed || attachmentId === null) return
+      if (action === 'close') {
+        publishHistory(null)
+        return
+      }
+      const lease = attachmentId
+      const pendingRead = { ...range, pending: true }
+      publishHistory(pendingRead)
+      try {
+        const receipt = await observeRead(boundedTerminalHistoryRead(
+          sessions.replay(lease, range.page?.end ?? range.afterByte)), observationLifetime.signal)
+        if (disposed || missed !== pendingRead) return
+        if (lease !== attachmentId) {
+          publishHistory({ ...range, failure: 'The connection changed. Retry on this terminal.' })
+          return
+        }
+        const result = terminalHistoryPage(range, receipt, session.control.run.runId)
+        if (result.firstAvailableByte !== undefined) setRuntimeHistoryGap(true)
+        if (result.page?.end === result.throughByte) historyReadIncidentActive = false
+        publishHistory(result)
+      } catch (error) {
+        if (!disposed && missed === pendingRead) publishHistory({ ...range, failure: presentError(error) })
+      }
+    }
     const backfillRetainedOutput = async (throughByte: number): Promise<void> => {
       if (attachmentId === null || disposed) return
       try {
@@ -1524,7 +1565,7 @@ function TerminalViewOwner({
         if (disposed) return
         if (recovered.cursor > cursor) parserAppliedBytes = recovered.cursor
         cursor = recovered.cursor
-        if (recovered.incomplete) setHistoryReadFailure(true)
+        if (recovered.incomplete) recordMissedHistory(throughByte)
         else historyReadIncidentActive = false
         if (recovered.gap) {
           readingCutKnown = false
@@ -1541,7 +1582,7 @@ function TerminalViewOwner({
         if (!disposed) {
           if (!historyReadIncidentActive) incidents?.capture('terminal-replay-failed', 'replay-failed', error)
           historyReadIncidentActive = true
-          setHistoryReadFailure(true)
+          recordMissedHistory(throughByte)
         }
         console.warn('[terminal] retained history recovery failed', error)
       }
@@ -2360,6 +2401,7 @@ function TerminalViewOwner({
     return () => {
       disposed = true
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
+      historyAction.current = null
       observationLifetime.abort(Symbol('retired-terminal-observation'))
       let disposalFailure: { error: unknown } | undefined
       const cleanup = (release: () => void): void => {
@@ -2611,19 +2653,19 @@ function TerminalViewOwner({
     mode: `${writeObservationFailure.message} This observation does not determine Run availability or input delivery. Completed parser callbacks retain their original byte progress. Your Session, history and draft are kept.`,
     restore: 'Continue using this terminal and inspect current write metrics in Performance. Refreshing output does not reconstruct this failed observation.'
   } } : null
-  const noticeScope = JSON.stringify(['terminal', session.hostId, session.id, session.control.run])
   const historyNotice = hydrating ? null : historyPolicyFailure ? {
     id: 'history-policy', cause: 'history-policy-observation-unavailable', notice: { kind: 'indeterminate' as const, notice: {
       step: 'Confirming the original terminal history policy',
       mode: `${historyPolicyFailure} The existing canvas, Run and input are kept. This observation does not report a Runtime history gap.`,
       restore: 'Refresh observation to retry the original Run’s history policy and checkpoint.'
     } }
-  } : historyReadFailure ? {
-    id: 'history-read', cause: runtimeHistoryGap ? 'read-failed-after-runtime-gap' : 'retained-history-read-failed',
+  } : historyRead && (historyRead.page || historyRead.firstAvailableByte === undefined) ? {
+    id: 'history-read', cause: 'retained-history-read-failed', occurrence: String(historyRead.afterByte),
     notice: { kind: 'indeterminate' as const, notice: {
-      step: 'Retained history read unconfirmed',
-      mode: `${runtimeHistoryGap ? 'Runtime reported a history gap. A later retained-history read failed.' : 'Retained history could not be read; earlier Runtime bytes may still exist.'} ${liveInputAvailable ? 'Live input remains available.' : 'This terminal is not currently accepting input.'}`,
-      restore: 'Reopen this session to replay retained output.'
+      step: historyRead.pending ? 'Reading earlier output…' : historyRead.page ? 'Earlier output' : 'Couldn’t read earlier output',
+      mode: historyRead.page ? 'Original output, shown as text.'
+        : `${runtimeHistoryGap ? 'Runtime reported a history gap. A later retained-history read failed.' : 'Earlier output may still be available.'} ${liveInputAvailable ? 'Live input remains available.' : 'This terminal is not currently accepting input.'}`,
+      restore: historyRead.failure ?? (historyRead.page ? '' : 'Retry here without restarting the terminal.')
     } }
   } : replayGap || runtimeHistoryGap ? {
     id: 'history-gap', cause: replayGap ? 'attachment-replay-gap' : 'runtime-retained-history-gap', notice: TERMINAL_GAP_NOTICE
@@ -2785,6 +2827,9 @@ function TerminalViewOwner({
             storageControl={session.control} continuationReason={continuationAbsence?.reason}
             onRefreshObservation={() => void refreshObservationRef.current?.()}
             historyNotice={historyNotice}
+            {...(historyRead && historyNotice?.id === 'history-read' ? {
+              historyRead, onHistoryAction: (action: 'read' | 'close') => historyAction.current?.(action)
+            } : {})}
             historyContent={historyNotice?.id === 'history-gap' ? <TerminalReplayGapNotice
               scope={noticeScope} visible={visible} embedded canRedraw={canControlRun && !readOnly}
               onRedraw={redrawCurrentScreen} /> : historyNotice ? <ServiceWindowNotice notice={historyNotice.notice} /> : null} />

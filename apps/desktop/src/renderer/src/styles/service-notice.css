@@ -67,3 +67,11 @@
 .terminal-storage-details dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .terminal-storage-details__identity dd { font-family: var(--font-mono); font-size: var(--fs-micro); }
 .terminal-storage-details h4 { margin: var(--sp-5) 0 var(--sp-3); font-size: inherit; font-weight: 550; }
+
+.terminal-history-storage > summary { cursor: pointer; padding: var(--sp-2) 0; color: var(--text-2); }
+.terminal-history-recovered { min-width: 0; color: var(--text-2); }
+.terminal-history-recovered pre {
+  max-height: 8em; overflow: auto; margin: 0 0 var(--sp-1); padding: var(--sp-2);
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+  color: var(--text); background: var(--surface-3); border-radius: var(--radius-sm);
+}

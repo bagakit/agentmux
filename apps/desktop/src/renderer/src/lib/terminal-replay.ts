@@ -1,3 +1,5 @@
+import { composeTerminalLiveOutputWrite } from '@agentmux/client-ui/terminal/live-output'
+import { TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
 import type { AgentMuxRunState, AgentMuxTerminalContinuation } from '@agentmux/core'
 import type { SessionReplayResult } from '../../../shared/contracts'
 import { TERMINAL_REVEAL_DEADLINE_MS } from './terminal-reveal'
@@ -112,4 +114,43 @@ export async function finishTerminalReplayRecovery(options: {
     options.onRedrawError?.(error)
     return false
   }
+}
+
+/** A skipped interval belongs to this live attachment. Never append a late repair at the live tail. */
+export type TerminalHistoryRead = {
+  afterByte: number
+  throughByte: number
+  pending?: boolean
+  failure?: string
+  page?: { start: number; end: number; text: string }
+  firstAvailableByte?: number
+}
+
+/** Show a bounded slice of original output without running it through the live VT parser. */
+export function terminalHistoryPage(
+  range: TerminalHistoryRead, result: SessionReplayResult, runId: string
+): TerminalHistoryRead {
+  const after = range.page?.end ?? range.afterByte
+  const floor = result.gap?.firstAvailableByte
+  if (result.gap && (result.gap.requestedAfterByte !== after || floor === undefined || !Number.isSafeInteger(floor) || floor <= after)) {
+    return { ...range, pending: false, failure: 'The history boundary could not be verified.' }
+  }
+  const start = floor ?? after
+  const firstAvailableByte = floor ?? range.firstAvailableByte
+  const next = { afterByte: range.afterByte, throughByte: range.throughByte,
+    ...(firstAvailableByte === undefined ? {} : { firstAvailableByte }) }
+  if (start >= range.throughByte) return next
+  const through = Math.min(range.throughByte, start + TERMINAL_REPLAY_BATCH_BYTES)
+  for (const chunk of result.replay) {
+    if (chunk.startByte >= through) break
+    if (chunk.runId !== runId || !Number.isSafeInteger(chunk.startByte) || !Number.isSafeInteger(chunk.endByte) ||
+        chunk.endByte - chunk.startByte !== chunk.dataBytes.byteLength) {
+      return { ...range, pending: false, failure: 'The original Run and output range could not be verified.' }
+    }
+  }
+  const part = composeTerminalLiveOutputWrite(result.replay, start, through)
+  if (part.gap || part.cursor <= start) {
+    return { ...range, pending: false, failure: 'No continuous output was returned. Try again.' }
+  }
+  return { ...next, page: { start, end: part.cursor, text: new TextDecoder().decode(part.dataBytes) } }
 }

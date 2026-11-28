@@ -3,6 +3,7 @@ import type { SessionControl } from '../../../shared/contracts'
 import { TerminalStorageDetails } from './TerminalStorageDetails'
 import type { ReactNode } from 'react'
 import type { RenderableServiceNotice } from '../lib/service-window-notice'
+import type { TerminalHistoryRead } from '../lib/terminal-replay'
 import type { ServiceNoticeItem } from '../lib/use-service-notices'
 import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
@@ -11,7 +12,7 @@ import { AgentLifecycleNoticeActions, useAgentLifecycleNotice, type AgentLifecyc
 /** Only this Terminal's existing facts. No classifier, subscription, recovery action or error owner. */
 export function TerminalServiceNotices({ scope, visible = true, available = true,
   reveal, replayGeometry, viewportSync, continuation,
-  attachment, writeObservation, sessionRefresh, sessionObservation, hookIngress, hookDelivery, causes = {}, historyNotice, historyContent,
+  attachment, writeObservation, sessionRefresh, sessionObservation, hookIngress, hookDelivery, causes = {}, historyNotice, historyContent, historyRead, onHistoryAction,
   refreshingObservation = false, onRefreshObservation, storageControl, continuationReason, connectionObservations = [], resumeFeedback }: {
   scope: string
   visible?: boolean
@@ -29,6 +30,8 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
   causes?: Partial<Record<'attachment' | 'writeObservation' | 'sessionRefresh' | 'sessionObservation' | 'hookIngress' | 'hookDelivery' | 'reveal' | 'replayGeometry' | 'viewportSync' | 'continuation', string>>
   historyNotice?: ServiceNoticeItem | null
   historyContent?: ReactNode
+  historyRead?: TerminalHistoryRead
+  onHistoryAction?(action: 'read' | 'close'): void
   refreshingObservation?: boolean
   storageControl?: SessionControl
   continuationReason?: string | undefined
@@ -36,6 +39,8 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
   resumeFeedback?: AgentLifecycleFeedbackProps
   onRefreshObservation?(): void
 }) {
+  const storage = storageControl ? <TerminalStorageDetails control={storageControl} scope={scope} visible={visible} continuationReason={continuationReason} /> : null
+  const readComplete = historyRead && historyRead.page?.end === historyRead.throughByte
   const resume = useAgentLifecycleNotice(resumeFeedback?.owner)
   const terminal: ServiceNoticeItem[] = (Object.entries({ attachment, writeObservation, sessionRefresh, sessionObservation, hookIngress, hookDelivery, reveal, replayGeometry, viewportSync, continuation }) as
     [keyof typeof causes, RenderableServiceNotice | null | undefined][]).flatMap(([id, notice]) => notice
@@ -51,6 +56,10 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
     actions={<>
       {resume && resumeFeedback ? <AgentLifecycleNoticeActions owner={resumeFeedback.owner}
         {...(resumeFeedback.retry ? { retry: resumeFeedback.retry } : {})} busy={resumeFeedback.busy ?? false} /> : null}
+      {historyRead && onHistoryAction ? <Button type="button" disabled={historyRead.pending}
+        onClick={() => onHistoryAction(readComplete ? 'close' : 'read')}>
+        {historyRead.pending ? 'Reading…' : readComplete ? 'Close output' : historyRead.page ? 'Read next part' : 'Retry reading history'}
+      </Button> : null}
       {onRefreshObservation && (terminal.length || resume) ? <Button type="button" disabled={refreshingObservation}
         onClick={onRefreshObservation}>{refreshingObservation ? 'Refreshing observation…' : 'Refresh observation'}</Button> : null}
     </>}>
@@ -67,6 +76,14 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
     <ServiceWindowNotice notice={continuation} />
     {connectionObservations.map(item => <ServiceWindowNotice key={item.id} notice={item.notice} />)}
     {historyContent}
-    {storageControl ? <TerminalStorageDetails control={storageControl} scope={scope} visible={visible} continuationReason={continuationReason} /> : null}
+    {historyRead?.page ? <div className="terminal-history-recovered">
+      {historyRead.firstAvailableByte !== undefined ? <p>Earlier bytes are no longer retained.</p> : null}
+      <pre tabIndex={0} aria-label="Earlier terminal output">{historyRead.page.text}</pre>
+      <small>Output bytes {historyRead.page.start + 1}–{historyRead.page.end}</small>
+    </div> : null}
+    {historyRead && storage ? <details className="terminal-history-storage">
+      <summary>Storage details</summary>
+      {storage}
+    </details> : storage}
   </ServiceNoticeDisclosure>
 }
