@@ -919,7 +919,7 @@ async function signedSourceIdentity(appPath) {
 
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
   quit = quitInstalledApplication, launch = relaunchInstalledApplication, preparedApplicationPath = null,
-  coldRuntime = coldRuntimeRequested } = {}) {
+  coldRuntime = coldRuntimeRequested, reviewedRuntime } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
     prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
@@ -931,10 +931,10 @@ export async function installApplication(appPath, { intent = installIntent, home
   let coldConversion
   let runtimeChanged = false
   async function readRuntimeReview() {
-    if (!runtimeReviewArgument || runtimeReviewPath) return
-    runtimeReviewPath = runtimeReviewArgument.slice('--runtime-reviewed='.length)
+    if ((!reviewedRuntime && !runtimeReviewArgument) || runtimeReviewPath) return
+    runtimeReviewPath = reviewedRuntime?.path ?? runtimeReviewArgument.slice('--runtime-reviewed='.length)
     assert(runtimeReviewPath, '--runtime-reviewed= needs the path to the Run/resume review, not an empty value.')
-    const review = await readFile(runtimeReviewPath, 'utf8').catch(() => null)
+    const review = reviewedRuntime?.text ?? await readFile(runtimeReviewPath, 'utf8').catch(() => null)
     assert(review !== null, `Cannot read the Run/resume review at ${runtimeReviewPath}; nothing proves the review happened.`)
     assert(review.trim().length > 0, `The Run/resume review at ${runtimeReviewPath} is empty.`)
     if (review.trimStart().startsWith('{')) {
@@ -962,7 +962,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       runtimeChanged = true
       // Review records the release boundary. Actual same-Runtime planned-exec
       // confirmation below is required before the new GUI can start.
-      assert(intent === 'ui-only' || runtimeReviewArgument,
+      assert(intent === 'ui-only' || reviewedRuntime || runtimeReviewArgument,
         'CtxMux runtime differs; record its same-Runtime planned-exec review and pass --runtime-reviewed=<path>. No running application was changed.')
       if (intent === 'full') await readRuntimeReview()
     }
