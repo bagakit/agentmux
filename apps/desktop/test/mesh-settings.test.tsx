@@ -689,11 +689,12 @@ it('the production gateway join saves through Renderer and Main into two real Un
     const aCode=await copyCode()
     expect(aCode).toBe(meshPeerCode(savedA))
     bridge.mockRestore();bridge=connect(b);await dom.render(<Editor active join key="real-b"/>);
-    await settled(() => Boolean(dom.container.querySelector('.mesh-join-form button[type="submit"]')))
+    await settled(() => Boolean(dom.container.querySelector(guidedInput)))
     await input('Gateway connection code', aCode)
+    await settled(() => dom.container.querySelector(guidedSubmit)?.textContent === 'Connect')
     expect(dom.container.querySelector('.mesh-peer-preview')?.textContent).toContain('gui-original-network')
     const beforeJoin = calls.filter(row => row.method === 'settings.mesh.configure').length
-    await dom.click('.mesh-join-form button[type="submit"]')
+    await dom.click(guidedSubmit)
     const savedB=await wait(()=>b.client.call('settings.mesh.inspect',{}),v=>v.revision!==initialB.revision)
     expect(savedB.configuration.peers).toEqual([{peerId:initialA.identity.peerId,endpoints:savedA.configuration.advertisedIngress}])
     expect(savedB.configuration.endpointAccess.allowedClientKeys).toEqual([])
