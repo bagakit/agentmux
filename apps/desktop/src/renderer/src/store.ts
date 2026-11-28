@@ -2779,7 +2779,7 @@ function noteWrittenMetadata(result: Extract<import('../../shared/contracts').Wo
 }
 /** Advance the original document only after mapping canonical bytes against the latest local draft. */
 async function settleNoteWritten(workspaceId: string, path: string, lifetime: number, attempt: NoteFileAttempt,
-  result: Extract<import('../../shared/contracts').WorkspaceFileWriteResult, { status: 'written' }>, resourceCurrent = () => true): Promise<void> {
+  result: Extract<import('../../shared/contracts').WorkspaceFileWriteResult, { status: 'written' }>, resourceCurrent = () => true): Promise<NoteWrittenReceipt | undefined> {
   const key = documentKey(workspaceId, path), receipt = noteWrittenMetadata(result)
   await drainNoteInput(workspaceId, path)
   const original = () => documentLifetime(key) === lifetime && useAppStore.getState().documents[key]?.noteEditing?.attempt?.operationId === attempt.operationId
@@ -2817,13 +2817,13 @@ async function settleNoteWritten(workspaceId: string, path: string, lifetime: nu
         documentGenerations: { ...state.documentGenerations, [key]: generation + 1 }, documentIssues: issues,
         savingDocuments: { ...state.savingDocuments, [key]: false } }
     })
-    if (accepted) return
+    if (accepted) return receipt
   }
 }
 
 /** Watch/read and save receipts share this original document reconciliation boundary. */
 async function reconcileNoteRead(workspaceId: string, path: string, lifetime: number, requestId: number,
-  result: import('../../shared/contracts').WorkspaceFileReadResult, resourceCurrent = () => true): Promise<boolean> {
+  result: import('../../shared/contracts').WorkspaceFileReadResult, resourceCurrent: (settled?: NoteWrittenReceipt) => boolean): Promise<boolean> {
   if (!isNoteMarkdownPath(path)) return false
   const key = documentKey(workspaceId, path)
   const owns = () => resourceCurrent() && documentLifetime(key) === lifetime && fileReadRequestIds.get(key) === requestId && Boolean(useAppStore.getState().documents[key])
@@ -2833,10 +2833,18 @@ async function reconcileNoteRead(workspaceId: string, path: string, lifetime: nu
   const pending = useAppStore.getState().documents[key]!.noteEditing?.attempt
   if (pending) {
     if (!noteAttemptResourceCurrent(workspaceId, path, pending)) return true
-    if (pending.phase === 'written' && pending.written && pending.canonical !== undefined) {
-      await settleNoteWritten(workspaceId, path, lifetime, pending, { ...pending.written, content: pending.canonical }, resourceCurrent)
-      if (owns() && !useAppStore.getState().documents[key]?.noteEditing?.attempt && result.status === 'read' && result.document.revision !== pending.written.revision) return reconcileNoteRead(workspaceId, path, lifetime, requestId, result, resourceCurrent)
+    // The first file read may predate the recovered commit. Only its actual
+    // receipt can advance this request's baseline. Recheck divergent bytes
+    // once through the file owner, never resubmit the write.
+    const settleAndRecheck = async (written: NoteWrittenReceipt & { content: string }) => {
+      const settled = await settleNoteWritten(workspaceId, path, lifetime, pending, written, resourceCurrent)
+      if (settled && result.status === 'read' && result.document.revision !== settled.revision && resourceCurrent(settled)) {
+        await refreshFileDocument(workspaceId, path, lifetime)
+      }
       return true
+    }
+    if (pending.phase === 'written' && pending.written && pending.canonical !== undefined) {
+      return settleAndRecheck({ ...pending.written, content: pending.canonical })
     }
     if (pending.phase === 'written' && pending.written && result.status === 'read' && result.document.path === path && result.document.revision === pending.written.revision) {
       await settleNoteWritten(workspaceId, path, lifetime, pending, { ...pending.written, content: result.document.content, ...(result.document.noteProvenance ? { noteProvenance: result.document.noteProvenance } : {}) }, resourceCurrent)
@@ -2850,11 +2858,9 @@ async function reconcileNoteRead(workspaceId: string, path: string, lifetime: nu
         if (response.result.status === 'read') {
           const event = response.result.entries.find(entry => entry.eventId === eventId)
           if (event?.status === 'committed' && event.operation !== 'delete' && event.operation === (pending.action?.kind ?? 'edit') && typeof event.content === 'string' && typeof event.revision === 'string' && (!pending.written || pending.written.revision === event.revision)) {
-            await settleNoteWritten(workspaceId, path, lifetime, pending, { status: 'written', revision: event.revision, content: event.content,
+            return settleAndRecheck({ status: 'written', revision: event.revision, content: event.content,
               noteHistory: { status: 'committed', eventId: event.eventId, batchId: event.batchId, replayed: true },
-              ...(event.provenance ? { noteProvenance: { ...event.provenance, status: 'recorded' } } : {}) }, resourceCurrent)
-            if (owns() && !useAppStore.getState().documents[key]?.noteEditing?.attempt && result.status === 'read' && result.document.revision !== event.revision) return reconcileNoteRead(workspaceId, path, lifetime, requestId, result, resourceCurrent)
-            return true
+              ...(event.provenance ? { noteProvenance: { ...event.provenance, status: 'recorded' } } : {}) })
           }
           if (event?.status === 'not-applied' && pending.phase !== 'written') {
             useAppStore.setState(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, noteEditing: { ...state.documents[key]!.noteEditing, attempt: undefined } } },
@@ -3052,6 +3058,7 @@ async function refreshFileDocument(
   fileReadRequestIds.set(key, requestId)
   const beforeReadGeneration = useAppStore.getState().documentGenerations[key] ?? 0
   const beforeReadRevision = useAppStore.getState().documents[key]!.revision
+  const beforeReadSelection = useAppStore.getState().sourceFilesInputs.selections[workspaceId]
   const beforeReadSource = JSON.stringify(useAppStore.getState().documents[key]!.readSource)
   const manualObservation = useAppStore.getState().documents[key]!.manualObservation
   const sshTarget = retainedSshFileTarget(useAppStore.getState(), key)
@@ -3119,10 +3126,19 @@ async function refreshFileDocument(
       hostId: manualObservation.hostId, path: manualObservation.workspacePath
     }, path, result.document.readSource)) result = { ...result, document: { ...result.document, manualObservation } }
     if (result.status === 'read' && result.document.path !== path) result = { status: 'error', code: 'WORKSPACE_FILE_READ_TARGET_CHANGED', message: 'The read returned another file path. The original document and draft are retained.' }
-    const readStateCurrent = (state: AppState) => documentLifetime(key) === expectedLifetime && fileReadRequestIds.get(key) === requestId &&
-      state.documents[key]?.revision === beforeReadRevision && JSON.stringify(state.documents[key]?.readSource) === beforeReadSource && sameDiskObservation(state) &&
-      (result === ORIGINAL_FILE_HOST_CHANGED || sshRouteCurrent())
-    const readCurrent = () => readStateCurrent(useAppStore.getState()) && (!noteResource || noteResource.current())
+    const readStateCurrent = (state: AppState, settled?: NoteWrittenReceipt) => {
+      const doc = state.documents[key]
+      const baseline = settled
+        ? doc?.noteEditing?.receipt === settled && !doc.noteEditing.attempt && doc.revision === settled.revision &&
+          (state.documentObservationGenerations[key] ?? 0) === beforeReadObservation && !state.documentIssues[key] &&
+          result.status === 'read' && JSON.stringify(result.document.readSource) === beforeReadSource &&
+          (!!doc.readSource || state.sourceFilesInputs.selections[workspaceId] === beforeReadSelection && !originalFileReadSource(state, workspaceId, path))
+        : doc?.revision === beforeReadRevision && sameDiskObservation(state)
+      return baseline && documentLifetime(key) === expectedLifetime && fileReadRequestIds.get(key) === requestId &&
+        JSON.stringify(doc?.readSource) === beforeReadSource && (result === ORIGINAL_FILE_HOST_CHANGED || sshRouteCurrent())
+    }
+    const readCurrent = (settled?: NoteWrittenReceipt) => readStateCurrent(useAppStore.getState(), settled) &&
+      (!noteResource || noteResource.current()) && (!observedResource || observedResource.current())
     if (!readCurrent()) return
     if (await reconcileNoteRead(workspaceId, path, expectedLifetime, requestId, result, readCurrent)) return
     useAppStore.setState((state) => {
