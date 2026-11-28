@@ -63,7 +63,7 @@ import { useConversationReadAhead } from '@agentmux/client-ui/use-conversation-r
 import type { ConversationConsumerQuery } from '@agentmux/core/control'
 import type { ConversationConsumerSample } from '../../../shared/conversation-consumer-observation'
 import { channelProfileKey, useChannelActorProfiles } from '../lib/use-channel-actor-profiles'
-import { agentSessionIdsOfUserMessages, createSpeakerResolver } from '@agentmux/client-ui/conversation-speaker'
+import { agentSessionIdsOfUserMessages, createSpeakerResolver, type ConversationChannelScope } from '@agentmux/client-ui/conversation-speaker'
 import { conversationAwaitingFirstContent, useConversationView, type ConversationReadProgress } from '@agentmux/client-ui/use-conversation-view'
 import { api } from '../lib/api'
 
@@ -199,6 +199,7 @@ export function ActivityView({
   onContinue,
   onSelectAnnotation,
   describeSpeaker: describeBaseSpeaker,
+  originalChannel,
   moteConversation = false, moteMainService = false,
   questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply,
   renderMessageActions, renderRecordActions, renderReadingTools
@@ -237,6 +238,7 @@ export function ActivityView({
    * this accepted reading window; without represented external actors the default stays unchanged.
    */
   describeSpeaker?: DescribeSpeaker
+  originalChannel?: ConversationChannelScope
   moteMainService?: boolean
   moteConversation?: boolean
   renderRecordActions?: (reference: ConversationItemRef, active: boolean, routeHostId?: string) => ReactNode
@@ -492,10 +494,10 @@ export function ActivityView({
     conversationReading?.consumer?.visible !== false && conversationReading?.consumer?.activityShown !== false)
   const describeSpeaker = useMemo(() => {
     if (!channelAuthors.length) return describeBaseSpeaker
-    const external = createSpeakerResolver({ lookupExternal: author => channelProfiles.get(channelProfileKey(author)) })
+    const external = createSpeakerResolver({ originalChannel, lookupExternal: author => channelProfiles.get(channelProfileKey(author)) })
     return ((speaker, size) => speaker.role === 'external' ? external(speaker) :
       describeBaseSpeaker?.(speaker, size) ?? external(speaker)) satisfies DescribeSpeaker
-  }, [describeBaseSpeaker, channelProfiles, channelAuthors.length])
+  }, [describeBaseSpeaker, channelProfiles, channelAuthors.length, originalChannel])
 
   const placed = useMemo(() => placeSegments(segments), [segments])
   const segmentEls = useRef(new Map<string, HTMLElement>())

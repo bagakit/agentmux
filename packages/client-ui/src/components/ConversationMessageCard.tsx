@@ -69,7 +69,7 @@ export function ConversationRecordContent({ badges, time, actions, feedback, det
 /** One timeline event. Only additional original content earns a disclosure. */
 export function ConversationEventCard({ identity, title, icon, summary, fold, reveal, renderBody,
   badges, time, receipt, actions, feedback, details, metadata }: MessageCardSlots & {
-  identity: object; title: string; icon: 'object.notifications' | 'object.schedule' | 'object.automation'
+  identity: object; title: string; icon: 'object.notifications' | 'object.schedule' | 'object.automation' | 'action.resume'
   summary: string | undefined; fold: boolean; reveal: boolean; receipt: ReactNode; renderBody?: MessageCardBody['renderBody'] | undefined
 }) {
   const [expanded, setExpanded] = useState<{ identity: object; open: boolean; presented: boolean } | null>(null)

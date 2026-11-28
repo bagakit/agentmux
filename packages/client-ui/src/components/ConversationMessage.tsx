@@ -353,18 +353,20 @@ export function ConversationMessage({
     ? { title: '系统通知', icon: 'object.notifications' as const } : undefined
   const continuationMarker = isContinuation && prefix?.protocol?.id === 'continue'
   const eventProtocol = triggerCard && (continuationMarker || prefix?.declaredTrigger === triggerCard) ? prefix : undefined
-  const eventText = eventFace ? (triggerCard && prefix ? prefix.body : firstText)?.trim() : undefined
+  const eventText = eventFace ? (prefix?.body ?? firstText)?.trim() : undefined
   const foldEvent = Boolean(eventFace && hasContent && !continuationMarker && (parts.length !== 1 || !eventText || eventText.length > 160 ||
     eventText.includes('\n') || !triggerCard && prefix))
   const eventPreview = foldEvent ? prefix?.kind === 'references' ? '引用了 ' + prefix.references.length + ' 封原信'
     : prefix?.protocol ? prefix.protocol.id ? AMUX_PROTOCOL_DEFINITIONS[prefix.protocol.id].title : prefix.protocol.tag
-    : prefix?.declaredMessageId ? AMUX_PROTOCOL_DEFINITIONS.a2a.title : conversationReplyPreview(eventText ?? '').slice(0, 160) || recordTitle
+    : prefix?.declaredMessageId ? AMUX_PROTOCOL_DEFINITIONS.a2a.title
+    : prefix?.declarationHeadline ?? (conversationReplyPreview(eventText ?? '').slice(0, 160) || recordTitle)
     : !hasContent ? recordTitle : undefined
   const isDeclaredSender = prefix !== null && prefix.sourceLabel.length > 0 && recordedSpeaker?.role === 'unknown' && !declaredChannelSender
   const agentReference = conversationAgentReference(recordedSpeaker, prefix)
   const recordedUnknown = recordedIdentity && recordedSpeaker?.role === 'unknown'
   const described = speaker?.role === 'external' ? describeSpeaker?.(speaker)
     : agentReference && !recordedUnknown && !unverifiedEnvelope ? describeSpeaker?.(agentReference.speaker, undefined, agentReference.declared ? 'declared' : undefined) : undefined
+  const channelRoomLabel = described?.channelConversationLabel
   const referenceName = described?.name && described.name !== agentReference?.speaker.id ? described.name : undefined
   const senderName = referenceName ?? (agentReference?.declared ? prefix?.packet?.name : name) ?? 'Agent'
   const avatarSpeaker = recordedUnknown || unverifiedEnvelope ? recordedSpeaker : agentReference?.speaker ?? (isDeclaredSender ? recordedSpeaker : speaker)
@@ -524,9 +526,11 @@ export function ConversationMessage({
     avatar,
     badges: <>
       {messageBadge}
-      {channelApplication && !embeddedContent ? <span className="conversation-channel-origin" title={channelApplication.domain}>
-        {platform.renderChannelMark?.(channelApplication) ?? <><SemanticIcon name="object.connection" size={13} aria-hidden="true" /><span>{channelApplication.domain}</span></>}
-        {declaredChannelSender ? <span>来源未核对</span> : null}
+      {channelApplication && !embeddedContent ? <span className="conversation-channel-origin">
+        {platform.renderChannelMark?.(channelApplication) ?? <span className="conversation-channel-mark" role="img" aria-label={channelApplication.domain} title={channelApplication.domain}>
+          <SemanticIcon name="object.connection" size={13} aria-hidden="true" />
+        </span>}
+        {declaredChannelSender ? <span>来源未核对</span> : channelRoomLabel ? <span>{channelRoomLabel}</span> : null}
       </span> : null}
       {inspector ? <ConversationDirectSource key={inspector.owner} {...inspector} /> : directEnvelope ? <span className="conversation-a2a-kind" data-direct-message><SemanticIcon name="conversation.incoming" size={14} aria-hidden="true" />直发</span> : null}
       {isPeerAgent && !directEnvelope && !detailsOnlyMetadata && !contextInDetails ? <span className="log-turn__sender-kind">Agent</span> : null}

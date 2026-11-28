@@ -65,9 +65,10 @@ function SenderProject({ project }: { project: NonNullable<ConversationSenderDet
 
 function ChannelMark({ application }: { application: ConnectionApplication }) {
   const channel = useContext(SettingsNavigation)?.channelPresentation(application)
-  return channel
-    ? <><channel.icon size={13} aria-hidden="true" /><span>{channel.title}</span></>
-    : <><SemanticIcon name="object.connection" size={13} aria-hidden="true" /><span>{application.domain}</span></>
+  const label = channel?.title ?? application.domain
+  return <span className="conversation-channel-mark" role="img" aria-label={label} title={label}>
+    {channel ? <channel.icon size={13} aria-hidden="true" /> : <SemanticIcon name="object.connection" size={13} aria-hidden="true" />}
+  </span>
 }
 
 const capsuleQuestionEditors: CapsuleQuestionEditorPort = {

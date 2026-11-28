@@ -177,7 +177,7 @@
   font-size: var(--fs-micro);
   overflow-wrap: anywhere;
 }
-.conversation-channel-origin > svg { flex: none; }
+.conversation-channel-mark { display: inline-flex; flex: none; }
 .log-turn .conversation-person .log-turn__who { flex: 0 1 auto; min-width: 0; color: inherit; font-size: var(--fs-meta); font-weight: 560; line-height: 1.35; }
 button.conversation-person { cursor: pointer; }
 button.conversation-person:is(:hover, [aria-expanded='true']) { color: var(--text); background: var(--wash-2); }
@@ -211,9 +211,9 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
   grid-template-rows: auto;
   gap: 2px;
   width: fit-content; max-width: min(calc(100% - var(--sp-4)), 72ch);
-  margin: var(--sp-1) var(--sp-2); padding: 3px var(--sp-2) 6px;
-  border: 1px solid var(--line-soft); border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface-1) 54%, transparent);
+  margin: var(--sp-1) var(--sp-2); padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--event-ink) 5%, var(--surface-0));
 }
 .log-turn[data-conversation-event-kind] > .log-turn__head {
   grid-column: 1; grid-row: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-2);
@@ -224,6 +224,7 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .log-turn__event-icon { display: inline-flex; flex: none; color: var(--text-3); }
 .log-turn:is([data-conversation-event-kind='heartbeat'], [data-conversation-event-kind='calendar']) { --event-ink: var(--blue); }
 .log-turn[data-conversation-event-kind='automation'] { --event-ink: var(--amber); }
+.log-turn[data-conversation-event-kind='continuation'] { --event-ink: var(--green); }
 .log-turn[data-automatic-trigger] .log-turn__event-icon { color: color-mix(in srgb, var(--event-ink) 60%, var(--text-2)); }
 .log-turn[data-conversation-event-kind][data-status='failed'] .log-turn__event-icon { color: var(--red-text); }
 .log-turn__event-actions > .log-turn__actions { margin-inline-start: 0; }

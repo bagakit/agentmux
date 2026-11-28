@@ -12,13 +12,13 @@ export type ConversationRecord = AgentConversationRecord & { speaker?: Conversat
 export const conversationTriggerAppearance = {
   heartbeat: { title: 'Mote 心跳', icon: 'object.schedule' },
   calendar: { title: '日历安排', icon: 'object.schedule' },
-  automation: { title: '自动继续', icon: 'object.automation' },
-  continuation: { title: '恢复后继续', icon: 'object.notifications' }
+  automation: { title: '自动化', icon: 'object.automation' },
+  continuation: { title: '恢复后继续', icon: 'action.resume' }
 } as const
 
-/** A confirmed platform trigger is a reading face for an input with no recorded speaker. */
+/** A recorded trigger supplies the event face without replacing a known conversational author. */
 export function conversationAutomaticTrigger(trigger: AmuxTriggerKind | undefined, speaker?: ConversationSpeaker): AmuxTriggerKind | undefined {
-  return !speaker || speaker.role === 'unknown' ? trigger : undefined
+  return !speaker || speaker.role === 'unknown' || speaker.role === 'system' ? trigger : undefined
 }
 
 // This classifies an already-loaded reading surface. A reference never associates

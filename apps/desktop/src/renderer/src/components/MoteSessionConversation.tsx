@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState, type ComponentProps } from 'react'
 import { InputMailboxRecords } from '@agentmux/client-ui/components/InputMailboxRecords'
 import { useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { MotePeriodConversation, type MotePeriodConversationProps } from '@agentmux/client-ui/components/MotePeriodConversation'
@@ -20,11 +20,12 @@ export function DesktopMotePeriodConversation({ source, name, visible, onOpenOri
 }
 
 /** One exact original Session. Reading never creates, recovers or retargets it. */
-export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source, originalSessionName, openHttpLink }: {
+export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source, originalSessionName, openHttpLink, originalChannel }: {
   hostId: string; agentSessionId: string; identity: string; active: boolean
   source?: ConversationReadSource
   originalSessionName?: string
   openHttpLink?: OpenHttpLink
+  originalChannel?: ComponentProps<typeof ActivityView>['originalChannel']
 }) {
   const reference = useMemo(() => ({ hostId, agentSessionId }), [hostId, agentSessionId])
   const sourceHost = source?.hostId, runtimeId = source?.expectedRuntimeId
@@ -48,6 +49,7 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
         <span>{originalSessionName} · 原 Agent 对话</span><small>原 Session 全段，可能包含其他时期的工作</small>
       </header> : null}
       {...(describeSpeaker ? { describeSpeaker } : {})}
+      {...(originalChannel ? { originalChannel } : {})}
       readingAction={<MoteSessionSources key={readingIdentity} hostId={hostId} agentSessionId={agentSessionId} active={active} runtimeId={runtimeId} />} />
   </section>
 }

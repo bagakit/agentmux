@@ -10,7 +10,7 @@
  */
 
 import type { AgentProviderId, AgentSessionUserMessage, AgentSessionHistoryCollaboration } from '@agentmux/core'
-import { sameConnectionApplication, channelActorKey, type ChannelActorProfileObservation, type ChannelConversationProfileObservation } from '@agentmux/core/connections'
+import { sameConnectionApplication, channelActorKey, type ChannelActorProfileObservation, type ChannelConversationProfileObservation, type ConnectionApplication } from '@agentmux/core/connections'
 import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
 import { createContext, type ReactNode } from 'react'
 
@@ -85,6 +85,8 @@ export type DescribeSpeaker = (speaker: ConversationSpeaker, avatarSize?: number
   channelProfile?: ChannelActorProfileObservation
   channelProfileReadIssue?: string
   channelConversation?: ChannelConversationProfileObservation
+  /** Source label from an exact original chat, where the reader has that scope. */
+  channelConversationLabel?: string
   channelConversationReadIssue?: string
   avatar?: ReactNode
   project?: ConversationSenderDetails['project']
@@ -95,12 +97,20 @@ export type DescribeSpeaker = (speaker: ConversationSpeaker, avatarSize?: number
 
 export const ConversationSpeakerScope = createContext<{ sessionId: string; describeSpeaker: DescribeSpeaker } | undefined>(undefined)
 
+export type ConversationChannelScope = {
+  application: ConnectionApplication
+  externalConversationId: string
+  kind: 'private' | 'group'
+  name?: string
+}
+
 /**
  * 共同 speaker resolver：按真实 speaker.id 解析 Agent 资料，缺失时保留原 id 与未知说明，
  * 不用收件人当前资料代填发件人。
  */
 export function createSpeakerResolver(options?: {
   selfLabel?: string
+  originalChannel?: ConversationChannelScope | undefined
   lookupExternal?: (author: NonNullable<ConversationSpeaker['external']>) => { observation?: ChannelActorProfileObservation; conversation?: ChannelConversationProfileObservation; issue?: string; conversationIssue?: string } | undefined
   lookupAgent?: (agentSessionId: string, speaker: ConversationSpeaker) => {
     label?: string
@@ -121,8 +131,13 @@ export function createSpeakerResolver(options?: {
       const exact = observation && speaker.external && channelActorKey(observation.actor) === channelActorKey(speaker.external.actor) ? observation : undefined
       const room = read?.conversation, author = speaker.external
       const conversation = room && author && sameConnectionApplication(room.application, author.actor.application) && room.externalConversationId === author.externalConversationId ? room : undefined
+      const scope = options?.originalChannel
+      const originalRoom = scope && author?.externalConversationId === scope.externalConversationId &&
+        sameConnectionApplication(scope.application, author.actor.application) ? scope : undefined
+      const roomLabel = originalRoom?.kind === 'private' ? '私聊' : conversation?.profile?.name ?? originalRoom?.name
       return { name: exact?.profile?.name ?? externalSpeakerLabel(speaker), ...(exact ? { channelProfile: exact } : {}),
-        ...(conversation ? { channelConversation: conversation } : {}), ...(read?.issue ? { channelProfileReadIssue: read.issue } : {}),
+        ...(conversation ? { channelConversation: conversation } : {}), ...(roomLabel ? { channelConversationLabel: roomLabel } : {}),
+        ...(read?.issue ? { channelProfileReadIssue: read.issue } : {}),
         ...(read?.conversationIssue ? { channelConversationReadIssue: read.conversationIssue } : {}) }
     }
     if (speaker.role === 'system') return { name: speaker.id === AGENTMUX_SYSTEM_SPEAKER_ID ? 'AgentMux' : speaker.id }

@@ -54,10 +54,7 @@
 .conversation-declarations > p { margin: 0 0 6px; color: var(--text-2); }
 .conversation-declarations .conversation-protocol-disclosure + .conversation-protocol-disclosure { margin-top: 5px; }
 
-@media (hover: hover) and (pointer: fine) {
-  .log-turn .log-turn__actions:has(> .conversation-declaration__icon) { opacity: 1; }
-  .log-turn .log-turn__actions:has(> .conversation-declaration__icon)[data-copy-state='idle'] > :not(.conversation-declaration__icon, .conversation-detail-popover) { opacity: var(--message-actions-opacity, 0); }
-}
+.log-turn__actions:has(> .conversation-declaration__icon[aria-expanded='true']) { opacity: 1; }
 .conversation-input-details__records { padding-block-start: 5px; border-block-start: 1px solid var(--line-soft); }
 .conversation-input-details__records > dl { margin-top: 5px; }
 

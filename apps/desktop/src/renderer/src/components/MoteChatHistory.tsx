@@ -97,7 +97,9 @@ function OpenConversationAgent({ generation }: { generation: MoteChatGeneration 
 }
 
 function OriginalChatSession({ generation, active }: { generation: MoteChatGeneration; active: boolean }) {
+  const { application, externalConversationId, conversationKind, conversationName } = generation
   return <MoteSessionConversation hostId={generation.executionHostId} agentSessionId={generation.agentSessionId}
+    originalChannel={{ application, externalConversationId, kind: conversationKind ?? 'private', ...(conversationName ? { name: conversationName } : {}) }}
     identity={(generation.conversationKind === 'group' ? 'mote-external-group:' : 'mote-private:') + generation.generationId} active={active} />
 }
 
