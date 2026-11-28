@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { WebContentsView, type BrowserWindow } from 'electron'
+import { WebContentsView, type BrowserWindow, type WebContents } from 'electron'
 import type { SystemWebUrlResult } from '../../../src/shared/system-web-url'
+import { nativeUntil } from './native-input'
 
 type Identity = { browserId: string; contentsId: number }
 type Request = { url: string; started: number; result: Promise<{ receipt: SystemWebUrlResult; receiptMs: number } | null> }
@@ -49,7 +50,31 @@ export async function scrollSurveyPage(window: BrowserWindow, contentsId: number
   } finally { contents.debugger.detach() }
 }
 
-export async function measureSurveyOpening(window: BrowserWindow, request: Request, expected?: Identity) {
+async function typeOnOriginalPage(contents: WebContents) {
+  const input = await contents.executeJavaScript(`(() => {
+    const field = document.getElementById('latency-input')
+    if (!field) return null
+    const r = field.getBoundingClientRect()
+    return { before: field.value, x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })()`)
+  assert.ok(input, 'The original visible document owns the input')
+  const { before, ...point } = input
+  contents.focus()
+  contents.debugger.attach('1.3')
+  try {
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await contents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+    }
+    assert.equal(await contents.executeJavaScript("document.activeElement?.id"), 'latency-input',
+      'The original webpage must receive the pointer and own keyboard focus')
+    await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'z', code: 'KeyZ', text: 'z' })
+    await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'z', code: 'KeyZ' })
+    await nativeUntil(async () => await contents.executeJavaScript("document.getElementById('latency-input')?.value") === before + 'z',
+      'original webpage text after Chromium input', 1500)
+  } finally { contents.debugger.detach() }
+}
+
+export async function measureSurveyOpening(window: BrowserWindow, request: Request, expected?: Identity, onPixels?: () => void) {
   const elapsed = () => performance.now() - request.started
   let openingMs: number | null = null
   let shellMs: number | null = null
@@ -87,25 +112,9 @@ export async function measureSurveyOpening(window: BrowserWindow, request: Reque
         const center = (Math.floor(realHeight / 2) * realWidth + Math.floor(realWidth / 2)) * 4
         if (Math.abs(pixels[center]! - 117) <= 8 && Math.abs(pixels[center + 1]! - 139) <= 8 && Math.abs(pixels[center + 2]! - 17) <= 8) {
           const pagePixelsMs = elapsed(), contents = guest.webContents
-          const input = await contents.executeJavaScript(`(() => {
-            const el=document.getElementById('latency-input'); if(!el) return null
-            const r=el.getBoundingClientRect(); return {before:el.value,x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}
-          })()`)
-          assert.ok(input, 'The original visible document owns the input')
-          const { before, ...point } = input
-          contents.focus()
-          contents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 })
-          contents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 })
-          contents.sendInputEvent({ type: 'char', keyCode: 'z' })
-          let inputMs: number | undefined
-          while (performance.now() < deadline) {
-            if (await contents.executeJavaScript("document.getElementById('latency-input')?.value") === before + 'z') {
-              inputMs = elapsed()
-              break
-            }
-            await new Promise(done => setTimeout(done, 16))
-          }
-          assert.ok(inputMs !== undefined, 'Actual Chromium input must reach the original visible webpage')
+          onPixels?.()
+          await typeOnOriginalPage(contents)
+          const inputMs = elapsed()
           const result = await request.result
           if (result) {
             assert.equal(result.receipt.state, 'opened', JSON.stringify(result.receipt))

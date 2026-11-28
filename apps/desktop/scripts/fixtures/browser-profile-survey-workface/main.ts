@@ -34,6 +34,7 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { WebUrlIngress } from '../../../src/main/web-url-ingress'
 import type { SystemWebUrlResult } from '../../../src/shared/system-web-url'
 import { clickSavedSurveyPage, measureSurveyOpening, scrollSurveyPage, surveyOpeningRequest } from './survey-opening-latency'
+import { seedSurveyOpeningPressure, startSurveyOpeningPressure } from './survey-opening-pressure'
 
 const directory = process.env.AGENTMUX_PROFILE_SURVEY_ROOT!, source = process.env.AGENTMUX_PROFILE_SURVEY_SOURCE!, phase = process.env.AGENTMUX_PROFILE_SURVEY_PHASE!
 const selectedCase = process.env.AGENTMUX_PROFILE_SURVEY_CASE!, workspaceId = 'profile-survey-workspace', legacyWorkspaceId = 'profile-survey-legacy-workspace', pageUrl = process.env.AGENTMUX_PROFILE_SURVEY_PAGE_URL!
@@ -101,6 +102,9 @@ async function run() {
  }
  let config=phase==='first'?await configStore.save(initial as any):await configStore.get()
  if(selectedCase==='profile-switch'||selectedCase==='complete'||selectedCase==='surface-windows'||selectedCase==='survey-browsing'||selectedCase==='settings-layout')config=await configStore.get()
+ const userState=new WorkbenchUserStateStore(join(directory,'workbench-user-state.json'))
+ const pressureWorkface = selectedCase === 'survey-opening-latency' && phase === 'restart'
+  ? await seedSurveyOpeningPressure(join(directory, 'state/spatial-state.json'), userState, workspaceId) : null
  privateHost=await startAgentMuxHost({store,socketPath:join(directory,'semantic.sock'),desktopSocketPath:desktopBusinessSocketPath(),configurationPath:configStore.filePath,mobilePort:0,mobileBuildDirectory:join(directory,'no-mobile-assets')})
  core=privateHost.client;hosted=privateHost.hosted;hostServer=privateHost.server
  rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:join(directory,'semantic.sock')}})
@@ -158,12 +162,13 @@ async function run() {
   systemUrlReceipts.set(url, resolve)
   webLinks.receive(url)
  })
- const userState=new WorkbenchUserStateStore(join(directory,'workbench-user-state.json'))
  const originalSend=contents.send.bind(contents);contents.send=(channel,...args)=>{completeObserver?.event(channel,args);if(loseProfileDirectoryAck&&channel==='browser:profilesChanged'){receipt.droppedProfileListPushes=(receipt.droppedProfileListPushes??0)+1;return}if(switchPorts?.observeSend(channel,args,originalSend))return;originalSend(channel,...args)}
  const originalHandle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,handler)=>originalHandle(channel,async(event,...args)=>{
   const trackOpening = selectedCase === 'survey-opening-latency' && ['ui:hasPendingSurveyPage', 'ui:spatialLinksReady', 'spatial:retainLabels', 'browser:create', 'browser:registerPresentation', 'browser:activatePresentation'].includes(channel)
   if (trackOpening) openingIpc.push({ channel, event: 'request', at: performance.now() })
-  if (selectedCase === 'survey-opening-latency' && channel === 'ui:spatialLinksReady') {
+  // The control phase checks preloading order. Do not put a diagnostic round trip
+  // in the measured startup path of the pressure phase.
+  if (selectedCase === 'survey-opening-latency' && phase === 'first' && channel === 'ui:spatialLinksReady') {
    receipt.surveyModuleAtDispatch = await contents.executeJavaScript('profileSurveyNative.surveyCode()')
   }
   if(channel.startsWith('browser:')||channel==='ui:writeWorkbenchState'||selectedCase==='complete'&&channel.startsWith('ui:workbenchWindows'))receipt.ipc.push({channel,exactSender:event.sender===contents,exactFrame:event.senderFrame===contents.mainFrame})
@@ -207,19 +212,43 @@ async function run() {
  if (selectedCase === 'survey-opening-latency') {
   const url = new URL('/opening-latency', pageUrl)
   url.searchParams.set('sample', phase + '-cold')
-  const cold = surveyOpeningRequest(openSystemUrl, url.href)
-  const domReady = once(contents, 'dom-ready')
-  const loading = window.loadFile(join(directory, 'renderer/index.html')).then(() => { window!.showInactive() })
-  await Promise.race([domReady, loading])
-  receipt.latency = { cold: await measureSurveyOpening(window, cold), warm: [], reused: [],
-    boundary: 'Starts at the original Main URL ingress. Cold includes the unopened Renderer; measurements poll every 16 ms plus IPC. Native pixels are sampled before a private Chromium input and are not OS display timestamps.' }
-  await loading
+  const pressure = pressureWorkface ? await startSurveyOpeningPressure() : null
+  let coldStarted: number
+  try {
+   const atIngress = pressure?.sample()
+   const cold = surveyOpeningRequest(openSystemUrl, url.href)
+   coldStarted = cold.started
+   // Like the production Main window, the private window can present content
+   // before its full document-load promise settles.
+   window.showInactive()
+   const stages: Record<string, number> = { windowShownMs: performance.now() - cold.started }
+   receipt.coldWindow = stages
+   const domReady = once(contents, 'dom-ready').then(() => { stages.domReadyMs = performance.now() - cold.started })
+   const loading = window.loadFile(join(directory, 'renderer/index.html')).then(() => {
+    stages.documentLoadedMs = performance.now() - cold.started
+   })
+   await Promise.race([domReady, loading])
+   const measured = await measureSurveyOpening(window, cold, undefined, () => {
+    if (pressureWorkface && atIngress) {
+     const { tabs, regions, savedPages } = pressureWorkface
+     receipt.pressure = { tabs, regions, savedPages, atIngress, atPixels: pressure!.sample() }
+    }
+   })
+   receipt.latency = { cold: measured, warm: [], reused: [],
+     boundary: 'Starts at the original Main URL ingress. Cold includes the unopened Renderer; measurements poll every 16 ms plus IPC. Native pixels are sampled before a private Chromium input and are not OS display timestamps.' }
+   await loading
+  } finally { await pressure?.stop() }
+  if (pressureWorkface) {
+   const { pagePixelsMs, inputMs } = receipt.latency.cold
+   assert.ok(pagePixelsMs <= 3000 && inputMs <= 3500,
+     `Cold Survey opening under pressure exceeded the 3000 ms first-frame or 3500 ms input budget (frame ${pagePixelsMs.toFixed(0)} ms, input ${inputMs.toFixed(0)} ms)`)
+  }
   receipt.loadedPrograms={main:import.meta.url,cli:process.env.AGENTMUX_PROFILE_SURVEY_CLI,preloadConfigured:join(directory,'preload.cjs'),renderer:contents.getURL()}
   for (let index = 0; index < 3; index++) {
    url.searchParams.set('sample', phase + '-warm-' + index)
    const warm = await measureSurveyOpening(window, surveyOpeningRequest(openSystemUrl, url.href))
    receipt.latency.warm.push(warm)
-   const reuseUrl = cold.url
+   const reuseUrl = receipt.latency.cold.url
    const { browserId, contentsId } = receipt.latency.cold
    receipt.latency.reused.push(await measureSurveyOpening(window, surveyOpeningRequest(openSystemUrl, reuseUrl), { browserId, contentsId }))
   }
@@ -230,12 +259,26 @@ async function run() {
   receipt.latency.pageReferences = await contents.executeJavaScript('profileSurveyNative.read().surveyPageReferences')
   const labelReply = await until(() => openingIpc.find(row => row.channel === 'spatial:retainLabels' && row.event === 'reply'),
     'the original startup name handoff still completes')
-  receipt.latency.nameReplyMs = labelReply.at - cold.started
-  receipt.latency.startupIpc = openingIpc.map(({ at, ...item }) => ({ ...item, ms: at - cold.started }))
-  assert.ok(receipt.surveyModuleAtDispatch?.requested > 0, 'A queued system URL starts loading Survey while the workbench is restoring')
+  receipt.latency.nameReplyMs = labelReply.at - coldStarted
+  receipt.latency.startupIpc = openingIpc.map(({ at, ...item }) => ({ ...item, ms: at - coldStarted }))
+  if (phase === 'first') assert.ok(receipt.surveyModuleAtDispatch?.requested > 0,
+    'A queued system URL starts loading Survey while the workbench is restoring')
   assert.equal(new Set(receipt.latency.warm.map((sample: { browserId: string }) => sample.browserId)).size, 3)
   if (phase === 'restart') assert.ok(receipt.latency.cold.pagePixelsMs < receipt.latency.nameReplyMs,
     'The incoming link must paint before the independent name handoff can finish')
+  if (pressureWorkface) {
+   const persisted = await contents.executeJavaScript('profileSurveyNative.read()')
+   const restored = pressureWorkface.entries.filter(({ tabId, regionId }) => persisted.tabs[tabId]?.regions[regionId]).length
+   assert.equal(restored, pressureWorkface.entries.length,
+     'The original Renderer must restore every seeded Tab and Region')
+   const references = new Map(receipt.latency.pageReferences.map((page: { regionId: string; browserId: string }) => [page.regionId, page.browserId]))
+   assert.ok(pressureWorkface.references.every(page => references.get(page.regionId) === page.browserId),
+     'The original Renderer must restore every saved Browser reference')
+   receipt.pressure.restored = { tabs: Object.keys(persisted.tabs).length, matchedSeededTabs: restored, savedPages: references.size }
+   const target = pressureWorkface.savedTarget
+   receipt.pressure.savedTarget = await measureSurveyOpening(window, surveyOpeningRequest(openSystemUrl, target.url))
+   assert.equal(receipt.pressure.savedTarget.browserId, target.browserId, 'An original dormant page must reopen under its same Browser identity')
+  }
   receipt.cases.push({ kind: 'survey-opening-latency', passed: true })
   receipt.businessPassed = true; receipt.passed = true; return
  }

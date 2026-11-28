@@ -32,7 +32,10 @@ const mutationCases = { 'settings-layout': {
     after: '      await finishSpatialNames?.()\n      finishSpatialNames = undefined' },
   'ignore-queued-survey-page': { file: 'apps/desktop/src/renderer/src/App.tsx',
     before: "useDeferredSurface('survey', surveyRequestedAtStartup || !loading && surveyVisible, loadSurvey)",
-    after: "useDeferredSurface('survey', !loading && surveyVisible, loadSurvey)" }
+    after: "useDeferredSurface('survey', !loading && surveyVisible, loadSurvey)" },
+  'delay-system-page': { file: 'apps/desktop/src/renderer/src/lib/survey-system-page.ts',
+    before: '  const get = host.get',
+    after: '  await new Promise(resolve => setTimeout(resolve, 3100))\n  const get = host.get' }
 }, 'survey-drag': {
   'clip-survey-drag-preview': { file: 'apps/desktop/src/renderer/src/components/SurveyItemList.tsx',
     before: '    const y = top - initial.top',
@@ -268,6 +271,13 @@ try {
   if (selectedCase === 'survey-opening-latency') {
     const restart = await execute('restart')
     assert.notEqual(first.pid, restart.pid, 'Cold Renderer cases must use separate processes')
+    const { pressure } = restart
+    const cold = restart.latency.cold
+    assert.ok(pressure?.tabs >= 600 && pressure.regions >= 600 && pressure.savedPages >= 160,
+      'The cold pressure sample requires a restored large workface')
+    const cpuMs = (pressure.atPixels.cpuMicros - pressure.atIngress.cpuMicros) / 1000
+    assert.ok(cpuMs >= Math.max(5, cold.pagePixelsMs * 0.1) && pressure.atPixels.mostRecentWorkAgeMs <= 250,
+      'The competing thread must do real CPU work throughout the cold sample and near the first frame')
     for (const phase of [first, restart]) {
       assert.ok(phase.cases.some(item => item.kind === 'survey-opening-latency' && item.passed))
       assert.equal(phase.latency.warm.length, 3)
