@@ -172,7 +172,9 @@
     "review-cli": "apps/desktop/test/git-public-control.test.ts",
     "survey-agent-input": "apps/desktop/test/mote-discussion-threads.test.tsx",
     "mote-thread-recovery": "apps/desktop/test/mote-human-input-contract.test.tsx",
-    "focus-former-names": "apps/desktop/test/focus-context-card-interaction.test.tsx"
+    "focus-former-names": "apps/desktop/test/focus-context-card-interaction.test.tsx",
+    "visible-next-screen": "apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs",
+    "continuous-direction": "apps/desktop/scripts/fixtures/conversation-progressive-reading/directional-input.test.mjs"
   },
   "coverage": {
     "performance": [
@@ -382,7 +384,9 @@
       "draft-image-identity",
       "review-submission",
       "channel-bot-selection",
-      "focus-former-names"
+      "focus-former-names",
+      "visible-next-screen",
+      "continuous-direction"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -398,5 +402,5 @@
       "focus-former-names"
     ]
   },
-  "revision": "08efd97f3b5e1dc2cfbf2fd402f4915acedd84a0564f5901f5273fd7225d0f2f"
+  "revision": "dfd290d04b72fd3b28d00790b2e9f4d16cb7baf34088162ce06ba0d0434f49d4"
 }

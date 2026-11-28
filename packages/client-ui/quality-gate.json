@@ -36,7 +36,8 @@
     "provider-identity": "apps/desktop/test/agent-provider-icon.test.ts",
     "draft-image-identity": "apps/desktop/test/composer-original-image-port.test.tsx",
     "edit-preview-budget": "packages/client-ui/test/conversation-tool-diff.test.ts",
-    "history-passage": "apps/desktop/test/reading-find.test.tsx"
+    "history-passage": "apps/desktop/test/reading-find.test.tsx",
+    "expired-view-catch-up": "apps/desktop/test/conversation-expired-window.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -86,7 +87,8 @@
       "mobile-question-navigation",
       "terminal-live-queue",
       "history-passage",
-      "draft-image-identity"
+      "draft-image-identity",
+      "expired-view-catch-up"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -95,5 +97,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "03643de0fd39b1c9267ea542f0dab5ab71ecf0d9b290e17411431c8f41349492"
+  "revision": "74b7854ca3dde3ce55d556ab8b400bb858f326d3622aa424946010f1ea3e2e48"
 }

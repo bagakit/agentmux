@@ -61,7 +61,8 @@
     "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts",
     "exact-name-history": "packages/core/test/spatial-name-history.test.ts",
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
-    "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts"
+    "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
+    "outline-window-reuse": "packages/core/test/conversation-outline-window.test.ts"
   },
   "coverage": {
     "performance": [
@@ -90,7 +91,8 @@
       "ticket-source-reads",
       "executor-inventory-cost",
       "exact-name-history",
-      "ticket-placement"
+      "ticket-placement",
+      "outline-window-reuse"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -139,5 +141,5 @@
       "exact-name-history"
     ]
   },
-  "revision": "57ab96412594e7ac3d5b4957fd6bb16e1fc29f8390b6ba097cdde50292954a9d"
+  "revision": "7f456c5e42ea2b67815037afd37a364d09c846ba34368bb2b4666a8e4791300a"
 }
