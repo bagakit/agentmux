@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { parseDemandDispatch } from '../../../../../packages/demand/src/dispatch'
-import { parseDemandDelegations, type DemandDelegation } from '@agentmux/demand/delegations'
+import { parseDemandDelegations, type DemandDelegation, type GoalWorkflowReviewIssue } from '@agentmux/demand/delegations'
 import { parseGoalPlan, type GoalPlan, type GoalPlanNodeInput } from '@agentmux/demand/goal-plan'
 import { demandExecutionReferences, demandResponsibilityScope } from '../../../../../packages/demand/src/responsibility'
 import type { GoalResponsibilityObservation } from '@agentmux/core/goal-responsibility'
@@ -18,7 +18,7 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
   const originalInteraction = api.sessions.inspectInteraction
   return {
     /** `withoutDerivation` previews a Host that returns the plan without node states, as an older version does. */
-    seed(withoutDerivation = false, openGuide = false, awaitingConfirmation = false, workflowState?: 'prepared' | 'confirmed', timelineDurationMs?: number, participation = false, approval = false, denseTimeline = false) {
+    seed(withoutDerivation = false, openGuide = false, awaitingConfirmation = false, workflowState?: 'prepared' | 'confirmed' | GoalWorkflowReviewIssue, timelineDurationMs?: number, participation = false, approval = false, denseTimeline = false) {
       seed('confirmed')
       const state = useAppStore.getState(), goal = state.demands[state.selectedDemandId!]!
       const agents = state.sessions.filter(session => session.kind === 'agent')
@@ -97,12 +97,14 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
         const hash = 'a'.repeat(64), collectedAt = at(4), operationId = 'preview-independent-review'
         outline.report!.delivery = { schema: 'agentmux.ticket-delivery.v2', hash, authorRuntimeId: 'plan-worker-runtime' }
         outline.collection = { operationId: 'preview-collected-delivery', replyMessageId: outline.report!.replyMessageId, collectedAt,
-          collector: { kind: 'agent', id: owner.control.agentSessionId },
-          workflowReview: { operationId, deliveryHash: hash, reviewer: { hostId: owner.control.hostId, runtimeId: 'workbench-preview-runtime', agentSessionId: owner.control.agentSessionId },
-            ...(workflowState === 'confirmed' ? { input: { runId: owner.control.run.runId, agentMuxNote: 'Verify the original delivery.', attemptedAt: collectedAt + 1 } } : {}) } }
-        observations.push({ operationId: outline.operationId, workflowReview: { state: workflowState,
-          reason: workflowState === 'confirmed' ? 'The independent reviewer received the original delivery. Its verdict remains separate.'
-            : 'Waiting for the original independent reviewer to accept input.' } })
+          collector: { kind: 'agent', id: owner.control.agentSessionId } }
+        if (workflowState === 'prepared' || workflowState === 'confirmed') {
+          outline.collection.workflowReview = { operationId, deliveryHash: hash, reviewer: { hostId: owner.control.hostId, runtimeId: 'workbench-preview-runtime', agentSessionId: owner.control.agentSessionId },
+            ...(workflowState === 'confirmed' ? { input: { runId: owner.control.run.runId, agentMuxNote: 'Verify the original delivery.', attemptedAt: collectedAt + 1 } } : {}) }
+          observations.push({ operationId: outline.operationId, workflowReview: { state: workflowState,
+            reason: workflowState === 'confirmed' ? 'The independent reviewer received the original delivery. Its verdict remains separate.'
+              : 'Waiting for the original independent reviewer to accept input.' } })
+        } else outline.collection.workflowReviewIssue = workflowState
       }
       const alignment = timelineDurationMs === undefined ? goal.alignment! : { ...goal.alignment!, confirmedAt: at(1),
         confirmedBy: participation ? person : { kind: 'agent' as const, id: owner.control.agentSessionId, hostId: owner.control.hostId, runtimeId: 'workbench-preview-runtime' } }

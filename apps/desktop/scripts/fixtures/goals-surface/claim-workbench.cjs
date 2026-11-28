@@ -273,8 +273,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
   }
   if (process.env.AGENTMUX_GOAL_WORKFLOW_REVIEW_CAPTURE === '1') {
     const attempt = query('[data-goal-delivery="attempt:outline"]')
-    const view = `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'View delivery')`
-    for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) for (const state of ['prepared', 'confirmed']) {
+    const view = query('[data-goal-review-delivery="outline"]')
+    for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) for (const state of ['prepared', 'confirmed', 'configuration-unavailable', 'reviewer-incomplete', 'reviewer-is-worker']) {
       await size(width)
       await evaluate(`goalsPlan.seed(false,true,false,${JSON.stringify(state)}); goalsVisual.appearance(${JSON.stringify(theme)})`)
       await waitFor(`Boolean(${view})`)
@@ -293,8 +293,18 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
           visible: visible(notice), manualReview: manualReview.textContent === 'Record review' && visible(manualReview) }
       })()`)
       assert.ok(read.visible && read.manualReview && read.width > 0 && read.overflow <= 1, JSON.stringify(read))
-      assert.match(read.status, state === 'confirmed' ? /reviewer received the original delivery/ : /Waiting for the original independent reviewer/)
+      assert.match(read.status, {
+        confirmed: /reviewer received the original delivery/,
+        prepared: /Waiting for the original independent reviewer/,
+        'configuration-unavailable': /Workflow settings were unavailable/,
+        'reviewer-incomplete': /reviewer’s identity was incomplete/,
+        'reviewer-is-worker': /reviewer submitted this report/
+      }[state])
       await capture(`${width}-${theme}-workflow-review-${state}`, width)
+      if (state === 'reviewer-is-worker') {
+        await hitControl('[data-goal-workflow-review="reviewer-is-worker"] button')
+        await waitFor(`Boolean(${query('[data-settings-field="goal-workflow-reviewer"]')})`)
+      }
       result.observations.push({ width, theme, state, ...read })
     }
     return

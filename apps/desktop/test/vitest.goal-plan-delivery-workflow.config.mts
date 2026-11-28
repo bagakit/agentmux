@@ -4,7 +4,8 @@ import source from './vitest.mote-context.config.mts'
 
 const cuts = {
   assignments: ['GoalPlanGraph.tsx', '{showAssignments ? <nav', '{true ? <nav'],
-  history: ['GoalPlanDelivery.tsx', '{showPrevious ? previous.map', '{true ? previous.map']
+  history: ['GoalPlanDelivery.tsx', '{showPrevious ? previous.map', '{true ? previous.map'],
+  'missing-review-issue': ['GoalPlanDelivery.tsx', 'collection?.workflowReviewIssue && !request', 'false']
 } as const
 const selected = Object.entries(cuts).find(([name]) => name === process.env.AGENTMUX_GOAL_DISCLOSURE_MUTATION)?.[1]
 

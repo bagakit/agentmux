@@ -18,6 +18,7 @@ import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSu
 import { prepareRendererUpdate, useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { applyGoalDelegationResult } from '../src/renderer/src/lib/goal-delegation-work'
+import { goalDelegationRows } from '../src/renderer/src/lib/goal-delegation-presentation'
 import { editGoalDraft, goalPlanReviewDraftKey } from '../src/renderer/src/lib/goal-edit-drafts'
 import type { DemandProjection } from '../src/renderer/src/lib/global-demand-board'
 import { composerDOM, composerConfig } from './helpers/composer-dom-fixture'
@@ -103,6 +104,64 @@ async function fill(label: string, text: string) {
 }
 async function passFields() { await fill('Review observed result', 'The independent check passed'); await fill('Review evidence locations', 'checks/independent-review.log') }
 const stateOf = (id: string) => dom.container.querySelector(`[data-goal-plan-node="${id}"]`)?.getAttribute('data-goal-plan-state')
+
+it.each([
+  ['configuration-unavailable', 'Workflow settings were unavailable'],
+  ['reviewer-incomplete', 'reviewer’s identity was incomplete'],
+  ['reviewer-is-worker', 'reviewer submitted this report']
+] as const)('explains the original unscheduled review (%s) and keeps manual review on its exact delivery', async (issue, reason) => {
+  const f = await fixture()
+  await f.store.collectDelegationReport(goalId, 'delegation-1', { operationId: 'collect', replyMessageId: 'reply-1' },
+    { kind: 'user', id: 'collector' }, issue === 'reviewer-is-worker'
+      ? { hostId: 'local', runtimeId: 'owner-runtime', agentSessionId: 'worker' } : issue)
+  await act(async () => applyGoalDelegationResult(await f.read()))
+  const notice = () => dom.container.querySelector('[data-goal-workflow-review]')
+  const row = () => goalDelegationRows(useAppStore.getState().demands[goalId]!)[0]!
+  expect(row().next).toBe('Collected · Manual review needed')
+  expect(notice()?.getAttribute('data-goal-workflow-review')).toBe(issue)
+  expect(notice()?.textContent).toContain('Report saved')
+  expect(notice()?.textContent).toContain(reason)
+  expect(stateOf(f.consumerId)).toBe('waiting')
+  await openDelivery(f.apiId)
+  expect(f.delivery.mock.calls.filter(([method]) => method === 'goal.plan.review')).toHaveLength(0)
+  await passFields()
+  await act(async () => {
+    button('Pass node').click()
+    await vi.waitFor(() => expect(useAppStore.getState().demands[goalId]?.plan?.reviews[0]).toMatchObject({ delegationOperationId: 'delegation-1', verdict: 'pass' }))
+  })
+  expect(stateOf(f.apiId)).toBe('done')
+  expect(stateOf(f.consumerId)).toBe('ready')
+  expect(notice()).toBeNull()
+  expect(row().next).not.toContain('Manual review needed')
+  expect((await f.read()).delegations[0]?.collection?.workflowReviewIssue).toBe(issue)
+})
+
+it('distinguishes an attempted reviewer input with an unknown receipt from unscheduled review', async () => {
+  const f = await fixture()
+  await f.store.collectDelegationReport(goalId, 'delegation-1', { operationId: 'collect', replyMessageId: 'reply-1' },
+    { kind: 'user', id: 'collector' }, { hostId: 'local', runtimeId: 'owner-runtime', agentSessionId: 'independent-agent' })
+  const request = (await f.read()).delegations[0]!.collection!.workflowReview!
+  await f.store.saveWorkflowReviewInput(goalId, 'delegation-1', request.operationId, { kind: 'prepare', input: { runId: 'original-reviewer-run', agentMuxNote: 'Review this delivery.' } })
+  await f.store.saveWorkflowReviewInput(goalId, 'delegation-1', request.operationId, { kind: 'claim' })
+  const result = await f.read()
+  expect(result.delegations[0]?.collection?.workflowReview?.input?.attemptedAt).toBeDefined()
+  const reason = 'The original reviewer input is unconfirmed.'
+  await act(async () => applyGoalDelegationResult({ ...result, observations: [{ operationId: 'delegation-1', workflowReview: { state: 'unknown', reason } }] }))
+  await openDelivery(f.apiId)
+  expect(dom.container.querySelector('[data-goal-workflow-review="unknown"]')?.textContent).toBe(reason)
+  expect(goalDelegationRows(useAppStore.getState().demands[goalId]!)[0]?.next).toBe('Collected · Reviewer input unconfirmed')
+  expect(dom.container.querySelector('.goal-delivery__manual')).toBeNull()
+  expect(f.delivery).not.toHaveBeenCalled()
+})
+
+it('does not warn when the collector intentionally leaves review to a person', async () => {
+  const f = await fixture()
+  await f.store.collectDelegationReport(goalId, 'delegation-1', { operationId: 'collect', replyMessageId: 'reply-1' }, { kind: 'user', id: 'collector' })
+  await act(async () => applyGoalDelegationResult(await f.read()))
+  await openDelivery(f.apiId)
+  expect(goalDelegationRows(useAppStore.getState().demands[goalId]!)[0]?.next).toBe('Collected · Independent review needed')
+  expect(dom.container.querySelector('[data-goal-workflow-review]')).toBeNull()
+})
 
 it('shows the original plan frontier on the board and keeps independent Tickets reachable beside a blocker', async () => {
   const nodes = [node('api'), node('docs'), node('navigation'), node('pins'), node('consumer', ['api']), node('integration', ['navigation'])]
