@@ -9,6 +9,7 @@ const root = source.root!
 const baseline: Record<string, string> = process.env.AGENTMUX_RENDERER_BASELINE
   ? JSON.parse(readFileSync(process.env.AGENTMUX_RENDERER_BASELINE, 'utf8')) : {}
 const mutations = {
+ 'run-service-full-scan': ['apps/desktop/src/renderer/src/store.ts', 'const position = sessionPresentationReplacementPosition(previous.sessions, state.sessions)', 'const position = undefined', 1],
  'interaction-unconfirmed-clear': ['apps/desktop/src/renderer/src/store.ts', 'const interactionCleared = clearingInteraction && !projected.pendingInteraction', 'const interactionCleared = clearingInteraction', 1],
  'completion-full-scan': ['apps/desktop/src/renderer/src/store.ts', 'if (previous?.id && get().agentSteerQueues[previous.id]?.length)', 'if (previous?.id && get().sessions.find(session => session.id === previous.id) && get().agentSteerQueues[previous.id]?.length)', 1],
  'reactions-global': ['apps/desktop/src/renderer/src/lib/conversation-reactions.tsx', "useObservedAppStore('reactions', enabled, scope, ", 'useAppStore(', 3],

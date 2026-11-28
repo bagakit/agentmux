@@ -1,10 +1,12 @@
 import { fixtureEpoch as _reshape_fixtureEpoch } from "../../../test/fixture-values.mjs"
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
+import { appendFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import type { AgentMuxNativeService, AgentMuxAgentSession } from '@agentmux/core'
 import type { RuntimeSnapshot, SessionSnapshot } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { projectRuntimeEvent, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { nativeSessionServiceOutcome, classifyServiceNotice, serviceNoticeToRender } from '../src/renderer/src/lib/service-window-notice'
 import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices'
 import { serviceNoticeFingerprint } from '../src/renderer/src/lib/use-service-notices'
@@ -23,6 +25,10 @@ function session(hostId = 'local', runId = 'original'): Extract<SessionSnapshot,
     createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1), processState: 'running', latestOutputBytes: 12,
     status: { state: 'working', source: 'run-process', observedAt: _reshape_fixtureEpoch(0, 0, 1) }, nativeService: service(1),
     control: { kind: 'terminal', hostId, runId, run: { runId } } }
+}
+function agent(): Extract<SessionSnapshot, { kind: 'agent' }> {
+  return { ...session(), kind: 'agent', id: 'agent', agentSessionUpdatedAt: 1, providerId: 'codex', executorId: 'codex',
+    capabilities: agentCapabilities, control: { kind: 'agent', hostId: 'local', agentSessionId: 'agent', run: { runId: 'original' } } }
 }
 function event(nativeService: AgentMuxNativeService, hostId = 'local', runId = 'original', agentSessionId?: string) {
   return { type: 'core' as const, hostId, event: { type: 'run-service' as const, run: { runId }, ...(agentSessionId ? { agentSessionId } : {}),
@@ -187,6 +193,138 @@ it('retains actual service evidence separately from a later connection loss with
   expect(owner.evidence(original)).toBe(seen.event.evidence)
   expect(receive).not.toHaveBeenCalled()
   stop()
+})
+
+it.each([0, 256])('updates one Store row without reading %i unrelated Run keys or launch buffers', count => {
+  const before = useAppStore.getState(), original = agent()
+  let runReads = 0, pendingReads = 0
+  const unrelated = Array.from({ length: count }, (_, index) => {
+    const row = session('remote', `unrelated-${index}`)
+    return { ...row, control: { ...row.control, run: { get runId() { runReads++; return row.control.run.runId } } } }
+  })
+  const pendingAgentLaunches = Object.fromEntries(unrelated.map(row => [row.id,
+    { get events() { pendingReads++; return [] }, overflowed: false }]))
+  useAppStore.setState({ sessions: [...unrelated, original], pendingAgentLaunches })
+  runReads = pendingReads = 0
+  const dispose = initializeRunServiceProjection()
+  try {
+    const seedReads = runReads
+    expect(seedReads).toBe(count)
+    const { applyEvent } = useAppStore.getState()
+    const live = event(service(5), 'local', 'original', 'agent')
+    applyEvent(live)
+    const version = runServiceProjection.globalVersion()
+    runReads = pendingReads = 0
+    const start = performance.now()
+    applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId: 'agent', state: 'working',
+      evidence: { source: 'native-hook', observedAt: 2, run: original.control.run } } })
+    const elapsedMs = performance.now() - start
+    const current = useAppStore.getState().sessions.at(-1)!
+    expect(current.status.observedAt).toBe(2)
+    expect(current.control).toBe(original.control)
+    expect(runServiceProjection.read(current)).toBe(live.event.nativeService)
+    expect(runServiceProjection.evidence(current)).toBe(live.event.evidence)
+    expect(runServiceProjection.globalVersion()).toBe(version)
+    if (process.env.AGENTMUX_RENDERER_SAMPLES) appendFileSync(process.env.AGENTMUX_RENDERER_SAMPLES,
+      JSON.stringify({ owner: 'run-service', count, seedReads, runReads, pendingReads, elapsedMs }) + '\n')
+    expect({ runReads, pendingReads }).toEqual({ runReads: 0, pendingReads: 0 })
+  } finally {
+    dispose()
+    useAppStore.setState(before, true)
+  }
+})
+
+it('observes the exact replaced slot and its original launch buffer even when presentation IDs collide', () => {
+  const before = useAppStore.getState(), original = { ...agent(), id: 'presentation' }
+  const other = { ...original, control: { ...original.control, agentSessionId: 'other' } }
+  const pending = event(service(3), 'local', 'original', 'agent')
+  const rows = [original, other]
+  useAppStore.setState({ sessions: rows, pendingAgentLaunches: { agent: { events: [pending], overflowed: false } } })
+  const dispose = initializeRunServiceProjection()
+  const seen: (AgentMuxNativeService | null)[] = []
+  const stop = runServiceProjection.subscribe(original, () => seen.push(runServiceProjection.read(original)))
+  try {
+    const pressure = { ...service(2), output: { type: 'backpressured' as const } }
+    const changed = { ...original, control: { ...original.control }, nativeService: pressure }
+    const updated = replaceSessionPresentation(rows, original, changed)
+    useAppStore.setState({ sessions: updated, pendingAgentLaunches: {} })
+    expect(seen).toEqual([pressure, pending.event.nativeService])
+    expect(runServiceProjection.evidence(original)).toBe(pending.event.evidence)
+    expect(runServiceProjection.read(other)).toBe(other.nativeService)
+    useAppStore.setState({ sessions: replaceSessionPresentation(updated, changed, original) })
+    expect(runServiceProjection.read(original)).toBe(pending.event.nativeService)
+    expect(seen).toHaveLength(2)
+  } finally {
+    stop(); dispose()
+    useAppStore.setState(before, true)
+  }
+})
+
+it('reconciles changed Host and Agent targets and replacements from a different predecessor', () => {
+  const before = useAppStore.getState(), original = agent(), peer = session('local', 'peer')
+  const rows = [original, peer]
+  useAppStore.setState({ sessions: rows, pendingAgentLaunches: {} })
+  const dispose = initializeRunServiceProjection()
+  try {
+    const mismatch = { ...original, hostId: 'remote' }
+    const invalid = replaceSessionPresentation(rows, original, mismatch)
+    useAppStore.setState({ sessions: invalid })
+    expect(runServiceProjection.read(original)).toBeNull()
+    expect(runServiceProjection.read(mismatch)).toBeNull()
+    const remote = { ...mismatch, control: { ...original.control, hostId: 'remote' } }
+    const valid = replaceSessionPresentation(invalid, mismatch, remote)
+    useAppStore.setState({ sessions: valid })
+    expect(runServiceProjection.read(remote)).toBe(remote.nativeService)
+    const changed = { ...remote, control: { ...remote.control, agentSessionId: 'replacement' } }
+    useAppStore.setState({ sessions: replaceSessionPresentation(valid, remote, changed) })
+    expect(runServiceProjection.read(remote)).toBeNull()
+    expect(runServiceProjection.read(changed)).toBe(changed.nativeService)
+    // The peer changed relative to rows, but the Store has also changed its first member.
+    const refreshed = { ...peer, nativeService: service(7) }
+    useAppStore.setState({ sessions: replaceSessionPresentation(rows, peer, refreshed) })
+    expect(runServiceProjection.read(changed)).toBeNull()
+    expect(runServiceProjection.read(original)).toBe(original.nativeService)
+    expect(runServiceProjection.read(peer)).toBe(refreshed.nativeService)
+  } finally {
+    dispose()
+    useAppStore.setState(before, true)
+  }
+})
+
+it('admits buffered facts on a same-ID Run transition and keeps a live tool reader independent', () => {
+  const before = useAppStore.getState(), original = agent(), tool = session()
+  useAppStore.setState({ sessions: [original], pendingAgentLaunches: { agent: { events: [], overflowed: false } } })
+  const dispose = initializeRunServiceProjection(), stop = runServiceProjection.subscribe(tool, vi.fn())
+  try {
+    const { applyEvent, tabs, layouts } = useAppStore.getState()
+    const resumed = event(service(5), 'local', 'resumed', 'agent')
+    applyEvent(resumed)
+    applyEvent(event(service(8), 'remote', 'resumed', 'agent'))
+    expect(useAppStore.getState().pendingAgentLaunches.agent?.events).toHaveLength(2)
+    expect(runServiceProjection.read(original)).toBe(original.nativeService)
+    applyEvent({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: {
+      kind: 'agent', agentSessionId: 'agent', providerId: 'codex', executorId: 'codex', hostId: 'local',
+      workspacePath: original.workspacePath, createdAt: 1, updatedAt: 2, run: resumed.event.run, retiredRuns: [original.control.run]
+    } } })
+    const current = useAppStore.getState().sessions[0]!
+    expect(current.id).toBe(original.id)
+    expect(current.control.run).toEqual(resumed.event.run)
+    expect(useAppStore.getState().tabs).toBe(tabs)
+    expect(useAppStore.getState().layouts).toBe(layouts)
+    expect(runServiceProjection.read(original)).toBeNull()
+    expect(runServiceProjection.read(current)).toBe(resumed.event.nativeService)
+    expect(runServiceProjection.evidence(current)).toBe(resumed.event.evidence)
+    useAppStore.setState({ sessions: [], pendingAgentLaunches: {} })
+    expect(runServiceProjection.read(current)).toBeNull()
+    const toolService = service(9)
+    applyEvent(event(toolService))
+    expect(runServiceProjection.read(tool)).toBe(toolService)
+    stop()
+    expect(runServiceProjection.read(tool)).toBeNull()
+  } finally {
+    stop(); dispose()
+    useAppStore.setState(before, true)
+  }
 })
 
 it('uses the actual Store ingress and seed lifecycle, including pre-receipt launch events and disposal', () => {
