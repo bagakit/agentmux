@@ -1,4 +1,5 @@
 import { appendFileSync } from 'node:fs'
+import { threadRecoveryFixture } from '../../../packages/core/test/helpers/mote-thread-recovery'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -404,6 +405,34 @@ it.each([false, true])('Mobile follows a confirmed successor while input is wait
   expect(originalStatus).toBeDefined()
   await click(button(originalStatus!, '核对主对话消息'))
   expect(forward).toHaveBeenCalledWith('space.mote.dialogue.input.inspect', { target, operationId: a, thread: true })
+})
+
+it('Thread recovery on mobile checks first, then sends the same saved question once and consumes startup carriage', async () => {
+  const f = fixture(), owner = getDeviceWorkface(), backup = emptyDeviceWorkface()
+  const key = JSON.stringify(['draft', mainSid]), operationId = 'original-thread-recovery', prompt = 'Original held question'
+  const identity = dialogue().main.identity!
+  backup.conversation.attempts = [[key, { operationId, runId: null, draft: prompt, phase: 'unknown',
+    originalRuntimeId: 'original-runtime', originalHostId: hostId, explicit: true, inputRequested: true, mainThread: { target, identity } }]]
+  await owner.replaceBackup(backup)
+  const { rejected, carried } = threadRecoveryFixture({ identity, reference: main, roleRevision: 'chosen-role', operationId }, session(mainSid).run, prompt)
+  const submits: unknown[] = []
+  const forward = vi.fn(async (method: string, input: unknown) => {
+    if (method === 'space.mote.dialogue.read') return dialogue()
+    if (method === 'space.ls' || method === 'space.inspect') return { catalog: catalog() }
+    if (method === 'space.mote.dialogue.input.inspect') return rejected
+    if (method === 'space.mote.dialogue.input.submit') { submits.push(input); return carried }
+    return { agents: [], workspaces: [], projects: [], executors: [], unavailable: [], goals: [], topics: [], categories: [] }
+  })
+  f.client.forwardRpc = forward as never
+  const { view } = await mountStoredMain(f.client)
+  await wait(() => expect(button(view.element, '核对主对话消息')).toBeDefined())
+  await click(button(view.element, '核对主对话消息'))
+  expect(submits).toEqual([])
+  await wait(() => expect(button(view.element, '发送这条消息')).toBeDefined())
+  await click(button(view.element, '发送这条消息'))
+  await wait(() => expect(submits).toEqual([{ target, thread: { operationId, prompt }, retryRecovery: true }]))
+  await wait(() => expect(owner.snapshot().record.conversation.attempts.find(([id]) => id === key)?.[1].phase).toBe('confirmed'))
+  expect(view.element.textContent).not.toContain('核对主对话消息')
 })
 
 it('Mobile reads no unrelated attempts on Main timeline updates and keeps the same-SID direct page separate after restart', async () => {

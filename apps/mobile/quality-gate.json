@@ -9,7 +9,8 @@
     "native-permission-card": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
     "connection-retry": "apps/mobile/test/mobile-reconnect-panel.test.tsx",
     "active-composer": "apps/mobile/test/composer-tool-groups.test.tsx",
-    "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx"
+    "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx",
+    "mote-thread-recovery": "apps/mobile/test/mobile-mote-default-entry.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -25,5 +26,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9d3b9f1fa57fb52481a5f78b4715fbca0414ec0e10b579ad34428b989946c4a7"
+  "revision": "1496cfc8a3ddd53d9ebd723b79623c666340864d4b8178a92b9d072080629e73"
 }

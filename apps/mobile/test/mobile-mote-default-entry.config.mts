@@ -19,6 +19,8 @@ const mutations: Record<string, { before: string; after: string; target?: string
   'initial-global-presentation': { before: "client.forwardRpc!('space.ls', { target: {} })", after: "client.forwardRpc!('space.ls', { target: {}, presentation: true })", target: 'discovers the typed primary without global presentation on startup' },
   'explicit-global-presentation': { before: "source.forwardRpc('space.ls', { target: {} })", after: "source.forwardRpc('space.ls', { target: {}, presentation: true })", target: 'discovers the typed primary without global presentation from the bottom bar' },
   'startup-late-discovery': { before: 'if (!isCurrent()) return\n      const primary = mobileMoteOwner', after: 'if (false) return\n      const primary = mobileMoteOwner', target: 'does not advance a stale startup discovery across navigation' },
+  'thread-drop-retry': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts',
+    before: '...(original.retryThreadRecovery ? { retryRecovery: true as const } : {})', after: '...{}', target: 'Thread recovery' },
   'wait-for-input-before-follow': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts',
     before: "if (result.setup?.binding === 'confirmed' && result.setup.reference && stillCurrent()",
     after: "if (String(original.phase) === 'confirmed' && result.setup?.binding === 'confirmed' && result.setup.reference && stillCurrent()",
