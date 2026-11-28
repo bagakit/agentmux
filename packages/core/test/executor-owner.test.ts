@@ -48,6 +48,40 @@ describe('target Host Executor owner', () => {
     expect((await owner.list()).executors.every(value => value.launchOptions === undefined)).toBe(true)
   })
 
+  it('shares discovery only within one inventory and preserves per-Executor identity and fresh PATH evidence', async () => {
+    const f = await fixture()
+    const original = await executable(join(f.bin, 'tool'))
+    const other = await executable(join(f.root, 'tool'))
+    const registry = new AgentProviderRegistry()
+    const wrappers = Object.fromEntries(Array.from({ length: 240 }, (_, i) =>
+      ['wrapper-' + i, config('tool', { args: [String(i)] })]))
+    let reads = 0, probes = 0
+    const owner = new AgentMuxHostExecutorOwner({
+      path: f.path, runtimeId: 'original',
+      catalog: () => { reads++; return registry.catalog() },
+      environment: () => { probes++; return { PATH: f.bin } },
+      configurations: async () => ({ ...wrappers, alternate: config('tool', { env: { PATH: f.root } }),
+        unknown: config('tool', { providerId: 'not-registered' }) })
+    })
+    const builtins = registry.list().length
+    const all = (await owner.list({ refresh: true })).executors
+    expect(all).toHaveLength(builtins + 242)
+    const repeated = all.filter(item => item.executorId.startsWith('wrapper-'))
+    expect(repeated).toHaveLength(240)
+    expect(new Set(repeated.map(item => item.configRevision)).size).toBe(240)
+    expect(new Set(repeated.map(item => item.executable))).toEqual(new Set([original]))
+    expect(all.find(item => item.executorId === 'alternate')?.executable).toBe(other)
+    expect(all.find(item => item.executorId === 'unknown')).toMatchObject({ availability: 'check-failed', cause: { code: 'UNKNOWN_PROVIDER' } })
+    expect({ reads, probes }).toEqual({ reads: 1, probes: builtins + 2 })
+
+    await rm(original)
+    reads = probes = 0
+    const next = await owner.list({ executorId: 'wrapper-239', refresh: true })
+    expect(next.executors).toMatchObject([{ executorId: 'wrapper-239', availability: 'missing', launchOptions: expect.any(Array) }])
+    expect({ reads, probes }).toEqual({ reads: 1, probes: 1 })
+    await expect(readFile(f.path)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('discovers only target Provider defaults and distinguishes unchecked, available and missing without writing configuration', async () => {
     const f = await fixture()
     const bin = await executable(join(f.bin, 'codex'))
