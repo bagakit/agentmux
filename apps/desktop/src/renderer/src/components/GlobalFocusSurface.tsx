@@ -15,8 +15,9 @@ import { TextInput } from '@agentmux/client-ui/input'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGraph, useAppStore } from '../store'
+import { agentRegionExecution, agentRegionLocationsKnown, currentCoreSpatialGraph, useAppStore, type AppState } from '../store'
 import { useShallow } from 'zustand/react/shallow'
+import { changedTimelineIds } from '../lib/session-timeline-patch'
 import { shallow } from 'zustand/shallow'
 import { createFocusProjectionSelector, agentContextForSession, retainedFocusContext, type FocusContext } from '../lib/focus-context'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -271,11 +272,29 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     sessions.length === 1 && sessions[0]!.id === selectedId ? sessions[0]! : null
   const executionHistory = useAppStore((state) => state.agentFocus.execution.history)
   const focusVisits = useMemo(() => focusVisitTimes(executionHistory), [executionHistory])
-  const timelines = useAppStore(useShallow(state => {
-    const held: typeof state.timelines = {}
-    for (const entry of executionHistory) if (entry.identity?.kind === 'agent' && state.timelines[entry.sessionId]) held[entry.sessionId] = state.timelines[entry.sessionId]!
-    return held
-  }))
+  const selectVisitTimelines = useMemo(() => {
+    const ids = new Set<string>()
+    for (const entry of executionHistory) if (entry.identity?.kind === 'agent') ids.add(entry.sessionId)
+    let observed: AppState['timelines'] | undefined
+    let held: AppState['timelines'] = {}
+    return (state: AppState) => {
+      const current = state.timelines
+      if (current === observed) return held
+      const changed = observed && changedTimelineIds(observed, current)
+      observed = current
+      let next: AppState['timelines'] = changed ? held : {}
+      for (const id of changed ?? ids) {
+        if (!ids.has(id)) continue
+        const timeline = current[id]
+        if (timeline === next[id]) continue
+        if (next === held) next = { ...held }
+        if (timeline) next[id] = timeline
+        else delete next[id]
+      }
+      return held = next
+    }
+  }, [executionHistory])
+  const timelines = useAppStore(useShallow(selectVisitTimelines))
   const cardPresentation = useMemo(() => ({ active: taskScanVisible, retainedRegionId: null }), [taskScanVisible])
   const catalogue = useFocusHistorySources(visible)
   const creation = useMemo(() => focusAgentCreations(catalogue.sources, executionRows, config?.hosts), [catalogue.sources, executionRows, config?.hosts])

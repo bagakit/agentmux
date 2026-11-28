@@ -473,6 +473,7 @@ import {
   type RuntimeOperationNotice,
   type SessionViewMode
 } from './lib/session-state'
+import { patchSessionTimelines } from './lib/session-timeline-patch'
 import {
   TOOL_DOCK_DEFAULT_WIDTH,
   WORKSPACE_TOOL_IDS,
@@ -4444,7 +4445,7 @@ function releaseTimelineReading(state: AppState, id: string, source: SessionHist
   if (session?.kind !== 'agent' || session.control.hostId !== source.hostId || session.control.agentSessionId !== source.agentSessionId) return state
   if (needsCapturedTimelineReceipt(state, id)) { releaseAfterTimelineReceipt.set(id, source); return state }
   releaseAfterTimelineReceipt.delete(id)
-  return { timelines: { ...state.timelines, [id]: compactCapturedTimeline(timeline, session.workspacePath) } }
+  return { timelines: patchSessionTimelines(state.timelines, { [id]: compactCapturedTimeline(timeline, session.workspacePath) }) }
 }
 
 function keepTimelineReading(state: AppState, id: string, current: RendererAgentTimelineSnapshot | undefined,
@@ -16140,7 +16141,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         run: created.run, nativeSessionId: source.source.nativeHandle.sessionId,
         ...(created.nativeHandle ? { nativeHandle: created.nativeHandle } : {})
       }, { kind: 'pending', detail: result.projectionFailures.map(failure => failure.message).join(' ') || 'The native conversation was started; its display observation is unconfirmed. Check this Session again.' })
-      if (result.timeline) set(state => ({ timelines: { ...state.timelines, [created.agentSessionId]: result.timeline! } }))
+      const timeline = result.timeline
+      if (timeline) set(state => ({ timelines: patchSessionTimelines(state.timelines, { [created.agentSessionId]: timeline }) }))
     }
     assertSource(session)
     set(state => ({ sessions: [...state.sessions.filter(item => item.id !== session!.id), session!] }))

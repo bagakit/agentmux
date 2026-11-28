@@ -38,6 +38,7 @@ import { agentSessionPresentationIndex, replaceSessionPresentation, retainAgentP
 import { shallow } from 'zustand/shallow'
 import { applyCapturedTimelineAppendPreview, applyCapturedTimelinePresentation, compactCapturedTimeline,
   type CapturedTimelinePresentation } from './captured-timeline-presentation'
+import { patchSessionTimelines } from './session-timeline-patch'
 
 export type SessionViewMode = 'terminal' | 'activity'
 
@@ -92,11 +93,15 @@ export type RendererAgentTimelineSnapshot = CapturedTimelinePresentation & {
   liveTool?: { itemId: string; hostId: string; runId: string; epoch: number; observedAt: number; startedAt: number }
 }
 
-function clearLiveTool(timelines: SessionProjectionState['timelines'], sessionId: string): SessionProjectionState['timelines'] {
-  const original = timelines[sessionId]
-  if (!original?.liveTool) return timelines
+function clearedLiveTool(original: RendererAgentTimelineSnapshot | undefined): RendererAgentTimelineSnapshot | undefined {
+  if (!original?.liveTool) return
   const { liveTool: _liveTool, ...history } = original
-  return { ...timelines, [sessionId]: history }
+  return history
+}
+
+function clearLiveTool(timelines: SessionProjectionState['timelines'], sessionId: string): SessionProjectionState['timelines'] {
+  const history = clearedLiveTool(timelines[sessionId])
+  return history ? patchSessionTimelines(timelines, { [sessionId]: history }) : timelines
 }
 
 export type SessionProjectionState = {
@@ -573,7 +578,7 @@ function projectAgentLaunchResult(
     ...state,
     ...(session ? { sessions: [...state.sessions.filter((item) => item.id !== id), session] } : {}),
     ...(timeline && (!state.timelines[id] || timeline.revision > state.timelines[id].revision)
-      ? { timelines: { ...state.timelines, [id]: timeline } } : {}),
+      ? { timelines: patchSessionTimelines(state.timelines, { [id]: timeline }) } : {}),
     pendingAgentLaunches: unresolved
       ? { ...state.pendingAgentLaunches, [id]: {
           ...pending, events: session ? [] : pending?.events ?? [], overflowed: pending?.overflowed ?? false,
@@ -627,7 +632,7 @@ export function reduceTimelineSnapshots(
   state: SessionProjectionState,
   observations: ReadonlyArray<{ timeline: AgentTimelineSnapshot; sessionId: string; control?: AgentSessionControl | undefined }>
 ): SessionProjectionState {
-  let timelines = state.timelines
+  const changed: Record<string, RendererAgentTimelineSnapshot> = Object.create(null)
   let pendingAgentLaunches = state.pendingAgentLaunches
   const resolved = new Set<string>()
   for (const { timeline, sessionId, control } of observations) {
@@ -635,7 +640,7 @@ export function reduceTimelineSnapshots(
     const id = timeline.agentSessionId
     if (session?.kind !== 'agent' || session.control.agentSessionId !== id ||
       (control && (session.control.hostId !== control.hostId || id !== control.agentSessionId))) continue
-    const retained = timelines[sessionId]
+    const retained = changed[sessionId] ?? state.timelines[sessionId]
     // Revisions only order observations from the same original history source.
     const current = retained?.agentSessionId === id && (retained.sourceHostId === undefined ||
       timeline.sourceHostId === undefined || retained.sourceHostId === timeline.sourceHostId) ? retained : undefined
@@ -643,10 +648,7 @@ export function reduceTimelineSnapshots(
       const items = current && configValuesEqual(current.items, timeline.items) ? current.items : timeline.items
       const stream = current && configValuesEqual(current.stream, timeline.stream) ? current.stream : timeline.stream
       const observed = { ...timeline, items, ...(stream === undefined ? {} : { stream }) }
-      if (!current || !configValuesEqual(current, observed)) {
-        if (timelines === state.timelines) timelines = { ...timelines }
-        timelines[sessionId] = observed
-      }
+      if (!current || !configValuesEqual(current, observed)) changed[sessionId] = observed
     }
     if (control && session.timelineObservation && sameRun(session.control.run, control.run) &&
       sameRun(session.timelineObservation.run, control.run)) resolved.add(sessionId)
@@ -661,6 +663,7 @@ export function reduceTimelineSnapshots(
       }
     }
   }
+  const timelines = patchSessionTimelines(state.timelines, changed)
   if (!resolved.size && timelines === state.timelines && pendingAgentLaunches === state.pendingAgentLaunches) return state
   const sessions = resolved.size
     ? retainAgentPresentationPositions(state.sessions, state.sessions.map(session => {
@@ -709,7 +712,7 @@ export function removeSessionProjection(
     ...(state.displacedAgentSessionIds ? { displacedAgentSessionIds: state.displacedAgentSessionIds.filter((id) => id !== sessionId) } : {}),
     ...(state.noticeReadReceipts ? { noticeReadReceipts:
       withoutKey(withoutKey(state.noticeReadReceipts, sessionId), `mail:${sessionId}`) } : {}),
-    timelines: withoutKey(state.timelines, sessionId),
+    timelines: Object.hasOwn(state.timelines, sessionId) ? patchSessionTimelines(state.timelines, { [sessionId]: null }) : state.timelines,
     pendingAgentLaunches: withoutKey(state.pendingAgentLaunches, sessionId),
     tabs,
     layouts: removeTabsFromLayouts(state.layouts, removedTabIds),
@@ -881,9 +884,14 @@ export function projectRuntimeEvent(
     const detail = core.state === 'unrecoverable'
       ? CONNECTION_UNRECOVERABLE_DETAIL
       : core.state === 'retrying' ? CONNECTION_RETRYING_DETAIL : CONNECTION_LOST_DETAIL
+    const changed: Record<string, RendererAgentTimelineSnapshot> = Object.create(null)
+    for (const item of state.sessions) if (item.kind === 'agent' && item.hostId === event.hostId) {
+      const history = clearedLiveTool(state.timelines[item.id])
+      if (history) changed[item.id] = history
+    }
     return { state: {
       ...state,
-      timelines: state.sessions.reduce((timelines, item) => item.kind === 'agent' && item.hostId === event.hostId ? clearLiveTool(timelines, item.id) : timelines, state.timelines),
+      timelines: patchSessionTimelines(state.timelines, changed),
       sessions: retainAgentPresentationPositions(state.sessions, state.sessions.map((item) => item.kind === 'agent' &&
         item.hostId === event.hostId
         ? {
@@ -1149,10 +1157,9 @@ export function projectRuntimeEvent(
     return { ...(wantsBody && retained.bodyAvailable === false ? { timelineGapSessionId: session.id } : {}), state: {
       ...state,
       sessions,
-      timelines: {
-        ...state.timelines,
+      timelines: patchSessionTimelines(state.timelines, {
         [session.id]: { ...applied.snapshot, ...(liveTool ? { liveTool } : {}) }
-      }
+      })
     } }
   }
   if (core.type !== 'run-removed') return { state }
