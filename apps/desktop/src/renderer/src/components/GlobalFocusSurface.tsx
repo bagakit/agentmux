@@ -642,6 +642,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const [listActivity] = useState(createFocusListActivity)
   const hasBoardLanes = boardLanes.length > 0 || boardHistory.length > 0
   const hasBoardCards = hasBoardLanes || pastProjects.length > 0
+  const waitForLaneGrid = useRef<(() => void) | null>(null)
+  const onLaneGridMounted = useCallback(() => waitForLaneGrid.current?.(), [])
   useLayoutEffect(() => {
     const rows = boardRowsRef.current ?? focusLayoutRef.current?.querySelector<HTMLElement>('.focus-retained-projects__rows')
     if (!visible || !documentActive || !hasBoardCards || !rows || typeof ResizeObserver === 'undefined') return
@@ -661,10 +663,18 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       const next = { width, padding: (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0), gap, cardGap: cards ? parseFloat(getComputedStyle(cards).columnGap) || 0 : gap, measured: true }
       setLaneMetrics(current => current.measured && current.width === next.width && current.padding === next.padding && current.gap === next.gap && current.cardGap === next.cardGap ? current : next)
     }
-    const observer = new ResizeObserver(measure)
-    observer.observe(rows)
-    measure([], observer)
-    return () => { active = false; observer.disconnect() }
+    let observer: ResizeObserver | undefined
+    const start = () => {
+      if (!rows.querySelector('.focus-project-lanes__groups')) return
+      waitForLaneGrid.current = null
+      observer = new ResizeObserver(measure)
+      observer.observe(rows)
+      measure([], observer)
+    }
+    // A restored project header or a pin-only lane may precede the first grid.
+    waitForLaneGrid.current = start
+    start()
+    return () => { active = false; waitForLaneGrid.current = null; observer?.disconnect() }
   }, [visible, documentActive, hasBoardCards, hasBoardLanes])
   const projectOptions = useMemo(() => {
     const options = [...new Map([...filterLanes.map(lane => ({ id: focusLaneProjectKey(lane), name: lane.labels[0]!, hostId: lane.hostId })),
@@ -923,7 +933,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       replyLines, pinGroup, onSelect: focusExecutionSession, deriveSelection, onToggleDerive: toggleDeriveSelection
     }
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
-    contexts={sorted} ordinary={ordinary} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
+    contexts={sorted} ordinary={ordinary} heading={heading} metrics={laneMetrics} onGridMounted={onLaneGridMounted} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && entries.length ? topics => <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name}
       entries={entries} onOpen={openPinnedAgent} searchRef={searchRef} cards={{ ...sharedCards, topics }} /> : undefined}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
