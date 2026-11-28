@@ -25,6 +25,8 @@ Renderer 记录终端写入到回调的墙钟时间，字符串按 UTF-16 code u
 
 Focus 卡片和 Space Tab 共用 [工作面切换记录器](../../apps/desktop/src/renderer/src/lib/tab-switch-observation.ts)。原 Region 宿主确认落位，TerminalView 分别提供逻辑可见、揭示和输入门，其中 `terminalVisibleMs` 到 `terminalMs` 可区分视图等待与视图内等待。记录使用同一 Renderer 的单调钟，以入口处理开始为基准。终端文字可读和用户输入回执沿[实际使用验收](../design/behavior/settings-and-observation.md#操作成本与当前卡顿)独立核对。
 
+Focus 导航、菜单和讨论入口共用原位置解析。只有展示工作面的消费者构建投影目录。再次选择已确认的同一位置时，Store 保留原焦点引用。
+
 显式 Renderer 时间线请求 Chromium 的 `devtools.timeline.stack`，在平台实际提供时保留脚本触发样式或布局的调用位置；它不是完整 CPU 采样，也不保证每个事件都有栈。节点级 invalidation tracking 不属于默认录制。回执的 `requestedCategories` 保存原 producer 当时请求的类别与顺序，不与当前 reader 的录制列表强制相等；读取旧原件不能补造当时没有的栈。调用栈中的名称和 URL 只随原显式材料导出，不写入普通安全诊断投影。
 
 各层沿原公共 owner 接线。分析器是无 IO 的便携纯函数，不持有 Session、进程、debugger 或历史；本机 CLI 只转换用户明确指定的导出文件，不创建另一套服务事实。[Performance 本机导入](../../apps/desktop/src/renderer/src/components/performance/PerformanceProfileImport.tsx)通过用户选择的 `File` 读取有界原字节，复用同一解析、加权分析和技术摘要；[共享视图](../../apps/desktop/src/renderer/src/components/performance/PerformanceProfileView.tsx)同时服务原现场和导入结果。文件选择与下载归 client，Core 不引入文件系统或 UI 服务。
