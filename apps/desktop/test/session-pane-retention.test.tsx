@@ -98,17 +98,22 @@ it.each([['synthetic input', false], ['the Desktop wire', true]] as const)(
       expect(state.agentSteerQueues[session.id]?.[0]).toBe(queueEntry)
       expect(queueEntry).toMatchObject({ text: 'Original explicitly deferred input', status: 'deferred', awaitingExplicitSend: true })
     }
-    await act(async () => root.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false}
-      visible={false} linkOrigin={{ workspaceId: 'workspace' }} />))
+    const renderPane = (visible: boolean) => act(async () => root.render(<SessionPane sessionId={session.id} surfaceKind="agent" interactiveResize={false}
+      visible={visible} linkOrigin={{ workspaceId: 'workspace' }} />))
+    await renderPane(true)
     const draft = host.querySelector('[data-draft]'), terminal = host.querySelector('[data-original-run]')
     expect(draft?.textContent).toBe('Original private unsent draft 中')
     expectCurrentWork()
     expect(terminal?.getAttribute('data-original-run')).toBe(session.control.run.runId)
+    await renderPane(false)
+    expect(host.querySelector('[data-draft]')).toBe(draft)
+    expect(host.querySelector('[data-original-run]')).toBe(terminal)
     for (let n = 0; n < 5; n++) await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId,
       event: recoveryInputEvent({ ...clear, updatedAt: 3 + n }, throughWire) }))
     const current = useAppStore.getState().sessions[0] as Extract<SessionSnapshot, { kind: 'agent' }>
     expect(current.continuity).toBeUndefined(); expect(current.agentSessionUpdatedAt).toBe(7)
     expect(current.control).toEqual(session.control)
+    await renderPane(true)
     expect(host.querySelector('[data-draft]')).toBe(draft)
     expect(host.querySelector('[data-original-run]')).toBe(terminal)
     expect(terminal?.getAttribute('data-agent-clock')).toBe('7')

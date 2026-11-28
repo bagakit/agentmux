@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import ts from 'typescript'
 import { allStyles } from './helpers/styles.js'
 
 /**
@@ -21,10 +20,6 @@ const workbench = readFileSync(
 const styles = allStyles()
 const terminalView = readFileSync(
   new URL('../src/renderer/src/components/TerminalView.tsx', import.meta.url),
-  'utf8'
-)
-const sessionPane = readFileSync(
-  new URL('../src/renderer/src/components/SessionPane.tsx', import.meta.url),
   'utf8'
 )
 
@@ -132,31 +127,5 @@ describe('实例的存活边界等于 Region 的存活边界', () => {
     expect(body).not.toContain('setInterval')
     expect(body).not.toContain('new ResizeObserver')
     expect(body).not.toContain('IntersectionObserver')
-  })
-
-  it('隐藏终端不再按计时释放，Composer 仍由原 Session 拥有', () => {
-    expect(sessionPane).not.toContain('parked?: boolean')
-    expect(sessionPane).not.toContain('Terminal parked')
-    // Props may be reordered or gain a Session-scoped key. Assert identity and lifetime, not typography.
-    const file = ts.createSourceFile('SessionPane.tsx', sessionPane, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-    const composers: ts.JsxSelfClosingElement[] = []
-    const visit = (node: ts.Node): void => {
-      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(file) === 'AgentSessionComposer') composers.push(node)
-      ts.forEachChild(node, visit)
-    }
-    visit(file)
-    expect(composers.length).toBeGreaterThan(0)
-    const live = composers.filter((node) => node.attributes.properties.some((prop) =>
-      ts.isJsxAttribute(prop) && prop.name.getText(file) === 'sessionId' &&
-      prop.initializer && ts.isJsxExpression(prop.initializer) && prop.initializer.expression?.getText(file) === 'session.id'))
-    expect(live.length).toBeGreaterThan(0)
-    const conditions: string[] = []
-    for (let parent = live[0]!.parent; parent; parent = parent.parent) {
-      if (ts.isConditionalExpression(parent)) conditions.push(parent.condition.getText(file))
-      if (ts.isBinaryExpression(parent)) conditions.push(parent.left.getText(file))
-    }
-    expect(conditions.length).toBeGreaterThan(0)
-    expect(conditions.join("\n")).toMatch(/hasAgentComposer|session\??\.kind === 'agent'/u)
-    expect(conditions.some((condition) => /\bparked\b/u.test(condition))).toBe(false)
   })
 })
