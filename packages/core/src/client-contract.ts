@@ -230,6 +230,8 @@ export type AgentMuxAgentRuntimeStatus = {
   run: AgentMuxRun
   /** Requested observation of an ended Run without an original native source or in-flight lifecycle reservation. */
   nativeRecoverySourceUnavailable?: true
+  /** Optional exact creation Run observation for the spatial Takeover owner. */
+  takeoverRecipient?: import('./agent-takeover.js').AgentTakeoverRecipientObservation
   capabilities: AgentCapabilitySnapshot['capabilities']
   /**
    * 三条不折叠的观察轴（进程活性 / 语义活性 / 就绪性），从 Session 现在的三条事实经 {@link observeAgent}

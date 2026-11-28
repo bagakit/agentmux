@@ -1,5 +1,6 @@
 {
   "checks": {
+    "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
     "goal-read-cost": "apps/host/test/goal-active-cost.test.ts",
     "portable-host": "apps/host/test/portable-host-materializer.node-test.mjs",
     "portable-peers": "apps/host/test/portable-host-peers.node-test.mjs",
@@ -10,6 +11,7 @@
   },
   "coverage": {
     "performance": [
+      "exact-takeover-recipient-observation",
       "goal-read-cost"
     ],
     "fluency": {

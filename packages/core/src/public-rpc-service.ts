@@ -17,7 +17,7 @@ import { isStorageRecoveryMethod, parseStorageRecoveryParams, parseStorageRecove
 import { isCaptureSequenceMethod, parseCaptureSequenceParams, parseCaptureSequenceResult, type CaptureSequencePort, type CaptureSequenceMethod } from './capture-sequence.js'
 import { FOCUS_METHODS, parseFocusParams, parseFocusResult, type FocusMethod } from './focus-control.js'
 import { spatialDestination } from './spatial-destination.js'
-import { parseAgentTakeoverProvenance, parseAgentTakeoverQuery, parseAgentTakeoverPage, takeoverDestinationOrganization, qualifyTakeoverOrganization, agentTakeoverNature, type AgentTakeoverPreparation, type AgentTakeoverRecord, type AgentTakeoverPage } from './agent-takeover.js'
+import { parseAgentTakeoverProvenance, parseAgentTakeoverQuery, parseAgentTakeoverPage, takeoverDestinationOrganization, qualifyTakeoverOrganization, agentTakeoverNature, takeoverRecipientExited, type AgentTakeoverPreparation, type AgentTakeoverRecord, type AgentTakeoverPage } from './agent-takeover.js'
 import { SPACE_LINK_METHODS, formatSpaceLink, parseSpaceLinkParams, parseSpaceLinkResult, type SpaceLinkMethod } from './space-link.js'
 import { isAgentPromotionMethod, parseAgentPromotionParams, parseAgentPromotionResult, type AgentPromotionPort, type AgentPromotionMethod } from './agent-promotion.js'
 import { isMeshNetworkMethod, parseMeshNetworkParams, parseMeshNetworkResult, meshConfigurationNotApplied, type MeshNetworkPort, type MeshNetworkMethod } from './mesh-network.js'
@@ -584,7 +584,7 @@ const NATIVE_FIELDS = {
   'agent.conversation.changes': ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'source', 'limit', 'cursor', 'maxBytes', 'view'],
   'agent.conversation.release': ['hostId', 'agentSessionId', 'view'],
   'agent.conversation.watch': ['hostId', 'agentSessionId', 'view'],
-  'agent.conversation.inspect': ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'retainLatest'],
+  'agent.conversation.inspect': ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'retainLatest', 'background'],
   'agent.conversation.landmark.ls': ['hostId', 'agentSessionId', 'operationId'],
   'agent.conversation.landmark.apply': ['hostId', 'agentSessionId', 'operationId', 'expectedRevision', 'change'],
   'agent.history.usage': ['hostId', 'agentSessionId', 'cursor', 'limit'],
@@ -812,7 +812,8 @@ export class AgentMuxRpcService {
         await context.assertCurrent?.()
       })
       const canTransfer = advance && report.outcome === 'opened' && report.to && report.save.diskDurability === 'confirmed' &&
-        agent.initialPrompt === 'confirmed' && !agent.creationFailure && !agent.creationPersistence && !agent.retirement
+        agent.initialPrompt === 'confirmed' && !agent.creationFailure && !agent.creationPersistence && !agent.retirement &&
+        !takeoverRecipientExited(agent.takeoverRecipient)
       const transfer = await schedules.takeoverAutomation(input, canTransfer ? { assertCurrent: admit } : undefined)
       return transfer ? { ...report, automationTransfer: transfer } : report
     } catch (cause) {
@@ -827,10 +828,11 @@ export class AgentMuxRpcService {
     request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
     const agent = report.agent, source = agent?.takeover?.source
     if (!agent || agent.createOperationId !== report.requestId) return report
+    const recipientExited = takeoverRecipientExited(agent.takeoverRecipient)
     const canStopSource = report.outcome === 'opened' && report.to && agent.runId && agent.initialPrompt === 'confirmed' &&
-      !agent.retirement && !agent.creationFailure && !agent.creationPersistence
+      !agent.retirement && !agent.creationFailure && !agent.creationPersistence && !recipientExited
     const retiredRecipient = report.outcome === 'retired' && Boolean(agent.retirement)
-    if (!canStopSource && !retiredRecipient) return report
+    if (!canStopSource && !retiredRecipient && !recipientExited) return report
     try {
       if (!source?.closeOperationId || !source.agentSessionId || !source.run || source.agentSessionId === agent.agentSessionId ||
           request && (source.closeOperationId !== request.closeOperationId || source.run.runId !== request.expectedRun?.runId ||
@@ -867,7 +869,7 @@ export class AgentMuxRpcService {
       return { ...report, sourceStop }
     } catch (cause) {
       return { ...report, issues: [...report.issues, { step: 'source-stop', code: 'TAKEOVER_SOURCE_STOP_UNCONFIRMED',
-        message: (retiredRecipient ? '' : 'Handoff delivered. ') + 'Closing the original session is unconfirmed. ' + (cause instanceof Error ? cause.message : String(cause)),
+        message: 'Closing the original session is unconfirmed. ' + (cause instanceof Error ? cause.message : String(cause)),
         recovery: 'Inspect the original Stop operation on the source Host.' }] }
     }
   }
@@ -878,7 +880,7 @@ export class AgentMuxRpcService {
     let issue: string | null = null
     let next: import('./mote/dialogue.js').MoteMainSetupResult['bindingNext'] = 'inspect'
     try {
-      if (!advance) {
+      if (!advance || takeoverRecipientExited(report.agent.takeoverRecipient)) {
         const state = await this.spatial.read()
         const record = state && spatialAgentOpenRecord(state.graph, report.requestId)
         if (!record?.moteMain) return report

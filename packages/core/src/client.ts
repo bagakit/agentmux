@@ -5631,7 +5631,7 @@ export class AgentMuxClient {
     return subject
   }
 
-  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource: true }): Promise<AgentMuxAgentRuntimeStatus> {
+  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource?: true; inspectTakeover?: string }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
     const durable = await this.currentStoredAgentSession(agentSessionId)
@@ -5642,7 +5642,7 @@ export class AgentMuxClient {
     if (run.state.type === 'running') {
       // Exact physical facts are already confirmed. The existing native observer owns
       // its cancellation, transcript receipts and scoped unavailable diagnostic.
-      void this.ensureNativeStatusObservation(session).catch(error => this.publishNativeStatusFailure(session, error))
+      if (options?.inspectTakeover === undefined) void this.ensureNativeStatusObservation(session).catch(error => this.publishNativeStatusFailure(session, error))
       const stored = this.requireAgentSession(agentSessionId)
       session = this.projectSession(stored)
       if (!session.terminalFrontend && stored.nativeActor?.frontendControl && this.providers.get(session.providerId).observeTerminalFrontend) {
@@ -5679,13 +5679,37 @@ export class AgentMuxClient {
     const interactionResponseUnavailableReason = session.pendingInteraction && agentInteractionResponseUnavailableReason(session.pendingInteraction)
     const nativeRecoverySourceUnavailable = options?.inspectNativeRecoverySource &&
       await this.recovery.observeNativeRecoverySourceUnavailable(session, projectedRun)
+    // The Runtime read can outlive a native identity save or Session Run change.
+    const takeoverRecipient = options?.inspectTakeover === undefined ? undefined :
+      this.observeTakeoverRecipient(await this.registry.refresh(agentSessionId), projectedRun, options.inspectTakeover)
     return {
       ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
+      ...(takeoverRecipient ? { takeoverRecipient } : {}),
       session: structuredClone(session),
       run: projectedRun,
       capabilities,
       observation,
       ...(interactionResponseUnavailableReason ? { interactionResponseUnavailableReason } : {})
+    }
+  }
+
+  private observeTakeoverRecipient(session: AgentMuxStoredAgentSession, run: AgentMuxRun,
+    operationId: string): import('./agent-takeover.js').AgentTakeoverRecipientObservation | undefined {
+    const creation = session.creation
+    if (!creation || creation.createOperationId !== operationId || creation.createdRun?.runId !== run.runId ||
+        session.run.runId !== run.runId || run.agentSessionId !== session.agentSessionId) return undefined
+    const input = session.initialInput
+    const key = input?.key
+    const state = input?.lifecycleOperationId === agentLifecycleOperationIdentity('create', session.agentSessionId, operationId) &&
+      key?.agentSessionId === session.agentSessionId && key.expectedRun.runId === run.runId &&
+      isDeepStrictEqual(key, creation.initialInputKey) ? input.state : 'unknown'
+    const nativeIdentity = session.nativeHandle && !this.registry.isDurabilityUnconfirmed(session.agentSessionId) ? 'confirmed'
+      : session.nativeHandle || session.observedNativeHandle || session.nativeSourceObservation?.candidates?.length ? 'observed' : 'unconfirmed'
+    return {
+      run: { runId: run.runId, state: run.state,
+        ...(run.exitCode === undefined ? {} : { exitCode: run.exitCode }), ...(run.exitSignal ? { exitSignal: run.exitSignal } : {}) },
+      nativeIdentity,
+      initialInput: state === 'prepared' ? 'unknown' : state,
     }
   }
 

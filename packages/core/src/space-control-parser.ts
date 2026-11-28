@@ -580,9 +580,27 @@ function save(value: unknown, code: Code): AgentMuxSpatialSave {
 function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
   const source = fields(value, ['requestId', 'outcome', 'from', 'to', 'agent', 'execution', 'resource', 'association', 'sourceStop', 'automationTransfer', 'save', 'issues'], code)
   const agent = source.agent === null ? null : (() => {
-    const item = fields(source.agent, ['agentSessionId', 'runId', 'providerId', 'executorId', 'hostId', 'cwd', 'createOperationId', 'initialPrompt', 'agentMuxContext', 'forkedFrom', 'creationPersistence', 'creationFailure', 'executorRevision', 'initialMessageOrigin', 'createdBy', 'createdRun', 'initialMessageId', 'retirement', 'toolExecution', 'takeover', 'parent'], code)
+    const item = fields(source.agent, ['agentSessionId', 'runId', 'providerId', 'executorId', 'hostId', 'cwd', 'createOperationId', 'initialPrompt', 'agentMuxContext', 'forkedFrom', 'creationPersistence', 'creationFailure', 'executorRevision', 'initialMessageOrigin', 'createdBy', 'createdRun', 'initialMessageId', 'retirement', 'toolExecution', 'takeover', 'takeoverRecipient', 'parent'], code)
     const parent = item.parent === undefined ? undefined : parseAgentCreationParent(item.parent)
     if (parent && parent.createOperationId !== item.createOperationId) fail('The parent belongs to another original creation.', code)
+    const createdRun = item.createdRun === undefined ? undefined : {
+      runId: spaceControlId(fields(item.createdRun, ['runId'], code).runId, 'Creation Run', code),
+    }
+    const takeoverRecipient = item.takeoverRecipient === undefined ? undefined : (() => {
+      const observation = fields(item.takeoverRecipient, ['run', 'nativeIdentity', 'initialInput'], code)
+      const run = fields(observation.run, ['runId', 'state', 'exitCode', 'exitSignal'], code)
+      const runId = spaceControlId(run.runId, 'Takeover creation Run', code)
+      const state = member(run.state, ['running', 'exited', 'interrupted'], 'Takeover Run state', code)
+      if (item.takeover === undefined || item.retirement !== undefined || source.requestId !== item.createOperationId ||
+          runId !== createdRun?.runId || runId !== item.runId ||
+          state !== 'exited' && (run.exitCode !== undefined || run.exitSignal !== undefined) ||
+          run.exitCode !== undefined && !Number.isSafeInteger(run.exitCode)) fail('Takeover observation does not match the original creation Run.', code)
+      return { run: { runId, state,
+        ...(run.exitCode === undefined ? {} : { exitCode: run.exitCode as number }),
+        ...(run.exitSignal === undefined ? {} : { exitSignal: string(run.exitSignal, 'Exit signal', code, 64) }) },
+      nativeIdentity: member(observation.nativeIdentity, ['confirmed', 'observed', 'unconfirmed'], 'Native conversation identity', code),
+      initialInput: member(observation.initialInput, ['launch-carried', 'terminal-confirmed', 'native-admitted', 'not-applied', 'unknown'], 'Takeover initial input', code) }
+    })()
     return { ...(parent ? { parent } : {}), agentSessionId: spaceControlId(item.agentSessionId, 'Agent Session', code), runId: nullableId(item.runId, 'Run', code),
       providerId: nullableId(item.providerId, 'Provider', code), executorId: nullableId(item.executorId, 'Executor', code), hostId: spaceControlId(item.hostId, 'Host', code),
       cwd: string(item.cwd, 'Execution cwd', code), createOperationId: nullableId(item.createOperationId, 'Creation operation', code),
@@ -598,10 +616,8 @@ function report(value: unknown, code: Code): AgentMuxSpaceMutationReport {
       ...(item.initialMessageOrigin === undefined ? {} : { initialMessageOrigin: parseAgentMuxCreationOrigin(item.initialMessageOrigin) }),
       ...(item.takeover === undefined ? {} : { takeover: parseAgentTakeoverProvenance(item.takeover) }),
       ...(item.createdBy === undefined ? {} : { createdBy: parseAgentSpawnCreator(item.createdBy) }),
-      ...(item.createdRun === undefined ? {} : { createdRun: (() => {
-        const created = fields(item.createdRun, ['runId'], code)
-        return { runId: spaceControlId(created.runId, 'Creation Run', code) }
-      })() }),
+      ...(createdRun ? { createdRun } : {}),
+      ...(takeoverRecipient ? { takeoverRecipient } : {}),
       ...(item.initialMessageId === undefined ? {} : { initialMessageId: spaceControlId(item.initialMessageId, 'Initial message', code) }),
       ...(item.creationFailure === undefined ? {} : { creationFailure: (() => {
         const failure = fields(item.creationFailure, ['step', 'code', 'message'], code)

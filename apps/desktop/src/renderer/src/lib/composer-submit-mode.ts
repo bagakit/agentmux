@@ -39,6 +39,9 @@ export function composerSubmitMode(
     if (session.status.continuity === 'unavailable' && session.status.continuityReason === 'native-conversation-absent') {
       return { canType: true, canSubmit: false, workingTurn: false, placeholder: 'Your draft is kept. Start a new conversation above to continue.' }
     }
+    if (session.status.continuity === 'unavailable' && session.status.continuityReason === 'native-handle-unavailable') {
+      return { canType: true, canSubmit: true, workingTurn: false, placeholder: 'Your draft is kept. The original conversation is unconfirmed…' }
+    }
     return { canType: true, canSubmit: true, workingTurn: false, placeholder: 'Send to restore this Agent…' }
   }
   // Deliberately NO `state === 'error'` gate here. A running process whose live OUTPUT channel died

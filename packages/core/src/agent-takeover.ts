@@ -25,6 +25,17 @@ export function parseTakeoverAutomationReceipt(value: unknown, code = 'CONTROL_P
 }
 export type AgentTakeoverOrganization = { reference: SpaceAuthorityRef; kind: 'project' | 'mote'; organizationId: string; title: string }
 export type AgentTakeoverNature = 'takeover' | 'promotion' | 'handson' | 'transfer'
+export type AgentTakeoverRecipientObservation = {
+  run: Pick<import('./types.js').AgentMuxRun, 'runId' | 'state' | 'exitCode' | 'exitSignal'>
+  nativeIdentity: 'confirmed' | 'observed' | 'unconfirmed'
+  initialInput: 'launch-carried' | 'terminal-confirmed' | 'native-admitted' | 'not-applied' | 'unknown'
+}
+
+/** A confirmed first Run exit with no native recovery or admission evidence. */
+export function takeoverRecipientExited(observation: AgentTakeoverRecipientObservation | undefined): boolean {
+  return Boolean(observation && (observation.run.state === 'exited' || observation.run.state === 'interrupted') &&
+    observation.nativeIdentity === 'unconfirmed' && observation.initialInput !== 'native-admitted')
+}
 export type AgentTakeoverProvenance = {
   source: { hostId: string; runtimeId: string; agentSessionId: string | null; run: AgentMuxRunRef | null; closeOperationId?: string; automationOperationId?: string; organization: AgentTakeoverOrganization | null; organizationIssue?: string; nativeSource?: AgentNativeResumeSource; executorId?: string }
   destination: { owner: { runtimeId: string }; address: AgentMuxSpaceAddress; organization: AgentTakeoverOrganization | null }

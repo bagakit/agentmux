@@ -108,7 +108,8 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       if (host && host.runtimeId !== record.execution.runtimeId) throw new AgentMuxError('The original Agent route answers for another Runtime. Keep the original Session and request.', 'RUNTIME_OWNER_MISMATCH')
       if (host && originalRequest && record.execution.adoptedRoute && await host.client.resolveAgentCreationSessionId(record.requestId) !== record.agentSessionId) throw new AgentMuxError(
         'The original creation operation resolves to another Session. Keep both references; no current SID was substituted.', 'SPATIAL_CREATION_UNCONFIRMED')
-      const session = await (host?.client ?? options.runtime().client).inspectAgentCreation(record.agentSessionId)
+      const client = host?.client ?? options.runtime().client
+      const session = await client.inspectAgentCreation(record.agentSessionId)
       if (session.kind === 'retired-agent') {
         const history = session.history
         if (session.agentSessionId !== record.agentSessionId || !history || history.creation?.createOperationId !== record.requestId ||
@@ -163,6 +164,14 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       if (record.forkSource && creation.agentMuxContext !== 'confirmed') report.issues.push(issue(new AgentMuxError(
         'The new Agent exists. Its identity reminder is still unconfirmed.', 'AGENTMUX_CONTEXT_UNCONFIRMED'), 'identity-reminder'))
       report.outcome = report.issues.length ? 'partial' : 'opened'
+      if (record.takeover && creation.createdRun?.runId === session.run.runId) {
+        try {
+          const { takeoverRecipient } = await client.statusAgent(record.agentSessionId, { inspectTakeover: record.requestId })
+          if (takeoverRecipient?.run.runId === session.run.runId) report.agent.takeoverRecipient = takeoverRecipient
+        } catch (cause) {
+          report.issues.push(issue(cause, 'takeover-recipient-observation'))
+        }
+      }
     } catch (error) { report.issues.push(issue(error, 'observation')); report.outcome = report.agent ? 'partial' : 'unknown' }
     finally { try { await borrowed?.dispose?.() } catch (error) { report.issues.push(issue(error, 'observation')); if (report.agent) report.outcome = 'partial' } }
     context.signal?.throwIfAborted(); await context.assertCurrent?.()

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { takeoverRecipientExited } from '@agentmux/core/agent-takeover'
 import { useShallow } from 'zustand/react/shallow'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -245,7 +246,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
       {operation.kind === 'source-close' && operation.canContinue ? <Button disabled={checking} onClick={() => {
         void import('../lib/source-workbench-close-background').then(({ continueSourceWorkbenchClose }) => continueSourceWorkbenchClose(operation))
       }}>继续同次关闭</Button> : null}
-      {takeover && !cancellation && hasRequest && ['partial', 'unconfirmed', 'failed'].includes(operation.phase) ? <Button className="agent-operation-feedback__quiet" disabled={checking || continuing || preparingCancel} aria-busy={continuing} onClick={() => {
+      {takeover && !cancellation && hasRequest && !takeoverRecipientExited(report?.agent?.takeoverRecipient) && ['partial', 'unconfirmed', 'failed'].includes(operation.phase) ? <Button className="agent-operation-feedback__quiet" disabled={checking || continuing || preparingCancel} aria-busy={continuing} onClick={() => {
         setContinuing(true)
         void import('../lib/session-takeover').then(({ continueTakeoverOperation }) => continueTakeoverOperation(takeover))
           .catch(cause => useAppStore.getState().reportError(cause)).finally(() => setContinuing(false))

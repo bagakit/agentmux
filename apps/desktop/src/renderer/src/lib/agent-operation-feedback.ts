@@ -1,4 +1,5 @@
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { takeoverRecipientExited } from '@agentmux/core/agent-takeover'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useAppStore } from '../store'
 import { api } from './api'
@@ -103,7 +104,8 @@ export function settleAgentCreation(operation: AgentOperationFeedback, report: A
   if (transferOperation && !report.automationTransfer && current?.report?.automationTransfer?.operationId === transferOperation && current.report.requestId === report.requestId)
     report = { ...report, automationTransfer: current.report.automationTransfer }
   const opened = report.outcome === 'opened'
-  updateAgentOperation(operation, { report, creationFailure: undefined, phase: opened && (!closeOperation || report.sourceStop) && (!transferOperation || report.automationTransfer) ? 'succeeded'
+  const exited = operation.kind === 'takeover' && takeoverRecipientExited(report.agent?.takeoverRecipient)
+  updateAgentOperation(operation, { report, creationFailure: undefined, phase: opened && !exited && (!closeOperation || report.sourceStop) && (!transferOperation || report.automationTransfer) ? 'succeeded'
     : opened || report.outcome === 'partial' ? 'partial' : report.outcome === 'retired' ? 'retired' : 'unconfirmed',
     message: report.issues.map(issue => issue.message).join('\n') ||
       (report.outcome === 'retired' ? '这次创建的 Agent 后已关闭，原工作仍保留。' : undefined) })

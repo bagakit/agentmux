@@ -1,5 +1,7 @@
 {
   "checks": {
+    "takeover-first-run-exit-flow": "apps/desktop/test/takeover-flow.test.tsx",
+    "takeover-first-run-exit-restart": "apps/desktop/scripts/fixtures/takeover-flow/capture.mjs",
     "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
     "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
@@ -168,6 +170,8 @@
       "terminal-copy-scope"
     ],
     "fluency": [
+      "takeover-first-run-exit-flow",
+      "takeover-first-run-exit-restart",
       "normal-install-quit",
       "conversation-frames",
       "attachment-receipt-gallery",

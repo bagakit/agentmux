@@ -226,6 +226,8 @@ export type AgentMuxSpatialIssue = { step: string; code: string; message: string
 export type AgentMuxSpaceAgentFact = {
   parent?: import('./agent-child-relation.js').AgentMuxAgentParent
   takeover?: import('./agent-takeover.js').AgentTakeoverProvenance
+  /** Original execution owner's current observation of this Takeover's creation Run. */
+  takeoverRecipient?: import('./agent-takeover.js').AgentTakeoverRecipientObservation
   /** Authoritative retirement of this exact Session/Run; never an active projection. */
   retirement?: { source: 'user'; observedAt: number }
   executorRevision?: string

@@ -1,5 +1,7 @@
 {
   "checks": {
+    "exact-takeover-recipient-observation": "packages/core/test/agent-takeover.test.ts",
+    "takeover-receipt-restart": "packages/core/test/agent-takeover-continuation.test.ts",
     "bounded-reading": "packages/core/test/conversation-reading-cost.test.ts",
     "wire-budget": "packages/core/test/conversation-page-budget.test.ts",
     "input-image-io": "packages/core/test/agent-input-image.test.ts",
@@ -32,6 +34,7 @@
   },
   "coverage": {
     "performance": [
+      "exact-takeover-recipient-observation",
       "bounded-reading",
       "wire-budget",
       "input-image-io",
@@ -62,6 +65,8 @@
       "permission-owner"
     ],
     "disk": [
+      "exact-takeover-recipient-observation",
+      "takeover-receipt-restart",
       "persistent-write-cost",
       "mesh-domain-adoption-and-recovery",
       "cold-startup-predecessor-recheck",

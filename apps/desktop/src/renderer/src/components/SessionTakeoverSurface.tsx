@@ -4,6 +4,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { isLocalTakeoverResource, type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { takeoverRecipientExited } from '@agentmux/core/agent-takeover'
 import { agentDeriveHandoffChoices, allowsAgentDerivedExecutor, type AgentDeriveHandoffChoiceId } from '@agentmux/core/agent-derived-actions'
 import { groupIds } from '@agentmux/layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -262,6 +263,8 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const [result, setResult] = useState<{ report: AgentMuxSpaceMutationReport; presentation: 'celebration' | 'review' } | null>(null)
   const completion = result?.presentation === 'celebration' ? result.report : null
   const reviewedResult = result?.presentation === 'review' ? result.report : null
+  const reviewedRecipient = reviewedResult?.agent?.takeoverRecipient
+  const recipientExited = takeoverRecipientExited(reviewedRecipient)
   const [openIssue, setOpenIssue] = useState<string | null>(null)
   const showReview = !directLaunch || Boolean(issue || result || closedRequest)
   const completionHeading = useRef<HTMLHeadingElement>(null)
@@ -331,6 +334,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   async function accept(report: AgentMuxSpaceMutationReport, observed?: AgentOperationFeedback, submittedHere = false, afterSubmit = false) {
     if (!mounted.current || submitted.current) return
     if (observed && !afterSubmit) settleAgentCreation(observed, report)
+    if (takeoverRecipientExited(report.agent?.takeoverRecipient)) {
+      setIssue(null); setUnconfirmed(false); setResult({ report, presentation: 'review' })
+      return
+    }
     if (report.outcome === 'opened') {
       const current = activeRef.current
       if (promotion && current && submittedHere && report.to && report.agent?.takeover?.nature === 'promotion' &&
@@ -353,6 +360,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       return
     }
     if (report.outcome === 'retired') {
+      setResult(null)
       setClosedRequest(report.requestId)
       setUnconfirmed(false)
       const originalStatus = report.sourceStop
@@ -363,6 +371,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       setIssue('The takeover Agent was created and later closed. ' + originalStatus + ' Choose an Executor to start a new takeover Agent.')
       return
     }
+    setResult(null)
     setClosedRequest(null)
     setUnconfirmed(true)
     setIssue(report.issues.map(item => item.message).join('\n') || 'The creation result is unconfirmed. Your original work is kept.')
@@ -500,12 +509,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     } catch (error) { if (mounted.current) setIssue(presentError(error)) }
     finally { if (mounted.current) setBusy(false) }
   }
-  function chooseAnother() {
-    if (busy || !activeRef.current || !closedRequest) return
-    setPreviousRequest(closedRequest)
+  function chooseAnother(requestId: string, firstRunId?: string) {
+    if (busy || !activeRef.current) return
+    setPreviousRequest(requestId)
     setHandoff({ source: handoffSource, choices: [], stopRun: liveSourceRunId })
-    const { coreRequest: _original, ...next } = workingSource
-    setWorkingSource(next)
+    const { coreRequest: original, clubPreparation, afterFirstRunExit: _previous, ...next } = workingSource
+    if (original) selectDestination(original.destination)
+    setWorkingSource(firstRunId ? { ...next, afterFirstRunExit: { operationId: requestId, runId: firstRunId } }
+      : { ...next, ...(clubPreparation ? { clubPreparation } : {}) })
+    setResult(null)
     setClosedRequest(null)
     admitted.current = false
     setUnconfirmed(false); setSelected(null); setIssue(null)
@@ -560,7 +572,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     heading={closedRequest ? 'Takeover Agent was closed' : mainIssue ? mainIssueHeading : unconfirmed ? 'Takeover is not confirmed' : 'Could not take over'}>
     <p>{issue}</p>
     <div className="session-takeover__issue-actions">
-      {closedRequest ? <Button type="button" disabled={busy} onClick={chooseAnother}>Choose another Executor</Button> : null}
+      {closedRequest ? <Button type="button" disabled={busy} onClick={() => chooseAnother(closedRequest)}>Choose another Executor</Button> : null}
       {currentReport?.agent && currentReport.to && currentReport.outcome === 'partial' ? <Button type="button" disabled={busy} onClick={() => { void openTakeoverWorkface(currentReport) }}>Open created Agent</Button> : null}
       {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { admitted.current = false; void createClub(true) }}>{workingSource.clubPreparation.launch ? 'Continue original Mote Takeover' : 'Continue original Mote preparation'}</Button> : null}
       {workingSource.coreRequest && !closedRequest && (!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE') ? <Button type="button" disabled={busy} onClick={() => { const request = workingSource.coreRequest!; if (request.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) } }}>Continue original Takeover</Button> : null}
@@ -575,7 +587,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const retainedExecutor = workingSource.coreRequest?.content.kind === 'takeover-agent' ? workingSource.coreRequest.content.executorId : preparedLaunch?.executorId
   const retainedExecutorName = (preparedLaunch ? clubExecutors : executors).find(executor => executor.id === retainedExecutor)?.label
   const subtitle = source.derived ? 'Choose an Executor to start a new Agent from this work.'
-    : previousRequest ? 'The earlier takeover Agent was closed. Choose an Executor to start another takeover Agent.'
+    : previousRequest ? 'Choose an Executor to start another takeover Agent.'
       : promotion ? 'Give this work a home that can carry it forward.' : null
   const destinationDisabled = busy || creatingClub || unconfirmed || closedRequest !== null
   function chooseDestination(value: string) {
@@ -657,8 +669,14 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           <p>{source.derived.instruction}</p>
         </details> : null}
         {reviewedResult ? <section className="session-takeover__promotion-path">
-          <h3>{reviewedResult.agent?.initialPrompt === 'confirmed' ? newMote ? 'Main ready' : 'Handoff delivered' : 'Agent created'}</h3>
+          <h3>{recipientExited ? 'Takeover Agent’s first run ended' : newMote && reviewedResult.agent?.initialPrompt === 'confirmed' && reviewedResult.issues.length === 0 ? 'Main ready' : 'Takeover Agent created'}</h3>
           <p>{reviewedResult.agent?.takeover?.destination.organization?.title ?? retainedDestination(workingSource)}</p>
+          {recipientExited ? <p role="status">{reviewedRecipient?.run.exitCode === undefined ? '' : `Exit code ${reviewedRecipient.run.exitCode}. `}
+            {reviewedRecipient?.initialInput === 'not-applied' ? 'The original handoff input was not applied. ' : 'Whether the previous Agent received the handoff is unconfirmed. Another Takeover may repeat work. '}
+            The original work and this attempt are kept.</p>
+            : reviewedRecipient?.initialInput === 'native-admitted' ? <p role="status">The Agent accepted the handoff input.</p>
+              : reviewedRecipient?.initialInput === 'launch-carried' || reviewedRecipient?.initialInput === 'terminal-confirmed'
+                ? <p role="status">The handoff input was sent. Agent acceptance is unconfirmed.</p> : null}
           {reviewedResult.automationTransfer ? <p role="status">Automation moved · {reviewedResult.automationTransfer.arrangementIds.length}</p> : null}
           {reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer &&
             !reviewedResult.issues.some(item => item.step === 'automation-transfer') ? <p role="status">Automation transfer is unconfirmed.</p> : null}
@@ -667,13 +685,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             ? <p role="status">Closing the original session is unconfirmed.</p> : null}
           {reviewedResult.issues.map((item, index) => <p key={index} role="status">{item.message}</p>)}
           <div className="session-takeover__result-actions">
-            {workingSource.coreRequest?.content.kind === 'takeover-agent' && (reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer ||
+            {!recipientExited && workingSource.coreRequest?.content.kind === 'takeover-agent' && (reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer ||
               reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop)
               ? <Button type="button" disabled={busy} onClick={() => {
                 const request = workingSource.coreRequest
                 if (request?.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) }
               }}>{reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer ? 'Retry Automation transfer' : 'Retry closing original session'}</Button> : null}
-            <Button type="button" variant="primary" disabled={busy} onClick={() => { void openTakeoverWorkface(reviewedResult) }}>Open created Agent</Button>
+            {recipientExited && reviewedRecipient ? <Button type="button" variant="primary" disabled={busy} onClick={() => chooseAnother(reviewedResult.requestId, reviewedRecipient.run.runId)}>Start another Takeover</Button> : null}
+            {recipientExited ? <Button type="button" disabled={busy} onClick={() => { void check() }}>Check original attempt</Button> : null}
+            {reviewedResult.to ? <Button type="button" variant={recipientExited ? 'secondary' : 'primary'} disabled={busy} onClick={() => { void openTakeoverWorkface(reviewedResult) }}>{recipientExited ? 'Open exited Agent' : 'Open created Agent'}</Button> : null}
           </div>
         </section> : retainedPromotion ? <section className="session-takeover__promotion-path">
           <h3>{retainedDestination(workingSource)}</h3>
@@ -738,7 +758,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
               </div> : null}
               {placementField}
             </div>
-            {ordinary && sourceAgentSessionId && !workingSource.coreRequest ? <div className="session-takeover__handoff-options">
+            {ordinary && sourceAgentSessionId && !workingSource.coreRequest && !workingSource.afterFirstRunExit ? <div className="session-takeover__handoff-options">
               {takeoverHandoffChoices.map(choice => choice.id === 'close-original' && !liveSourceRunId ? null :
                 <label key={choice.id} className="session-takeover__close-source" data-handoff-choice={choice.id}>
                   <input type="checkbox" checked={choice.id === 'close-original' ? closeOriginal : selectedHandoff.includes(choice.id)}
