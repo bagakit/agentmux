@@ -66,6 +66,7 @@ function sameSelection(selected: ShownSelection, reference: string): boolean {
 type Props = {
   workspaceId: string; topicId?: string | undefined; floating?: boolean; visible?: boolean; recoverOnOpen?: boolean
   navigationActions?: ReactNode
+  onLeaveMember?: (() => void) | undefined
   onTabSelect?: ((tabId: string, groupId?: string) => void) | undefined; children: ReactNode
   onReferenceSelect?: ((reference: WorkbenchProjectionSelection, intent?: 'main' | 'member') => boolean) | undefined
   reference?: WorkbenchProjectionSelection | null | undefined; conversationEntry?: number | undefined; memberEntry?: boolean | undefined; threadsEntry?: import('../lib/pmo-teams-topic-floating').MoteFloatingThreadsEntry | undefined
@@ -76,7 +77,7 @@ export function MoteWorkface(props: Props) {
   return <MoteDialogueViewProvider scope={scope} active={props.visible ?? true}><MoteWorkfaceBody {...props} scope={scope} /></MoteDialogueViewProvider>
 }
 function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visible: surfaceVisible = true, recoverOnOpen = surfaceVisible,
-  reference, conversationEntry, memberEntry = false, threadsEntry, navigationActions, onTabSelect, onReferenceSelect, children }: Props & { scope: MoteWorkfaceScope | null }) {
+  reference, conversationEntry, memberEntry = false, threadsEntry, navigationActions, onLeaveMember, onTabSelect, onReferenceSelect, children }: Props & { scope: MoteWorkfaceScope | null }) {
   const defaults = useMoteDefaultConversation(scope?.topic, scope?.workspace.id ?? workspaceId, surfaceVisible)
   const dialogue = useMoteDialogueView(), frame = useMoteSpace()
   const owner = JSON.stringify([scope?.workspace.hostId, scope?.workspace.id, scope?.workspace.path, scope?.topic.id, scope?.rootPath])
@@ -122,11 +123,13 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     return state.selectMainRegion(next, state.workbenchSpaceSelection)
   }, [onReferenceSelect])
   function showDiscussion() {
+    if (memberEntry) onLeaveMember?.()
     dialogue?.refresh()
     setLocal({ owner, section: 'discussion', member: false, original: false, token: crypto.randomUUID() })
     sharedFrame?.select('discussion')
   }
   function showThreads(view: MoteThreadPage = threadView, event?: { eventId: string; token: string }) {
+    if (memberEntry) onLeaveMember?.()
     setLocal({ owner, section: 'threads', member: false, original: false })
     setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, view, event }))
     sharedFrame?.selectThreads(view, event)
@@ -173,8 +176,11 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     const entry = floating ? `${owner}:${conversationEntry}:${memberEntry}` : `${owner}:${sharedFrame?.navigationRevision}`
     if (lastEntry.current === entry) return
     lastEntry.current = entry
-    if (floating && conversationEntry !== undefined) {
+    if (floating && (conversationEntry !== undefined || memberEntry)) {
       setLocal(previous => ({ owner, section: memberEntry ? 'threads' : 'discussion', member: memberEntry, original: false, ...(!memberEntry && previous.owner === owner && previous.token ? { token: previous.token } : {}) }))
+    } else if (floating) {
+      // The panel can stay mounted while closed. Do not carry a former member into the next preview.
+      setLocal(previous => previous.member ? { owner, section: 'discussion', member: false, original: false } : previous)
     } else if (sharedFrame?.section === 'threads') {
       setLocal({ owner, section: 'threads', member: Boolean(sharedFrame.threadReference), original: false })
     } else if (sharedFrame?.section === 'discussion') setLocal({ owner, section: 'discussion', member: false, original: false })

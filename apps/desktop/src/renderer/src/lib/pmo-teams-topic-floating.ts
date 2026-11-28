@@ -68,7 +68,7 @@ export type PmoTeamsTopicFloatingState = {
   focusChatTopicId?: string | null | undefined
   /** Advisory UI persistence failure; never disables the retained workspace. */
   preferenceIssue?: string | undefined
-  /** Ephemeral explicit-entry intent. Hover and natural pinning do not create one. */
+  /** Only a pinned exact member selection survives restart. The entry token is always transient. */
   conversationIntent?: 'main' | 'member' | undefined
   threadsEntry?: MoteFloatingThreadsEntry | undefined
   conversationEntry?: number | undefined
@@ -96,12 +96,18 @@ let unsubscribeTabRemoved: (() => void) | undefined
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 let returnFocus: { primary: HTMLElement | null; onReturnFocus?: (() => void) | undefined } | null = null
 
+function pinnedMember(value: Partial<PmoTeamsTopicFloatingState>): boolean {
+  return value.open === true && value.conversationIntent === 'member' && !value.agentTarget &&
+    validReference(value.reference) && value.reference.tabId === value.targetTabId
+}
+
 function decodeMotePreferences(raw: string | null): PmoTeamsTopicFloatingState {
   if (raw === null) return CLOSED
   const value = JSON.parse(raw) as Partial<PmoTeamsTopicFloatingState>
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Mote preferences')
   const invalidChoice = value.focusChatTopicId !== undefined && (typeof value.focusChatTopicId !== 'string' || !value.focusChatTopicId.trim())
   return { open: value.open === true, preview: false,
+    ...(pinnedMember(value) ? { conversationIntent: 'member' as const } : {}),
     ...(typeof value.targetTopicId === 'string' && value.targetTopicId.trim() ? { targetTopicId: value.targetTopicId.trim() } : {}),
     ...(value.targetTabId === null ? { targetTabId: null } :
       typeof value.targetTabId === 'string' && value.targetTabId.trim() ? { targetTabId: value.targetTabId.trim() } : {}),
@@ -142,7 +148,7 @@ function applyFloatingEdit(next: Partial<PmoTeamsTopicFloatingState>): 'unchange
     (Object.hasOwn(next, 'reference') && JSON.stringify(next.reference) !== JSON.stringify(current.reference))
   const resolved = { ...current, ...(retargeted && !Object.hasOwn(next, 'reference') ? { reference: undefined } : {}),
     ...(retargeted && !Object.hasOwn(next, 'targetAgent') ? { targetAgent: undefined } : {}), ...next }
-  const preferenceChanged = retryPreference || JSON.stringify(resolved.groupSelection) !== JSON.stringify(current.groupSelection) ||
+  const preferenceChanged = retryPreference || pinnedMember(resolved) !== pinnedMember(current) || JSON.stringify(resolved.groupSelection) !== JSON.stringify(current.groupSelection) ||
     resolved.inboxGroups !== current.inboxGroups || resolved.linkedMotes !== current.linkedMotes || resolved.open !== current.open ||
     resolved.targetTopicId !== current.targetTopicId || resolved.targetTabId !== current.targetTabId ||
     JSON.stringify(resolved.reference) !== JSON.stringify(current.reference) || JSON.stringify(resolved.targetAgent) !== JSON.stringify(current.targetAgent) ||
@@ -157,6 +163,7 @@ function applyFloatingEdit(next: Partial<PmoTeamsTopicFloatingState>): 'unchange
 function writeMotePreferences(): void {
   const resolved = snapshot()
   try { desktopUserFragments.write('moteFloating', JSON.stringify({ open: resolved.open, agentTarget: resolved.agentTarget,
+      conversationIntent: pinnedMember(resolved) ? 'member' : undefined,
       targetTopicId: resolved.targetTopicId, targetTabId: resolved.targetTabId, targetAgent: resolved.targetAgent, reference: resolved.reference, groupSelection: resolved.groupSelection, railMode: resolved.railMode, size: resolved.size, focusChatTopicId: resolved.focusChatTopicId,
       inboxGroups: resolved.inboxGroups, linkedMotes: resolved.linkedMotes }))
     state = { ...resolved, preferenceIssue: undefined }
@@ -384,7 +391,7 @@ export function keepPmoTeamsTopicFloatingPreview(): void { cancelClose() }
 export function requestPmoTeamsTopicFloatingThreads(topicId: string): boolean {
   const current = snapshot()
   if (!current.open || current.agentTarget || pmoTeamsTopicFloatingTargetTopicId(current, useAppStore.getState().tabs) !== topicId) return false
-  update({ threadsEntry: { revision: nextConversationEntry() }, groupSelection: undefined })
+  update({ threadsEntry: { revision: nextConversationEntry() }, groupSelection: undefined, conversationIntent: undefined, conversationEntry: undefined })
   return true
 }
 
@@ -453,7 +460,7 @@ function openMote(options: FloatingOpenOptions | undefined, requestedFocus?: Ele
     if (!options?.threadDestination && !pmoTeamsTopicFloatingAgentIssue(next, heldTab, heldSession) && workspace && topic && !topic.readError && rootPath !== null && scratchTopicKind(topic.id, topics) === 'mote')
       showMoteConversation({ workspace, topic, rootPath }, { floating: true, reference: next.reference })
   }
-  if (options?.threadDestination) next = { ...next, groupSelection: undefined, conversationEntry: undefined,
+  if (options?.threadDestination) next = { ...next, groupSelection: undefined, conversationEntry: undefined, conversationIntent: undefined,
     threadsEntry: { revision: nextConversationEntry(), destination: options.threadDestination } }
   if ((tabId || suppliedReference) && next.reference) current.rememberMoteAgent(next.reference)
   const { open, preview, groupSelection, threadsEntry, agentTarget, entryMessage, entryContext,
@@ -529,7 +536,7 @@ export function requestPmoTeamsTopicFloatingClose(options?: { restoreFocus?: boo
   const inside = active instanceof HTMLElement && Boolean(active.closest('[data-pmo-teams-topic-floating]'))
   const target = returnFocus
   returnFocus = null
-  update({ open: false, preview: false, ...(snapshot().agentTarget ? {} : { conversationEntry: undefined }) })
+  update({ open: false, preview: false, ...(snapshot().agentTarget ? {} : { conversationEntry: undefined, conversationIntent: undefined, threadsEntry: undefined }) })
   if (options?.restoreFocus === false || !inside) return
   requestAnimationFrame(() => {
     if (snapshot().open || snapshot().preview) return
