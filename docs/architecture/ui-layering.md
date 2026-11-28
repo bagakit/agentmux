@@ -22,6 +22,8 @@ Portal 使用稳定的 DOM host。工作面跨 document 移动时，host 随原�
 
 Desktop 的 Focus 卡片与 Agent Region 通过 [`AgentMenuContent`](../../apps/desktop/src/renderer/src/components/AgentMenuContent.tsx) 共享菜单正文。入口保留触发、返回焦点与原动作控制器，并用显式扩展位提供终端正文工具、行内改名、布局和连接；正文不解析 Session、推断权限或持有另一份业务状态。
 
+[`session-presentation`](../../apps/desktop/src/renderer/src/lib/session-presentation.ts) 为 Desktop 的不可变 Session 投影索引位置。已知只在原槽替换同一 ID、且接管成员资格相同时，新快照复用位置，调用方仍从各自的快照取得原对象。集合变化时重新索引；重复身份的准确操作仍由唯一性查询判定。Pane、Composer 与 Focus 共用此查询，普通运行观测无需逐个重建无关 Session 的索引。
+
 [`WorkbenchMenuSubmenu`](../../apps/desktop/src/renderer/src/components/WorkbenchMenuSubmenu.tsx) 继续使用 Radix 的级联、键盘与指针机制。现有 [Popper 补丁](../../patches/@radix-ui__react-popper@1.3.3.patch) 仅在该入口显式启用 `shiftCrossAxis`：先保留原平移与左右翻转，再由 Floating UI 在必要时跨轴避让，允许父子菜单重叠并保可读宽度；尺寸仍由同一 Popper owner 计算。其他 Popper 消费者保持默认行为，客户端不另建定位器或几何 Store。依赖与补丁身份沿 [`pnpm-workspace.yaml`](../../pnpm-workspace.yaml) 和 lockfile 核对。
 
 ## Desktop 的原生 Browser 投影
