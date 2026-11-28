@@ -93,7 +93,11 @@
     "terminal-refresh-stream": "apps/desktop/test/terminal-checkpoint-continuation.test.tsx",
     "terminal-refresh-pty": "apps/desktop/test/terminal-initial-observation-recovery.test.tsx",
     "workbench-save-evidence": "apps/desktop/test/workbench-storage-observation.test.ts",
-    "workbench-activation": "apps/desktop/test/package-install-workbench-continuity.test.ts"
+    "workbench-activation": "apps/desktop/test/package-install-workbench-continuity.test.ts",
+    "recall-saved-search": "apps/desktop/test/recall-find.test.tsx",
+    "recall-reopen-reading": "apps/desktop/test/recall-navigation-continuity.test.tsx",
+    "recall-directory-layout": "apps/desktop/test/recall-directory-design.test.tsx",
+    "recall-directory-geometry": "apps/desktop/scripts/verify-recall-graph-title.mjs"
   },
   "coverage": {
     "performance": [
@@ -138,7 +142,9 @@
       "native-context-readings",
       "terminal-refresh-stream",
       "workbench-save-evidence",
-      "workbench-activation"
+      "workbench-activation",
+      "recall-saved-search",
+      "recall-reopen-reading"
     ],
     "fluency": [
       "normal-install-quit",
@@ -203,7 +209,10 @@
       "narrow-browser-toolbar",
       "terminal-refresh-stream",
       "terminal-refresh-pty",
-      "workbench-activation"
+      "workbench-activation",
+      "recall-reopen-reading",
+      "recall-directory-layout",
+      "recall-directory-geometry"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
