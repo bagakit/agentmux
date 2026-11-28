@@ -196,12 +196,15 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     await tap('.mobile-reading-latest')
     const held = '.mobile-conversation__reading .conversation-native-thread > p.conversation-metrics__notice[role="status"]'
     const ending = latest.content[0].text.split('\n\n').at(-1)
-    const currentProgress=(id,from=0,cut=null)=>`(()=>{
+    const currentSource=(id,from,cut)=>`
       const facts=mobileReading.facts(),receipts=facts.conversationReads.slice(${from}),id=${JSON.stringify(id)},cut=${JSON.stringify(cut)};
       const own=r=>r.hostId==='local'&&r.agentSessionId===${JSON.stringify(mobile.agentSessionId)};
       const complete=receipts.findLast(r=>own(r)&&r.complete&&r.nativeCut&&(!cut||r.nativeCut===cut)&&receipts.some(page=>
         own(page)&&page.windowId===r.windowId&&page.revision<=r.revision&&page.nativeIds.includes(id)));
-      if(!complete||document.querySelector(${JSON.stringify(held+', .mobile-reading-latest')}))return null;
+      if(!complete)return null;`
+    const currentProgress=(id,from=0,cut=null)=>`(()=>{
+      ${currentSource(id,from,cut)}
+      if(document.querySelector(${JSON.stringify(held+', .mobile-reading-latest')}))return null;
       const feed=document.querySelector('.mobile-conversation__reading');
       const last=[...feed.querySelectorAll('[data-native-record-id]')].at(-1);
       const pending=facts.reads.some(r=>!r.finished&&r.method==='runtime.invoke'&&['readAgentConversation','readConversationChanges'].includes(r.params?.invocation?.method)&&own(r.params.invocation.args[0]));
@@ -310,12 +313,15 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     const from=disconnected.facts.conversationReads.length
     await read('mobileReading.reconnect()')
     await until('mobileReading.facts().connection.state==="connected"&&mobileReading.facts().session?.agentSessionId==='+JSON.stringify(mobile.agentSessionId))
+    // Release focus only after the reconnected reader has the complete append.
+    // A late source refresh must not stand in for the focus release event.
     const pending=await until(`(()=>{
+      ${currentSource(recordId,from,appendComplete.nativeCut)}
       const focus=document.querySelector('[data-mobile-proof-process=true]');
       if(document.querySelector(${JSON.stringify(held)}))return {held:true,focused:focus===document.activeElement,
         latest:!!document.querySelector('.mobile-reading-latest'),draft:document.querySelector('[contenteditable=true]').textContent};
       return (${currentProgress(recordId,from,appendComplete.nativeCut)})&&{held:false};
-    })()`,'Reconnected reader retains the focused process or admits the same original append')
+    })()`,'Reconnected reader completes the original append before focus can move')
     if(pending.held){
       assert.deepEqual(pending,{held:true,focused:true,latest:true,draft})
       await read(`(()=>{
@@ -333,6 +339,7 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     assert.equal(await read('document.querySelector("[contenteditable=true]").textContent'),draft)
     result.operations.push({type:'current-reconnected',returned,pending,reconnected})
     const final=await sample('reconnected');await capture('reconnected')
+    assert.ok(await read(currentProgress(recordId,from,appendComplete.nativeCut)),'The confirmed tail remains readable after reconnection settles')
     assert.equal(final.overflow,false,'The actual Mobile Surface remains inside its viewport')
     assert.equal(final.facts.session.run.runId,initial.facts.session.run.runId,'Reconnection preserves the original Run')
     assert.equal(final.facts.reads.filter(e=>e.method==='runtime.invoke'&&['submitAgentPrompt','submitAgentInput','respondAgentInteraction','replySessionQuestion'].includes(e.params.invocation?.method)).length,0,'Reading and reconnecting never invent an input')
