@@ -175,7 +175,10 @@ addresses only its selected active membership generations. From the coordinating
 Main, use `amux schedule history --help` to read `recorded-publications` in a
 time range. Match `occurrenceAt`, then use the returned `conversationId` and
 `messageId` with `direct inspect` or `group inspect`. Read deliveries and replies
-from that original message. Coverage describes saved publications. An empty
+from that original message. Use `group progress` with the original `groupId`
+and selected `messageIds` to check delivery and discussion receipts without
+reading the body or Group summary. It uses the same original Group access
+as `group inspect` and does not send or continue input. Coverage describes saved publications. An empty
 range leaves the outcome of an unpublished round unknown. Use `schedule inspect`
 to check the current arrangement. Pause or cancel it through `schedule`.
 Publication and recipient acceptance have separate receipts. The Host continues
