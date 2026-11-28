@@ -116,6 +116,8 @@ Browser 任务工具的界面简洁、聪明、紧凑，尽量少用线框。行
 
 Browser tools 的原 Browser bar 折叠区承载勾选项，说明预览范围、保存效果，以及放不下的工具与必要动作如何留在 More。预览直接画在此工作面原工具栏上，沿原响应式布局。显隐立即生效，出现的工具图标以短淡入帮助定位，折叠按钮沿原控件的微动效表达开合，页面与命中区即时落位。开启减少动态效果时直接显示终态。勾选、未保存、取消、保存与修复沿原控件语言；窄或短 Pane 内可滚动到完整操作，网页保持可见，地址、More 和 Close split 的命中区仍独立。行为只引用[Browser 工具栏显隐预览](../behavior/browser-workface.md#browser-工具栏显隐预览)。
 
+打开的 Browser bar 保存失败时，在原工具面板内将反馈与重试入口一起带入滚动视口。仅调整这一个面板，焦点留在原控件，网页、外层滚动位置及其他工作面保持原位。隐藏的工具面板保留原草稿与失败，用户回来展开时继续处理。
+
 ## Browser Profile 工具栏标识
 
 存在多个 Profile 时，每个普通 Browser 工具栏在匿名标识的同一位置显示其 Profile 的标识与名称；窄 Pane 只留标识并保留可访问名称。菜单列出全部 Profile，当前项勾选、默认项标注，末项进入 Settings › Browser Profiles。菜单就近说明切换会在另一 Profile 中重新加载页面；Agent 持有控制时其余项呈不可用并说明需先接管。选中后 chip 立即显示目标标识，切换失败时给出简短说明；标识动效遵守减少动态。切换资格、原页面保留与失败回退只见交互合同[《Profile 管理、环境与指纹编辑》](../behavior/browser-workface.md#profile-管理环境与指纹编辑)。标识颜色与元素同[Browser Profiles 库与就地编辑](settings-and-observation.md#browser-profiles-库与就地编辑)。
