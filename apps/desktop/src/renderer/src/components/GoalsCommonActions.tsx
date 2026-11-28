@@ -11,8 +11,10 @@ import { goalExplorationPending, goalExplorationProject, startGoalExploration, s
 import { useAppStore } from '../store'
 import { primaryMoteExecutorId, primaryMoteHasBot } from '../lib/primary-mote-executor'
 import { useLauncherState } from '../lib/launcher-state'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { SettingsNavigation } from './SettingsNavigation'
+import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
+import { Button } from '@agentmux/client-ui/components/Button'
 
 const Down = semanticIconComponent('navigation.down'), Up = semanticIconComponent('navigation.up')
 const Forward = semanticIconComponent('navigation.forward'), Settings = semanticIconComponent('object.settings')
@@ -22,22 +24,24 @@ function RequestBody({ action }: { action: GoalsCommonAction }) {
   const emphasis = action.ref.kind === 'builtin' ? action.ref.id === 'understand' ? '了解我并给我建议吗？' : action.ref.id === 'ideas' ? '开始尝试一个项目' : '建议我下一步应该做什么' : ''
   return <span className="goals-entry__request">{emphasis && action.body.endsWith(emphasis) ? <>{action.body.slice(0, -emphasis.length)}<strong>{emphasis}</strong></> : action.body}</span>
 }
-function TargetFacts({ action }: { action: GoalsCommonAction }) {
+function TargetFacts({ action, sharedMoteStatus }: { action: GoalsCommonAction; sharedMoteStatus: boolean }) {
   const displayPath = usePathDisplay()
+  if (sharedMoteStatus && !action.project && !action.executor && !action.reason) return null
   return <span className="goals-common__facts">
     {action.project ? <small title={`${action.project.hostId} · ${displayPath(action.project.path, action.project.hostId)}`}>{action.project.source === 'recent' ? 'Recent project' : 'Current project'} · {action.project.name}</small> : null}
-    <small>{action.executor ? `${action.initialExecutor ? 'Initial Agent' : 'Primary Mote'} · ${action.executor.label}` : action.reason ?? 'Primary Mote Agent unconfirmed'}</small>
+    {action.executor ? <small>{action.initialExecutor ? 'Initial Agent' : 'Primary Mote'} · {action.executor.label}</small>
+      : action.reason ? <small>{action.reason}</small> : sharedMoteStatus ? null : <small>Primary Mote Agent unconfirmed</small>}
   </span>
 }
 
 /** Goals consumes the saved references; authoring stays in Settings' original Prompts editor. */
-export function GoalsCommonActions({ contextCompact = false, onReturnToCommon }: { contextCompact?: boolean; onReturnToCommon?: () => void }) {
+export function GoalsCommonActions({ emptyGoals = false, contextCompact = false, onReturnToCommon }: { emptyGoals?: boolean; contextCompact?: boolean; onReturnToCommon?: () => void }) {
   const config = useAppStore(state => state.config), focus = useAppStore(state => state.agentFocus)
   const savedExecutor = useLauncherState(state => state.executors[SCRATCH_WORKSPACE_ID])
   const primaryExecutorId = useAppStore(state => primaryMoteExecutorId(state, savedExecutor)), initialExecutor = !useAppStore(primaryMoteHasBot)
   const activeWorkspaceId = useAppStore(state => state.activeWorkspaceId)
   const project = useMemo(() => goalExplorationProject(config, focus, activeWorkspaceId), [config, focus, activeWorkspaceId])
-  const directory = commonActionsDirectory(config)
+  const directory = useMemo(() => commonActionsDirectory(config), [config])
   const actions = useMemo(() => directory.items.map(ref => resolveGoalsCommonAction(ref, config, project, primaryExecutorId, initialExecutor)), [directory, config, project, primaryExecutorId, initialExecutor])
   const visible = actions.filter(action => !action.conditional)
   const pending = useSyncExternalStore(subscribeGoalExploration, goalExplorationPending, goalExplorationPending)
@@ -46,6 +50,7 @@ export function GoalsCommonActions({ contextCompact = false, onReturnToCommon }:
   const navigation = useContext(SettingsNavigation), settingsButton = useRef<HTMLButtonElement>(null)
   const mounted = useRef(true), returnFocus = useRef<HTMLElement | null>(null), revealRequested = useRef(false)
   const displayed = expanded ? visible : visible.slice(0, 3)
+  const sharedMoteStatus = emptyGoals && displayed.some(action => !action.executor && !action.reason)
   const compactFeedback = [saveError ? 'Visibility save unconfirmed' : null, launchError ? 'Discussion preparation unconfirmed' : null, saving ? 'Saving' : null, pending ? 'Preparing discussion' : null].filter(Boolean).join(' · ')
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useLayoutEffect(() => {
@@ -77,10 +82,14 @@ export function GoalsCommonActions({ contextCompact = false, onReturnToCommon }:
       {contextCompact && compactFeedback ? <p className="goals-common__context-feedback" role="status">{compactFeedback}. Original actions are kept.</p> : null}
       <div className="goals-common__content" hidden={contextCompact}>
         {!directory.collapsed ? <>
+          {sharedMoteStatus ? <div className="goals-common__mote-status">
+            <span role="status">Primary Mote Agent unconfirmed</span>
+            <Button type="button" onClick={() => requestPmoTeamsTopicFloatingOpen({ targetTopicId: PMO_TEAMS_TOPIC_ID })}>Check primary Mote</Button>
+          </div> : null}
           <div className="goals-entry__actions goals-common__reading" role="region" aria-label="Read complete common action requests" tabIndex={0} aria-busy={pending}>
             {displayed.map(action => <button key={action.key} type="button" data-goals-entry-action={action.ref.id} data-common-action={action.key} disabled={pending || Boolean(action.reason) || !action.body} onClick={() => start(action)}>
               <img className="goals-common__art" src={action.ref.kind === 'builtin' ? builtinArtwork[action.ref.id] : customArtwork} alt="" aria-hidden="true" onError={event => { event.currentTarget.hidden = true }} />
-              <span className="goals-common__copy"><span className="goals-common__request-line"><RequestBody action={action} /><Forward size={15} aria-hidden="true" /></span><TargetFacts action={action} /></span>
+              <span className="goals-common__copy"><span className="goals-common__request-line"><RequestBody action={action} /><Forward size={15} aria-hidden="true" /></span><TargetFacts action={action} sharedMoteStatus={sharedMoteStatus} /></span>
             </button>)}
             {!displayed.length ? <p className="goals-common__empty">Keep your common actions here. {navigation ? <button type="button" className="goals-common__text-button" onClick={openSettings}>Configure in Settings</button> : null}</p> : null}
           </div>

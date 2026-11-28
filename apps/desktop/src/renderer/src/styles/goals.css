@@ -42,6 +42,7 @@
 .goals-common__facts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); min-width: 0; }
 .goals-common__facts small { display: block; color: var(--text-3); font: var(--fs-meta)/1.5 var(--font-sans); overflow-wrap: anywhere; }
 .goals-common__all { width: 100%; justify-content: center; margin-top: var(--sp-2); }
+.goals-common__mote-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin-block: var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
 .goals-common__empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); margin: 0; padding: var(--sp-4) var(--sp-6); font-size: var(--fs-body); color: var(--text-3); }
 .goals-entry__preparing { margin: var(--sp-4) 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
 @container (max-width: 640px) {
@@ -320,7 +321,6 @@
 .goals-empty { margin: 0; padding: var(--sp-6) var(--sp-6); color: var(--text-3); font-size: var(--fs-body); }
 .goals-empty__start { display: flex; align-items: center; gap: var(--sp-6); max-width: 640px; padding: var(--sp-5) 0; }
 .goals-empty__start img { flex: none; width: 168px; height: auto; aspect-ratio: 3 / 2; object-fit: contain; pointer-events: none; }
-.goals-empty__start strong { display: block; color: var(--text); font: 600 var(--fs-title)/1.4 var(--font-sans); }
 .goals-empty__start p { margin: var(--sp-2) 0 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.65; text-wrap: pretty; }
 @container (max-width: 480px) { .goals-empty__start { flex-direction: column; align-items: flex-start; gap: var(--sp-4); } .goals-empty__start img { width: 132px; } }
 /* Workflow positions share one trace. Attention and missing observations remain separate filters. */
