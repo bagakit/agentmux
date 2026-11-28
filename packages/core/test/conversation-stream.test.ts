@@ -47,6 +47,26 @@ it('retains accepted source objects and writer versions without serializing the 
   expect(result.events.map(event => [event.reference?.source.kind, event.author.kind])).toEqual([['captured', 'human'], ['native', 'unknown']])
 })
 
+it.each([1, 48])('appends a reply without re-encoding %i unchanged native invocation memberships', count => {
+  const timeline = projectConversationTimeline({ agentSessionId: sid, executionHostId: hostId,
+    historyPage: { agentSessionId: sid, source, nextCursor: null, items: Array.from({ length: count }, (_, i) => ({
+      id: 'step-' + i, kind: 'activity', contentParts: [{ kind: 'tool-result', callId: 'call-' + i, output: 'result' }],
+      conversation: { nativeInvocationScope: { source, subject: 'main', scope: { kind: 'session' } } }
+    })) } })
+  const input = accepted(timeline)
+  const retained = new Map(timeline.events.map((event, i) => [event.id, { event, records: [timeline.records[i]!] }]))
+  expect(timeline.events.flatMap(event => event.relations)).toHaveLength(count)
+  const tail = originals().records.find(record => record.original.kind === 'native')!
+  const next = { ...input, records: [...input.records, tail] }
+  const encode = vi.spyOn(JSON, 'stringify')
+  const appended = projectConversationStream(next, retained)
+  const repeated = encode.mock.calls.filter(([value]) => (Array.isArray(value) ? value[0] : value)?.kind === 'invocation-member').length
+  encode.mockRestore()
+  expect(appended).toEqual(projectConversationStream(next))
+  expect(appended.events.filter(event => retained.get(event.id)?.event === event)).toHaveLength(count)
+  expect(repeated).toBe(0)
+})
+
 it('coalesces only an exact late relation while retaining both original contributions', () => {
   const first = projectConversationStream(accepted()), next = projectConversationStream(accepted(originals(true)))
   expect(first.events).toHaveLength(2); expect(next.events).toHaveLength(1)
