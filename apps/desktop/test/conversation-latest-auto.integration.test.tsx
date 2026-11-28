@@ -625,6 +625,50 @@ it('resumes the original tail on visible return after hidden native updates with
  await render(); await waitReading(() => expect(ids().at(-1), 'visible return at the retained current tail should catch up automatically').toBe('original-159'))
  expect(currentButton()).toBeNull()
 })
+
+it('replays the same accepted frame without remeasuring its positioned tail', async () => {
+ await render(); await followAt(300)
+ const latest = currentButton()!
+ expect(latest).not.toBeNull()
+ await act(async () => latest.click()); await flush()
+ const accepted = sample()?.accepted
+ const tail = container.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+ const row = container.querySelector('[data-native-record-id="original-59"]')
+ expect(tail).not.toBeNull(); expect(accepted).toBeTruthy(); expect(row).not.toBeNull()
+ await render(false)
+ resizeGeometry(1550)
+ const original = vi.mocked(api.conversation.readAgentConversation).getMockImplementation()!
+ let replay: { id: string; revision: number } | undefined
+ let release!: () => void
+ const held = new Promise<void>(resolve => { release = resolve })
+ vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (input, ...rest) => {
+  const frame = await original(input, ...rest)
+  if (input.view && !input.cursor && !input.anchor && !input.record) {
+   replay = { id: frame.window.id, revision: frame.window.revision }
+   await held
+  }
+  return frame
+ })
+ const rectangles = vi.mocked(HTMLElement.prototype.getBoundingClientRect)
+ const tailReads = () => rectangles.mock.contexts.filter(node => node === tail).length
+ try {
+  await mountReading()
+  await waitReading(() => expect(replay).toEqual({ id: accepted?.id, revision: accepted?.revision }))
+  await flush()
+  expect(viewport().scrollTop).toBe(950)
+  expect(container.querySelector('[data-conversation-reading-tail]')).toBe(tail)
+  const count = tailReads()
+  await act(async () => release())
+  await waitReading(() => expect(sample()?.inFlight).toBe(false))
+  expect(container.querySelector('[data-native-record-id="original-59"]')).toBe(row)
+  expect(container.querySelector('[data-conversation-reading-tail]')).toBe(tail)
+  expect(tailReads()).toBe(count)
+  resizeGeometry(1600)
+  await publishReadable(60, 2)
+  expect(sample()?.accepted?.revision).toBeGreaterThan(accepted!.revision)
+  expect(viewport().scrollTop).toBe(1000)
+ } finally { release() }
+})
 it('discards an actual delayed changes reply while hidden and resumes once through the retained view', async () => {
  await render(); await followAt(900)
  const original = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
