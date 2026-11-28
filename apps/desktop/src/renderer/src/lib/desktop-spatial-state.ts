@@ -155,6 +155,7 @@ function zoneContent(graph: AgentMuxSpatialGraph, index: ReturnType<typeof zoneC
 export function desktopWorkbenchFromSpatial(graph: AgentMuxSpatialGraph, onUnavailable?: (tabId: string) => void): PersistedWorkbench {
   const tabs: PersistedWorkbench['tabs'] = {};
   const index = zoneContentIndex(graph);
+  const regionsById = new Map(graph.regions.map(region => [region.regionId, region]));
   for (const fact of graph.tabs) {
     const metadata = graph.resources[tabKey(fact.tabId)], layout = graph.tabLayouts[fact.tabId];
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata) || !layout) {
@@ -163,8 +164,8 @@ export function desktopWorkbenchFromSpatial(graph: AgentMuxSpatialGraph, onUnava
     }
     const regions: PersistedWorkbench['tabs'][string]['regions'] = {};
     for (const id of fact.regionIds) {
-      const region = graph.regions.find(r => r.regionId === id && r.tabId === fact.tabId), data = graph.resources[regionKey(id)];
-      if (!region || !data || typeof data !== 'object' || Array.isArray(data))
+      const region = regionsById.get(id), data = graph.resources[regionKey(id)];
+      if (!region || region.tabId !== fact.tabId || !data || typeof data !== 'object' || Array.isArray(data))
         continue;
       // Earlier descriptors used the Tab resource for every Region. An explicit Region
       // resource now survives both save ACK hydration and a fresh client process.
