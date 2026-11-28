@@ -87,7 +87,7 @@ AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/READ
 
 运行在本地的普通 Progress 与普通 Schedule 的 Thread 路径保存 `targetAgentId`。Core 的 Session store 持有当前 Session 及历史绑定，并在同一事务中核对原执行范围与后继创建回执后才更新当前 Session；Host 解析下一未派发轮次的接收者，已持久化的投递仍沿原操作键检查。需要原子转移时，Host 在同一 SQLite 事务内改写安排归属并保存交接回执，安排 ID 与历史保持连续。Host 通过原事务回执区分已提交、确认未提交和未知，已确认未提交即释放相应安排的写入限制。仍使用旧直接 Session 输入且支持迁移的 Schedule 须先沿现有入口转到 Thread。直接 Check-in 仍保留自己的原会话衔接。跨 Host 或执行目录的 Automation 转移暂不支持。 [Agent 归属](../../packages/core/src/agent-session-store.ts) · [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) · [Host 安排管理](../../apps/host/src/continuous-progress-loop-manager.ts)
 
-Agent 范围读取使用 Core 的 Session 反查来确认当前 Agent。Host 在既有安排索引中按 Agent 归属选取相符记录，结果用 `agentScope` 给出原 owner 确认的 Agent 和精确查询地址。普通 Progress 的原操作回查只在这个范围内点读持久记录。已有旧直接安排可按原 Session 查询。旧版普通本地 Progress 和 Thread 在准备下一次尚未认领的检查时，沿原安排确认并保存 Agent 归属；执行地址未变化时保留原输入代次。管理普通安排时沿当前 Agent 重新核对准确接收者，Mote 角色与 Goal 权限继续沿各自的原 owner。实际派发的 Session／Run 与单轮回执独立保留。 [公共回执](../../packages/core/src/public-rpc-schedules.ts) · [Host Agent 接线](../../apps/host/src/automation-owner.ts)
+Agent 范围读取使用 Core 的 Session 反查来确认当前 Agent。Host 在既有安排索引中按 Agent 归属选取相符记录，结果用 `agentScope` 给出原 owner 确认的 Agent 和精确查询地址。普通 Progress 的原操作回查只在这个范围内点读持久记录。已有旧直接安排可按原 Session 查询。旧版普通本地 Progress 和 Thread 在准备下一次尚未认领的检查时，沿原安排确认并保存 Agent 归属。Progress 的执行地址未变化时保留原输入代次。管理普通安排时沿当前 Agent 重新核对准确接收者，Mote 角色与 Goal 权限继续沿各自的原 owner。实际派发的 Session／Run 与单轮回执独立保留。 [公共回执](../../packages/core/src/public-rpc-schedules.ts) · [Host Agent 接线](../../apps/host/src/automation-owner.ts)
 
 同一 Derive 的核对读到原 Host 的已提交转移回执时，Host 用本次待确认的记录更新调度索引并释放写保护。该核对不写安排或空间图，也不补发关闭请求。转移结果未知期间，旧创建重试从原 Host 点读持久记录，接收 Agent 的待转入范围防止创建第二条普通持续推进。 [Derive 与 Host 调用链](../../apps/desktop/test/takeover-flow-main.test.tsx)
 
