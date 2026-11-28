@@ -16,7 +16,7 @@ const { build } = browserSourceBuild(createRequire(join(root, 'packages/core/pac
 const { build: viteBuild } = require('vite')
 const args = process.argv.slice(2), outputIndex = args.indexOf('--output'), caseIndex = args.indexOf('--case'), mutationIndex = args.indexOf('--mutation')
 const selectedCase = caseIndex < 0 ? 'complete' : args[caseIndex + 1]
-assert.ok(['admission', 'profile-switch', 'settings', 'complete', 'surface-windows', 'context-menu', 'address-selection', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase), 'Choose an exact Browser workface case')
+assert.ok(['admission', 'profile-switch', 'settings', 'complete', 'surface-windows', 'context-menu', 'address-selection', 'toolbar-preview', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase), 'Choose an exact Browser workface case')
 const mutation = mutationIndex < 0 ? null : args[mutationIndex + 1]
 const mutationCases = { 'settings-layout': {
   'eager-browser-management': { file: 'apps/desktop/src/renderer/src/components/settings/BrowserSettingsPane.tsx',
@@ -89,6 +89,7 @@ const receipt = { schema: 'agentmux.browser-profile-survey-workface.proof.v1', p
   boundary: 'Actual BrowserPane/Store and production sandbox preload/registerIpc/BrowserViewManager/RuntimeController, real isolated Core Sessions and stock Electron, public RPC and current-source CLI. A second private process reads the first process saved data. No user App, Browser, Run, clipboard, credentials or upstream model is used.' }
 if (selectedCase === 'context-menu') receipt.boundary = 'Two private production App processes. Original guest hits drive the real workbench menu, Renderer placement and persistent Core/Browser state. Window focus observation is supplied by the fixture. No user App, Browser, Run, clipboard or credentials are used.'
 if (selectedCase === 'address-selection') receipt.boundary = 'One private production App and Browser. Original sandbox IPC returns saved history and defers the optional details request. Native Chromium pointer and keyboard invoke the exact URL and default search; external search resolution is disabled.'
+if (selectedCase === 'toolbar-preview') receipt.boundary = 'Production Desktop App, Browser view, settings IPC and compiled CLI in private state across two Electron processes. Chromium handles the UI pointer and keyboard. Renderer screenshots and native page capture are separate.'
 await mkdir(output, { recursive: true }); await mkdir(dist, { recursive: true })
 async function bind(file) {
   const absolute = resolve(file), name = relative(root, absolute), bytes = await readFile(absolute), digest = hash(bytes)
@@ -309,6 +310,7 @@ try {
     if (selectedCase === 'survey-browsing') for (const phase of [first, restart]) assert.ok(phase.cases.some(item => item.kind === 'survey-browsing' && item.passed))
     if (selectedCase === 'survey-drag') for (const phase of [first, restart]) assert.ok(phase.cases.some(item => item.kind === 'survey-drag' && item.passed))
     if (selectedCase === 'settings-layout') for (const phase of [first, restart]) assert.ok(phase.cases.some(item => item.kind === 'settings-layout' && item.passed))
+    if (selectedCase === 'toolbar-preview') for (const phase of [first, restart]) assert.ok(phase.cases.some(item => item.kind === 'toolbar-preview' && item.passed))
     if(selectedCase==='profile-switch')for(const phase of [first,restart]){assert.equal(phase.profileSwitch?.completed,true);assert.ok(phase.cases.some(item=>item.kind==='profile-switch-dedicated-oracle'&&item.passed),'No admission fallthrough can qualify profile-switch')}
     if(selectedCase==='complete')for(const phase of [first,restart]){assert.equal(phase.complete?.completed,true);assert.ok(phase.complete.cases.length>0);assert.ok(phase.cases.some(item=>item.kind==='complete-dedicated-oracle'&&item.passed),'No admission/profile-switch fallthrough can qualify complete')}
   }
@@ -328,6 +330,6 @@ try {
   receipt.originRequests = origins.requests
   await save()
   await origins.close()
-  if (['surface-windows', 'context-menu', 'profile-switch', 'address-selection', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase)) await rm(directory, { recursive: true, force: true })
+  if (['surface-windows', 'context-menu', 'profile-switch', 'address-selection', 'toolbar-preview', 'survey-browsing', 'survey-opening-latency', 'survey-drag', 'settings-layout'].includes(selectedCase)) await rm(directory, { recursive: true, force: true })
 }
 // Receipts and screenshots remain in the original evidence directory.

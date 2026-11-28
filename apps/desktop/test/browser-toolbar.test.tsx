@@ -377,7 +377,7 @@ describe('Browser bar contract', () => {
   it('keeps Browser Tools as the recovery surface when More is hidden', () => {
     const toolbar = { ...config.browser.toolbar, more: false }
     const markup = renderToStaticMarkup(
-      <BrowserToolbarPreferences toolbar={toolbar} saving={false} onSave={async () => {}} />
+      <BrowserToolbarPreferences toolbar={toolbar} onSave={async () => {}} />
     )
 
     expect(markup).toContain('External open is always visible.')

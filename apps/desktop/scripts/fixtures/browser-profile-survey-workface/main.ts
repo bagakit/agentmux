@@ -10,6 +10,7 @@ import { completeCase } from './complete-case'
 import { completePorts } from './complete-ports'
 import { contextMenuCase } from './context-menu-case'
 import { addressSelectionCase } from './address-selection-case'
+import { toolbarPreviewCase } from './toolbar-preview-case'
 import { cliFollow } from './cli-follow'
 import { browserProfilePartition } from '../../../src/main/browser-profile-store'
 import { settingsCase } from './settings-case'
@@ -163,6 +164,7 @@ async function run() {
   webLinks.receive(url)
  })
  const originalSend=contents.send.bind(contents);contents.send=(channel,...args)=>{completeObserver?.event(channel,args);if(loseProfileDirectoryAck&&channel==='browser:profilesChanged'){receipt.droppedProfileListPushes=(receipt.droppedProfileListPushes??0)+1;return}if(switchPorts?.observeSend(channel,args,originalSend))return;originalSend(channel,...args)}
+ let rejectToolbarSave = false
  const originalHandle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,handler)=>originalHandle(channel,async(event,...args)=>{
   const trackOpening = selectedCase === 'survey-opening-latency' && ['ui:hasPendingSurveyPage', 'ui:spatialLinksReady', 'spatial:retainLabels', 'browser:create', 'browser:registerPresentation', 'browser:activatePresentation'].includes(channel)
   if (trackOpening) openingIpc.push({ channel, event: 'request', at: performance.now() })
@@ -172,6 +174,13 @@ async function run() {
    receipt.surveyModuleAtDispatch = await contents.executeJavaScript('profileSurveyNative.surveyCode()')
   }
   if(channel.startsWith('browser:')||channel==='ui:writeWorkbenchState'||selectedCase==='complete'&&channel.startsWith('ui:workbenchWindows'))receipt.ipc.push({channel,exactSender:event.sender===contents,exactFrame:event.senderFrame===contents.mainFrame})
+  if (selectedCase === 'toolbar-preview' && channel.startsWith('config:')) {
+   receipt.ipc.push({ channel, exactSender: event.sender === contents, exactFrame: event.senderFrame === contents.mainFrame })
+   if (channel === 'config:save' && rejectToolbarSave) {
+    rejectToolbarSave = false
+    throw new Error('Private toolbar preference save unavailable')
+   }
+  }
   if (channel === 'ui:writeWorkbenchState' && rejectSurveyWrites) {
     const request = JSON.parse(args[0].value)
     if (request.state?.surveyPageReferences?.some((page: { browserId: string }) => page.browserId === rejectedSurveyBrowserId)) {
@@ -293,6 +302,10 @@ async function run() {
  if (selectedCase === 'address-selection') {
   assert.ok(completeObserver)
   await addressSelectionCase({ directory, window, observation: completeObserver, evaluate, result, receipt, workspaceId, pageUrl, releaseDetails })
+  receipt.businessPassed = true; receipt.passed = true; return
+ }
+ if (selectedCase === 'toolbar-preview') {
+  await toolbarPreviewCase({ phase, directory, window, evaluate, result, receipt, workspaceId, pageUrl, rejectNextSave: () => { rejectToolbarSave = true } })
   receipt.businessPassed = true; receipt.passed = true; return
  }
  if(selectedCase==='context-menu'){
