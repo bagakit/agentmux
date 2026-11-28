@@ -156,3 +156,52 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
     await f.close()
   }
 })
+
+it('dispatches an Agent arrangement to its acknowledged successor Session', async () => {
+  const executor = { providerId: 'grok', executorId: 'grok' }
+  const f = await rpcOwnerFixture(['worker', 'successor'], undefined, () => executor)
+  let now = 10_000
+  const target = { providerId: executor.providerId, hostId: 'local', agentSessionId: 'worker', workspacePath: f.root }
+  const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
+    throw Error('Thread work must use its saved input owner')
+  }, () => now, undefined, { saveFutureIntent: async () => { throw Error('Thread work uses its own input owner') } })
+  manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'schedule-space', zoneId: 'schedule-zone',
+    expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } }))
+  const launch = vi.fn(async () => { throw Error('The Agent already has a confirmed Session') })
+  manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
+    resource: async () => ({ path: f.root, executors: () => [] }), launch }))
+  const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await manager.start()
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const { schedule } = await rpc.call('schedule.create', { target, operationId: 'agent-work', everyMs: 60_000, prompt: 'Work for the same Agent' })
+    const agentId = schedule.targetAgentId!
+    expect(agentId).toEqual(expect.any(String))
+    expect(agentId).not.toBe('worker')
+    const successor = (await f.store.readMetadata('successor'))!
+    const creationOperationId = 'same-agent-successor'
+    await f.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+    const change = { agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId }
+    await expect(f.client.adoptAgentIdentitySession({ ...change, creationOperationId: 'other-operation' })).rejects.toMatchObject({ code: 'AGENT_IDENTITY_UNCONFIRMED' })
+    expect(await f.client.adoptAgentIdentitySession(change)).toEqual({ agentId, currentSessionId: 'successor' })
+    expect(await f.client.adoptAgentIdentitySession(change)).toEqual({ agentId, currentSessionId: 'successor' })
+    await f.inner.registry.load('local')
+
+    now = schedule.nextCheckAt
+    await manager.check(now, schedule.loopId)
+    await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-successor', expect.objectContaining({ data: expect.stringContaining('Work for the same Agent') })))
+    now += 5_000
+    await manager.check(now, schedule.loopId)
+    expect((await rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toMatchObject({ targetAgentId: agentId, lastOutcome: 'sent' })
+    expect(launch).not.toHaveBeenCalled()
+  } finally {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    plan.mockRestore()
+    await f.close()
+  }
+})

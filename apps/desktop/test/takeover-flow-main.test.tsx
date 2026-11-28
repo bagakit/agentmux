@@ -25,14 +25,36 @@ import { cancelTakeoverOperation } from '../src/renderer/src/lib/session-takeove
 import { beginAgentOperation, inspectAgentOperation } from '../src/renderer/src/lib/agent-operation-feedback'
 import { takeoverCancellationRecord } from '../../../packages/core/src/agent-takeover-cancellation-record'
 import { agentOperationKey, restoredAgentOperations, type AgentOperationFeedback, type AgentOperationReferences } from '../src/renderer/src/lib/agent-operation'
+import { ContinuousProgressLoopManager } from '../../host/src/continuous-progress-loop-manager'
+import { ContinuousProgressLoopStore } from '../../host/src/continuous-progress-loop-store'
+import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource, contents: ScratchTopics
 let main: Awaited<ReturnType<typeof owningBridge>>
+let automation: ContinuousProgressLoopManager
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  f = await createTakeoverOwnerFixture(cleanup)
+  f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client }) {
+    automation = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root, 'automation.sqlite')), async () => {
+      throw Error('No Automation has reached its due time')
+    }, undefined, undefined, { saveFutureIntent: async () => { throw Error('The test schedule has a confirmed Thread') } })
+    automation.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(root, 'threads.sqlite'), client: () => client,
+      resource: async work => ({ path: (work.kind === 'workspace' ? work.space : work.mote).expectedResource.workspacePath, executors: () => [] }),
+      launch: async () => { throw Error('No scheduled Thread launch was authorized during handoff') } }))
+    automation.setAutomationAgentResolver(async sessionId => {
+      const binding = await client.retainAgentIdentity(sessionId)
+      const session = (await client.readAgentSession(binding.currentSessionId))!
+      return { agentId: binding.agentId, target: { hostId: session.hostId, agentSessionId: session.agentSessionId,
+        providerId: session.providerId, workspacePath: session.workspacePath } }
+    })
+    cleanup.push(() => automation.stop())
+    return { schedules: automation, progress: { call: automation.callProgress.bind(automation) } }
+  } })
+  automation.setOriginalScheduleSpaceReader(async target => ({ spaceId: f.a.spaceId, zoneId: f.a.zoneId, expectedResource: {
+    hostId: target.hostId, workspaceId: 'project-a', workspacePath: target.workspacePath
+  } }))
   const spatial = (await f.spatial.read())!, graph = spatial.graph
   graph.resources['region:original-region'] = { ...graph.resources['region:original-region'] as object,
     agentPresentation: { sessionId: f.source.agentSessionId, agentSessionId: f.source.agentSessionId, hostId: 'local' } }
@@ -94,24 +116,78 @@ function retained(): Extract<AgentOperationFeedback, { kind: 'takeover' }> {
   expect(operations).toHaveLength(1)
   return operations[0]!
 }
-async function chooseTargetAndAgent(closeSource = false) {
+async function chooseTargetAndAgent(closeSource = false, transfer = false) {
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
-  const checkbox = document.querySelector<HTMLInputElement>('.session-takeover input[type="checkbox"]')!
+  const checkbox = document.querySelector<HTMLInputElement>('[data-handoff-choice="close-original"] input')!
   expect(checkbox.checked).toBe(false)
   if (closeSource) await act(async () => checkbox.click())
+  const transferChoice = [...document.querySelectorAll<HTMLLabelElement>('.session-takeover__handoff-options label')]
+    .find(label => label.textContent?.trim() === 'Transfer Automation')?.querySelector('input')
+  expect(transferChoice?.checked).toBe(false)
+  if (transfer) await act(async () => transferChoice!.click())
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
   expect(trigger).not.toBeNull()
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')].find(item => {
     if (!item.dataset.value) return false
     const target = JSON.parse(item.dataset.value)
-    return target.spaceId === f.b.spaceId && target.zoneId === f.b.zoneId && target.displayWorkspaceId === 'project-a' && target.groupId === 'original-group'
+    const place = transfer ? f.a : f.b
+    return target.spaceId === place.spaceId && target.zoneId === place.zoneId && target.displayWorkspaceId === 'project-a' && target.groupId === 'original-group'
   })
   expect(option).toBeDefined()
   await act(async () => option!.click())
   await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')).not.toBeNull())
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
 }
+
+it('reads saved choices when opening Derive and freezes the choices confirmed this time', async () => {
+  const config = useAppStore.getState().config!
+  useAppStore.setState({ config: { ...config, agentDerivedActions: { handoffDefaults: { 'take-over': ['close-original'] } } } })
+  await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
+  const close = document.querySelector<HTMLInputElement>('[data-handoff-choice="close-original"] input')!
+  const transfer = document.querySelector<HTMLInputElement>('[data-handoff-choice="transfer-automation"] input')!
+  expect(close.checked).toBe(true)
+  expect(transfer.checked).toBe(false)
+  expect(bridge.invoke.mock.calls.some(call => call[0] === 'spatial:openAgent')).toBe(false)
+  await act(async () => close.click())
+  await act(async () => useAppStore.setState({ config: { ...config, agentDerivedActions: { handoffDefaults: { 'take-over': ['transfer-automation'] } } } }))
+  expect(close.checked).toBe(false)
+  expect(transfer.checked).toBe(false)
+  await vi.waitFor(() => expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).not.toBeNull())
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'))
+  expect(retained().takeoverSource.coreRequest?.content).toMatchObject({ kind: 'takeover-agent', source: { agentSessionId: source.agentSessionId } })
+  const request = retained().takeoverSource.coreRequest!.content
+  expect(request.kind === 'takeover-agent' && request.source.closeOperationId).toBeUndefined()
+  expect(request.kind === 'takeover-agent' && request.source.automationOperationId).toBeUndefined()
+  await originalPreserved()
+})
+
+it('transfers the original automation through Derive and confirms the separate Stop only after the transfer', async () => {
+  const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
+  const { schedule } = await f.rpc.call('schedule.create', { operationId: 'retained-automation', target, everyMs: 10_800_000, prompt: 'Original scheduled instruction' })
+  const { schedule: paused } = await f.rpc.call('schedule.pause', { operationId: 'original-pause', scheduleId: schedule.loopId, expectedRevision: 1 })
+  const progress = await automation.create({ ...target, intervalMs: 10_800_000, prompt: 'Original progress instruction', operationId: 'retained-progress' })
+  expect(progress.targetAgentId).toBe(schedule.targetAgentId)
+  await chooseTargetAndAgent(true, true)
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained().report?.issues)).toBe('succeeded'), { timeout: 10_000 })
+  const operation = retained(), report = operation.report!, recipientSessionId = report.agent!.agentSessionId
+  expect(report.automationTransfer).toMatchObject({ sourceSessionId: target.agentSessionId, recipientSessionId,
+    sourceAgentId: schedule.targetAgentId, arrangementIds: expect.arrayContaining([schedule.loopId, progress.loopId]) })
+  expect(report.automationTransfer!.arrangementIds).toHaveLength(2)
+  expect(report.sourceStop?.agentSessionId).toBe(target.agentSessionId)
+  const { schedule: moved } = await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })
+  expect(moved).toMatchObject({ loopId: schedule.loopId, agentSessionId: recipientSessionId, targetAgentId: report.automationTransfer!.recipientAgentId,
+    prompt: schedule.prompt, nextCheckAt: schedule.nextCheckAt, status: 'paused', revision: paused.revision! + 1 })
+  const { loops } = await f.rpc.call('agent.progress.list', { target: { ...target, agentSessionId: recipientSessionId } })
+  expect(loops).toMatchObject([{ loopId: progress.loopId, targetAgentId: report.automationTransfer!.recipientAgentId,
+    agentSessionId: recipientSessionId, nextCheckAt: progress.nextCheckAt, status: 'active' }])
+  const inspect = await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } })
+  expect(inspect.request?.report?.automationTransfer).toEqual(report.automationTransfer)
+  const replay = await f.rpc.call('agent.open', operation.takeoverSource.coreRequest!)
+  expect(replay.automationTransfer).toEqual(report.automationTransfer)
+  expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toEqual(moved)
+})
 async function press(text: string) {
   const target = [...document.querySelectorAll<HTMLButtonElement>('.session-takeover button')].find(item => item.textContent?.trim() === text)
   expect(target, text).toBeDefined()

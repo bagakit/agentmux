@@ -50,6 +50,27 @@ it('lists the official actions read only and saves a hidden one without touching
   expect(Object.hasOwn(await f.disk(), 'agentDerivedActions')).toBe(false)
 })
 
+it('saves separate defaults for Take over and clears them without writing an empty preference', async () => {
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
+  const switches = () => [...pane().querySelectorAll<HTMLInputElement>('[aria-label="Default handoff choices"] input')]
+  const values = () => switches().map(input => input.checked)
+  expect(values()).toEqual([false, false])
+  await act(async () => switches()[0]!.click())
+  expect((await f.disk()).agentDerivedActions).toBeUndefined()
+  await save()
+  expect((await f.disk()).agentDerivedActions).toEqual({ handoffDefaults: { 'take-over': ['transfer-automation'] } })
+  await act(async () => switches()[1]!.click())
+  await save()
+  expect((await f.disk()).agentDerivedActions?.handoffDefaults?.['take-over']).toEqual(['transfer-automation', 'close-original'])
+  await act(async () => row('fork').click())
+  expect(switches()).toHaveLength(0)
+  await act(async () => row('take-over').click())
+  expect(values()).toEqual([true, true])
+  await act(async () => { switches()[0]!.click(); switches()[1]!.click() })
+  await save()
+  expect((await f.disk()).agentDerivedActions).toBeUndefined()
+})
+
 it('adds a custom action from an example, edits it and saves it as the user\'s own', async () => {
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
   await act(async () => button('Review this work').click())

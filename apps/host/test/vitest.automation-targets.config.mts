@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config'
 import source from './restored-future-input.config.mts'
 
 const mutations: Record<string, { file: string; anchor: string; replacement: string }> = {
+  'lock-agent-to-first-session': { file: 'apps/host/src/mote-schedule-threads.ts',
+    anchor: 'const targetSessionId = identity?.currentSessionId ?? originalSessionId', replacement: 'const targetSessionId = originalSessionId' },
   'lock-thread-to-original-run': { file: 'apps/host/src/mote-schedule-threads.ts',
     anchor: ', scheduledThreadContinuation: true as const', replacement: '' },
   'skip-thread-resume-proof': { file: 'packages/core/src/client.ts',

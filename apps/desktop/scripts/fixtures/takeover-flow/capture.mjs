@@ -12,7 +12,7 @@ import { currentWorkspaceAliases } from '../session-takeover/workspace-aliases.m
 const fixture = import.meta.dirname, root = resolve(fixture, '../../../../..')
 const require = createRequire(join(root, 'apps/desktop/package.json')), { build } = await import(require.resolve('vite'))
 const coreRequire = createRequire(join(root, 'packages/core/package.json'))
-export async function runTakeoverFlow(requestedEvidence) {
+export async function runTakeoverFlow(requestedEvidence, handoffOnly = false) {
 const evidence = requestedEvidence ? resolve(root, requestedEvidence) : join(root, '.tmp/takeover-flow', 'visual-' + randomUUID())
 const temporary = await mkdtemp(join(tmpdir(), 'amux-takeover-flow-')), compiled = join(temporary, 'renderer')
 const mutation = process.env.AMUX_PROMOTION_STAGE_MUTANT
@@ -63,19 +63,25 @@ try {
   for (const file of ['SessionPane.tsx', 'SessionTakeoverSurface.tsx', 'AgentRegionHeader.tsx', 'AgentMenuContent.tsx', 'session-takeover.ts', 'session-takeover.css', 'store.ts'])
     assert.ok(Object.keys(inputs).some(path => path.endsWith('/' + file)), 'The actual flow consumer is compiled: ' + file)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-  for (const mode of ['first', 'second']) {
-    const outcome = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence, mode, spatialModule],
+  for (const mode of handoffOnly ? ['first'] : ['first', 'second']) {
+    const outcome = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), join(compiled, 'index.html'), temporary, evidence, mode, spatialModule, ...(handoffOnly ? ['handoff-only'] : [])],
       { temporaryRoot: temporary, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(mode + ': ' + line) })
     const actual = JSON.parse(await readFile(join(evidence, mode + '-actual.json'), 'utf8'))
     receipt.processes.push({ mode, outcome, actual })
     assert.equal(outcome.exitCode, 0, JSON.stringify(actual.error)); assert.equal(actual.passed, true)
     receipt.frames.push(...await Promise.all(actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.file))) }))))
   }
-  assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
-  assert.equal(receipt.processes[0].actual.frames.length, 37, 'Capture the original flow, the Mote chooser, the Main and Thread celebrations and retained recovery')
-  assert.equal(receipt.frames.length, 38, 'A fresh Renderer also shows the restored original intent')
-  assert.equal(receipt.processes[1].actual.restart.noWorkfaceReseed, true)
-  assert.equal(receipt.processes[1].actual.restart.noReplay, true)
+  if (handoffOnly) {
+    receipt.boundary = 'Production Derive Take over and Derived actions settings rendered in a private Electron process. The original Agent remains intact and no execution is submitted.'
+    assert.ok(receipt.frames.some(frame => frame.file === '00-handoff-settings-narrow.png'))
+    assert.ok(receipt.frames.some(frame => frame.file === '00-handoff-settings-wide.png'))
+  } else {
+    assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
+    assert.equal(receipt.processes[0].actual.frames.length, 37, 'Capture the original flow, the Mote chooser, the Main and Thread celebrations and retained recovery')
+    assert.equal(receipt.frames.length, 38, 'A fresh Renderer also shows the restored original intent')
+    assert.equal(receipt.processes[1].actual.restart.noWorkfaceReseed, true)
+    assert.equal(receipt.processes[1].actual.restart.noReplay, true)
+  }
   receipt.sourceDrift = []
   for (const [path, sourceHash] of Object.entries(inputs)) if (hash(await readFile(join(root, path))) !== sourceHash) receipt.sourceDrift.push(path)
   // The compiled private candidate remains fixed while peers work. Only changes
@@ -100,6 +106,6 @@ if (!receipt.passed) throw new Error('Public Takeover Renderer recovery failed; 
 return receipt
 }
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  try { await runTakeoverFlow(process.argv.find(value => value.startsWith('--evidence='))?.slice('--evidence='.length)) }
+  try { await runTakeoverFlow(process.argv.find(value => value.startsWith('--evidence='))?.slice('--evidence='.length), process.argv.includes('--handoff-only')) }
   catch (error) { console.error(error.message); process.exitCode = 1 }
 }

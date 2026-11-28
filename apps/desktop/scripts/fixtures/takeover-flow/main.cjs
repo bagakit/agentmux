@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path')
 const {app,BrowserWindow,ipcMain}=require('electron')
 const {pathToFileURL}=require('node:url')
-const [html,temporary,evidence,mode,spatialModule]=process.argv.slice(2)
+const [html,temporary,evidence,mode,spatialModule,subset]=process.argv.slice(2)
 app.setPath('userData',path.join(temporary,'user-data'));app.setPath('sessionData',path.join(temporary,'session-data'))
 const report={passed:false,mode,processId:process.pid,frames:[],console:[]};let win,spatial
 app.whenReady().then(async()=>{try{
@@ -31,6 +31,7 @@ app.whenReady().then(async()=>{try{
  await wait('Boolean(document.querySelector(".session-takeover"))')
  await frame('00-takeover-entering.png','Original Take over entry while its finite transition is in progress',30)
  assert.equal(await read('Boolean(document.querySelector("button.agent-pick[data-executor-id=codex]"))'),true,'Exact local destination exposes its Executors without another choice')
+ assert.deepEqual(await read(`[...document.querySelectorAll('.session-takeover__handoff-options input')].map(input=>input.checked)`),[false,false])
  await frame('00-local-default.png','Ordinary Take over selects the exact local destination and directly shows Executors')
  const menuStart=Date.now()
  await click(`document.querySelector('[aria-label="Takeover destination"]')`)
@@ -48,6 +49,20 @@ app.whenReady().then(async()=>{try{
  await click(`document.querySelector('[data-takeover-close]')`)
  await wait('!document.querySelector(".session-takeover")')
  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[]})
+ if(subset==='handoff-only'){
+   await read('window.dispatchEvent(new Event("fixture-derive-settings"))')
+   await wait('Boolean(document.querySelector("[data-derived-action-id=take-over]"))')
+   await click(`document.querySelector('[data-derived-action-id=take-over]')`)
+   const switches = `document.querySelectorAll('[aria-label="Default handoff choices"] input')`
+   await wait(`${switches}.length===2`)
+   await click(`${switches}[0]`)
+   assert.deepEqual(await read(`[...${switches}].map(input=>input.checked)`),[true,false])
+   await frame('00-handoff-settings-narrow.png','Separate default choices in the narrow Derive Settings detail page')
+   await read('takeoverFlowProbe.theme(false)');await size(1120,800)
+   await frame('00-handoff-settings-wide.png','Separate default choices and the existing Save control in Derive Settings')
+   report.passed=true
+   return
+ }
  await read('takeoverFlowProbe.theme(false)');await size(1120,800)
  await read('void (window.browserStageProbe = takeoverFlowProbe.watchBrowserStage())')
  await wait('browserStageProbe.geometry.at(-1)===true')

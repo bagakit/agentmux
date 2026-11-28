@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
 import { writeFile } from 'node:fs/promises'
@@ -45,6 +46,23 @@ describe('derived actions through the sole Main owner', () => {
     expect(await f.bytes()).toBe(bytes)
     await expect(update({ sourceCount: null }, { sourceCount: 'both' })).resolves.toMatchObject({ changed: true, item: { id: 'review', value: review } })
     expect((await list(f.owner)).at(-1)?.value).toEqual(review)
+  })
+
+  it('discovers and changes only the handoff defaults supported by the original action', async () => {
+    const f = await configOwnerFixture()
+    const update = (id: string, choices: string[], expected?: string[]) => execute(request({
+      operation: 'settings.resource.update', resource: 'derived-actions', id, changes: { handoffDefaults: choices },
+      ...(expected ? { expected: { handoffDefaults: expected } } : {})
+    }), f.owner)
+    expect((await list(f.owner))[0]?.value).toMatchObject({ handoffChoices: ['transfer-automation', 'close-original'], handoffDefaults: [] })
+    await expect(update('fork', ['transfer-automation'])).rejects.toMatchObject({ code: 'SETTING_IDENTITY_IMMUTABLE' })
+    await expect(update('take-over', ['unknown-choice'])).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
+    await expect(update('take-over', ['close-original', 'transfer-automation'], [])).resolves.toMatchObject({
+      changed: true, item: { value: { handoffDefaults: ['transfer-automation', 'close-original'] } }
+    })
+    await expect(update('take-over', [], [])).rejects.toBeInstanceOf(ConfigConflict)
+    await expect(update('take-over', [], ['transfer-automation', 'close-original'])).resolves.toMatchObject({ changed: true })
+    expect((await f.disk()).agentDerivedActions).toBeUndefined()
   })
 
   it('creates, updates, clears the default Agent and deletes a custom action durably', async () => {
