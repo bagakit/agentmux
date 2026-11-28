@@ -21,6 +21,7 @@ const { AgentMuxClient } = await import('../src/client.ts')
 const { AgentMuxFileAgentSessionStore } = await import('../src/agent-session-store.ts')
 const { capturedStream, commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory, readCapturedProcessPage } = await import('../src/captured-history.ts')
 const { rebuildCapturedOrder, selectCapturedOrder } = await import('../src/captured-history-order.ts')
+const { CapturedOrderTree, capturedOrderTreeSchema } = await import('../src/captured-order-tree.ts')
 
 const reference = { hostId: 'local', agentSessionId: 'original-conversation' }
 const agentSessionId = reference.agentSessionId
@@ -189,7 +190,7 @@ async function proveFaultAndRollback() {
     prepare(db)
     const committed = { ...reference, limit: 2, inputProjection: 'committed' }
     const head = await complete(client, committed)
-    db.exec(`CREATE TRIGGER injected_order_failure BEFORE INSERT ON captured_order_members
+    db.exec(`CREATE TRIGGER injected_order_failure BEFORE INSERT ON captured_order_tree_nodes
       BEGIN SELECT RAISE(ABORT, 'test derived write failure'); END`)
     const second = await capture(store, 'after-fault', 200)
     assert(second.changed, 'a derived write must not block the original capture')
@@ -206,7 +207,7 @@ async function proveFaultAndRollback() {
     const frozen = await store.readCapturedHistory(agentSessionId, { epoch: lastSource(head).epoch,
       throughSequence: lastSource(head).sequence, limit: 2 })
     assert.deepEqual(frozen.records.map(record => record.item.id), [newest])
-    db.exec('DROP TABLE captured_order_members; DROP TABLE captured_order_cuts')
+    db.exec('DROP TABLE captured_order_tree_nodes; DROP TABLE captured_order_roots; DROP TABLE captured_order_cuts')
     assert.deepEqual(originalRows(db), original)
     const rolledBack = await complete(client, committed)
     assert.deepEqual(ids(rolledBack), ids(recovered))
@@ -225,9 +226,9 @@ async function proveFaultAndRollback() {
       let projection, failedClose = false
       let originalWasCommitted = false
       if (fault === 'probe') db.exec('ALTER TABLE captured_order_cuts RENAME COLUMN indexed_through TO broken_probe')
-      if (fault === 'derived-rollback') db.exec(`CREATE TRIGGER broken_derived_transaction BEFORE INSERT ON captured_order_members
+      if (fault === 'derived-rollback') db.exec(`CREATE TRIGGER broken_derived_transaction BEFORE INSERT ON captured_order_tree_nodes
         BEGIN SELECT RAISE(ROLLBACK, 'test derived transaction rollback'); END`)
-      if (fault === 'derived-close') db.exec(`CREATE TRIGGER broken_derived_transaction BEFORE INSERT ON captured_order_members
+      if (fault === 'derived-close') db.exec(`CREATE TRIGGER broken_derived_transaction BEFORE INSERT ON captured_order_tree_nodes
         BEGIN SELECT RAISE(ABORT, 'test derived statement failure'); END`)
       DatabaseSync.prototype.exec = function (sql) {
         if (sql === 'SAVEPOINT advance_captured_order') {
@@ -382,46 +383,200 @@ async function proveOrderedProcessHeader() {
   })
 }
 
-async function proveScale() {
-  await withIsolatedStore(async ({ db, store }) => {
-    await capture(store, newest, 100)
-    prepare(db)
-    const cut = capturedStream(db, agentSessionId)
-    const insert = db.prepare('INSERT INTO captured_order_members VALUES (?,?,?,?,?,?,NULL,?,?)')
-    const inputLane = '[null,"source","incarnation"]'
-    const sampled = []
-    const plans = new Set()
-    const sqlitePrepare = db.prepare.bind(db)
-    db.prepare = sql => {
-      const statement = sqlitePrepare(sql)
-      if (sql.includes('ORDER BY position DESC,first_sequence DESC')) {
-        const read = statement.all.bind(statement)
-        statement.all = (...parameters) => {
-          const rows = read(...parameters)
-          for (const row of sqlitePrepare('EXPLAIN QUERY PLAN ' + sql).all(...parameters)) plans.add(row.detail)
-          sampled.push(rows.length)
-          return rows
+function withOrderSelectorFixture(members, proof) {
+  const db = new DatabaseSync(':memory:')
+  const session = 'captured-order-fixture'
+  const epoch = 'same-original-epoch'
+  const through = members.length
+  try {
+    db.exec(capturedOrderTreeSchema)
+    db.exec(`CREATE TABLE captured_order_cuts (
+      session_id TEXT NOT NULL,epoch TEXT NOT NULL,baseline INTEGER NOT NULL,indexed_through INTEGER NOT NULL,
+      PRIMARY KEY(session_id,epoch,baseline));
+     CREATE TABLE captured_order_roots (
+      session_id TEXT NOT NULL,epoch TEXT NOT NULL,through_sequence INTEGER NOT NULL,root_id INTEGER,
+      PRIMARY KEY(session_id,epoch,through_sequence));`)
+    const tree = new CapturedOrderTree(db, session, epoch)
+    const root = tree.rebuild(members)
+    const publish = db.prepare('INSERT INTO captured_order_roots VALUES (?,?,?,?)')
+    const advance = db.prepare('UPDATE captured_order_cuts SET indexed_through=? WHERE session_id=? AND epoch=?')
+    db.prepare('INSERT INTO captured_order_cuts VALUES (?,?,?,?)').run(session, epoch, through, through)
+    publish.run(session, epoch, through, root)
+    proof({ db, tree, root, through, publish: (sequence, next) => publish.run(session, epoch, sequence, next),
+      advance: sequence => advance.run(sequence, session, epoch),
+      select: (sequence, cut, before, limit) => selectCapturedOrder(db, session, { epoch, sequence }, cut, before, limit) })
+  } finally { db.close() }
+}
+
+const selectorMember = (lane, position, first_sequence, record_id, recorded_at) =>
+  ({ lane, position, first_sequence, record_id, recorded_at })
+const selectorIds = result => result.records.map(row => row.record_id)
+
+function measureOrderSelector(db, select) {
+  const originalPrepare = db.prepare
+  const trace = { prepared: [], calls: [] }
+  db.prepare = function (sql) {
+    const statement = originalPrepare.call(this, sql)
+    trace.prepared.push(sql)
+    for (const method of ['get', 'all', 'iterate']) {
+      const execute = statement[method].bind(statement)
+      statement[method] = (...args) => {
+        trace.calls.push({ sql, method, args })
+        return execute(...args)
+      }
+    }
+    return statement
+  }
+  let result
+  try { result = select() }
+  finally { db.prepare = originalPrepare }
+  const rootReads = trace.calls.filter(call => /\bFROM\s+captured_order_roots\b/i.test(call.sql))
+  const nodeReads = trace.calls.filter(call => /\bFROM\s+captured_order_tree_nodes\b/i.test(call.sql))
+  assert.equal(rootReads.length, 1, 'one indexed lookup must select the exact historical root')
+  assert(nodeReads.length > 0, 'the requested old page must actually read the historical tree')
+  for (const { sql, method, args } of [...rootReads, nodeReads[0]]) {
+    assert.equal(method, 'get')
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args).map(row => row.detail)
+    assert(plan.some(detail => /\bSEARCH\b/.test(detail)), JSON.stringify(plan))
+    assert(plan.every(detail => !/SCAN |TEMP B-TREE/.test(detail)), JSON.stringify(plan))
+  }
+  return { result, prepared: trace.prepared, gets: trace.calls.filter(call => call.method === 'get').length,
+    calls: trace.calls.map(({ sql, method }) => [sql, method]), nodeIds: nodeReads.map(call => call.args[0]) }
+}
+
+function proveScale() {
+  const lane = '[null,"input","original"]'
+  const olderThan = [[lane, 90_000, 5]]
+  const members = [100, 200, 300, 400, 90_000].map((position, index) =>
+    selectorMember(lane, position, index + 1, `original-${position}`, index + 1))
+  for (const newLanes of [false, true]) {
+    withOrderSelectorFixture(members, ({ db, tree, root, through, publish, advance, select }) => {
+      let latest = root
+      let inserted = 0
+      let baseline
+      const samples = []
+      for (const additions of [0, 100, 10_000]) {
+        db.exec('BEGIN')
+        while (inserted < additions) {
+          const offset = ++inserted
+          const sequence = through + offset
+          const source = newLanes ? `[null,"later-${offset}","original"]` : lane
+          latest = tree.insert(latest, selectorMember(source, 90_000 - offset, sequence, `later-${offset}`, sequence))
+          publish(sequence, latest)
         }
+        const current = through + additions
+        advance(current)
+        db.exec('COMMIT')
+
+        const sample = measureOrderSelector(db, () => select(current, through, olderThan, 3))
+        assert.deepEqual(selectorIds(sample.result), ['original-400', 'original-300', 'original-200'])
+        assert.deepEqual(sample.result.next, [[lane, 200, 2]])
+        baseline ??= sample
+        assert.deepEqual(sample, baseline, 'future membership must not change old IDs, cursor, SQL calls, or node IDs')
+        if (additions) {
+          assert.deepEqual(selectorIds(select(current, current, olderThan, 1)), [`later-${newLanes ? additions : 1}`])
+        }
+        samples.push({ additions, prepares: sample.prepared.length, gets: sample.gets, nodeReads: sample.nodeIds.length })
       }
-      return statement
-    }
-    let inserted = 0
-    for (const total of [100, 10_000]) {
-      db.exec('BEGIN')
-      for (let position = inserted + 1; position <= total; position++) {
-        insert.run(agentSessionId, cut.epoch, inputLane, position, position + 1, 1, `input-${position}`, 1)
-      }
-      db.exec('COMMIT')
-      inserted = total
-      const selection = selectCapturedOrder(db, agentSessionId, cut, cut.sequence, [], 2)
-      assert.deepEqual(selection.records.map(record => record.record_id), [newest, `input-${total}`])
-      assert(selection.next)
-      assert.deepEqual(sampled.splice(0), [1, 3])
-      assert([...plans].every(plan => !plan.includes('SCAN ') && !plan.includes('TEMP B-TREE')))
-      console.log(JSON.stringify({ proof: 'lane-seek-plan', olderPositions: total,
-        selected: selection.records.length, candidatesFromSQLite: 4, queryPlan: [...plans] }))
-    }
+      console.log(JSON.stringify({ proof: 'frozen-selector-cost', arrivals: newLanes ? 'new-lanes' : 'same-lane-lower-position', through, samples }))
+    })
+  }
+}
+
+function proveEmptyLane() {
+  const members = [200, 100, null, 50].map((clock, index) => {
+    const label = 'abcd'[index]
+    return selectorMember(`[null,"lane-${label}","original"]`, 1, index + 1, label, clock)
   })
+  withOrderSelectorFixture(members, ({ through, select }) => {
+    const full = select(through, through, [], members.length)
+    assert.deepEqual(selectorIds(full), ['a', 'b', 'd', 'c'])
+    assert.equal(full.next, null)
+    const paged = []
+    let before = []
+    for (let index = 0; index < members.length; index++) {
+      const page = select(through, through, before, 1)
+      assert.equal(page.records.length, 1)
+      paged.push(...selectorIds(page))
+      before = page.next
+      assert.equal(before === null, index === members.length - 1)
+    }
+    assert.deepEqual(paged, selectorIds(full))
+    console.log(JSON.stringify({ proof: 'frozen-selector-empty-lane', ids: paged }))
+  })
+  const journalOnly = [20, null, 10].map((clock, index) => {
+    const label = 'abc'[index]
+    return selectorMember(`[null,"lane-${label}","original"]`, 1, index + 1, label, clock)
+  })
+  withOrderSelectorFixture(journalOnly, ({ through, select }) => {
+    // The canonical language includes the observation stream even when it is empty.
+    assert.deepEqual(selectorIds(select(through, through, [], 3)), ['a', 'c', 'b'])
+  })
+}
+
+async function proveUnconfirmedRoots() {
+  const unavailable = { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' }
+  withOrderSelectorFixture([selectorMember('', 1, 1, 'original-root', 1)], ({ db, root, through, select }) => {
+    db.prepare('UPDATE captured_order_tree_nodes SET left_id=node_id WHERE node_id=?').run(root)
+    assert.throws(() => select(through, through, [], 1), unavailable)
+    db.exec('UPDATE captured_order_roots SET root_id=NULL')
+    assert.throws(() => select(through, through, [], 1), unavailable)
+  })
+  await withIsolatedStore(async ({ store, db }) => {
+    await capture(store, 'certified-prefix', 1)
+    prepare(db)
+    let original = capturedStream(db, agentSessionId)
+    for (const table of ['captured_order_tree_nodes', 'captured_order_roots', 'captured_order_cuts']) {
+      db.exec(`CREATE TRIGGER fail_single_projection_write BEFORE ${table === 'captured_order_cuts' ? 'UPDATE' : 'INSERT'} ON ${table}
+        BEGIN SELECT RAISE(IGNORE); END`)
+      try {
+        assert((await capture(store, table, original.sequence + 1)).changed)
+        const current = capturedStream(db, agentSessionId)
+        assert.throws(() => selectCapturedOrder(db, agentSessionId, current, current.sequence, [], 2), unavailable)
+        assert(selectCapturedOrder(db, agentSessionId, current, original.sequence, [], 2).records.length > 0)
+      } finally { db.exec('DROP TRIGGER fail_single_projection_write') }
+      prepare(db)
+      original = capturedStream(db, agentSessionId)
+      assert.equal(selectCapturedOrder(db, agentSessionId, original, original.sequence, [], 2).records[0].record_id, table)
+    }
+    db.prepare('DELETE FROM captured_order_roots WHERE session_id=? AND epoch=? AND through_sequence=?')
+      .run(agentSessionId, original.epoch, original.sequence)
+    assert.throws(() => selectCapturedOrder(db, agentSessionId, original, original.sequence, [], 2), unavailable)
+  })
+  await withIsolatedStore(async ({ store, db }) => {
+    await capture(store, 'head-with-missing-version', 1)
+    await capture(store, 'other-head', 2)
+    db.prepare('DELETE FROM captured_record_versions WHERE session_id=? AND sequence=?').run(agentSessionId, 1)
+    assert.throws(() => prepare(db), unavailable)
+  })
+  await withIsolatedStore(async ({ store, db }) => {
+    await capture(store, 'covered', 1)
+    prepare(db)
+    db.exec(`CREATE TRIGGER stalled_order BEFORE UPDATE ON captured_order_cuts BEGIN SELECT RAISE(ABORT, 'stalled'); END`)
+    await capture(store, 'version-lost-its-head', 2)
+    db.exec('DROP TRIGGER stalled_order')
+    db.prepare('DELETE FROM captured_record_heads WHERE session_id=? AND record_id=?').run(agentSessionId, 'version-lost-its-head')
+    assert.throws(() => prepare(db), unavailable)
+  })
+  await withIsolatedStore(async ({ store, db }) => {
+    const id = 'body-only-order-repair'
+    await capture(store, id, 1)
+    prepare(db)
+    const original = capturedStream(db, agentSessionId)
+    db.exec(`CREATE TRIGGER stalled_order BEFORE UPDATE ON captured_order_cuts BEGIN SELECT RAISE(ABORT, 'stalled'); END`)
+    const body = reply(id, 1, 'edited body at the same original position')
+    const result = await store.applyTimelineMutation({ ...body, type: 'upsert', item: { ...body.item, updatedAt: 2 } })
+    db.exec('DROP TRIGGER stalled_order')
+    prepare(db)
+    const roots = db.prepare('SELECT root_id FROM captured_order_roots WHERE session_id=? AND epoch=? ORDER BY through_sequence')
+      .all(agentSessionId, original.epoch)
+    assert.equal(roots.length, 2, 'repair must publish a root receipt even when membership did not change')
+    assert.equal(roots[0].root_id, roots[1].root_id)
+    const page = await store.readCapturedHistory(agentSessionId, { epoch: original.epoch,
+      order: { through: result.position.sequence, before: [] }, limit: 1 })
+    assert.equal(page.records[0].item.content, body.item.content)
+  })
+  console.log(JSON.stringify({ proof: 'order-root-integrity', knownCutRequired: true, orphanSourceRejected: true }))
 }
 
 function capturedSelection(record) {
@@ -674,20 +829,71 @@ async function proveHistoricalReturn() {
     await assert.rejects(move(6), /Session persistence is unavailable/)
     assert.deepEqual(capturedStream(db, agentSessionId), beforeRollback)
     db.exec('DROP TRIGGER cannot_retain_order_fact')
-    db.exec('DROP TABLE captured_order_members')
+    db.exec('DROP TABLE captured_order_tree_nodes')
     assert.throws(() => prepare(db), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
     console.log(JSON.stringify({ proof: 'retired-order-fact-catch-up', original: initial.sequence,
       middle: middle.position.sequence, latest: later.position.sequence, bodyRetainedOnFactFailure: true, missingPrefixReported: true }))
   })
 }
 
+async function proveUncoveredLegacyOrder() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    await capture(store, 'covered-at-opening', 10)
+    prepare(db)
+    const covered = capturedStream(db, agentSessionId)
+    db.exec(`CREATE TRIGGER old_projection_did_not_advance BEFORE UPDATE ON captured_order_cuts
+      BEGIN SELECT RAISE(ABORT, 'test legacy unsaved projection'); END`)
+    const write = reply('legacy-later', 20)
+    const unsupported = await store.applyTimelineMutation(write)
+    const current = await store.applyTimelineMutation({ ...write, type: 'upsert', item: {
+      ...write.item, content: 'later current version', updatedAt: 30
+    } })
+    db.exec('DROP TRIGGER old_projection_did_not_advance')
+    // A pre-existing store may have retired the old body without retaining its order fact.
+    db.prepare('DELETE FROM captured_retired_order WHERE session_id=? AND epoch=? AND sequence=?')
+      .run(agentSessionId, covered.epoch, unsupported.position.sequence)
+    const original = originalRows(db)
+    prepare(db)
+    assert.deepEqual(originalRows(db), original)
+    const stream = capturedStream(db, agentSessionId)
+    assert.deepEqual(selectorIds(selectCapturedOrder(db, agentSessionId, stream, covered.sequence, [], 2)), ['covered-at-opening'])
+    assert.throws(() => selectCapturedOrder(db, agentSessionId, stream, unsupported.position.sequence, [], 2),
+      { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+    const head = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
+    assert.equal(lastSource(head).sequence, current.position.sequence)
+    assert.deepEqual(ids(head), ['legacy-later', 'covered-at-opening'])
+    await capture(store, 'after-second-covered-range', 40)
+    assert.deepEqual(selectorIds(selectCapturedOrder(db, agentSessionId, capturedStream(db, agentSessionId), covered.sequence, [], 2)),
+      ['covered-at-opening'])
+    console.log(JSON.stringify({ proof: 'legacy-unknown-order-range', covered: covered.sequence,
+      unknown: unsupported.position.sequence, current: current.position.sequence }))
+  })
+  await withIsolatedStore(async ({ store, db }) => {
+    await capture(store, 'original-prefix', 1)
+    prepare(db)
+    db.exec(`CREATE TRIGGER stalled_order BEFORE UPDATE ON captured_order_cuts BEGIN SELECT RAISE(ABORT, 'stalled'); END`)
+    const legacy = reply('legacy-history', 2)
+    const missingFact = await store.applyTimelineMutation(legacy)
+    await store.applyTimelineMutation({ ...legacy, type: 'upsert', item: { ...legacy.item, content: 'revised', updatedAt: 3 } })
+    await capture(store, 'later-original-missing-head', 4)
+    db.exec('DROP TRIGGER stalled_order')
+    db.prepare('DELETE FROM captured_retired_order WHERE session_id=? AND sequence=?').run(agentSessionId, missingFact.position.sequence)
+    db.prepare('DELETE FROM captured_record_heads WHERE session_id=? AND record_id=?').run(agentSessionId, 'later-original-missing-head')
+    assert.throws(() => prepare(db), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+    const current = capturedStream(db, agentSessionId)
+    assert.deepEqual(selectorIds(selectCapturedOrder(db, agentSessionId, current, 1, [], 2)), ['original-prefix'])
+  })
+}
+
 const scenarios = new Map([
   ['historical-coverage', proveHistoricalReturn],
+  ['legacy-unknown-order', proveUncoveredLegacyOrder],
+  ['root-integrity', proveUnconfirmedRoots],
   ['existing', () => proveOpening(2, false)], ['incremental', () => proveOpening(100, true)],
   ['existing-outline', () => proveOpening(2, false, 'outline')], ['incremental-outline', () => proveOpening(100, true, 'outline')],
   ['reclassification', proveReclassification], ['fault', proveFaultAndRollback],
   ['navigation', proveSparseNavigation], ['navigation-outline', () => proveSparseNavigation('outline')],
-  ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale]
+  ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale], ['merge-empty-lane', proveEmptyLane]
 ])
 const selected = process.argv[2] ? [scenarios.get(process.argv[2])] : [...scenarios.values()]
 for (const runScenario of selected) {
