@@ -1,8 +1,11 @@
 # AgentMux Daemon Cutover Benchmark（Revision 5 协议）
 
-本文定义 AgentMux + CtxMux 与切换前 tmux Runtime 的对比测量协议 Revision 5，并保留各 Revision 的历史结论供复核。仓库中的 Runner [run-daemon-cutover-benchmark.mjs](../../packages/core/scripts/run-daemon-cutover-benchmark.mjs)（`PROTOCOL_REVISION = 5`）实现本协议。本文不描述当前 Main 或任何候选的性能与验收状态，也不新增发布门；当前 artifact 以 manifest 与公开 diagnostics 为准，当前验证职责见[测试策略](../testing/strategy.md)。
+本协议比较 AgentMux + ctxmux 和切换前的 tmux Runtime。[测量脚本](../../packages/core/scripts/run-daemon-cutover-benchmark.mjs)实现 Revision 5（`PROTOCOL_REVISION = 5`）。协议规定比较方法，当前候选的制品身份须查 manifest 和公开诊断，验证职责见[测试策略](../testing/strategy.md)。
 
-各 Revision 的 Raw Result 只写入当时运行机器的 `docs/benchmarks/results/`。该目录是[本机过程资料](../process-directories.md)，仓库不含这些文件；下文的历史结论只是原协议记载，不能据此认定历史或当前候选通过。
+- 设计实验时，先读[判定问题](#1-判定问题)与[候选边界](#2-冻结候选与可比边界)，再核对[环境](#3-冻结环境)、[负载与样本量](#4-workload-与样本量)和[复现与安全](#8-复现与安全)。
+- 解读结果时，按[统计方法](#5-统计方法)、[资源预算与胜出门槛](#6-冻结资源预算与胜出门槛)和[原始结果格式](#7-raw-result-contract)复核。
+
+历次原始结果保存在运行机器的 `docs/benchmarks/results/`，属于[本机过程资料](../process-directories.md)。下文只保留当时的判断，不能据此确认任何候选已通过。
 
 ## 0. Protocol 修正历史
 

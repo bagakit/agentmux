@@ -1,19 +1,46 @@
 # macOS 打包与安装
 
-本页面向并行开发中的一次打包交付，唯一持有打包的步骤、可复用的结果与补查条件；打包原则见 [AGENTS](../../AGENTS.md#打包)。构建、更新路由及进程机制见 [Desktop 更新架构](../architecture/desktop-updates.md)，数据与恢复要求见 [Session 恢复](../design/behavior/session-recovery.md#更新安装与恢复验收)。本页不增加发布门禁，也不把某轮临时安装脚本当成正式入口。
+打包前按[协作约定](../../AGENTS.md#打包)确认负责人和授权范围。一次交付锁定一个已验收的 main 提交，复用同一批产物和验证结果。构建机制见 [Desktop 更新架构](../architecture/desktop-updates.md)，数据保全要求见 [Session 恢复](../design/behavior/session-recovery.md#更新安装与恢复验收)。
+
+- 首次打包先看[最短交付路径](#最短交付路径)，再按[交付目标选择命令](#入口产物与安装位置)。
+- 更新遇到 `runtime-review` 时，先看[现有 Runtime 的升级](#现有-runtime-的升级)。原库与候选格式不同时，按[跨格式转换](#跨格式转换)核对。
+- 已有签名候选时，从[失败阶段续做](#失败后从准确阶段续做)，最后核对[实际加载身份](#安装后的身份核对)。
 
 ## 最短交付路径
 
-影响当前操作的修复（例如 Terminal／TUI 的使用问题）在自身验证通过后及时打包安装，不等待无关功能收口；安装仍保留原工作面和健康 Run，安装成功与用户问题已解决分别验收。
+影响当前操作的修复（如 Terminal 或 TUI 故障）在自身验证通过后及时打包安装，无需等待无关功能。保全原工作面和健康 Run，分别验证安装成功和用户问题是否解决。
 
-1. **锁定开包时最新的 committed main。** 记录 commit 与 tree；共享工作区有并行修改时，在该提交的独立干净 worktree 构建。可复用一份明确由打包流程持有的专用 worktree，其可选的本机记录位于 `.local/package-delivery/reusable-worktree.json`（仅本机，不随仓库分发；仓库中没有脚本读写它，由执行打包的 Agent 自行维护）：先确认它仍为本仓库注册的 worktree，且没有在途构建、未提交或未跟踪工作，再只在该 worktree 更新到锁定的提交；记录缺失或状态不明时保留原内容并新建隔离 worktree。保留他人的修改，不用 stash、切共享分支或清场换取干净目录。构建中 main 继续前进不触发自动重打；交付时说明本包锁定提交，不能称其包含开包后的提交。
-2. **准备锁定依赖，选择一个入口。** 复用专用 worktree 中与锁定依赖相符的 `node_modules` 和原路径的原生构建缓存；依赖输入变化时按锁文件重新安装。本地 `file:` 归档内容变化也属于依赖输入变化；pnpm 的重复安装优化可能漏刷同路径归档，此时用 `--config.optimistic-repeat-install=false` 更新受影响依赖。缓存齐全时可用 `pnpm install --offline --frozen-lockfile`；缓存缺项则由正常锁定依赖安装补齐。运行时同样沿锁定依赖的官方安装入口准备，不依赖开发目录残留，不另造下载器，也不借用其他 App。然后按下文[《入口、产物与安装位置》](#入口产物与安装位置)选一个入口。打包入口本身已执行依赖构建、组包、签名和产物检查，外层不再先跑一遍完整 build、typecheck 或测试套件。完整打包命令从干净源码树重新构建。已有签名候选的安装失败时，按[失败后从准确阶段续做](#失败后从准确阶段续做)复用原产物。
-3. **复用同一候选与已有结果。** App、DMG 和安装副本来自同次构建；按已完成阶段核对准确身份，复用功能任务已有验收。DMG 压缩和 App 复制会争用磁盘，不默认同时启动多个重 I/O 任务；同机其他 Agent 正在工作时优先控制并发和重复副本。只在阶段转换或具体失败时读取相关日志，不高频扫描全局进程、目录、工作面或重算整包散列。DMG 的输入副本在镜像创建、准确卸载和验证均成功后应立即释放，再创建核验副本；失败沿原诊断与暂存保全路径处理，不提前删除输入或改变已签源。
-4. **安装后核对实际加载，再清理。** 从 `~/Applications/AgentMux.app` 经 LaunchServices 正常启动并通过就绪检查，核对实际 Main、Renderer、必要持久保存、原工作面和相关 Runtime／Run 事实；磁盘身份或版本号不能代替已加载身份，核对方法见[《安装后的身份核对》](#安装后的身份核对)。然后清理本次不用的中间产物与 worktree；可保留一份明确供后续打包复用的专用 worktree 和构建缓存，并保留在用映像、未保存工作和必要原始回执。清理不能成为安装前置条件。
+### 1. 锁定 main 提交
+
+记录开包时最新 main 的 commit 和 tree。共享工作区有并行修改时，在该提交的独立干净 worktree 构建。保留他人的修改，不用 stash、切换共享分支或清场换取干净目录。构建中 main 继续前进无需自动重打。交付时注明锁定的提交，开包后的改动不在本包范围内。
+
+可以复用一份明确由打包流程持有的专用 worktree。先确认它仍在本仓库注册，没有在途构建、未提交或未跟踪的工作，再只更新这份 worktree 到锁定的提交。可选的本机记录 `.local/package-delivery/reusable-worktree.json` 由打包 Agent 自行维护，仓库脚本不会读写。记录缺失或状态不明时保留原内容，另建隔离 worktree。
+
+### 2. 准备依赖，选择入口
+
+复用专用 worktree 中与锁文件一致的 `node_modules` 和原路径的原生构建缓存。依赖输入变化时，按锁文件重新安装。
+
+- 缓存齐全时可用 `pnpm install --offline --frozen-lockfile`，缺项时用正常锁定安装补齐。
+- 同路径的本地 `file:` 归档内容变化也算依赖变化。pnpm 的重复安装优化可能漏刷归档，此时用 `--config.optimistic-repeat-install=false` 更新受影响依赖。
+- 运行时沿锁定依赖的官方安装入口准备。不要依赖开发目录残留、自建下载器或其他 App。
+
+从[交付命令表](#入口产物与安装位置)选择一条路径。完整打包命令从干净源码树重新构建，已包含依赖构建、组包、签名和产物检查，外层无需再跑完整 build、typecheck 或测试套件。签名候选安装失败时，按[失败阶段](#失败后从准确阶段续做)复用原产物。
+
+### 3. 复用同一候选与已有结果
+
+App、DMG 和安装副本来自同次构建。逐阶段核对身份，复用功能任务已有验收。DMG 压缩和 App 复制会争用磁盘，默认错开重 I/O 任务。同机还有其他 Agent 工作时，优先减少并发和重复副本。
+
+只在阶段转换或具体失败时读相关日志，避免高频扫描全局进程、目录和工作面，避免重复计算整包散列。镜像创建、准确卸载和验证均成功后，立即释放 DMG 输入副本，再创建核验副本。失败时保全诊断与暂存内容，不提前删除输入或改变已签源。
+
+### 4. 安装后核对实际加载，再清理
+
+安装 App 后，从 `~/Applications/AgentMux.app` 经 LaunchServices 正常启动并通过就绪检查。按[安装后的身份核对](#安装后的身份核对)确认实际加载的 Main 与 Renderer、必要持久保存、原工作面和相关 Runtime／Run 状态。仅凭磁盘身份或版本号无法判断进程加载了什么。
+
+最后清理本次不用的中间产物和 worktree。可保留一份供后续打包复用的专用 worktree 和构建缓存。保全在用映像、未保存工作和必要原始回执。清理不作为安装前提。
 
 ## 入口、产物与安装位置
 
-先按[打包协作约定](../../AGENTS.md#打包)确认本次允许的操作。整包从开包时锁定的干净提交构建，Desktop 自己的 prebuild 负责工作区依赖、原生组件与资源。
+整包从锁定的干净提交构建，Desktop 的 prebuild 负责工作区依赖、原生组件与资源。
 
 | 本次要交付什么 | 入口 | 结果与后续动作 |
 | --- | --- | --- |
@@ -23,11 +50,21 @@
 | 暂缓 Native 升级，明确要安装 App | `pnpm update:local --ui-only` | 直接选择 App 安装并启动候选 GUI，已有 Runtime 服务时核对候选能否接入，无 listener 时由正常启动创建 Runtime。安装器按需重载 semantic Host，分别报告 UI 与 Native 的结果。 |
 | 构建分发件 | `pnpm package:mac` | 生成 `apps/desktop/release/mac/AgentMux.app` 与包含该已签 App 的同批 DMG（未公证）。选择 `pnpm package:mac:install` 会同时安装该候选。 |
 
+`--app-only` 选择产物，本机 App 路线省去 DMG 的创建、挂载核验与发布，保留 App 的签名、Runtime 核验和启动验证，回执为 `dmg=not-requested`。`--ui-only` 选择安装意图，在直接安装入口也可与 `--app-only` 合用。两者可以独立选择。
+
+回切前端用 `pnpm update:renderer:rollback` 或应用菜单 View > Revert frontend update。排查同名 App 用 `pnpm package:mac:report` 核对候选、canonical 安装、系统 Applications、开发缓存与运行实例。报告在候选缺失或输出不完整时给出缺少的路径，仅作诊断。
+
+`apps/desktop/out`、DMG 挂载目录和任意临时或旧的 `.app` 都不能安装；只有同一次 clean build 产生的 `release/mac/AgentMux.app` 能进入安装动作。远端机器安装可以传输这份同批已签候选及准确安装源码／运行依赖闭包，保持 `release/mac/AgentMux.app` 的构建来源、签名与传输完整性，再调用原 `installApplication`；传输不产生第二候选或第二安装器，也不能把任意 DMG 提取副本当作已核候选。候选在签名、身份核对或安装前启动验证的任一步失败时，入口保留现有 canonical 安装并报告失败阶段，不能把旧包或半成品报告为新版本。已安装的旧副本只移入 Trash 或经用户确认清理；可再生的私有暂存沿下文 owner 自动收尾，不删除 Application Support、Session、Run 或工作区数据。
+
+### 现有 Runtime 的升级
+
 已有清单的 `ctxmux` 指纹变化或缺失时，普通更新返回 `runtime-review` 并保留原工作面。要升级 Native，先按[分层更新与回切](../design/behavior/session-recovery.md#分层更新与回切)评审原 Run 兼容性及 Provider resume。同格式候选的评审记录复用[原默认预算下的冷启动与恢复验证](../design/behavior/shared-rules.md#低资源下的正确性与可恢复性)。安装时运行 `pnpm package:mac:install --app-only --runtime-reviewed=<评审记录路径>`。安装器读取非空记录，核对实际 Runtime，并验证交接结果。保存被拒或资格未知时沿[失败续做](#失败后从准确阶段续做)处理。
 
 包内制品相同而当前后台仍在上一个映像时，普通更新进入原完整安装路径。已移走的旧映像没有可读制品时，可在同一个评审 JSON 的 `outgoingArtifact` 字段提供已核准的原 manifest 所在目录，相对路径从评审文件计算。安装器用实际进程的代码签名身份核对准确旧制品，随后按原热交接流程验证。
 
 发送交接信号后，旧后台可以在校验历史期间继续服务。观察期结束仍读到旧映像时，安装器报告交接结果未确认，保留两个 App 和已就位的候选，供负责人继续核对同一次操作。只在确认信号尚未发出且原后台及其 Run 可用时才走原回切路径。
+
+### 跨格式转换
 
 跨状态格式时，用新目录验证新制品，用旧版与旧库验证原恢复，再在停机封存副本上演练转换。切换前暂停向原 Runtime 提交新工作，等原 Run 自然结束或取得用户对中断的确认。逐 Run 核对已发布和已持久提交的输出位置，包括已经退出的 Run。记录已知的发布位置，必要时由原版在原库完成恢复。原 Runtime 确认提交位置覆盖所记录的发布位置后，才可封存。无法确认时，保留旧包和原库并停止切换。
 
@@ -45,7 +82,9 @@
 
 如果已安装的 App 已经携带候选 Runtime，而原库仍需转换，在同一评审 JSON 中设置 `outgoingArtifact`，指向原库写入者的完整制品目录。安装器按 `source.manifestSha256` 核对该制品，再使用同一个冷转换事务。当前 App 包内的候选制品不能充当原制品。
 
-对于这种情况，原 Agent Region 的连接提示可显示本机冷库格式和修复入口。点击 **Review local Runtime repair…** 后，包内 Native 维护程序核对原 owner 回执与旧制品并生成评审和转换目录。确认弹窗显示实际验证过的源格式、目标格式和留存 Run 数。确认后由原安装事务保存工作面并重开 App。找不到准确原制品或原回执时，提示会显示缺口，**Select migration review…** 仍可使用人工准备的评审。
+### 修复已安装 App 的本机 Runtime
+
+已安装 App 携带候选 Runtime、原库仍需转换时，原 Agent Region 的连接提示可显示本机冷库格式和修复入口。点击 **Review local Runtime repair…** 后，包内 Native 维护程序核对原 owner 回执与旧制品并生成评审和转换目录。确认弹窗显示实际验证过的源格式、目标格式和留存 Run 数。确认后由原安装事务保存工作面并重开 App。找不到准确原制品或原回执时，提示会显示缺口，**Select migration review…** 仍可使用人工准备的评审。
 
 已有上述评审与转换目录时，可直接用已安装 App 作为候选，沿原安装事务修复其本机 Runtime。执行时由安装器保存工作面并重开 App。执行和查询使用同一操作 ID 和评审文件路径，查询只读原回执。
 
@@ -58,11 +97,15 @@ node apps/desktop/scripts/repair-installed-runtime.mjs inspect "$operation_id" "
 
 安装器还未记录原认领时，可在原 Region 选择 **End unclaimed repair**。维护程序通过同一操作目录确认是否仍可结束，记录已确认的未开始状态后才允许用户建立新评审。已经认领的操作继续沿原回执核对。
 
+### 目录交换与回切
+
 目录封存摘要由安装器的 [`sealColdRuntimeDirectory`](../../apps/desktop/scripts/package-cold-runtime-conversion.mjs) 对已停机、持锁的原库和验证后的转换库分别生成。正式安装在同一事务中交换目录，并把旧库保留在评审中所选的同级目录。回执记录旧库位置及实际启动的 Runtime 身份。首次允许候选接收工作前的交换失败可回切。候选已经可能接收新操作时，若启动结果未确认，则保留两份库和两个包供原事务核对。
 
 退出原 App 前，安装器从两份封存库的私有副本核对实际格式和 Runtime 身份，再用对应的 Native 制品核对完整 Run 清单、保留输出位置及原始输出字节摘要。输出校验每次读取一个 Run，沿 Native 的原始回放输出计算摘要。任一实际事实与评审不符时保留原界面和原库。
 
 原生确认取消后，安装器使用同一 Native 锁核对待回收的转换副本。只有确认副本仍属于本次未执行的评审时才将它移出原位置并清理。已经交换后留下的原库仍随原操作保全。
+
+### 隔离验证跨格式转换
 
 在 macOS arm64 上，从已安装测试依赖的仓库根目录运行[隔离冷转换测试](../../apps/desktop/test/package-install-cold-conversion.test.ts)，可复现转换、提交和回切。两个变量分别指向原版和候选的完整 `darwin-arm64` 制品目录，内含同源的 daemon、SDK 与 manifest。原制品可从对应 AgentMux 提交的 [vendor 目录](../../packages/core/vendor/ctxmux/darwin-arm64/manifest.json)取出。源库资格以候选 `ctxmuxd convert-state` 的原始回执核对。版本页的 wire protocol 号码不能判断磁盘格式。
 
@@ -74,15 +117,11 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 两份制品都提供时用例才运行。测试在临时目录内以真实旧版 Native 生成数据，再经原安装器运行候选 Native，核对原 Runtime ID、Run ID、回放和失败保全。GUI 与 Semantic Host 用测试替身，Desktop 工作面与 Provider Session 的原身份恢复沿[恢复验收](../design/behavior/session-recovery.md#更新安装与恢复验收)单独验证。
 
-`--cold-runtime` 仅用于明确选择全新 Runtime 的完整安装。安装器两次核对所选监听已停止且状态目录为空或尚未创建。目录里已有文件、监听恢复或观察不明时，保留现场并停在替换前。现有状态的跨格式升级沿上段迁移验收，普通同代更新仍用原入口。
+### 仅在明确新建 Runtime 时使用冷替换
+
+`--cold-runtime` 仅用于明确选择全新 Runtime 的完整安装。安装器两次核对所选监听已停止且状态目录为空或尚未创建。目录里已有文件、监听恢复或观察不明时，保留现场并停在替换前。现有状态的跨格式升级沿[转换流程](#跨格式转换)验收，普通同代更新仍用原入口。
 
 安装预检沿正式启动使用的登录会话解析 Runtime 地址。冷替换开始启动候选后，如果激活结果不明，保留两个 App 和现场，按结果回执核对目标库及 daemon，再决定恢复动作。
-
-`--app-only` 选择产物，本机 App 路线省去 DMG 的创建、挂载核验与发布，保留 App 的签名、Runtime 核验和启动验证，回执为 `dmg=not-requested`。`--ui-only` 选择安装意图，在直接安装入口也可与 `--app-only` 合用。两者可以独立选择。
-
-回切前端用 `pnpm update:renderer:rollback` 或应用菜单 View > Revert frontend update。排查同名 App 用 `pnpm package:mac:report` 核对候选、canonical 安装、系统 Applications、开发缓存与运行实例。报告在候选缺失或输出不完整时给出缺少的路径，仅作诊断。
-
-`apps/desktop/out`、DMG 挂载目录和任意临时或旧的 `.app` 都不能安装；只有同一次 clean build 产生的 `release/mac/AgentMux.app` 能进入安装动作。远端机器安装可以传输这份同批已签候选及准确安装源码／运行依赖闭包，保持 `release/mac/AgentMux.app` 的构建来源、签名与传输完整性，再调用原 `installApplication`；传输不产生第二候选或第二安装器，也不能把任意 DMG 提取副本当作已核候选。候选在签名、身份核对或安装前启动验证的任一步失败时，入口保留现有 canonical 安装并报告失败阶段，不能把旧包或半成品报告为新版本。已安装的旧副本只移入 Trash 或经用户确认清理；可再生的私有暂存沿下文 owner 自动收尾，不删除 Application Support、Session、Run 或工作区数据。
 
 ### 产物的自动收尾
 

@@ -1,6 +1,8 @@
 # 独立 Agent 看图评审
 
-所有界面设计改动的高审美独立评审、修正复拍直至明确满意／可交付的约束唯一见交互 SSOT[《Agent 主观审美的端到端验证》](../design/behavior/shared-rules.md#agent-主观审美的端到端验证)。交付前在真实产品场景里操作、采图，由独立 Agent 实际打开完整截图并判断；两份设计 SSOT 定义约束，截图、意见、修正和最终满意结论保留在同一轮证据中。测试全绿或采图成功不能代替审美评审。本页唯一持有评审的操作流程、采图入口、复拍条件与交付前消费意见；[AGENTS](../../AGENTS.md#需求与验收) 与[测试策略](../testing/strategy.md#gate)只引用本页。
+界面设计改动须在真实产品场景中操作和采图，由独立 Agent 逐张打开完整截图评审。修正后复拍，直到评审者明确认为满意、可以交付。验收依据见[审美验证要求](../design/behavior/shared-rules.md#agent-主观审美的端到端验证)。保留同一轮的截图、意见、修正与最终结论。
+
+## 选择场景并采图
 
 Desktop 的 Message Tool 按实际修改的表面采图。发送与打断使用 [Composer 操作场景](../../apps/desktop/scripts/fixtures/agent-region-identity-menu/composer-visual.md)，邮箱导航与原记录使用 [Mailbox 阅读场景](../../apps/desktop/scripts/fixtures/agent-region-identity-menu/mailbox-layout.md)。场景说明包含生产入口、行为来源、操作和 preview 数据边界。
 
@@ -9,17 +11,21 @@ pnpm --filter @agentmux/desktop capture:visual --composer-delivery-owning
 pnpm --filter @agentmux/desktop capture:visual --mailbox-layout-owning
 ```
 
-手机 Web client 使用自己的采图入口，步骤见下文[手机 Web client 采图](#手机-web-client-采图)；其他表面必须覆盖的场景见[各表面的场景要求](#各表面的场景要求)。
+以上命令打印本次 `receipt.json` 与 `review.md` 路径。`review.md` 列出场景、截图与私有编译身份；逐张打开 PNG 看完整画面。命令只采集，JSON 明确 `captureOnly: true`、`aestheticReview: not-performed`；它不打包、不安装、不修改产品源码或操作用户 Session/Run。preview API 的真实 Renderer 证据不证明真实 CLI、Native 或整个产品。采图失败如实记录并修复采集步骤，不关闭健康 Agent。
 
-命令打印本次 `receipt.json` 与 `review.md` 路径。`review.md` 列出场景、截图与私有编译身份；逐张打开 PNG 看完整画面。命令只采集，JSON 明确 `captureOnly: true`、`aestheticReview: not-performed`；它不打包、不安装、不修改产品源码或操作用户 Session/Run。preview API 的真实 Renderer 证据不证明真实 CLI、Native 或整个产品。采图失败如实记录并修复采集步骤，不关闭健康 Agent。
+手机 Web 端使用[独立采图入口](#手机-web-client-采图)。其他界面需覆盖的场景见[各表面的场景要求](#各表面的场景要求)。
 
-可直接交给独立 Agent 的请求：
+## 独立评审与复拍
+
+可以向独立 Agent 发送以下请求。
 
 > 请先读两份设计 SSOT 的有关约束，再逐张实际打开本轮 review.md 所列完整截图。结合实际场景与操作顺序，判断任务主次、紧凑、对齐、留白、信息可读性和控件清晰性。写一份短评审：实际看过哪些图、具体位置有什么观感、是否需要修改以及建议。明确未知和未确认范围；不要以像素距离、差异分数、CSS 在场或固定评分替代判断。未看见截图时不能签通过。
 
 评审者直接使用已有图像观察能力，短报告链接本轮截图和采集结果。发现问题后实施修正并复采同一场景；旧图与旧意见保留。后续界面复用其已有真实 probe，并在各自 fixture 目录放场景说明，引用当前需求 SSOT、记录实际操作与模拟边界；SSOT 变化后由 Agent 检查场景对应性。不增加中心注册表或评分框架。
 
-打包、`update:local` 或 `update:renderer` 前，交付 Agent 必须消费本批候选的独立看图意见，并在交付说明中给出结论和边界。只有影响已评审界面的代码改变后才重新采图；无关提交、仅增加评审文档或打包本身不要求重拍，也不构成打包前的重复图审（打包边界见 [macOS 打包指南](macos-packaging.md#必要核对与触发式补查)）。没有图、没有实际看图或仍需修改时，如实保留未完成，不宣称审美已验收。当前发布入口尚未机械检查审计证据，不能据此宣称已有每次自动执行的保证；执行保证的约束见交互 SSOT[《Agent 主观审美的端到端验证》](../design/behavior/shared-rules.md#agent-主观审美的端到端验证)。
+## 交付前核对
+
+打包、`update:local` 或 `update:renderer` 前，交付 Agent 必须核对本批候选的独立评审意见及处理结果，并在交付说明中给出结论和边界。只有影响已评审界面的代码改变后才重新采图；无关提交、仅增加评审文档或打包本身不要求重拍，也不构成打包前的重复图审（打包边界见 [macOS 打包指南](macos-packaging.md#必要核对与触发式补查)）。没有图、没有实际看图或仍需修改时，如实保留未完成，不宣称审美已验收。当前发布入口尚未机械检查审计证据，不能据此宣称已有每次自动执行的保证；执行保证的约束见交互 SSOT[《Agent 主观审美的端到端验证》](../design/behavior/shared-rules.md#agent-主观审美的端到端验证)。
 
 ## 各表面的场景要求
 

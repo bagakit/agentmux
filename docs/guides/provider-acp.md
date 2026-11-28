@@ -1,6 +1,8 @@
 # ACP Provider 运行指南
 
-### 查看与创建
+先在选定的 Host 上确认 Executor 的通道和账号环境。使用 ACP 时，分别核对握手、输入写入和回合结果。使用 Pi 的读者可直接转到 [Pi 原生 RPC](#pi-原生-rpc)。
+
+## 查看与创建
 
 在 **Settings → Agent CLIs → Providers** 中选择 Host，查看该 Host 声明的 ACP 适配能力。目录读取不会启动 CLI，也不会检测账号。需要确认原执行环境时，先从 Executors 获取准确的 Host、Runtime、Executor 和配置修订，再执行原 Workspace 的探测。
 
@@ -17,7 +19,7 @@ Grok 默认使用 Terminal。在 **Interaction** 选择 ACP 时，原 Executor �
 
 注册包装命令时，如果它只接收 Terminal，在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。原 Host 的 Executor 发现会回读该限制，只给这个 Executor 保留 Terminal 和仍适用的启动选项。Provider 目录继续列出该 Provider 自身提供的通道。该声明只约束新建 Agent，已保存会话沿原启动配置恢复。
 
-### 运行与恢复
+## 运行与恢复
 
 选择 ACP 启动后，沿原 Session 的输入、权限和 Activity 入口使用。首次登录前 `agent provider probe` 可以确认原可执行文件的握手能力，并另外返回会话服务的认证状态。未确认的开场消息保留原输入记录，采用后可从原操作查询回执。
 
@@ -25,9 +27,13 @@ Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早
 
 原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，原 prompt 回包报告该次请求的终态。原生拒绝或 JSON-RPC 错误会留下已有输出及失败状态。AGY Terminal 的托管输入用括号粘贴传送多行正文，PTY 回执记录字节投递。
 
+### Antigravity 的两种 Terminal 模式
+
 使用 Antigravity **Terminal** 时，Message Tool 的直接发送会提交到当前终端，由 AGY 的 **Queued Messages** 设置决定何时处理。已确认写入的消息可从 **Inputs** 的投递详情打开原终端，查看 AGY 队列和原生输入记录。AGY 若在队列旁提示 `Alt+M to send immediately`，可在原终端使用该快捷键。AGY 立即发送时，可能按原顺序一并交付它自己的待发消息。经常需要把新消息加入当前回合时，可在 AGY 的 `/config` 中将 **Queued Messages** 改为 **Send Immediately**。[Steer 与 Provider 输入能力](../design/behavior/agent-capabilities-and-messaging.md#steer-与-provider-输入能力)
 
 **Terminal · Join turn** 为这一个托管 Terminal 会话选择 AGY 的 `send-immediately`。在支持该行为的 AGY 版本中，从 Message Tool 直接发送的新消息会在当前步骤之后加入本轮。仍在 Message Tool **Queue** 的消息继续等原发送条件。恢复及从历史重开会沿用原选择。该选项保留 Executor 行内设置的其他键。Executor 用设置文件时，选普通 **Terminal** 并在该文件里设置 `queuedMessages`。 [AGY 设置](https://antigravity.google/docs/cli-settings) · [AGY 更新日志](https://antigravity.google/docs/changelog?tab=cli)
+
+### 原生问答与回合结果
 
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
@@ -37,9 +43,21 @@ Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单
 
 在 Grok 的 ACP 会话中，使用 `amux agent input inspect --input FILE` 读取正在运行的原 prompt 的 `record.admission.native.requestId`。向同一个 Agent 追加输入时，用 `amux agent input submit --input FILE` 的 `native-conversation` 意图填写原 Provider、原会话 ID 和 `expectedTurnId`。该追加只送到原活动回合，Grok 返回排队时才记为已接纳，原回合仍由自己的 prompt 回包确认。
 
-会话提供模型、推理力度或模式等选项时，输入框的 **Session settings** 显示原生当前值和可选项。切换完成以原会话返回的整组配置为准。CLI 可用 `amux agent configuration inspect --host HOST --session SESSION --run RUN` 读取原选项和修订，用 `amux agent configuration set --input FILE` 提交该原 Run 的选择。回执未知时，用 `inspect --operation-id OPERATION` 查询原操作。
+### 会话设置、图片与用量
+
+输入框的 **Session settings** 显示原生会话提供的模型、推理力度或模式及其当前值。CLI 使用同一组配置。将下表中的大写占位符替换为原对象的标识或输入文件路径。
+
+| 目的 | 命令 |
+| --- | --- |
+| 读取当前 Run 的选项和修订 | `amux agent configuration inspect --host HOST --session SESSION --run RUN` |
+| 提交该 Run 的选择 | `amux agent configuration set --input FILE` |
+| 回执未知时查询原操作 | `amux agent configuration inspect --host HOST --session SESSION --operation-id OPERATION` |
+
+切换完成以原会话返回的整组配置为准。
 
 图片随原输入提交，只有原 ACP 连接声明支持图片时才投递。当前连接报告上下文用量时，输入框与 Agent 详情显示原生已用量和总容量。恢复同一健康 Run 后能读取它最后的原生样本，新 Run 使用自己的观察。
+
+### 恢复与历史读取
 
 重开 Desktop 或 Core 时接回健康 Run。原生进程已结束时，恢复沿保存的 Session 和原生 ID，等待 `session/resume` 或已声明的 `session/load` 确认再接入后续工作。取消的终局来自原 `session/prompt` 回包。原权限请求使用它自己提供的选项和对应的原生请求 ID。
 
@@ -51,7 +69,7 @@ Oh My Pi 的 ACP 运行与冷恢复沿原生句柄。磁盘历史仍待确认。
 
 可用的原生能力取决于选定 Executor 运行的二进制与账号环境。协议定义见 [ACP v1 会话](https://agentclientprotocol.com/protocol/v1/session-setup)、[ACP v1 回合](https://agentclientprotocol.com/protocol/v1/prompt-turn)与 [ACP v1 会话选项](https://agentclientprotocol.com/protocol/v1/session-config-options)。
 
-### Pi 原生 RPC
+## Pi 原生 RPC
 
 Pi 的 **Interaction** 提供 **Terminal** 和 **RPC**，默认选择 Terminal。使用 `agent open --launch-options` 时，传入包含 `{"interaction":"rpc"}` 的 JSON 文件。选定 Executor 的命令、参数、工作目录和环境用于运行 `pi --mode rpc`。原生进程健康时，Core 重接原 Run。冷恢复使用已确认落盘的原 `sessionFile`，等待该进程回读同一文件和会话 ID 后继续输入。
 

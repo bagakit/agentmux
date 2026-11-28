@@ -1,21 +1,32 @@
 # AgentMux 测试策略
 
+按改动选择验证层，按实际观察确定结论。这里定义验证方法和证据范围。某次候选是否通过，要看对应的运行记录。
+
+| 要解决的问题 | 入口 |
+| --- | --- |
+| 怎样从需求选场景，怎样判定任务完成？ | [场景推导](product-behavior-validation.md) · [变异、调用链与假绿防护](#任务验收与假绿防护) · [授权边界](#授权边界验收) |
+| 跑哪些命令，怎样隔离和清理？ | [分层命令](#suite-分层) · [组合验证与隔离](#gate) · [模块质量门禁](#模块质量门禁) |
+| 如何验证真实工作面与恢复？ | [Shell 与 Desktop](#shell-与-desktop-的验证义务) · [空间 CLI](#agent-first-space-cli-的私有纵切) · [重启与恢复](#真实重启与恢复) · [界面行为](#界面规则与真实行为) |
+| 怎样证明性能和故障边界？ | [资源与故障](#资源与故障证据) · [对话阅读](#对话阅读的验证与性能测量) · [动态视觉](#动态视觉的浏览器成本验证) · [证据边界](#证据边界) |
+
 ## 权威边界
 
-AgentMux 只测试自己的公共 Core/Client 行为和 CtxMux public boundary，不读取 CtxMux wire、数据库、PID table 或私有模块。PTY、Replay、Signal 与 Stop 的底层正确性由固定 CtxMux source Gate 拥有；AgentMux 必须另做 checkout-external packed-boundary proof，证明打包和映射没有破坏这些能力。Agent-first 空间命令的用法见 [Core space 指南](../../packages/core/guides/modules/space.md)（准确 selector 与参数以 `amux space --help` 为准），产品约束见[交互 SSOT](../design/agentmux-desktop-interaction.md)。本文拥有验证分层、任务验收与公开 oracle，不是当前候选的通过报告。命令来源是[根 package scripts](../../package.json)与 [Desktop package scripts](../../apps/desktop/package.json)，随包版本唯一取自 [vendor manifest](../../packages/core/vendor/ctxmux/darwin-arm64/manifest.json)。
+AgentMux 验证 Core、客户端和 ctxmux 的公共行为。不要读取 ctxmux 的私有协议、数据库、PID 表或模块。PTY、Replay、Signal 与 Stop 的底层正确性由对应版本的 ctxmux 源码测试验证。AgentMux 另须在仓库外安装打包产物，证明组包和接口映射保留了这些能力。
 
-Terminal output 是 raw PTY bytes 的 UTF-8 投影，不是模型上下文、Tool、Permission、Reply 或 Worker Done 证据。
+从[制品合同](../../packages/core/src/ctxmux-artifact-contract.json)定位平台，再核对随包 manifest（[darwin-arm64](../../packages/core/vendor/ctxmux/darwin-arm64/manifest.json) · [linux-x64](../../packages/core/vendor/ctxmux/linux-x64/manifest.json)）。终端输出是原始 PTY 字节的 UTF-8 投影，不能证明模型上下文、工具行为、权限、回复或任务完成。
 
 ## 从需求选择行为场景
 
-从产品需求／设计推导可证伪行为、枚举关键场景与选择实际行为证据，见[从产品需求到行为验证](product-behavior-validation.md)。该方法同时说明 Agent 上下文的知情／盲读诊断及按需人类 GT 裁定；本页继续持有验证分层、实现验收和公开 oracle。
+先写出可被反例推翻的预期，再挑选能区分正确与错误实现的场景。[从产品需求到行为验证](product-behavior-validation.md)说明如何选择证据、对 Agent 上下文做知情和盲读诊断，以及何时需要人来裁定预期。
 
 ## Suite 分层
 
-| Lane | 命令 | 证明范围 |
+在仓库根目录执行。命令定义见[根目录脚本](../../package.json)和 [Desktop 脚本](../../apps/desktop/package.json)。
+
+| 验证层 | 命令 | 证明范围 |
 | --- | --- | --- |
-| Fast | `pnpm test:fast` | Pure domain、Store、Provider、Desktop owner 与 UI reducer；不启动 packaged native fixture。 |
-| Native package | `pnpm test:native` | checkout 外 `pnpm pack`、offline install、真实 CtxMux PTY、Control handshake、Codex fixture、crash recovery 与公共 Runtime 边界；真实 SSH 与 Linux 资格单独执行。 |
+| Fast | `pnpm test:fast` | 领域逻辑、Store、Provider、Desktop 与 UI reducer。此层不启动打包后的原生夹具。 |
+| Native package | `pnpm test:native` | 通过 `pnpm pack` 生成包，在仓库外离线安装，验证真实 ctxmux PTY、Control 握手、Codex 夹具、崩溃恢复与公共 Runtime 边界。真实 SSH 与 Linux 资格单独验证。 |
 | Security | `pnpm test:security` | ACP 默认拒绝、Hook 认证/Secret scope/在途背压、Store 格式与身份、Control endpoint、Hook installer、Workspace 与 Browser 权限边界。 |
 | Seeded fuzz | `pnpm test:fuzz` | 固定 seed/case 数的 Hook/Store/terminal byte 与 Workspace path 边界；失败可由测试名中的 seed 重放。 |
 | Reliability | `pnpm test:reliability` | 16 个真实 Run、并发 Attachment、attach/detach churn、stop/input race、slow/fast Consumer、5 MiB 输出、live daemon `SIGKILL`、恢复与 Core 资源斜率。 |
@@ -81,13 +92,13 @@ Security/Fuzz 的 Input 证据由 public recoverable Input、option-like prompt�
 | bounded Hook/ACP ingress | 在途队列与 body 边界按真实内存、协议和处理成本验证；背压明确区分未受理与已受理但回执未知，排队时间纳入 sender 等待与重试验证，重试保原 receipt 且不重复提交。stable binding identity 与随机 bearer 分离，公共 Session/View 不含二者；bound callback 接受 AbortSignal，旧 owner 真正 settle 后同 token 才恢复 admission，其他 binding 不受牵连；取消只作用于本次排队或执行中的 Store write，不能中止同 Agent Session 的前序 lifecycle/readiness 持久化；close/stop 排空已接收 delivery |
 | daemon activation ownership | readiness 与 public handshake 确认服务，按准确 Runtime 身份与 artifact 寻址的 owner receipt（[`ctxmuxOwnerReceiptPath`](../../packages/core/src/runtime-paths.ts)）记录启动归属。[CtxmuxRunAdapter](../../packages/core/src/ctxmux-run-adapter.ts) 中 receipt 保存失败不能终止兼容 daemon 或其健康 Run；归属不明应告知并限制清理。测试隔离进程的 cleanup 须证明精确 owner，不得外推为对用户 daemon 的强杀授权。 |
 
-主 Oracle：`packages/core/test/package-consumer.integration.test.ts` 与 `packages/core/test/fixtures/packed-consumer.mjs`。
+主要验证入口为[打包消费者集成测试](../../packages/core/test/package-consumer.integration.test.ts)和[仓库外消费者](../../packages/core/test/fixtures/packed-consumer.mjs)。
 
 ## Production Desktop Control smoke
 
-Production Desktop Control smoke 是目标验证，当前没有实现脚本；[package-macos.mjs](../../apps/desktop/scripts/package-macos.mjs) 的 LaunchServices 验证（`verifyLaunchServices`）只覆盖 ready receipt 与产品身份、owner receipt 与 socket owner 归属、正常退出及隔离 runtime 清理，不执行下列 CLI 纵切。
+**目标场景，尚无实现脚本。** [package-macos.mjs](../../apps/desktop/scripts/package-macos.mjs) 的 LaunchServices 验证（`verifyLaunchServices`）只覆盖 ready receipt 与产品身份、owner receipt 与 socket owner 归属、正常退出及隔离 runtime 清理，不执行下列 CLI 纵切。
 
-该 oracle 在隔离 runtime 的 packaged `AgentMux.app` 上检查以下纵切；是否完成、是否通过须查本轮 receipt，不能从本文推断：
+目标是在隔离 Runtime 的 `AgentMux.app` 上检查以下完整路径。空间操作见 [Core space 指南](../../packages/core/guides/modules/space.md)和[交互合同](../design/agentmux-desktop-interaction.md)，准确参数以 `amux space --help` 为准。
 
 - ready receipt 确认 `packaged: true`；caller Agent Session 由 `.app` 内随包 Core/ctxmux artifact
   创建，packaged Desktop 从同一 Store 建立其唯一 Tab/Region 投影；
@@ -99,16 +110,16 @@ Production Desktop Control smoke 是目标验证，当前没有实现脚本；[p
   从 checkout 搬到 packaged App 后可以继续使用原 daemon，receipt 中的启动路径只作诊断，不参与身份判断；
 - 将随包 source/manifest 身份、正在服务的 Runtime identity/capability 与 cleanup 归属分别核对；
   兼容服务可以继续承载健康 Run，旧启动路径或缺失 owner receipt 不能代替不兼容判据；
-- smoke 后通过公开 `amux agent stop --session <test-session-id>` 停止两个测试 Run，退出 test Desktop，确认没有隔离 runtime
+- smoke 后通过公开 `amux agent stop --session SID --run RUN --operation-id OP` 分别停止两个测试 Run，每次使用对应的测试身份及独立操作 ID，退出 test Desktop，确认没有隔离 runtime
   进程残留，再删除系统临时目录中的 test-only 子目录。
 
 空间方向的非视觉合同由 Desktop Control/Layout 测试对真实 Layout Store/reducer
-自动化锁定；此 mixed smoke 证明 packaged 跨进程 CLI → Desktop → Core → ctxmux 纵切。它不外推
+自动化锁定；上述场景要验证打包后的跨进程调用链 CLI → Desktop → Core → ctxmux，范围不含
 多 Desktop、Remote/SSH 或 headless Control Host。
 
 ## Agent-first Space CLI 的私有纵切
 
-`node apps/desktop/scripts/verify-space-agent-cli.mjs` 使用实际 CLI、Control socket、Desktop IPC、Main Git/config owner、Renderer Workbench 与公开 Core，创建独立目录、用户配置、Session Store 和 Native Runtime。五个普通 Electron 进程依次覆盖跨 Space 新 worktree/首 Tab/第一句任务、精确 Region 移动、后续 send、丢回执查询、durable 恢复、空首快照与仅意图已保存时的退出。
+[空间 CLI 验证](../../apps/desktop/scripts/verify-space-agent-cli.mjs)使用实际 CLI、Control socket、Desktop IPC、Main 的 Git 和配置服务、Renderer Workbench 与公开 Core。运行 `node apps/desktop/scripts/verify-space-agent-cli.mjs` 会创建独立目录、用户配置、Session Store 和 Native Runtime。默认场景依次启动五个独立 Electron 进程，验证跨 Space 新建 worktree、打开首个 Tab 和投递首条任务。随后核对移动到指定 Region、继续发送、丢失回执后的查询与持久恢复，覆盖首份快照为空和仅保存意图就退出两种故障。
 
 验收核对原 Session/Run/PID/native handle/cwd、完整 Tab/Group/Region/焦点、真实终端正文与 Chromium 键入；查询和重复 request 不执行第二次 Git、启动或投递。私有 Provider fixture 不证明上游 CLI 版本；普通 Electron 不代替已安装 App，flush 请求也不宣称 disk ACK。原始回执、变异与独立看图意见保存到本轮 Feature 的 acceptance 证据中。
 
@@ -116,47 +127,34 @@ Production Desktop Control smoke 是目标验证，当前没有实现脚本；[p
 
 Interrupt 使用 CtxMux 在 retained PTY 上的 `TIOCSIG`，由内核在 PTY owner 上执行，不经过 PID lookup gap。Stop 需要遍历完整 POSIX session/process tree；在 macOS 公共 API 上，身份重验与发信号之间仍有无法绝对消除的 PID reuse 窄窗。
 
-CtxMux 的实际边界是：同一用户、本地、非提权 daemon；每次信号前重新验证 session identity；保留 zombie leader anchor；异常一律失败关闭；不把 daemon 当作多租户安全隔离。正常开发机风险接近工程零，但文档不伪造 `10^-N` 概率，也不宣称内核级绝对保证。提权或多租户部署不在支持范围。
+CtxMux 的实际边界是：同一用户、本地、非提权 daemon；每次信号前重新验证 session identity；保留 zombie leader anchor；异常一律失败关闭；不把 daemon 当作多租户安全隔离。此处没有可量化的 PID 复用概率，也没有内核级绝对保证。提权或多租户部署不在支持范围。
 
 ## Gate
 
-界面改动的采图、看图、复拍和交付前消费意见，唯一按[独立 Agent 看图评审](../guides/agent-visual-e2e-review.md)执行；它由 Agent 完成，不是自动发布拦截器。下列命令是本文各验证层的入口：
+单项命令与覆盖范围见[分层表](#suite-分层)。界面改动的采图、评审、复拍与交付处理由 Agent 按[独立看图流程](../guides/agent-visual-e2e-review.md)完成，发布脚本不会自动代办。
 
-```bash
-pnpm typecheck
-pnpm test:fast       # pure domains, Desktop owners, no packed native fixture
-pnpm test:native     # exact packed checkout-external CtxMux Shell vertical
-pnpm test:security   # deterministic auth, permission, secret and bounded-owner checks
-pnpm test:fuzz       # deterministic seeded public-boundary fuzz
-pnpm test:reliability # native chaos/stress plus Core resource receipt
-pnpm test:resources  # isolated Desktop resource receipt
-pnpm --filter @agentmux/desktop package:mac # mounted DMG + LaunchServices workspace-file oracle (skipped for ad-hoc signing)
-pnpm test:nightly    # native package + security + fuzz + reliability + resources, each exactly once
-CODEX_HOME="$private_seed" pnpm test:real-codex # 显式使用独立 seed，与用户默认配置目录分开。fixture 把 auth.json 与 config.toml 复制到私有 Root
-pnpm check           # typecheck + fast + native + all builds
-```
+| 需要验证什么 | 从仓库根目录运行 |
+| --- | --- |
+| 工作区类型 | `pnpm typecheck` |
+| Fast 与 Native | `pnpm test` |
+| 类型、Fast、Native 与全部构建 | `pnpm check` |
+| 真实 Codex 生命周期 | 先按[隔离与清理指南](../guides/real-codex-private-lifecycle-test.md)准备独立 seed，再运行 `CODEX_HOME="$private_seed" pnpm test:real-codex` |
 
 组合执行 `pnpm test` 或 `pnpm check` 时，Fast 与 Native 共用一次依赖构建。`pnpm check` 用同一份产物验证类型和测试，完成后构建其余工作区包。单独运行 Fast 或 Native 时，各自仍准备所需依赖。
 
 独立 `node:test` 套件使用 `*.node-test.mjs`，由所属 Node 命令执行。根 Vitest 收集注册给 Vitest 的套件。
 
-对话连续读取用 [独立 Electron 验证](../../apps/desktop/scripts/verify-conversation-progressive-reading.mjs) 核对原 Session、Run、草稿和选区。首读与旧页成本从准确的候选工作树依次执行 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --continuity-sample <证据目录>`，在长正文和密集折叠过程里核对同一套测量点。结果保留原记录、Core 页回执、实际 DOM、Renderer 长任务和翻页请求数。
+对话连续阅读的 Electron 验证、配对与交付判据见[连续阅读的配对验证](#连续阅读的配对验证)。
 
-用 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --direction-input <证据目录>` 核对真实 Electron 中 Chromium 接受的 PageUp、模拟触摸与滚轮事件是否伴随原游标请求和可读正文，另验收满窗返回及新进程恢复原 Run 和草稿。
+### 跨设备执行
 
-将相同 fixture 和 Electron 版本的原基线与候选配成至少三组，交替运行顺序。`node apps/desktop/scripts/verify-conversation-continuity-costs.mjs --input <配对文件>` 读取 JSON 的 `pairs`，每项的 `baseline` 与 `candidate` 指向各自 `receipt.json`，`restart` 指向同一候选的方向与重启回执。检查器核对实际候选和样本身份，同时比较从原 Activity 启动呈现与从第一条读取请求起算的最新正文时延，并输出追加、回翻、分位数和观察到的波动。`pnpm test:fast` 编译后通过 `pnpm test:conversation-reading-cost` 运行分片与 [Core 阅读成本套件](../../packages/core/test/vitest.conversation-reading-cost.config.mts)，持续检查确定性工作量上限。
-
-交付检查默认要求候选测量和原工作面重启回执对应当前工作树的 Git HEAD，并检查所有配对运行时段互不重叠。各轮配对与恢复使用相同的测量夹具文件，包含进程引导、来源生成和长任务采集。所有配对使用同一 Electron 版本。复算历史回执时追加 `--offline`，没有阶段观测的历史配对沿原全程判据复算。
-
-计时轮的事件标记只记录时间与事件详情。首读、追加和翻页从原记录的实际正文取得时点，正文占位和展开按钮不计。截图由独立行为或图审场景采集。追加正文可读后，保持同一个可见阅读窗直到 250 ms 后真实 rAF 到达，再发送 Earlier 输入。Earlier 正文出现后，对同一阅读窗继续观察 250 ms。两个阶段分别衡量已可读后才发生的卡顿，阶段之间的探针等待不并入独立阶段指标。阶段报告保留完整帧间隔和各阶段内的长任务阻塞，排除原 Activity 意图之前的工作。
-
-全程帧间隔 P95 和 P99 用于诊断。交互提早完成会减少平滑帧，可能单独抬高这两个分位。交付检查比较各用户阶段的最长帧间隔、超过 50 ms 的累计帧等待和长任务阻塞，并检查首次帧等待。各项沿同场景、同阶段的配对波动判断持续回退，单次波动保留为诊断。正文可读时延、读取次数和传输量独立验收。Verify 先运行[流畅性判定测试](../../apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs)，覆盖过早翻页与反复出现的追加后卡顿。涉及主线程或可见阅读提交的高风险改动，交付另核对固定候选的 Electron 配对回执。
-
-跨设备执行有独立 Gate。本机入口 `node packages/core/scripts/verify-cross-host-execution.mjs --mutations` 编译 Core，运行变异、公开 CLI／RPC 与原生工具样例。双机入口 `node packages/core/scripts/verify-cross-host-execution-remote.mjs --receipt "$receipt"` 消费同一已安装候选和原目标授权，核对两种分端方向的 Reader Gap、性能及 Desktop 重启证据。项目侧 Native 更换可单独用 `--mode executor-recovery --direction remote-agent` 验证，核对原 Agent 和 frontend 的 Run、PID、旧工具效果及新连接的真实文件回包。该模式的结果只覆盖项目在协调器本机的方向，以及原 frontend 接受新 Provider 连接的能力。覆盖范围与原生证据见 [本机 Gate](../../packages/core/scripts/verify-cross-host-execution.mjs)、[双机 Gate](../../packages/core/scripts/verify-cross-host-execution-remote.mjs)和[验收汇合](../../packages/core/scripts/fixtures/cross-host-execution-complete.mjs)。
+本机入口 `node packages/core/scripts/verify-cross-host-execution.mjs --mutations` 编译 Core，运行变异、公开 CLI／RPC 与原生工具样例。双机入口 `node packages/core/scripts/verify-cross-host-execution-remote.mjs --receipt "$receipt"` 消费同一已安装候选和原目标授权，核对两种分端方向的 Reader Gap、性能及 Desktop 重启证据。项目侧 Native 更换可单独用 `--mode executor-recovery --direction remote-agent` 验证，核对原 Agent 和 frontend 的 Run、PID、旧工具效果及新连接的真实文件回包。该模式的结果只覆盖项目在协调器本机的方向，以及原 frontend 接受新 Provider 连接的能力。覆盖范围与原生证据见 [本机 Gate](../../packages/core/scripts/verify-cross-host-execution.mjs)、[双机 Gate](../../packages/core/scripts/verify-cross-host-execution-remote.mjs)和[验收汇合](../../packages/core/scripts/fixtures/cross-host-execution-complete.mjs)。
 
 Claude 原工具连接的项目恢复用 `node packages/core/scripts/verify-project-execution-recovery.mjs --mutations` 单独验证。对同一已编译候选加 `--native` 运行真实 Claude 和私有 Core／ctxmux，核对原 Run、原前端连接、待答写入的显式未确认回执及恢复后的真实文件结果。加 `--physical "$installation"` 重做实际双机故障，安装回执须绑定原测试目标授权。测试只从隔离项目触发故障。物理模式覆盖项目在协调器本机、Agent 在远端的方向。[专项 Gate](../../packages/core/scripts/verify-project-execution-recovery.mjs)
 
-Fast 与 Native 分开是为了让失败归因清晰，不允许用 Mock 代替 Native proof。Native fixture 使用独立 runtime/state 与真实 packaged `ctxmuxd`、真实 PTY；具体隔离方法以 harness 为准。产品进程级路径策略由 runtime-paths.ts 持有，不能把某一版 fixture 的 synthetic uid 方案写成「产品不支持 override」。清理只针对已证明归属的测试资源。 每个已登记的清理动作须按原依赖顺序尝试完成，某一步失败不能跳过后续资源释放或 mock／环境恢复；保留所有原始错误并在收尾后汇总报告。失败变异的兜底清理仍只操作其精确私有资源，不能把兜底成功计为被验证收尾路径已经成功。
+### 隔离与清理
+
+Fast 与 Native 分开是为了让失败归因清晰，不允许用 Mock 代替 Native proof。Native fixture 使用独立 runtime/state 与真实 packaged `ctxmuxd`、真实 PTY；具体隔离方法以 harness 为准。产品进程级路径策略由 runtime-paths.ts 持有，不能把某一版 fixture 的 synthetic uid 方案写成「产品不支持 override」。清理只针对已证明归属的测试资源。每个已登记的清理动作须按原依赖顺序尝试完成，某一步失败不能跳过后续资源释放或 mock／环境恢复；保留所有原始错误并在收尾后汇总报告。失败变异的兜底清理仍只操作其精确私有资源，不能把兜底成功计为被验证收尾路径已经成功。
 
 验证进程必须在报告结束前真正回收，因为用户内存有限。验证失败、超时或中断后不得留下 Electron、文件 observer 或测试 Runtime；runner 须确认本次进程已经退出，一条超时日志不算进程结束。一次验证尚未完成回收时，不启动下一份 Electron 验证。清理只针对本次验证的进程组、独立临时目录和 Runtime 身份，不影响正式应用和用户 Agent；先回收进程，再删除它们依赖的临时目录。观察失败必须明确报告，不能当作零残留。验证模式的启动落点只决定初始选择，不持续覆盖用户或 probe 随后的 Workspace 切换，也不能让项目切换在测试模式下失效。
 
@@ -233,7 +231,7 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ### 真实重启与恢复
 
-以下验证[工作面恢复](../design/behavior/session-recovery.md#durable-runtime-健康)在真实进程边界上成立：
+以下验证[工作面恢复](../design/behavior/session-recovery.md#durable-runtime-健康)在真实进程边界上成立。Composer 草稿和邮箱入口可直接使用[重启验证指南](../guides/composer-workface-restart.md)。
 
 - 重启验收启动隔离的真实 Electron 主进程和 Renderer，记录应用进程身份、持久化布局身份、焦点、草稿以及 Session、Run 与 Provider 原生 handle。至少发生一次真实退出，再由不同的进程从同一 userData 根目录恢复；组件 remount、Store 序列化或只比较启动文件都不能代替。恢复先重建 Tab、Region 与焦点，再尝试 reattach 或 resume 原 Session；Run 可以依法换代，但 Session、工作面和草稿不能被换成新对象。
 - 完整产品的私有恢复验收在首次 hydrate 之前提供真实、非空的持久化输入，并确认它进入实际工作面、正常退出后仍可恢复；不能在 hydrate 之后补写 seed，再把即时读回或人工修补当作重启保留的证明。
@@ -279,7 +277,14 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 ## 任务验收与假绿防护
 
-实现 task 判 done 须同时有变异测试和真实产品调用链证明。变异是改坏实际实现，确认对应测试变红；不能只改测试制造红灯。授权变异遵循[授权边界验收](#授权边界验收)。调用链从受影响实现追到 owning 入口及实际产品消费者，核对调用条件、参数和结果，而不是以文件边界或符号是否导出判断。私有 helper 经同文件 owner、原生 helper 协议或模块入口接到实际消费者，可以构成该链；不为取得跨文件命中额外导出、拆文件或增加包装。可用 `rg -n "<symbol>" packages apps` 定位，再沿入口核对生产路径；测试、生成物、接口声明或仅有内部自调用不能单独代替产品消费。没有真实产品路径时仍是竖切未闭合，如实标 blocked。修复用户现场报错的 task 还须把两件事分开取证：用户现场错误的原因，取自现场的原始错误、日志或状态；隔离环境里复现并修好的问题，取自复现条件与修复后的测试结果。隔离环境复现出相同报错，不等于找到了现场原因；隔离复现或局部测试通过，也不能代替用户现场错误已消失的证明，缺少现场证据时写明现场错误是否消失仍未确认。
+实现任务只有同时通过变异测试和真实产品调用链检查，才能标记完成。
+
+1. **改坏实际实现时，测试会失败吗？** 做实现变异，不能只改测试制造失败。授权变异遵循[授权边界验收](#授权边界验收)。
+2. **产品实际使用了这条路径吗？** 从受影响的实现追到业务入口和实际消费者，核对调用条件、参数和结果。文件边界和符号导出都不能证明调用成立。
+
+私有 helper 经同文件 owner、原生 helper 协议或模块入口接到实际消费者，可以构成该链；不为取得跨文件命中额外导出、拆文件或增加包装。可用 `rg -n "<symbol>" packages apps` 定位，再沿入口核对生产路径；测试、生成物、接口声明或仅有内部自调用都不能单独证明产品消费。没有真实产品路径时仍是竖切未闭合，如实标记为 `blocked`。
+
+修复用户现场报错时，以下两件事须分开取证。用户现场错误的原因，取自现场的原始错误、日志或状态；隔离环境里复现并修好的问题，取自复现条件与修复后的测试结果。隔离环境复现出相同报错，不等于找到了现场原因；隔离复现或局部测试通过，也不能代替用户现场错误已消失的证明，缺少现场证据时写明现场错误是否消失仍未确认。
 
 删除同样以真实调用链为依据。删除死 props 或分支，依据是真实生产调用链与生成路径，不是文件行数；只向废弃入口喂数据的测试不能代表现有产品消费，组件变薄时仍保留实际的当前、历史、退休与无数据路径。删除任何现有保护前，须能在它所在的共同边界解释它防住的原反例；解释不出就不能删。
 
@@ -365,6 +370,20 @@ macOS Verify 执行此原生用例，计时使用与 Desktop 一致的 Vite 生�
 成本比较保留原长任务的时长和时间条目。观察到的阻塞量按每项 `max(0, duration − 50ms)` 相加，复用[阻塞部分的定义](https://developer.chrome.com/docs/lighthouse/performance/lighthouse-total-blocking-time)，但不冒称 Lighthouse 的页面加载窗口，也不沿用它的评分阈值；只记录超过门槛的任务时，整项时长不代表全部任务成本。全部工作另以原生 `timeTicks` 的任务占用墙钟度量：「真实起点到终点」与「首次可读原样本到同一终点」两个窗口分别比较，不能用前段节省抵消连续阅读的增加；它不是 CPU 时间，重叠的子类不相加，采样开销不扣除。首次可读延迟、帧与长任务分布仍独立保留。
 
 测量起止点在正式样本之前固定。Current 原状态完成后的两个绘制帧之后，依次读取呈现快照与原生最终计数，保留各自的真实端点，不把两个独立读数称为同一时刻。Observer 快照先排空当时已完成且已入队的条目；当前快照任务及其后到原生端点之间的任务不保证在该集合中，须声明覆盖边界。旧的失败不按新口径回算成通过；任何窗口或指标持续退化、超过同基线样本的波动时，仍须调查并阻止性能通过。
+
+### 连续阅读的配对验证
+
+对话连续读取用 [独立 Electron 验证](../../apps/desktop/scripts/verify-conversation-progressive-reading.mjs) 核对原 Session、Run、草稿和选区。首读与旧页成本从准确的候选工作树依次执行 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --continuity-sample <证据目录>`，在长正文和密集折叠过程里核对同一套测量点。结果保留原记录、Core 页回执、实际 DOM、Renderer 长任务和翻页请求数。
+
+用 `node apps/desktop/scripts/verify-conversation-progressive-reading.mjs --direction-input <证据目录>` 核对真实 Electron 中 Chromium 接受的 PageUp、模拟触摸与滚轮事件是否伴随原游标请求和可读正文，另验收满窗返回及新进程恢复原 Run 和草稿。
+
+将相同 fixture 和 Electron 版本的原基线与候选配成至少三组，交替运行顺序。`node apps/desktop/scripts/verify-conversation-continuity-costs.mjs --input <配对文件>` 读取 JSON 的 `pairs`，每项的 `baseline` 与 `candidate` 指向各自 `receipt.json`，`restart` 指向同一候选的方向与重启回执。检查器核对实际候选和样本身份，同时比较从原 Activity 启动呈现与从第一条读取请求起算的最新正文时延，并输出追加、回翻、分位数和观察到的波动。`pnpm test:fast` 编译后通过 `pnpm test:conversation-reading-cost` 运行分片与 [Core 阅读成本套件](../../packages/core/test/vitest.conversation-reading-cost.config.mts)，持续检查确定性工作量上限。
+
+交付检查默认要求候选测量和原工作面重启回执对应当前工作树的 Git HEAD，并检查所有配对运行时段互不重叠。各轮配对与恢复使用相同的测量夹具文件，包含进程引导、来源生成和长任务采集。所有配对使用同一 Electron 版本。复算历史回执时追加 `--offline`，没有阶段观测的历史配对沿原全程判据复算。
+
+计时轮的事件标记只记录时间与事件详情。首读、追加和翻页从原记录的实际正文取得时点，正文占位和展开按钮不计。截图由独立行为或图审场景采集。追加正文可读后，保持同一个可见阅读窗直到 250 ms 后真实 rAF 到达，再发送 Earlier 输入。Earlier 正文出现后，对同一阅读窗继续观察 250 ms。两个阶段分别衡量已可读后才发生的卡顿，阶段之间的探针等待不并入独立阶段指标。阶段报告保留完整帧间隔和各阶段内的长任务阻塞，排除原 Activity 意图之前的工作。
+
+全程帧间隔 P95 和 P99 用于诊断。交互提早完成会减少平滑帧，可能单独抬高这两个分位。交付检查比较各用户阶段的最长帧间隔、超过 50 ms 的累计帧等待和长任务阻塞，并检查首次帧等待。各项沿同场景、同阶段的配对波动判断持续回退，单次波动保留为诊断。正文可读时延、读取次数和传输量独立验收。Verify 先运行[流畅性判定测试](../../apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs)，覆盖过早翻页与反复出现的追加后卡顿。涉及主线程或可见阅读提交的高风险改动，交付另核对固定候选的 Electron 配对回执。
 
 ### 分级过程阅读的测量口径
 

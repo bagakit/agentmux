@@ -20,16 +20,18 @@
 
 命令归属哪个业务对象、何时才新增对象入口，唯一见[命令按业务对象归域](../design/behavior/public-control.md#命令按业务对象归域)；实际命令树以当前执行版本的 `amux --help` 为准。只读手册可以引用能力，不能代替业务接线。需要人类确认的能力仍由原可信 owner 取得实际确认；公开命令或 RPC 参数不能让 Agent 冒充用户、升级权限或绕过确认。
 
+Hosted SDK 承载、签名接收、读取取消和生产者报告由原消费者组合。它们不能变成可制造确认的业务动作。学习批准、Host 维护审核、来源信任和人的页面输入仍须由原可信主体确认。拖动、选区与逐键编辑等 GUI 手势无需逐项映射为 CLI 命令。
+
 ## 接到唯一业务服务和实际命令
 
-先核原 owner，再沿已有接缝补齐受影响的部分：
+先找到负责业务的实现，再沿调用链检查以下四处。
 
 - **业务与公共类型。** 行为在原 Core／Host／Client owner 实现；公共方法、参数、结果和流由 [public-rpc.ts](../../packages/core/src/public-rpc.ts)及其引用的领域类型定义。内部 Control DTO 不作为另一套公开 wire；Provider 只解释自己的原生协议。
 - **服务与严格解析。** [AgentMuxRpcService](../../packages/core/src/public-rpc-service.ts)接原 owner；核对受影响的[业务 codec](../../packages/core/src/rpc-business-codec.ts)或[原生结果 codec](../../packages/core/src/rpc-native-codec.ts)，以及实际宿主注入端口。CLI、HTTP 和 SSH 共用同一服务与授权合同，保留原业务身份和结果，不为传输复制业务逻辑、状态或 Runtime。
-- **命令与发现。** 在 [AGENTMUX_CLI_COMMANDS](../../packages/core/src/agentmux-cli-commands.ts)及其现有领域 parser 修改注册、参数和说明；[help／skill](../../packages/core/src/agentmux-cli-help.ts)从注册来源生成。新身份和结果须可原样用于后续精确命令；核对受影响的对象 ls／inspect、聚合观察、名片及运行指引，不从名称、cwd、焦点或首候选猜目标，也不把无关字段机械加入全部发现入口。
+- **命令与发现。** 在 [AGENTMUX_CLI_COMMANDS](../../packages/core/src/agentmux-cli-commands.ts)及其现有领域 parser 修改注册、参数和说明；[命令帮助](../../packages/core/src/agentmux-cli-help.ts)从命令注册表读取语法，使用指南从 [Core 指南](../../packages/core/guides/README.md)读取正文。新身份和结果须可原样用于后续精确命令；核对受影响的对象 ls／inspect、聚合观察、名片及运行指引，不从名称、cwd、焦点或首候选猜目标，也不把无关字段机械加入全部发现入口。
 - **真实消费。** CLI 经[公共客户端](../../packages/core/src/public-rpc-client.ts)调用服务，GUI 与其他客户端消费同一业务 owner 的事实，不要求 GUI 绕行 CLI；CLI 与服务的分工（含不直接读写本机 Store）唯一见[对象优先 CLI 与统一公共业务服务](../design/behavior/public-control.md#对象优先-cli-与统一公共业务服务)中的「公共业务协议先于 CLI」。新增命令须接到实际业务，不能只注册 help 或用固定结果充当实现。
 
-命令注册的 `method` 持有对象与动作拼写，`usage` 只描述其后的参数；help／skill 由原生成器组合两者。必需输入不用可选括号，描述须与原 parser 一致。验证实际生成的总帮助、对象／动作帮助与技能输出，不能只检查命令名出现过；这些输出仍须保留该候选原权限、只读／副作用及恢复说明。
+命令注册的 `method` 持有对象与动作拼写，`usage` 只描述其后的参数；命令帮助组合两者生成语法。必需输入不用可选括号，描述须与原 parser 一致。验证实际生成的总帮助、对象／动作帮助与技能输出，不能只检查命令名出现过；这些输出仍须保留该候选原权限、只读／副作用及恢复说明。
 
 涉及系统手册时，沿 [Core 指南维护入口](../../packages/core/guides/README.md#maintaining-system-guides)选择模块、操作或共享正文，并接到实际读取者；自动收录 Markdown 不代表已接入 help 或其他消费者。本约定不另维护一份手册操作步骤。
 
@@ -37,7 +39,7 @@ JSON-RPC `id` 与业务 `operationId` 的区别、丢回执后的对账和取消
 
 ## 同一任务交付和验收
 
-实现任务完成前，作者与 reviewer 核对计划中的接口判断已经兑现：
+作者与评审者从发现目标和核对权限开始，沿实际动作查到原结果、未知状态与重开恢复，核对 GUI 是否消费同一来源。核对全量命令注册与帮助的差集，使用明确的输入样例验证传输，并追踪实际业务调用链。分别说明这三类证据的证明范围。方法计数、无效 JSON 和帮助输出都不足以证明链路完整。核对结果时区分原请求、业务 `operationId`、当前观察与原确认回执。查询不能自动重放结果未知的操作。
 
 - 受影响的真实生产调用路径连到原业务 owner。修改公共业务能力时，以公共客户端和实际 CLI 验证结果与原业务事实一致；已有命令复用也验证它确实覆盖本次新行为。仅供 SDK／客户端组合的基础方法无需一比一命令时，证明其实际客户端或已有命令的消费路径并说明理由；这不能省掉面向用户或 Agent 的业务能力的 CLI 使用方式。
 - 成功与有意义的失败均验证：准确目标和权限、不可用／unknown、部分成功、错误与恢复事实不能互相代签；异步能力验证真实观察和取消。只跑 parser、类型检查、help 或服务 fixture 不算完整接线。
