@@ -8,6 +8,7 @@ const checkout = resolve(import.meta.dirname, '../../..')
 const files = {
   editor: 'apps/desktop/src/renderer/src/components/TopicKnowledgeEditor.tsx',
   panel: 'apps/desktop/src/renderer/src/components/TopicKnowledgePanel.tsx',
+  session: 'apps/desktop/src/renderer/src/lib/knowledge-draft-session.ts',
   spatial: 'apps/host/src/topic-spatial-owner.ts',
   navigation: 'apps/desktop/src/renderer/src/components/TopicNavigationPanel.tsx',
   drafts: 'apps/desktop/src/renderer/src/components/TopicKnowledgeDrafts.tsx',
@@ -15,9 +16,24 @@ const files = {
   protocol: 'packages/core/src/public-rpc-topics.ts',
 }
 const mutations = {
+  'forget-on-reopen': {
+    file: files.session,
+    from: '...(!dirty.has(this) && saved ? { draft: saved.draft } : {})',
+    to: '...{}',
+  },
+  'consume-newer-input': {
+    file: files.editor,
+    from: 'current().fields === submittedFields && await session.clear()',
+    to: 'await session.clear()',
+  },
+  'create-on-continue': {
+    file: files.editor,
+    from: 'function continueCapture() {',
+    to: "async function continueCapture() { await api.topics.call('topic.create', { topicId: mintObjectId(), title: newTitle.trim() })",
+  },
   'direct-close': {
     file: files.editor,
-    from: 'if (dirty || submission) setConfirmDiscard(true)\n    else void discard()',
+    from: 'if (dirty || submission || target.creation?.stage === \'checking\') setConfirmDiscard(true)\n    else void discard()',
     to: 'void discard()',
   },
   'auto-confirm-observation': {
@@ -74,7 +90,7 @@ export default defineConfig({
   test: {
     ...owning.test,
     include: ['apps/desktop/test/topic-knowledge-ui.test.tsx'],
-    testNamePattern: /Desktop Knowledge draft exit/,
+    testNamePattern: /Desktop Knowledge draft exit|writes a captured original research reference/,
     testTimeout: 20_000,
   },
 })

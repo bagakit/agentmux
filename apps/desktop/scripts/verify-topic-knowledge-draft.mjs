@@ -14,14 +14,21 @@ const host = 'apps/host/src/topic-knowledge.ts'
 const protocol = 'packages/core/src/public-rpc-topics.ts'
 const panel = 'apps/desktop/src/renderer/src/components/TopicKnowledgePanel.tsx'
 const spatial = 'apps/host/src/topic-spatial-owner.ts'
-const sources = [editor, navigation, drafts, host, protocol, panel, spatial]
+const session = 'apps/desktop/src/renderer/src/lib/knowledge-draft-session.ts'
+const sources = [editor, navigation, drafts, host, protocol, panel, spatial, session]
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const hashes = async () => Object.fromEntries(await Promise.all(sources.map(async file =>
   [file, hash(await readFile(join(root, file)))])))
 const original = await hashes()
 await mkdir(evidence, { recursive: true })
 const scenarios = [
-  { name: 'baseline', expected: 26 },
+  { name: 'baseline', expected: 34 },
+  { name: 'forget-on-reopen', file: session, pattern: 'recovers a persisted draft after remount', expected: 1,
+    failure: /The remounted Files editor must recover the original content/ },
+  { name: 'consume-newer-input', file: editor, pattern: 'keeps newer input when the earlier confirmed write returns', expected: 1,
+    failure: /Late save must keep newer input/ },
+  { name: 'create-on-continue', file: editor, pattern: 'leaves no Topic or Zone', expected: 1,
+    failure: /Continue must not create a destination/ },
   { name: 'direct-close', file: editor, pattern: 'keeps the original .* asks to close', expected: 4,
     failure: /expected '' to contain 'Discard knowledge draft\?'/ },
   { name: 'auto-confirm-observation', file: editor, pattern: 'does not attest a dropped submission', expected: 1,
@@ -34,7 +41,7 @@ const scenarios = [
     failure: /A vanished bound Topic must never confirm an empty original entry/ },
   { name: 'unknown-on-invalid', file: editor, pattern: 'allows a corrected draft after a public validation refusal', expected: 1,
     failure: /A proven before-write validation failure must allow a corrected explicit submission/ },
-  { name: 'restored', expected: 26 },
+  { name: 'restored', expected: 34 },
 ]
 
 const runs = []
@@ -49,7 +56,8 @@ for (const scenario of scenarios) {
   if (scenario.file) env.AMUX_TOPIC_DRAFT_MUTATION = scenario.name
   await writeFile(trace, '')
   const run = spawnSync(join(root, 'node_modules/.bin/vitest'), args, {
-    cwd: root, env, encoding: 'utf8', timeout: 120_000, maxBuffer: 4 * 1024 * 1024,
+    // The outer runner allows the original per-case Vitest budget plus process startup.
+    cwd: root, env, encoding: 'utf8', timeout: 120_000 + scenario.expected * 20_000, maxBuffer: 4 * 1024 * 1024,
   })
   await writeFile(log, (run.stdout ?? '') + (run.stderr ?? ''))
   if (run.error) throw run.error
