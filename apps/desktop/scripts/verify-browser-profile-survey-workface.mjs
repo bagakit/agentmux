@@ -153,8 +153,8 @@ const browserAliases = [...workspacePackages].flatMap(([name, pkg]) => Object.en
   return [{ find: new RegExp('^' + (name + (entry === '.' ? '' : entry.slice(1))).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replace('\\*', '(.+)') + '$'),
     replacement: resolve(pkg.directory, target).replace('*', '$1') }]
 }))
-// The external origin outlives both App processes. Restart does not reseed any
-// App/Core data, and the original saved URL remains a genuinely loadable page.
+// Keep the original URLs live across processes. The latency restart appends its
+// pressure data through the private owners without replacing the first workface.
 const origins = await startProfileSurveyOrigins(), pageUrl = origins.pageUrl
 receipt.originBoundary = 'Synthetic local HTTP identities, actual two origins; no external account or system authentication claim'
 async function execute(phase) {
@@ -256,7 +256,10 @@ try {
       for (const message of result.messages) if (message.type === 'dependency' && typeof message.file === 'string' && message.file.startsWith(root + '/') && !message.file.includes('/node_modules/')) await bind(message.file)
     } }] } },
     plugins: [rendererSourcePlugin()],
-    build: { outDir: join(directory, 'renderer'), emptyOutDir: false, minify: false, sourcemap: false, target: 'esnext' } })
+    // The wall-clock case uses Vite's production minification, like Desktop.
+    // Other workface probes retain readable Renderer bundles for diagnosis.
+    build: { outDir: join(directory, 'renderer'), emptyOutDir: false,
+      ...(selectedCase === 'survey-opening-latency' ? {} : { minify: false, target: 'esnext' }), sourcemap: false } })
   if(selectedCase==='complete'||selectedCase==='surface-windows'){
     // Production's privileged App portals into this exact script-free auxiliary shell.
     const shell=join(root,'apps/desktop/src/renderer/workbench-window.html')
@@ -279,6 +282,14 @@ try {
     const cpuMs = (pressure.atPixels.cpuMicros - pressure.atIngress.cpuMicros) / 1000
     assert.ok(cpuMs >= Math.max(5, cold.pagePixelsMs * 0.1) && pressure.atPixels.mostRecentWorkAgeMs <= 250,
       'The competing thread must do real CPU work throughout the cold sample and near the first frame')
+    receipt.surveyOpening = {
+      tabs: pressure.tabs,
+      savedPages: pressure.savedPages,
+      backgroundCpuMs: Math.round(cpuMs),
+      controlFirstFrameMs: Math.round(first.latency.cold.pagePixelsMs),
+      pressureFirstFrameMs: Math.round(cold.pagePixelsMs),
+      pressureInputMs: Math.round(cold.inputMs),
+    }
     for (const phase of [first, restart]) {
       assert.ok(phase.cases.some(item => item.kind === 'survey-opening-latency' && item.passed))
       assert.equal(phase.latency.warm.length, 3)
@@ -317,6 +328,7 @@ try {
   for (const [file, digest] of sources) assert.equal(hash(await readFile(resolve(root, file))), digest, 'Qualification candidate remained unchanged: ' + file)
   for(const [file,binding] of artifacts)assert.equal(hash(await readFile(join(directory,file))),binding.sha256,'The exact loaded native artifact remained unchanged: '+file)
   receipt.passed = true; await save()
+  if (receipt.surveyOpening) process.stdout.write('Survey cold opening: ' + JSON.stringify(receipt.surveyOpening) + '\n')
   process.stdout.write('Profile Survey workface proof: GREEN\n' + join(output, 'receipt.json') + '\n')
 } catch (error) {
   receipt.failure = { name: error.name, message: error.message, stack: error.stack }; await save(); throw error

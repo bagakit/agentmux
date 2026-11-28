@@ -137,7 +137,9 @@ it('keeps the original editor draft and selection while explicit Item-menu discl
   const editor = container.querySelector('input')!, trigger = container.querySelector('[aria-label="Exploration options"]')!
   editor.focus(); editor.setSelectionRange(3, 14); await pointer(trigger, 'pointerover')
   expect(menu()).toBeNull(); expect(document.activeElement).toBe(editor)
+  expect(document.querySelector('[data-overlay-host="interaction"]')).toBeNull()
   await open(); await pointer(action('Save research to Topic…'), 'pointermove')
+  expect(document.querySelector('[data-overlay-host="interaction"]')?.contains(menu())).toBe(true)
   expect([editor.selectionStart, editor.selectionEnd]).toEqual([3, 14])
   expect(editor.value).toBe('Retain this editor selection')
   await close(); expect(menu()).toBeNull(); expect(props.onSaveToTopic).not.toHaveBeenCalled()

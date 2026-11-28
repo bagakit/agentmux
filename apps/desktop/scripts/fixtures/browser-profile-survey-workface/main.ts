@@ -166,7 +166,7 @@ async function run() {
  const originalSend=contents.send.bind(contents);contents.send=(channel,...args)=>{completeObserver?.event(channel,args);if(loseProfileDirectoryAck&&channel==='browser:profilesChanged'){receipt.droppedProfileListPushes=(receipt.droppedProfileListPushes??0)+1;return}if(switchPorts?.observeSend(channel,args,originalSend))return;originalSend(channel,...args)}
  let rejectToolbarSave = false
  const originalHandle=ipcMain.handle.bind(ipcMain);ipcMain.handle=(channel,handler)=>originalHandle(channel,async(event,...args)=>{
-  const trackOpening = selectedCase === 'survey-opening-latency' && ['ui:hasPendingSurveyPage', 'ui:spatialLinksReady', 'spatial:retainLabels', 'browser:create', 'browser:registerPresentation', 'browser:activatePresentation'].includes(channel)
+  const trackOpening = selectedCase === 'survey-opening-latency' && ['ui:hasPendingSurveyPage', 'ui:spatialLinksReady', 'spatial:commit', 'spatial:retainLabels', 'browser:create', 'browser:registerPresentation', 'browser:activatePresentation'].includes(channel)
   if (trackOpening) openingIpc.push({ channel, event: 'request', at: performance.now() })
   // The control phase checks preloading order. Do not put a diagnostic round trip
   // in the measured startup path of the pressure phase.
@@ -247,6 +247,7 @@ async function run() {
      boundary: 'Starts at the original Main URL ingress. Cold includes the unopened Renderer; measurements poll every 16 ms plus IPC. Native pixels are sampled before a private Chromium input and are not OS display timestamps.' }
    await loading
   } finally { await pressure?.stop() }
+  receipt.latency.startupIpc = openingIpc.map(({ at, ...item }) => ({ ...item, ms: at - coldStarted }))
   if (pressureWorkface) {
    const { pagePixelsMs, inputMs } = receipt.latency.cold
    assert.ok(pagePixelsMs <= 3000 && inputMs <= 3500,
@@ -269,7 +270,6 @@ async function run() {
   const labelReply = await until(() => openingIpc.find(row => row.channel === 'spatial:retainLabels' && row.event === 'reply'),
     'the original startup name handoff still completes')
   receipt.latency.nameReplyMs = labelReply.at - coldStarted
-  receipt.latency.startupIpc = openingIpc.map(({ at, ...item }) => ({ ...item, ms: at - coldStarted }))
   if (phase === 'first') assert.ok(receipt.surveyModuleAtDispatch?.requested > 0,
     'A queued system URL starts loading Survey while the workbench is restoring')
   assert.equal(new Set(receipt.latency.warm.map((sample: { browserId: string }) => sample.browserId)).size, 3)
