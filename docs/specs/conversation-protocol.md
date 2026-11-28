@@ -106,7 +106,7 @@ Captured history is owned by the Session store; its current/recent window is a q
 - A read that selects a retired version body returns an explicit source-local version-unavailable gap, never latest content, an empty complete source or another record's version. Pages still advance through the original headers, including headers whose bodies are missing.
 - Missing captured bodies do not remove independently accepted native question/answer facts or their original input authority. Existing bounded reading views may keep bytes they already accepted; that creates no durable body pin.
 - Updates keep the record's first position, while the durable change sequence counts committed versions. Epoch and committed sequence survive restart; an actual source replacement is reported rather than silently recut.
-- An older decoder without nullable-body support may reject a read that crosses a retired body with `INVALID_AGENT_TIMELINE`; it does not provide the gap semantics above.
+- Older decoders may reject a read that crosses a retired body. The source-local gap contract applies to readers that recognize the stored retirement format.
 - Corruption is never skipped as successful coverage. A retained old snapshot has an unknown earlier prefix, and data compacted away earlier cannot be declared recovered.
 
 ### Unified reading and changes
