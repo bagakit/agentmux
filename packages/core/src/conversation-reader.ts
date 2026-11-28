@@ -389,7 +389,7 @@ function requestedHistoryPage(state: Cursor | undefined, source: HistorySource):
 }
 /** `capturedThrough` reads captured history at a later cut of the same stream: the same records, at the versions the view accepted. */
 async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number,
-  capturedThrough?: number, capturedOpening?: CapturedHistoryOpening): Promise<LoadedBatch> {
+  capturedThrough?: number, capturedOpening?: CapturedHistoryOpening, candidateRecords?: () => Map<string, ConversationReadRecord>): Promise<LoadedBatch> {
   let nativePage: NativeReadingPage | undefined
   let capturedBodyGap: CapturedBodyGap | undefined
   const rows: ConversationReadRecord[] = [], after: Position = { ...state.position }
@@ -470,8 +470,6 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
         after.capturedRank = { offset: offset + page.records.length, boundaryTime }
       else delete after.capturedRank
       capturedMembership = capturedPageMembership(ref, page, ranks)
-      if (capturedBodyGap) retiredCaptured = { through: page.stream.sequence,
-        positions: page.records.flatMap(record => 'item' in record && record.item === null ? [record.firstSequence] : []) }
       if (page.nextOrderBefore) {
         after.capturedOrderBefore = page.nextOrderBefore
         delete after.capturedBefore
@@ -485,6 +483,24 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       current.origin = page.stream.origin; current.gaps = page.stream.gaps
       current.earlier = page.more ? 'more' : page.stream.origin === 'beginning' ? 'complete' : 'unknown-before'
       current.readExtent = { through: String(page.stream.sequence) }
+      if (capturedBodyGap) retiredCaptured = { through: page.stream.sequence, positions: page.records.flatMap((record, index) => {
+        if (!('item' in record) || record.item !== null) return []
+        const rank = ranks?.[index], candidates = rank && candidateRecords?.()
+        if (candidates) {
+          // The retired version certifies a position for an exact body already in
+          // this window. Only the candidate changes, and the source gap stays visible.
+          const id = conversationRecordId({ ...ref, source: { kind: 'captured', recordId: record.recordId } })
+          const retained = candidates.get(id)
+          if (retained?.revision === record.revision && retained.order.kind === 'captured-stream' &&
+              retained.order.epoch === page.stream.epoch && retained.order.firstSequence === record.firstSequence &&
+              capturedPageRanks.get(retained) === null) {
+            const positioned = { ...retained }
+            capturedPageRanks.set(positioned, rank)
+            candidates.set(id, positioned)
+          }
+        }
+        return [record.firstSequence]
+      }) }
     } catch (error) {
       port.signal?.throwIfAborted()
       const failure = unavailable(captured, error)
@@ -1437,7 +1453,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const originalPort = previousPosition?.head ? { ...port, nativePage: async () => previousPosition.head!.page } : port
         const loaded = first?.loaded ?? (previousPosition?.live ? await liveSpanBatch(ref, port, scope, previousPosition, view.checkpoint)
           : await inspectBatch(ref, originalPort, { ...state, position, checkpoint, scope }, limit,
-            state.pageIndex !== undefined ? acceptedCapturedSequence(view.checkpoint, position) : undefined, capturedOpening))
+            state.pageIndex !== undefined ? acceptedCapturedSequence(view.checkpoint, position) : undefined, capturedOpening, indexAccepted))
         if (!state.anchor && !previousPosition?.live) {
           const peer = view.pendingOpening?.source.kind === 'captured' ? 'native' : 'captured'
           history[index] = acceptHistoryPosition(previousPosition, loaded, position, checkpoint, limit, state.scope,
