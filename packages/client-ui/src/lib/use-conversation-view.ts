@@ -938,7 +938,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           prepareLatestWhileReadingHistory()
           if (resumeAfterYield) void read('resume')
           else if (reopenExpired) void read('reopen', {}, false, { background: true })
-          else if (!prior && kind === 'latest' && current.snapshot === complete && unpresentedOpening(complete)) void read('changes')
+          // Hiding the reader cancels I/O. A successful replay may restore
+          // the very same held page, including its unfinished opening.
+          else if (current.snapshot === complete && ((!prior && kind === 'latest') || (kind === 'resume' && current.held)) &&
+            unpresentedOpening(complete)) void read('changes')
           else if (current.dirty) schedule()
         }
       })()
