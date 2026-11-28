@@ -346,7 +346,12 @@ Detach that relationship, or read with a Mote Agent that has none.
 Authenticated callers can use diagnose with that complete exact target to read saved policy,
 read-only readiness and the newest five direct-intake stages for the selected application.
 targetKey and intake keys are equality fingerprints, not selectors or permission to read history.
-The result omits private paths, content, people, quotas, Agent/Session references and raw errors.
+The default result omits private paths, content, people, quotas, Agent/Session references and raw errors.
+For a refused group request, the original authenticated person or device can use
+space mote chat diagnose --input FILE|- with {target,conversationKind:"group",includeSource:true}.
+Each matching refusal can then include its original intake and platform message IDs, group ID,
+application-scoped sender ID and type, and local receipt time if known. Managed callers still
+receive the redacted receipt. This read grants no member access and sends or retries nothing.
 An empty window means no observed intake in this window; unavailable is not absence. Readiness,
 terminal confirmation and admission are separate observations, not proof of a reply or completion.
 Diagnosis never starts an Agent, changes policy, fetches platform messages or retries an input.
