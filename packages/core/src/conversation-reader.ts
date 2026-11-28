@@ -401,8 +401,8 @@ function isProcessBudgetGap(gap: ConversationSourceCoverage['gaps'][number]) {
   return gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && !!gap.continuation
 }
 
-/** A detail reference belongs to its selected physical page. Keep it while the view still
- * holds that page's peers, or on a no-op tail of a page containing only missing bodies. */
+/** A detail reference belongs to its selected physical page. Peers witness that the page is
+ * still retained. A page containing only gaps uses the same capacity and exact revisit rules. */
 function retainProcessGapPages(loaded: LoadedBatch, rows: readonly ConversationReadRecord[], previous: readonly ProcessGapPage[] = []) {
   const at = loaded.batch.coverage.findIndex(source => source.source.kind === 'captured')
   const source = loaded.batch.coverage[at]
@@ -417,7 +417,7 @@ function retainProcessGapPages(loaded: LoadedBatch, rows: readonly ConversationR
   const retained = []
   for (const page of previous) {
     if (!remaining) break
-    if (page.peers.length ? !page.peers.some(id => held.has(id)) : peers.length || selected.length) continue
+    if (page.peers.length && !page.peers.some(id => held.has(id))) continue
     const gaps = page.gaps.filter(gap => !revisited.has(conversationRecordId(gap.record!))).slice(0, remaining)
     if (gaps.length) {
       pages.push({ peers: page.peers, gaps })
