@@ -1,5 +1,5 @@
 import { fixtureEpoch as _tailFixtureEpoch } from "../../../test/fixture-values.mjs"
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
@@ -11,13 +11,22 @@ import { consumeConversationWindowPage, projectConversationWindow, projectConver
 import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
-afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks() })
+beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
+afterEach(async () => {
+  try { for (const close of closes.splice(0).reverse()) await close() }
+  finally { vi.restoreAllMocks(); vi.unstubAllEnvs() }
+})
 
 async function complete(read: (input: ConversationTimelineReadInput) => Promise<AgentConversationReadPage>, input: ConversationTimelineReadInput) {
   let assembly: ConversationWindowAssembly | undefined, cursor = input.cursor
   for (let count = 0; count < 30; count++) {
     const page = await read({ ...input, ...(cursor ? { cursor } : {}) }), result = consumeConversationWindowPage(page, assembly)
-    if (result.kind === 'complete') return result.snapshot
+    if (result.kind === 'complete') {
+      const opening = result.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      if (!opening?.continuation) return result.snapshot
+      cursor = opening.continuation; assembly = undefined
+      continue
+    }
     assembly = result.pending; cursor = page.nextCursor!
     expect(cursor, 'Every unfinished public frame must retain its original continuation').toBeTruthy()
   }
