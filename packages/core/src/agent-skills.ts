@@ -2,8 +2,37 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { parse } from 'yaml'
 import type { AgentCatalogEntry } from './types.js'
+import { rpcRecord, rpcString } from './rpc-data.js'
+import { parseAdoptedHostRoute, type AdoptedHostRoute } from './host-route.js'
 
 export type AgentSkill = { name: string; description: string; path: string; source: 'project' | 'user'; version?: string }
+
+export type AgentSkillPreviewInput = {
+  hostId: string
+  executorId: string
+  workspacePath: string | null
+  executorRevision?: string
+  expectedRuntimeId?: string
+  adoptedRoute?: AdoptedHostRoute
+}
+export type AgentSkillPreview = Omit<AgentSkillPreviewInput, 'expectedRuntimeId' | 'adoptedRoute'> & {
+  runtimeId: string
+  providerId: string
+  executorRevision: string
+  skills: AgentSkill[]
+}
+
+export function parseAgentSkillPreviewInput(value: unknown): AgentSkillPreviewInput {
+  const input = rpcRecord(value, ['hostId', 'executorId', 'workspacePath', 'executorRevision', 'expectedRuntimeId', 'adoptedRoute'])
+  return {
+    hostId: rpcString(input.hostId, 'Original execution Host'),
+    executorId: rpcString(input.executorId, 'Selected Executor'),
+    workspacePath: input.workspacePath === null ? null : rpcString(input.workspacePath, 'Selected execution directory'),
+    ...(input.executorRevision === undefined ? {} : { executorRevision: rpcString(input.executorRevision, 'Selected Executor revision') }),
+    ...(input.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: rpcString(input.expectedRuntimeId, 'Original execution Runtime') }),
+    ...(input.adoptedRoute === undefined ? {} : { adoptedRoute: parseAdoptedHostRoute(input.adoptedRoute) })
+  }
+}
 
 // Directories that never hold a skill but are enormous or noise: dependency trees, VCS internals and
 // build output. Without this prune, discovery walks the whole workspace — a real repo's node_modules
@@ -111,14 +140,14 @@ async function rootSignature(rootPaths: readonly string[]): Promise<string> {
 
 /** Discover an Agent's referenceable skills, memoized so a menu re-open with unchanged folders is free. */
 export async function discoverAgentSkills(input: {
-  catalog: AgentCatalogEntry; workspacePath: string; home: string
+  catalog: AgentCatalogEntry; workspacePath: string | null; home: string
 }): Promise<AgentSkill[]> {
   const roots = input.catalog.composer?.skillRoots ?? []
-  const bases = [[input.workspacePath, 'project'], [input.home, 'user']] as const
+  // A managed launch has no project directory until the original creation.
+  const bases: [string, AgentSkill['source']][] = [[input.home, 'user']]
+  if (input.workspacePath !== null) bases.unshift([input.workspacePath, 'project'])
   const rootPaths = bases.flatMap(([base]) => roots.map((root) => join(base, root)))
-  // Newline joins the key parts: it cannot occur in a single path segment, so distinct inputs never
-  // collide onto one cache key (a space delimiter could, since paths may legitimately contain spaces).
-  const key = [input.workspacePath, input.home, ...roots].join('\n')
+  const key = JSON.stringify([input.workspacePath, input.home, roots])
 
   const signature = await rootSignature(rootPaths)
   const cached = cache.get(key)

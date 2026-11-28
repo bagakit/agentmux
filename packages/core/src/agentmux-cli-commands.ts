@@ -1,5 +1,6 @@
 import { parseRecoveryActivityQuery } from './agent-session-recovery/activity.js'
 import { parseAgentInformationInspect } from './agent-information.js'
+import { parseAgentSkillPreviewInput } from './agent-skills.js'
 import { parseMessageReplySelector } from './agent-message-query.js'
 import { parseAgentConfigurationInspect, parseAgentConfigurationSet } from './agent-configuration.js'
 import { parseProviderProbeQuery } from './public-rpc-provider-catalog.js'
@@ -492,6 +493,17 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
   command('skill.ls', '--host ID --session ID', 'Discover Skills from the original Session Provider and execution workspace, including versions declared by the Skill.',
     { '--host': 'data', '--session': 'data' }, f => ({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true) }),
     'Read-only. Use agent ls to find the exact original Session and route Host; local means the receiving service. No Run is started and no Skill is executed or sent. Provider-declared roots and the original execution cwd determine discovery; callers cannot substitute a directory. An unavailable read is an error, not an empty discovery result.'),
+  command('skill.preview', '(--host ID --executor ID (--cwd PATH|--managed) [--executor-revision REV --runtime ID]|--input FILE|-)', 'Preview Skills for an exact launch selection on its execution Host.',
+    { '--host': 'data', '--executor': 'data', '--cwd': 'data', '--managed': 'boolean', '--executor-revision': 'data', '--runtime': 'data', '--input': 'data' }, async f => {
+      if (f.values.has('--input')) {
+        if (f.values.size !== 1 || f.booleans.size) invalid('Use --input alone for an exact JSON launch selection.')
+        return parseAgentSkillPreviewInput(await readControlJsonInput(value(f, '--input', true)!, 'Launch Skills selection'))
+      }
+      const managed = f.booleans.has('--managed')
+      if (managed === f.values.has('--cwd')) invalid('Choose exactly one of --cwd or --managed.')
+      return { hostId: id(f, '--host', true), executorId: id(f, '--executor', true), workspacePath: managed ? null : value(f, '--cwd', true)!,
+        ...fields(f, { '--executor-revision': 'executorRevision', '--runtime': 'expectedRuntimeId' }) }
+    }, 'Read-only for an authenticated person or device. Use the saved Host and Executor inventory and the selected execution directory. A managed launch previews Provider user Skills before its private working directory exists. For a saved adopted route supply its original adoptedRoute and expectedRuntimeId with --input. This does not create a Session, start a Run or execute a Skill.'),
   command('agent.refresh', '--session ID', 'Re-read the canonical original Session using its complete Session ID.',
     { '--session': 'data' }, f => ({ agentSessionId: id(f, '--session', true) }),
     'No Run is started, resumed or stopped and no input is sent. Passive native identity observation may confirm and persist metadata asynchronously; this reply does not promise identity recovery or reopen a retired Session. Use agent inspect for diagnostic inspection.'),

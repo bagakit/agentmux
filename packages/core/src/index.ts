@@ -139,7 +139,7 @@ export * from './workbench-layout-preset.js'
 export * from './types.js'
 export * from './sharing.js'
 export * from './terminal-continuation.js'
-export { discoverAgentSkills, type AgentSkill } from './agent-skills.js'
+export { discoverAgentSkills, parseAgentSkillPreviewInput, type AgentSkill } from './agent-skills.js'
 
 export * from "./continuous-progress-scheduler.js"
 export * from './agent-role-directory.js'

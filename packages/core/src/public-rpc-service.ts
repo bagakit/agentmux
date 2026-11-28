@@ -82,7 +82,7 @@ import { isConnectionCredentialMethod } from './connection-credential-codec.js'
 import { isBrowserProfileProxySignInWrite } from './browser-profile-control.js'
 import { isConnectionReceiverMethod, parseConnectionReceiverParams } from './connection-receiver-codec.js'
 import { homedir } from 'node:os'
-import { discoverAgentSkills } from './agent-skills.js'
+import { discoverAgentSkills, parseAgentSkillPreviewInput } from './agent-skills.js'
 import { isChannelMetadataMethod, parseChannelMetadataParams, parseChannelMetadataChange } from './channel-metadata-codec.js'
 import { parseCapsuleInputRequest, parseCapsuleInputResult, type CapsuleInputPort } from './capsule-input.js'
 import { isCapsuleRuntimeMethod, parseCapsuleRuntimeParams, parseCapsuleRuntimeResult, type CapsuleRuntimeMethod, type CapsuleRuntimePort } from './capsule-runtime.js'
@@ -557,6 +557,7 @@ const NATIVE_FIELDS = {
   'terminal.ls': ['hostId', 'cursor', 'limit'], 'terminal.inspect': ['target'], 'terminal.output': ['target', 'afterByte', 'follow'],
   'terminal.recover': ['hostId', 'expectedRun', 'runtimeId', 'workspacePath', 'operationId', 'action'],
   'skill.ls': ['hostId', 'agentSessionId'],
+  'skill.preview': ['hostId', 'executorId', 'workspacePath', 'executorRevision', 'expectedRuntimeId', 'adoptedRoute'],
   'agent.continuity.control': ['agentSessionId', 'intentOperationId', 'expectedRun', 'operationId', 'action', 'additionalAttempts'],
   'agent.restart': ['agentSessionId', 'expectedRun', 'operationId'],
   'agent.restart.inspect': ['agentSessionId', 'expectedRun', 'operationId'],
@@ -4251,6 +4252,52 @@ export class AgentMuxRpcService {
         const list = await this.sessions(p)
         if (aggregationIssue) list.errors.push({ hostId: 'local', agentSessionId: null, ...aggregationIssue })
         result = list; break
+      }
+      case 'skill.preview': {
+        const input = parseAgentSkillPreviewInput(params)
+        if (caller || context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind)) throw new AgentMuxError(
+          'Previewing Skills for a launch directory requires the original authorized person or device.', 'CONTROL_PERMISSION_DENIED')
+        const assertCurrent = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context) }
+        await assertCurrent()
+        const { adoptedRoute, ...selection } = input
+        const original = { ...selection, hostId: 'local' }
+        if (adoptedRoute) {
+          const routes = this.ports.hostRoutes
+          if (routes) {
+            result = { ...parseRpcNativeResult('skill.preview', await routes.previewSkills(input, context), original), hostId: input.hostId }
+          } else if (this.ports.callOriginalCore) {
+            result = parseRpcNativeResult('skill.preview', await this.ports.callOriginalCore('local', 'skill.preview', input, context), input)
+          } else throw new AgentMuxError('The original adopted route owner is unavailable for Skills discovery.', 'CONTROL_UNAVAILABLE')
+          await assertCurrent()
+          break
+        }
+        if (context.routeDelegation && input.hostId !== 'local') throw new AgentMuxError(
+          'A foreign execution Host requires its original adopted route to read Skills.', 'HOST_ROUTE_AUTHORIZATION_REQUIRED')
+        const owners = (await this.clients(input.hostId, { signal: context.signal })).filter(owner => owner.hostId === input.hostId)
+        if (owners.length !== 1) throw new AgentMuxError('The selected execution Host is unavailable for Skills discovery.', 'UNKNOWN_HOST')
+        const { client } = owners[0]!
+        if (client.forwardRpc || this.ports.callOriginalCore) {
+          const { runtimeFence: _sourceFence, ...remoteRead } = context
+          const readContext = input.hostId === 'local' ? context : remoteRead
+          const value = this.ports.callOriginalCore ? await this.ports.callOriginalCore(input.hostId, 'skill.preview', original, readContext)
+            : await client.forwardRpc!('skill.preview', original, readContext)
+          result = { ...parseRpcNativeResult('skill.preview', value, original), hostId: input.hostId }
+        } else {
+          if (input.hostId !== 'local') throw new AgentMuxError('The selected execution Host cannot confirm its original Skills owner.', 'UNKNOWN_HOST')
+          if (input.workspacePath !== null && !isAbsolute(input.workspacePath)) throw new AgentMuxError('The selected execution directory must be absolute on its original Host.', 'INVALID_CONTROL_REQUEST')
+          const inventory = await client.listHostExecutors({ executorId: input.executorId, refresh: false })
+          if (input.expectedRuntimeId && input.expectedRuntimeId !== inventory.runtimeId) throw new AgentMuxError('The selected Skills owner answers for another Runtime.', 'RUNTIME_OWNER_MISMATCH')
+          const executor = inventory.executors.find(item => item.executorId === input.executorId)
+          if (!executor || input.executorRevision && executor.configRevision !== input.executorRevision) throw new AgentMuxError('The selected Executor configuration changed or is unavailable on its original Host.', 'EXECUTOR_UNKNOWN')
+          const catalog = client.catalog().find(entry => entry.id === executor.providerId)
+          if (!catalog) throw new AgentMuxError('The original Provider skill roots are unavailable.', 'UNKNOWN_PROVIDER')
+          await assertCurrent()
+          const skills = await discoverAgentSkills({ catalog, workspacePath: input.workspacePath, home: homedir() })
+          result = { hostId: input.hostId, executorId: input.executorId, workspacePath: input.workspacePath,
+            runtimeId: inventory.runtimeId, providerId: catalog.id, executorRevision: executor.configRevision, skills }
+        }
+        await assertCurrent()
+        break
       }
       case 'skill.ls': {
         const hostId = rpcString(p.hostId, 'Original route Host'), agentSessionId = rpcString(p.agentSessionId, 'Complete original Session ID')

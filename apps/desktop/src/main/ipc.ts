@@ -138,6 +138,7 @@ import type { AgentMuxNameContext } from '@agentmux/core/control'
 import { SCRATCH_WORKSPACE_ID, scratchWorkspaceFilePath } from '@agentmux/host/mote-model'
 import { sessionReopenResult } from '../shared/session-reopen-result.js'
 import { sessionLaunchResult } from '../shared/session-launch-result.js'
+import { registerLauncherSkillsIpc } from './launcher-skills.js'
 import { sessionInputWriteResult, sessionInputOperationResult } from '../shared/session-input-result.js'
 import { sessionObservationResult } from '../shared/session-observation-result.js'
 import { sessionStopReply } from '../shared/session-stop-result.js'
@@ -171,7 +172,7 @@ import { projectAppearance } from './project-appearance.js'
 import { readBrowserOperationResult, type BrowserResultReadOptions } from '@agentmux/browser/model'
 import { executeBrowserTaskControl } from './browser-task-control.js'
 import { createBrowserAutomationGate } from './browser-automation-gate.js'
-import { discoverAgentSkills, mintAgentSessionId, runProcess } from '@agentmux/core'
+import { mintAgentSessionId, runProcess } from '@agentmux/core'
 import { registerNativeDesktopIpc } from './native-desktop-ipc.js'
 import { registerMeshMapLocationIpc } from './mesh-map-location-ipc.js'
 import { registerScreenshotShortcut } from './screenshot-shortcut.js'
@@ -1975,13 +1976,7 @@ export async function registerIpc(args: {
     const { skills } = await callUserRpc('skill.ls', { hostId, agentSessionId })
     return skills
   })
-  handleWithEvent('ui:listWorkspaceSkills', async (event, workspaceId: string, providerId: string) => {
-    const workspace = config.workspaces.find((item) => item.id === workspaceId)
-    if (!workspace || workspace.hostId !== 'local') throw new Error('Workspace skill discovery is available for local workspaces.')
-    const { catalog: [catalog] } = await callUserRpc('agent.provider.ls', { hostId: workspace.hostId, providerId })
-    if (!catalog) throw new Error('Agent Provider is unavailable')
-    return await discoverAgentSkills({ catalog, workspacePath: workspace.path, home: app.getPath('home') })
-  })
+  registerLauncherSkillsIpc({ handle: handleWithEvent, workspaces: () => config.workspaces, preview: input => callUserRpc('skill.preview', input) })
   handleWithEvent('ui:retainInputImage', async (event, input: { session: AgentSessionControl; bytes: Uint8Array; mimeType: string }) => {
     const bytes = Buffer.from(input.bytes)
     const identity = parseFileUploadIdentity({ hostId: input.session.hostId, agentSessionId: input.session.agentSessionId, expectedRun: { runId: input.session.run.runId },

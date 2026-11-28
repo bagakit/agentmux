@@ -8,7 +8,7 @@ import { MoteWorkfaceContext } from '../lib/mote-workface'
 import { AgentAvatar } from './AgentAvatar'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { TERMINAL_FONT_SIZE_DEFAULT, isScratchWorkspaceId } from '../../../shared/contracts'
 import { lifecycleNotification, notificationEventIdentity, useAppStore, warmTerminalKey, currentCoreSpatialGraph } from '../store'
 import { originalSourceEntryForSelection, originalSourceLauncherExecution, originalSpaceWorkspace, originalRawSourceOccurrenceConfirmed, isOriginalSourceWorkspaceProjection } from '../lib/original-space-navigation'
@@ -365,11 +365,40 @@ export function NewTabSurface({
   const selectedProviderId = selectedExecutor?.providerId
   const terminalOnly = sourceMode ? sourceLauncher.selected?.terminalOnly : selectedExecutor?.terminalOnly
   const draftOptions = selectedProviderId ? optionsByProvider[selectedProviderId] ?? EMPTY_LAUNCH_OPTION_SELECTION : EMPTY_LAUNCH_OPTION_SELECTION
-  const toolsScope = JSON.stringify([regionId, workspace?.id, workspace?.hostId, workspace?.path, selectedProviderId])
+  const executionRuntimeId = usesHostInventory ? inventory?.result?.runtimeId : undefined
+  const executorRevision = selectedExecutor?.executorRevision
+  const toolsScope = JSON.stringify([regionId, workspace?.id, workspace?.hostId, workspace?.path, selectedProviderId,
+    displayedExecutorId, executorRevision, executionRuntimeId, sourceExecution])
   useEffect(() => { setFileReferencesOpen(false) }, [toolsScope, motionActive])
   const feedback = useComposerFeedback(toolsScope)
-  const completion = useComposerCandidates({ scope: toolsScope, active: !sourceMode && motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
+  const readLaunchSkills = useCallback(async () => {
+    if (!displayedExecutorId || !selectedProviderId) throw Error('Choose the original Agent execution target to read Skills.')
+    if (sourceMode) {
+      if (!sourceExecution || !executorRevision) throw Error('The original Source Executor is unavailable for Skills discovery.')
+      const sourceRuntimeId = sourceExecution.target.reference.runtimeId
+      const coordinator = sourceExecution.kind === 'source-coordinator' ? sourceExecution.coordinator : undefined
+      const agent = sourceExecution.kind === 'source-coordinator' ? undefined : sourceExecution.agentTarget
+      const target = coordinator ? { hostId: coordinator.hostId, expectedRuntimeId: coordinator.runtimeId }
+        : { hostId: sourceExecution.target.hostId, expectedRuntimeId: sourceRuntimeId }
+      const page = await api.spaceMounts.call('skills', { ...target, selection: {
+        hostId: agent?.hostId ?? 'local', expectedRuntimeId: agent?.runtimeId ?? target.expectedRuntimeId,
+        executorId: displayedExecutorId, executorRevision,
+        workspacePath: coordinator ? coordinator.homeDirectory : agent?.runtimeId === sourceRuntimeId ? sourceExecution.project.path : null,
+        ...(agent?.adoptedRoute ? { adoptedRoute: agent.adoptedRoute } : {})
+      } })
+      if (page.providerId !== selectedProviderId) throw Error('The original Executor Provider changed. Reselect it to read Skills.')
+      return page.skills
+    }
+    if (!agentWorkspace) throw Error('The original Agent execution workspace is unavailable.')
+    return api.ui.listWorkspaceSkills(agentWorkspace.id, { hostId: agentWorkspace.hostId, workspacePath: agentWorkspace.path,
+      executorId: displayedExecutorId, providerId: selectedProviderId, ...(executorRevision ? { executorRevision } : {}),
+      ...(executionRuntimeId ? { expectedRuntimeId: executionRuntimeId } : {}) })
+  }, [agentWorkspace, displayedExecutorId, selectedProviderId, executorRevision, executionRuntimeId, sourceMode, sourceExecution])
+  const completion = useComposerCandidates({ scope: toolsScope, active: motionActive && sections.agents === 'expanded' && busyKind === null, config, resourceWorkspace: workspace, runtimeWorkspace: agentWorkspace,
+    originalSkills: readLaunchSkills,
     providerId: selectedProviderId, commands: sourceMode ? [] : providerCatalog?.find(entry => entry.id === selectedProviderId)?.composer?.commands ?? [], insertion: insertionRef })
+  const onCompletionQuery = useCallback((query: Parameters<typeof completion.onCompletionQuery>[0]) =>
+    completion.onCompletionQuery(sourceMode && query?.kind !== 'skill' ? null : query), [completion.onCompletionQuery, sourceMode])
   const launchOptions = useMemo(
     () => sourceMode ? sourceLauncher.selected?.launchOptions ?? [] : executorLaunchOptions(
       providerCatalog?.find((entry) => entry.id === selectedProviderId)?.launchOptions ?? [], terminalOnly),
@@ -696,7 +725,7 @@ export function NewTabSurface({
           : compact ? null : <div className="launcher-agent-catalog" key={agentWorkspace?.hostId ?? 'none'} data-host-id={agentWorkspace?.hostId}>{executorPicker}</div>}
 
         <div className="launcher-composer composer" onFocusCapture={attachments.claimScreenshotTarget}><ComposerCompletionEditor completionConfig={completion.completionConfig} commands={completion.commands} skills={completion.skills}
-          references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={completion.onCompletionQuery}
+          references={completion.references} promptKeywords={completion.promptKeywords} onCompletionQuery={onCompletionQuery}
           completionFeedback={completion.completionFeedback} active={visible && presentationActive} aria-label={sourceMode ? 'Original Space task draft' : 'Agent prompt'} disabled={false} readPastedImage={api.ui.readPastedImage} insertionRef={insertionRef}
           onPasteImage={attachments.pasteImage} onDropFiles={attachments.dropFiles} preparingImage={attachments.preparingImage}
           autoFocus={visible && presentationActive && inputRegionActive && !controlNavigation && shouldFocusLauncherPrompt} value={prompt} onValueChange={setPrompt}

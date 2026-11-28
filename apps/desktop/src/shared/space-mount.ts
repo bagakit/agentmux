@@ -72,6 +72,7 @@ export type SpaceMountMethods = {
   agentLocations: { input: { hostId: string; expectedRuntimeId?: string; agentSessionIds: string[]; position?: AgentMuxSpaceCatalog['locations'][number] }; result: SourceAgentLocations }
   hostChoices: { input: SpaceMountSourceTarget; result: SpaceMountHostChoices }
   describe: { input: SpaceMountSourceTarget & Pick<import('@agentmux/core/agent-open-contract').AgentOpenParams['agent.open.describe'], 'execution' | 'executionOnly'>; result: import('@agentmux/core/agent-open-contract').AgentOpenDescription }
+  skills: { input: SpaceMountSourceTarget & { selection: import('@agentmux/core').AgentMuxRpcParams<'skill.preview'> }; result: import('@agentmux/core').AgentMuxRpcResult<'skill.preview'> }
   routeChoices: { input: SpaceMountSourceTarget; result: import('@agentmux/core/host-route').HostRouteChoices }
   routeExecutors: { input: SpaceMountSourceTarget & { agentTarget: import('@agentmux/core/host-route').HostRouteAgentTarget; executorId?: string; view?: 'outpost' }; result: import('@agentmux/core/host-route').HostRouteExecutors }
   register: { input: { hostId: string; registration: FolderSpaceRegisterInput }; result: FolderSpaceReceipt }

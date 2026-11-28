@@ -2140,7 +2140,7 @@ export type AgentMuxDesktopApi = {
     screenshotShortcutStatus(): Promise<import('./screenshot-shortcut').ScreenshotShortcutStatuses>
     onScreenshotIssue(listener: (message: string) => void): () => void
     listAgentSkills(hostId: string, agentSessionId: string): Promise<import('@agentmux/core').AgentSkill[]>
-    listWorkspaceSkills(workspaceId: string, providerId: string): Promise<import('@agentmux/core').AgentSkill[]>
+    listWorkspaceSkills(workspaceId: string, selection: Omit<import('@agentmux/core').AgentMuxRpcParams<'skill.preview'>, 'adoptedRoute' | 'workspacePath'> & { providerId: string; workspacePath: string }): Promise<import('@agentmux/core').AgentSkill[]>
     readClipboardText(): Promise<string>
     writeClipboardText(text: string): Promise<void>
     writeClipboardImage(image: BrowserPng): Promise<void>

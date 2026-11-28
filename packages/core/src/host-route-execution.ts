@@ -16,6 +16,8 @@ import type { HostRouteCall, HostRouteExecutionScope, HostRouteOperation, HostRo
 import { hostRouteExecutorOperation } from './host-route.js'
 import { parseAgentOpenDescribe, parseAgentOpenLaunchFields } from './agent-open-contract.js'
 import { parseHostEnvironmentSelector } from './host-environment.js'
+import { parseAgentSkillPreviewInput } from './agent-skills.js'
+import { parseHostRouteAgentTarget } from './host-route.js'
 
 function deny(): never { throw new AgentMuxError('This child falls outside the original authorized operation or exact target.', 'HOST_ROUTE_DERIVATION_MISMATCH') }
 export const executionCreationId = (bindingId: string, role: string) => createHash('sha256').update(JSON.stringify([bindingId, role])).digest('hex')
@@ -52,6 +54,13 @@ export function hostRouteOperation(call: HostRouteCall): HostRouteOperation | un
     return input.object === 'agent' ? memberNameRouteOperation(call.method, input) : undefined
   }
   if (call.method === 'route.executors') return hostRouteExecutorOperation(call.params)
+  if (call.method === 'skill.preview') {
+    const { adoptedRoute, ...input } = parseAgentSkillPreviewInput(call.params)
+    if (!adoptedRoute) return undefined
+    const target = parseHostRouteAgentTarget({ hostId: input.hostId, runtimeId: input.expectedRuntimeId, adoptedRoute })
+    return { kind: 'launch-skill-reader', targetRuntimeId: target.runtimeId, agentRoute: target.adoptedRoute,
+      paramsDigest: digest({ ...input, hostId: 'local' }) }
+  }
   if (call.method === 'space.member.call' || call.method === 'space.member.watch') return memberRouteOperation(parseSpaceMemberParams(call.method, call.params))
   if (call.method === 'agent.execution.create') return executionRouteScope(parseAgentExecutionCreate(call.params))
   if (call.method === 'space.sessions.watch' || call.method === 'space.snapshot' || call.method === 'space.watch') {
@@ -173,6 +182,11 @@ export function assertExecutionChild(statement: HostRouteStatement, call: HostRo
     if (!roles.length) deny()
   } else if (destination !== scope.targetRuntimeId) deny()
   if (scope.kind === 'preparation' && !isDeepStrictEqual(statement.route, scope.agentRoute)) deny()
+  if (scope.kind === 'observation' && scope.source.kind === 'launch-skill-reader') {
+    if (stream || !isDeepStrictEqual(statement.route, scope.source.agentRoute) || call.method !== 'skill.preview' ||
+        digest(parseAgentSkillPreviewInput(call.params)) !== scope.source.paramsDigest) deny()
+    return
+  }
   if (scope.kind === 'observation' && scope.source.kind === 'input-epoch-reader') {
     if (stream || !isDeepStrictEqual(statement.route, scope.source.agentRoute)) deny()
     if (call.method === 'runtime.owner.identity') return

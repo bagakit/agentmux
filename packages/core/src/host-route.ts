@@ -38,6 +38,7 @@ export const HOST_ROUTE_CALLS = [
   'runtime.owner.identity', 'runtime.bootstrap', 'runtime.invoke', 'runtime.release-consumer',
   ...SPACE_MEMBER_NATIVE_CALLS,
   'agent.open', 'agent.open.describe', 'space.ls', 'space.inspect', 'space.apply',
+  'skill.preview',
   'space.member.call', 'space.member.name.inspect', 'space.member.name.change', 'agent.name.inspect', 'agent.name.change',
   'agent.execution.create', 'agent.execution.binding', 'agent.execution.continue', 'agent.execution.rejoin',
   MOTE_GROUP_MEMBER_ORIGIN,
@@ -95,7 +96,10 @@ export type HostRouteSpatialOperation = {
   launchDigest?: string
   destination: Record<string, string | boolean>; agentRoute?: AdoptedHostRoute
 }
-export type HostRouteReadOperation = { kind: 'input-epoch-reader'; targetRuntimeId: string; agentRoute?: AdoptedHostRoute } | { kind: 'space-reader'; runtimeId: string; spaceId: string } | { kind: 'creation-reader'; createOperationId: string }
+export type HostRouteReadOperation = { kind: 'input-epoch-reader'; targetRuntimeId: string; agentRoute?: AdoptedHostRoute }
+  | { kind: 'launch-skill-reader'; targetRuntimeId: string; agentRoute: AdoptedHostRoute; paramsDigest: string }
+  | { kind: 'space-reader'; runtimeId: string; spaceId: string }
+  | { kind: 'creation-reader'; createOperationId: string }
 export type HostRouteObservationScope = { kind: 'observation'; targetRuntimeId: string; agentSessionIds: string[]; source: HostRouteReadOperation }
 /** A safe projection of one exact current-viewer call, not a creator's input grant. */
 export type HostRouteMemberOperation = { kind: 'space-member'; runtimeId: string; spaceId: string; regionId: string; targetRuntimeId: string; agentSessionId: string; method: string; paramsDigest: string; expectedAdmission?: SpaceMemberAdmission } & ({ runId: string; access?: never } | { access: 'conversation' | 'session'; runId?: never })
@@ -274,6 +278,13 @@ export function parseHostRouteOperation(value: unknown): HostRouteOperation {
     if (agentRoute && agentRoute.hops.at(-1)!.target.runtimeId !== targetRuntimeId) invalid('The input reader route names another Runtime.')
     return { kind, targetRuntimeId, ...(agentRoute ? { agentRoute } : {}) }
   }
+  if (kind === 'launch-skill-reader') {
+    const p = rpcRecord(value, ['kind', 'targetRuntimeId', 'agentRoute', 'paramsDigest'])
+    const targetRuntimeId = rpcString(p.targetRuntimeId, 'Original execution Runtime')
+    const agentRoute = parseAdoptedHostRoute(p.agentRoute)
+    if (agentRoute.hops.at(-1)!.target.runtimeId !== targetRuntimeId) invalid('The Skills route names another Runtime.')
+    return { kind, targetRuntimeId, agentRoute, paramsDigest: originalString(p.paramsDigest, 'Original Skills parameters digest') }
+  }
   if (kind === 'creation-reader') {
     const p = rpcRecord(value, ['kind','createOperationId'])
     return { kind, createOperationId: rpcString(p.createOperationId, 'Original creation operation') }
@@ -320,9 +331,10 @@ export function parseHostRouteExecutionAuthorization(value: unknown): HostRouteE
   } else if (rpcRecord(p.scope).kind === 'observation') {
     const s = rpcRecord(p.scope, ['kind','targetRuntimeId','agentSessionIds','source'])
     const source = parseHostRouteOperation(s.source)
-    if (source.kind !== 'space-reader' && source.kind !== 'creation-reader' && source.kind !== 'input-epoch-reader') invalid('An observation must retain its original read scope.')
+    if (source.kind !== 'space-reader' && source.kind !== 'creation-reader' && source.kind !== 'input-epoch-reader' && source.kind !== 'launch-skill-reader') invalid('An observation must retain its original read scope.')
     const agentSessionIds = list(s.agentSessionIds, 'Exact observed Sessions').map(id => rpcString(id, 'Original member SID'))
-    if ((source.kind === 'input-epoch-reader' ? agentSessionIds.length !== 0 || s.targetRuntimeId !== source.targetRuntimeId : !agentSessionIds.length) || new Set(agentSessionIds).size !== agentSessionIds.length) invalid('An observation needs distinct original members.')
+    const prelaunch = source.kind === 'input-epoch-reader' || source.kind === 'launch-skill-reader'
+    if ((prelaunch ? agentSessionIds.length !== 0 || s.targetRuntimeId !== source.targetRuntimeId : !agentSessionIds.length) || new Set(agentSessionIds).size !== agentSessionIds.length) invalid('An observation needs its exact original target.')
     scope = { kind: 'observation', targetRuntimeId: rpcString(s.targetRuntimeId, 'Original Session Runtime'), agentSessionIds, source: source as HostRouteReadOperation }
   } else if (rpcRecord(p.scope).kind === 'preparation') {
     const s = rpcRecord(p.scope, ['kind','targetRuntimeId','createOperationId','executorId','agentRoute'])

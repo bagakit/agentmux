@@ -596,7 +596,7 @@ const api: AgentMuxPreloadApi = {
       return () => { ipcRenderer.removeListener('ui:screenshotIssue', receive) }
     },
     listAgentSkills: (hostId: string, agentSessionId: string) => ipcRenderer.invoke('ui:listAgentSkills', hostId, agentSessionId),
-    listWorkspaceSkills: (workspaceId: string, providerId: string) => ipcRenderer.invoke('ui:listWorkspaceSkills', workspaceId, providerId),
+    listWorkspaceSkills: (workspaceId, selection) => ipcRenderer.invoke('ui:listWorkspaceSkills', workspaceId, selection),
     readClipboardText: () => ipcRenderer.invoke('ui:readClipboardText'),
     writeClipboardText: (text: string) => ipcRenderer.invoke('ui:writeClipboardText', text),
     writeClipboardImage: (image: BrowserPng) => ipcRenderer.invoke('ui:writeClipboardImage', image),

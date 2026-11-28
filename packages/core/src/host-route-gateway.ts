@@ -14,6 +14,7 @@ import { hostRouteTransport } from './host-route-rpc.js'
 import type { NodeRelayResourceRoute } from './node-publishing.js'
 import { connectAgentMuxRpc, type AgentMuxRpcClient } from './public-rpc-client.js'
 import { hostRouteOperation, executionRouteScope, memberRouteOperation, memberNameRouteOperation, assertExecutionChild } from './host-route-execution.js'
+import type { AgentSkillPreviewInput } from './agent-skills.js'
 import { parseSpaceMemberParams } from './space-member-codec.js'
 import type { SpaceMemberParams } from './space-member.js'
 import type { AgentExecutionOpenInput } from './agent-execution-coordinator.js'
@@ -234,6 +235,17 @@ export class HostRouteGateway {
     if (inventory.runtimeId !== operation.targetRuntimeId) denied('The executor inventory names another original Runtime.', 'HOST_ROUTE_TARGET_MISMATCH')
     await current()
     return { routeId: operation.routeId, agentTarget: this.agentTarget({ id: operation.routeId, route: operation.adoptedRoute }), inventory, observation: result.observation }
+  }
+  async previewSkills(input: AgentSkillPreviewInput, context: AgentMuxRpcCallContext): Promise<unknown> {
+    const operation = hostRouteOperation({ method: 'skill.preview', params: input })
+    if (operation?.kind !== 'launch-skill-reader') denied('Choose the original adopted execution route.', 'HOST_ROUTE_AUTHORIZATION_REQUIRED')
+    if (!isDeepStrictEqual(await this.configuredRoute(input.hostId), operation.agentRoute)) denied('The selected Skills route changed.', 'HOST_ROUTE_CHANGED')
+    const authorization = await this.options.authority.attestHostRouteExecution({ schema: 'agentmux.host-route-execution.v1', purpose: 'host-route-execution',
+      ...await this.origin(context), scope: { kind: 'observation', targetRuntimeId: operation.targetRuntimeId, agentSessionIds: [], source: operation } })
+    const { adoptedRoute: _route, ...selection } = input
+    const result = await this.call({ routeId: input.hostId, adoptedRoute: operation.agentRoute, requestId: mintObjectId(),
+      call: { method: 'skill.preview', params: { ...selection, hostId: 'local' } } }, context, false, { authorization })
+    return result.value
   }
   async inspectEdge(input: HostRouteParams['route.edge.inspect'], context: AgentMuxRpcCallContext): Promise<HostRouteEdgeInspection> {
     const source = await this.discovery(context)

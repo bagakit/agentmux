@@ -59,8 +59,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
     const isCurrent = () => current.current === scope && generation === skillGeneration.current
     setSkills(previous => ({ scope, value: previous?.scope === scope ? previous.value : [], loading: true, error: null }))
     try {
-      const value = originalSkills ? await originalSkills() : sessionId && sessionHostId ? await api.ui.listAgentSkills(sessionHostId, sessionId)
-        : runtimeWorkspace && providerId ? await api.ui.listWorkspaceSkills(runtimeWorkspace.id, providerId) : []
+      const value = originalSkills ? await originalSkills() : sessionId && sessionHostId ? await api.ui.listAgentSkills(sessionHostId, sessionId) : []
       if (!isCurrent()) return []
       setSkills({ scope, value, loading: false, error: null }); return value
     } catch (error) {
@@ -68,7 +67,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
       setSkills(previous => ({ scope, value: previous?.scope === scope ? previous.value : [], loading: false, error: presentError(error) }))
       throw error
     }
-  }, [scope, sessionId, sessionHostId, runtimeWorkspace?.id, providerId, originalSkills])
+  }, [scope, sessionId, sessionHostId, originalSkills])
   const kind = active ? query?.kind : undefined
   useEffect(() => {
     if (kind === 'skill') void loadSkills().catch(() => {})

@@ -2980,8 +2980,8 @@ export class RuntimeController {
     const originalParams = (method === 'message.read' || method === 'message.dispatch.read') && 'forwardRpc' in client
       ? { ...params, hostId: 'local' } as AgentMuxRpcParams<M> : params
     const result = await callOriginalDesktopHost(client, method, originalParams, context, context.runtimeFence)
-    if (method === 'runtime.owner.identity' && this.configuredClient(hostId) !== client) throw new AgentMuxError(
-      'The original Runtime carrier changed during its identity read. Its Agent and work remain available.', 'RUNTIME_OWNER_MISMATCH')
+    if ((method === 'runtime.owner.identity' || method === 'skill.preview') && this.configuredClient(hostId) !== client) throw new AgentMuxError(
+      'The original Runtime carrier changed during the read. Its Agent and work remain available.', 'RUNTIME_OWNER_MISMATCH')
     return (method === 'message.read' || method === 'message.dispatch.read') ? { ...result, hostId } as AgentMuxRpcResult<M> : result
   }
 
@@ -3243,6 +3243,10 @@ export class RuntimeController {
   async mountedSpaceExecutors(target: SpaceMountSourceTarget, agentHostId: string, signal?: AbortSignal, executorId?: string, view?: 'outpost') {
     const { rpc, context } = await this.mountedSpaceControl(target, signal)
     return await rpc.call('settings.executors.discover', { hostId: agentHostId, ...(executorId === undefined ? {} : { executorId }), ...(view ? { view } : {}), refresh: false }, context)
+  }
+  async mountedLaunchSkills(target: SpaceMountSourceTarget, selection: AgentMuxRpcParams<'skill.preview'>, signal?: AbortSignal): Promise<AgentMuxRpcResult<'skill.preview'>> {
+    const { rpc, context } = await this.mountedSpaceControl(target, signal)
+    return await rpc.call('skill.preview', selection, context)
   }
   async mountedSpaceRouteChoices(target: SpaceMountSourceTarget, signal?: AbortSignal) {
     const { rpc, context } = await this.mountedSpaceControl(target, signal)
