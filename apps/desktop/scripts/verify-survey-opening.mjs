@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { appendFileSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire, isBuiltin } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -12,11 +12,12 @@ import { flows, hash, exactMutation, checkRuntimeBoundary, checkTypes } from './
 import { bundleIdentityRuntime } from '../../../packages/identity/scripts/runtime-bundle.mjs'
 
 const root = fileURLToPath(new URL('../../..', import.meta.url)), args = process.argv.slice(2)
-assert.ok(args.length === 0 || args.length === 1 && args[0] === '--checks=boundary', 'Use --checks=boundary')
-const checks = args.length ? 'boundary' : 'all'
+assert.ok(args.length === 0 || args.length === 1 && args[0] === '--checks=baseline', 'Use --checks=baseline')
+const checks = args.length ? 'baseline' : 'all'
 const output = join(root, '.artifacts/survey-opening-architecture/runs', randomUUID())
 const temporary = await realpath(await mkdtemp(join(tmpdir(), 'amux-survey-opening-')))
 const identityRuntime = join(temporary, 'identity-runtime.ts')
+const terminalHeadless = join(temporary, 'headless.ts')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const ts = require('typescript'), { build } = createRequire(join(root, 'packages/core/package.json'))('esbuild')
 const spatialOwner = 'apps/desktop/src/renderer/src/lib/space-agent-control.ts'
@@ -24,7 +25,8 @@ const owners = [...flows, spatialOwner, 'apps/desktop/src/renderer/src/store.ts'
 const source = Object.fromEntries(owners.map(file => [file, hash(readFileSync(join(root, file)))]))
 const verificationFiles = ['apps/desktop/scripts/verify-survey-opening.mjs',
   ...['boundary.mjs', 'boundary.test.ts', 'vitest.config.mts'].map(file => 'apps/desktop/scripts/fixtures/survey-opening/' + file),
-  'apps/desktop/test/fixtures/survey-opening-capabilities.ts', 'apps/desktop/scripts/candidate-package-resolve.mjs',
+  'apps/desktop/test/fixtures/survey-opening-capabilities.ts', 'apps/desktop/test/helpers/workface-control-fixture.ts',
+  'apps/desktop/scripts/candidate-package-resolve.mjs', 'packages/terminal-semantics/src/headless.ts',
   'apps/desktop/scripts/fixtures/survey-tab-composition/native-listener.setup.ts',
   'packages/identity/scripts/runtime-bundle.mjs', 'packages/identity/src/runtime-entry.ts', 'packages/identity/src/index.ts']
 const verificationSource = Object.fromEntries(verificationFiles.map(file => [file, hash(readFileSync(join(root, file)))]))
@@ -40,7 +42,7 @@ async function run(name, mutation, pattern) {
   const resultPath = join(output, name + '.json'), loadedPath = join(output, name + '-loaded.jsonl')
   const listenerTrace = join(output, name + '-listener.jsonl')
   const env = { ...process.env, SURVEY_OPENING_CLI: join(temporary, 'cli.mjs'), SURVEY_OPENING_LOADED: loadedPath,
-    SURVEY_OPENING_IDENTITY_RUNTIME: identityRuntime,
+    SURVEY_OPENING_IDENTITY_RUNTIME: identityRuntime, SURVEY_OPENING_TERMINAL_HEADLESS: terminalHeadless,
     SURVEY_COMPOSITION_LISTENER_TRACE: listenerTrace, SYSTEM_OPEN_RECEIPT: join(output, name + '-cases.jsonl'),
     ...(mutation ? { SURVEY_OPENING_MUTATION: JSON.stringify(mutation) } : {}) }
   if (!mutation) delete env.SURVEY_OPENING_MUTATION
@@ -84,28 +86,35 @@ try {
   const identity = await bundleIdentityRuntime()
   await writeFile(identityRuntime, `export const identityRuntimeSource = ${JSON.stringify(identity.source)};\n`)
   proof.identity = { recipe: 'packages/identity/scripts/runtime-bundle.mjs', moduleSHA256: hash(await readFile(identityRuntime)) }
+  const terminalPackage = join(root, 'packages/terminal-semantics')
+  const headlessDependency = createRequire(join(terminalPackage, 'package.json')).resolve('@xterm/headless')
+  // The source entry and the CLI bundle use the same sibling payload as the packaged entry.
+  await copyFile(join(terminalPackage, 'src/headless.ts'), terminalHeadless)
+  await copyFile(headlessDependency, join(temporary, 'xterm-headless.cjs'))
   const boundary = checkRuntimeBoundary(root)
   assert.deepEqual(boundary.violations, []); proof.structures.push({ name: 'runtime-boundary', ...boundary })
   const types = checkTypes(root, null, false, identityRuntime)
   assert.deepEqual(types.diagnostics, [], 'Scoped contract typecheck failed')
   proof.structures.push({ name: 'types', ...types })
-  const negative = checkTypes(root, null, true, identityRuntime)
-  assert.ok(negative.diagnostics.filter(row => row.file.endsWith('/survey-opening-capabilities.ts')).length >= negative.negativeCases,
-    'The real negative TypeScript cases must fail without their expect-error directives')
-  proof.structures.push({ name: 'exposed-negative-cases', ...negative })
-  for (const [file, typeName] of [[flows[0], 'SurveyBrowserCreationState'], [flows[1], 'SystemPageState'], [flows[2], 'SurveyPageAdmissionState']]) {
-    const text = readFileSync(join(root, file), 'utf8'), ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
-    const alias = ast.statements.find(node => ts.isTypeAliasDeclaration(node) && node.name.text === typeName)
-    assert.ok(alias, 'Expected the actual capability alias: ' + typeName)
-    const mutation = exactMutation(root, file, alias.getText(ast), alias.getText(ast).replace(alias.type.getText(ast), 'AppState'))
-    const result = checkTypes(root, mutation, false, identityRuntime)
-    assert.ok(result.diagnostics.some(row => row.code === 2578 && row.file.endsWith('/survey-opening-capabilities.ts')), 'Wide AppState escaped negative consumer: ' + typeName)
-    assert.ok(changedModule(result.loaded, mutation)); proof.structures.push({ name: 'wide-' + typeName, mutation, ...result })
+  if (checks === 'all') {
+    const negative = checkTypes(root, null, true, identityRuntime)
+    assert.ok(negative.diagnostics.filter(row => row.file.endsWith('/survey-opening-capabilities.ts')).length >= negative.negativeCases,
+      'The real negative TypeScript cases must fail without their expect-error directives')
+    proof.structures.push({ name: 'exposed-negative-cases', ...negative })
+    for (const [file, typeName] of [[flows[0], 'SurveyBrowserCreationState'], [flows[1], 'SystemPageState'], [flows[2], 'SurveyPageAdmissionState']]) {
+      const text = readFileSync(join(root, file), 'utf8'), ast = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+      const alias = ast.statements.find(node => ts.isTypeAliasDeclaration(node) && node.name.text === typeName)
+      assert.ok(alias, 'Expected the actual capability alias: ' + typeName)
+      const mutation = exactMutation(root, file, alias.getText(ast), alias.getText(ast).replace(alias.type.getText(ast), 'AppState'))
+      const result = checkTypes(root, mutation, false, identityRuntime)
+      assert.ok(result.diagnostics.some(row => row.code === 2578 && row.file.endsWith('/survey-opening-capabilities.ts')), 'Wide AppState escaped negative consumer: ' + typeName)
+      assert.ok(changedModule(result.loaded, mutation)); proof.structures.push({ name: 'wide-' + typeName, mutation, ...result })
+    }
+    const importMutation = exactMutation(root, flows[0], "import type { AppState } from '../store'", "import { useAppStore } from '../store'\nimport type { AppState } from '../store'")
+    const leaked = checkRuntimeBoundary(root, importMutation)
+    assert.equal(leaked.violations.length, 1); assert.ok(changedModule(leaked.loaded, importMutation))
+    proof.structures.push({ name: 'runtime-store-import', mutation: importMutation, ...leaked }); await save()
   }
-  const importMutation = exactMutation(root, flows[0], "import type { AppState } from '../store'", "import { useAppStore } from '../store'\nimport type { AppState } from '../store'")
-  const leaked = checkRuntimeBoundary(root, importMutation)
-  assert.equal(leaked.violations.length, 1); assert.ok(changedModule(leaked.loaded, importMutation))
-  proof.structures.push({ name: 'runtime-store-import', mutation: importMutation, ...leaked }); await save()
 
   await symlink(join(root, 'packages/core/node_modules'), join(temporary, 'node_modules'), 'dir')
   const compiled = await build({ absWorkingDir: root, entryPoints: ['packages/core/src/agentmux.ts'], outfile: join(temporary, 'cli.mjs'),
@@ -115,6 +124,7 @@ try {
       builder.onResolve({ filter: /^[^./]/ }, async args => {
         if (args.pluginData?.surveyOpeningDependency) return
         if (args.path === '@agentmux/identity/runtime-source') return { path: identityRuntime }
+        if (args.path === '@agentmux/terminal-semantics/headless') return { path: terminalHeadless }
         if (args.path.startsWith('@agentmux/')) return { path: candidateResolve(root, args.path, { source: true }) }
         if (isBuiltin(args.path)) return { path: args.path, external: true }
         // Bundling workspace sources must retain each original dependency owner's
@@ -132,17 +142,17 @@ try {
   assert.ok(cliSources['packages/core/src/agentmux.ts'])
   proof.cli = { entry: 'packages/core/src/agentmux.ts', compiledSHA256: hash(await readFile(join(temporary, 'cli.mjs'))), sources: cliSources }
   await run('normal')
-  const generic = exactMutation(root, 'apps/desktop/src/renderer/src/store.ts',
-    '      prepareZone(workspaceId) {', '      prepareZone(workspaceId) {\n        void get().createWorkbenchZone({ workspaceId, spaceIds: [] })')
-  await run('generic-save-reintroduced', generic, '^survey-opening boundary:')
-  const parallelCase = '^system-open: navigation and presentation proceed'
-  const checkpoint = exactMutation(root, flows[0], '[visible, checkpointPreparation()]', '[visible, Promise.resolve()]')
-  await run('required-checkpoint-omitted', checkpoint, parallelCase)
-  const sequential = exactMutation(root, flows[0], '  const navigation = attached', '  await checkpointPreparation()\n  const navigation = attached')
-  await run('navigation-waits-for-save', sequential, parallelCase)
-  const launcherOnly = exactMutation(root, flows[0], '  if (!attached) await checkpointPreparation()', '  // Discard the attached Browser checkpoint.')
-  await run('attached-browser-checkpoint-omitted', launcherOnly, '^survey-opening boundary: the actual Store prepares')
   if (checks === 'all') {
+    const generic = exactMutation(root, 'apps/desktop/src/renderer/src/store.ts',
+      '      prepareZone(workspaceId) {', '      prepareZone(workspaceId) {\n        void get().createWorkbenchZone({ workspaceId, spaceIds: [] })')
+    await run('generic-save-reintroduced', generic, '^survey-opening boundary:')
+    const parallelCase = '^system-open: navigation and presentation proceed'
+    const checkpoint = exactMutation(root, flows[0], '[visible, checkpointPreparation()]', '[visible, Promise.resolve()]')
+    await run('required-checkpoint-omitted', checkpoint, parallelCase)
+    const sequential = exactMutation(root, flows[0], '  const navigation = attached', '  await checkpointPreparation()\n  const navigation = attached')
+    await run('navigation-waits-for-save', sequential, parallelCase)
+    const launcherOnly = exactMutation(root, flows[0], '  if (!attached) await checkpointPreparation()', '  // Discard the attached Browser checkpoint.')
+    await run('attached-browser-checkpoint-omitted', launcherOnly, '^survey-opening boundary: the actual Store prepares')
     const directory = exactMutation(root, 'apps/desktop/src/renderer/src/store.ts',
       '      checkpointPreparation: checkpointSpatialWorkbench',
       '      checkpointPreparation: async () => { await api.scratch.listTopics(SCRATCH_WORKSPACE_ID); await checkpointSpatialWorkbench() }')
@@ -163,8 +173,8 @@ try {
     const wholeDirectory = exactMutation(root, spatialOwner, '  const sources = readSpatialSources(state, topics)\n  if (sources.zones.some',
       '  const sources = spatialCatalog(state as SpatialWorkbench, topics)\n  if (sources.zones.some')
     await run('zone-preparation-scans-directory', wholeDirectory, '^system-open: preparing a Survey Zone')
+    await run('restored')
   }
-  await run('restored')
   for (const [file, sha] of Object.entries(source)) assert.equal(hash(readFileSync(join(root, file))), sha, 'Candidate changed during qualification: ' + file)
   for (const [file, sha] of Object.entries(verificationSource)) assert.equal(hash(readFileSync(join(root, file))), sha, 'Verification source changed during qualification: ' + file)
   for (const [file, sha] of Object.entries(cliSources)) assert.equal(hash(readFileSync(join(root, file))), sha, 'CLI candidate changed during qualification: ' + file)

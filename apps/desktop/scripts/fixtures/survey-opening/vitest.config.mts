@@ -8,12 +8,14 @@ import { radixOverlayAliases } from '../../../../../packages/client-ui/scripts/r
 
 const root = fileURLToPath(new URL('../../../../../', import.meta.url))
 const identityRuntime = process.env.SURVEY_OPENING_IDENTITY_RUNTIME
-if (!identityRuntime) throw new Error('The fresh private identity module is required')
+const terminalHeadless = process.env.SURVEY_OPENING_TERMINAL_HEADLESS
+if (!identityRuntime || !terminalHeadless) throw new Error('The private identity and headless terminal modules are required')
 const packages = candidateAlias(root, { source: true, browser: true }), candidates = new Map<string, string>()
 const sourcePackages = { ...packages, customResolver(specifier: string) {
   if (specifier === '@agentmux/identity/runtime-source') {
     return identityRuntime
   }
+  if (specifier === '@agentmux/terminal-semantics/headless') return terminalHeadless
   if (!candidates.has(specifier)) candidates.set(specifier, packages.customResolver(specifier))
   return candidates.get(specifier)!
 } }
@@ -27,12 +29,6 @@ export default defineConfig({
   plugins: [{ name: 'survey-opening-current-source', enforce: 'pre', transform(source, id) {
     const file = relative(root, id.split('?')[0]!), mutation = process.env.SURVEY_OPENING_MUTATION ? JSON.parse(process.env.SURVEY_OPENING_MUTATION) : null
     let code = source
-    if (file === 'apps/desktop/test/helpers/workface-control-fixture.ts') {
-      if (!process.env.SURVEY_OPENING_CLI) throw new Error('The current-source private CLI is required')
-      const before = "join(process.cwd(), 'packages/core/bin/amux')"
-      if (code.split(before).length !== 2) throw new Error('Expected exactly one original public CLI invocation')
-      code = code.replace(before, JSON.stringify(process.env.SURVEY_OPENING_CLI))
-    }
     if (mutation?.file === file) {
       if (code.split(mutation.before).length !== 2) throw new Error('Expected one loaded production mutation anchor: ' + file)
       code = code.replace(mutation.before, mutation.after)
