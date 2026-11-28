@@ -16,7 +16,7 @@ function run(name, args, mutant) {
   process.stdout.write(`${name}: ${mutant ? 'killed' : 'passed'}\n`)
 }
 run('build', ['--filter', '@agentmux/client-ui...', 'build'])
-run('types', ['--filter', '@agentmux/desktop', 'typecheck'])
+run('types', ['--filter', '@agentmux/desktop', 'exec', 'tsc', '--noEmit', '-p', 'tsconfig.json'])
 const args = ['exec', 'vitest', 'run', '--config', 'apps/desktop/scripts/fixtures/terminal-navigation-latency/vitest.config.mts']
 run('production-regression', [...args, 'apps/desktop/test/tab-switch-',
   'apps/desktop/test/renderer-performance.test.tsx', 'packages/core/test/renderer-tab-switch-codec.test.ts'])
