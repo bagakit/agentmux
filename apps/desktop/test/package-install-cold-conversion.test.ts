@@ -130,16 +130,19 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await exec('/usr/bin/tar', ['-xzf', join(artifact, 'ctxmux-sdk-0.0.0.tgz'), '-C', root])
     return import(pathToFileURL(join(root, 'package/dist/index.js')).href)
   }
-  async function fixture() {
+  async function fixture({ candidateAlreadyInstalled = false } = {}) {
     const root = await mkdtemp(join(sandbox, 'case-')), home = join(root, 'home')
     const oldApp = join(home, 'Applications/AgentMux.app'), newApp = join(root, 'Candidate.app')
+    const sourceApp = candidateAlreadyInstalled ? join(root, 'Original.app') : oldApp
+    const installedSource = candidateAlreadyInstalled ? 'd' : 'b'
     const runtime = join(root, 'socket'), data = join(root, 'data')
     const socket = join(runtime, 'ctxmux.sock'), state = join(data, 'ctxmux'), converted = join(data, 'converted')
     vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', runtime)
     vi.stubEnv('AGENTMUX_STATE_DIRECTORY', data)
-    await Promise.all([mkdir(runtime), mkdir(data), bundle(oldApp, versions[0]!, 'b'), bundle(newApp, versions[1]!, 'c')])
+    await Promise.all([mkdir(runtime), mkdir(data), bundle(sourceApp, versions[0]!, 'b'), bundle(newApp, versions[1]!, 'c'),
+      ...(candidateAlreadyInstalled ? [bundle(oldApp, versions[1]!, installedSource)] : [])])
     const [old, next] = await Promise.all([sdk(versions[0]!, join(root, 'old-sdk')), sdk(versions[1]!, join(root, 'new-sdk'))])
-    const oldNative = await daemon(oldApp, socket, state)
+    const oldNative = await daemon(sourceApp, socket, state)
     const oldClient = new old.CtxmuxClient({ socketPath: socket })
     await expect(sealColdRuntimeDirectory(state)).rejects.toThrow('still has a Native writer')
     const run = await oldClient.start(old.defineRun('/bin/sh', { args: ['-c', 'printf original'], cwd: root, env: {}, initialSize: { rows: 16, cols: 80 } }))
@@ -161,9 +164,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await expectReplay(proofClient, run.id)
     await stop(proofOwner)
     const [sourceSeal, convertedSeal] = await Promise.all([sealColdRuntimeDirectory(state), sealColdRuntimeDirectory(converted)])
-    const review = { coldConversion: {
+    const review = { ...(candidateAlreadyInstalled ? { outgoingArtifact: join(sourceApp, vendor) } : {}), coldConversion: {
       schema: 'agentmux.cold-runtime-conversion.v1',
-      source: { manifestSha256: sha(await readFile(join(oldApp, vendor, 'manifest.json'))), stateSha256: sourceSeal,
+      source: { manifestSha256: sha(await readFile(join(sourceApp, vendor, 'manifest.json'))), stateSha256: sourceSeal,
         runtimeId: original.runtimeId },
       target: { manifestSha256: sha(await readFile(join(newApp, vendor, 'manifest.json'))), stateSha256: convertedSeal,
         stateDirectory: converted, runtimeId: verified.runtimeId },
@@ -181,7 +184,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       return installApplication(newApp, { homeDirectory: home, launch, ...options })
     }
     async function expectNoCutover() {
-      expect((await readPackageIdentity(oldApp)).sourceCommit).toBe('b'.repeat(40))
+      expect((await readPackageIdentity(oldApp)).sourceCommit).toBe(installedSource.repeat(40))
       expect(launch).not.toHaveBeenCalled()
     }
     async function originalIsKept() {
@@ -189,7 +192,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
       expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
     }
-    return { oldApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review, install, expectNoCutover, originalIsKept }
+    return { oldApp, sourceApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review, install, expectNoCutover, originalIsKept }
   }
 
   async function expectReplay(client: any, runId: string) {
@@ -209,6 +212,40 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
   }, 20_000)
+
+  it('converts the original store when the installed App already contains the candidate', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const result = await f.install()
+    expect(result.native).toMatchObject({ status: 'committed', coldConversion: {
+      runtimeId: f.original.runtimeId, originalRuns: 1, previousStateDirectory: f.converted
+    } })
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
+  }, 30_000)
+
+  it.each([
+    ['missing', undefined],
+    ['the candidate itself', 'candidate'],
+  ] as const)('keeps the same-artifact installation and state when the original artifact is %s', async (_label, replacement) => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    f.review.outgoingArtifact = replacement === 'candidate' ? join(f.newApp, vendor) : undefined
+    await expect(f.install()).rejects.toThrow(replacement
+      ? 'does not match the selected outgoing and incoming Runtime artifacts'
+      : 'needs the original Runtime artifact')
+    await f.originalIsKept()
+  }, 30_000)
+
+  it('restores the same-artifact installation and original store after an exchange sync failure', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    gui.failureAfterExchange = dirname(f.state)
+    await expect(f.install()).rejects.toMatchObject({ message: 'Private failure syncing the exchanged directory',
+      transaction: { ui: { status: 'restored' }, native: { status: 'unchanged' } } })
+    await f.originalIsKept()
+    await daemon(f.sourceApp, f.socket, f.state)
+    const client = new f.old.CtxmuxClient({ socketPath: f.socket })
+    expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
+    await expectReplay(client, f.run.id)
+  }, 30_000)
 
   it('restores the original package and state if publication fails before admitting a writer', async () => {
     const f = await fixture()
