@@ -1,11 +1,12 @@
 
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, stat } from 'node:fs/promises'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { expect, it, vi } from 'vitest'
 import { AutomationQueue } from '@agentmux/cadence'
-import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
-import { moteScheduleInputOperationId } from '@agentmux/core/schedule-rpc'
+import { AgentMuxControlServer, ContinuousProgressScheduler, connectAgentMuxRpc } from '@agentmux/core'
+import { moteScheduleInputOperationId, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue.js'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../../../packages/core/src/agent-session-recovery/continuity-contract.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
@@ -14,6 +15,8 @@ import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-o
 import { ContinuousProgressLoopManager } from '../src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../src/continuous-progress-loop-store.js'
 import { createMoteScheduleThreads } from '../src/mote-schedule-threads.js'
+import { createAutomationAgentOwner } from '../src/automation-owner.js'
+import { createGoalRuntime } from '../src/goal-runtime.js'
 
 it('executes unrelated Mote schedules while their neighbor is held', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'amux-target-'))
@@ -159,19 +162,22 @@ it.each(['resumed', 'unsaved', 'unproven', 'handed-off'] as const)('reconciles t
 
 it('dispatches an Agent arrangement to its acknowledged successor Session', async () => {
   const executor = { providerId: 'grok', executorId: 'grok' }
-  const f = await rpcOwnerFixture(['worker', 'successor'], undefined, () => executor)
+  const f = await rpcOwnerFixture(['worker', 'successor', 'stranger'], undefined, () => executor)
   let now = 10_000
   const target = { providerId: executor.providerId, hostId: 'local', agentSessionId: 'worker', workspacePath: f.root }
+  const current = { ...target, agentSessionId: 'successor' }
+  const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => { throw Error('No Check-in was configured') } })
   const manager = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(f.root, 'loops.json')), async () => {
     throw Error('Thread work must use its saved input owner')
-  }, () => now, undefined, { saveFutureIntent: async () => { throw Error('Thread work uses its own input owner') } })
+  }, () => now, undefined, runtime)
+  manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
   manager.setOriginalScheduleSpaceReader(async () => ({ spaceId: 'schedule-space', zoneId: 'schedule-zone',
     expectedResource: { hostId: 'local', workspaceId: 'work', workspacePath: f.root } }))
   const launch = vi.fn(async () => { throw Error('The Agent already has a confirmed Session') })
   manager.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(f.root, 'threads.sqlite'), client: () => f.client,
     resource: async () => ({ path: f.root, executors: () => [] }), launch }))
   const plan = vi.spyOn(f.client.providers.get('grok'), 'planPromptInput').mockImplementation(body => ({ kind: 'single-phase', data: body + '\r' }))
-  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager })
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'), schedules: manager, coreClients: f.coreClients })
   let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
   try {
     await manager.start()
@@ -194,6 +200,27 @@ it('dispatches an Agent arrangement to its acknowledged successor Session', asyn
     expect(await f.client.adoptAgentIdentitySession(change)).toEqual({ agentId, currentSessionId: 'successor' })
     await f.inner.registry.load('local')
 
+    const selected = await rpc.call('schedule.list', { target: current })
+    expect(selected).toMatchObject({ agentScope: { agentId, target: current }, schedules: [{ loopId: schedule.loopId }] })
+    expect(() => validateScheduleRpcResult('schedule.list', { ...selected, agentScope: { agentId: 'another-agent', target: current } }, { target: current })).toThrow()
+    expect((await rpc.call('schedule.list', { target })).schedules).toEqual([])
+    expect((await rpc.call('schedule.list', { target: { ...current, workspacePath: join(f.root, 'other') } })).schedules).toEqual([])
+    expect((await rpc.call('schedule.list', { target: { ...target, agentSessionId: 'stranger' } })).schedules).toEqual([])
+    expect(await f.client.readAgentIdentityForSession('stranger')).toBeNull()
+    const cli = await runSourceObjectCli(['--endpoint', 'unix:' + server.path, 'schedule', 'list', '--data', '-'],
+      objectCliEnvironment(f.root), JSON.stringify({ target: current }))
+    expect(cli.code, cli.stderr).toBe(0)
+    expect(JSON.parse(cli.stdout).result).toMatchObject({ agentScope: { agentId, target: current }, schedules: [{ loopId: schedule.loopId }] })
+    const successorCredentials = { credentials: { agentSessionId: 'successor', capability: f.capability } }
+    expect((await rpc.call('schedule.list', { self: true }, successorCredentials)).schedules.map(item => item.loopId)).toEqual([schedule.loopId])
+    expect((await rpc.call('schedule.list', { self: true }, { credentials: f.credentials })).schedules).toEqual([])
+    const pause = { scheduleId: schedule.loopId, expectedRevision: schedule.revision!, operationId: 'pause-on-successor' }
+    await expect(rpc.call('schedule.pause', pause, { credentials: f.credentials })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    await expect(rpc.call('schedule.create', { target, operationId: 'stale-agent-target', everyMs: 60_000, prompt: 'Stale permission' },
+      { credentials: f.credentials })).rejects.toMatchObject({ code: 'AGENT_IDENTITY_UNCONFIRMED' })
+    const { schedule: paused } = await rpc.call('schedule.pause', pause, successorCredentials)
+    expect(paused).toMatchObject({ loopId: schedule.loopId, status: 'paused' })
+    await rpc.call('schedule.resume', { scheduleId: schedule.loopId, expectedRevision: paused.revision!, operationId: 'resume-on-successor' }, successorCredentials)
     now = schedule.nextCheckAt
     await manager.check(now, schedule.loopId)
     await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledExactlyOnceWith('run-successor', expect.objectContaining({ data: expect.stringContaining('Work for the same Agent') })))
@@ -209,3 +236,142 @@ it('dispatches an Agent arrangement to its acknowledged successor Session', asyn
     await f.close()
   }
 })
+
+it('manages ordinary Progress by its Agent before the successor runs a tick', async () => {
+  const f = await rpcOwnerFixture(['worker', 'successor'])
+  const now = 10_000
+  const runtime = createGoalRuntime({ clients: f.coreClients, checkIn: async () => { throw Error('No Check-in was configured') } })
+  const arrangementPath = join(f.root, 'loops.json')
+  const arrangementStore = new ContinuousProgressLoopStore(arrangementPath)
+  const createManager = () => {
+    const manager = new ContinuousProgressLoopManager(arrangementStore, async () => {
+      throw Error('A paused or future tick must not send input')
+    }, () => now, (loop, tickId, observedAt, signal) => runtime.observeContinuousProgress(loop, tickId, observedAt, signal), runtime)
+    manager.setAutomationAgentOwner(createAutomationAgentOwner(() => f.client))
+    return manager
+  }
+  let manager = createManager()
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'schedule.sock'),
+    progress: { call: (method, input, context) => manager.callProgress(method, input, context) }, coreClients: f.coreClients })
+  let rpc: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    await server.start()
+    rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    const target = { hostId: 'local', agentSessionId: 'worker', providerId: 'codex', workspacePath: f.root }
+    const current = { ...target, agentSessionId: 'successor' }
+    const create = { target, intervalMs: 60_000, prompt: 'Original instructions', operationId: 'start-an-agent-loop' }
+    const { loop } = await rpc.call('agent.progress.create', create)
+    const agentId = loop.targetAgentId!
+    const successor = (await f.store.readMetadata('successor'))!
+    const creationOperationId = 'progress-agent-successor'
+    await f.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+    await f.client.adoptAgentIdentitySession({ agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId })
+    await f.inner.registry.load('local')
+    expect((await rpc.call('agent.progress.list', { target })).loops).toEqual([])
+    expect((await rpc.call('agent.progress.list', { target: current })).loops).toEqual([loop])
+    expect((await rpc.call('agent.progress.list', { target: current, operationId: create.operationId })).loops).toEqual([loop])
+    const lookup = async () => {
+      const before = await Promise.all([stat(f.store.path), stat(arrangementPath)])
+      const cost = await observeScopedAutomationReads(async () => {
+        const live = await rpc!.call('agent.progress.list', { target: current })
+        const durable = await rpc!.call('agent.progress.list', { target: current, operationId: create.operationId })
+        expect(live.loops).toEqual([loop])
+        expect(durable).toEqual(live)
+        return Buffer.byteLength(JSON.stringify([live, durable]))
+      })
+      const after = await Promise.all([stat(f.store.path), stat(arrangementPath)])
+      expect(after.map(file => [file.size, file.mtimeMs])).toEqual(before.map(file => [file.size, file.mtimeMs]))
+      return cost
+    }
+    const baseline = await lookup()
+    await manager.stop()
+    const unrelated = 64
+    const seed = (await f.store.readMetadata('worker'))!
+    const extra = []
+    for (let index = 0; index < unrelated; index++) {
+      const sessionId = 'unrelated-' + index
+      await f.store.compareAndSwap(null, { ...seed, agentSessionId: sessionId, run: { runId: 'run-' + sessionId } })
+      const { agentId } = await f.client.retainAgentIdentity(sessionId)
+      extra.push({ ...loop, loopId: 'loop-' + sessionId, agentSessionId: sessionId, targetAgentId: agentId,
+        prompt: 'Large unrelated prompt '.repeat(300), creationOperationId: 'create-' + sessionId })
+    }
+    await arrangementStore.claimWriter()
+    try { await arrangementStore.save(extra) } finally { await arrangementStore.releaseWriter() }
+    manager = createManager()
+    await manager.start()
+    const after = await lookup()
+    expect(after).toEqual(baseline)
+    expect(after.yielded).toBe(2)
+    expect(after.rows).toBeGreaterThan(0)
+    expect(after.sqlWrites).toBe(0)
+    console.log(JSON.stringify({ probe: 'agent-automation-scope', unrelated, baseline, after }))
+    await expect(rpc.call('agent.progress.create', { ...create, target: current, operationId: 'new-independent-progress' })).rejects.toThrow('A loop already exists')
+    const update = { target: current, loopId: loop.loopId, expectedLoop: loop, intervalMs: 120_000, prompt: 'Updated instructions', operationId: 'update-agent-loop' }
+    const writes = vi.spyOn(arrangementStore, 'save')
+    const { loop: updated } = await rpc.call('agent.progress.update', update)
+    expect(writes.mock.calls.map(([records]) => records.map(record => record.loopId))).toEqual([[loop.loopId]])
+    writes.mockRestore()
+    expect(updated).toMatchObject({ revision: 2, prompt: 'Updated instructions', targetAgentId: agentId })
+    expect((await rpc.call('agent.progress.list', { target: current, operationId: update.operationId })).loops).toEqual([updated])
+    const { loop: paused } = await rpc.call('agent.progress.action', { target: current, expectedLoop: updated, loopId: updated.loopId,
+      action: 'pause', operationId: 'pause-agent-loop' })
+    expect(paused).toMatchObject({ status: 'paused', targetAgentId: agentId })
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  } finally {
+    rpc?.dispose()
+    await server.stop()
+    await manager.stop()
+    await f.close()
+  }
+})
+
+async function observeScopedAutomationReads(probe: () => Promise<number>) {
+  const statements = new Map<StatementSync, string>()
+  const cost = { yielded: 0, rows: 0, rowBytes: 0, sqlWrites: 0, responseBytes: 0 }
+  const prepare = DatabaseSync.prototype.prepare
+  const prepareSpy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql: string) {
+    const statement = prepare.call(this, sql)
+    statements.set(statement, sql)
+    return statement
+  })
+  const record = (statement: StatementSync, rows: unknown[]) => {
+    const sql = statements.get(statement)
+    if (!sql || !/\b(sessions|retired_sessions|agent_identity_sessions|arrangements)\b/u.test(sql)) return
+    cost.rows += rows.length
+    cost.rowBytes += Buffer.byteLength(JSON.stringify(rows))
+  }
+  const get = StatementSync.prototype.get
+  const getSpy = vi.spyOn(StatementSync.prototype, 'get').mockImplementation(function (this: StatementSync, ...args) {
+    const row = Reflect.apply(get, this, args) as ReturnType<typeof get>
+    record(this, row ? [row] : [])
+    return row
+  })
+  const all = StatementSync.prototype.all
+  const allSpy = vi.spyOn(StatementSync.prototype, 'all').mockImplementation(function (this: StatementSync, ...args) {
+    const rows = Reflect.apply(all, this, args) as ReturnType<typeof all>
+    record(this, rows)
+    return rows
+  })
+  const run = StatementSync.prototype.run
+  const runSpy = vi.spyOn(StatementSync.prototype, 'run').mockImplementation(function (this: StatementSync, ...args) {
+    cost.sqlWrites++
+    return Reflect.apply(run, this, args)
+  })
+  const candidates = ContinuousProgressScheduler.prototype.scheduleCandidates
+  const candidateSpy = vi.spyOn(ContinuousProgressScheduler.prototype, 'scheduleCandidates').mockImplementation(function* (this: ContinuousProgressScheduler, ...args) {
+    for (const candidate of candidates.apply(this, args)) {
+      cost.yielded++
+      yield candidate
+    }
+  })
+  try {
+    cost.responseBytes = await probe()
+    return cost
+  } finally {
+    candidateSpy.mockRestore()
+    runSpy.mockRestore()
+    allSpy.mockRestore()
+    getSpy.mockRestore()
+    prepareSpy.mockRestore()
+  }
+}

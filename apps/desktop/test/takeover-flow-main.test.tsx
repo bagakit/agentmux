@@ -18,6 +18,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
+import { CalendarScheduleControl } from '../src/renderer/src/components/CalendarScheduleControl'
 import { api } from '../src/renderer/src/lib/api'
 import { checkpointAgentOperations, useAppStore } from '../src/renderer/src/store'
 import { continueTakeoverOperation, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
@@ -28,6 +29,7 @@ import { agentOperationKey, restoredAgentOperations, type AgentOperationFeedback
 import { ContinuousProgressLoopManager } from '../../host/src/continuous-progress-loop-manager'
 import { ContinuousProgressLoopStore } from '../../host/src/continuous-progress-loop-store'
 import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads'
+import { createAutomationAgentOwner } from '../../host/src/automation-owner'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource, contents: ScratchTopics
@@ -45,12 +47,7 @@ beforeEach(async () => {
     automation.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(root, 'threads.sqlite'), client: () => client,
       resource: async work => ({ path: (work.kind === 'workspace' ? work.space : work.mote).expectedResource.workspacePath, executors: () => [] }),
       launch: async () => { throw Error('No scheduled Thread launch was authorized during handoff') } }))
-    automation.setAutomationAgentResolver(async sessionId => {
-      const binding = await client.retainAgentIdentity(sessionId)
-      const session = (await client.readAgentSession(binding.currentSessionId))!
-      return { agentId: binding.agentId, target: { hostId: session.hostId, agentSessionId: session.agentSessionId,
-        providerId: session.providerId, workspacePath: session.workspacePath } }
-    })
+    automation.setAutomationAgentOwner(createAutomationAgentOwner(() => client))
     cleanup.push(() => automation.stop())
     return { schedules: automation, progress: { call: automation.callProgress.bind(automation) } }
   } })
@@ -118,7 +115,7 @@ function retained(): Extract<AgentOperationFeedback, { kind: 'takeover' }> {
   expect(operations).toHaveLength(1)
   return operations[0]!
 }
-async function chooseTargetAndAgent(closeSource = false, transfer = false) {
+async function chooseTargetAndAgent(closeSource = false, transfer = false, sameWorkspace = transfer) {
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
   const checkbox = document.querySelector<HTMLInputElement>('[data-handoff-choice="close-original"] input')!
   expect(checkbox.checked).toBe(false)
@@ -133,7 +130,7 @@ async function chooseTargetAndAgent(closeSource = false, transfer = false) {
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')].find(item => {
     if (!item.dataset.value) return false
     const target = JSON.parse(item.dataset.value)
-    const place = transfer ? f.a : f.b
+    const place = sameWorkspace ? f.a : f.b
     return target.spaceId === place.spaceId && target.zoneId === place.zoneId && target.displayWorkspaceId === 'project-a' && target.groupId === 'original-group'
   })
   expect(option).toBeDefined()
@@ -226,6 +223,23 @@ it('releases Automation after a proven rollback and continues the same Derive re
   expect(continued.sourceStop?.agentSessionId).toBe(target.agentSessionId)
   expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule)
     .toMatchObject({ loopId: schedule.loopId, status: 'paused', nextCheckAt: schedule.nextCheckAt, agentSessionId: continued.agent!.agentSessionId })
+})
+
+it('manages the original calendar arrangement from the successor Agent workface', async () => {
+  const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
+  const { schedule } = await f.rpc.call('schedule.create', { operationId: 'calendar-agent-scope', target, everyMs: 10_800_000, prompt: 'Original Agent schedule' })
+  await chooseTargetAndAgent(false, false, true)
+  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'))
+  const created = retained().report!.agent!
+  await f.client.adoptAgentIdentitySession({ agentId: schedule.targetAgentId!, previousSessionId: target.agentSessionId,
+    successorSessionId: created.agentSessionId, creationOperationId: created.createOperationId! })
+  await dom.render(<CalendarScheduleControl target={{ ...target, agentSessionId: created.agentSessionId }} unified />)
+  const row = () => document.querySelector<HTMLElement>(`[data-schedule-id="${schedule.loopId}"]`)
+  await vi.waitFor(() => expect(row()?.textContent).toContain('Original Agent schedule'))
+  const pause = Array.from(row()!.querySelectorAll<HTMLButtonElement>('button')).find(item => item.textContent?.trim() === 'Pause')!
+  await act(async () => pause.click())
+  await vi.waitFor(() => expect(row()?.querySelector('[data-state="paused"]')).not.toBeNull())
+  expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule?.status).toBe('paused')
 })
 async function press(text: string) {
   const target = [...document.querySelectorAll<HTMLButtonElement>('.session-takeover button')].find(item => item.textContent?.trim() === text)

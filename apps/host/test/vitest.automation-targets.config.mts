@@ -2,6 +2,10 @@ import { defineConfig } from 'vitest/config'
 import source from './restored-future-input.config.mts'
 
 const mutations: Record<string, { file: string; anchor: string; replacement: string }> = {
+  'scan-unrelated-schedule-targets': { file: 'packages/core/src/continuous-progress-scheduler.ts',
+    anchor: 'this.targetLoops.get(this.targetKey(scope.target)),', replacement: 'this.order,' },
+  'hide-successor-arrangements': { file: 'apps/host/src/continuous-progress-loop-manager.ts',
+    anchor: '...(agentScope ? { targetAgentId: agentScope.agentId } : {}),', replacement: '' },
   'lock-agent-to-first-session': { file: 'apps/host/src/mote-schedule-threads.ts',
     anchor: 'const targetSessionId = identity?.currentSessionId ?? originalSessionId', replacement: 'const targetSessionId = originalSessionId' },
   'lock-thread-to-original-run': { file: 'apps/host/src/mote-schedule-threads.ts',
