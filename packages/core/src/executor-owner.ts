@@ -171,8 +171,8 @@ export class AgentMuxHostExecutorOwner {
     }
   }
 
-  private async entries(configurations: Configurations, selectedId?: string): Promise<Map<string, { config: AgentExecutorConfig; source: AgentMuxHostExecutorDescriptor['source'] }>> {
-    const entries = new Map(this.options.catalog().map(provider => [provider.id, {
+  private async entries(configurations: Configurations, selectedId?: string, catalog = this.options.catalog()): Promise<Map<string, { config: AgentExecutorConfig; source: AgentMuxHostExecutorDescriptor['source'] }>> {
+    const entries = new Map(catalog.map(provider => [provider.id, {
       config: { label: provider.label, providerId: provider.id, command: provider.executable,
         args: [], env: {}, injectAgentMuxGuide: true } as AgentExecutorConfig,
       source: 'provider-default' as AgentMuxHostExecutorDescriptor['source']
@@ -193,25 +193,34 @@ export class AgentMuxHostExecutorOwner {
       ...(config.terminalOnly ? { terminalOnly: true } : {}), availability: 'unknown' }
   }
 
-  private async observe(config: AgentExecutorConfig): Promise<Probe> {
-    if (!this.options.catalog().some(provider => provider.id === config.providerId)) return {
+  private async observe(config: AgentExecutorConfig, known = this.options.catalog().some(provider => provider.id === config.providerId)): Promise<Probe> {
+    if (!known) return {
       availability: 'check-failed', cause: { code: 'UNKNOWN_PROVIDER', message: 'This target Host does not currently support the registered Executor Provider. Its configuration and existing Agents are retained.' }
     }
     return await probeCommand(config, this.options.environment?.() ?? process.env)
   }
 
   async list(input: { refresh?: boolean; executorId?: string } = {}): Promise<AgentMuxHostExecutorInventory> {
-    const state = await this.read(), entries = await this.entries(state.executors, input.executorId)
+    const state = await this.read()
     const id = input.executorId === undefined ? undefined : text(input.executorId, 'Executor ID', 512)
-    const declarations = id === undefined ? undefined : new Map(this.options.catalog().map(provider => [provider.id, provider.launchOptions]))
+    const catalog = this.options.catalog()
+    const entries = await this.entries(state.executors, id, catalog)
+    const declarations = new Map(catalog.map(provider => [provider.id, provider.launchOptions]))
     const selected = id === undefined ? [...entries] : entries.has(id) ? [[id, entries.get(id)!] as const] : []
-    const executors = await Promise.all(selected.map(async ([id, { config, source }]) => ({
-      ...this.descriptor(id, config, source, state.registrationRevisions[id]),
-      ...(declarations?.has(config.providerId) ? {
-        launchOptions: structuredClone(executorLaunchOptions(declarations.get(config.providerId)!, config.terminalOnly))
-      } : {}),
-      ...(input.refresh ? await this.observe(config) : {})
-    })))
+    // Only share pending file observations within this read. Each descriptor keeps its own configuration and revision.
+    const observations = new Map<string, Promise<Probe>>()
+    const executors = await Promise.all(selected.map(async ([executorId, { config, source }]) => {
+      const descriptor = this.descriptor(executorId, config, source, state.registrationRevisions[executorId])
+      const options = declarations.get(config.providerId)
+      if (id !== undefined && options) descriptor.launchOptions = structuredClone(executorLaunchOptions(options, config.terminalOnly))
+      if (input.refresh) {
+        const key = JSON.stringify([config.providerId, config.command, config.env.PATH])
+        const observation = observations.get(key) ?? this.observe(config, declarations.has(config.providerId))
+        observations.set(key, observation)
+        Object.assign(descriptor, await observation)
+      }
+      return descriptor
+    }))
     return { runtimeId: this.options.runtimeId, executors }
   }
 
