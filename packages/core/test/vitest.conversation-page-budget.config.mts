@@ -6,16 +6,17 @@ import original from './vitest.conversation-resilience.config.mts'
 import { conversationSourceAliases } from '../../../vitest.config.ts'
 
 const root = resolve(import.meta.dirname, '../../..')
+const fragmentEncoding = "Buffer.from(JSON.stringify('kind' in unit ? { ...unit.group, read: undefined } : unit))"
 const mutations: Record<string, [string, string]> = {
   'repeat-prefix': ['Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entrySize',
     'Buffer.byteLength(JSON.stringify(result(index, offset, items))) + entrySize'],
   'repeat-entry-size': ['itemsBytes += entrySize;', 'itemsBytes += entryBytes(entry);'],
-  'eager-fragment-work': ['const budgetBytes = input.maxBytes',
-    'for (const unit of units) observedFragmentHash(observedFragmentBuffer(unit));\n    const budgetBytes = input.maxBytes'],
+  'eager-fragment-work': ['let itemsBytes = 0',
+    'for (const unit of units) observedFragmentHash(observedFragmentBuffer(Buffer.from(JSON.stringify(unit))));\n    let itemsBytes = 0'],
   'reserialize-fragment-trials': ['headerBytes + 4 * Math.ceil(length / 3)',
     "entryBytes({ ...fragment, dataBase64: buffer.subarray(offset, offset + length).toString('base64') })"],
   'rehash-fragment-replay': ['wireDigests.get(unit) ?? hash(buffer)', 'hash(buffer)'],
-  'reencode-each-fragment': ['pending?.bytes ?? Buffer.from(JSON.stringify(unit))', 'Buffer.from(JSON.stringify(unit))']
+  'reencode-each-fragment': [`pending?.bytes ?? ${fragmentEncoding}`, fragmentEncoding]
 }
 export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-budget',
   resolve: { ...original.resolve, alias: { ...original.resolve.alias, ...conversationSourceAliases } }, plugins: [...original.plugins ?? [], {
@@ -31,9 +32,10 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
     }
     const counters = [
       ['JSON.stringify(result(index, offset,', 'observedBudgetStringify(false, result(index, offset,'],
-      ['JSON.stringify(page)', 'observedBudgetStringify(true, page)'],
+      ['if (Buffer.byteLength(JSON.stringify(page)) > budgetBytes',
+        'if (Buffer.byteLength(observedBudgetStringify(true, page)) > budgetBytes'],
       ['Buffer.byteLength(JSON.stringify(entry))', 'observedWireEntryBytes(entry)'],
-      ['Buffer.from(JSON.stringify(unit))', 'observedFragmentBuffer(unit)'],
+      [fragmentEncoding, `observedFragmentBuffer(${fragmentEncoding})`],
       ['hash(buffer)', 'observedFragmentHash(buffer)']
     ] as const
     for (const [target, observation] of counters) {
@@ -66,10 +68,10 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-page-b
       }
       return Buffer.byteLength(JSON.stringify(entry))
     }
-    function observedFragmentBuffer(unit: ConversationUnit) {
+    function observedFragmentBuffer(buffer: Buffer) {
       const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
       if (probe) probe.fragmentBuffers++
-      return Buffer.from(JSON.stringify(unit))
+      return buffer
     }
     function observedFragmentHash(buffer: Buffer) {
       const probe = Reflect.get(globalThis, '__amuxPageBudgetCost')
