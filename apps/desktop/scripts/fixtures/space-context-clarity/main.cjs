@@ -88,7 +88,7 @@ async function label(expected) {
 async function frame(name) {
   await settle()
   const dom = await evaluate(`(() => {
-    const panel = document.querySelector('.surface-tool-panel'), current = ${first(knowledge)}
+    const panel = document.querySelector('.surface-tool-panel') ?? document.querySelector('.capture-dock'), current = ${first(knowledge)}
     const rect = panel.getBoundingClientRect(), status = ${first('.topic-knowledge-status')}
     return { dockWidth: rect.width, dockHeight: rect.height, knowledgeHeight: current?.getBoundingClientRect().height,
       selectedTool: ${nodes('[data-space-tool]')}.map(element => ({ label: element.getAttribute('aria-label'), selected: element.getAttribute('aria-pressed') })),
@@ -210,11 +210,37 @@ app.whenReady().then(async () => {
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } })
   window.webContents.on('render-process-gone', (_event, details) => actual.errors.push(details))
   window.webContents.on('console-message', (_event, level, message) => { if (level === 3) actual.errors.push({ message }) })
-  await window.loadURL(mode === 'knowledge-draft' ? url + '?knowledge-draft' : url)
+  await window.loadURL(['knowledge-draft', 'mesh-space'].includes(mode) ? url + '?' + mode : url)
   window.showInactive()
   window.webContents.debugger.attach('1.3')
   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   await waitFor('Boolean(window.spaceContextFixture && document.querySelector(".workspace-topic-entry"))', 'Actual Category Dock ready')
+  if (mode === 'mesh-space') {
+    const mesh = '[aria-label="Mesh devices"]'
+    await click(mesh + ' [data-space-nav="space:mesh-devices"]')
+    await waitFor(nodes(mesh + ' .mesh-space-device') + '.length === 2')
+    await click(mesh + ' .mesh-space-device:first-child .space-section-label')
+    await waitFor(nodes('[aria-label="Spaces on Studio Node"] .project-rail-row') + '.length === 1')
+    await click('[aria-label="Spaces on Studio Node"] .project-rail-row')
+    await waitFor('window.readMeshSpaceSelection()?.sourceRuntimeId === "studio-node-runtime"')
+    await waitFor('document.body.innerText.includes("Original Studio Tab")', 'The mounted workbench displays its original Tab')
+    for (const [rail, theme] of [[240, 'dark'], [180, 'light']]) {
+      window.setContentSize(theme === 'dark' ? 890 : 620, 760)
+      await evaluate(`document.querySelector('.capture-host').style.gridTemplateColumns = '${rail}px minmax(0, 1fr)'`)
+      await evaluate('window.spaceContextFixture.theme(' + JSON.stringify(theme) + ')')
+      if (theme === 'light') {
+        await click(mesh + ' .mesh-space-device:last-child .space-section-label')
+        await waitFor(first('[aria-label="Spaces on Kara"] [role="status"]') + '?.textContent.includes("has not approved")')
+      }
+      const railBounds = await evaluate(`(() => { const tree = document.querySelector('.space-tree'); return { left: tree.scrollLeft, width: tree.clientWidth, scrollWidth: tree.scrollWidth }; })()`)
+      assert.equal(railBounds.left, 0)
+      assert.ok(railBounds.scrollWidth <= railBounds.width, 'Space rail fits without horizontal scrolling: ' + JSON.stringify(railBounds))
+      await frame('mesh-space-' + theme)
+    }
+    assert.deepEqual(actual.errors, [])
+    actual.passed = true
+    return
+  }
   const identities = await evaluate('window.spaceContextFixture.identities')
   actual.initial = await facts()
   await click('.workspace-topic-entry[data-topic-id=' + JSON.stringify(identities.first.id) + ']')

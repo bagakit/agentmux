@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { resolve, relative, extname, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
-import { products as allProducts, fixtures, draftProducts } from './fixtures/space-context-clarity/inputs.mjs'
+import { products as allProducts, fixtures, draftProducts, meshSpaceProducts } from './fixtures/space-context-clarity/inputs.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const fixture = resolve(import.meta.dirname, 'fixtures/space-context-clarity')
@@ -15,11 +15,12 @@ const require = createRequire(resolve(root, 'apps/desktop/package.json'))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const args = process.argv.slice(2), knowledgeOnly = args.includes('--knowledge-only'), detailsOnly = args.includes('--details-only')
 const draftOnly = args.includes('--knowledge-draft')
+const meshSpace = args.includes('--mesh-space')
 const modes = args.filter(value => value.startsWith('--'))
-assert.ok(modes.length <= 1 && modes.every(value => ['--knowledge-only', '--details-only', '--knowledge-draft'].includes(value)))
+assert.ok(modes.length <= 1 && modes.every(value => ['--knowledge-only', '--details-only', '--knowledge-draft', '--mesh-space'].includes(value)))
 const destinations = args.filter(value => !value.startsWith('--'))
 assert.ok(destinations.length <= 1)
-const products = draftOnly ? draftProducts : knowledgeOnly ? allProducts.slice(0, 2) : allProducts
+const products = meshSpace ? meshSpaceProducts : draftOnly ? draftProducts : knowledgeOnly ? allProducts.slice(0, 2) : allProducts
 const evidenceRoot = resolve(root, '.bagakit/feature-tracker/space-context-clarity')
 await mkdir(evidenceRoot, { recursive: true })
 const evidence = destinations[0] ? resolve(destinations[0]) : await mkdtemp(resolve(evidenceRoot, 'capture-'))
@@ -31,7 +32,7 @@ const guardedHarness = [relative(root, fileURLToPath(import.meta.url)), 'apps/de
   ...fixtures.map(name => relative(root, resolve(fixture, name)))]
 const diskBudget = 1_000_000_000
 const receipt = { schema: 'agentmux.space-context-clarity-capture.v1', passed: false, captureOnly: true,
-  mode: draftOnly ? 'knowledge-draft' : detailsOnly ? 'details-only' : knowledgeOnly ? 'knowledge-only' : 'integrated',
+  mode: meshSpace ? 'mesh-space' : draftOnly ? 'knowledge-draft' : detailsOnly ? 'details-only' : knowledgeOnly ? 'knowledge-only' : 'integrated',
   aestheticReview: 'not-performed', guardedProducts: products, sourceBefore: {}, sourceAfter: {}, compiledInputs: {}, outputs: {}, frames: [],
   scope: 'Current production Sidebar, Dock, Topic Navigation, Knowledge, Mote Files, Store and complete CSS. Configured topology and protocol-validated transport observations; logical fixture directories are not actual disk/Git/Runtime evidence. No installed App, native Main/preload, Session recovery or restart claim.',
   storage: { budgetBytes: diskBudget, sourceCopies: 0, dependencyInstalls: 0 } }
@@ -111,7 +112,7 @@ try {
   for (const frame of actual.frames) receipt.frames.push({ ...frame, sha256: hash(await readFile(resolve(evidence, frame.file))) })
   assert.equal(actual.passed, true, JSON.stringify(actual.failure))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.process.exitSignal, null); assert.equal(receipt.process.timedOut, false)
-  assert.equal(receipt.frames.length, draftOnly ? 13 : detailsOnly ? 4 : knowledgeOnly ? 12 : 18)
+  assert.equal(receipt.frames.length, meshSpace ? 2 : draftOnly ? 13 : detailsOnly ? 4 : knowledgeOnly ? 12 : 18)
   for (const url of actual.loaded) if (/\.(js|css)$/.test(new URL(url).pathname)) assert.ok(receipt.outputs[new URL(url).pathname.slice(1)], 'Loaded bundle was not bound')
   assert.ok(actual.loaded.some(url => url.endsWith('.js'))); assert.ok(actual.loaded.some(url => url.endsWith('.css')))
   for (const file of products) receipt.sourceAfter[file] = hash(await readFile(resolve(root, file)))

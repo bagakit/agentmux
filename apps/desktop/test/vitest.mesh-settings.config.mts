@@ -43,6 +43,7 @@ const edits: Record<string, [string, string, string]> = {
   'wrong-view': ['renderer/src/components/settings/ClusterNodeSettingsPane.tsx', "if (field === 'incoming') return 'incoming'", "if (field === 'incoming') return 'mesh-configuration'"],
   'first-Host-substitution': ['renderer/src/components/SettingsNavigation.tsx', 'const localId = hostId ?? (locals.length === 1 ? locals[0]?.id : undefined)', 'const localId = hostId ?? hosts[0]?.id'],
   'focus-before-reveal': ['renderer/src/components/SettingsPanel.tsx', 'focusTarget.focus({ preventScroll: true })', 'void focusTarget'],
+  'native-space-drops-projection': ['renderer/src/components/MeshSpaceNavigation.tsx', 'store.openOriginalSpaceLocation({ target, resource })', 'void resource'],
 }
 if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
 const targetedIncludes: Record<string, string[]> = {
@@ -74,8 +75,11 @@ const targetedIncludes: Record<string, string[]> = {
   'wrong-view': ['apps/desktop/test/settings-section-routing.test.tsx'],
   'first-Host-substitution': ['apps/desktop/test/settings-section-routing.test.tsx'],
   'focus-before-reveal': ['apps/desktop/test/settings-section-routing.test.tsx'],
+  'native-space-drops-projection': ['apps/desktop/test/mesh-native-space-ui.test.tsx'],
 }
-export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { alias: aliases }, plugins: [{ name: 'mesh-ui-consumed', enforce: 'pre', resolveId: installedDependency,
+export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { alias: [
+  { find: '@agentmux/terminal-semantics/headless', replacement: resolve(root, 'packages/terminal-semantics/dist/headless.js') }, ...aliases
+] }, plugins: [{ name: 'mesh-ui-consumed', enforce: 'pre', resolveId: installedDependency,
   transform(input, id) {
     if (!id.startsWith(root + '/') || id.includes('/node_modules/') || id.includes('?') || !/\.[cm]?[jt]sx?$/u.test(id)) return
     const path = relative(root, id), sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -86,4 +90,4 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
     const output = input.replace(from, to)
     appendFileSync(resolve(evidence, 'mutation.jsonl'), JSON.stringify({ mutant, path, before: sha(input), after: sha(output) }) + '\n')
     return { code: output, map: null }
-  } }], test: { include: mutant ? targetedIncludes[mutant]! : ['apps/desktop/test/mesh-settings.test.tsx', 'apps/desktop/test/mesh-network-ipc.test.ts', 'apps/desktop/test/host-settings-navigation.test.tsx', 'apps/desktop/test/settings-host-disclosure.test.tsx', 'apps/desktop/test/settings-section-routing.test.tsx', 'apps/desktop/test/host-tailcat-settings.test.tsx', 'apps/desktop/test/host-tailcat-pairing.test.tsx', 'apps/desktop/test/tailcat-connection-draft.test.tsx', 'apps/desktop/test/settings-save-feedback.test.tsx', 'apps/desktop/test/settings-connections.test.tsx', 'apps/desktop/test/settings-resource-library.test.tsx', 'apps/desktop/test/node-owner-target.test.tsx', 'apps/desktop/test/tailcat-mote-assistance.test.tsx', 'apps/desktop/test/tailcat-setup-context.test.ts', 'apps/desktop/test/settings-close-continuity.test.tsx', 'apps/desktop/test/network-node-settings.test.tsx', 'apps/desktop/test/node-publication-navigation.test.tsx', 'apps/desktop/test/host-tailcat-settings-product.test.tsx', 'apps/desktop/test/settings-tailcat-listener-cli.test.ts', 'packages/core/test/tailcat-key-rpc.test.ts', 'apps/desktop/test/focus-timeline-identity.test.tsx', 'apps/desktop/test/mote-avatar-read-retry.test.tsx'], environment: 'node', pool: 'forks', maxWorkers: 1, fileParallelism: false, testTimeout: 90000, hookTimeout: 90000 } })
+  } }], test: { include: mutant ? targetedIncludes[mutant]! : ['apps/desktop/test/mesh-native-space.test.ts', 'apps/desktop/test/mesh-native-space-ui.test.tsx', 'apps/desktop/test/mesh-settings.test.tsx', 'apps/desktop/test/mesh-network-ipc.test.ts', 'apps/desktop/test/host-settings-navigation.test.tsx', 'apps/desktop/test/settings-host-disclosure.test.tsx', 'apps/desktop/test/settings-section-routing.test.tsx', 'apps/desktop/test/host-tailcat-settings.test.tsx', 'apps/desktop/test/host-tailcat-pairing.test.tsx', 'apps/desktop/test/tailcat-connection-draft.test.tsx', 'apps/desktop/test/settings-save-feedback.test.tsx', 'apps/desktop/test/settings-connections.test.tsx', 'apps/desktop/test/settings-resource-library.test.tsx', 'apps/desktop/test/node-owner-target.test.tsx', 'apps/desktop/test/tailcat-mote-assistance.test.tsx', 'apps/desktop/test/tailcat-setup-context.test.ts', 'apps/desktop/test/settings-close-continuity.test.tsx', 'apps/desktop/test/network-node-settings.test.tsx', 'apps/desktop/test/node-publication-navigation.test.tsx', 'apps/desktop/test/host-tailcat-settings-product.test.tsx', 'apps/desktop/test/settings-tailcat-listener-cli.test.ts', 'packages/core/test/tailcat-key-rpc.test.ts', 'apps/desktop/test/focus-timeline-identity.test.tsx', 'apps/desktop/test/mote-avatar-read-retry.test.tsx'], environment: 'node', pool: 'forks', maxWorkers: 1, fileParallelism: false, testTimeout: 90000, hookTimeout: 90000 } })

@@ -6,6 +6,7 @@ import { parseTopicParams, parseTopicResult, sameTopicKnowledgeResource, type To
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { SurfaceToolDock } from '../../../src/renderer/src/components/SurfaceToolDock'
 import { WorkspaceSidebar } from '../../../src/renderer/src/components/WorkspaceSidebar'
+import { WorkspaceWorkbench } from '../../../src/renderer/src/components/WorkspaceWorkbench'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
 import { api } from '../../../src/renderer/src/lib/api'
@@ -18,6 +19,7 @@ import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName, sc
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from '../../../src/shared/contracts'
 import '../../../src/renderer/src/styles/index.css'
 import './host.css'
+import { installMeshSpaceObservation } from './mesh-space'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../../../test/fixture-values.mjs'
 
 
@@ -217,9 +219,12 @@ useAppStore.setState({ config, loading: false, localHome: _historyFixturePath("f
   spatialRequests: {}, explorerCollapsed: {}, collapsedProjectGroups: {}, scratchTopicOrder: topics.map(value => value.id),
   agentComposerDrafts: { [first.id + ':region']: 'Original unsent Topic draft', [mote.id + ':region']: 'Original unsent Mote draft' } })
 mountThemeRuntime(window, config.appearance)
+if (location.search === '?mesh-space') installMeshSpaceObservation()
 function Scene() {
   const workspace = useAppStore(state => state.config?.workspaces.find(value => value.id === state.activeWorkspaceId))
-  return <DesktopClientUiProvider><div className="capture-host"><WorkspaceSidebar /><div className="capture-dock"><SurfaceToolDock workspace={workspace} /></div></div><WindowOverlayHost /></DesktopClientUiProvider>
+  const mountedWorkspaceId = useAppStore(state => state.workbenchSpaceSelection?.sourceRuntimeId ? state.activeWorkspaceId : null)
+  return <DesktopClientUiProvider><div className="capture-host"><WorkspaceSidebar /><div className="capture-dock">{location.search === '?mesh-space' && mountedWorkspaceId
+    ? <WorkspaceWorkbench workspaceId={mountedWorkspaceId} visible /> : <SurfaceToolDock workspace={workspace} />}</div></div><WindowOverlayHost /></DesktopClientUiProvider>
 }
 createRoot(document.getElementById('root')!).render(<Scene />)
 Object.assign(window, { spaceContextFixture: {

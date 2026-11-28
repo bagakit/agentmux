@@ -4,7 +4,9 @@ export const products = [
   'lib/surface-tool-dock.ts'
 ].map(file => 'apps/desktop/src/renderer/src/' + file)
 
-export const fixtures = ['entry.tsx', 'host.css', 'index.html', 'main.cjs', 'knowledge-draft.cjs', 'inputs.mjs', 'README.md']
+export const fixtures = ['entry.tsx', 'host.css', 'index.html', 'main.cjs', 'knowledge-draft.cjs', 'inputs.mjs', 'mesh-space.ts', 'README.md']
+
+export const meshSpaceProducts = ['components/MeshSpaceNavigation.tsx', 'components/WorkspaceSidebar.tsx', 'styles/space-tree.css'].map(file => 'apps/desktop/src/renderer/src/' + file)
 
 export const draftProducts = [
   ...products.slice(0, 2),
