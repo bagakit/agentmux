@@ -2,6 +2,8 @@ import { act } from 'react'
 import { unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
+import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { headlessFixture } from '../../../packages/core/test/helpers/headless-runtime-fixture'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { api } from '../src/renderer/src/lib/api'
@@ -18,8 +20,13 @@ async function click(label: string) {
 
 it('checks the exact local signer and recovers a lost reply through the original Unix owner', async () => {
   const core = await headlessFixture()
-  const app = await owningBridge(undefined, { publicCoreEndpointPath: core.socketPath })
+  const desktop = new AgentMuxControlServer({ socketPath: join(core.root, 'desktop.sock') })
+  let app: Awaited<ReturnType<typeof owningBridge>> | undefined
   try {
+    await desktop.start()
+    const { DEFAULT_CONFIG } = await import('../src/main/config-store')
+    app = await owningBridge({ client: await core.client(), store: new AgentMuxMemoryAgentSessionStore(),
+      config: structuredClone(DEFAULT_CONFIG), publicCoreEndpointPath: desktop.path })
     await Promise.all([...bridge.notesInitializations])
     const signer = unwrapIpcResultMethods(bridge.api!.workbenchRecovery, ['signingInspect', 'signingReplace'])
     vi.spyOn(api.workbenchRecovery, 'inspect').mockResolvedValue({
@@ -36,6 +43,7 @@ it('checks the exact local signer and recovers a lost reply through the original
     await dom.render(<SettingsPanel initialSection="diagnostics-recovery" onClose={() => {}} />)
     expect(api.workbenchRecovery.signingInspect).not.toHaveBeenCalled()
     await click('Check signing key')
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Agent signing key"]')?.textContent).toContain(core.owner.runtimeId))
     await click('Review new key')
     expect(document.body.textContent).toContain(core.owner.runtimeId)
     expect(replace).not.toHaveBeenCalled()
@@ -52,7 +60,7 @@ it('checks the exact local signer and recovers a lost reply through the original
     await vi.waitFor(() => expect(document.body.textContent).toContain('The new key is active.'))
     expect(replace).toHaveBeenCalledOnce()
   } finally {
-    await app.dispose()
-    await core.cleanup()
+    try { await app?.dispose() }
+    finally { await desktop.stop(); await core.cleanup() }
   }
 }, 60_000)
