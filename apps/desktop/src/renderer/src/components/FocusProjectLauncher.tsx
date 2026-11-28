@@ -4,7 +4,7 @@ import { SelectionField, type SelectionOption } from '@agentmux/client-ui/compon
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { groupLeafId } from '@agentmux/layout'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { currentCoreSpatialGraph, useAppStore } from '../store'
+import { useAppStore } from '../store'
 import { defaultFocusLauncherTarget, focusLauncherId, focusLauncherPlacement, focusLauncherTargets, type FocusLauncherProject, type FocusLauncherTarget } from '../lib/focus-project-launcher'
 import { useLauncherState } from '../lib/launcher-state'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
@@ -120,12 +120,6 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
         update({ ...owner, target, retained: reference, issue: undefined })
         return
       }
-      const pending = Object.values(useAppStore.getState().pendingAgentLaunches).some(({ request }) =>
-        request?.launcher?.tabId === reference.tabId && request?.launcher?.regionId === reference.regionId)
-      if (!surface && (pending || currentCoreSpatialGraph()?.tabs.some(tab => tab.tabId === reference.tabId))) {
-        update({ ...owner, target, retained: undefined, issue: 'The original Launcher is retained. Open its current workface or check this location again.' })
-        return
-      }
     }
     update({ ...owner, target, issue: undefined, retained: undefined })
   }
@@ -163,7 +157,6 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
       <Button type="button" onClick={() => open(opened.project, opened.trigger)}>Check project locations</Button>
     </div> : null}
     {opened.retained && !opened.issue ? <div className="focus-project-launcher__notice">
-      <p role="status">There is already a saved launch at this location.</p>
       <Button type="button" aria-label="Open saved launch" onClick={() => {
         const reference = opened.retained
         if (!canContinue(opened) || !reference) return
@@ -171,7 +164,7 @@ export function useFocusProjectLauncher(onSelect: ((reference: WorkbenchProjecti
         else update({ ...opened, issue: 'The original Launcher is retained. Its display location could not be reopened.' })
       }}>Open saved launch</Button>
     </div> : null}
-    {target && !opened.retained && !opened.issue ? <div className="focus-project-launcher__body">
+    {target ? <div className="focus-project-launcher__body">
       <NewTabSurface key={focusLauncherId(target)} tabGroupId={target.groupId} focusProject={{
         target, current: () => canContinue(opened),
         valid: () => focusLauncherTargets(opened.project).some(candidate => focusLauncherId(candidate) === focusLauncherId(target)),
