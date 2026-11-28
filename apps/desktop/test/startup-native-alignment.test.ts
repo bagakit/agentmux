@@ -50,3 +50,13 @@ it('does not act on a development client, missing stamp or malformed proof', asy
   expect(await readRuntimeVersion(stamp)).toEqual({ image: 'unknown', bundled: null, startup: 'unknown' })
   expect(calls()).toHaveLength(2)
 })
+
+it('shares one pending image read across settings windows and checks again after settlement', async () => {
+  hooks.child.mockResolvedValue(reply('current'))
+  const batch = await Promise.all(Array.from({ length: 64 }, () => readRuntimeVersion(stamp)))
+  expect(batch.every(value => value?.image === 'current')).toBe(true)
+  expect(hooks.child).toHaveBeenCalledTimes(1)
+  hooks.child.mockResolvedValue(reply('different'))
+  expect((await readRuntimeVersion(stamp))?.image).toBe('different')
+  expect(hooks.child).toHaveBeenCalledTimes(2)
+})
