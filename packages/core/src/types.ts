@@ -1152,7 +1152,7 @@ export type AgentSessionUserMessage = {
   /** Host-confirmed original Mote location of this exact input, when available. */
   moteSource?: import('./mote/input-source.js').AgentInputMoteSource
   /** Minimal original reading relationships, independent of the projected body and its ID. */
-  conversation?: Pick<import('./conversation-stream.js').ConversationRecordProvenance, 'sameEvent' | 'nativeInput' | 'adoptedInput'>
+  conversation?: Pick<import('./conversation-stream.js').ConversationRecordProvenance, 'sameEvent' | 'nativeInput' | 'adoptedInput' | 'inputContentDifference'>
   author: AgentSessionUserMessageAuthor
   /** Original user-content boundary only; absence is unknown. Not sharing authority, safety or identity. */
   publicContent?: 'confirmed' | 'unknown'

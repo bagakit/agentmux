@@ -31,6 +31,8 @@ export type ConversationRecordProvenance = {
     images?: readonly ConversationNativeInputImage[] } & ConversationNativeInputTarget
   /** Core confirmed this native item against the original durable input claim. No sharing/control authority. */
   adoptedInput?: { key: AgentPromptInputKey; purpose?: 'a2a-notification'; trigger?: AmuxTriggerKind }
+  /** The structured source links this original input, but its content did not match the frozen submission. */
+  inputContentDifference?: AgentPromptInputKey
   nativeInvocationScope?: Omit<ConversationInvocation, 'callId'>
   observes?: ConversationItemRef
   invocations?: readonly { selector: ConversationSelector; invocation: ConversationInvocation }[]
@@ -83,7 +85,7 @@ export type ConversationInputRecord = Pick<ConversationSourceRecord, 'id' | 'ref
     | { kind: 'captured'; item: Pick<ConversationCapturedItem, 'kind' | 'source' | 'inputRef' | 'a2aNotificationId' | 'conversation'> }
 }
 /** Bounded original-reading witnesses, not a claim of whole-Session uniqueness. No bodies or write authority. */
-export type ConversationInputWitness = { record: ConversationItemRef; recordRevision: string; semanticItemId: string; key?: AgentPromptInputKey } & ConversationNativeInputTarget
+export type ConversationInputWitness = { record: ConversationItemRef; recordRevision: string; semanticItemId: string; key?: AgentPromptInputKey; contentDiffers?: true } & ConversationNativeInputTarget
 export type ConversationInputAdoptionContext = { unconfirmed?: true; witnesses: readonly ConversationInputWitness[] }
 /** Internal aggregation keeps each event’s uncertainty on its original input keys. */
 export type ConversationInputAdoptionEvidence = ConversationInputAdoptionContext & { unconfirmedKeys?: ReadonlySet<string> }
@@ -217,10 +219,11 @@ export function conversationEventPrimary<Record extends ConversationSourceRecord
         key !== undefined && conversationInputKey(record) === key) ?? notice
     }
   }
-  const originalInput = primary.original.kind === 'native' ? primary.original.item.conversation?.nativeInput : undefined
+  const provenance = primary.original.kind === 'native' ? primary.original.item.conversation : undefined
+  const originalInput = provenance?.nativeInput
   // Text-only evidence uses the saved authored body. Qualified native images
   // supply the inline resource bytes at the positions recorded by that body.
-  if (originalInput?.queuedSubmissionId !== undefined || originalInput?.textMessage && !originalInput.images?.length) {
+  if (provenance?.inputContentDifference || originalInput?.queuedSubmissionId !== undefined || originalInput?.textMessage && !originalInput.images?.length) {
     const key = conversationInputKey(primary)
     if (key) return records.find(record => record.original.kind === 'captured' && conversationInputKey(record) === key) ?? primary
   }
@@ -366,7 +369,7 @@ export function conversationEventCoalesces(records: readonly ConversationSourceR
 }
 
 export function conversationInputKey(record: ConversationInputRecord): string | undefined {
-  const key = record.original.kind === 'native' ? record.original.item.conversation?.adoptedInput?.key
+  const key = record.original.kind === 'native' ? record.original.item.conversation?.adoptedInput?.key ?? record.original.item.conversation?.inputContentDifference
     : record.original.item.kind === 'user_message' && record.original.item.source === 'user' ||
       record.original.item.kind === 'system_message' && record.original.item.source === 'agentmux' && record.original.item.a2aNotificationId !== undefined
       ? record.original.item.inputRef : undefined
@@ -389,7 +392,9 @@ export const conversationInputWitnessGroup = (fact: ConversationInputWitness): s
 }
 export function conversationNativeInputWitness(record: ConversationInputRecord): ConversationInputWitness | undefined {
   if (record.original.kind !== 'native' || record.reference?.source.kind !== 'native') return undefined
-  const fact = record.original.item.conversation?.nativeInput, adopted = record.original.item.conversation?.adoptedInput
+  const { nativeInput: fact, adoptedInput: adopted, inputContentDifference } = record.original.item.conversation ?? {}
+  if (inputContentDifference && (record.original.item.kind !== 'user-message' || !fact?.turnId)) return undefined
+  const key = adopted?.key ?? inputContentDifference
   // A branded canonical candidate supplies no input key or adoption authority.
   // Only an exact qualified witness can relate its complete token/source/target to a key.
   const target: ConversationNativeInputTarget | undefined = fact && (fact.textMessage
@@ -403,9 +408,9 @@ export function conversationNativeInputWitness(record: ConversationInputRecord):
       ? { turnId: fact.turnId, clientCorrelation: fact.clientCorrelation } : undefined
     : fact.turnId === undefined && record.original.item.turnId === undefined && fact.queuedSubmissionId === fact.clientCorrelation
       ? { queuedSubmissionId: fact.queuedSubmissionId, clientCorrelation: fact.clientCorrelation } : undefined)
-  return fact && target && (!adopted || conversationInputKey(record)) && sameSource(fact.source, record.reference.source)
+  return fact && target && (!key || conversationInputKey(record)) && sameSource(fact.source, record.reference.source)
     ? { record: record.reference, recordRevision: record.revision, semanticItemId: fact.semanticItemId, ...target,
-      ...(adopted ? { key: adopted.key } : {}) } : undefined
+      ...(key ? { key } : {}), ...(inputContentDifference ? { contentDiffers: true } : {}) } : undefined
 }
 /** Merge wire contexts without promoting one event's unknown input into a whole-window failure. */
 export function mergeConversationInputAdoptionContexts(groups: readonly { records: readonly ConversationInputRecord[]; context?: ConversationInputAdoptionContext | undefined }[]): ConversationInputAdoptionEvidence {
@@ -416,7 +421,8 @@ export function mergeConversationInputAdoptionContexts(groups: readonly { record
 /** Keep an exact qualification and enough distinct originals to preserve ambiguity. */
 export function mergeConversationInputWitness(facts: readonly ConversationInputWitness[], fact: ConversationInputWitness): readonly ConversationInputWitness[] {
   const known = [...facts], duplicate = known.findIndex(value => conversationRecordId(value.record) === conversationRecordId(fact.record) && value.semanticItemId === fact.semanticItemId)
-  if (duplicate >= 0) { if (!known[duplicate]!.key && fact.key) known[duplicate] = fact }
+  // Prefer a qualified current revision over its retained counterpart.
+  if (duplicate >= 0) { if (fact.key) known[duplicate] = fact }
   else if (known.length < 2) known.push(fact)
   else if (fact.key && !known.some(value => value.key)) known[1] = fact
   return known
@@ -440,7 +446,7 @@ export function conversationInputAdoptionEdges(records: readonly ConversationInp
       }
     }
   }
-  for (const fact of [...records.flatMap(record => { const value = conversationNativeInputWitness(record); return value ? [value] : [] }), ...(context?.witnesses ?? [])]) {
+  for (const fact of [...(context?.witnesses ?? []), ...records.flatMap(record => { const value = conversationNativeInputWitness(record); return value ? [value] : [] })]) {
     const group = conversationInputWitnessGroup(fact)
     groups.set(group, mergeConversationInputWitness(groups.get(group) ?? [], fact))
   }
@@ -454,7 +460,7 @@ export function conversationInputAdoptionEdges(records: readonly ConversationInp
   const keysByTurn = new Map<string, Set<string>>(), keysByOriginal = new Map<string, Set<string>>()
   for (const [key, facts] of byKey) for (const fact of facts) {
     const targets = [[keysByOriginal, conversationRecordId(fact.record)],
-      ...(fact.turnId === undefined ? [] : [[keysByTurn, conversationInputWitnessTurn(fact.record, fact.turnId)]] as const)] as const
+      ...(fact.turnId === undefined || fact.contentDiffers ? [] : [[keysByTurn, conversationInputWitnessTurn(fact.record, fact.turnId)]] as const)] as const
     for (const [map, id] of targets) {
       const keys = map.get(id) ?? new Set<string>(); keys.add(key); map.set(id, keys)
     }

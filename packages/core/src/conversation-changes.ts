@@ -477,7 +477,9 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
       result = { id, reference, revision: version, order: { kind: 'captured-stream', epoch, firstSequence: integer(order.firstSequence, 1) }, original: { kind: 'captured', item } }
     }
     if (deferredVersions?.get(id) !== version && conversationRevision(result.original.item) !== version) return bad('Original conversation record version changed.')
-    if (result.original.item.conversation?.adoptedInput && !conversationNativeInputWitness(result)?.key) return bad('The native adoption does not belong to this original record.')
+    const provenance = result.original.item.conversation
+    if ((provenance?.adoptedInput || provenance?.inputContentDifference) && !conversationNativeInputWitness(result)?.key)
+      return bad('The native input relationship does not belong to this original record.')
     return result
   })
   const byId = new Map(records.map(record => [record.id, record]))
@@ -487,7 +489,7 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
   if (rawAdoption && (rawAdoption.unconfirmed !== undefined && rawAdoption.unconfirmed !== true || !Array.isArray(rawAdoption.witnesses))) return bad()
   const inputAdoption: import('./conversation-stream.js').ConversationInputAdoptionContext | undefined = rawAdoption ? {
     ...(rawAdoption.unconfirmed ? { unconfirmed: true as const } : {}), witnesses: (rawAdoption.witnesses as unknown[]).map(value => {
-      const w = rpcRecord(value, ['record', 'recordRevision', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'key', 'textMessage', 'messageId'], 'CONTROL_PROTOCOL_ERROR'), record = itemRef(w.record, ref, accepted), key = w.key === undefined ? undefined : validateAgentPromptInputKey(w.key), semanticItemId = text(w.semanticItemId), recordRevision = revision(w.recordRevision)
+      const w = rpcRecord(value, ['record', 'recordRevision', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'key', 'textMessage', 'messageId', 'contentDiffers'], 'CONTROL_PROTOCOL_ERROR'), record = itemRef(w.record, ref, accepted), key = w.key === undefined ? undefined : validateAgentPromptInputKey(w.key), semanticItemId = text(w.semanticItemId), recordRevision = revision(w.recordRevision)
       if ([w.turnId, w.queuedSubmissionId, w.textMessage].filter(value => value !== undefined).length !== 1 || w.textMessage !== undefined && w.textMessage !== true) return bad()
       if (record.source.kind !== 'native' || key && key.agentSessionId !== ref.agentSessionId) return bad()
       const textMessage = w.textMessage === true
@@ -496,7 +498,9 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
       const target = clientCorrelation === undefined ? { textMessage: true as const, messageId: text(w.messageId) } : w.queuedSubmissionId === undefined
         ? { turnId: text(w.turnId), clientCorrelation } : { queuedSubmissionId: text(w.queuedSubmissionId, 8192), clientCorrelation }
       if (target.queuedSubmissionId !== undefined && target.queuedSubmissionId !== clientCorrelation) return bad()
-      const fact = { record, recordRevision, semanticItemId, ...target, ...(key ? { key } : {}) }
+      if (w.contentDiffers !== undefined && (w.contentDiffers !== true || !key || target.turnId === undefined)) return bad()
+      const fact = { record, recordRevision, semanticItemId, ...target, ...(key ? { key } : {}),
+        ...(w.contentDiffers === true ? { contentDiffers: true as const } : {}) }
       const local = byId.get(conversationRecordId(record))
       if (local?.revision === recordRevision && !same(conversationNativeInputWitness(local), fact)) return bad('The retained input witness contradicts a local original.')
       return fact

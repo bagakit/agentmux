@@ -23,9 +23,10 @@ export function sessionUserMessageMoteInputKey(message: AgentSessionUserMessage)
 
 function inputConversation(conversation: AgentSessionUserMessage['conversation']): Pick<AgentSessionUserMessage, 'conversation'> {
   if (!conversation) return {}
-  const { sameEvent, nativeInput, adoptedInput } = conversation
-  return sameEvent || nativeInput || adoptedInput ? { conversation: {
-    ...(sameEvent ? { sameEvent } : {}), ...(nativeInput ? { nativeInput } : {}), ...(adoptedInput ? { adoptedInput } : {})
+  const { sameEvent, nativeInput, adoptedInput, inputContentDifference } = conversation
+  return sameEvent || nativeInput || adoptedInput || inputContentDifference ? { conversation: {
+    ...(sameEvent ? { sameEvent } : {}), ...(nativeInput ? { nativeInput } : {}), ...(adoptedInput ? { adoptedInput } : {}),
+    ...(inputContentDifference ? { inputContentDifference } : {})
   } } : {}
 }
 

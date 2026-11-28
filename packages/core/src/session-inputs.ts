@@ -108,6 +108,7 @@ export function projectSessionInputs(input: {
     if (!adoption.ambiguous.has(key) && !adoption.unconfirmedKeys.has(key) && candidates.length === 1 && candidate?.key) {
       const id = conversationRecordId(candidate.record)
       addKey(id, key)
+      if (candidate.contentDiffers) continue
       admittedRecords.add(id)
       const original = originals.get(id)?.original
       if (original?.kind === 'native' && original.item.conversation?.nativeInput?.userMessageRecordId !== undefined) {
@@ -153,7 +154,9 @@ export function projectSessionInputs(input: {
       ))) authors.push(author)
       if (authors.length > 1) break
     }
-    return { id: value.id, ...(value.nativeAdmitted ? { nativeAdmitted: true as const } : {}), primary: value.messages.find(message => message.source.kind === 'native') ?? value.messages[0] ?? null,
+    const hasDifference = value.messages.some(message => message.conversation?.inputContentDifference)
+    const primary = value.messages.find(message => message.source.kind === (hasDifference ? 'captured' : 'native')) ?? value.messages[0] ?? null
+    return { id: value.id, ...(value.nativeAdmitted ? { nativeAdmitted: true as const } : {}), primary,
       messages: value.messages, mailbox: value.mailbox, author: authors.length === 1 ? authors[0]! : { kind: 'unknown' as const } }
   })
 }

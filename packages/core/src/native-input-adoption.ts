@@ -24,7 +24,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal,
   readTextClaim?: ReadTextMessageClaim): Promise<AgentSessionHistoryItem> {
   const native = item.conversation?.nativeInput
-  const { adoptedInput: _untrusted, ...conversation } = item.conversation ?? {}
+  const { adoptedInput: _untrusted, inputContentDifference: _untrustedDifference, ...conversation } = item.conversation ?? {}
   if (native?.textMessage) delete conversation.nativeInput
   // A previously projected user-observation link is qualified again against this read's claim.
   if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
@@ -32,7 +32,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   const text = item.kind === 'user-message' && item.contentParts[0]?.kind === 'text' ? item.contentParts[0].text : undefined
   const frame = readTextClaim && text !== undefined ? parseAgentMuxMessagePrefix(text) : undefined
   const channelMid = readTextClaim && text !== undefined ? channelInputMessageId(text) : undefined
-  const messageId = frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : channelMid
+  const messageId = channelMid ?? (frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : undefined)
   if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim) {
     let claim: TextMessageClaim | null
     try { claim = await readTextClaim(messageId, text) }
@@ -68,11 +68,6 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
         nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
           ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key } } }
     }
-    // Edited or unrelated text cannot borrow an earlier admission.
-    if (intent?.textInputSource && !native?.images?.length) {
-      const { nativeInput: _alternate, ...remaining } = conversation
-      return { ...original, conversation: remaining }
-    }
   }
   if (!native || native.textMessage) return original
   const key = nativeInputCorrelationKey(native.clientCorrelation)
@@ -89,12 +84,6 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     signal?.throwIfAborted()
     const record = await readClaim(key), claim = record?.admission, intent = claim?.intent, plan = claim?.transport === 'native' ? claim.native.plan : undefined
     signal?.throwIfAborted()
-    // Identified text contributes through its original user record. Separate
-    // native image evidence can still qualify the matching attachment bytes.
-    if (intent?.textInputSource && !native.images?.length) {
-      const { nativeInput: _alternate, ...remaining } = conversation
-      return { ...original, conversation: remaining }
-    }
     if (!record || !claim || !intent || !plan || record.agentSessionId !== ref.agentSessionId || record.run.runId !== key.expectedRun.runId ||
         !isDeepStrictEqual(claim.inputKey, key) || !isDeepStrictEqual(intent.run, key.expectedRun) || !isDeepStrictEqual(intent.plan, plan) ||
         plan.clientCorrelation !== native.clientCorrelation || plan.sourceId !== nativeInputSourceId(source) ||
@@ -111,6 +100,26 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     const completeImages = sameInputImages(intent.message, recordedImages, claim.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)
     const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
       item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
+    // Authored messages from a non-editable native dispatch retain their
+    // reading identity even when this original differs from the submitted body.
+    const directSessionInput = target?.kind === 'session-conversation' && isDeepStrictEqual(target.expectedRun, key.expectedRun) &&
+      intent.execution === 'immediate' && plan.expectedTurnId === undefined
+    const defaultCondition = target?.kind === 'exact-condition' &&
+      isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) && (intent.execution ?? 'default') === 'default' && plan.expectedTurnId === undefined
+    const authored = intent.message
+    const authoredInput = authored?.authorHuman === true || !!authored?.authorAgentSessionId || !!authored?.authorExternal
+    const contentDiffers = !completeImages || text !== undefined && text !== intent.prompt
+    if (contentDiffers && !claim.notApplied && !queued && item.kind === 'user-message' && !item.questionAnswers?.length && plan.operation === 'start-or-steer' &&
+        authoredInput && !authored?.questionReply && !authored?.a2aNotificationId && !authored?.declaredTrigger && !claim.futureIntent &&
+        (addressed || directSessionInput || key.kind === 'message' && defaultCondition)) {
+      return { ...original, conversation: { ...conversation, inputContentDifference: key } }
+    }
+    // Identified text contributes through its original user record. Separate
+    // native image evidence can still qualify the matching attachment bytes.
+    if (intent.textInputSource && !native.images?.length) {
+      const { nativeInput: _alternate, ...remaining } = conversation
+      return { ...original, conversation: remaining }
+    }
     const nativeImage = item.kind === 'user-message' && item.contentParts.some(part => part.kind === 'resource' &&
       (part.resourceType === 'image' || part.content?.kind === 'resource'))
     if ((expectedImages.length || recordedImages.length || nativeImage) && !frozenContent) return unconfirmed()
@@ -118,12 +127,9 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     // receipt. Retained peer metadata never substitutes for the frozen input body.
     if (queued && (plan.operation !== 'start-or-steer' || plan.interactionQueue !== true || plan.expectedTurnId !== undefined ||
         claim.native.outcome === 'admitted' || !frozenContent)) return unconfirmed()
-    const defaultInput = (key.kind === 'message' || questionReply && isDeepStrictEqual(questionReply.source, source)) &&
-      target?.kind === 'exact-condition' && isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) &&
-      (intent.execution ?? 'default') === 'default' && plan.expectedTurnId === undefined &&
+    const defaultInput = defaultCondition && (key.kind === 'message' || questionReply && isDeepStrictEqual(questionReply.source, source)) &&
       (plan.operation === 'start-or-steer' || questionReply && plan.operation === 'queue-idle' && frozenContent)
-    const sessionInput = target?.kind === 'session-conversation' && isDeepStrictEqual(target.expectedRun, key.expectedRun) &&
-      intent.execution === 'immediate' && plan.expectedTurnId === undefined && (plan.operation === 'start-or-steer' ||
+    const sessionInput = directSessionInput && (plan.operation === 'start-or-steer' ||
         observation && native.userMessageRecordId !== undefined && plan.operation === 'queue-idle')
     // Native queue entries can be edited by their original user. Correlation alone
     // cannot turn that edited content back into the frozen platform notification.

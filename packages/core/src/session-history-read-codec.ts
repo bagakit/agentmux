@@ -252,7 +252,7 @@ export function parseUserMessageHistoryPage(value: unknown, input: AgentSessionH
         if (input.source !== 'captured' || message.publicContent !== 'confirmed' || key.agentSessionId !== message.agentSessionId || !sameOriginal(key, message.inputRef)) return bad()
       }
       if (message.conversation !== undefined) {
-        const original = rpcRecord(message.conversation, ['sameEvent', 'nativeInput', 'adoptedInput'], 'CONTROL_PROTOCOL_ERROR')
+        const original = rpcRecord(message.conversation, ['sameEvent', 'nativeInput', 'adoptedInput', 'inputContentDifference'], 'CONTROL_PROTOCOL_ERROR')
         // Original optional claims remain readable even when the relation matcher cannot use them.
         if (!sameOriginal(parseConversationProvenance(original), original)) return bad()
       }

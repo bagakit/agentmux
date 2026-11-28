@@ -39,12 +39,14 @@ export function parseConversationProvenance(value: unknown): ConversationRecordP
   const images = native?.images
   if (images !== undefined && (!Array.isArray(images) || !images.length)) throw new AgentMuxError('Invalid original input images.', 'INVALID_CONVERSATION_PROVENANCE')
   const adopted = p.adoptedInput === undefined ? undefined : object(p.adoptedInput)
+  const contentDifference = p.inputContentDifference === undefined ? undefined : validateAgentPromptInputKey(p.inputContentDifference)
   const trigger = adopted?.trigger
   if (native && (Object.keys(native).some(key => !['source', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'userMessageRecordId', 'images', 'textMessage', 'messageId'].includes(key)) ||
       [native.turnId, native.queuedSubmissionId, native.textMessage].filter(value => value !== undefined).length !== 1 ||
       (native.textMessage === true ? native.clientCorrelation !== undefined || !adopted : native.textMessage !== undefined || native.messageId !== undefined) ||
       native.userMessageRecordId !== undefined && native.turnId === undefined) ||
       source && Object.keys(source).some(key => !['providerId', 'nativeSessionId'].includes(key)) ||
+      contentDifference && (adopted || !native || native.turnId === undefined || native.userMessageRecordId !== undefined || p.sameEvent !== undefined) ||
       adopted && (Object.keys(adopted).some(key => !['key', 'purpose', 'trigger'].includes(key)) || adopted.purpose !== undefined && adopted.purpose !== 'a2a-notification' ||
         trigger !== undefined && !isAmuxTriggerKind(trigger) || !native)) throw new AgentMuxError('Invalid native input provenance.', 'INVALID_CONVERSATION_PROVENANCE')
   if (p.invocations !== undefined && (!Array.isArray(p.invocations) || p.invocations.length > 4096)) throw new AgentMuxError('Invalid recorded invocation extent.', 'INVALID_CONVERSATION_PROVENANCE')
@@ -60,6 +62,7 @@ export function parseConversationProvenance(value: unknown): ConversationRecordP
     ...(adopted ? { adoptedInput: { key: validateAgentPromptInputKey(adopted.key),
       ...(adopted.purpose === 'a2a-notification' ? { purpose: 'a2a-notification' as const } : {}),
       ...(isAmuxTriggerKind(trigger) ? { trigger } : {}) } } : {}),
+    ...(contentDifference ? { inputContentDifference: contentDifference } : {}),
     ...(nativeScope ? { nativeInvocationScope: { source: nativeScope.source, subject: nativeScope.subject, scope: nativeScope.scope } } : {}),
     ...(p.sameEvent === undefined ? {} : { sameEvent: parseConversationLandmarkRef(p.sameEvent) }),
     ...(p.observes === undefined ? {} : { observes: parseConversationLandmarkRef(p.observes) }),

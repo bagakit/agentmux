@@ -36,7 +36,7 @@ export class ConversationInputWitnessIndex {
       if (!next) continue
       const group = conversationInputWitnessGroup(next), key = conversationInputWitnessKey(next)
       this.groups.set(group, mergeConversationInputWitness(this.group(group), next))
-      if (next.turnId !== undefined) {
+      if (next.turnId !== undefined && !next.contentDiffers) {
         const turn = conversationInputWitnessTurn(next.record, next.turnId), turnGroups = this.turns.get(turn) ?? new Set<string>()
         turnGroups.add(group); this.turns.set(turn, turnGroups)
       }
@@ -44,8 +44,8 @@ export class ConversationInputWitnessIndex {
         const groups = this.keys.get(key) ?? new Set<string>()
         groups.add(group); this.keys.set(key, groups)
       }
-      // Keep the original identity witness; an added qualification is monotonic.
-      if (!prior || !prior.key && next.key) this.records.set(record.id, next)
+      // Retain original identity even when its latest revision has less evidence.
+      if (!prior || next.key) this.records.set(record.id, next)
     }
   }
 
