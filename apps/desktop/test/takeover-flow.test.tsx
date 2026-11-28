@@ -585,12 +585,13 @@ it.each(['left', 'up'] as const)('uses visual Group order after a %s split, sear
   await dom.render(<SessionTakeoverSurface source={source} active onClose={close} />)
   await chooseDestination(f.b.spaceId)
   const placement = dom.container.querySelector<HTMLButtonElement>('button[aria-label="Takeover display location"]')!
-  const details = placement.closest('details')!
+  expect(placement).toBeInstanceOf(HTMLButtonElement)
+  expect(placement.disabled).toBe(false)
   const openLocations = async () => {
     await act(async () => placement.click())
     return document.querySelector<HTMLElement>('.selection-field__menu[aria-label="Takeover display location"]')!
   }
-  await act(async () => { details.open = true; placement.focus() })
+  await act(async () => placement.focus())
   const firstMenu = await openLocations()
   const keyboard = (node: HTMLElement, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })) })
   expect(firstMenu.querySelectorAll('[role="option"]')).toHaveLength(3)

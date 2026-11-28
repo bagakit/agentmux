@@ -152,6 +152,7 @@ describe('agent open --derive', () => {
       await h.open('--derive', 'review', '--from-session', 'original-session', '--operation-id', 'derive-review')
       expect(h.opened[0]).toMatchObject({ requestId: 'derive-review', content: { kind: 'new-agent', executorId: 'codex' }, destination: { spaceId: 'space', zoneId: 'zone', newTab: true } })
       expect(h.opened[0]!.content).toEqual({ kind: 'new-agent', executorId: 'codex',
+        derivedFrom: { agentSessionId: source.agentSessionId, expectedRun: source.run },
         prompt: composeAgentDerivedAction({ instruction: actions.review!.instruction as string },
           { hostId: 'local', agentSessionId: source.agentSessionId, executorId: source.executorId }) })
       await expect(h.openWrong()).rejects.toMatchObject({ code: 'SPACE_RESOURCE_CHANGED' })
