@@ -37,7 +37,9 @@ import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresse
 import { desktopWorkbenchObservationSchema } from '../src/shared/client-observation'
 import { restoreWorkbenchSpaceSelection } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { desktopPresentationCommitted, readGoalReadingPresentation } from '../src/renderer/src/lib/desktop-presentation'
-import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingOpen, usePmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
+import { desktopUserFragments } from '../src/renderer/src/lib/desktop-user-state'
+import { pinPmoTeamsTopicFloating, readPmoTeamsTopicFloatingState, requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingClose,
+  requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingPreview, updateMoteFloatingPreference, usePmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { installNativePopover } from './fixtures/mote-workface'
@@ -790,6 +792,66 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     } finally {
       await act(async () => { release([]); await directoryRead })
     }
+  })
+  async function remountApp() {
+    await act(async () => root.unmount())
+    expect(readPmoTeamsTopicFloatingState()).toBeNull()
+    root = createRoot(container)
+    await act(async () => root.render(createElement(App))); await settle()
+  }
+  const floatingPage = () => document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating] [data-mote-section]')?.dataset.moteSection
+  it('restores a pinned exact member without replaying its entry, and forgets it on explicit Main entry', async () => {
+    vi.spyOn(api.moteDialogue, 'read').mockRejectedValue(new Error('Private role observation unavailable'))
+    const { tab, mote } = await arrangePrimaryInputMote(true)
+    const reference = readPmoTeamsTopicFloatingState()!.reference!
+    expect(reference).toMatchObject({ tabId: tab.id, regionId: 'primary-input-region' })
+    expect(readPmoTeamsTopicFloatingState()!.conversationEntry).toEqual(expect.any(Number))
+    const saved = () => JSON.parse(desktopUserFragments.read('moteFloating')!)
+    expect(saved()).toMatchObject({ open: true, reference, conversationIntent: 'member' })
+    expect(saved()).not.toHaveProperty('conversationEntry')
+    const writes = vi.spyOn(desktopUserFragments, 'write')
+    await remountApp()
+    expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, preview: false, reference, conversationIntent: 'member' })
+    expect(readPmoTeamsTopicFloatingState()!.conversationEntry).toBeUndefined()
+    const input = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating] [data-workbench-region-id="primary-input-region"] [role="textbox"]')!
+    expect(input.textContent).toBe('Primary unsent draft')
+    expect(input.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+    expect(useAppStore.getState().agentComposerDrafts[mote.id]).toBe('Primary unsent draft')
+    expect(writes.mock.calls.filter(([name]) => name === 'moteFloating')).toHaveLength(0)
+    const discussion = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating] [data-surface-mode="discussion"]')!
+    await act(async () => discussion.click())
+    expect(saved().reference).toEqual(reference)
+    expect(saved()).not.toHaveProperty('conversationIntent')
+    expect(writes.mock.calls.filter(([name]) => name === 'moteFloating')).toHaveLength(1)
+    await remountApp()
+    expect(readPmoTeamsTopicFloatingState()?.conversationIntent).toBeUndefined()
+    expect(floatingPage()).toBe('discussion')
+    expect(useAppStore.getState().agentComposerDrafts[mote.id]).toBe('Primary unsent draft')
+  })
+  it('keeps the pinned member below a group, then previews the default dialogue after closing', async () => {
+    const { mote } = await arrangePrimaryInputMote(true)
+    const reference = readPmoTeamsTopicFloatingState()!.reference!
+    const lifecycle = [vi.spyOn(api.sessions, 'launchAgent'), vi.spyOn(api.sessions, 'resume'),
+      vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'submitPrompt')]
+    await act(async () => requestMoteGroupFloatingOpen('private-group', PMO_TEAMS_TOPIC_ID))
+    await remountApp()
+    expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, groupSelection: { groupId: 'private-group' },
+      conversationIntent: 'member', reference })
+    await act(async () => updateMoteFloatingPreference(() => ({ groupSelection: undefined }))); await settle()
+    expect(floatingPage()).toBe('threads')
+    expect(readPmoTeamsTopicFloatingState()!.conversationEntry).toBeUndefined()
+    await act(async () => requestPmoTeamsTopicFloatingClose()); await settle()
+    const closed = desktopUserFragments.read('moteFloating')
+    await act(async () => requestPmoTeamsTopicFloatingPreview()); await settle()
+    expect(readPmoTeamsTopicFloatingState()).toMatchObject({ preview: true, open: false })
+    expect(floatingPage()).toBe('discussion')
+    expect(desktopUserFragments.read('moteFloating')).toBe(closed)
+    await act(async () => pinPmoTeamsTopicFloating()); await settle()
+    expect(floatingPage()).toBe('discussion')
+    expect(JSON.parse(desktopUserFragments.read('moteFloating')!)).not.toHaveProperty('conversationIntent')
+    expect(readPmoTeamsTopicFloatingState()!.conversationEntry).toBeUndefined()
+    expect(useAppStore.getState().agentComposerDrafts[mote.id]).toBe('Primary unsent draft')
+    for (const operation of lifecycle) expect(operation).not.toHaveBeenCalled()
   })
   it.each(['unavailable', 'transferred'] as const)('keeps the existing Mote composer after the original mode switch while a different target is pending and %s', async outcome => {
     const { mote, tab, floating, input: firstInput } = await arrangePrimaryInputMote()
