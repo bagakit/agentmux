@@ -82,14 +82,14 @@ it('synchronously measures actual initial columns before paint, then consumes RO
   expect(activeObservers()).toHaveLength(1)
   physicalWidth = 17 // Later observer contentRect, rather than another live geometry read, owns this width.
   await act(async () => { for (const observer of activeObservers()) deliver(observer, 1000.5) })
-  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 1000.5, padding: 8, gap: 3, cardGap: 5 })
+  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 1000.5, padding: 8, gap: 3, cardGap: 5, replyLines: 2 })
   expect(groups().dataset.focusCardSlots).toBe('5')
   await resize(363.5) // Content box excludes the observer's deliberately wider scroll-bar border box.
   expect(groups().dataset.focusCardSlots).toBe('1')
   expect(compute.mock.calls.at(-1)![1].width).toBe(363.5)
   style.textContent = '.focus-project-lanes__groups { padding-left: 10px; padding-right: 12px; column-gap: 7px } .focus-context-group__cards { column-gap: 9px }'
   await resize(500.25)
-  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 500.25, padding: 22, gap: 7, cardGap: 9 })
+  expect(compute.mock.calls.at(-1)![1]).toEqual({ width: 500.25, padding: 22, gap: 7, cardGap: 9, replyLines: 2 })
   compute.mockClear(); const slots = groups().dataset.focusCardSlots, styles = styleReads.length
   await resize(0); await resize(500.25)
   expect(compute).not.toHaveBeenCalled(); expect(groups().dataset.focusCardSlots).toBe(slots)

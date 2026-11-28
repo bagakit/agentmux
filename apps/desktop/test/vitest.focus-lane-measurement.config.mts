@@ -16,12 +16,14 @@ export default defineConfig({
     const effective = code, mutant = process.env.AGENTMUX_LANE_MEASUREMENT_MUTANT
     const replace = (from: string, to: string) => { assert.equal(code.split(from).length - 1, 1, 'Unique actual lane measurement inverse'); code = code.replace(from, to) }
     if (mutant) {
-      if (mutant === 'no-initial-measure') {
+      if (mutant === 'ignore-late-grid') {
+        replace('waitForLaneGrid.current = start', 'waitForLaneGrid.current = null')
+      } else if (mutant === 'no-initial-measure') {
         replace('    measure([], observer)', '')
       } else if (mutant === 'ignore-ro-content') {
         replace('entries.find(entry => entry.target === rows)?.contentRect.width ?? rows.clientWidth', 'rows.clientWidth')
       } else if (mutant === 'queued-hidden') {
-        replace('return () => { active = false; observer.disconnect() }', 'return () => observer.disconnect()')
+        replace('return () => { active = false; waitForLaneGrid.current = null; observer?.disconnect() }', 'return () => { waitForLaneGrid.current = null; observer?.disconnect() }')
       } else if (mutant === 'zero-overwrite') {
         replace('      if (width <= 0) { setLaneMetrics(current => current.measured ? current : { ...current, measured: true }); return }', '')
       } else if (mutant === 'inactive-observer') {
