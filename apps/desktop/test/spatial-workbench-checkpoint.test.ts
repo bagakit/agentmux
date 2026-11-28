@@ -180,3 +180,71 @@ it('checkpoint without an original owner rejects only saving and retains healthy
   expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
+
+it.each(['owner', 'pending', 'workbench', 'local-storage'] as const)(
+  'keeps unconfirmed work when a late save reply is overtaken by %s', async change => {
+    await initialize()
+    const original = 'Original workbench save failed'
+    if (change !== 'local-storage') store.getState().reportWorkbenchSaveFailure(new Error(original))
+    const waiting = deferred(), release = deferred(), writing = deferred(), finish = deferred()
+    vi.mocked(api.ui.requestStorageFlush).mockImplementation(async options => {
+      if (!options?.includeFileViewReading) return
+      waiting.resolve()
+      await release.promise
+    })
+    const retry = store.getState().retryWorkbenchSave()
+    await Promise.race([waiting.promise, retry.then(() => { throw Error(store.getState().workbenchSaveWarning ?? 'Missing save request') })])
+    try {
+      if (change === 'owner') await initialize()
+      else if (change === 'pending') {
+        vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+          writing.resolve()
+          await finish.promise
+          return owner.commit(input)
+        })
+        addWorkface('later-pending')
+        await writing.promise
+      } else store.getState().reportWorkbenchSaveFailure(new Error('Later save failed'), change)
+      release.resolve()
+      await retry
+      if (change === 'owner' || change === 'pending') expect(store.getState().workbenchSaveWarning).toBe(original)
+      else {
+        expect(store.getState().workbenchSaveWarning).toBe('Later save failed')
+        expect(store.getState().workbenchSaveWarningOwner).toBe(change)
+      }
+    } finally { release.resolve(); finish.resolve() }
+    if (change === 'pending') {
+      await store.getState().retryWorkbenchSave()
+      await expectDurableWorkface('later-pending')
+      expect(store.getState().workbenchSaveWarning).toBeNull()
+    }
+    expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
+it.each(['workbench', 'local-storage', 'retry', 'direct'] as const)(
+  'keeps the current save result when an earlier Main request rejects after %s', async change => {
+    await initialize()
+    const waiting = deferred(), release = deferred(), earlier = new Error('Earlier write failed')
+    let blocked = true
+    vi.mocked(api.ui.requestStorageFlush).mockImplementation(async options => {
+      if (!options?.includeFileViewReading || !blocked) return
+      waiting.resolve()
+      await release.promise
+      throw earlier
+    })
+    const { prepareRendererUpdate } = await import('../src/renderer/src/store')
+    const result = (change === 'direct' ? prepareRendererUpdate() : store.getState().retryWorkbenchSave())
+      .then(() => undefined, error => error)
+    await waiting.promise
+    try {
+      blocked = false
+      if (change === 'retry') await store.getState().retryWorkbenchSave()
+      else store.getState().reportWorkbenchSaveFailure(new Error('Later write failed'), change === 'direct' ? 'local-storage' : change)
+    } finally { release.resolve() }
+    expect(await result).toBe(change === 'direct' ? earlier : undefined)
+    expect(store.getState().workbenchSaveWarning).toBe(change === 'retry' ? null : 'Later write failed')
+    expect(store.getState().workbenchSaveWarningOwner).toBe(change === 'retry' ? null : change === 'direct' ? 'local-storage' : change)
+    expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
