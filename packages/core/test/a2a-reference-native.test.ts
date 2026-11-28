@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import assert from 'node:assert/strict'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 const factsPath = process.env.AGENTMUX_TEST_REFERENCE_FACTS
 const cliEntry = process.env.AGENTMUX_TEST_REFERENCE_CLI
@@ -28,8 +29,8 @@ async function proof(value: unknown) {
 function referenceBridge(wire: string): string {
   const reading = parseAgentMuxMessagePrefix(wire)
   expect(reading?.kind).toBe('references'); expect(reading?.body).toBe('')
-  expect(reading?.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting (see message --skill).')
-  expect(reading?.reminder?.text).toContain('Report results or blockers for work you accept.')
+  expect(reading?.reminder?.text).toContain('Read needed originals one at a time by exact MID with amux message read before acting (see message --skill).')
+  expect(reading?.reminder?.text).toContain('Report as agreed. Raise blockers promptly.')
   return reading!.reminder!.text
 }
 async function connection(endpoint: string, token: string) {
@@ -48,7 +49,9 @@ async function connection(endpoint: string, token: string) {
 async function fixture(lostAcknowledgement = false) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'ar-'))), runtime = join(root, 'r'), state = join(root, 's')
   await mkdir(runtime); await mkdir(state)
-  const env = objectCliEnvironment(root, { AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state })
+  const env = Object.fromEntries(Object.entries(objectCliEnvironment(root, {
+    AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state
+  })).filter((entry): entry is [string, string] => entry[1] !== undefined))
   for (const key of Object.keys(process.env)) if (/^(?:AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, undefined)
   for (const [key, value] of Object.entries(env)) if (/^(?:AGENTMUX_|CTXMUX_)/u.test(key)) vi.stubEnv(key, value)
   if (cliEntry) vi.stubEnv('AGENTMUX_TEST_OBJECT_CLI', cliEntry)
@@ -219,6 +222,7 @@ describe('A2A references through actual private Runtime and public CLI', () => {
     const before = await h.client.statusAgent('recipient')
     await h.client.writeAgent({ agentSessionId: 'recipient', expectedRun: h.session.run, source: 'user', data: 'Original manual input remains usable\r' })
     const after = await h.client.statusAgent('recipient')
+    assert(before.run.acceptedInputBytes !== null)
     expect(after.run.runId).toBe(before.run.runId); expect(after.run.pid).toBe(before.run.pid); expect(after.run.acceptedInputBytes).toBeGreaterThan(before.run.acceptedInputBytes)
     expect(await eventually(() => readFile(join(h.root, 'recipient-terminal.bytes'), 'utf8').catch(() => ''), value => value.includes('Original manual input remains usable'))).toContain('Original manual input remains usable')
   }, 45_000)
@@ -299,6 +303,7 @@ describe('A2A references through actual private Runtime and public CLI', () => {
     const written = await eventually(() => readFile(join(h.root, 'recipient-terminal.bytes'), 'utf8').catch(() => ''), value => value.includes(mergedResult.notification.wire))
     for (const result of [singleResult, mergedResult]) expect(written.split(result.notification.wire)).toHaveLength(2)
     const accepted = await h.client.statusAgent('recipient')
+    assert(before.run.acceptedInputBytes !== null)
     expect(accepted.run.acceptedInputBytes).toBeGreaterThan(before.run.acceptedInputBytes)
     expect((await h.humanCli(singleArgs)).code).toBe(0); expect((await h.humanCli(batchArgs)).code).toBe(0)
     expect((await h.client.statusAgent('recipient')).run.acceptedInputBytes).toBe(accepted.run.acceptedInputBytes)

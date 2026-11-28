@@ -20,7 +20,7 @@ it('budgets whole optional sources against escaped final wire including all omis
     { text: 'First original source: ' + '甲'.repeat(9000), omittedText: 'Read original /first.md; not loaded.' },
     { text: 'Second original source: ' + '<&>'.repeat(8000), omittedText: 'Read original /second.md; not loaded.' },
     { text: 'Small original source: complete.', omittedText: 'Read original /small.md; not loaded.' }
-  ]
+  ] as const
   const result = composeAgentLaunchPrompt(NASTY_USER, true, 'Required identity and authority.', optional)
   expect(result.systemContext).toContain(optional[0].text)
   expect(result.systemContext).toContain(optional[1].omittedText)
@@ -98,6 +98,7 @@ describe('启动提示路径经同一出口', () => {
     expect(out).toContain('AgentMux runtime guide:')
     expect(out).toContain('read space --skill')
     expect(out).toContain('"$AGENTMUX_CLI" --skill')
+    expect(out).toContain('Read message --skill first. Keep the original body, operation ID and MID on retries.')
     // 用户原文作为独立一段、逐字节保留在信封之外。
     expect(out.endsWith(`</amux>\n\n${NASTY_USER}`)).toBe(true)
     expect(composed.systemContext?.startsWith('The user request follows.\n\nAgentMux runtime guide:')).toBe(true)

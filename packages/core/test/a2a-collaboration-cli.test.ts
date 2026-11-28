@@ -28,6 +28,20 @@ it(`fresh compiled CLI consumes ${scope} through the compiled public owner and o
     return JSON.parse(result.stdout).result
   }
   if (scope === 'discovery') {
+    const offline = objectCliEnvironment(h.root, { AGENTMUX_RPC_ENDPOINT: 'unix://' + join(h.root, 'unused-guide.sock') })
+    const skill = await runCompiledObjectCli(['message', '--skill'], offline)
+    expect(skill.code, skill.stdout + skill.stderr).toBe(0)
+    expect(skill.stdout).toContain("Follow the delegation's requested reporting points.")
+    expect(skill.stdout).toMatch(/Without an agreed check-in, keep routine\s+progress local and send one handoff when ready\./u)
+    expect(skill.stdout).toMatch(/Fold routine results from the\s+same batch into the next useful report\./u)
+    expect(skill.stdout).toMatch(/Report blockers, time-sensitive corrections and changes\s+that affect the recipient's next decision promptly\./u)
+    expect(skill.stdout).toMatch(/select the MIDs needed for your task and read them one at a time\. Reuse a body you\s+already read for the same MID\./u)
+    expect(skill.stdout).toContain('For a new ordinary send or reply, prefer omitting `--message-id` and `--operation-id`.')
+    expect(skill.stdout).toContain('message read --operation-id OP')
+    const sendHelp = await runCompiledObjectCli(['agent', 'send', '--help'], offline)
+    expect(sendHelp.code, sendHelp.stdout + sendHelp.stderr).toBe(0)
+    expect(sendHelp.stdout).toContain('For a new ordinary send or reply, prefer omitting --message-id and --operation-id.')
+    expect(sendHelp.stdout).toContain('Use the original IDs to inspect or retry the same send.')
     const first = await cli(['agent', 'ls', '--executor', 'codex', '--limit', '1'])
     const second = await cli(['agent', 'ls', '--executor', 'codex', '--limit', '1', '--cursor', first.nextCursor])
     const third = await cli(['agent', 'ls', '--executor', 'codex', '--limit', '1', '--cursor', second.nextCursor])
