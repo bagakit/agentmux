@@ -63,11 +63,14 @@ it('shows the original window in both Space and the selected Focus slot', async 
 
     await act(() => { moving = placeWorkbenchWindow(target, { destination, window: identity }) })
     await act(async () => moving)
+    const returnAction = button('focus', 'Return to original view')!
+    returnAction.focus()
     const descriptor = { ...identity, target, presentation: 'unknown' as const, bounds: null, focused: null }
     await act(() => {
       releaseDocument()
       observeWorkbenchNativeVisibility([{ ...descriptor, documentGeneration: null }])
     })
+    expect(document.activeElement).toBe(returnAction)
     expect(container.querySelector('#notice-focus [role="status"]')?.textContent).toContain('unconfirmed')
     expect(button('focus', 'Show window')?.classList.contains('primary-button')).toBe(true)
     expect(button('focus', 'Return to original view')).toBeDefined()
@@ -86,10 +89,22 @@ it('shows the original window in both Space and the selected Focus slot', async 
     expect(button('focus', 'Return to original view')).toBeUndefined()
     const recover = button('focus', 'Recover original window')!
     expect(recover.classList.contains('primary-button')).toBe(true)
+    expect(document.activeElement).toBe(recover)
     await act(async () => { recover.click() })
     expect(call).toHaveBeenCalledWith('app.window.open', expect.objectContaining({ target }))
     expect(destination.querySelector('input')).toBe(input)
     expect(input.value).toBe('Original draft')
+
+    await act(() => { moving = placeWorkbenchWindow(target, { destination, window: identity }) })
+    await act(async () => moving)
+    button('focus', 'Show window')!.focus()
+    input.focus()
+    await act(() => {
+      observeWorkbenchNativeVisibility([descriptor])
+      observeWorkbenchNativeVisibility([{ ...descriptor, documentGeneration: 'replacement' }])
+    })
+    expect(button('focus', 'Recover original window')?.classList.contains('primary-button')).toBe(true)
+    expect(document.activeElement).toBe(input)
     await act(() => { moving = placeWorkbenchWindow(target, null) })
     await act(async () => moving)
   } finally {
