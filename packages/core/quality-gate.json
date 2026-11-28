@@ -17,7 +17,8 @@
     "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts",
     "conversation-opening-under-load": "packages/core/test/conversation-independent-opening.test.ts",
     "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts",
-    "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts"
+    "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
+    "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts"
   },
   "coverage": {
     "performance": [
@@ -28,7 +29,8 @@
       "mesh-domain-independent-reads",
       "independent-live-conversation",
       "conversation-opening-under-load",
-      "native-mesh-space-directory"
+      "native-mesh-space-directory",
+      "cold-startup-predecessor-recheck"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -36,16 +38,19 @@
       "mesh-domain-adoption-and-recovery",
       "independent-live-conversation",
       "conversation-opening-under-load",
-      "signing-owner-continuity"
+      "signing-owner-continuity",
+      "cold-startup-same-native-turn",
+      "cold-startup-predecessor-recheck"
     ],
     "disk": [
       "persistent-write-cost",
-      "mesh-domain-adoption-and-recovery"
+      "mesh-domain-adoption-and-recovery",
+      "cold-startup-predecessor-recheck"
     ],
     "memory": [
       "reader-release",
       "independent-live-conversation"
     ]
   },
-  "revision": "6538709a9563667139868af62ea63581d35a08bf450f75ab69f824d1a4cc3353"
+  "revision": "691f9df83edb022e5efa7574f0ff8fc31fcba984461adc458582a3c433c233b2"
 }

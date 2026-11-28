@@ -79,19 +79,30 @@ export async function performAgentContinuity(
     const { nativePromptPredecessor: _liveInputCut, ...source } = await ports.providers.providerNativeContext(session, previousRun)
     return source
   }
-  const observeIdlePredecessor = async (basis: NonNullable<typeof retainedIdleBasis>, session: AgentMuxStoredAgentSession) => {
+  const observeIdlePredecessor = async (basis: NonNullable<typeof retainedIdleBasis>, session: AgentMuxStoredAgentSession): Promise<
+    { kind: 'confirmed'; evidence: AgentPromptExecutionEvidence } | { kind: 'expired' | 'ineligible' | 'unverified' }
+  > => {
+    clearFailure()
+    if (!Number.isSafeInteger(basis.observedAt) || basis.observedAt < 0 || basis.observedAt > Date.now()) return { kind: 'ineligible' }
+    const expired = () => Date.now() - basis.observedAt > policy.confirmedIdleWindowMs
+    if (expired()) return { kind: 'expired' }
+    const provider = ports.providers.providers.get(basis.nativeHandle.providerId)
+    if (!provider.readPromptExecutionEvidence) return { kind: 'ineligible' }
+    let observed: AgentPromptExecutionEvidence | null = null
     try {
-      const provider = ports.providers.providers.get(basis.nativeHandle.providerId)
-      const observed = await provider.readPromptExecutionEvidence?.({
+      observed = await provider.readPromptExecutionEvidence({
         ...await recoveryNativeContext(session, retainedRun), nativeHandle: basis.nativeHandle, requireCompleteNativeSnapshot: true, signal
       })
-      return observed?.nativeTurnId === basis.nativeTurnId && observed.state === 'ended' &&
-        observed.endReason === 'completed' && observed.observedAt === basis.observedAt ? observed : undefined
     } catch (error) {
       recordFailure(error)
     } finally {
       signal.throwIfAborted()
     }
+    if (expired()) { clearFailure(); return { kind: 'expired' } }
+    if (!observed) return { kind: 'unverified' }
+    return observed.nativeTurnId === basis.nativeTurnId && observed.state === 'ended' &&
+      observed.endReason === 'completed' && observed.observedAt === basis.observedAt
+      ? { kind: 'confirmed', evidence: observed } : { kind: 'ineligible' }
   }
   const status = (runId: string) => input.trigger === 'startup'
     ? ports.runtime.kernel.status(runId, supervisor.startupStatusSignal())
@@ -611,10 +622,30 @@ export async function performAgentContinuity(
       evidence: { kind: 'provider-native', providerId: canonical.providerId, nativeSessionId: canonical.nativeHandle!.sessionId,
         previousRun: receipt.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence } }, receipt.reason)
   }
-  const pending = (reason: import('./continuity-contract.js').AgentMuxContinuityPendingReason,
-    evidence: import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence, nextActionAt?: number) => record({
+  const pendingResult = (reason: import('./continuity-contract.js').AgentMuxContinuityPendingReason,
+    evidence: AgentMuxAgentContinuityRunEvidence, nextActionAt?: number): Extract<AgentMuxAgentContinuityResult, { kind: 'pending' }> => ({
       kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun }, reason, evidence,
       ...(nextActionAt === undefined ? {} : { nextActionAt }) })
+  const pending = (...args: Parameters<typeof pendingResult>) => record(pendingResult(...args))
+  const parkIdlePredecessor = (kind: 'expired' | 'ineligible' | 'unverified', evidence: AgentMuxAgentContinuityRunEvidence) => {
+    // This backend has not attempted a Start. Only preflight facts belong to the discarded preparation.
+    if (isAutomaticStartupBackend(receipt) && !receipt.intentOperationId) {
+      delete receipt.previousInput
+      delete receipt.interruption
+      delete receipt.interruptedWorking
+      delete receipt.recoveryInputs
+    }
+    if (kind !== 'unverified') return pending(kind === 'expired' ? 'idle-window-expired' : 'idle-unknown', evidence)
+    const queued = startupObservation?.receipt
+    if (queued?.reason === 'provider-unverified' && queued.evidence.kind === evidence.kind &&
+        queued.error === receipt.error && queued.errorCode === receipt.errorCode &&
+        isDeepStrictEqual(queued.storageCapacity, receipt.storageCapacity)) {
+      return { ...pendingResult('provider-unverified', queued.evidence), continuity: structuredClone(queued) }
+    }
+    if (!queued && prior) receipt.rechecks++
+    const next = !queued && receipt.rechecks < policy.recheckMaxAttempts ? Date.now() + policy.recheckIntervalMs : undefined
+    return pending('provider-unverified', evidence, next)
+  }
   if (current && !sameRun(current.run, input.expectedRun)) {
     if (prior?.newRun && sameRun(prior.newRun, current.run) && prior.kind === 'resumed') {
       await lifecycle.settleContinuityMessageInput(receipt, { outcome: 'launch-carried', run: current.run })
@@ -727,13 +758,13 @@ export async function performAgentContinuity(
       endedInputBytes = run?.acceptedInputBytes
       const basis = startupIdlePredecessor(current, endedInputBytes)
       if (basis) {
-        confirmedCompletion = await observeIdlePredecessor(basis, current)
-        resumedIdleAt = confirmedCompletion?.observedAt
-        if (resumedIdleAt !== undefined) {
-          retainedIdleBasis = basis
-          admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
-            admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt })
-        }
+        const observed = await observeIdlePredecessor(basis, current)
+        if (observed.kind !== 'confirmed') return parkIdlePredecessor(observed.kind, evidence)
+        confirmedCompletion = observed.evidence
+        resumedIdleAt = basis.observedAt
+        retainedIdleBasis = basis
+        admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
+          admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt })
       }
     }
     if (admission?.kind === 'pending') return pending(admission.reason, evidence, admission.nextActionAt)
@@ -962,11 +993,8 @@ export async function performAgentContinuity(
     signal.throwIfAborted()
     ports.connection.assertConnectionEpoch(epoch)
     if (retainedIdleBasis && current) {
-      const originalTime = (await observeIdlePredecessor(retainedIdleBasis, current))?.observedAt
-      if (originalTime === undefined || Date.now() - originalTime > policy.confirmedIdleWindowMs) {
-        retainedIdleBasis = undefined
-        return pending(originalTime === undefined ? 'idle-unknown' : 'idle-window-expired', evidence)
-      }
+      const observed = await observeIdlePredecessor(retainedIdleBasis, current)
+      if (observed.kind !== 'confirmed') return parkIdlePredecessor(observed.kind, evidence)
     }
     receipt.kind = 'starting'; receipt.reason = admission?.kind === 'resume' ? admission.reason : 'explicit-request'; receipt.evidence = evidence
     // An explicit re-entry may continue its own unfinished manual request after
