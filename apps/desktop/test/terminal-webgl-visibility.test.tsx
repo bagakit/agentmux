@@ -213,10 +213,10 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-async function render(visible: boolean, observation: Pick<Parameters<typeof TerminalView>[0], 'onObservationRefresh' | 'onRefreshSession'> = {}) {
+async function render(visible: boolean, overrides: Pick<Parameters<typeof TerminalView>[0], 'onObservationRefresh' | 'onRefreshSession' | 'fontSize'> = {}) {
   await act(async () => {
     root!.render(<WorkbenchPresentationContext.Provider value={{ active: visible, retainedRegionId: null, reference, surface: 'space' }}>
-      <TerminalView session={session} themeId="graphite" interactiveResize={false} visible={visible} autoFocus={false} linkOrigin={linkOrigin} {...observation} />
+      <TerminalView session={session} themeId="graphite" interactiveResize={false} visible={visible} autoFocus={false} linkOrigin={linkOrigin} {...overrides} />
     </WorkbenchPresentationContext.Provider>)
   })
   await act(async () => {
@@ -945,6 +945,44 @@ it.each(['reading', 'latest', 'later wheel', 'later pointer', 'later key', 'late
   }finally{marker?.dispose();await act(async()=>root!.unmount());root=null;schedule.mockRestore();cancel.mockRestore();frameElement.remove()}
 })
 
+
+it('[terminal-font-refit] refits the same attached terminal when only its font changes', async () => {
+  fixture.realViewport = true
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 480))
+  const frame = () => act(async () => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())))
+  try {
+    await render(true, { fontSize: 12 })
+    await act(async () => vi.waitFor(() => expect(rendererPerformance.snapshot().terminals[0]?.liveReady).toBe(true)))
+    await frame()
+    const terminal = fixture.terminals[0]!
+    expect(terminal.options).toMatchObject({ fontSize: 12 })
+    expect(fixture.resize).toHaveBeenCalledWith('attachment-retained', 80, 24)
+    await hiddenOutput('retained', 7)
+
+    // Only the cell metrics change. The same-size render must not schedule another PTY change.
+    for (const [fontSize, cols, rows, changed] of [
+      [16, 60, 18, true], [16, 60, 18, false], [22, 44, 13, true], [12, 80, 24, true]
+    ] as const) {
+      fixture.resize.mockClear()
+      fixture.grid = { cols, rows }
+      await render(true, { fontSize })
+      await frame()
+      expect(fixture.terminals).toHaveLength(1)
+      expect(fixture.terminals[0]).toBe(terminal)
+      expect(terminal.options).toMatchObject({ fontSize })
+      expect([terminal.cols, terminal.rows]).toEqual([cols, rows])
+      if (changed) expect(fixture.resize).toHaveBeenCalledExactlyOnceWith('attachment-retained', cols, rows)
+      else expect(fixture.resize).not.toHaveBeenCalled()
+      expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe('before retained')
+    }
+    expect(terminal.completed.join('')).toBe('before retained')
+    expect(fixture.attach).toHaveBeenCalledExactlyOnceWith(session.control, 0)
+    expect(fixture.detach).not.toHaveBeenCalled()
+    expect(terminal.dispose).not.toHaveBeenCalled()
+    await act(async () => terminal.userInput('still connected'))
+    expect(fixture.write).toHaveBeenCalledExactlyOnceWith(session.control, 'still connected', 'user', expect.anything())
+  } finally { bounds.mockRestore() }
+})
 
 it.each(['combined grid', 'column reflow', 'column continuation', 'narrow continuation', 'wide continuation', 'wide padding chain', 'first-frame continuation', 'first-frame narrow continuation', 'missing marker', 'later wheel', 'latest'])('preserves the original reading through a settled document fit: %s', async mode => {
   fixture.realViewport = true
