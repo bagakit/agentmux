@@ -34,6 +34,7 @@ import { createOpenCodeProvider } from './opencode.js'
 import { createPiProvider } from './pi.js'
 import { withManagedAcp } from './managed-acp.js'
 import { dshAcp, dshProvider } from '@agentmux/providers/dsh/provider'
+import { fxAcp, fxProvider } from '@agentmux/providers/fx/provider'
 import { kiroAcp, kiroProvider } from '@agentmux/providers/kiro/provider'
 import { ompAcp, ompProvider } from '@agentmux/providers/omp/provider'
 import { traexProvider } from '@agentmux/providers/traex/provider'
@@ -124,6 +125,7 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
     defineAgentProvider({ ...copilot, catalog: catalog(copilot.catalog) }),
     createOpenCodeProvider(defineAgentProvider),
     defineAgentProvider(withManagedAcp({ ...dshProvider, catalog: catalog(dshProvider.catalog) }, dshAcp)),
+    defineAgentProvider(withManagedAcp({ ...fxProvider, catalog: catalog(fxProvider.catalog) }, fxAcp)),
     defineAgentProvider(withManagedAcp({ ...kiroProvider, catalog: catalog(kiroProvider.catalog) }, kiroAcp)),
     defineAgentProvider(withManagedAcp({ ...ompProvider, catalog: catalog(ompProvider.catalog) }, {
       ...ompAcp, ownerEntry: new URL('./omp-acp-owner.js', import.meta.url)

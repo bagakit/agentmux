@@ -26,6 +26,7 @@ export const BUILT_IN_AGENT_PROVIDER_IDS = [
   'copilot',
   'opencode',
   'dsh',
+  'fx',
   'kiro',
   'omp'
 ] as const
@@ -66,6 +67,7 @@ export const BUILT_IN_AGENT_LABELS = {
   copilot: 'Copilot',
   opencode: 'OpenCode',
   dsh: 'DeepSeek Harness',
+  fx: 'Vercel fx',
   kiro: 'Kiro CLI',
   omp: 'Oh My Pi'
 } as const satisfies Record<BuiltInAgentProviderId, string>

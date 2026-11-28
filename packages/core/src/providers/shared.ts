@@ -139,6 +139,7 @@ export const HOOK_COMMAND_TIMEOUT_FIELD = {
   copilot: 'timeoutSec',
   opencode: null,
   dsh: null,
+  fx: null,
   kiro: null,
   omp: null
 } as const satisfies Record<BuiltInAgentProviderId, 'timeout' | 'timeoutSec' | null>

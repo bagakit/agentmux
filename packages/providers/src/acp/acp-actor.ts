@@ -50,7 +50,7 @@ type PendingInteraction = {
   record: EventEnvelope & { event: Extract<ActorEvent, { type: 'permission' | 'question' }> }
 }
 
-export type AcpActorPlan = { command: string; args: string[]; cwd: string; resumeSessionId?: string }
+export type AcpActorPlan = { command: string; args: string[]; cwd: string; resumeSessionId?: string; expectedAgentName?: string }
 type AcpActorOptions = {
   locateTranscript?: (sessionId: string) => string | undefined
   acceptsV1VersionTwo?: AcpV1VersionTwo
@@ -478,7 +478,7 @@ export function createAcpActor(services: AcpWireServices & {
           stage = 'initialize'
           const handshake = readAcpHandshake(await initializeAcp(child, undefined,
             { session: { configOptions: { boolean: {} } }, ...options.clientCapabilities }),
-            options.acceptsV1VersionTwo)
+            options.acceptsV1VersionTwo, plan.expectedAgentName)
           const params = { cwd: plan.cwd, mcpServers: [] }
           const ready = (sessionId: string): AcpActorSnapshot => {
             const transcriptPath = options.locateTranscript?.(sessionId)

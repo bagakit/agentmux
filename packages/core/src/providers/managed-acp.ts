@@ -15,6 +15,7 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
   launch: AcpLaunch
   selectsAcp: AgentProviderManagedStructured['selects']
   acceptsV1VersionTwo?: AcpV1VersionTwo
+  expectedAgentName?: string
   supportsSteering?: true
   /** A Provider-owned entry receives the original configured arguments. */
   ownerEntry?: URL
@@ -23,7 +24,7 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
   const { id: providerId } = definition.catalog
   return {
     ...definition,
-    probeAcp: createAcpProbe(acpFraming, launch, options.acceptsV1VersionTwo),
+    probeAcp: createAcpProbe(acpFraming, launch, options.acceptsV1VersionTwo, options.expectedAgentName),
     async prepareManagedLaunch(plan, lifecycleOperationId, context) {
       const original = context.originalResume
       const acp = selectsAcp(context.launchOptions)
@@ -42,6 +43,7 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
       const entry = fileURLToPath(ownerEntry ?? new URL('./acp-owner.js', import.meta.url))
       return { nativeActor: actor, managedHooks: false, promptDelivery: 'post-launch', plan: { ...plan, command: process.execPath,
         args: [entry, JSON.stringify({ command: actor.launch.command, args: invocation.args, cwd: context.workspacePath,
+          ...(options.expectedAgentName ? { expectedAgentName: options.expectedAgentName } : {}),
           ...(origin ? { resumeSessionId: origin.nativeHandle.sessionId } : {}) })],
         env: { ...invocation.env, ELECTRON_RUN_AS_NODE: '1', [ACP_ACTOR_TOKEN]: actor.token, [ACP_ACTOR_ID]: actor.actorId, [ACP_ACTOR_LIFECYCLE]: lifecycleOperationId } } }
     },

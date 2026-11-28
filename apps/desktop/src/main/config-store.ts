@@ -567,6 +567,7 @@ export const DEFAULT_CONFIG: AppConfig = {
     copilot: { label: 'Copilot', providerId: 'copilot', command: 'copilot', args: [], env: {}, injectAgentMuxGuide: true },
     opencode: { label: 'OpenCode', providerId: 'opencode', command: 'opencode', args: [], env: {}, injectAgentMuxGuide: true },
     dsh: { label: 'DeepSeek Harness', providerId: 'dsh', command: 'dsh', args: [], env: {}, injectAgentMuxGuide: true },
+    fx: { label: 'Vercel fx', providerId: 'fx', command: 'fx', args: [], env: {}, injectAgentMuxGuide: true },
     kiro: { label: 'Kiro CLI', providerId: 'kiro', command: 'kiro-cli', args: [], env: {}, injectAgentMuxGuide: true },
     omp: { label: 'Oh My Pi', providerId: 'omp', command: 'omp', args: [], env: {}, injectAgentMuxGuide: true }
   },

@@ -320,6 +320,10 @@
       "types": "./dist/dsh/provider.d.ts",
       "import": "./dist/dsh/provider.js"
     },
+    "./fx/provider": {
+      "types": "./dist/fx/provider.d.ts",
+      "import": "./dist/fx/provider.js"
+    },
     "./kiro/provider": {
       "types": "./dist/kiro/provider.d.ts",
       "import": "./dist/kiro/provider.js"

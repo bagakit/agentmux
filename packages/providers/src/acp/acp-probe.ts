@@ -35,13 +35,15 @@ function capabilityFlag(value: unknown): boolean {
 
 export type AcpV1VersionTwo = (result: Readonly<Record<string, unknown>>) => boolean
 
-export function readAcpHandshake(value: unknown, acceptsV1VersionTwo?: AcpV1VersionTwo) {
+export function readAcpHandshake(value: unknown, acceptsV1VersionTwo?: AcpV1VersionTwo, expectedAgentName?: string) {
   const result = record(value)
   const version = result?.protocolVersion
   if (!result || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw new AcpProbeFailure('invalid-response')
   if (version !== 1 && !(version === 2 && !Object.hasOwn(result, 'info') && acceptsV1VersionTwo?.(result))) {
     throw new AcpProbeFailure('incompatible-protocol')
   }
+  // A shared executable name cannot identify a Provider. Check the protocol peer before session access.
+  if (expectedAgentName && record(result.agentInfo)?.name !== expectedAgentName) throw new AcpProbeFailure('incompatible-protocol')
   const caps = capabilityRecord(result.agentCapabilities)
   const sessions = capabilityRecord(caps?.sessionCapabilities)
   const prompt = capabilityRecord(caps?.promptCapabilities)
@@ -75,7 +77,7 @@ function failure(error: unknown, fallback: AcpProbeFailureReason) {
   }
 }
 
-export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch, acceptsV1VersionTwo?: AcpV1VersionTwo) {
+export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch, acceptsV1VersionTwo?: AcpV1VersionTwo, expectedAgentName?: string) {
   return async function probeAcp(input: AcpProbeTarget) {
     input.signal?.throwIfAborted()
     let stage: 'launch' | 'initialize' = 'launch'
@@ -95,7 +97,7 @@ export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch, acc
       try {
         await observe(signal => services.observeRead(child.ready, signal))
         stage = 'initialize'
-        const handshake = readAcpHandshake(await observe(signal => initializeAcp(child, signal)), acceptsV1VersionTwo)
+        const handshake = readAcpHandshake(await observe(signal => initializeAcp(child, signal)), acceptsV1VersionTwo, expectedAgentName)
         if (!handshake.sessions.list) return { handshake, service: { state: 'unsupported' as const, stage: 'session/list' as const } }
         try {
           readListResponse(await observe(signal => child.request('session/list', { cwd: input.workspacePath }, signal)))
