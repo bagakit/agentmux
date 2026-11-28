@@ -14,7 +14,7 @@ import { ConversationDetailRecord, protectedConversationDetailRecords } from './
 import { conversationRecordVisibleAtLevel, resolveConversationDetailLevel } from '../lib/conversation-detail-level.js'
 import { useClientUiPlatform } from '../platform.js'
 import type { ConversationReadingGeometry } from '../lib/conversation-body-work.js'
-import { ConversationCoverage } from './ConversationCoverage.js'
+import { ConversationCoverage, type ConversationCoverageNotice } from './ConversationCoverage.js'
 import { CapturedProcessRecord } from './CapturedProcessRecord.js'
 import { ConversationOriginalRecords, ConversationOriginalRecordContent } from './ConversationOriginalRecords.js'
 import { conversationDeferredMountKey, useConversationRecordLayout, type ConversationPresentationPort } from '../lib/use-conversation-record-layout.js'
@@ -74,7 +74,7 @@ type Props = ReadingProps & {
   records: readonly ConversationRecord[]
   originalRecords?: readonly ConversationRecord[]
   coverageSummary?: string
-  coverageDetail?: ReactNode
+  coverageNotice?: ConversationCoverageNotice | undefined
   coverage?: import('@agentmux/core/conversation').ConversationTimeline['coverage']
   onLocateRecord?: import('react').ComponentProps<typeof ConversationCoverage>['onLocate']
   renderCapturedRecord?: (record: ConversationRecord, disclosure?: ConversationProcessProps['disclosure'], presentation?: CapturedMessagePresentation) => ReactNode
@@ -100,12 +100,13 @@ export type ConversationReadingSequence = { sequence: ConversationSequence; reco
 
 /** Continuous source-order reading over the committed page; no reader or independent body cache. */
 export const ConversationView = memo(function ConversationView({
-  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageDetail, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey: highlightedSource, locateRequest, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
+  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageNotice, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey: highlightedSource, locateRequest, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
 }: Props) {
   const locatedMessageKey = locateRequest?.sourceKey ?? highlightedSource
   const scopedSpeaker = useContext(ConversationSpeakerScope)
   const describeSpeaker = describeCurrentSpeaker ?? (scopedSpeaker?.sessionId === sessionId ? scopedSpeaker.describeSpeaker : undefined)
-  const preferredDetailLevel = resolveConversationDetailLevel(useClientUiPlatform().conversationDetailLevel)
+  const platform = useClientUiPlatform()
+  const preferredDetailLevel = resolveConversationDetailLevel(platform.conversationDetailLevel)
   const frame = useMemo(() => ({ outline, records: acceptedRecords, originalRecords: acceptedOriginals ?? acceptedRecords,
     coverage: coverage ?? acceptedRecords[0]?.coverage ?? [], page: acceptedPage, recordBoundary: acceptedBoundary, insertions: acceptedInsertions }),
     [outline, acceptedRecords, acceptedOriginals, coverage, acceptedPage, acceptedBoundary, acceptedInsertions])
@@ -394,7 +395,14 @@ export const ConversationView = memo(function ConversationView({
       </div>
 
   }
-  return <ConversationBodyWorkContext.Provider value={bodyScope}><ConversationReadingCommit work={layout.bodyWork} preserve={layout.preserve}><section ref={layout.root} className="conversation-native-thread" aria-label="Conversation"
+  const heldNotice = !layout.held ? null : layout.reason === 'anchor' ? '保留当前阅读位置，移开后更新消息。'
+    : layout.reason === 'focus' ? '保留当前焦点，移开后更新消息。' : '保留选区，取消选择后更新已确认的消息关系。'
+  const readingLayout = [layout.sequence, layout.originalRecords, projection.coverage, coverageSummary,
+    coverageNotice?.message, coverageNotice?.action.label, heldNotice, showSource, detailLevel, showAdditional,
+    platform.conversationShowSendReceipts, platform.conversationConfirmedSendReceipt, choices, locatedMessageKey, groupPinned,
+    questions.size ? questions : null, questions.size ? questionDraftNotice : null,
+    readingSource, recordBoundary?.content, ...protectedRecords, ...(insertions?.map(insertion => insertion.content) ?? [])]
+  return <ConversationBodyWorkContext.Provider value={bodyScope}><ConversationReadingCommit work={layout.bodyWork} preserve={layout.preserve} layout={readingLayout}><section ref={layout.root} className="conversation-native-thread" aria-label="Conversation"
     onClickCapture={event => {
       const view = event.currentTarget.ownerDocument.defaultView
       if (!view || !(event.target instanceof view.Element)) return
@@ -402,15 +410,15 @@ export const ConversationView = memo(function ConversationView({
       if (control?.closest('.conversation-native-thread') === event.currentTarget) layout.bodyWork.beginReadingAt(control)
     }}
     data-native-provider={page?.source.providerId} data-native-source={hasCapturedRecords || insertions?.length || !page ? undefined : JSON.stringify([page.source.providerId, page.source.nativeSessionId])}>
-    <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}
-      original={readProcessDetail && reading.active !== false ? { read: readProcessDetail, render: renderProcessDetail } : undefined}>{coverageDetail}</ConversationCoverage>
+    <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} notice={coverageNotice} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}
+      original={readProcessDetail && reading.active !== false ? { read: readProcessDetail, render: renderProcessDetail } : undefined} />
     {(showAdditional ? additionalKeys.size : additionalCount) > 0 ? <div className="conversation-detail-summary">
       <button type="button" aria-expanded={showAdditional} title="仅当前已加载窗口，不改变保存的详情档位"
         onClick={() => setExtraDetails({ scope: detailScope, expanded: !showAdditional })}>
         {showAdditional ? '收起附加内容' : `显示 ${additionalCount} 条已加载附加内容`}
       </button>
     </div> : null}
-    {layout.held ? <p className="conversation-metrics__notice" role="status">{layout.reason === 'anchor' ? '保留当前阅读位置，移开后更新消息。' : layout.reason === 'focus' ? '保留当前焦点，移开后更新消息。' : '保留选区，取消选择后更新已确认的消息关系。'}</p> : null}
+    {heldNotice ? <p className="conversation-metrics__notice" role="status">{heldNotice}</p> : null}
     {showSource && page ? <div className="conversation-native-thread__source" title={`Native session ${page.source.nativeSessionId}`}>
       <span>{page.source.providerId} · Native conversation</span>
       <span>{recordCount} {recordCount === 1 ? 'record' : 'records'} · Current window</span>

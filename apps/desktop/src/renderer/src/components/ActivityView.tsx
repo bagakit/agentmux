@@ -265,6 +265,7 @@ export function ActivityView({
   const earlierRef = useRef<HTMLDivElement>(null)
   const directionProgress = useRef<ConversationReadProgress | null>(null)
   const nativeTailRef = useRef<HTMLDivElement>(null)
+  const nativeTailMarker = useMemo(() => <div ref={nativeTailRef} data-conversation-native-tail aria-hidden="true" />, [])
   const readingTailRef = useRef<HTMLDivElement>(null)
   const physicalScrollRef = useRef<ScrollGeometry | null>(null)
   const [rulerWindow, setRulerWindow] = useState<RulerWindow>('24h')
@@ -329,6 +330,11 @@ export function ActivityView({
   }, [traceDisclosure.expandedTraces, feedEl])
   const historyBoundary = readingWindow.historyBoundary
   const boundaryTime = historyBoundary?.recordedAt
+  const historyDivider = useMemo(() => <div className="activity-feed__history-divider" role="separator">
+    以上是历史消息（{boundaryTime === undefined ? '时间未记录' : new Date(boundaryTime).toLocaleString()}）
+  </div>, [boundaryTime])
+  const groupPinned = useMemo(() => pinnedProcess ? (groupId: string) => pinnedProcess === JSON.stringify([processScope, groupId]) : undefined,
+    [pinnedProcess, processScope])
   const capturedItems = readingWindow.captured
   const items = capturedItems ?? []
   const readingEnabled = conversationReading?.enabled !== false
@@ -995,11 +1001,8 @@ export function ActivityView({
   const hasReadContent = hasConversationContent || rulerRecords.length > 0
   const readingIssues: ConversationReadIssue[] = []
   const savedInputIssue = hasReadContent && readingWindow.issue?.kind === 'saved-input' ? readingWindow.issue : null
-  const coverageDetail = savedInputIssue ? <div>
-    <p>部分已保存的输入待核实。{savedInputIssue.message}</p>
-    <button type="button" className="small-button" disabled={readingWindow.loading || !readingEnabled}
-      onMouseDown={event => event.preventDefault()} onClick={readingWindow.retry}>重新核实已保存的输入</button>
-  </div> : null
+  const coverageNotice = savedInputIssue ? { message: `部分已保存的输入待核实。${savedInputIssue.message}`,
+    action: { label: '重新核实已保存的输入', disabled: readingWindow.loading || !readingEnabled, run: readingWindow.retry } } : undefined
   const coverageSummary = savedInputIssue ? '阅读范围与来源 · 有输入待核实' : '阅读范围与来源'
   if (!savedInputIssue && (readingWindow.error || !hasReadContent && readingWindow.automaticReadError)) {
     const kind = readingWindow.issue?.kind ?? 'read'
@@ -1154,7 +1157,7 @@ export function ActivityView({
       <div className="activity-feed" role="region" tabIndex={0} aria-label="对话消息" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
         {moteMainService ? null : readingNotice}
-        <ConversationCoverage coverage={conversationCoverage} summary={savedInputIssue ? coverageSummary : undefined} onLocate={revealLoadedRecord}>{coverageDetail}</ConversationCoverage>
+        <ConversationCoverage coverage={conversationCoverage} summary={savedInputIssue ? coverageSummary : undefined} notice={coverageNotice} onLocate={revealLoadedRecord} />
         {fileReferenceNotice}
         {renderReadingHeader(findTrigger)}
         {renderMoteBody(() => emptyBody, true)}
@@ -1241,7 +1244,7 @@ export function ActivityView({
         pending={readPending && !earlierReadPending} activity={activity.segments} describeSpeaker={describeSpeaker}
         tools={tools} /> : undefined)}
       {renderMoteBody(moteInsertions => (
-      <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageDetail={coverageDetail}
+      <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageNotice={coverageNotice}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
           following: () => !readingWindow.historical && followRef.current.following, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
@@ -1255,7 +1258,7 @@ export function ActivityView({
         outline={readingWindow.snapshot?.outline} groupTargets={groupTargets} registerGroup={registerGroup}
         {...(acceptedGroups.size ? { onReadingSequence: setRulerSequence } : {})}
         openProcessGroup={readingWindow.openProcessGroup} readProcessDetail={readingWindow.readProcessDetail}
-        groupPinned={pinnedProcess ? groupId => pinnedProcess === JSON.stringify([processScope, groupId]) : undefined}
+        groupPinned={groupPinned}
         records={conversationRecords}
         originalRecords={originalConversationRecords}
         coverage={conversationCoverage}
@@ -1264,13 +1267,11 @@ export function ActivityView({
           const segment = placedByRecord.get(record.id) ?? (record.original.kind === 'captured' ? { entry: { kind: 'item' as const, item: record.original.item, record }, key: JSON.stringify(['item', record.rawId]), from: 0, to: 0 } : undefined)
           return segment ? renderPlaced(record.original.kind === 'captured' ? { ...segment, entry: { kind: 'item', item: record.original.item, record } } : segment, disclosure, capturedPresentation) : null
         }}
-        insertions={[...moteInsertions, { key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: <div ref={nativeTailRef} data-conversation-native-tail aria-hidden="true" /> }]}
+        insertions={[...moteInsertions, { key: 'native-reading-tail', role: 'anchor', ...(nativeTailBeforeRecordId ? { beforeRecordId: nativeTailBeforeRecordId } : {}), content: nativeTailMarker }]}
         traceDisclosure={traceDisclosure}
         questionAnswerContext={questionAnswerContext}
         {...(historyBoundary ? {
-          recordBoundary: { ...historyBoundary, content: <div className="activity-feed__history-divider" role="separator">
-            以上是历史消息（{boundaryTime === undefined ? '时间未记录' : new Date(boundaryTime).toLocaleString()}）
-          </div> }
+          recordBoundary: { ...historyBoundary, content: historyDivider }
         } : {})}
         renderQuestionNotice={renderConversationQuestionNotice}
         {...(questionDraftNotice ? { questionDraftNotice } : {})}

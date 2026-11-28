@@ -8,6 +8,7 @@ import { ConversationBodyWorkContext } from './ConversationProgressiveBody.js'
 
 type Locate = (reference: ConversationItemRef) => Promise<{ kind: 'located' } | { kind: 'cancelled' } | { kind: 'unavailable'; message: string }>
 type OriginalReader = { read: ConversationProcessDetailReader; render(snapshot: ConversationWindowSnapshot): ReactNode }
+export type ConversationCoverageNotice = { message: string; action: { label: string; disabled: boolean; run(): void } }
 
 function sourceLabel(source: ConversationSourceRef): string {
   switch (source.kind) {
@@ -18,15 +19,15 @@ function sourceLabel(source: ConversationSourceRef): string {
 }
 
 /** Original Core coverage, once per reading scope; per-record previews show only exact record gaps. */
-export function ConversationCoverage({ coverage, record, summary, onLocate, original, children }: {
+export function ConversationCoverage({ coverage, record, summary, notice, onLocate, original, children }: {
   coverage: ConversationTimeline['coverage']; record?: ConversationRecord; summary?: string | undefined; onLocate?: Locate;
-  original?: OriginalReader | undefined; children?: ReactNode
+  original?: OriginalReader | undefined; notice?: ConversationCoverageNotice | undefined; children?: ReactNode
 }) {
   const [feedback, setFeedback] = useState<string | null>(null)
   const keys = record ? new Set([record.event?.anchorId, ...(record.records?.map(source => source.id) ?? [])]) : null
   const rows = coverage.map(row => ({ ...row, gaps: keys ? row.gaps.filter(gap => gap.record && keys.has(conversationRecordId(gap.record))) : row.gaps }))
     .filter(row => keys ? row.gaps.length : row.gaps.length || row.origin !== 'beginning' || row.earlier !== 'complete' || row.current !== 'complete-through-cut')
-  if (!rows.length && !children) return null
+  if (!rows.length && !notice && !children) return null
   return <details className="conversation-metrics__notice conversation-coverage" data-conversation-coverage>
     <summary>{summary ?? (record ? 'Original record reading details' : 'Current reading window · source coverage')}</summary>
     {rows.map((row, index) => <div key={index} data-coverage-source={JSON.stringify(row.source)}>
@@ -43,6 +44,11 @@ export function ConversationCoverage({ coverage, record, summary, onLocate, orig
         </div>
       })}
     </div>)}
+    {notice ? <div>
+      <p>{notice.message}</p>
+      <button type="button" className="small-button" disabled={notice.action.disabled}
+        onMouseDown={event => event.preventDefault()} onClick={notice.action.run}>{notice.action.label}</button>
+    </div> : null}
     {children}
     {feedback ? <p role="status">{feedback}</p> : null}
   </details>
