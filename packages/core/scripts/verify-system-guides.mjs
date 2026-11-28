@@ -510,7 +510,7 @@ async function mutationProof(root, original) {
     { label: 'startup-spatial-route-removed', file: 'protocols/agent-runtime.amux.prompt.md',
       before: 'When attached, read space --skill', after: 'When attached, read file --skill',
       read: output => output.launch.withRequest.systemContext,
-      verify: text => assert(text.includes('When attached, read space --skill to establish your actual Zone/Tab/Region'),
+      verify: text => assert(text.includes('When attached, read space --skill and inspect your exact Region'),
         'Startup must route attached spatial discovery to its original module') },
     { label: 'startup-zone-confused-with-cwd', file: 'guides/shared/spatial-terms.md',
       before: 'A Zone is a work partition containing Tabs;', after: 'A Zone is the execution cwd;',

@@ -108,7 +108,7 @@ describe('启动提示路径经同一出口', () => {
     // 守 SSOT「不把完整 CLI 语法抄进提示」——语法的唯一真相在 skill，抄进来会在语法演进时过期。
     // 这条负向断言此前在旧 agent-launch-prompt.test.ts 里，随模块删除一并搬来。
     const guide = composeAgentLaunchPrompt('do the work', true).text
-    expect(guide).toContain('choose a readable placement')
+    expect(guide).toContain('prefer a readable Region')
     for (const flag of ['--left-of', '--right-of', '--above', '--below', 'open terminal', 'agent open', 'space mv']) {
       expect(guide).not.toContain(flag)
     }
@@ -119,11 +119,11 @@ describe('启动提示路径经同一出口', () => {
     expect(guide).toContain('browser --skill first')
     expect(guide).toContain("prefer AgentMux's Browser")
     expect(guide).toContain("reuse the confirmed Browser and honor the user's tool choice")
-    expect(guide).toContain('A new page for the same task usually belongs in a readable Region in your Tab')
+    expect(guide).toContain('Inspect your Tab and prefer a readable Region there for related pages')
     expect(guide).toContain('Focus discoverability and exceptions')
     expect(guide).toContain('read space --skill')
     expect(guide).toContain('Preserve content, input and focus')
-    expect(guide).toContain('confirm returned identities/receipts')
+    expect(guide).toContain('Confirm returned identities/receipts')
     expect(guide).not.toContain('crowded layout')
     expect(guide.endsWith(`</amux>\n\n${NASTY_USER}`)).toBe(true)
   })
@@ -170,10 +170,10 @@ describe('启动定向握手：启动提示携带 whoami 指令并署名进信�
     expect(context).toContain('a Tab is a complete workface split into Regions')
     expect(context).toContain('not a Session identity')
     expect(context).toContain('When attached, read space --skill')
-    expect(context).toContain('actual Zone/Tab/Region and display bindings from that exact Region')
-    expect(context).toContain('inspect the whole Tab and its neighbors when the task needs them')
-    expect(context).toContain('Execution cwd and human focus do not locate your presentation')
-    expect(context).toContain('Missing or failed observations remain unknown')
+    expect(context).toContain('inspect your exact Region for its Zone/Tab/Region and display bindings')
+    expect(context).toContain('Inspect the Tab and neighbors as needed')
+    expect(context).toContain('Neither cwd nor human focus locates your presentation')
+    expect(context).toContain('Keep unknowns explicit')
     expect(context).toContain('preserve the original Session, Run and healthy capabilities')
     expect(context).toContain('If the task needs collaboration, choose')
   })
