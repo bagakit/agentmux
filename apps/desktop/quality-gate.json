@@ -102,7 +102,18 @@
     "recall-directory-geometry": "apps/desktop/scripts/verify-recall-graph-title.mjs",
     "context-loaded-conversation": "apps/desktop/test/context-loaded-conversation.integration.test.tsx",
     "browser-toolbar-preview": "apps/desktop/scripts/verify-browser-toolbar-preview.mjs",
-    "native-permission-card": "apps/desktop/test/attention-request-craft.test.tsx"
+    "native-permission-card": "apps/desktop/test/attention-request-craft.test.tsx",
+    "map-reader-continuity": "apps/desktop/test/collaboration-product-reading.test.tsx",
+    "working-turn-input": "apps/desktop/test/composer-session-controls.test.tsx",
+    "launcher-action-order": "apps/desktop/scripts/fixtures/launcher-launchpad/main.cjs",
+    "terminal-copy-scope": "apps/desktop/test/terminal-webgl-visibility.test.tsx",
+    "reviewed-goal-gaps": "apps/desktop/test/goal-completion-product.test.tsx",
+    "goals-empty-state": "apps/desktop/test/goals-start-area.test.tsx",
+    "notebook-entry": "apps/desktop/test/recall-notebook-views.test.tsx",
+    "personal-mote": "apps/desktop/test/mote-ideas.test.tsx",
+    "device-access-direction": "apps/desktop/test/mesh-device-access-ui.test.tsx",
+    "work-settings-navigation": "apps/desktop/test/settings-work-groups.test.tsx",
+    "topic-directory-access": "apps/desktop/test/settings-topic-directory.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -151,7 +162,10 @@
       "recall-saved-search",
       "recall-reopen-reading",
       "context-loaded-conversation",
-      "browser-toolbar-preview"
+      "browser-toolbar-preview",
+      "focus-addressing",
+      "map-reader-continuity",
+      "terminal-copy-scope"
     ],
     "fluency": [
       "normal-install-quit",
@@ -224,7 +238,18 @@
       "recall-directory-geometry",
       "context-loaded-conversation",
       "browser-toolbar-preview",
-      "native-permission-card"
+      "native-permission-card",
+      "map-reader-continuity",
+      "working-turn-input",
+      "launcher-action-order",
+      "terminal-copy-scope",
+      "reviewed-goal-gaps",
+      "goals-empty-state",
+      "notebook-entry",
+      "personal-mote",
+      "device-access-direction",
+      "work-settings-navigation",
+      "topic-directory-access"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -239,5 +264,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "bacf4bee3fc07261a90e2c6c1ea92274832d79d3cddea5e742f6f6b19a767b73"
+  "revision": "7fd64619957614c88cc4aaf24a92ef6b25fd8fb3a7a1786693ef4a2e25296842"
 }

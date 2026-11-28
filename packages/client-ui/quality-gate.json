@@ -25,7 +25,9 @@
     "current-attention": "apps/mobile/test/mobile-needs-you-answer.test.tsx",
     "visible-file-visuals": "packages/client-ui/test/conversation-files.test.tsx",
     "native-permission-desktop": "apps/desktop/test/attention-request-craft.test.tsx",
-    "native-permission-mobile": "apps/mobile/test/conversation-protocol-consumer.test.tsx"
+    "native-permission-mobile": "apps/mobile/test/conversation-protocol-consumer.test.tsx",
+    "composer-actions": "apps/desktop/test/agent-composer.test.tsx",
+    "composer-mobile-actions": "apps/mobile/test/composer-tool-groups.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -59,7 +61,9 @@
       "current-attention",
       "visible-file-visuals",
       "native-permission-desktop",
-      "native-permission-mobile"
+      "native-permission-mobile",
+      "composer-actions",
+      "composer-mobile-actions"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -68,5 +72,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "2d8845a867811d852a8e7bb472e7e96bcd927d30e35604289cd37dcc19c6ca22"
+  "revision": "8d492f691df1e3a9e0a834429fa4709c930e5cadc88784a90a8d6f52cde5739a"
 }
