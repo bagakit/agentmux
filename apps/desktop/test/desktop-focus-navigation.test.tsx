@@ -138,6 +138,25 @@ async function control(target: AgentMuxDesktopFocusTarget, inputPolicy: 'preserv
   await settle()
   return result
 }
+async function confirmColdPresentation(result: AgentMuxDesktopFocusResult, selector: string) {
+  expect(result).toMatchObject({ navigation: { state: 'applied' }, presentation: { provenance: 'observed', blockers: [], tabId: null, regionId: null },
+    input: { policy: 'preserve', outcome: 'preserved' }, save: { layoutApplied: true, clientStateWritten: true, storageFlushRequested: true } })
+  if (result.presentation.state === 'pending') {
+    expect(result).toMatchObject({ partial: true,
+      issues: [expect.objectContaining({ step: 'presentation', code: 'DESKTOP_PRESENTATION_PARTIAL' })] })
+  } else expect(result).toMatchObject({ presentation: { state: 'main-visible' }, partial: false })
+  const shown = await vi.waitFor(() => {
+    const node = container.querySelector<HTMLElement>(selector)
+    expect(node).not.toBeNull()
+    expect(node!.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+    return node!
+  }, { timeout: 5_000 })
+  const receipt = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
+  if (receipt.operation !== 'inspect.client') throw new Error('Wrong observation operation')
+  expect(desktopWorkbenchObservationSchema.parse(receipt.observation).desktop).toMatchObject({ selection: result.navigation.selection,
+    presentation: { ...result.presentation, state: 'main-visible' }, input: result.input.after })
+  return shown
+}
 async function arrangePrimaryInputMote(twoRegions = false) {
   const mote = { ...agent('primary-input-agent', 'scratch'), workspacePath: _hygiene_fixturePath("scratch/topic--launcher--leader") }
   const first = createWorkbenchTab('primary-input-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID,
@@ -184,7 +203,7 @@ beforeEach(async () => {
   useAppStore.setState({ ...initial, restoredWorkbench: null, config: null }, true)
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   vi.spyOn(api.sessions, 'attach').mockImplementation(async control => ({ attachmentId: `attachment:${control.run.runId}`,
     session: control.run.runId === source.control.run.runId ? source : target, currentSize: { cols: 80, rows: 24 }, gap: null,
@@ -237,12 +256,12 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     })
     const request = parseAgentMuxControlRequest({ schemaVersion: 5, requestId: held ? 'held-original-focus' : 'normal-original-focus',
       operation: 'focus', target: { kind: 'space', regionId: 'target-region' }, inputPolicy: 'preserve' })
-    let pending!: Promise<AgentMuxControlResult>
-    let outcome: { value?: AgentMuxControlResult; error?: unknown }
+    let observed: Promise<{ value: AgentMuxControlResult } | { error: unknown }> | undefined
     let readerSettled = false
     try {
-      await act(async () => { pending = bridge.execute(request); await Promise.resolve() })
-      const observed = pending.then(value => { readerSettled = true; return { value } }, error => { readerSettled = true; return { error } })
+      await act(async () => {
+        observed = bridge.execute(request).then(value => { readerSettled = true; return { value } }, error => { readerSettled = true; return { error } })
+      })
       await checkpointEntered
       expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ tabId: 'target-tab', regionId: 'target-region' })
       if (held) {
@@ -256,7 +275,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
           release(); await finished; await Promise.resolve()
         })
       }
-      outcome = await observed
+      const outcome = await observed
       expect(ownerResults).toHaveLength(1)
       expect(ownerResults[0]).toMatchObject({ operation: 'focus', navigation: { state: 'applied', selection: { space: { regionId: 'target-region' } } },
         input: { policy: 'preserve', outcome: 'preserved' }, save: { clientStateWritten: true, storageFlushRequested: true } })
@@ -266,19 +285,16 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       expect(document.activeElement).toBe(outside)
       expect([outside.value, outside.selectionStart, outside.selectionEnd]).toEqual(['Keep user input', 2, 5])
       for (const call of lifecycle) expect(call).not.toHaveBeenCalled()
-      console.info('FOCUS_ACK_SOURCE', JSON.stringify({ held, requestId: request.requestId,
-        selection: useAppStore.getState().workbenchSpaceSelection, cancellations, responses,
-        ownerResults, reader: outcome.error instanceof Error ? { name: outcome.error.name, message: outcome.error.message,
-          code: (outcome.error as Error & { code?: string }).code } : outcome.value }))
       // The admitted navigation and exact save have finished at the original owner.
       // An observation deadline must not make this original reply disappear.
-      expect({ cancellations, responses, outcome }).toMatchObject({ cancellations: [],
-        responses: [{ requestId: request.requestId, ok: true }], outcome: { value: ownerResults[0] } })
-    } finally { await act(async () => { release(); if (pending) await finished; await Promise.resolve() }); bridge.dispose(); stop() }
+      expect(cancellations).toEqual([])
+      expect(responses).toEqual([{ requestId: request.requestId, ok: true, result: ownerResults[0] }])
+      expect(outcome).toEqual({ value: ownerResults[0] })
+    } finally { await act(async () => { release(); if (observed) await finished }); bridge.dispose(); stop() }
   })
   it('retains Focus List and Map owners, exact original workface and input across actual App navigation', async () => {
     installCollaborationCanvasGeometry(); installCollaborationLayoutLoopback()
-    vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+    vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [], warnings: [] })
     await control({ kind: 'space', regionId: 'source-region' })
     const original = useAppStore.getState(), originalLayouts = structuredClone(original.layouts)
     const originalChoice = structuredClone(original.workbenchSpaceSelection)
@@ -286,24 +302,32 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     await act(async () => useAppStore.getState().focusExecutionSession(null, undefined, { navigate: false }))
     const first = await control({ kind: 'surface', surface: 'focus', view: 'list' })
     expect(first.navigation.selection).toMatchObject({ surface: 'focus', focusView: 'list' })
-    const list = container.querySelector<HTMLElement>('[data-desktop-focus-view="list"]')!
-    expect(list.hidden).toBe(false)
-    expect(list.querySelector('[data-surface-tools-toggle]')).toBeNull()
+    const focus = await confirmColdPresentation(first, '[data-desktop-focus-view="list"]')
+    expect(focus.hidden).toBe(false)
+    expect(focus.querySelector('[data-surface-tools-toggle]')).toBeNull()
     expect(useAppStore.getState().toolsOpen).toBe(toolsPreference)
-    const switcher = list.querySelector<HTMLElement>('[aria-label="Focus view"]')!
-    expect([...switcher.querySelectorAll('button')].map(button => button.textContent)).toEqual(['List', 'Map'])
+    const switcher = focus.querySelector<HTMLElement>('[aria-label="Focus view"]')!
+    expect([...switcher.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual(['Cards', 'List', 'Map'])
+    expect(switcher.querySelector('[aria-label="Cards"]')?.getAttribute('aria-pressed')).toBe('true')
+    await act(async () => switcher.querySelector<HTMLButtonElement>('[aria-label="List"]')!.click())
     expect(switcher.querySelector('[aria-label="List"]')?.getAttribute('aria-pressed')).toBe('true')
     const entered = await control({ kind: 'surface', surface: 'focus', view: 'map' })
-    expect(entered.presentation).toMatchObject({ state: 'main-visible', tabId: null, regionId: null })
-    const map = container.querySelector<HTMLElement>('[data-desktop-focus-view="map"]')!
-    expect(map.hidden).toBe(false); expect(list.hidden).toBe(true)
+    expect(entered.navigation.selection).toMatchObject({ surface: 'focus', focusView: 'map' })
+    const map = await confirmColdPresentation(entered, '[data-desktop-focus-view="map"]')
+    expect(map.hidden).toBe(false)
+    expect(focus.contains(map)).toBe(true)
+    expect(focus.querySelector('[aria-label="Focus view"]')).toBe(switcher)
+    expect(switcher.querySelector('[aria-label="Map"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(container.querySelector('[data-desktop-focus-view="list"]')).toBeNull()
     expect(map.querySelector('[data-surface-tools-toggle]')).toBeNull()
     expect(useAppStore.getState().toolsOpen).toBe(toolsPreference)
     const target = useAppStore.getState().collaborationMapTarget
     expect(target).not.toBeNull()
-    await control({ kind: 'surface', surface: 'focus', view: 'list' })
-    expect(map.hidden).toBe(true); expect(list.hidden).toBe(false)
-    await control({ kind: 'surface', surface: 'focus', view: 'map' })
+    expect((await control({ kind: 'surface', surface: 'focus', view: 'list' })).presentation.state).toBe('main-visible')
+    expect(map.hidden).toBe(true)
+    expect(container.querySelector('[data-desktop-focus-view="list"]')).toBe(focus)
+    expect(switcher.querySelector('[aria-label="List"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect((await control({ kind: 'surface', surface: 'focus', view: 'map' })).presentation.state).toBe('main-visible')
     expect(container.querySelector('[data-desktop-focus-view="map"]')).toBe(map)
     expect(useAppStore.getState().collaborationMapTarget).toBe(target)
     const spaceNavigation = container.querySelector<HTMLButtonElement>('footer [aria-label="Space: show terminal and file workbench"]')
@@ -317,7 +341,9 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     const focusNavigation = container.querySelector<HTMLButtonElement>('footer [aria-label^="Focus: show execution contexts."]')
     expect(focusNavigation).not.toBeNull()
     await act(async () => focusNavigation!.click()); await settle()
-    expect(map.hidden).toBe(false); expect(list.hidden).toBe(true)
+    expect(map.hidden).toBe(false)
+    expect(focus.querySelector('[aria-label="Focus view"]')).toBe(switcher)
+    expect(switcher.querySelector('[aria-label="Map"]')?.getAttribute('aria-pressed')).toBe('true')
     const current = useAppStore.getState()
     expect(current.tabs).toBe(original.tabs)
     expect(current.layouts).toEqual(originalLayouts)
@@ -359,6 +385,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     const query = vi.spyOn(document, 'querySelector')
     const observe = vi.spyOn(window.MutationObserver.prototype, 'observe')
     const subscriptions = vi.spyOn(api.sessions, 'onEvent')
+    const mailboxPages = vi.spyOn(api.sessions, 'listMessages')
     const expressions = vi.spyOn(await import('../src/renderer/src/lib/region-focus'), 'regionFocusExpression')
     const targetExpressions = () => expressions.mock.calls.filter(([, regionId]) => regionId === 'target-region').length
     const sourceExpressions = () => expressions.mock.calls.filter(([, regionId]) => regionId === 'source-region').length
@@ -368,14 +395,20 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(read.mock.calls.length).toBeGreaterThan(0)
     expect(desktopQueries()).toBeGreaterThan(0)
     expect(container.querySelectorAll('.xterm-helper-textarea').length).toBeGreaterThan(0)
+    // Revealing the target opens one incoming mailbox reader for that exact Session.
+    expect(subscriptions).toHaveBeenCalledTimes(1)
+    expect(mailboxPages).toHaveBeenCalledExactlyOnceWith({ hostId: target.control.hostId, agentSessionId: target.control.agentSessionId },
+      { direction: 'incoming', limit: 25 })
+    subscriptions.mockClear()
+    mailboxPages.mockClear()
     const original = useAppStore.getState(), reads = read.mock.calls.length, queries = desktopQueries()
     const targetRenders = targetExpressions(), sourceRenders = sourceExpressions()
     expect(targetRenders).toBeGreaterThan(0)
     observe.mockClear()
-    for (let revision = 1; revision <= 35; revision++) await act(async () => useAppStore.setState({
-      sessions: useAppStore.getState().sessions.map(session => session.id === source.id ? { ...session, latestOutputBytes: revision * 4096 } : session),
-      timelines: { [source.id]: { agentSessionId: source.id, revision, items: [] } }
-    }))
+    for (let revision = 1; revision <= 35; revision++) await act(async () => useAppStore.setState(state => ({
+      sessions: state.sessions.map(session => session.id === source.id ? { ...session, latestOutputBytes: revision * 4096 } : session),
+      timelines: { ...state.timelines, [source.id]: { agentSessionId: source.id, sourceHostId: source.hostId, revision, items: [] } }
+    })))
     await settle()
     expect(useAppStore.getState().sessions).toHaveLength(2)
     expect(useAppStore.getState().sessions.find(session => session.id === source.id)?.latestOutputBytes).toBe(35 * 4096)
@@ -383,10 +416,11 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(useAppStore.getState().layouts).toBe(original.layouts)
     expect(read.mock.calls.length).toBe(reads)
     expect(desktopQueries()).toBe(queries)
-    expect(sourceExpressions()).toBeGreaterThan(sourceRenders)
+    expect(sourceExpressions()).toBe(sourceRenders)
     expect(targetExpressions()).toBe(targetRenders)
     expect(observe).not.toHaveBeenCalled()
     expect(subscriptions).not.toHaveBeenCalled()
+    expect(mailboxPages).not.toHaveBeenCalled()
     const inspected = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'cost-read-only-inspect', operation: 'inspect.client' })
     if (inspected.operation !== 'inspect.client') throw new Error('Wrong operation')
     expect(desktopWorkbenchObservationSchema.parse(inspected.observation).desktop.selection.space?.regionId).toBe('target-region')
@@ -394,6 +428,10 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(desktopQueries()).toBeGreaterThan(queries)
     expect(observe).not.toHaveBeenCalled()
     expect(subscriptions).not.toHaveBeenCalled()
+    expect(mailboxPages).not.toHaveBeenCalled()
+    // A deliberate Region change proves the parked source's focus expression is still observed.
+    expect((await control({ kind: 'space', regionId: 'source-region' })).presentation.state).toBe('main-visible')
+    expect(sourceExpressions()).toBeGreaterThan(sourceRenders)
   })
   it('selects a child-derived Space and preserves the actual external input while new target terminals mount', async () => {
     const healthySessions = useAppStore.getState().sessions
@@ -432,11 +470,15 @@ describe('actual Desktop navigation and content-free observation owners', () => 
   })
   it('opens an exact Goal and retains its independent selection on Goals reentry without PMO launch', async () => {
     const launch = vi.spyOn(api.sessions, 'launchAgent'), send = vi.spyOn(api.sessions, 'submitPrompt')
+    expect(container.querySelector('[data-desktop-goals-view]')).toBeNull()
     const result = await control({ kind: 'goal', goalId: 'exact' })
     expect(result.navigation.selection).toMatchObject({ surface: 'goals', mainSurface: 'board', goalId: 'exact' })
+    await confirmColdPresentation(result, '[data-goal-detail-id="exact"]')
+    for (const surface of ['space', 'focus', 'survey'] as const) await control({ kind: 'surface', surface })
+    const reentered = await control({ kind: 'surface', surface: 'goals' })
+    expect(reentered.navigation.selection).toMatchObject({ surface: 'goals', goalId: 'exact' })
+    expect(reentered.presentation.state).toBe('main-visible')
     expect(container.querySelector('[data-goal-detail-id="exact"]')).not.toBeNull()
-    expect(result.presentation.state).toBe('main-visible')
-    for (const surface of ['space', 'focus', 'survey', 'goals'] as const) await control({ kind: 'surface', surface })
     expect(useAppStore.getState().selectedDemandId).toBe('exact')
     expect(launch).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled(); expect(document.activeElement).toBe(outside)
   })
@@ -513,23 +555,51 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     } finally { await client.dispose(); await server.stop(); await rm(directory, { recursive: true }) }
   })
   it('rejects a late Goal navigation after the user has selected a later surface', async () => {
-    let release!: (topics: []) => void
-    vi.spyOn(api.scratch, 'listTopics').mockImplementationOnce(() => new Promise<[]>(resolve => { release = resolve })).mockResolvedValue([])
-    let pending!: Promise<AgentMuxControlResult>
-    await act(async () => {
-      useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces,
-        { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path: _hygiene_fixturePath('scratch'), kind: 'folder' }] } })
-      pending = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'original-goal-navigation', operation: 'focus', target: { kind: 'goal', goalId: 'exact' }, inputPolicy: 'preserve' })
-    })
-    await act(async () => useAppStore.getState().setMainSurface('survey'))
-    const original = useAppStore.getState()
-    release([])
-    const result = await pending
-    expect(result).toMatchObject({ operation: 'focus', partial: true, navigation: { state: 'rejected', selection: { surface: 'survey', goalId: 'first' } },
-      issues: expect.arrayContaining([expect.objectContaining({ code: 'NAVIGATION_CHANGED' })]) })
-    expect(useAppStore.getState().agentFocus).toBe(original.agentFocus)
-    expect(useAppStore.getState().selectedDemandId).toBe('first')
-    expect(useAppStore.getState().workbenchSpaceSelection).toBe(original.workbenchSpaceSelection)
+    const address = formatGoalAddress('exact', 'original-runtime', 'original-goal-store')
+    const ownerResult: Extract<AgentMuxControlResult, { operation: 'demand.show' }> = { operation: 'demand.show', demand: { ...goal('exact'), address, assigneeSessionIds: [],
+      supervisorSessionId: null, participations: [], activities: [], decisions: [], tags: [], executorId: null,
+      plannedStartAt: null, targetAt: null, parentDemandId: null }, goalContinuations: [] }
+    const read = vi.spyOn(api.goals, 'execute')
+    const survey = container.querySelector<HTMLButtonElement>('footer [aria-label="Survey: browse and explore"]')!
+    const space = container.querySelector<HTMLButtonElement>('footer [aria-label="Space: show terminal and file workbench"]')!
+    for (const returnToSpace of [false, true]) {
+      await control({ kind: 'space', regionId: 'source-region' })
+      let release!: (result: typeof ownerResult) => void
+      const ownerRead = new Promise<typeof ownerResult>(resolve => { release = resolve })
+      read.mockClear().mockImplementationOnce(() => ownerRead)
+      let pending!: Promise<AgentMuxControlResult>
+      await act(async () => {
+        pending = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'focus',
+          target: { kind: 'goal', goalId: 'exact', runtimeId: address.runtimeId, namespace: address.namespace }, inputPolicy: 'preserve' })
+      })
+      try {
+        expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ operation: 'demand.show', demandId: 'exact' }))
+        expect(useAppStore.getState()).toMatchObject({ mainSurface: 'workbench', selectedDemandId: 'first' })
+        await act(async () => survey.click())
+        expect(useAppStore.getState().mainSurface).toBe('survey')
+        if (returnToSpace) await act(async () => space.click())
+        const selectedInput = await vi.waitFor(() => {
+          const node = container.querySelector<HTMLElement>(returnToSpace ? '[data-workbench-region-id="source-region"] .xterm-helper-textarea'
+            : '[data-knowledge-surface="survey"] [aria-label="Search or enter a web address"]')
+          expect(node).not.toBeNull()
+          expect(node!.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+          return node!
+        })
+        await act(async () => selectedInput.focus())
+        const original = useAppStore.getState()
+        expect(original.mainSurface).toBe(returnToSpace ? 'workbench' : 'survey')
+        expect(document.activeElement).toBe(selectedInput)
+        release(ownerResult)
+        const result = await pending
+        expect(result).toMatchObject({ operation: 'focus', partial: true,
+          navigation: { state: 'rejected', selection: { surface: returnToSpace ? 'space' : 'survey', goalId: 'first' } },
+          issues: expect.arrayContaining([expect.objectContaining({ code: 'NAVIGATION_CHANGED' })]) })
+        expect(useAppStore.getState().agentFocus).toBe(original.agentFocus)
+        expect(useAppStore.getState().selectedDemandId).toBe('first')
+        expect(useAppStore.getState().workbenchSpaceSelection).toBe(original.workbenchSpaceSelection)
+        expect(document.activeElement).toBe(selectedInput)
+      } finally { release(ownerResult); await pending }
+    }
   })
   it('transfers input only through the exact mounted Terminal owner and cancels an old intent on later explicit navigation', async () => {
     const result = await control({ kind: 'space', tabId: 'target-tab' }, 'target')
@@ -646,24 +716,47 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(snapshot).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled(); expect(resize).not.toHaveBeenCalled(); release()
   })
   it('reads current selection/input after a delayed read-only directory lookup while the user navigates', async () => {
+    const focused = await control({ kind: 'space', regionId: 'source-region' }, 'target')
+    expect(focused.input.outcome).toBe('transferred')
     let release!: (topics: []) => void
     const topics = new Promise<[]>(resolve => { release = resolve })
-    vi.spyOn(api.scratch, 'listTopics').mockImplementationOnce(() => topics).mockResolvedValue([])
-    let pending!: Promise<unknown>
+    const readTopics = vi.spyOn(api.scratch, 'listTopics').mockImplementationOnce(() => topics).mockResolvedValue([])
+    let directoryRead!: Promise<void>
     await act(async () => {
       useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces,
         { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path: _hygiene_fixturePath("scratch"), kind: 'folder' }] } })
-      pending = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'delayed-inspect', operation: 'inspect.client' })
+      directoryRead = useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID)
     })
-    await act(async () => useAppStore.getState().setMainSurface('survey')); await settle()
-    const actualInput = document.activeElement, current = useAppStore.getState()
-    release([])
-    const result = await pending as AgentMuxControlResult
-    if (result.operation !== 'inspect.client') throw new Error('Wrong observation operation')
-    const observed = desktopWorkbenchObservationSchema.parse(result.observation)
-    expect(observed.mainSurface).toBe('survey'); expect(observed.desktop.selection.surface).toBe('survey')
-    expect(observed.desktop.presentation.state).toBe('main-visible')
-    expect(document.activeElement).toBe(actualInput); expect(useAppStore.getState()).toBe(current)
+    const inspect = async () => {
+      const current = useAppStore.getState(), input = document.activeElement
+      expect(current.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]).toMatchObject({ reading: true, topics: null })
+      const result = await current.executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
+      if (result.operation !== 'inspect.client') throw new Error('Wrong observation operation')
+      expect(document.activeElement).toBe(input)
+      expect(useAppStore.getState()).toBe(current)
+      expect(readTopics).toHaveBeenCalledExactlyOnceWith(SCRATCH_WORKSPACE_ID)
+      return desktopWorkbenchObservationSchema.parse(result.observation)
+    }
+    try {
+      const before = await inspect()
+      expect(before).toMatchObject({ mainSurface: 'workbench', desktop: { selection: { surface: 'space', space: { regionId: 'source-region' } },
+        presentation: { state: 'main-visible' }, input: { scope: 'main', ownerKind: 'terminal', sessionId: source.id, regionId: 'source-region' } } })
+      const survey = container.querySelector<HTMLButtonElement>('footer [aria-label="Survey: browse and explore"]')!
+      await act(async () => survey.click())
+      const surveyInput = await vi.waitFor(() => {
+        const input = container.querySelector<HTMLInputElement>('[data-knowledge-surface="survey"] [aria-label="Search or enter a web address"]')
+        expect(input).not.toBeNull()
+        return input!
+      })
+      await act(async () => surveyInput.focus())
+      expect(document.activeElement).toBe(surveyInput)
+      const observed = await inspect()
+      expect(observed).toMatchObject({ mainSurface: 'survey', desktop: { selection: { surface: 'survey', space: before.desktop.selection.space },
+        presentation: { state: 'main-visible' }, input: { scope: 'main', ownerKind: 'other', sessionId: null, regionId: null,
+          connected: true, visible: true, inert: false } } })
+    } finally {
+      await act(async () => { release([]); await directoryRead })
+    }
   })
   it.each(['unavailable', 'transferred'] as const)('keeps the existing Mote composer after the original mode switch while a different target is pending and %s', async outcome => {
     const { mote, tab, floating, input: firstInput } = await arrangePrimaryInputMote()
