@@ -421,7 +421,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
         this.shutdown.signal.throwIfAborted()
         this.groups!.adopt(group, receipt.directory)
         if (existing && saved.operation?.operationId === args.operationId) {
-          if (this.activeConfiguration?.group && this.runtime?.groupDirectory()) this.runtime.updateGroupDirectory(receipt.directory)
+          if (this.activeConfiguration?.group && this.runtime?.groupValidUntil()) this.runtime.updateGroupDirectory(receipt.directory)
           if (saved.operation.status === 'unknown') await this.settings!.inspect(args.operationId, current)
           const configuration = await this.settings!.inspect(args.operationId, current, true).then(state => state.operation!.status)
           this.groups!.rememberJoin(args, configuration === 'confirmed' ? 'approved' : 'pending')
@@ -449,13 +449,13 @@ export class CoreRelayGateway implements MeshNetworkPort {
     try {
       const original = this.groups?.localJoin()
       if (!original || original.outcome === 'revoked') return
-      const expires = validUntil ?? this.runtime?.groupDirectory()?.validUntil
+      const expires = validUntil ?? this.runtime?.groupValidUntil()
       const duration = original.outcome === 'pending' || expires === undefined ? 5000 :
         Math.max(5000, Math.min(expires - Date.now(), 2_147_483_647))
       this.joinTimer = setTimeout(() => {
-        const live = this.runtime?.groupDirectory()
-        if (original.outcome === 'approved' && live && live.validUntil > Date.now()) {
-          this.scheduleGroupJoin(live.validUntil)
+        const deadline = this.runtime?.groupValidUntil()
+        if (original.outcome === 'approved' && deadline && deadline > Date.now()) {
+          this.scheduleGroupJoin(deadline)
           return
         }
         const current = async () => { this.shutdown.signal.throwIfAborted() }
@@ -475,7 +475,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
       const identity = this.settings!.publicIdentity()
       if (group?.networkId !== target.networkId || !route || route.endpoint?.runtimeId !== target.runtimeId ||
           route.endpoint?.daemonPublicKeyB64 !== target.daemonPublicKeyB64 || !ingress || !identity || !this.activeRevision ||
-          (this.runtime?.groupDirectory()?.validUntil ?? 0) <= Date.now())
+          (this.runtime?.groupValidUntil() ?? 0) <= Date.now())
         throw new AgentMuxError('The original signed group endpoint has no confirmed local path or its identity changed.', 'MESH_LINK_UNAVAILABLE')
       const offer = parseConnectionOffer({ v: 2, relay: ingress, serverId: route.serverId,
         originPeerId: route.originPeerId, daemonPublicKeyB64: route.endpoint.daemonPublicKeyB64 })
@@ -533,7 +533,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
       const { operationId, peerId } = input as MeshGroupParams['mesh.group.approve']
       directory = this.groups!.decide(group, identity, operationId, peerId, method === 'mesh.group.approve' ? 'approved' : 'revoked')
     }
-    if (this.activeConfiguration?.group && this.runtime?.groupDirectory()) this.runtime.updateGroupDirectory(directory)
+    if (this.activeConfiguration?.group && this.runtime?.groupValidUntil()) this.runtime.updateGroupDirectory(directory)
     return this.groupInspection(saved.configuration, directory)
   }
 

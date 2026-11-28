@@ -230,6 +230,7 @@ export class RelayMeshNetwork {
       }
     } finally { this.adoptingDirectory = false; }
   }
+  groupValidUntil(): number | undefined { return this.config?.membership?.directory.validUntil; }
   groupDirectory(): RelayMeshDirectory | undefined { return structuredClone(this.config?.membership?.directory); }
   updateGroupDirectory(directory: RelayMeshDirectory): void {
     const config = this.config, membership = config?.membership;

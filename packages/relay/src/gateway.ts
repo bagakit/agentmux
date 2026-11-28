@@ -74,6 +74,7 @@ export function createRelayGateway(
       configurePublishers(next.publishers, candidate)
     },
     configurePublishers: (publishers: readonly RelayPublisherGrant[]) => configurePublishers(publishers),
+    groupValidUntil: () => mesh!.groupValidUntil(),
     groupDirectory: () => mesh!.groupDirectory(),
     updateGroupDirectory: (directory: import('./mesh-protocol.js').RelayMeshDirectory) => mesh!.updateGroupDirectory(directory),
     inspectMesh: () => mesh!.inspect(), inspectMeshDialFailure: (peerId: string) => mesh!.inspectDialFailure(peerId),
