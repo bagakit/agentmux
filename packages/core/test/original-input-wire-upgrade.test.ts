@@ -52,7 +52,8 @@ describe('original Input wire survives a formatter cutover', () => {
       sender: { kind: 'agent-session' as const, agentSessionId: 'sender' }, recipient: { kind: 'agent-session' as const, agentSessionId: 'recipient' },
       senderSessionId: 'sender', senderRunId: 'run-sender', recipientSessionId: 'recipient', recipientRunId: expectedRun.runId,
       threadId: 'thread', correlationId: 'correlation', replyTo: null, workspaceId: null, body: '  Original <body> & code\n\n' }
-    const input = { agentSessionId: 'recipient', envelope, condition: agentPromptCondition(f.client.agentSession('recipient')), caller: { agentSessionId: 'sender', capability: f.capability } }
+    const input = { agentSessionId: 'recipient', envelope, condition: agentPromptCondition(f.client.agentSession('recipient')),
+      caller: { agentSessionId: 'sender', capability: f.capability }, execution: 'immediate' as const }
     await expect(f.client.submitAgentMessage(input)).rejects.toThrow('Original Input ACK lost')
     const original = await f.store.readPromptAdmission('recipient', expectedRun, envelope.messageId)
     expect(original?.admission?.intent?.prompt).toBe('[Message from Agent sender]\n' + envelope.body)

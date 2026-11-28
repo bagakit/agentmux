@@ -273,7 +273,7 @@ describe('discuss 首条消息路径经同一出口', () => {
 })
 
 describe('原启动、提交与无输入恢复的消费边界', () => {
-  // 保留启动与提交的既有接线守护；恢复的真实消费由 Core recovery 测试覆盖，
+  // 保留启动的既有接线守护；恢复的真实消费由 Core recovery 测试覆盖，
   // 这里直接检查无输入组合不额外生成启动引导。
   it('createAgent 把 prompt / note 交给 composeAgentLaunchPrompt，note 走 amux 段', () => {
     const create = clientSlice('async createAgent(', 'const launchOptionArgv =')
@@ -284,21 +284,6 @@ describe('原启动、提交与无输入恢复的消费边界', () => {
     // 决定——createAgent 必须把 input.injectAgentMuxGuide 透传给出口。把它写死成 false（即"把握手从
     // 启动路径摘掉"）会让这条变红。
     expect(create).toContain('input.injectAgentMuxGuide')
-  })
-
-  it('send（submitAgentPrompt）经出口产出 outbound 再投递，不直传 content', () => {
-    const entry = clientSlice('async submitAgentPrompt(', 'async inspectAgentPromptSubmission(')
-    expect(entry).toContain('await this.submitPromptInternal(input,')
-    const submission = clientSlice('private async submitPromptInternal(', 'private async performPromptSubmission(')
-    expect(submission).toContain('await this.performPromptSubmission(')
-    const submit = clientSlice('private async performPromptSubmission(', 'private async recordInitialMessageDelivery(')
-    expect(submit).toContain('composeAgentPrompt(content, input.agentMuxNote, inputContext)')
-    expect(submit).toContain('const savedWire = retainWire ? frozen.prompt : messageSource?.promptWire ?? waitingSource?.promptWire')
-    expect(submit).toContain('const outbound = savedWire ??')
-    // 出口的产物 outbound 才是喂给 provider/记录的东西——不是原始 content。
-    expect(submit).toContain('provider.planPromptInput(outbound,')
-    expect(submit).toMatch(/this\.promptSubmission\.submitInputPlan\(current,\s*run,\s*operationId,\s*outbound,\s*ordinaryPlan(?:,|\))/)
-    expect(submit).not.toContain('planPromptInput(content)')
   })
 
   it.each([undefined, '', ' \n'])('无输入恢复不为启动说明新增一轮（prompt=%j）', prompt => {

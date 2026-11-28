@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -16,6 +16,27 @@ export async function previousWireCore(options: { resumeWithoutGuidance?: boolea
 }> {
   const root = await mkdtemp(join(tmpdir(), 'amux-previous-wire-'))
   const packageRoot = resolve(import.meta.dirname, '../..')
+  const sourceRoot = join(packageRoot, 'src')
+  const producers = new Map([
+    [join(sourceRoot, 'agent-message-render.ts'), `
+export function renderAgentMuxMessageEnvelope(envelope) {
+  const source = envelope.sender.kind === 'agent-session' && envelope.senderSessionId !== null
+    ? 'Agent ' + envelope.senderSessionId
+    : envelope.sender.kind === 'external'
+      ? 'External ' + [envelope.sender.actor.application.domain, envelope.sender.actor.application.appId, envelope.sender.actor.idType, envelope.sender.actor.userId, envelope.sender.externalConversationId].map(encodeURIComponent).join('/')
+      : 'unverified local process'
+  return '[Message from ' + source + ']\\n' + envelope.body
+}`],
+    [join(sourceRoot, 'amux-protocol.ts'), `
+export function renderAmuxProtocol(id, template, values) {
+  if (id === 'context' && template === 'wire') return '<amux from="amux">\\n' + values.content + '\\n</amux>'
+  return original.renderAmuxProtocol(id, template, values)
+}`]
+  ])
+  if (options.resumeWithoutGuidance) producers.set(join(sourceRoot, 'agent-outbound-message.ts'), `
+export function composeAgentResumePrompt(prompt, note, inputContext) {
+  return original.composeAgentPrompt(prompt, note, inputContext)
+}`)
   try {
     await writeFile(join(root, 'package.json'), '{"type":"module"}\n')
     await symlink(join(packageRoot, 'node_modules'), join(root, 'node_modules'), 'dir')
@@ -23,33 +44,14 @@ export async function previousWireCore(options: { resumeWithoutGuidance?: boolea
       stdin: { contents: "export { AgentMuxClient } from './src/client.js'; export { AgentMuxFileAgentSessionStore } from './src/agent-session-store.js'", resolveDir: packageRoot, sourcefile: 'previous-core-entry.ts', loader: 'ts' },
       outfile: join(root, 'core.mjs'), bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external', logLevel: 'silent',
       plugins: [{ name: 'previous-wire-producer-only', setup(builder) {
-        builder.onLoad({ filter: /[/\\]agent-message-render\.ts$/ }, async ({ path }) => {
-          const source = await readFile(path, 'utf8')
-          const start = source.indexOf('export function renderAgentMuxMessageEnvelope(')
-          const end = source.indexOf('\ntype AgentMuxMessageReading', start)
-          if (start < 0 || end < start) throw Error('Previous wire fixture lost its formatter boundary')
-          return { loader: 'ts', contents: source.slice(0, start) + `
-export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnvelope, 'messageId' | 'sender' | 'senderSessionId' | 'body'>): string {
-  const source = envelope.sender.kind === 'agent-session' && envelope.senderSessionId !== null
-    ? 'Agent ' + envelope.senderSessionId
-    : envelope.sender.kind === 'external'
-      ? 'External ' + [envelope.sender.actor.application.domain, envelope.sender.actor.application.appId, envelope.sender.actor.idType, envelope.sender.actor.userId, envelope.sender.externalConversationId].map(encodeURIComponent).join('/')
-      : 'unverified local process'
-  return '[Message from ' + source + ']\\n' + envelope.body
-}
-` + source.slice(end) }
+        builder.onResolve({ filter: /[/\\](agent-message-render|amux-protocol|agent-outbound-message)\.js$/ }, args => {
+          const path = resolve(args.resolveDir, args.path.replace(/\.js$/, '.ts'))
+          if (producers.has(path)) return { path, namespace: 'previous-wire' }
         })
-        builder.onLoad({ filter: /[/\\]agent-outbound-message\.ts$/ }, async ({ path }) => {
-          let source = await readFile(path, 'utf8')
-          if (options.resumeWithoutGuidance) {
-            const start = source.indexOf('export function composeAgentResumePrompt('), end = source.indexOf('\n}\n', start)
-            if (start < 0 || end < start) throw Error('Previous guidance fixture lost its original resume producer')
-            source = source.slice(0, start) + 'export function composeAgentResumePrompt(prompt: string | undefined, agentMuxNote?: string) { return composeAgentPrompt(prompt, agentMuxNote) }' + source.slice(end + 2)
-          }
-          const anchor = 'const envelope = document.documentElement!'
-          if (source.split(anchor).length !== 2) throw Error('Previous wire fixture lost its platform envelope boundary')
-          return { loader: 'ts', contents: source.replace(anchor, anchor + "; envelope.setAttribute('from', 'amux')") }
-        })
+        builder.onLoad({ filter: /.*/, namespace: 'previous-wire' }, ({ path }) => ({
+          contents: `import * as original from ${JSON.stringify(path)}\nexport * from ${JSON.stringify(path)}\n${producers.get(path)}`,
+          resolveDir: sourceRoot
+        }))
       } }]
     })
     return { owner: await import(pathToFileURL(join(root, 'core.mjs')).href), close: async () => { await rm(root, { recursive: true, force: true }) } }
