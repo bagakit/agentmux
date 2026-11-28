@@ -86,7 +86,7 @@ export function groupFocusSearchLocations(locations: readonly FocusSearchLocatio
 }
 
 /** Original object results share one reading area; details never change their targets. */
-export function FocusSearchLocations({ result, query, sections = 'all', embedded = false, hideIssue = false, onSelect, onRead, onCopyLink, describeLocation, nameLocation, nameSource, nameUnplaced, groupKeyLocation, activeAddress, activeIdForAddress, activeSourceKey, activeIdForSource, hidden }: {
+export function FocusSearchLocations({ result, query: rawQuery, sections = 'all', embedded = false, hideIssue = false, onSelect, onRead, onCopyLink, describeLocation, nameLocation, nameSource, nameUnplaced, groupKeyLocation, activeAddress, activeIdForAddress, activeSourceKey, activeIdForSource, hidden }: {
  describeLocation(location: FocusSearchLocation): string
  nameLocation?(location: FocusSearchLocation): string | undefined
  nameSource?(source: AgentSessionHistoryDescriptor): string | undefined
@@ -106,6 +106,7 @@ export function FocusSearchLocations({ result, query, sections = 'all', embedded
  activeIdForSource?: ((sourceKey: string) => string | undefined) | undefined
  hidden?: boolean
 }) {
+ const query = rawQuery?.trim()
  const [collapsed, setCollapsed] = useState(false)
  const [copiedKey, setCopiedKey] = useState<string | null>(null)
  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)

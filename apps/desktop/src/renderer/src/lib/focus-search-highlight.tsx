@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 
 /** Highlight exact literal query occurrences without regex or HTML injection. */
-export function highlightSearchText(text: string, query: string | undefined, caseSensitive = false): ReactNode {
-  const needle = query?.trim()
+export function highlightSearchText(text: string, needle: string | undefined, caseSensitive = false): ReactNode {
   if (!needle || !text) return text
   const haystack = caseSensitive ? text : text.toLocaleLowerCase()
   const target = caseSensitive ? needle : needle.toLocaleLowerCase()
