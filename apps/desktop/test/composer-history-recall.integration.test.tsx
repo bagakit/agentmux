@@ -91,8 +91,8 @@ it('DOM line boundaries and open suggestions retain their original keyboard owne
  await key('ArrowDown');expect(document.activeElement?.closest('.composer__suggestions')).not.toBeNull()
  expect(dom.draft()).toBe('/');expect(useAppStore.getState().agentComposerHistoryNavigation).toEqual(historyBefore)
 })
-it('history changes reach the persisted fastpath, navigation stays transient, and hydration preserves unknown delivery',()=>{
- const state=useAppStore.getState(),partialize=useAppStore.persist.getOptions().partialize!, merge=useAppStore.persist.getOptions().merge!
+it('history changes reach the persisted fastpath, navigation stays transient, and hydration preserves unknown delivery',async ({ onTestFinished })=>{
+ const state=useAppStore.getState(),partialize=useAppStore.persist.getOptions().partialize!
  const original={operationId:'same-op',runId:'run-agent-1',text:'unknown original',promptCondition:{expectedRun:{runId:'run-agent-1'},afterSubmissionId:null},execution:'immediate' as const,status:'deferred' as const,error:'Original outcome unknown',errorCode:'NO_ACK',logId:'original-log'}
  useAppStore.setState({agentSteerQueues:{'agent-1':[original]},agentComposerDrafts:{'agent-1':'private draft','agent-2':'neighbor draft'}})
  const before=partialize(useAppStore.getState())
@@ -106,10 +106,33 @@ it('history changes reach the persisted fastpath, navigation stays transient, an
  state.recallAgentComposerHistory('agent-1','older','accepted unknown original')
  expect(partialize(useAppStore.getState())).toBe(recalled)
  expect(saved).not.toHaveProperty('agentComposerHistoryNavigation')
- const restored=merge(saved,{...state,agentComposerHistory:{},agentComposerHistoryNavigation:{}})
+ // A reopening starts with its own write fence. Reusing the editing store would also
+ // replay the history preview as a live edit made while the old bytes were unreadable.
+ const { name, version } = useAppStore.persist.getOptions()
+ const bytes = JSON.stringify({ state: saved, version })
+ localStorage.setItem(name, bytes)
+ onTestFinished(() => localStorage.removeItem(name))
+ vi.resetModules()
+ const { useAppStore: reopened } = await import('../src/renderer/src/store')
+ expect(reopened.getState().agentComposerDrafts).toEqual({})
+ await reopened.persist.rehydrate()
+ expect(reopened.persist.hasHydrated()).toBe(true)
+ const restored = reopened.getState()
  expect(restored.agentComposerHistory).toEqual(saved.agentComposerHistory);expect(restored.agentComposerHistoryNavigation).toEqual({})
  expect(restored.agentSteerQueues['agent-1']).toEqual([original]);expect(restored.agentComposerDrafts).toEqual({'agent-1':'private draft','agent-2':'neighbor draft'})
- expect(merge({...saved,agentComposerHistory:{broken:[null],valid:['exact body']}},state).agentComposerHistory).toEqual({valid:['exact body']})
+ const merge = reopened.persist.getOptions().merge!
+ expect(merge({...saved,agentComposerHistory:{broken:[null],valid:['exact body']}},restored).agentComposerHistory).toEqual({valid:['exact body']})
+
+ // A real overlapping edit before write admission must still protect both copies.
+ restored.setAgentComposerDraft('agent-1', 'live edit')
+ const unseen = JSON.stringify({ state: { ...saved, agentComposerDrafts: { ...saved.agentComposerDrafts, 'agent-1': 'unseen edit' } }, version })
+ localStorage.setItem(name, unseen)
+ expect(() => merge(JSON.parse(unseen).state, reopened.getState())).toThrow('differs from an edit')
+ await reopened.persist.rehydrate()
+ expect(reopened.persist.hasHydrated()).toBe(false)
+ expect(localStorage.getItem(name)).toBe(unseen)
+ expect(reopened.getState().agentComposerDrafts).toEqual({'agent-1':'live edit','agent-2':'neighbor draft'})
+ expect(reopened.getState().agentSteerQueues['agent-1']).toEqual([original])
 })
 
 it('plain arrows browse consecutive multiline records and return once to the original blank draft', async () => {
