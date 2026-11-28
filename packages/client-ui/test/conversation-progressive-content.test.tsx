@@ -307,6 +307,23 @@ it.each([0, 1])('uses the actual reading position after a restored scroll follow
   else expect(original.getBoundingClientRect().top).toBe(50)
 })
 
+it('retains a rounded landing through later fractional changes above the original', async () => {
+  let scroll = 6150
+  Object.defineProperty(host, 'scrollTop', { get: () => scroll, set: value => { scroll = Math.round(value) } })
+  await render({ viewport: () => host, following: () => false, pinToBottom: vi.fn() })
+  await near([62]); await frame()
+  heights.set(58, 300.25)
+  await act(async () => Sizes.all.find(size => size.targets.has(host))!.emit())
+  expect(host.scrollTop).toBe(6350)
+  await near([61])
+  await act(async () => host.dispatchEvent(new Event('scroll')))
+  expanded.set(61, 1472.25)
+  await frame()
+  expect(body(61).dataset.conversationBodyPresented).toBe('true')
+  expect(host.scrollTop).toBe(7823)
+  expect(shell(62).getBoundingClientRect().top).toBe(49.5)
+})
+
 it('releases the old anchor when scrolling outruns visibility and picks up the next visible shell', async () => {
   await render({ viewport: () => host, following: () => false, pinToBottom: vi.fn() })
   await near([62]); await frame()

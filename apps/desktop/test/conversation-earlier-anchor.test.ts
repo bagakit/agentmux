@@ -8,12 +8,12 @@ afterEach(() => { getSelection()?.removeAllRanges(); surfaces.splice(0).forEach(
 
 // Model the browser's real scroll clamp, with geometry depending on the actual applied scroll.
 // The private full-App probe separately records native Chromium rectangles and frame positions.
-function foldedPage() {
+function foldedPage(quantize = (value: number) => value) {
   const viewport = document.createElement('div'), row = document.createElement('div')
   row.dataset.nativeRecordId = 'original'
   viewport.style.paddingBottom = '24px'; viewport.append(row); document.body.append(viewport); surfaces.push(viewport)
   let scroll = 0, end = 478
-  const setScroll = vi.fn((target: number) => { scroll = Math.max(0, Math.min(target, viewport.scrollHeight - viewport.clientHeight)) })
+  const setScroll = vi.fn((target: number) => { scroll = Math.max(0, Math.min(quantize(target), viewport.scrollHeight - viewport.clientHeight)) })
   Object.defineProperties(viewport, {
     clientHeight: { value: 600 },
     scrollHeight: { get: () => Math.max(600, end + 24) },
@@ -77,6 +77,27 @@ it.each([
   expect(enumerate).not.toHaveBeenCalled()
 })
 
+it('tracks the actual landing without compounding rounding across partial layouts', () => {
+  const { viewport, row, growBelow } = foldedPage(value => Math.round(value * 2) / 2)
+  growBelow(20000)
+  let added = 0
+  row.getBoundingClientRect = () => new DOMRect(0, added + 242 - viewport.scrollTop, 300, 1600)
+  const earlier = document.createElement('div')
+  earlier.dataset.nativeRecordId = 'earlier'
+  earlier.getBoundingClientRect = () => new DOMRect(0, 4286 - 16 - viewport.scrollTop, 300, added - 4286 + 128)
+  let anchor = conversationReadingAnchor(viewport)!
+  viewport.prepend(earlier)
+  const capture = () => conversationReadingAnchor(viewport, undefined, false, [earlier, row], anchor)!
+  for (added of [4286.25, 4286.5, 5758.25]) {
+    anchor = restoreConversationAnchor(viewport, anchor)
+    expect(viewport.scrollTop).toBe(Math.round(added * 2) / 2)
+    anchor = capture()
+    expect(anchor.id).toBe('original')
+  }
+  viewport.scrollTop += 0.5
+  expect(capture().id).toBe('earlier')
+})
+
 it('lets a fresh gesture, selected text or motion away from the original offset choose a new anchor', () => {
   const { viewport, row, growBelow } = foldedPage()
   growBelow(800)
@@ -138,8 +159,11 @@ it('restores a regrouped folded header by the original process member', () => {
   row.dataset.conversationProcessMembers = JSON.stringify([{ id: 'earlier-member', sources: [] }, { id: 'same-member', sources: [] }])
   row.firstElementChild!.setAttribute('data-observation-id', 'expanded-group')
   header.getBoundingClientRect = () => new DOMRect(0, 450 - viewport.scrollTop, 300, 20)
-  restoreConversationAnchor(viewport, anchor)
+  const placed = restoreConversationAnchor(viewport, anchor)
   expect(header.getBoundingClientRect().top).toBe(258)
+  expect(conversationReadingAnchor(viewport, undefined, false, [row], placed)).toMatchObject({
+    id: 'expanded-group', member: 'same-member'
+  })
 })
 
 it('uses only existing visible leaves when both selected Range endpoints are offscreen', () => {
