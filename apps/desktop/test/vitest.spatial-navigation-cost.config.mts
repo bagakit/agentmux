@@ -10,8 +10,7 @@ const directFocusSources = ['lib/use-focus-collection-lanes.ts', 'lib/focus-coll
 const directFocusHashes = Object.fromEntries(directFocusSources.map(path => [path,
   createHash('sha256').update(readFileSync(new URL(`../src/renderer/src/${path}`, import.meta.url))).digest('hex')]))
 
-// Observe the original matching loop, including when extracted to its one owner.
-// Neither the algorithm, its arguments nor its returned values are replaced.
+// Count calls to the original seed builder. The fixture separately counts inputs read by the algorithm.
 export default defineConfig({ ...base, cacheDir: '.tmp/spatial-navigation-cost-vitest',
   define: { ...base.define, __AGENTMUX_SPATIAL_FOCUS_HASHES__: JSON.stringify(directFocusHashes) }, plugins: [...(base.plugins ?? []), {
   name: 'observe-original-spatial-category-seeds', enforce: 'pre' as const,
@@ -27,19 +26,10 @@ export default defineConfig({ ...base, cacheDir: '.tmp/spatial-navigation-cost-v
     const owners = ast.statements.filter(ts.isFunctionDeclaration).filter(node => node.name?.text === 'spatialCategorySeeds')
     assert.equal(owners.length, 1, 'The original classification seed owner must be observed')
     const body = owners[0]!.body; assert.ok(body)
-    const callbacks: ts.ArrowFunction[] = []
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'find' &&
-        ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'categories' && node.arguments[0] && ts.isArrowFunction(node.arguments[0])) callbacks.push(node.arguments[0])
-      ts.forEachChild(node, visit)
-    }
-    visit(body); assert.equal(callbacks.length, 1, 'The original seed predicate must actually run')
-    const predicate = callbacks[0]!.body
-    const insert = ";(globalThis as any).__agentmuxSpatialNavigationCost?.('seedComparisons');"
-    const edits = [{ start: body.getStart(ast) + 1, end: body.getStart(ast) + 1, value: "\n;(globalThis as any).__agentmuxSpatialNavigationCost?.('seedBuilds');\n" },
-      ts.isBlock(predicate) ? { start: predicate.getStart(ast) + 1, end: predicate.getStart(ast) + 1, value: insert }
-        : { start: predicate.getStart(ast), end: predicate.end, value: `{ ${insert} return (${predicate.getText(ast)}); }` }]
-    for (const edit of edits.sort((a, b) => b.start - a.start)) source = source.slice(0, edit.start) + edit.value + source.slice(edit.end)
-    return source
+    const at = body.getStart(ast) + 1
+    return source.slice(0, at) + '\n;(globalThis as any).__agentmuxSpatialNavigationCost?.();\n' + source.slice(at)
   }
-}], test: { ...base.test, include: ['apps/desktop/test/spatial-navigation-cost.test.tsx'], testTimeout: 30000 } })
+}], test: { ...base.test, include: [
+  'apps/desktop/test/spatial-navigation-cost.test.tsx',
+  'apps/desktop/test/zone-resource-hydration.test.tsx'
+], testTimeout: 30000 } })

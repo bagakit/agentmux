@@ -14,6 +14,7 @@ import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/
 import { projectPersistedWorkbench, restorePersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence';
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial, desktopBindingsFromSpatial, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state';
 import { reconcileSpatialGraphs } from '../src/renderer/src/lib/spatial-merge';
+import { spaceZoneMembership } from '../src/shared/space-addresses';
 import type { AppConfig } from '../src/shared/contracts';
 import { agent } from './helpers/workface-control-fixture';
 const config: AppConfig = { version: 9, hosts: [{ id: 'host', kind: 'local', label: 'Local' }], executors: {}, workspaces: [{ id: 'resource', name: 'Project', hostId: 'host', path: _hygiene_fixturePath("project"), kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } };
@@ -156,7 +157,7 @@ describe('Desktop consumes the Core spatial owner', () => {
     const graph = desktopSpatialGraph({ ...state, layouts: { ...state.layouts, foreign: createWorkspaceLayout('other', ['tab']) } }, []);
     expect(graph.bindings).toHaveLength(2);
     const bindings = desktopBindingsFromSpatial(graph);
-    expect(bindings[zone.zoneId]!.relations![space.spaceId]).toBe(false);
+    expect(spaceZoneMembership(bindings[zone.zoneId], space.spaceId)).toBe(false);
     expect(bindings[zone.zoneId]!.relations![JSON.stringify(["host", _hygiene_fixturePath("topic-a")])]).toBe(true);
     expect(bindings[zone.zoneId]!.relations![JSON.stringify(["host", _hygiene_fixturePath("topic-b")])]).toBe(true);
     const roundTrip = desktopSpatialGraph({ ...state, spaceZoneBindings: bindings, layouts: graph.layouts }, [], graph);

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { TopicCategory } from '@agentmux/core/control'
 import type { AppConfig, ScratchTopicSnapshot } from '../src/shared/contracts'
-import { directoryIdentity, homeZoneId, originalTopicAddress, spatialCategorySeeds, spatialSources, topicSpatialAddress, type SpaceZoneBindings } from '../src/shared/space-addresses'
+import { directoryIdentity, homeZoneId, observedSpatialSpaces, originalTopicAddress, spatialCategorySeeds, spatialSources, topicSpatialAddress, type SpaceZoneBindings } from '../src/shared/space-addresses'
 import { desktopSpatialGraph, desktopBindingsFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
@@ -25,7 +25,7 @@ vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () =
 
 const initial = useAppStore.getState()
 declare const __AGENTMUX_SPATIAL_FOCUS_HASHES__: Record<string, string>
-const counts = { seedBuilds: 0, seedComparisons: 0, allCategoryComparisons: 0, categoryEntries: 0, relationReads: 0, relationKeys: 0, renders: 0 }
+const counts = { seedBuilds: 0, allCategoryComparisons: 0, categoryEntries: 0, relationReads: 0, relationKeys: 0, renders: 0 }
 const clear = () => { for (const key of Object.keys(counts)) counts[key as keyof typeof counts] = 0 }
 let root: Root, host: HTMLDivElement, config: AppConfig, topics: ScratchTopicSnapshot[], categories: TopicCategory[]
 let originalBindings: SpaceZoneBindings, observedBindings: SpaceZoneBindings
@@ -62,11 +62,13 @@ function seed(noise: number) {
     topicId: original.id, space: { spaceId, zoneId: homeZoneId(spaceId) } }
   const work = { config, sessions, topicCategories: categories, spaceZoneBindings: sparse, spatialRequests: {},
     tabs: { [tab.id]: tab }, layouts: { [scratchWorkspace.id]: createWorkspaceLayout('navigation-original-group', [tab.id]), [composerConfig.workspaces[0]!.id]: createWorkspaceLayout('navigation-other-group', []) } }
-  // Use the original graph projector/hydrator. Its explicit false entries are
-  // consequential data; a hand-written sparse stand-in would hide the workload.
+  // The real hydrator supplies both confirmed memberships and the scope of confirmed absences.
   const graph = desktopSpatialGraph(work, topics)
   originalBindings = desktopBindingsFromSpatial(graph, config)
-  expect(Object.values(originalBindings).some(binding => Object.values(binding.relations ?? {}).includes(false))).toBe(true)
+  const bindings = Object.values(originalBindings)
+  expect(new Set(bindings.map(binding => binding[observedSpatialSpaces])).size).toBe(1)
+  expect(bindings[0]![observedSpatialSpaces]?.size).toBe(graph.spaces.length)
+  expect(bindings.reduce((sum, binding) => sum + Object.keys(binding.relations ?? {}).length, 0)).toBe(graph.bindings.length)
   observedBindings = observedRelations(originalBindings)
   useAppStore.setState({ ...initial, ...work, loading: false, spaceZoneBindings: observedBindings, topicCategories: observedCategories(categories),
     scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics, error: null, reading: false } },
@@ -97,7 +99,7 @@ function expectOriginalCatalog() {
 }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('__agentmuxSpatialNavigationCost', (key: 'seedBuilds' | 'seedComparisons') => counts[key]++)
+  vi.stubGlobal('__agentmuxSpatialNavigationCost', () => counts.seedBuilds++)
   vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'repository', icon: null })
   vi.spyOn(api.workspaces, 'listBranches').mockImplementation(async id => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: config?.workspaces.find(workspace => workspace.id === id)?.path ?? fixturePath('unknown') }))
   vi.spyOn(api.scratch, 'listTopics').mockImplementation(async () => topics)
@@ -112,7 +114,11 @@ afterEach(async () => {
 it.each([0, 100, 1000])('actual navigation and hidden Focus reuse original classification seeds across separate Tab/layout updates (%i unrelated sources)', async noise => {
   seed(noise); clear(); await mount()
   expect(host.querySelector('[data-original-navigation-catalog]')).toBeTruthy()
-  expect(counts.seedBuilds).toBeGreaterThan(0); expect(counts.seedComparisons).toBeGreaterThan(0)
+  expect(counts.seedBuilds).toBeGreaterThan(0)
+  expect(counts.relationKeys).toBeGreaterThan(0)
+  expect(counts.relationKeys).toBeLessThanOrEqual(12 * (noise + 2) + 64)
+  expect(counts.categoryEntries).toBeLessThanOrEqual(12 * (noise + 2) + 64)
+  expect(counts.allCategoryComparisons).toBe(0)
   const before = useAppStore.getState(), original = before.tabs['navigation-original-tab'], drafts = before.agentComposerDrafts
   console.log('SPATIAL_COST ' + JSON.stringify({ phase: 'cold', noise, counts: { ...counts } }))
   const updates = [
@@ -127,7 +133,7 @@ it.each([0, 100, 1000])('actual navigation and hidden Focus reuse original class
     warm.push({ ...counts })
   }
   expect(warm.map(count => count.seedBuilds), 'Original classification seed builder must not repeat on unrelated Tab and layout changes').toEqual([0, 0])
-  expect(warm.map(count => count.seedComparisons)).toEqual([0, 0])
+  expect(warm.map(count => count.allCategoryComparisons)).toEqual([0, 0])
   expect(useAppStore.getState().tabs['navigation-original-tab']).toBe(original)
   expect(useAppStore.getState().sessions).toBe(before.sessions); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
 })
@@ -167,7 +173,8 @@ it('cached seeds do not hide current Topic text, new retained unknown Zones or r
   clear(); topics = topics.map(topic => topic.id === alpha.id ? { ...topic, title: 'Latest original navigation Topic' } : topic)
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 2, topics, error: null, reading: false } } }))
   expect(counts.seedBuilds).toBe(0)
-  expect(card()?.querySelector('[data-focus-topic-id]')?.textContent).toBe('Latest original navigation Topic')
+  expect(card()?.closest('[data-focus-card-key]')?.querySelector('[data-focus-zone-tags] [data-focus-topic-id]')?.textContent)
+    .toBe('Latest original navigation Topic')
   expectOriginalCatalog()
   clear()
   const missingSpace = directoryIdentity('remote', fixturePath('retained-foreign-space')), missingZone = 'original-unavailable-retained-zone'
@@ -232,8 +239,12 @@ it('true, false and missing unclassified relationships and ambiguous original id
   seed(0)
   const topic = topics[0]!, spaceId = directoryIdentity('local', topic.identityDirectoryPath ?? topic.directoryPath), zoneId = homeZoneId(spaceId)
   const fallback = { ...categories[0]!, categoryId: UNCLASSIFIED_TOPIC_CATEGORY_ID }
-  const original = { ...originalBindings[zoneId]!, relations: {} as Record<string, boolean> }
+  const observed = { ...originalBindings[zoneId]!, relations: {} as Record<string, boolean> }
+  const { [observedSpatialSpaces]: _scope, ...original } = observed
   expect(topicSpatialAddress(config, topic, { [zoneId]: original }, [fallback])).toEqual({ spaceId: fallback.spaceId, zoneId })
+  expect(topicSpatialAddress(config, topic, { [zoneId]: observed }, [fallback])).toBeNull()
+  expect(topicSpatialAddress(config, topic, { [zoneId]: { ...observed, relations: { [fallback.spaceId]: true } } }, [fallback]))
+    .toEqual({ spaceId: fallback.spaceId, zoneId })
   expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, relations: { [fallback.spaceId]: false } } }, [fallback])).toBeNull()
   expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, topicId: 'another-original-topic' } }, [fallback])).toEqual({ spaceId, zoneId })
   expect(topicSpatialAddress(config, topic, { [zoneId]: { ...original, contentKind: 'mote' } }, [fallback])).toEqual({ spaceId, zoneId })
