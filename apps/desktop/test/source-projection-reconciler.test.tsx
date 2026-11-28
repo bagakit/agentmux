@@ -13,6 +13,7 @@ import { originalSourceRegionProjectionId, originalSourceScopeFromGraph, origina
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { reducePersistedTab, restorePersistedWorkbench, persistedSessionSurfaceIds } from '../src/renderer/src/lib/workbench-persistence'
 import { composerConfig } from './helpers/composer-dom-fixture'
+import { inspectDesktopClient } from '../src/main/client-observation'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
@@ -62,6 +63,18 @@ it('a confirmed Source snapshot reconciles ordinary qualified workbench state wi
   expect(mountedSpaceInput(current.mountedSpaceInputs, key)?.drafts.keep).toBe('private bytes')
   expect((current.mountedSpaceInputs as Record<string, unknown>).pending).toBe(pending)
   expect(current.sessions).toBe(sessions)
+  const request = { schemaVersion: 5, requestId: 'source-install-observation', operation: 'inspect.client' } as const
+  const renderer = { kind: 'bundled' as const, id: 'a'.repeat(64), identity: { shell: 'shell', ctxmux: 'ctxmux' } }
+  const inspect = async () => {
+    const result = await inspectDesktopClient(request, { pid: 201, package: null, renderer: () => renderer,
+      generation: () => 1, runtimes: () => [], execute: input => useAppStore.getState().executeControl(input) })
+    expect(result.operation).toBe('inspect.client')
+    if (result.operation !== 'inspect.client') throw Error('Original Desktop did not return app.inspect')
+    return (result.observation as import('../src/shared/client-observation').DesktopClientObservation).workbench.sourceTabProjections
+  }
+  expect(await inspect()).toEqual([{ tabId: tab!.id, workspaceId: tab!.workspaceId,
+    source: { ...saved.reference, ownerInstanceId: snapshot.source.ownerInstanceId, workspaceId: saved.workspaceId,
+      zoneId: saved.zoneId, tabId, revision: snapshot.revision }, regions: [{ regionId: region.regionId, sourceRegionId: regionId }] }])
   const unrelated = reconcileOriginalSourceProjection({ ...current, activeWorkspaceId: target.workspaceId, workbenchSpaceSelection: null }, target, snapshot)
   expect(Object.hasOwn(unrelated, 'activeWorkspaceId')).toBe(false)
   const graphBefore = (await f.spatial.read())!.graph
@@ -70,6 +83,7 @@ it('a confirmed Source snapshot reconciles ordinary qualified workbench state wi
   useAppStore.getState().observeSpaceMount(target, { error: 'Source temporarily unavailable', reading: false })
   expect(useAppStore.getState().tabs).toBe(tabs)
   expect(useAppStore.getState().layouts).toBe(layouts)
+  expect(await inspect()).toEqual([])
 })
 
 it('Source active identity remains qualified through UI restore', () => {

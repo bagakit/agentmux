@@ -359,6 +359,60 @@ it('actual installation admits registry insertion changes and object keys withou
   expect(io.before).toEqual(original)
 })
 
+function appendSourceTab(id: string, confirmed = true) {
+  const regionId = `${id}-region`, workspaceId = 'workspace'
+  after().tabs.push({ id, workspaceId, titleRegionId: regionId, layout: { root: { type: 'leaf', regionId }, activeRegionId: regionId },
+    regions: [{ kind: 'launcher', regionId, workspaceId }] })
+  after().layouts[workspaceId]!.groups[0]!.tabOrder.push(id)
+  if (!confirmed) return
+  const receipts = after().sourceTabProjections ??= []
+  receipts.push({ tabId: id, workspaceId,
+    source: { runtimeId: 'source-runtime', ownerInstanceId: 'source-instance', spaceId: 'space', zoneId: 'zone', workspaceId: 'original-workspace', tabId: `original-${id}`, revision: 5 },
+    regions: [{ regionId, sourceRegionId: `original-${regionId}` }] })
+}
+
+it('[source-tab-install] confirms appended Source Tabs independently while preserving original workbench and save evidence', async () => {
+  const f = await fixture(), before = structuredClone(io.before)
+  appendSourceTab('later-source-tab'); appendSourceTab('second-source-tab')
+  const result = await install(f)
+  expect(result.ui).toMatchObject({ status: 'committed', workbenchContinuity: { original: 'confirmed',
+    sourceProjections: { confirmedTabIds: ['later-source-tab', 'second-source-tab'], unconfirmedTabIds: [] } } })
+  expect(result.ui.observation.workbench.persistence).toEqual(before?.workbench.persistence)
+  expect(result.ui.observation.main.storage).toEqual(before?.main.storage)
+  expect(io.before).toEqual(before)
+})
+
+it.each(['missing', 'wrong placement', 'wrong Region', 'ambiguous'] as const)('[source-tab-install] keeps %s Source authority unconfirmed beside restored originals', async reason => {
+  const f = await fixture(), id = 'original-source-tab:looks-like-a-source'
+  appendSourceTab('later-source-tab'); appendSourceTab(id, reason !== 'missing')
+  const receipt = after().sourceTabProjections?.find(item => item.tabId === id)
+  if (receipt && reason === 'wrong placement') receipt.workspaceId = 'other'
+  if (receipt && reason === 'wrong Region') receipt.regions[0]!.regionId = 'other-region'
+  if (receipt && reason === 'ambiguous') after().sourceTabProjections!.push(structuredClone(receipt))
+  const result = await install(f)
+  expect(result.ui).toMatchObject({ status: 'unknown', workbenchContinuity: { original: 'confirmed',
+    sourceProjections: { confirmedTabIds: ['later-source-tab'], unconfirmedTabIds: [id] } } })
+  expect(result.ui.reason).toContain('original Core source')
+  expect(io.pid).toBe(202)
+})
+
+it.each(['missing Region', 'changed order', 'changed focus', 'changed Run', 'inserted ahead'] as const)(
+  '[source-tab-install] appended Source proof cannot excuse %s', async change => {
+    const f = await fixture()
+    appendSourceTab('later-source-tab')
+    if (change === 'missing Region') after().tabs[0]!.regions.pop()
+    if (change === 'changed focus') after().focus.executionSessionId = 'terminal-session'
+    if (change === 'changed Run') agent().control!.run.runId = 'replacement-run'
+    const group = after().layouts.workspace!.groups[0]!
+    if (change === 'changed order') group.tabOrder = ['tab-b', 'tab-a', 'later-source-tab']
+    if (change === 'inserted ahead') group.tabOrder = ['later-source-tab', 'tab-a', 'tab-b']
+    const error = await install(f).catch(error => error)
+    expect(error.message).toBe(change === 'changed Run' ? 'An original healthy Run is not yet available in its restored Region.'
+      : 'The original workbench, Region descriptors or focus have not been restored.')
+    expect(error.transaction.ui.status).toBe('unknown')
+    expect(error.transaction.ui.workbenchContinuity).toBeUndefined()
+  })
+
 it.each(['', 'Updated by the original page'])('actual installation preserves recovery when the page title becomes %j', async title => {
   const f = await fixture(), original = structuredClone(io.before)
   browser().title = title
