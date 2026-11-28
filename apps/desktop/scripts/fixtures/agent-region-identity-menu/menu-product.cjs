@@ -73,10 +73,12 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       const native=`${menu}.querySelector('[data-native-session-copy]')`
       const nativeLabel=await evaluate(`${native}.getAttribute('aria-label')`)
       assert.deepEqual(labels.slice(0,3),['Copy Agent Link',nativeLabel,'Copy Region Link'],'The native avatar sits beside the original Agent link')
-      assert.ok(labels.includes('Connections')&&labels.includes('Maintenance'),'System extensions have named root disclosures')
-      assert.ok(!labels.includes('Check native source')&&!labels.includes('Refresh observation'),'Low-frequency maintenance does not flatten into the root')
+      assert.ok(labels.includes('Connections'),'Connections has its own root disclosure')
+      assert.ok(!labels.includes('Check native source')&&!labels.includes('Refresh observation'),'Routine checks are in Session details')
       assert.ok(labels.includes('Split Right')&&labels.includes('Split Down'),'Layout commands remain at the menu root')
       assert.ok(labels.includes('Copy Agent Link')&&labels.includes('Copy Region Link')&&labels.includes('Session details'),'Links and complete identity remain discoverable')
+      assert.equal(labels[labels.indexOf('Conversation history')+1],'Session details','History and Session details remain adjacent')
+      assert.ok(labels.includes('Move or open')&&!labels.includes('Move to New Tab')&&!labels.includes('Swap Region…'),'One disclosure covers the move destinations')
       const copyRow=`${menu}.querySelector('.workbench-menu-row[aria-label="Copy"]')`
       assert.deepEqual(await evaluate(`[...${copyRow}.querySelectorAll('[role="menuitem"]')].map(node=>node.getAttribute('aria-label'))`),['Copy Agent Link',nativeLabel,'Copy Region Link'],'Identity shortcuts share one compact root row')
       assert.equal(await evaluate(`${item(menu,'Copy Region Link')}.closest('[role="menu"]')===${menu}`),true,'Copy has no nested disclosure')
@@ -114,13 +116,14 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       await waitFor(`document.activeElement===${more}`)
       await painted()
       await open('keyboard')
-      const maintenance=await submenu('Maintenance')
-      const maintenanceLabels=await evaluate(`[...${maintenance}.querySelectorAll('[role="menuitem"]')].map(node=>(node.getAttribute('aria-label')??node.textContent).trim())`)
-      assert.ok(maintenanceLabels.includes('Check native source')&&maintenanceLabels.includes('Refresh observation'),'Maintenance preserves source checking and observation refresh')
-      await bounded(maintenance)
-      if(appearance==='dark'&&width===320){await pointerTransfer(maintenance,'Maintenance');await frame('320-dark-maintenance')}
-      await key('ArrowLeft','ArrowLeft',37);await waitFor(`!${maintenance}`)
       if(appearance==='dark'&&width===320){
+        const move=await submenu('Move or open')
+        const moveLabels=await evaluate(`[...${move}.querySelectorAll('[role="menuitem"]')].map(node=>node.textContent.trim())`)
+        assert.ok(moveLabels.some(label=>label.startsWith('Swap with '))&&moveLabels.includes('Move to New Tab')&&moveLabels.includes('Open original Region in window'),'The exact movement actions sit directly under one disclosure')
+        assert.equal(await evaluate(`Boolean(${move}.querySelector('[role="menuitem"][aria-haspopup]'))`),false,'The movement menu has no third level')
+        await pointerTransfer(move,'Move or open')
+        await bounded(move);await frame('320-dark-move-or-open')
+        await key('ArrowLeft','ArrowLeft',37);await waitFor(`!${move}`)
         const connections=await submenu('Connections')
         const connectionLabels=await evaluate(`[...${connections}.querySelectorAll('[role="menuitem"]')].map(node=>(node.getAttribute('aria-label')??node.textContent).trim())`)
         assert.ok(connectionLabels.includes('Connect group…')&&connectionLabels.includes('Automatic sync settings'),'Connections preserves its original actions')
@@ -137,8 +140,8 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       }
       const details=await submenu('Session details')
       assert.equal(await evaluate(`${details}.textContent.includes('Host ID:')&&${details}.textContent.includes('Directory:')`),true,'Full bound execution identity is readable on demand')
-      assert.equal(await evaluate(`Boolean(${details}.querySelector('[data-native-source-check]'))`),false,'Source checking has moved out of details')
-      assert.equal(await evaluate(`${details}.textContent.includes('Refresh observation')`),false,'Observation refresh has moved out of details')
+      assert.equal(await evaluate(`Boolean(${details}.querySelector('[data-native-source-check]'))`),true,'Source checking is available in Session details')
+      assert.equal(await evaluate(`${details}.textContent.includes('Refresh observation')`),true,'Observation refresh is available in Session details')
       if(appearance==='dark'&&width===320)await pointerTransfer(details,'Session details')
       await bounded(details);await frame(`${width}-${appearance}-details`)
       await key('ArrowLeft','ArrowLeft',37);await waitFor(`!${details}`)
@@ -169,6 +172,7 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true,'Terminal body contributes its original Text and Output tools')
       for(const label of ['Copy','Paste','Select all','Find','Copy visible output','Copy all output','Scroll to bottom','Clear terminal','Copy Agent Link','Split Right'])
         assert.equal(await evaluate(`Boolean(${item(menu,label)})`),true,'Terminal context preserves the original action: '+label)
+      assert.equal(await evaluate(`Boolean(${item(menu,'Agent actions')})&&!Boolean(${item(menu,'Session details')})`),true,'Terminal body opens Agent actions on demand')
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[role="note"]'))`),false,'Long terminal explanations stay out of the root menu')
       await bounded(menu);await rhythm();await frame(`${width}-${appearance}-terminal-context`)
       if(appearance==='dark'&&width===320){
@@ -179,6 +183,12 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
         await bounded(terminalInfo);await frame('320-dark-terminal-info')
         await key('ArrowLeft','ArrowLeft',37);await waitFor(`!${terminalInfo}`)
         assert.equal(await evaluate(`document.activeElement===${item(menu,'Terminal info')}`),true,'Terminal information returns to its original disclosure')
+        await evaluate(`${item(menu,'Agent actions')}.focus()`)
+        await key('ArrowRight','ArrowRight',39);await waitFor(visible(item(menu,'Back to terminal actions')))
+        assert.equal(await evaluate(`Boolean(${item(menu,'Session details')})&&!Boolean(${item(menu,'Copy all output')})`),true,'Agent actions and terminal tools have their own view in the same popup')
+        await bounded(menu);await frame('320-dark-terminal-agent-actions')
+        await key('ArrowLeft','ArrowLeft',37);await waitFor(visible(item(menu,'Agent actions')))
+        assert.equal(await evaluate(`document.activeElement===${item(menu,'Agent actions')}`),true,'Returning restores the original disclosure')
       }
       await key('Escape','Escape',27);await waitFor(`!${menu}`);await painted()
       assert.deepEqual(await measurement(true),terminalBefore,'Terminal context and information preserve the original instance, grid and geometry')
@@ -189,6 +199,7 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
   await seed(320)
   await evaluate("identityMenu.menuSource('changed')")
   await open('keyboard');await frame('source-changed-menu')
+  assert.equal(await evaluate(`Boolean(${item(menu,'Check native source')})`),true,'The source issue offers a direct check')
   const sourceDetails=await submenu('Session details')
   assert.equal(await evaluate(`${surface}.querySelector('[data-native-source-marker]').textContent`),'Source changed')
   assert.equal(await evaluate(`${sourceDetails}.textContent.includes('Authoritative current candidate differs')`),true)
@@ -209,30 +220,35 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
   await selection('Split',320)
   await selection('Move to New Tab',320)
   assert.equal(result.selections.length,5,'Real actions retain the original Region while its neighbor is active')
-  for (const { regionWidth, appearance, stacked } of [
-    { regionWidth: 480, appearance: 'dark', stacked: false },
-    { regionWidth: 210, appearance: 'light', stacked: true }
+  for (const { regionWidth, appearance, compact } of [
+    { regionWidth: 480, appearance: 'dark', compact: false },
+    { regionWidth: 210, appearance: 'light', compact: true }
   ]) {
     await seed(regionWidth)
     await evaluate(`identityMenu.appearance(${JSON.stringify(appearance)})`)
     const instruction = await evaluate('identityMenu.menuDerive()')
     const before = await measurement(true)
-    await open(stacked ? 'keyboard' : 'hover')
+    await open(compact ? 'keyboard' : 'hover')
     const action = `${menu}.querySelector('[data-derived-action="review-derived-work"]')`
     const preview = `${menu}.querySelector('[aria-label="Full instruction"]')`
-    if (stacked) await evaluate(`${action}.focus()`)
+    if (compact) {
+      await evaluate(`${action}.focus()`)
+      assert.equal(await evaluate(`${preview} === null`), true, 'Keyboard navigation keeps the action list still')
+      await key('ArrowRight', 'ArrowRight', 39)
+    }
     else await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...await point(action), buttons: 0 })
     await waitFor(`${preview}?.textContent===${JSON.stringify(instruction)}`)
     const position = await evaluate(`(() => {
       const actions = ${action}.closest('.derive-panel__actions').getBoundingClientRect()
       const preview = ${menu}.querySelector('.derive-panel__preview').getBoundingClientRect()
-      return { stacked: preview.top >= actions.bottom, alongside: preview.left >= actions.right }
+      const menu = ${menu}.getBoundingClientRect()
+      return { compact: Math.abs(preview.left - menu.left) < 1 && Math.abs(preview.width - menu.width) < 1,
+        alongside: preview.left >= actions.right || preview.right <= actions.left }
     })()`)
-    assert.deepEqual(position, { stacked, alongside: !stacked })
+    assert.deepEqual(position, { compact, alongside: !compact })
     await bounded(menu)
-    await frame(stacked ? 'derive-single-narrow-light' : 'derive-single-wide-dark')
-    if (stacked) {
-      await key('ArrowRight', 'ArrowRight', 39)
+    await frame(compact ? 'derive-single-narrow-light' : 'derive-single-wide-dark')
+    if (compact) {
       assert.equal(await evaluate(`document.activeElement===${preview}`), true, 'The keyboard reaches the full instruction')
       await key('Tab', 'Tab', 9)
       assert.equal(await evaluate('document.activeElement.textContent.trim()'), 'Edit instruction', 'Tab reaches the original edit button')
@@ -250,7 +266,7 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
       await key('ArrowLeft', 'ArrowLeft', 37)
       assert.equal(await evaluate(`document.activeElement===${action}`), true, 'The reader returns to its original action')
     }
-    await close(stacked)
+    await close(compact)
     assert.deepEqual(await measurement(true), before, 'Derive preview and editing preserve the original terminal')
   }
   await seed(210)
@@ -271,14 +287,14 @@ module.exports = async function agentMenuProof({win,evaluate,waitFor,visible,pai
   const inspect = `${menu}.querySelector('button[aria-label="Preview · Review this work"]')`
   const reader = `${menu}.querySelector('[aria-label="Full instruction"]')`
   await waitFor(visible(inspect))
-  const touchRows = await evaluate(`[...${menu}.querySelectorAll('.derive-panel__action-row')].map(row=>{
+  const touchRows = await evaluate(`[...${menu}.querySelectorAll('.derive-panel__action-row:has(.derive-panel__touch-preview)')].map(row=>{
     const action=row.querySelector('[role="menuitem"]').getBoundingClientRect()
     const preview=row.querySelector('.derive-panel__touch-preview').getBoundingClientRect()
     return {action:action.y+action.height/2,preview:preview.y+preview.height/2}
   })`)
-  assert.ok(touchRows.length >= 4 && touchRows.every(row => Math.abs(row.action - row.preview) <= 1),
-    'Touch preview triggers align with their source actions, including a disabled action with an explanation')
-  assert.equal(await evaluate(`${menu}.querySelector('.derive-panel__title').textContent`), 'Take over')
+  assert.ok(touchRows.length >= 3 && touchRows.every(row => Math.abs(row.action - row.preview) <= 1),
+    'Touch preview triggers align with their source actions, each distinct from its launch control')
+  assert.equal(await evaluate(`${menu}.querySelector('.derive-panel__title') === null`), true, 'Touch opens the original menu at rest')
   await touch(inspect)
   await waitFor(`document.activeElement===${reader} && ${reader}.textContent===${JSON.stringify(instruction)}`)
   assert.equal(await evaluate(`${menu}.querySelector('textarea') === null`), true, 'A touch preview stays in the original menu without editing')

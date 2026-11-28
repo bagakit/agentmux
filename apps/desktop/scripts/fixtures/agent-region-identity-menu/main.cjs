@@ -56,7 +56,7 @@ async function open(kind='mouse') {
 }
 async function close(expectFocus=true) {
   if(expectFocus){
-    const swap = `(()=>{const root=${menu},trigger=root&&[...root.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].find(item=>item.textContent.trim()==='Swap Region…');return trigger?document.getElementById(trigger.getAttribute('aria-controls')):null})()`
+    const swap = `(()=>{const root=${menu},trigger=root&&[...root.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].find(item=>item.textContent.trim()==='Move or open');return trigger?document.getElementById(trigger.getAttribute('aria-controls')):null})()`
     if(await evaluate(visible(swap))){await key('ArrowLeft','ArrowLeft',37);await waitFor(`!${swap}`)}
     await key('Escape','Escape',27)
   }
@@ -347,7 +347,13 @@ async function selection(label,width,input='mouse') {
   const conjunction=await evaluate(`({active:identityMenu.facts().active,open:${menu}?.dataset.state==='open'})`)
   assert.deepEqual(conjunction,{active:rightId,open:true})
   const before=await evaluate('identityMenu.facts()')
-  const selectedMenu=menu
+  let selectedMenu=menu
+  if(label==='Move to New Tab'){
+    const disclosure=`[...${menu}.querySelectorAll('[role="menuitem"]')].find(item=>item.textContent.trim()==='Move or open')`
+    await evaluate(`(${disclosure}).focus()`);await key('ArrowRight','ArrowRight',39)
+    selectedMenu=`document.getElementById((${disclosure}).getAttribute('aria-controls'))`
+    await waitFor(visible(selectedMenu))
+  }
   const actual=`([...${selectedMenu}.querySelectorAll('[role="menuitem"]')].find(item=>(item.getAttribute('aria-label')??item.textContent).trim()===${JSON.stringify(label==='Split'?'Split Down':label)}))`
   assert.equal(await evaluate(visible(actual)),true,'Actual selected menu item is visible')
   const menuPng=await capture(`${width}-${label.replaceAll(' ','-')}-${input}-conjunction`)

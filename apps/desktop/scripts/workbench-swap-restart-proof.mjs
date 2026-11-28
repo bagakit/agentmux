@@ -56,12 +56,15 @@ export async function readSwapFacts(cdp, ids) {
       headers:${JSON.stringify(ids)}.map(id=>{const region=document.querySelector('[data-workbench-region-id="'+id+'"]'),name=region?.querySelector('.agent-region-header strong');return{regionId:id,name:name?.textContent,title:name?.title,visible:!!region&&region.checkVisibility()}})}})()`)
 }
 
+const menuItemLabel = item => `(${item}.getAttribute('aria-label')??${item}.textContent).trim()`
+const swapTargets = menu => `([...${menu}.querySelectorAll('[role="menuitem"]')].filter(item=>${menuItemLabel('item')}.startsWith('Swap with ')))`
+
 async function openSwapTargets({ cdp, key, waitFor, menu }) {
-  const trigger = `([...${menu}.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].find(item=>item.textContent.trim()==='Swap Region…'))`
-  await waitFor('original Swap submenu trigger is visible and focused', () => cdp.evaluate(`(()=>{const root=${menu},items=root&&[...root.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].filter(item=>item.textContent.trim()==='Swap Region…');if(items?.length!==1||!items[0].checkVisibility())return false;items[0].focus();return document.activeElement===items[0]})()`))
+  const trigger = `(()=>{const root=${menu};const items=root&&[...root.querySelectorAll('[role="menuitem"][aria-haspopup="menu"]')].filter(item=>${menuItemLabel('item')}==='Move or open');return items?.length===1?items[0]:null})()`
+  await waitFor('original Move or open trigger is visible and focused', () => cdp.evaluate(`(()=>{const item=${trigger};if(!item?.checkVisibility())return false;item.focus();return document.activeElement===item})()`))
   await key(cdp, 'ArrowRight', 'ArrowRight')
   const submenu = `document.getElementById(${trigger}?.getAttribute('aria-controls'))`
-  await waitFor('original Swap submenu exposes two actual targets', () => cdp.evaluate(`(()=>{const root=${menu},trigger=${trigger},child=${submenu};return root?.dataset.state==='open'&&trigger?.dataset.state==='open'&&child?.getAttribute('role')==='menu'&&child.classList.contains('region-swap-menu')&&child.checkVisibility()&&child.querySelectorAll('[role="menuitem"]').length===2})()`))
+  await waitFor('original Move or open menu exposes two actual swap targets', () => cdp.evaluate(`(()=>{const root=${menu},trigger=${trigger},child=${submenu};return root?.dataset.state==='open'&&trigger?.dataset.state==='open'&&child?.getAttribute('role')==='menu'&&child.classList.contains('region-swap-menu')&&child.checkVisibility()&&${swapTargets('child')}.length===2})()`))
   return submenu
 }
 
@@ -93,10 +96,10 @@ export async function selectSwapTarget({ cdp, key, activateButton, waitFor, focu
   const submenu = await openSwapTargets({ cdp, key, waitFor, menu })
   const focusReceipt = await focusNeighbor()
   const observed = await waitFor('three Agent Swap targets', () => cdp.evaluate(`(async()=>{const menu=${menu};if(!menu)return null;const spatial=await window.agentmux.spatial.read();return{open:menu.dataset.state==='open',active:spatial.graph.tabLayouts[${JSON.stringify(tabId)}].activeRegionId,
-    entries:[...${submenu}.querySelectorAll('[role="menuitem"]')].map(item=>(item.getAttribute('aria-label')??item.textContent).trim())}})()`)
+    entries:${swapTargets(submenu)}.map(item=>${menuItemLabel('item')})}})()`)
     .then(value => value?.open && value.active === fileRegionId ? value : null))
   assert.deepEqual(observed, { open: true, active: fileRegionId, entries: ['Swap with Private saved reviewer', `Swap with ${identityName} 2`] })
-  const target = await cdp.evaluate(`(()=>{const items=[...${submenu}.querySelectorAll('[role="menuitem"]')].filter(item=>(item.getAttribute('aria-label')??item.textContent).trim().startsWith('Swap with '));const item=items[1];if(!item||!item.checkVisibility())return false;item.focus();return document.activeElement===item})()`)
+  const target = await cdp.evaluate(`(()=>{const item=${swapTargets(submenu)}[1];if(!item||!item.checkVisibility())return false;item.focus();return document.activeElement===item})()`)
   assert.equal(target, true); await key(cdp, 'Enter', 'Enter')
   const events = await waitFor('trusted original Swap selection', () => cdp.evaluate('window.__swapRestartEvents.length===2&&window.__swapRestartEvents'))
   assert.deepEqual(events, [
@@ -112,7 +115,7 @@ export async function restoreSwapMenu({ cdp, key, activateButton, waitFor, agent
   await activateButton(cdp, `document.querySelector('[data-workbench-region-id="${agentRegionId}"] .agent-region-header__more')`)
   const menu = `document.querySelector('.agent-region-menu[data-owner-region-id="${agentRegionId}"]')`
   const submenu = await openSwapTargets({ cdp, key, waitFor, menu })
-  const entries = await waitFor('restored three-Agent numbered Swap menu', () => cdp.evaluate(`(()=>{const child=${submenu};return child&&[...child.querySelectorAll('[role="menuitem"]')].map(item=>(item.getAttribute('aria-label')??item.textContent).trim())})()`))
+  const entries = await waitFor('restored three-Agent numbered Swap menu', () => cdp.evaluate(`(()=>{const child=${submenu};return child&&${swapTargets('child')}.map(item=>${menuItemLabel('item')})})()`))
   assert.deepEqual(entries, [`Swap with ${identityName} 1`, 'Swap with Private saved reviewer'])
   await key(cdp, 'ArrowLeft', 'ArrowLeft'); await waitFor('restored Swap submenu dismissed', () => cdp.evaluate(`!${submenu}`))
   await key(cdp, 'Escape', 'Escape'); await waitFor('restored Swap dismissed', () => cdp.evaluate(`!${menu}`))

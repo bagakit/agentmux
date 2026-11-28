@@ -49,7 +49,7 @@ assert.ok(!messageFeedbackOwning||visualOnly,'Message feedback owning uses only 
 assert.ok(!mailboxMotionOwning||visualOnly,'Mailbox motion owning uses only the private visual fixture')
 const result={schema:'agentmux.region-identity-menu-delivery.v1',passed:false,sourceBefore:{},sourceAfter:{},mutations:[],callers:[],cleanup:{},userRunTouched:false,
   ...(visualOnly?{captureOnly:true,aestheticReview:'not-performed'}:{})}
-const menuOwnerFiles=[...['AgentMenuContent','DerivePanel','AgentMenuIdentityActions','AgentAvatar','AgentRegionHeader','FocusContextMenu','FocusAgentWorkspaceMenu','AgentSessionReadingSurface','AgentCurrentForkControls','SessionTakeoverSurface','AgentConnections','RegionContextMenu','TerminalContextMenu','TerminalMenuTools','AgentNativeSourceControls','SessionStop','SessionRestart','WorkbenchMenuSubmenu','WorkbenchCopyLinkRow','WorkbenchActionRows'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
+const menuOwnerFiles=[...['AgentMenuContent','DerivePanel','AgentMenuIdentityActions','AgentAvatar','AgentRegionHeader','AgentRegionContextMenu','AgentWorkfaceMenu','FocusContextMenu','FocusAgentWorkspaceMenu','AgentSessionReadingSurface','AgentCurrentForkControls','SessionTakeoverSurface','AgentConnections','RegionContextMenu','TerminalContextMenu','TerminalMenuTools','AgentNativeSourceControls','SessionStop','SessionRestart','WorkbenchMenuSubmenu','WorkbenchCopyLinkRow','WorkbenchActionRows'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
   ...['agent-current-fork','session-takeover','agent-new-tab-destination','focus-agent-menu-location'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
   'apps/desktop/src/renderer/src/lib/use-agent-connector-menu.tsx',
   ...['agent-region-header','derive-panel','agent-session-action-surface','focus','terminal','chrome'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`)]
@@ -99,7 +99,7 @@ if(process.env.AGENTMUX_AGENT_MENU_SCENE_RECEIPT){
   for(const frame of saved.render.rendered.frames){const bytes=await readFile(join(directory,'fixed',frame.file));assert.ok(bytes.length>0);assert.equal(hash(bytes),frame.png)}
   const mutants=saved.mutations.filter(item=>item.label==='shared-source-check-consumer-removed');assert.equal(mutants.length,1)
   const red=mutants[0].red;assert.equal(red.outcome.exitCode,1);assert.equal(red.rendered.failure.name,'AssertionError')
-  assert.match(red.rendered.failure.message,/Maintenance preserves source checking and observation refresh/)
+  assert.match(red.rendered.failure.message,/Source checking is available in Session details/)
   const redCompiled=JSON.parse(await readFile(join(directory,'menu-shared-maintenance-red/compiled.json'),'utf8'))
   assert.ok(Object.keys(redCompiled.compiledFiles).length>0);assert.equal(redCompiled.sourceMutations.length,1)
   const mutation=redCompiled.sourceMutations[0];assert.equal(mutation.original,saved.menuOwnerSources[mutation.path]);assert.notEqual(mutation.original,mutation.mutated)
@@ -162,8 +162,8 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         return code
       }
       if(menuMutation&&id===join(desktop,'src/renderer/src/components/AgentMenuContent.tsx')){
-        const anchor='{nativeSourceCheck}'
-        assert.equal(source.split(anchor).length,2,'Actual shared maintenance source-check consumer is unique')
+        const anchor='{!nativeSourceRecoveryLabel ? nativeSourceCheck : null}'
+        assert.equal(source.split(anchor).length,2,'The Session details source-check consumer is unique')
         const altered=source.replace(anchor,'{null}')
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
@@ -320,6 +320,8 @@ async function productionCallers(){
     {symbol:'useRegionMenuEntries',definition:'components/RegionContextMenu.tsx',caller:'components/AgentRegionHeader.tsx',kind:'call'},
     {symbol:'AgentMenuContent',definition:'components/AgentMenuContent.tsx',caller:'components/AgentRegionHeader.tsx',kind:'jsx'},
     {symbol:'AgentMenuContent',definition:'components/AgentMenuContent.tsx',caller:'components/FocusContextMenu.tsx',kind:'jsx'},
+    {symbol:'AgentWorkfaceMenu',definition:'components/AgentWorkfaceMenu.tsx',caller:'components/AgentRegionHeader.tsx',kind:'jsx'},
+    {symbol:'AgentWorkfaceMenu',definition:'components/AgentWorkfaceMenu.tsx',caller:'components/FocusAgentWorkspaceMenu.tsx',kind:'jsx'},
     {symbol:'useSessionStop',definition:'components/SessionStop.tsx',caller:'components/AgentRegionHeader.tsx',kind:'call'},
     {symbol:'RegionMenuEntryView',definition:'components/RegionContextMenu.tsx',caller:'components/AgentRegionHeader.tsx',kind:'jsx'},
     {symbol:'agentDisplayName',definition:'lib/workbench-tabs.ts',caller:'components/SessionPane.tsx',kind:'call'},
@@ -391,7 +393,7 @@ try{
       await productionCallers()
       const red=await renderer('menu-shared-maintenance-red','agent-menu-owning',false,false,'',true)
       assert.equal(red.outcome.exitCode,1);assert.equal(red.rendered.failure.name,'AssertionError')
-      assert.match(red.rendered.failure.message,/Maintenance preserves source checking and observation refresh/)
+      assert.match(red.rendered.failure.message,/Source checking is available in Session details/)
       // The mutant exists only in its private compilation. Reuse the unchanged
       // fixed candidate's successful run instead of rebuilding and rerunning it.
       const restored=result.render
