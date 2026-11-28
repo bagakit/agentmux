@@ -122,10 +122,16 @@ export function rpcResponseError(response: JSONRPCResponse): AgentMuxRpcError | 
     data?.storageFailure === undefined ? undefined : parseAgentMuxStorageFailure(data.storageFailure),
     data?.executionFailure === undefined ? undefined : parseAgentExecutionFailure(data.executionFailure), data?.storageCapacity)
 }
-export function rpcEncode(frame: unknown): string {
+export function encodeRpcFrame(frame: unknown) {
   const json = JSON.stringify(frame)
-  if (typeof json !== 'string' || new TextEncoder().encode(json).byteLength > AGENTMUX_RPC_MAX_MESSAGE_BYTES) throw new AgentMuxError('RPC message exceeds its bounded frame budget.', 'CONTROL_PROTOCOL_ERROR')
-  return json + '\n'
+  const text = json + '\n'
+  const bytes = new TextEncoder().encode(text)
+  // The decoder budgets the JSON body separately from its ASCII line delimiter.
+  if (typeof json !== 'string' || bytes.byteLength > AGENTMUX_RPC_MAX_MESSAGE_BYTES + 1) throw new AgentMuxError('RPC message exceeds its bounded frame budget.', 'CONTROL_PROTOCOL_ERROR')
+  return { text, bytes: bytes.buffer }
+}
+export function rpcEncode(frame: unknown): string {
+  return encodeRpcFrame(frame).text
 }
 /** One bounded UTF-8 frame decoder, shared by local and remote clients. */
 export class AgentMuxRpcLines {
