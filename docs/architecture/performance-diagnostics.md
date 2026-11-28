@@ -25,7 +25,7 @@ Renderer 记录终端写入到回调的墙钟时间，字符串按 UTF-16 code u
 
 Focus 卡片和 Space Tab 共用 [工作面切换记录器](../../apps/desktop/src/renderer/src/lib/tab-switch-observation.ts)。原 Region 宿主确认落位，TerminalView 分别提供逻辑可见、揭示和输入门，其中 `terminalVisibleMs` 到 `terminalMs` 可区分视图等待与视图内等待。记录使用同一 Renderer 的单调钟，以入口处理开始为基准。终端文字可读和用户输入回执沿[实际使用验收](../design/behavior/settings-and-observation.md#操作成本与当前卡顿)独立核对。
 
-Focus 导航、菜单和讨论入口共用原位置解析。只有展示工作面的消费者构建投影目录。再次选择已确认的同一位置时，Store 保留原焦点引用。
+Focus 导航、菜单和讨论入口共用原位置解析。选定原 Tab 与 Region 后，导航复用空间目录的来源规则，语义投影只读该 Tab。仍需选择位置时，同一解析器检查全部可选 occurrence。只有展示工作面的消费者构建展示投影。再次选择已确认的同一位置时，Store 保留原焦点引用。
 
 显式 Renderer 时间线请求 Chromium 的 `devtools.timeline.stack`，在平台实际提供时保留脚本触发样式或布局的调用位置；它不是完整 CPU 采样，也不保证每个事件都有栈。节点级 invalidation tracking 不属于默认录制。回执的 `requestedCategories` 保存原 producer 当时请求的类别与顺序，不与当前 reader 的录制列表强制相等；读取旧原件不能补造当时没有的栈。调用栈中的名称和 URL 只随原显式材料导出，不写入普通安全诊断投影。
 
