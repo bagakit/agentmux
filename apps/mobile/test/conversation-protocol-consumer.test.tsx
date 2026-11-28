@@ -769,7 +769,7 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   expect(view.element.textContent).toContain('Original native source unavailable')
 }, 20000)
 
-it('authenticated Mobile explicitly refreshes captured history when native history was never readable', async () => {
+it.each(['blurred', 'focused'] as const)('authenticated Mobile explicitly refreshes captured history with the original disclosure %s', async focus => {
   const f = await authenticatedFixture()
   const provider = f.core.providers.get('codex')
   vi.mocked(provider.readSessionHistoryPage!).mockRejectedValue(new Error('Native history is still unavailable'))
@@ -782,7 +782,14 @@ it('authenticated Mobile explicitly refreshes captured history when native histo
   const status = vi.fn<NonNullable<Parameters<typeof MobileConversationSurface>[0]['onStatusChange']>>()
   const view = await mount(f.surface(status))
   await vi.waitFor(() => expect(view.element.textContent).toContain('Original captured Mobile history'))
+  const first = view.element.querySelector<HTMLButtonElement>('[data-captured-reply-observation="before-explicit-refresh"] button[aria-expanded]')!
   await paste(view.element, 'Keep this original Mobile draft')
+  await act(async () => first.focus())
+  await click(first)
+  await vi.waitFor(() => expect(first.getAttribute('aria-expanded')).toBe('true'))
+  await click(first)
+  expect(first.getAttribute('aria-expanded')).toBe('false')
+  if (focus === 'blurred') await act(async () => first.blur())
   await append('after-explicit-refresh', 2, 'New captured Mobile history')
   expect(view.element.textContent).not.toContain('New captured Mobile history')
 
@@ -794,8 +801,22 @@ it('authenticated Mobile explicitly refreshes captured history when native histo
   const firstPage = await reads.mock.results[0]!.value
   const opening = firstPage.coverage.flatMap(row => row.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
   expect(continuations.map(input => [input.hostId, input.agentSessionId, input.cursor])).toEqual(opening ? [['local', sid, opening]] : [])
-  await vi.waitFor(() => expect(view.element.textContent).toContain('Original captured Mobile history'))
-  expect(view.element.textContent).toContain('New captured Mobile history')
+  const summary = () => view.element.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')
+  await vi.waitFor(() => expect(summary()?.getAttribute('aria-expanded')).toBe(focus === 'focused' ? 'true' : 'false'))
+  expect(summary()?.textContent).toContain('2 条')
+  expect(first.getAttribute('aria-expanded')).toBe('false')
+  if (focus === 'focused') {
+    expect(document.activeElement).toBe(first)
+    expect(first.closest('[hidden],[inert]')).toBeNull()
+  } else {
+    await click(summary()!)
+  }
+  for (const [id, content] of [['before-explicit-refresh', 'Original captured Mobile history'], ['after-explicit-refresh', 'New captured Mobile history']]) {
+    const row = view.element.querySelector<HTMLElement>(`[data-captured-reply-observation="${id}"]`)!
+    expect(row.closest('[hidden],[inert]')).toBeNull()
+    await click(row.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!)
+    await vi.waitFor(() => expect(row.querySelector('.log-turn__body')?.textContent).toBe(content))
+  }
   expect(status.mock.lastCall![0].readingIssue).toContain('Native history is still unavailable')
   expect(editor(view.element).textContent).toContain('Keep this original Mobile draft')
   expect(f.writes).toHaveLength(0)
@@ -942,9 +963,16 @@ it('authenticated Mobile admits new neighbors around a selected captured version
     { type: 'upsert', agentSessionId: sid, item }, { source: 'agentmux', observedAt: item.updatedAt }, 'local')
   await act(async () => publish({ ...original, id: 'mobile-captured-neighbor', content: 'A new independent mobile neighbor.',
     createdAt: _historyTailFixtureEpoch(0, 0, 2), updatedAt: _historyTailFixtureEpoch(0, 0, 2) }))
-  await vi.waitFor(() => expect(view.element.textContent, 'An unchanged selected version must not hold an unrelated neighbor').toContain('A new independent mobile neighbor.'))
+  const summary = () => view.element.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')
+  await vi.waitFor(() => expect(summary()?.textContent).toContain('2 条'))
+  expect(summary()?.getAttribute('aria-expanded')).toBe('true')
+  expect(body.closest('[hidden],[inert]')).toBeNull()
   expect(bodyNode()).toBe(body); expect(text.isConnected).toBe(true)
   expect(selection.getRangeAt(0)).toBe(range); expect(range.toString()).toBe(original.content)
+  const neighbor = view.element.querySelector<HTMLElement>('[data-captured-reply-observation="mobile-captured-neighbor"]')!
+  expect(neighbor.closest('[hidden],[inert]')).toBeNull()
+  await click(neighbor.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!)
+  await vi.waitFor(() => expect(neighbor.querySelector('.log-turn__body')?.textContent).toBe('A new independent mobile neighbor.'))
   const changed = { ...original, content: 'A later body for the same mobile captured record.', updatedAt: _historyTailFixtureEpoch(0, 0, 3) }
   await act(async () => publish(changed))
   await vi.waitFor(async () => {
