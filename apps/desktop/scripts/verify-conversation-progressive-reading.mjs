@@ -65,6 +65,7 @@ const inputPaths = [...await files(fixture), path.join(import.meta.dirname, 'ver
   ...['package.json', 'tsconfig.base.json', 'apps/desktop/package.json', 'apps/desktop/tsconfig.json',
     'apps/mobile/package.json', 'apps/mobile/tsconfig.json', 'apps/host/package.json', 'apps/host/scripts/build.mjs'].map(file => path.join(root, file)),
   ...await files(path.join(root, 'apps/host/src')), ...await files(path.join(root, 'apps/host/dist')),
+  ...await files(path.join(root, 'apps/desktop/resources')),
   ...await files(path.join(root, 'apps/desktop/src'))]
 for (const entry of await fs.readdir(path.join(root, 'packages'), { withFileTypes: true })) {
   if (!entry.isDirectory()) continue
