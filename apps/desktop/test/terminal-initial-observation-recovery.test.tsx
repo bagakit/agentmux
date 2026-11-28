@@ -558,6 +558,19 @@ it.each(['preserves the retained reading', 'preserves reading after promotion', 
     await originalRunRemains(session, placement)
     resource({ event: 'reading-rebuilt', scenario, runId: run.runId, pid: run.pid, nativePid,
       originalDisposed: true, ...afterLive, rebuildMs, coldOutput: true, liveOutput: true, acceptedInputBytes: 0 })
+
+    const input = 'input after cold rebuild'
+    await act(async () => replacement.input(input, true))
+    await bytes(Buffer.from(input))
+    const writes = [...bridge.invoke.mock.calls.entries()].filter(([, call]) => call[0] === 'sessions:write')
+    expect(writes).toHaveLength(1)
+    const [index, call] = writes[0]!
+    expect(call.slice(1, 4)).toEqual([session.control, input, 'user'])
+    await expect(bridge.invoke.mock.results[index]!.value).resolves.toMatchObject({ ok: true })
+    const accepted = await client.readRunReplay(session.control.run)
+    expect(accepted.run).toMatchObject({ runId: run.runId, pid: run.pid, state: 'running', acceptedInputBytes: Buffer.byteLength(input) })
+    resource({ event: 'cold-input-accepted', scenario, runId: accepted.run.runId, pid: accepted.run.pid,
+      acceptedInputBytes: accepted.run.acceptedInputBytes, writes: writes.length })
   }, 40000
 )
 

@@ -167,6 +167,11 @@ for (const attempt of attempts) {
           row.row === 300 && row.line === 'ORIGINAL299' && row.selection === 'ORIGINAL299'),
         'The original Run preserves the same position and selected cells across actual xterm disposal')
         if (attempt.name === 'baseline-cold-reading') {
+          const input = activity.filter(row => row.event === 'cold-input-accepted')
+          assert.equal(input.length, rebuilt.length)
+          for (const row of rebuilt) assert.ok(input.some(receipt => receipt.scenario === row.scenario &&
+            receipt.runId === row.runId && receipt.pid === row.pid && receipt.writes === 1 && receipt.acceptedInputBytes > 0),
+          'The rebuilt xterm sends explicit user input once to the same original PTY')
           assert.ok(rebuilt.some(row => row.scenario === 'preserves reading after promotion' &&
             row.originalDisposed && row.coldOutput && row.liveOutput && row.row === 300 && row.selection === 'ORIGINAL299'),
           'The Region carries its reading into the Tab that the actual promotion creates')
