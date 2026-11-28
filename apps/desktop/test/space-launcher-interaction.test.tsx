@@ -24,7 +24,9 @@ const tabId = 'space-launcher', regionId = 'space-input', groupId = 'space-group
 const prompt = 'Keep the complete task\nAnd its second line'
 const target = { tabId, regionId }
 const scratch = { id: SCRATCH_WORKSPACE_ID, name: 'Topics', hostId: 'local', path: fixturePath('space-topics'), kind: 'folder' as const }
-const topic = { id: PMO_TEAMS_TOPIC_ID, title: 'Project Mote', directoryPath: 'mote', topicPath: 'mote/topic.md', summary: '', collaborators: [],
+const topic = { quickMode: { status: 'saved' as const, version: 'original', defaults: { conversation: {
+    hostId: 'local', sessionId: 'mote-agent', displayWorkspaceId: scratch.id, groupId: 'mote-group', tabId: 'mote-tab', regionId: 'mote-region'
+  } } }, id: PMO_TEAMS_TOPIC_ID, title: 'Project Mote', directoryPath: 'mote', topicPath: 'mote/topic.md', summary: '', collaborators: [],
   soul: { path: 'mote/SOUL.md', content: 'Help with the project', version: 'soul' } }
 
 beforeEach(async () => {
@@ -38,7 +40,7 @@ beforeEach(async () => {
       layouts: { workspace: createWorkspaceLayout(groupId, [tabId]) },
       agentComposerDrafts: { [regionId]: prompt }, launcherNameDrafts: {}, launcherOptionDrafts: {},
       agentSteerQueues: {}, warmTerminals: {}, recoveryCandidates: [], executorDetections: {}, hostChecks: {},
-      providerCatalog: [{ id: 'codex', launchOptions: [{ id: 'mode', label: 'Mode', choices: [{ id: 'review', label: 'Review mode' }] }] }] as never,
+      providerCatalogsByHost: { local: [{ id: 'codex', launchOptions: [{ id: 'mode', label: 'Mode', choices: [{ id: 'review', label: 'Review mode' }] }] }] } as never,
       scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: JSON.stringify([scratch.hostId, scratch.path]), revision: 0, reading: false, error: null, topics: [topic] } },
       detectExecutors: vi.fn().mockResolvedValue(undefined), prewarmTerminal: vi.fn(),
       refreshScratchTopics: vi.fn().mockResolvedValue(undefined), openScratchTopic: vi.fn().mockResolvedValue(undefined),
@@ -74,7 +76,7 @@ async function addMote() {
       layouts: { ...useAppStore.getState().layouts, [scratch.id]: createWorkspaceLayout('mote-group', [mote.id]) },
       sessions: [composerSession('mote-agent')],
       agentComposerDrafts: { ...useAppStore.getState().agentComposerDrafts, 'mote-agent': 'Independent Mote draft' } })
-    vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue({} as never)
+    vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue(topic)
     vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   })
 }
@@ -116,8 +118,8 @@ describe('the shared Space Launcher through its original consumers', () => {
     await writeInput('[aria-label="Tab name"]', 'Project review')
     const mode = document.querySelector<HTMLButtonElement>('.selection-field[aria-label="Mode"]')
     expect(mode).not.toBeNull()
-    await act(async () => mode!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse', ctrlKey: false })))
-    const choice = document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="review"]')
+    await act(async () => mode!.click())
+    const choice = document.querySelector<HTMLElement>('[role="option"][data-value="review"]')
     expect(choice).not.toBeNull()
     await act(async () => choice!.click())
     expect(useAppStore.getState().launcherOptionDrafts[regionId]).toEqual({ codex: { mode: 'review' } })
@@ -139,7 +141,7 @@ describe('the shared Space Launcher through its original consumers', () => {
     useAppStore.getState().setAgentComposerDraft(regionId, draft)
     const send = vi.spyOn(useAppStore.getState(), 'send'), launch = vi.spyOn(api.sessions, 'launchAgent')
     await dom.render(launcher())
-    expect(dom.container.querySelector('.launcher-mote__create')?.textContent).toBe('Discuss with')
+    expect(dom.container.querySelector('.launcher-mote__create')?.textContent).toBe('Open')
     await dom.click('.launcher-mote__create')
     expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: topic.id, targetTabId: 'mote-tab' })
     expect(api.scratch.ensureMote).not.toHaveBeenCalled()
@@ -152,7 +154,7 @@ describe('the shared Space Launcher through its original consumers', () => {
   it('a complete Mote request queues once through the original input owner and preserves both drafts', async () => {
     await addMote()
     await dom.render(launcher())
-    expect(dom.container.querySelector('.launcher-mote__create')?.textContent).toBe('Discuss with')
+    expect(dom.container.querySelector('.launcher-mote__create')?.textContent).toBe('Create Agent via')
     await dom.click('.launcher-mote__create')
     const queue = useAppStore.getState().agentSteerQueues['mote-agent']
     expect(queue).toHaveLength(1)

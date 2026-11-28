@@ -5,6 +5,7 @@ import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { ScratchTopicSnapshot } from '../src/shared/contracts'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID, scratchTopicDirectoryName, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
+import { readPmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -370,12 +371,22 @@ it('unconfirmed write receipt never publishes success or hides the original Mote
   expect(useAppStore.getState().scratchTopicSnapshots).toBe(before.scratchTopicSnapshots); quiet(before)
 })
 it('Launcher recommends active objects while its explicitly selected archived Mote and nonempty in-flight request retain the same original owner', async () => {
+  catalog = catalog.map(topic => topic.id !== customMoteId ? topic : { ...topic, quickMode: {
+    status: 'saved', version: 'saved-role', defaults: { conversation: { hostId: scratchWorkspace.hostId,
+      sessionId: customAgent.id, displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-group',
+      tabId: customTab.id, regionId: customTab.layout.activeRegionId } }
+  } })
+  vi.mocked(api.scratch.readTopic).mockImplementation(async (_workspace, id) => structuredClone(catalog.find(topic => topic.id === id) ?? null))
   selected(true)
   useLauncherState.getState().selectMote(customMoteId)
   useAppStore.getState().activateTab(SCRATCH_WORKSPACE_ID, 'mote-group', quietTab.id)
   await app.mount(); await moteClick(button('Close Mote', app.panel()))
+  await moteClick(document.querySelector<HTMLButtonElement>('[data-mote-conversation-switcher] .mote-cooperation__team')!)
+  await moteClick(button('原工作区'))
   const launcher = document.querySelector<HTMLElement>(`.workbench-tab-slot[data-workbench-tab-id="${quietTab.id}"] .launch-surface`)
   expect(launcher).not.toBeNull(); expect(launcher!.closest('[inert]')).toBeNull()
+  expect(launcher!.getAttribute('data-agent-section')).toBe('expanded')
+  await moteClick(button('Collapse Agents', launcher!))
   expect(launcher!.getAttribute('data-agent-section')).toBe('collapsed')
   await moteClick(button('Expand Agents', launcher!))
   expect(launcher!.getAttribute('data-agent-section')).toBe('expanded')
@@ -387,12 +398,13 @@ it('Launcher recommends active objects while its explicitly selected archived Mo
   await act(async () => content!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); await settleMoteApp()
   let release!: () => void
   app.ensureMote.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(catalog[1]!) }))
-  const request = button('Discuss with Mote', launcher!), drafts = useAppStore.getState().agentComposerDrafts
+  const request = button('Create Agent via ' + catalog[1]!.title, launcher!), drafts = useAppStore.getState().agentComposerDrafts
   await moteClick(request)
   expect(button('Submitting…', launcher!).disabled).toBe(true)
   await act(async () => { release() }); await settleMoteApp()
   expect(app.send).toHaveBeenCalledTimes(1); expect(app.send).toHaveBeenCalledWith(customAgent.id, expect.stringContaining('Launcher unsent'), expect.any(Function), 'manual')
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
-  expect(target().targetTopicId).toBe(customMoteId); expect(target().targetTabId).toBe(customTab.id)
+  expect(readPmoTeamsTopicFloatingState()).toMatchObject({ targetTopicId: customMoteId, targetTabId: customTab.id,
+    reference: { tabId: customTab.id, regionId: customTab.layout.activeRegionId } })
   expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })

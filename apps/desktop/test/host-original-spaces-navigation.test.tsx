@@ -388,8 +388,8 @@ it('implicit Source viewing and auxiliary actions never prewarm or create local 
   }
   expect(launchTerminal).not.toHaveBeenCalled();expect(launchAgent).not.toHaveBeenCalled();expect(openLauncher).not.toHaveBeenCalled()
   expect(createBrowser).not.toHaveBeenCalled();expect(createNote).not.toHaveBeenCalled()
-  const moteAction=Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(button=>button.textContent?.includes('Discuss with'))
-  expect(moteAction).toBeDefined();expect(moteAction?.getAttribute('title')).toContain('Send this task to')
+  const moteAction=Array.from(dom.container.querySelectorAll<HTMLButtonElement>('button')).find(button=>button.textContent?.includes('Create Agent via'))
+  expect(moteAction).toBeDefined();expect(moteAction?.getAttribute('title')).toContain('Delegate Agent creation to')
   await act(async()=>moteAction!.click())
   expect(useAppStore.getState().agentComposerDrafts[draftRegionId]).toBe(heldDraft)
   expect(localLaunchAgent).not.toHaveBeenCalled()
