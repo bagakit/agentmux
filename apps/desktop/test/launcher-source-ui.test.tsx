@@ -415,12 +415,10 @@ it('a future private arrangement remains opaque on an attempted edit and cannot 
   expect(useAppStore.getState().agentComposerDrafts['original-slot']).toBe('  original task\n')
 })
 
-it('checks only the selected Outpost from Quick, leaving unsupported or unconfirmed candidates manually selectable', async () => {
+it.each([0, 256])('checks only the selected Outpost from Quick with %i unrelated devices', async unrelatedCount => {
   const route = await createHostRouteInventoryFixture(cleanup as Array<() => Promise<void>>)
   const sourceRuntime = route.b.identity.runtimeId
-  const methods: string[] = []
   const forwardRpc: AgentMuxHostedForwardRpc = async (method, params, context) => {
-    methods.push(method)
     if (method === 'runtime.owner.identity') return { owner: { runtimeId: sourceRuntime, ownerInstanceId: 'source-instance',
       protocolVersion: 2, processId: process.pid, availability: 'connected', ctxmux: null } } as never
     if (method === 'settings.executors.discover') return route.b.rpc.call(method, params, context)
@@ -434,7 +432,12 @@ it('checks only the selected Outpost from Quick, leaving unsupported or unconfir
   ) => {
     // The selected project and saved direct Host are controlled leaves. Executor inventories cross the original signed route or direct Host.
     if (method === 'resources') return Promise.resolve({ hostId: project.hostId, runtimeId: sourceRuntime, workspaces: [{ ...project, hostId: 'local', workspaceId: project.id }] }) as never
-    if (method === 'hostChoices') return Promise.resolve({ runtimeId: sourceRuntime, hosts: [{ hostId: 'collision', kind: 'ssh', label: 'Direct device', runtimeId: 'different-runtime' }] }) as never
+    if (method === 'hostChoices') return Promise.resolve({ runtimeId: sourceRuntime, hosts: [
+      { hostId: 'collision', kind: 'ssh', label: 'Direct device', runtimeId: 'different-runtime' },
+      ...Array.from({ length: unrelatedCount }, (_, index) => ({
+        hostId: `other-${index}`, kind: 'ssh', label: `Other device ${index}`, runtimeId: `other-runtime-${index}`
+      }))
+    ] }) as never
     if (method === 'describe') return Promise.resolve({ source: { runtimeId: sourceRuntime, ownerInstanceId: 'source-instance' }, contracts: {
       ordinaryLaunch: { revision: 1, destination: 'source-zone-background' }, externalAssociation: null, takeover: null } }) as never
     return transport.api.call(method, input, signal)
@@ -454,8 +457,9 @@ it('checks only the selected Outpost from Quick, leaving unsupported or unconfir
     })
     await act(async () => option.click())
   }
+  const inventoryReads = () => reads.mock.calls.map(([method]) => method).filter(method => method === 'executors' || method === 'routeExecutors')
   await selectOption('route')
-  expect(methods).not.toContain('route.executors')
+  expect(inventoryReads()).toEqual([])
   async function inspect() {
     const details = dom.container.querySelector<HTMLDetailsElement>('.agent-work-outpost')!
     await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
@@ -470,6 +474,7 @@ it('checks only the selected Outpost from Quick, leaving unsupported or unconfir
   const other = await inspect()
   await vi.waitFor(async () => { await act(async () => {}); expect(other.textContent).toContain('different Runtime') })
   expect(other.textContent).not.toContain('runtime-D original')
+  expect(inventoryReads()).toEqual(['routeExecutors', 'executors'])
   expect(button('Open in Launcher').disabled).toBe(false)
   expect(reads.mock.calls.map(([method]) => method)).not.toContain('register')
   expect(route.creation).not.toHaveBeenCalled()
