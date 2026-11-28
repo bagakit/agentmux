@@ -104,6 +104,31 @@ it('preserves the original focus and body when a later snapshot joins, without h
   expect(host.querySelector('[data-captured-reply-observation="third"]')?.closest('[hidden]')).toBeNull()
 })
 
+it('checks the folded state once per group in a dense sequence of snapshots', async () => {
+  const size = 64
+  const originals = Array.from({ length: size }, (_, index) => ({
+    ...hook(), id: `snapshot-cost-${index}`, createdAt: _historyFixtureEpoch(0, 0, index + 1)
+  }))
+  const has = Set.prototype.has
+  let checks = 0
+  const lookup = vi.spyOn(Set.prototype, 'has').mockImplementation(function (this: Set<unknown>, key: unknown) {
+    if (this.size === 0 && typeof key === 'string' && key.includes('snapshot-cost-')) checks += 1
+    return has.call(this, key)
+  })
+  try {
+    await act(async () => root.render(<ClientUiProvider platform={platform}>
+      <ConversationView sessionId={sid} executionHostId="remote-route" page={page(true)}
+        timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: 1, items: originals }} />
+    </ClientUiProvider>))
+  } finally { lookup.mockRestore() }
+  const summary = host.querySelector('[data-conversation-reply-snapshot-summary]')!
+  expect(summary.textContent).toContain(`${size} 条`)
+  expect(summary.getAttribute('aria-expanded')).toBe('false')
+  expect(host.querySelectorAll('[data-captured-reply-observation]')).toHaveLength(size)
+  expect(checks).toBeGreaterThanOrEqual(size)
+  expect(checks).toBeLessThanOrEqual(size * 12)
+})
+
 it('preserves explicit Agent authors without promoting an unrecorded snapshot author', async () => {
   await render({ ...hook(), authorAgentSessionId: 'recorded-agent' }, true)
   expect(host.querySelector('[data-captured-reply-observation]')).toBeNull()
