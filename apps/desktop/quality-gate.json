@@ -26,6 +26,7 @@
     "mote-settings-renderer": "apps/desktop/scripts/verify-mote-initialization-renderer.mjs",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
     "mesh-connection-graph": "apps/desktop/test/mesh-topology.test.tsx",
+    "mesh-settings-conflicts": "apps/desktop/test/mesh-settings.test.tsx",
     "mesh-settings-recovery": "apps/desktop/test/mesh-settings-persistence.test.tsx",
     "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx",
     "normal-install-quit": "apps/desktop/test/package-install-semantic-quit.test.ts",
@@ -51,6 +52,7 @@
     "timeline-return-cost": "apps/desktop/test/conversation-ruler-place.test.ts",
     "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs",
     "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
+    "session-composer-adapter": "apps/desktop/test/agent-session-composer.test.tsx",
     "composer-follow-up-selection": "apps/desktop/test/agent-information-surface.test.tsx",
     "annotation-recipient-selection": "apps/desktop/test/conversation-annotation-delivery.test.tsx",
     "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
@@ -228,6 +230,7 @@
       "mote-settings-feedback",
       "mesh-device-entry",
       "mesh-connection-graph",
+      "mesh-settings-conflicts",
       "mesh-settings-recovery",
       "workbench-diagnostics",
       "conversation-tail-intent",
@@ -245,6 +248,7 @@
       "composer-image-preparation-frames",
       "timeline-return-reader",
       "conversation-block-png",
+      "session-composer-adapter",
       "composer-follow-up-selection",
       "annotation-recipient-selection",
       "conversation-side-question-frames",
@@ -324,5 +328,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "3e9525c2f84def6ce10f68f85cfb1dffefc4e4043320b03f64e38c377122df5e"
+  "revision": "ce62e3b172af30d2a3065407ab14c24d46937fdccb679d67b8d7200e42ffe85c"
 }
