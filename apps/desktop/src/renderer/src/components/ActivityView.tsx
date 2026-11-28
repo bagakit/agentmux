@@ -295,14 +295,20 @@ export function ActivityView({
     if (!readingWindow.canReadDirection('newer')) readingWindow.readNewer()
     else readAhead.request('newer', { force: true, allowWindowShift: true })
   }
+  const followingCurrent = (): boolean => !readingWindow.historical && followRef.current.following
   const handleReadingKey = (event: KeyboardEvent<HTMLDivElement>): void => {
     // Portalled summaries belong to the Composer's DOM surface, not this Reader.
     if (!event.currentTarget.contains(event.target as Node)) return
     const interactive = event.target instanceof Element && event.target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="button"], [role="textbox"], [role="combobox"], [role="menu"]')
     if (!event.defaultPrevented && !interactive) {
-      if (event.target !== event.currentTarget) anchorRef.current = captureReadingAnchor(event.currentTarget, event.target)
-      if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) requestReadingEdge(-1, event.currentTarget)
-      if (['ArrowDown', 'PageDown', 'End'].includes(event.key)) requestReadingEdge(1, event.currentTarget)
+      const direction = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ? -1
+        : ['ArrowDown', 'PageDown', 'End'].includes(event.key) ? 1 : 0
+      if (direction) {
+        if (event.target !== event.currentTarget && (direction < 0 || !followingCurrent())) {
+          anchorRef.current = captureReadingAnchor(event.currentTarget, event.target)
+        }
+        requestReadingEdge(direction, event.currentTarget)
+      }
     }
     if (event.key === 'Escape' && !event.defaultPrevented && conversationReading?.opened && conversationReading.onClose) {
       event.stopPropagation(); conversationReading.onClose()
@@ -603,21 +609,25 @@ export function ActivityView({
   const handleReadingWheel = (event: WheelEvent<HTMLDivElement>): void => {
     if (!event.currentTarget.contains(event.target as Node)) return
     const el = event.currentTarget
-    anchorRef.current = captureReadingAnchor(el, event.target)
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1)
+    if (delta < 0 || delta > 0 && !followingCurrent()) anchorRef.current = captureReadingAnchor(el, event.target)
     requestReadingEdge(Math.sign(delta), el, delta)
   }
   const requestReadingEdge = (direction: number, el: HTMLElement, delta = 0): void => {
     if (!readingActive || !direction) return
     readingWindow.cancelCoverage()
     const edge = direction < 0 ? 'earlier' : 'newer'
+    if (!readingWindow.canReadDirection(edge)) {
+      readAhead.cancel()
+      return
+    }
     const full = readingWindow.windowFullDirection === edge
     const atEdge = readingEdgeDistance(edge, el, delta) <= 1 &&
       (readingEdgeDistance(edge === 'earlier' ? 'newer' : 'earlier', el) > 1 ||
         // A folded history can expose both markers. Actual lower-edge motion
         // still authorizes its adjacent page on this first input.
         edge === 'newer' && el.scrollTop > 1 && el.scrollHeight - el.clientHeight - el.scrollTop - delta <= 1)
-    if (!readingWindow.canReadDirection(edge) || (full ? !atEdge : !readingEdgeIsNear(edge, el, delta))) {
+    if (full ? !atEdge : !readingEdgeIsNear(edge, el, delta)) {
       readAhead.cancel(); return
     }
     readAhead.request(edge, { force: true, allowWindowShift: atEdge })
@@ -647,10 +657,12 @@ export function ActivityView({
       const { geometry: physical, origin } = observeReadingScroll(el, physicalScrollRef)
       const geometry = { ...physical, scrollHeight: readingHeight(el) }
       const direction = Math.sign(geometry.scrollTop - followRef.current.lastScrollTop)
-      if (origin !== 'restore' && direction) anchorRef.current = captureReadingAnchor(el)
       followRef.current = onScroll(followRef.current, geometry, origin)
       if (geometry.scrollTop > Math.max(0, geometry.scrollHeight - geometry.clientHeight) + FOLLOW_THRESHOLD_PX)
         followRef.current = { ...followRef.current, following: false }
+      if (origin !== 'restore' && direction) {
+        anchorRef.current = followingCurrent() ? null : captureReadingAnchor(el)
+      }
       setAtLoadedTail(isAtReadingTail(geometry))
       setShowJump(shouldShowJumpToLatest(followRef.current))
       if (origin === 'user' && direction) {
@@ -1246,7 +1258,7 @@ export function ActivityView({
       {renderMoteBody(moteInsertions => (
       <ConversationView detailsOnlyMetadata sourceLabelsInDetails showInputSource={false} coverageSummary={coverageSummary} coverageNotice={coverageNotice}
         readingGeometry={{ viewport: () => feedEl, content: () => logRef.current,
-          following: () => !readingWindow.historical && followRef.current.following, pinToBottom: () => pinToBottom() !== null,
+          following: followingCurrent, pinToBottom: () => pinToBottom() !== null,
           captureAnchor: () => { if (feedEl) anchorRef.current = captureReadingAnchor(feedEl) },
           restoreAnchor: () => { if (feedEl && anchorRef.current) { restoreConversationAnchor(feedEl, anchorRef.current); markProgrammaticReadingScroll(feedEl) } },
           onLayout: syncTailAfterLayout }}
