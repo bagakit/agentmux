@@ -4,6 +4,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { isLocalTakeoverResource, type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
+import { agentDeriveHandoffChoices, type AgentDeriveHandoffChoiceId } from '@agentmux/core/agent-derived-actions'
 import { groupIds } from '@agentmux/layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -40,6 +41,7 @@ const DestinationIcon = semanticIconComponent('object.folder')
 const GroupIcon = semanticIconComponent('object.tabs')
 
 const takeoverBoundary = (trigger: HTMLButtonElement) => trigger.closest<HTMLElement>('.session-takeover')
+const takeoverHandoffChoices = agentDeriveHandoffChoices('take-over')
 
 function TakeoverNaturePreview({ source, agentSessionId, destination }: { source: TakeoverSource; agentSessionId: string | undefined; destination: AgentNewTabDestination }) {
   const [owner, setOwner] = useState<string | null>(null)
@@ -90,9 +92,18 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     }
   }, [active, ordinary, sourceHostId, sourceAgentSessionId, expectedSourceRunId])
   const liveSourceRunId = useAppStore(selectSourceRun)
-  const [closeChoice, setCloseChoice] = useState<{ hostId: string; sessionId: string; runId: string } | null>(null)
-  const closeOriginal = Boolean(closeChoice && closeChoice.hostId === source.hostId && closeChoice.sessionId === subject.agentSessionId &&
-    closeChoice.runId === liveSourceRunId)
+  const handoffSource = JSON.stringify([source.coreRuntimeId, sourceHostId, sourceAgentSessionId, expectedSourceRunId])
+  const [handoff, setHandoff] = useState(() => {
+    const defaults = ordinary && sourceAgentSessionId ? config?.agentDerivedActions?.handoffDefaults?.['take-over'] ?? [] : []
+    return { source: handoffSource, choices: defaults, stopRun: expectedSourceRunId ?? liveSourceRunId }
+  })
+  const selectedHandoff = handoff.source === handoffSource ? handoff.choices : []
+  const closeOriginal = selectedHandoff.includes('close-original') && Boolean(liveSourceRunId && handoff.stopRun === liveSourceRunId)
+  const transferAutomation = selectedHandoff.includes('transfer-automation')
+  function selectHandoff(id: AgentDeriveHandoffChoiceId, checked: boolean) {
+    setHandoff({ source: handoffSource, choices: checked ? [...selectedHandoff, id] : selectedHandoff.filter(choice => choice !== id),
+      stopRun: id === 'close-original' ? liveSourceRunId : handoff.stopRun })
+  }
   const originals = useAgentOperations(source.derived || !source.hostId ? null : subject)
   const operations = useMemo(() => originals.filter((operation): operation is Extract<AgentOperationFeedback, { kind: 'takeover' }> =>
     operation.kind === 'takeover' && operation.phase !== 'succeeded' && operation.phase !== 'cancelled' &&
@@ -319,7 +330,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         return
       }
       if (!current) { close(false); return }
-      if (report.agent?.takeover?.source.closeOperationId && !report.sourceStop) {
+      if (report.agent?.takeover?.source.automationOperationId || report.agent?.takeover?.source.closeOperationId && !report.sourceStop) {
         setIssue(null); setUnconfirmed(false); setResult({ report, presentation: 'review' })
         return
       }
@@ -373,8 +384,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     let submittedHere = false
     let operationKey: string | undefined
     try {
-      const launch = ordinary && !intent.coreRequest && closeOriginal && closeChoice
-        ? { ...intent, closeOriginalRun: { runId: closeChoice.runId } } : intent
+      const launch: TakeoverSource = ordinary && !intent.coreRequest && sourceAgentSessionId ? { ...intent, handoff: {
+        ...(closeOriginal && liveSourceRunId ? { 'close-original': { runId: liveSourceRunId } } : {}),
+        ...(transferAutomation ? { 'transfer-automation': true } : {}) } } : intent
       const report = await takeOverSession(target ? { ...launch, destination: target } : launch, id,
       () => submitted.current || mounted.current && activeRef.current, previousRequest, operation => {
         // A public Takeover keeps its local progress and exact continuation visible until its receipt.
@@ -623,15 +635,20 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         {reviewedResult ? <section className="session-takeover__promotion-path">
           <h3>{reviewedResult.agent?.initialPrompt === 'confirmed' ? newMote ? 'Main ready' : 'Handoff delivered' : 'Agent created'}</h3>
           <p>{reviewedResult.agent?.takeover?.destination.organization?.title ?? retainedDestination(workingSource)}</p>
-          {reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop && !reviewedResult.issues.some(item => item.step === 'source-stop')
+          {reviewedResult.automationTransfer ? <p role="status">Automation moved · {reviewedResult.automationTransfer.arrangementIds.length}</p> : null}
+          {reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer &&
+            !reviewedResult.issues.some(item => item.step === 'automation-transfer') ? <p role="status">Automation transfer is unconfirmed.</p> : null}
+          {reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop &&
+            (!reviewedResult.agent.takeover.source.automationOperationId || reviewedResult.automationTransfer) && !reviewedResult.issues.some(item => item.step === 'source-stop')
             ? <p role="status">Closing the original session is unconfirmed.</p> : null}
           {reviewedResult.issues.map((item, index) => <p key={index} role="status">{item.message}</p>)}
           <div className="session-takeover__result-actions">
-            {reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop && workingSource.coreRequest?.content.kind === 'takeover-agent'
+            {workingSource.coreRequest?.content.kind === 'takeover-agent' && (reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer ||
+              reviewedResult.agent?.takeover?.source.closeOperationId && !reviewedResult.sourceStop)
               ? <Button type="button" disabled={busy} onClick={() => {
                 const request = workingSource.coreRequest
                 if (request?.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) }
-              }}>Retry closing original session</Button> : null}
+              }}>{reviewedResult.agent?.takeover?.source.automationOperationId && !reviewedResult.automationTransfer ? 'Retry Automation transfer' : 'Retry closing original session'}</Button> : null}
             <Button type="button" variant="primary" disabled={busy} onClick={() => { void openTakeoverWorkface(reviewedResult) }}>Open created Agent</Button>
           </div>
         </section> : retainedPromotion ? <section className="session-takeover__promotion-path">
@@ -697,11 +714,14 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
               </div> : null}
               {placementField}
             </div>
-            {ordinary && liveSourceRunId && !workingSource.coreRequest ? <label className="session-takeover__close-source">
-              <input type="checkbox" checked={closeOriginal} disabled={destinationDisabled} onChange={event => setCloseChoice(
-                event.target.checked ? { hostId: subject.hostId, sessionId: subject.agentSessionId!, runId: liveSourceRunId } : null)} />
-              Close original session after handoff
-            </label> : null}
+            {ordinary && sourceAgentSessionId && !workingSource.coreRequest ? <div className="session-takeover__handoff-options">
+              {takeoverHandoffChoices.map(choice => choice.id === 'close-original' && !liveSourceRunId ? null :
+                <label key={choice.id} className="session-takeover__close-source" data-handoff-choice={choice.id}>
+                  <input type="checkbox" checked={choice.id === 'close-original' ? closeOriginal : selectedHandoff.includes(choice.id)}
+                    disabled={destinationDisabled} onChange={event => selectHandoff(choice.id, event.target.checked)} />
+                  {choice.label}
+                </label>)}
+            </div> : null}
             {executorPicker ? <h3 className="session-takeover__start">Choose an Executor to start</h3> : null}
           </> : history}
           {executorPicker ?? <p className="session-takeover__notice" role={remoteTakeover ? 'status' : undefined}>{remoteTakeover

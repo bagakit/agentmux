@@ -16,10 +16,32 @@ export const AGENT_BUILT_IN_DERIVED_ACTIONS = [
 ] as const
 export type AgentBuiltInDerivedActionId = typeof AGENT_BUILT_IN_DERIVED_ACTIONS[number]['id']
 
+/** Presentation order and settings eligibility. Execution remains with the owner of each effect. */
+export const AGENT_DERIVE_HANDOFF_CHOICES = [
+  { id: 'transfer-automation', label: 'Transfer Automation' },
+  { id: 'close-original', label: 'Close original session after handoff' }
+] as const
+export type AgentDeriveHandoffChoiceId = typeof AGENT_DERIVE_HANDOFF_CHOICES[number]['id']
+const HANDOFF_CHOICES: Partial<Record<AgentBuiltInDerivedActionId, readonly AgentDeriveHandoffChoiceId[]>> = {
+  'take-over': ['transfer-automation', 'close-original']
+}
+export function agentDeriveHandoffChoices(actionId: AgentBuiltInDerivedActionId) {
+  const supported = HANDOFF_CHOICES[actionId]
+  return AGENT_DERIVE_HANDOFF_CHOICES.filter(choice => supported?.includes(choice.id))
+}
+
+export function parseAgentDeriveHandoffDefaults(actionId: AgentBuiltInDerivedActionId, value: unknown): AgentDeriveHandoffChoiceId[] {
+  const choices = agentDeriveHandoffChoices(actionId).map(choice => choice.id)
+  if (!Array.isArray(value) || value.some(id => !choices.includes(id)) || new Set(value).size !== value.length)
+    invalid('Choose only the handoff options supported by this action, each once.')
+  return choices.filter(id => value.includes(id))
+}
+
 /** A user-authored action. Its instruction belongs to the action, not to the composer Prompt library. */
 export type AgentDerivedAction = { id: string; label: string; base: AgentDerivedActionBase; instruction: string; executorId?: string; sourceCount?: AgentDerivedActionSourceCount }
 /** Saved preferences. Built-ins are never copied into the user list; hiding is not deleting. */
-export type AgentDerivedActionsConfig = { actions?: AgentDerivedAction[]; hidden?: AgentBuiltInDerivedActionId[] }
+export type AgentDerivedActionsConfig = { actions?: AgentDerivedAction[]; hidden?: AgentBuiltInDerivedActionId[];
+  handoffDefaults?: Partial<Record<AgentBuiltInDerivedActionId, AgentDeriveHandoffChoiceId[]>> }
 
 export const AGENT_DERIVED_ACTION_LIMITS = { actions: 32, label: 80, instruction: 8000 } as const
 const BUILT_IN_IDS = new Set<string>(AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => action.id))
@@ -73,7 +95,8 @@ export function parseAgentDerivedActionId(value: unknown): string {
 export function parseAgentDerivedActionsConfig(value: unknown): AgentDerivedActionsConfig {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Derived actions settings are invalid.')
   const config = value as Record<string, unknown>
-  if (Object.keys(config).some(key => key !== 'actions' && key !== 'hidden')) invalid('Derived actions settings accept only actions and hidden.')
+  if (Object.keys(config).some(key => key !== 'actions' && key !== 'hidden' && key !== 'handoffDefaults'))
+    invalid('Derived actions settings accept only actions, hidden and handoffDefaults.')
   const result: AgentDerivedActionsConfig = {}
   if (Object.hasOwn(config, 'actions')) {
     if (!Array.isArray(config.actions) || config.actions.length > AGENT_DERIVED_ACTION_LIMITS.actions) invalid(`Keep up to ${AGENT_DERIVED_ACTION_LIMITS.actions} derived actions.`)
@@ -90,6 +113,18 @@ export function parseAgentDerivedActionsConfig(value: unknown): AgentDerivedActi
   if (Object.hasOwn(config, 'hidden')) {
     if (!Array.isArray(config.hidden) || config.hidden.some(id => !isAgentBuiltInDerivedActionId(id)) || new Set(config.hidden).size !== config.hidden.length) invalid('Only official derived actions can be hidden, each once.')
     result.hidden = config.hidden as AgentBuiltInDerivedActionId[]
+  }
+  if (Object.hasOwn(config, 'handoffDefaults')) {
+    if (!config.handoffDefaults || typeof config.handoffDefaults !== 'object' || Array.isArray(config.handoffDefaults))
+      invalid('Derived action handoff defaults must be keyed by the action ID.')
+    const defaults: NonNullable<AgentDerivedActionsConfig['handoffDefaults']> = {}
+    for (const [id, value] of Object.entries(config.handoffDefaults)) {
+      if (!isAgentBuiltInDerivedActionId(id) || !agentDeriveHandoffChoices(id).length)
+        invalid('Only actions that offer handoff options can save handoff defaults.')
+      const choices = parseAgentDeriveHandoffDefaults(id, value)
+      if (choices.length) defaults[id] = choices
+    }
+    if (Object.keys(defaults).length) result.handoffDefaults = defaults
   }
   return result
 }

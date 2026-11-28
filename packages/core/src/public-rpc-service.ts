@@ -774,8 +774,46 @@ export class AgentMuxRpcService {
     catch (cause) { diagnostic = 'Original context observation is unavailable: ' + String(cause) }
     const input = agentTakeoverInput({ hostId: origin.hostId, agentSessionId: origin.agentSessionId, nativeSource: origin.nativeSource,
       executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage, request.moteMain?.target)
-    context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.closeOperationId ? { closeOperationId: origin.closeOperationId } : {}), ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
+    context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.closeOperationId ? { closeOperationId: origin.closeOperationId } : {}), ...(origin.automationOperationId ? { automationOperationId: origin.automationOperationId } : {}), ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
       destination: { owner: { runtimeId: current.runtimeId }, organization: destination }, nature: agentTakeoverNature(organization, destination) } }
+  }
+
+  /** Follow-up effects use the frozen handoff; inspection can read each receipt without advancing it. */
+  private async settleTakeoverHandoff(report: import('./space-control.js').AgentMuxSpaceMutationReport,
+    request: import('./agent-takeover.js').AgentTakeoverSource | undefined, context: AgentMuxRpcCallContext) {
+    const source = report.agent?.takeover?.source
+    const transferred = await this.transferTakeoverAutomation(report, request !== undefined, context)
+    if (!source?.closeOperationId || request && (!request.closeOperationId || source.automationOperationId && !transferred.automationTransfer))
+      return transferred
+    return this.closeTakeoverSource(transferred, request, context)
+  }
+
+  private async transferTakeoverAutomation(report: import('./space-control.js').AgentMuxSpaceMutationReport, advance: boolean,
+    context: AgentMuxRpcCallContext): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
+    const agent = report.agent, takeover = agent?.takeover, source = takeover?.source
+    if (!agent || !takeover || agent.createOperationId !== report.requestId || !source?.automationOperationId || !source.agentSessionId ||
+        context.caller || !context.principal || !['user', 'device'].includes(context.principal.kind)) return report
+    const input = { operationId: source.automationOperationId, sourceSessionId: source.agentSessionId, recipientSessionId: agent.agentSessionId }
+    try {
+      const identity = await this.hosted('runtime.owner.identity', {}, context)
+      const owner = (await identity.owner.call('runtime.owner.identity', {}, context)).owner
+      const schedules = this.ports.schedules
+      if (!schedules?.takeoverAutomation || source.hostId !== 'local' || agent.hostId !== 'local' || source.runtimeId !== owner.runtimeId ||
+          takeover.destination.owner.runtimeId !== owner.runtimeId || report.execution)
+        throw new AgentMuxError('The original Automation owner cannot confirm both Agents on this Host.', 'CONTROL_UNAVAILABLE')
+      const admit = async () => await this.spatial.admitTakeoverAutomationTransfer(report.requestId, input, async () => {
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+      })
+      const canTransfer = advance && report.outcome === 'opened' && report.to && report.save.diskDurability === 'confirmed' &&
+        agent.initialPrompt === 'confirmed' && !agent.creationFailure && !agent.creationPersistence && !agent.retirement
+      const transfer = await schedules.takeoverAutomation(input, canTransfer ? { assertCurrent: admit } : undefined)
+      return transfer ? { ...report, automationTransfer: transfer } : report
+    } catch (cause) {
+      return { ...report, issues: [...report.issues, { step: 'automation-transfer', code: 'TAKEOVER_AUTOMATION_TRANSFER_UNCONFIRMED',
+        message: 'Automation transfer is unconfirmed. ' + (cause instanceof Error ? cause.message : String(cause)),
+        recovery: 'Check the original handoff or retry the same transfer.' }] }
+    }
   }
 
   /** Only an explicit continuation can dispatch Stop. An inspection reads its durable receipt. */
@@ -3898,14 +3936,14 @@ export class AgentMuxRpcService {
       const produced = result as AgentMuxControlResult
       if (produced.operation === 'agent.open' && request.operation === 'agent.open' && request.content.kind === 'takeover-agent') {
         const report = request.moteMain ? await this.settleTakeoverMain(produced, true, operationContext, request.moteMain) : produced
-        const settled = request.content.source.closeOperationId ? await this.closeTakeoverSource(report, request.content.source, operationContext) : report
+        const settled = await this.settleTakeoverHandoff(report, request.content.source, operationContext)
         result = { ...settled, operation: 'agent.open' }
       }
       if (independentSpatial && method === 'space.inspect') {
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
         if (produced.operation === 'space.inspect' && produced.request?.report) {
           const report = await this.settleTakeoverMain(produced.request.report, false, operationContext)
-          const settled = report.agent?.takeover?.source.closeOperationId ? await this.closeTakeoverSource(report, undefined, operationContext) : report
+          const settled = await this.settleTakeoverHandoff(report, undefined, operationContext)
           result = { ...produced, request: { ...produced.request, report: settled } }
         }
       }

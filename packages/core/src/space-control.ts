@@ -244,6 +244,7 @@ export type AgentMuxSpaceAgentFact = {
 }
 export type AgentMuxSpaceMutationReport = {
   sourceStop?: import('./agent-stop-receipt.js').AgentMuxAgentStopReceipt
+  automationTransfer?: import('./agent-takeover.js').TakeoverAutomationReceipt
   requestId: string
   outcome: 'opened' | 'moved' | 'unchanged' | 'partial' | 'unknown' | 'retired'
   from: AgentMuxSpaceAddress | null

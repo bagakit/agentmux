@@ -346,7 +346,13 @@ function retainedExecutionDirectories(sessions: readonly AgentMuxStoredAgentSess
 
 export type AgentRunOwner = { kind: 'current'; agentSessionId: string } | { kind: 'retired' }
 
+export type AgentIdentityBinding = { agentId: string; currentSessionId: string }
+export type AgentIdentitySessionChange = { agentId: string; previousSessionId: string; successorSessionId: string; creationOperationId: string }
+
 export type AgentMuxAgentSessionStore = {
+  readAgentIdentity?(agentId: string): Promise<AgentIdentityBinding | null>
+  retainAgentIdentity?(agentSessionId: string): Promise<AgentIdentityBinding>
+  adoptAgentIdentitySession?(change: AgentIdentitySessionChange, signal?: AbortSignal): Promise<AgentIdentityBinding>
   /** Original namespace cut, independent of whether a new SID already exists. */
   readInputEpoch(): Promise<string | undefined>
 
@@ -3071,6 +3077,64 @@ function sessionRuns(...values: Array<AgentMuxStoredAgentSession | null>): Agent
 
 export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore {
   private readonly preparingCapturedOrder = new Set<string>()
+
+  private identityBinding(db: DatabaseSync, by: 'session_id' | 'agent_id', id: string): AgentIdentityBinding | null {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_identity_sessions'").get()) return null
+    const row = db.prepare(`SELECT member.agent_id, current.session_id FROM agent_identity_sessions member
+      JOIN agent_identity_sessions current ON current.agent_id=member.agent_id AND current.is_current=1
+      WHERE member.${by}=? LIMIT 1`).get(id)
+    return row ? { agentId: String(row.agent_id), currentSessionId: String(row.session_id) } : null
+  }
+
+  async readAgentIdentity(agentId: string): Promise<AgentIdentityBinding | null> {
+    await this.tail
+    return await this.withReadDatabase(db => this.identityBinding(db, 'agent_id', agentId), () => null)
+  }
+
+  async retainAgentIdentity(agentSessionId: string): Promise<AgentIdentityBinding> {
+    let binding!: AgentIdentityBinding
+    await this.enqueue(async () => {
+      const db = this.db
+      const existing = this.identityBinding(db, 'session_id', agentSessionId)
+      if (existing) { binding = existing; return }
+      if (!db.prepare('SELECT id FROM sessions WHERE id=? UNION ALL SELECT id FROM retired_sessions WHERE id=?').get(agentSessionId, agentSessionId))
+        throw new AgentMuxError('The original Session is not confirmed by this Agent identity owner.', 'AGENT_IDENTITY_UNCONFIRMED')
+      db.exec(`CREATE TABLE IF NOT EXISTS agent_identity_sessions (
+        session_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, is_current INTEGER NOT NULL CHECK(is_current IN (0,1)),
+        predecessor TEXT, successor_creation TEXT UNIQUE);
+        CREATE UNIQUE INDEX IF NOT EXISTS agent_identity_current ON agent_identity_sessions (agent_id) WHERE is_current=1`)
+      binding = { agentId: mintObjectId(), currentSessionId: agentSessionId }
+      db.prepare('INSERT INTO agent_identity_sessions (session_id,agent_id,is_current) VALUES (?,?,1)').run(agentSessionId, binding.agentId)
+      this.dirty = true
+    }, undefined, CROSS_SESSION_WRITE)
+    return binding
+  }
+
+  /** Only the caller holding the original Agent's explicit continuation may publish a successor Session. */
+  async adoptAgentIdentitySession(change: AgentIdentitySessionChange, signal?: AbortSignal): Promise<AgentIdentityBinding> {
+    const { agentId, previousSessionId, successorSessionId, creationOperationId } = { ...change }
+    let binding!: AgentIdentityBinding
+    await this.enqueue(async () => {
+      const db = this.db
+      const current = this.identityBinding(db, 'agent_id', agentId)
+      const successor = db.prepare("SELECT json_extract(json,'$.creation.createOperationId') AS operation FROM sessions WHERE id=?").get(successorSessionId)
+      if (!current || successor?.operation !== creationOperationId || previousSessionId === successorSessionId)
+        throw new AgentMuxError('The Agent or authorized successor Session is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      const retained = db.prepare('SELECT agent_id, predecessor, successor_creation FROM agent_identity_sessions WHERE session_id=?').get(successorSessionId)
+      if (retained?.agent_id === agentId && retained.predecessor === previousSessionId && retained.successor_creation === creationOperationId) {
+        binding = current
+        return
+      }
+      if (retained || current.currentSessionId !== previousSessionId)
+        throw new AgentMuxError('The Agent already has another current Session or the proposed successor belongs to another Agent.', 'AGENT_IDENTITY_CONFLICT')
+      signal?.throwIfAborted()
+      db.prepare('UPDATE agent_identity_sessions SET is_current=0 WHERE session_id=?').run(previousSessionId)
+      db.prepare('INSERT INTO agent_identity_sessions VALUES (?,?,1,?,?)').run(successorSessionId, agentId, previousSessionId, creationOperationId)
+      this.dirty = true
+      binding = { agentId, currentSessionId: successorSessionId }
+    }, signal, CROSS_SESSION_WRITE)
+    return binding
+  }
   async initializeRuntimeAddress(original: (freshId: string, originalIncarnation: string | null) => Promise<SessionRuntimeAddress>): Promise<SessionRuntimeAddress> {
     const saved = await inspectSessionRuntimeBinding(this.path)
     if (saved?.address) return saved.address

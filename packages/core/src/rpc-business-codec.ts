@@ -340,6 +340,13 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
               source.agentSessionId !== request.content.source.agentSessionId || source.run?.runId !== request.content.source.expectedRun?.runId ||
               request.content.source.expectedRuntimeId && source.runtimeId !== request.content.source.expectedRuntimeId) fail()
         }
+        if (actual.automationTransfer) {
+          const source = (agent.takeover as import('./agent-takeover.js').AgentTakeoverProvenance | undefined)?.source
+          if (request.content.kind !== 'takeover-agent' || !source?.automationOperationId ||
+              source.automationOperationId !== request.content.source.automationOperationId || source.hostId !== request.content.source.hostId ||
+              source.agentSessionId !== request.content.source.agentSessionId ||
+              request.content.source.expectedRuntimeId && source.runtimeId !== request.content.source.expectedRuntimeId) fail()
+        }
         if (request.content.kind === 'fork-agent') {
           const origin = agent.forkedFrom as typeof request.content.source | undefined, expected = request.content.source
           if (agent.agentSessionId === expected.agentSessionId || !origin || origin.agentSessionId !== expected.agentSessionId ||

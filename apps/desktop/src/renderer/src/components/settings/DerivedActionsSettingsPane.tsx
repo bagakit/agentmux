@@ -1,7 +1,7 @@
 import { semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import {
-  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources,
+  AGENT_BUILT_IN_DERIVED_ACTIONS, AGENT_DERIVED_ACTION_LIMITS, agentDeriveHandoffChoices, parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources,
   type AgentBuiltInDerivedActionId, type AgentDerivedAction, type AgentDerivedActionsConfig, type AgentDerivedActionSourceCount
 } from '@agentmux/core/agent-derived-actions'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -111,6 +111,8 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   // baseline it was edited from, so a concurrent change surfaces as a conflict instead of being overwritten.
   const savedHidden = useMemo(() => ({ hidden: [...(saved.hidden ?? [])].sort() as readonly AgentBuiltInDerivedActionId[] }), [saved.hidden])
   const visibility = useSettingDraftRecord(savedHidden, configValuesEqual)
+  const savedDefaults = useMemo(() => ({ defaults: saved.handoffDefaults ?? {} }), [saved.handoffDefaults])
+  const handoff = useSettingDraftRecord(savedDefaults, configValuesEqual)
   const hidden = { value: visibility.value.hidden, expected: visibility.expected.hidden }
   const drafts = Object.values(resource.value)
   const [selected, setSelected] = useState<string>(() => AGENT_BUILT_IN_DERIVED_ACTIONS[0].id)
@@ -122,6 +124,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   const saveState = useSettingsSave()
   const executors = configuredExecutors(config)
   const official = AGENT_BUILT_IN_DERIVED_ACTIONS.find(action => action.id === selected)
+  const handoffChoices = official ? agentDeriveHandoffChoices(official.id) : []
   const custom = Object.hasOwn(resource.value, selected) ? resource.value[selected] : undefined
   const problems = new Map(drafts.flatMap(draft => {
     const { id, ...fields } = draft
@@ -130,7 +133,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
   }))
   const activeProblem = custom ? problems.get(custom.id) : undefined
   const hiddenDirty = visibility.dirty
-  const dirty = resource.dirty || hiddenDirty
+  const dirty = resource.dirty || hiddenDirty || handoff.dirty
   const deleted = Object.keys(resource.expected).filter(id => !Object.hasOwn(resource.value, id)).length
 
   useEffect(() => {
@@ -171,16 +174,19 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
     visibility.setField('hidden', current.includes(id) ? current.filter(value => value !== id) : AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => action.id).filter(value => value === id || current.includes(value)).sort())
   }
   async function save() {
-    const submitted = resource.beginSave(), shown = visibility.beginSave()
+    const submitted = resource.beginSave(), shown = visibility.beginSave(), defaults = handoff.beginSave()
     const actions = Object.values(submitted.value).map(action => ({ ...action, label: action.label.trim() }))
-    const next: AgentDerivedActionsConfig = { ...(actions.length || saved.actions ? { actions } : {}), ...(shown.value.hidden.length ? { hidden: [...shown.value.hidden] } : {}) }
-    const expected: AgentDerivedActionsConfig = { ...(saved.actions ? { actions: Object.values(submitted.expected) } : {}), ...(shown.expected.hidden.length ? { hidden: [...shown.expected.hidden] } : {}) }
+    const next: AgentDerivedActionsConfig = { ...(actions.length || saved.actions ? { actions } : {}), ...(shown.value.hidden.length ? { hidden: [...shown.value.hidden] } : {}),
+      ...(Object.keys(defaults.value.defaults).length ? { handoffDefaults: defaults.value.defaults } : {}) }
+    const expected: AgentDerivedActionsConfig = { ...(saved.actions ? { actions: Object.values(submitted.expected) } : {}), ...(shown.expected.hidden.length ? { hidden: [...shown.expected.hidden] } : {}),
+      ...(Object.keys(defaults.expected.defaults).length ? { handoffDefaults: defaults.expected.defaults } : {}) }
     const committed = await saveState.run(() => onSave(next, expected))
     submitted.finish(committed ? Object.fromEntries(actions.map(action => [action.id, action])) : undefined)
     shown.finish(committed)
+    defaults.finish(committed)
   }
 
-  const changedCount = drafts.filter(draft => !configValuesEqual(draft, Object.hasOwn(resource.expected, draft.id) ? resource.expected[draft.id] : undefined)).length + (hiddenDirty ? 1 : 0)
+  const changedCount = drafts.filter(draft => !configValuesEqual(draft, Object.hasOwn(resource.expected, draft.id) ? resource.expected[draft.id] : undefined)).length + Number(hiddenDirty) + Number(handoff.dirty)
   const row = (id: string, name: string, detail: string, Icon: typeof DerivedIcon, extra?: { hidden?: boolean; status?: 'invalid' | 'hidden' | 'unsaved' }) =>
     <button type="button" className="prompt-library__item derived-actions__item" key={id} data-derived-action-id={id} aria-pressed={selected === id}
       data-hidden={extra?.hidden || undefined} onClick={() => open(id, true)}>
@@ -227,6 +233,20 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
         <p className="derived-actions__lead">{official.description}</p>
         <label className="derived-actions__toggle"><Switch checked={!hidden.value.includes(official.id)} onChange={() => toggle(official.id)} />
           <span><strong>Show in the Agent menu</strong><small>Hiding only affects the menu. Recovery options, such as Take over after a Session cannot resume, stay available.</small></span></label>
+        {handoffChoices.length ? <section className="derived-actions__block" aria-label="Default handoff choices">
+          <h4>Default handoff choices</h4>
+          {handoffChoices.map(choice => <label className="derived-actions__toggle" key={choice.id}>
+            <Switch checked={handoff.value.defaults[official.id]?.includes(choice.id) ?? false} onChange={event => {
+              const next = { ...handoff.value.defaults }
+              const previous = next[official.id] ?? []
+              const choices = handoffChoices.filter(item => item.id === choice.id ? event.target.checked : previous.includes(item.id)).map(item => item.id)
+              if (choices.length) next[official.id] = choices
+              else delete next[official.id]
+              handoff.setField('defaults', next)
+            }} />
+            <span><strong>{choice.label}</strong></span>
+          </label>)}
+        </section> : null}
         <dl className="derived-actions__facts">{OFFICIAL_FACTS[official.id].map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}</dl>
         <section className="derived-actions__block" aria-label="Menu placement"><h4>In the Agent menu</h4>{preview(official.id, 1)}</section>
         {official.id === 'take-over' ? <div className="derived-actions__actions"><Button type="button" onClick={() => add({ label: 'Take over with a note', base: 'new-agent', instruction: 'Continue the original work. Before you start, ' })}>
@@ -274,7 +294,7 @@ export function DerivedActionsSettingsPane({ config, active, onSave }: {
     </div>
     <footer className="prompt-save-footer">
       {dirty ? <p className="prompt-save-summary" role="status">{`${changedCount} changed${deleted ? ` · ${deleted} pending ${deleted === 1 ? 'deletion' : 'deletions'}` : ''}`}</p> : null}
-      <SettingsSaveBar save={saveState} dirty={dirty} resolution={{ useSaved: () => { resource.useSaved(); visibility.useSaved() }, keepMine: () => { resource.keepMine(); visibility.keepMine() } }} blocked={problems.size ? `${problems.size === 1 ? 'one action needs' : `${problems.size} actions need`} attention.` : undefined} label="Save actions" onSave={() => void save()} />
+      <SettingsSaveBar save={saveState} dirty={dirty} resolution={{ useSaved: () => { resource.useSaved(); visibility.useSaved(); handoff.useSaved() }, keepMine: () => { resource.keepMine(); visibility.keepMine(); handoff.keepMine() } }} blocked={problems.size ? `${problems.size === 1 ? 'one action needs' : `${problems.size} actions need`} attention.` : undefined} label="Save actions" onSave={() => void save()} />
     </footer>
   </div>
 }

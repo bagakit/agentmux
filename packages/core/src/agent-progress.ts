@@ -17,6 +17,16 @@ export type AgentProgressOwner = { call<M extends AgentProgressMethod>(method: M
 export const AGENT_PROGRESS_METHODS = { 'agent.progress.list': 'short', 'agent.progress.create': 'long', 'agent.progress.action': 'long', 'agent.progress.update': 'long' } as const
 export const isAgentProgressMethod = (value: string): value is AgentProgressMethod => Object.hasOwn(AGENT_PROGRESS_METHODS, value)
 const id = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && !/[\0\r\n]/u.test(v)
+const sameTarget = (left: ContinuousProgressTarget, right: ContinuousProgressTarget) =>
+  left.hostId === right.hostId && left.agentSessionId === right.agentSessionId && left.providerId === right.providerId && left.workspacePath === right.workspacePath
+
+export function progressCreationMatches(loop: ContinuousProgressLoop, request: AgentProgressParams['agent.progress.create']): boolean {
+  if (isAgentSchedule(loop) || loop.taskSource?.kind === 'goal' || loop.creationOperationId !== request.operationId ||
+    !sameTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt || loop.intervalMs !== request.intervalMs)
+    return false
+  if (loop.creationRequestDigest !== undefined) return loop.creationRequestDigest === continuousProgressRequestDigest(request)
+  return !loop.originalAutomationTarget && loop.inputEpoch === request.inputEpoch && JSON.stringify(loop.taskSource) === JSON.stringify(request.taskSource)
+}
 export function parseAgentProgressParams<M extends AgentProgressMethod>(method: M, input: unknown): AgentProgressParams[M] {
   const p = rpcRecord(input, method === 'agent.progress.list' ? ['target','operationId'] : method === 'agent.progress.create' ? ['inputEpoch','target','intervalMs','prompt','taskSource','operationId'] : method === 'agent.progress.update' ? ['target','loopId','expectedLoop','intervalMs','prompt','operationId'] : ['target','loopId','action','expectedLoop','operationId'])
   if(method==='agent.progress.create')optionalInputEpoch(p.inputEpoch)
@@ -40,9 +50,9 @@ export function parseAgentProgressResult<M extends AgentProgressMethod>(method: 
   for (const value of loops) {
     const goal = method === 'agent.progress.list' && (value as ContinuousProgressLoop | null)?.taskSource?.kind === 'goal'
     const loop = goal ? parseGoalContinuationLoop(value) : parseScheduleRecord(value)
-    if (isAgentSchedule(loop) || !goal && loop.taskSource?.kind === 'goal' || ['hostId','agentSessionId','providerId','workspacePath'].some(key => loop[key as keyof ContinuousProgressTarget] !== input.target[key as keyof ContinuousProgressTarget])) throw new AgentMuxError('Continuous progress returned another exact target.', 'CONTROL_PROTOCOL_ERROR')
+    if (isAgentSchedule(loop) || !goal && loop.taskSource?.kind === 'goal' || method !== 'agent.progress.create' && !sameTarget(loop, input.target)) throw new AgentMuxError('Continuous progress returned another exact target.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.list' && input.operationId !== undefined && loop.creationOperationId !== input.operationId && loop.lastMutation?.operationId !== input.operationId) throw new AgentMuxError('Continuous progress returned another original operation.', 'CONTROL_PROTOCOL_ERROR')
-    if (method === 'agent.progress.create' && (loop.inputEpoch !== (input as AgentProgressParams['agent.progress.create']).inputEpoch || loop.creationOperationId !== (input as AgentProgressParams['agent.progress.create']).operationId || loop.prompt !== (input as AgentProgressParams['agent.progress.create']).prompt || loop.intervalMs !== (input as AgentProgressParams['agent.progress.create']).intervalMs)) throw new AgentMuxError('Continuous progress returned another original creation.', 'CONTROL_PROTOCOL_ERROR')
+    if (method === 'agent.progress.create' && !progressCreationMatches(loop, input as AgentProgressParams['agent.progress.create'])) throw new AgentMuxError('Continuous progress returned another original creation.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.action') {
       const request = input as AgentProgressParams['agent.progress.action'], receipt = loop.lastMutation
       if (loop.loopId !== request.loopId || !receipt || receipt.operationId !== request.operationId || receipt.action !== request.action ||

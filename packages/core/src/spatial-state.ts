@@ -537,6 +537,25 @@ export class AgentMuxSpatialStateStore {
     })
   }
 
+  async admitTakeoverAutomationTransfer(requestId: string, input: import('./agent-takeover.js').TakeoverAutomationIdentity,
+    assertCurrent: () => Promise<void>): Promise<void> {
+    await this.locked(async () => {
+      const current = await this.requiredState(), original = spatialAgentOpenRecord(current.graph, requestId)
+      const source = original?.takeover?.source
+      if (!source || original.agentSessionId !== input.recipientSessionId || source.agentSessionId !== input.sourceSessionId ||
+          source.automationOperationId !== input.operationId)
+        throw new AgentMuxError('The original Automation transfer is unconfirmed.', 'AGENT_TAKEOVER_ADMISSION_UNCONFIRMED')
+      if (takeoverCancellationRecord(current.graph, requestId))
+        throw new AgentMuxError('The original handoff was cancelled. Its Automation and created Agent are retained.', 'AGENT_TAKEOVER_CANCELLED')
+      await assertCurrent()
+      if (original.takeoverAutomationTransferStarted) return
+      const graph = structuredClone(current.graph), creations = spatialAgentOpenDocument(graph)
+      creations.requests[requestId] = { ...original, takeoverAutomationTransferStarted: true }
+      graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] = creations as unknown as SpatialJson
+      await this.writeLocked(current, graph)
+    })
+  }
+
   async admitAgentOpen(input: Parameters<typeof admitSpatialAgentOpen>[1], assertCurrent?: (admission: ReturnType<typeof admitSpatialAgentOpen>) => Promise<void>) {
     return this.locked(async () => {
       const current = await this.requiredState(), admission = admitSpatialAgentOpen(current.graph, input);

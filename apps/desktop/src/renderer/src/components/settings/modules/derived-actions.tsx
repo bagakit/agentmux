@@ -10,7 +10,7 @@ const DerivedActionsIcon = semanticIconComponent('object.derived-actions')
 async function saveDerivedActions(next: AgentDerivedActionsConfig, expected: AgentDerivedActionsConfig): Promise<void> {
   await saveConfigSlice((current, value: AgentDerivedActionsConfig) => {
     const { agentDerivedActions: _drop, ...rest } = current
-    return value.actions || value.hidden ? { ...rest, agentDerivedActions: value } : rest
+    return value.actions || value.hidden || value.handoffDefaults ? { ...rest, agentDerivedActions: value } : rest
   }, next, expected)
 }
 

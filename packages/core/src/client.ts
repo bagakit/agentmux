@@ -3159,6 +3159,23 @@ export class AgentMuxClient {
     return this.projectPreparedCreation(correlation, false, run ?? undefined)
   }
 
+  /** The exact original Core owns Agent identity independently of Session and Run. */
+  async retainAgentIdentity(agentSessionId: string) {
+    if (!this.store.retainAgentIdentity) throw new AgentMuxError('The original durable Agent identity owner is unavailable.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return await this.store.retainAgentIdentity(safeId(agentSessionId, 'Session identity'))
+  }
+
+  async readAgentIdentity(agentId: string) {
+    if (!this.store.readAgentIdentity) throw new AgentMuxError('The original durable Agent identity owner is unavailable.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return await this.store.readAgentIdentity(safeId(agentId, 'Agent identity'))
+  }
+
+  /** Host-owned continuation of the same Agent. Derivation uses a separate Agent identity. */
+  async adoptAgentIdentitySession(change: import('./agent-session-store.js').AgentIdentitySessionChange, signal?: AbortSignal) {
+    if (!this.store.adoptAgentIdentitySession) throw new AgentMuxError('The original durable Agent identity owner is unavailable.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return await this.store.adoptAgentIdentitySession(change, signal)
+  }
+
   /** Durable original-CID withdrawal. It never stops a Run or authorizes a new input. */
   async cancelAgentCreation(value: AgentCreationCancellationInput): Promise<AgentCreationCancellationResult> {
     const input = parseAgentCreationCancellation(value), runtimeId = this.requireCreationAuthority().runtimeId

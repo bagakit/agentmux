@@ -58,6 +58,10 @@ export type ScheduleOccurrenceOverrides = {
 }
 
 export type ContinuousProgressLoop = ContinuousProgressTarget & {
+  /** Stable Agent associated with this arrangement. Target fields describe execution or historic input attribution. */
+  targetAgentId?: string
+  /** Original selector for creation and pre-Thread input history, once an Agent transfer changes execution. */
+  originalAutomationTarget?: ContinuousProgressTarget
   /** Frozen by the original arrangement request; automatic ticks never refresh it. */
   inputEpoch?: string
   /** Original platform reading context captured by the Host before freezing this managed arrangement. */
@@ -346,7 +350,7 @@ export class ContinuousProgressScheduler {
     this.indexLoop(loop, this.order.get(loop.loopId)!)
   }
 
-  create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string; inputEpoch?:string; initialDelivery?: ContinuousProgressLoop['initialDelivery']; creationRequestDigest?: string; goalInstruction?: string }): ContinuousProgressLoop {
+  create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string; inputEpoch?:string; initialDelivery?: ContinuousProgressLoop['initialDelivery']; creationRequestDigest?: string; goalInstruction?: string; targetAgentId?: string }): ContinuousProgressLoop {
     if (!input.hostId || !input.agentSessionId || !input.providerId || !input.workspacePath || !input.prompt.trim()) throw new Error('Continuous progress needs an exact target and a nonempty prompt.')
     if (!Number.isFinite(input.intervalMs) || input.intervalMs <= 0) throw new Error('Loop interval must be positive.')
     const goalId = input.taskSource?.kind === 'goal' ? input.taskSource.goalId : undefined
@@ -358,13 +362,14 @@ export class ContinuousProgressScheduler {
     const loop: ContinuousProgressLoop = { ...optionalInputEpoch(input.inputEpoch),loopId: this.id(), hostId: input.hostId, agentSessionId: input.agentSessionId, providerId: input.providerId, workspacePath: input.workspacePath, intervalMs: input.intervalMs, prompt: input.prompt, nextCheckAt: now + input.intervalMs, status: input.initialDelivery ? 'paused' : 'active', ...(input.taskSource ? { taskSource: { ...input.taskSource } } : {}), ...(input.operationId ? { creationOperationId: input.operationId, revision: 1 } : {}), ...(input.initialDelivery ? { initialDelivery: structuredClone(input.initialDelivery) } : {}) }
     if (input.goalInstruction !== undefined) loop.goalInstruction = input.goalInstruction
     if (input.creationRequestDigest !== undefined) loop.creationRequestDigest = input.creationRequestDigest
+    if (input.targetAgentId !== undefined) loop.targetAgentId = input.targetAgentId
     this.setLoop(loop)
     return { ...loop }
   }
 
   requestCheck(loopId: string): ContinuousProgressLoop { return this.update(loopId, { nextCheckAt: this.now() }) }
 
-  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; threadSpace?: ContinuousProgressLoop['threadSpace']; subscription?: ContinuousProgressLoop['subscription'] }): ContinuousProgressLoop {
+  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; threadSpace?: ContinuousProgressLoop['threadSpace']; subscription?: ContinuousProgressLoop['subscription']; targetAgentId?: string }): ContinuousProgressLoop {
     const internal = input.moteWork?.kind === 'internal'
     if (!input.hostId || (internal ? input.agentSessionId !== '' || input.providerId !== '' : !input.agentSessionId || !input.providerId) ||
         !input.workspacePath || !input.prompt.trim() || (!Number.isSafeInteger(input.nextDue) || input.nextDue < 0))
@@ -372,6 +377,7 @@ export class ContinuousProgressScheduler {
     const timing = parseAgentScheduleTiming({ calendar: input.calendar, afterMs: input.afterMs, everyMs: input.everyMs, checkIn: input.checkIn })
     const loopId = this.id()
     const loop: ContinuousProgressLoop = { ...optionalInputEpoch(input.inputEpoch),loopId, hostId: input.hostId, agentSessionId: input.agentSessionId, providerId: input.providerId, workspacePath: input.workspacePath,
+      ...(input.targetAgentId ? { targetAgentId: input.targetAgentId } : {}),
       ...timing, ...(input.managedScheduleNote ? { managedScheduleNote: input.managedScheduleNote } : {}), ...(input.managedSource ? { managedSource: { ...input.managedSource } } : {}), revision: 1, creationOperationId: input.operationId, ...(input.creationRequestDigest ? { creationRequestDigest: input.creationRequestDigest } : {}),
       ...(input.createdByAgent ? { createdByAgent: { ...input.createdByAgent } } : {}),
       ...(input.subscription ? { subscription: structuredClone(input.subscription) } : {}),

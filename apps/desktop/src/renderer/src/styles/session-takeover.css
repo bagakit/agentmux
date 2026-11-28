@@ -133,7 +133,8 @@
 .session-takeover__route .selection-field { min-height: 32px; }
 .session-takeover__nature { margin: var(--sp-2) 0 0; color: var(--text-2); font: var(--fs-meta)/1.5 var(--font-sans); }
 .session-takeover__route .session-takeover__placement .selection-field { margin-top: var(--sp-3); }
-.session-takeover__close-source { display: flex; align-items: center; gap: var(--sp-3); margin-block-start: var(--sp-4); color: var(--text-2); font-size: var(--fs-body); cursor: pointer; }
+.session-takeover__handoff-options { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-6); margin-block-start: var(--sp-4); }
+.session-takeover__close-source { display: flex; align-items: center; gap: var(--sp-3); color: var(--text-2); font-size: var(--fs-body); cursor: pointer; }
 .session-takeover__close-source input { flex: none; margin: 0; accent-color: var(--green); }
 .session-takeover__start { margin: var(--sp-6) 0 var(--sp-3); }
 .session-takeover--handoff .session-takeover__route { padding: 0; border: 0; }
@@ -162,6 +163,7 @@
     object-position: center;
   }
   .session-takeover__route { grid-template-columns: minmax(0, 1fr); }
+  .session-takeover__handoff-options { flex-direction: column; align-items: flex-start; }
   .session-takeover--handoff .session-takeover__origin { align-items: start; gap: var(--sp-2); margin: 0; }
   .session-takeover--handoff .agent-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .session-takeover--handoff .agent-pick { gap: var(--sp-2); padding-inline: var(--sp-2); text-align: start; }

@@ -320,6 +320,18 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       }
     })
     automation.progress.setMoteScheduleThreads(threads)
+    automation.progress.setAutomationAgentResolver(async (sessionId, agentId) => {
+      const client = originalRuntime().client
+      const identity = agentId ? await client.readAgentIdentity(agentId) : await client.retainAgentIdentity(sessionId)
+      if (!identity) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      const selected = await client.inspectAgentCreation(identity.currentSessionId)
+      const scope = selected.kind === 'agent' ? selected : selected.kind === 'retired-agent' && !selected.recordDeletion ? selected.history : undefined
+      if (!scope || selected.agentSessionId !== identity.currentSessionId || selected.hostId !== 'local')
+        throw new AgentMuxError('The Agent’s current transfer scope is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      return { agentId: identity.agentId, target: { agentSessionId: selected.agentSessionId, hostId: selected.hostId,
+        providerId: scope.providerId, workspacePath: scope.workspacePath }, ...(scope.inputEpoch === undefined ? {} : { inputEpoch: scope.inputEpoch }),
+        ...(selected.kind === 'retired-agent' ? { retired: true as const } : {}) }
+    })
     automation.progress.setOriginalScheduleSpaceReader(async target => {
       const source = await originalRuntime().client.inspectAgentCreation(target.agentSessionId)
       if (source.kind !== 'agent' || source.hostId !== target.hostId || source.providerId !== target.providerId ||

@@ -1,6 +1,6 @@
 import { derivedActionItemOptional as find, readSettingsResource } from '@agentmux/host/settings-resource-read'
 import {
-  AGENT_BUILT_IN_DERIVED_ACTIONS, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
+  AGENT_BUILT_IN_DERIVED_ACTIONS, agentDeriveHandoffChoices, isAgentBuiltInDerivedActionId, parseAgentDeriveHandoffDefaults, parseAgentDerivedActionFields, parseAgentDerivedActionId, parseAgentDerivedActionsConfig,
   type AgentDerivedAction, type AgentDerivedActionsConfig
 } from '@agentmux/core/agent-derived-actions'
 import type { AgentMuxControlSettingsResourceFields as Fields, AgentMuxControlSettingsResourceRequest as Request,
@@ -23,7 +23,7 @@ function withConfig(config: AppConfig, next: AgentDerivedActionsConfig): AppConf
   // Validate the complete result once so list limits apply to every write path.
   const value = parsed(() => parseAgentDerivedActionsConfig(next))
   // The default (no user list, every official action visible) is not written back.
-  if (!value.actions && !value.hidden) { const { agentDerivedActions: _default, ...rest } = config; return rest }
+  if (!value.actions && !value.hidden && !value.handoffDefaults) { const { agentDerivedActions: _default, ...rest } = config; return rest }
   return { ...config, agentDerivedActions: value }
 }
 function checkExpected(existing: Fields, expected: Fields | undefined, keys: readonly string[], id: string): void {
@@ -35,7 +35,7 @@ function checkExpected(existing: Fields, expected: Fields | undefined, keys: rea
   }
 }
 
-/** One owner transaction per write; official actions accept only their visibility. */
+/** Official action definitions stay intact; edits apply to their supported preferences. */
 export async function executeSettingsDerivedActionsControl(request: Request, owner: ConfigOwner): Promise<Result> {
   if (request.operation === 'settings.resource.list' || request.operation === 'settings.resource.get') return readSettingsResource(owner.current, request)
   const id = request.id
@@ -46,16 +46,26 @@ export async function executeSettingsDerivedActionsControl(request: Request, own
     const existing = find(current, id)
     if (isAgentBuiltInDerivedActionId(id)) {
       if (request.operation !== 'settings.resource.update') fail('SETTING_IDENTITY_IMMUTABLE', `“${id}” is an official derived action. Hide it instead; it cannot be created or deleted.`)
-      if (Object.keys(request.changes).some(key => key !== 'hidden') || typeof request.changes.hidden !== 'boolean') fail('SETTING_IDENTITY_IMMUTABLE', `“${id}” is an official derived action; only {hidden: true|false} can change.`)
-      checkExpected(existing!.value, request.expected, ['hidden'], id)
+      const keys = Object.keys(request.changes)
+      if (!keys.length || keys.some(key => key !== 'hidden' && (key !== 'handoffDefaults' || !agentDeriveHandoffChoices(id).length)) ||
+        Object.hasOwn(request.changes, 'hidden') && typeof request.changes.hidden !== 'boolean')
+        fail('SETTING_IDENTITY_IMMUTABLE', `“${id}” only accepts hidden and supported handoff preferences.`)
+      checkExpected(existing!.value, request.expected, keys, id)
       const hidden = new Set(config.hidden ?? [])
-      if (request.changes.hidden) hidden.add(id); else hidden.delete(id)
+      if (request.changes.hidden === true) hidden.add(id)
+      if (request.changes.hidden === false) hidden.delete(id)
       // One stable value for the same visibility: the official catalog order.
       const next = AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => action.id).filter(value => hidden.has(value))
-      changed = !configValuesEqual(next, config.hidden ?? [])
+      const handoffDefaults = { ...config.handoffDefaults }
+      if (Object.hasOwn(request.changes, 'handoffDefaults')) {
+        const choices = parsed(() => parseAgentDeriveHandoffDefaults(id, request.changes.handoffDefaults))
+        if (choices.length) handoffDefaults[id] = choices
+        else delete handoffDefaults[id]
+      }
+      changed = !configValuesEqual(next, config.hidden ?? []) || !configValuesEqual(handoffDefaults, config.handoffDefaults ?? {})
       if (!changed) return current
       const { hidden: _previous, ...rest } = config
-      return withConfig(current, next.length ? { ...rest, hidden: next } : rest)
+      return withConfig(current, { ...rest, handoffDefaults, ...(next.length ? { hidden: next } : {}) })
     }
     parsed(() => parseAgentDerivedActionId(id))
     if (request.operation === 'settings.resource.add') {

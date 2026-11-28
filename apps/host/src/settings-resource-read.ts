@@ -3,7 +3,7 @@ import { AgentMuxError, type AgentMuxControlSettingsResourceFields as Fields,
   type AgentMuxControlSettingsResourceRequest as Request, type AgentMuxControlSettingsResourceResult as Result } from '@agentmux/core'
 import { getThemeCatalog, getSemanticIconCatalog, themeDocumentSchema, serializeThemeFile } from '@agentmux/client-ui/theme/model'
 import { readOriginalMoteConfiguration } from './mote-resources.js'
-import { AGENT_BUILT_IN_DERIVED_ACTIONS, parseAgentDerivedActionsConfig } from '@agentmux/core/agent-derived-actions'
+import { AGENT_BUILT_IN_DERIVED_ACTIONS, agentDeriveHandoffChoices, parseAgentDerivedActionsConfig } from '@agentmux/core/agent-derived-actions'
 
 type BasicKind = Exclude<Kind, 'themes' | 'derived-actions'>
 export type SettingsResourceReadRequest = Extract<Request, { operation: 'settings.resource.list' | 'settings.resource.get' }>
@@ -52,7 +52,9 @@ export function derivedActionItems(config: Pick<SettingsResourceConfiguration, '
   const hidden = new Set<string>(saved.hidden ?? [])
   return [
     ...AGENT_BUILT_IN_DERIVED_ACTIONS.map(action => ({ id: action.id, readonly: true,
-      value: { label: action.label, base: action.base, sourceCount: action.sourceCount, description: action.description, hidden: hidden.has(action.id) } as Fields })),
+      value: { label: action.label, base: action.base, sourceCount: action.sourceCount, description: action.description, hidden: hidden.has(action.id),
+        ...(agentDeriveHandoffChoices(action.id).length ? { handoffChoices: agentDeriveHandoffChoices(action.id).map(choice => choice.id),
+          handoffDefaults: saved.handoffDefaults?.[action.id] ?? [] } : {}) } as Fields })),
     ...(saved.actions ?? []).map(({ id, ...value }) => ({ id, value: structuredClone(value) as Fields }))
   ]
 }

@@ -98,6 +98,7 @@ export type AgentMuxSpatialAgentOpenRecord = {
   takeoverRequestDigest?: string
   /** Dispatch qualification only. The original Stop owner keeps the Run and its receipt. */
   takeoverSourceStopStarted?: true
+  takeoverAutomationTransferStarted?: true
   /** Private frozen invocation. Public relation reads expose only the qualified facts. */
   takeoverSourceAgentMuxNote?: string
   takeoverOptionalContext?: readonly import('./agent-outbound-message.js').AgentMuxOptionalContext[]

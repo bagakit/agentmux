@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, isAgentSchedule, mintObjectId, parseGoalContinuationLoop, parseScheduleRecord, parseScheduleResultRecord, validateContinuousProgressPause } from '@agentmux/core'
 import type { ContinuousProgressLoop, ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core'
 import { parseScheduleRpcParams, type ScheduleOccurrenceEdit } from '@agentmux/core/schedule-rpc'
+import { parseTakeoverAutomationReceipt, type TakeoverAutomationReceipt } from '@agentmux/core/agent-takeover'
 
 import { validateContinuousProgressTaskSource } from './continuous-progress-task-source.js'
 
@@ -75,6 +76,23 @@ function readOccurrenceEdit(db: DatabaseSync, operationId: string): ScheduleOccu
   const edit = parseScheduleRpcParams('schedule.occurrence.edit', JSON.parse(String(row.body)))
   if (edit.operationId !== operationId) throw sourceConflict()
   return edit
+}
+
+function readAutomationTransfer(db: DatabaseSync, operationId: string): TakeoverAutomationReceipt | null {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='automation_transfers'").get()) return null
+  const row = db.prepare('SELECT body FROM automation_transfers WHERE id=?').get(operationId)
+  if (!row) return null
+  const receipt = parseTakeoverAutomationReceipt(JSON.parse(String(row.body)))
+  if (receipt.operationId !== operationId) throw sourceConflict()
+  return receipt
+}
+
+function writeAutomationTransfer(db: DatabaseSync, receipt: TakeoverAutomationReceipt) {
+  db.exec('CREATE TABLE IF NOT EXISTS automation_transfers (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+  const previous = readAutomationTransfer(db, receipt.operationId)
+  if (previous && !isDeepStrictEqual(previous, receipt))
+    throw new AgentMuxError('The Automation transfer operation already belongs to another handoff.', 'SCHEDULE_OPERATION_CONFLICT')
+  if (!previous) db.prepare('INSERT INTO automation_transfers VALUES (?,?)').run(receipt.operationId, JSON.stringify(receipt))
 }
 
 function verifyIdentity(db: DatabaseSync, expected: string | null): string {
@@ -196,13 +214,13 @@ export class ContinuousProgressLoopStore {
   }
 
   /** Submit exactly the changed rows, in the order the Host captured them. */
-  async save(loops: readonly ContinuousProgressLoop[], edits: readonly ScheduleOccurrenceEdit[] = []): Promise<void> {
-    if (!loops.length) return
+  async save(loops: readonly ContinuousProgressLoop[], edits: readonly ScheduleOccurrenceEdit[] = [], transfer?: TakeoverAutomationReceipt): Promise<void> {
+    if (!loops.length && !transfer) return
     const changes = loops.map(saveLoop)
     const write = this.writes.then(async () => {
       if (this.writer === null) throw new AgentMuxError('The original arrangement writer has stopped. Retry through its current Host.', 'SCHEDULE_STORAGE_WRITER_BUSY')
       try {
-        await this.commit(changes, edits)
+        await this.commit(changes, edits, transfer)
         for (const change of changes) this.unconfirmed.delete(change.id)
       } catch (error) {
         for (const change of changes) this.unconfirmed.add(change.id)
@@ -218,12 +236,12 @@ export class ContinuousProgressLoopStore {
     return [...this.unconfirmed]
   }
 
-  private async commit(changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[]): Promise<void> {
+  private async commit(changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[], transfer?: TakeoverAutomationReceipt): Promise<void> {
     const known = this.identity ?? await this.readIdentity()
     if (known === null) {
       const original = await this.readOriginal()
       if (original !== 'sqlite') {
-        this.identity = await this.install(original, changes, edits)
+        this.identity = await this.install(original, changes, edits, transfer)
         return
       }
     }
@@ -240,11 +258,14 @@ export class ContinuousProgressLoopStore {
         try { await directory.sync() } finally { await directory.close() }
       }
       this.identity = identity
-      transaction(db, () => writeLoops(db, changes, edits))
+      transaction(db, () => {
+        writeLoops(db, changes, edits)
+        if (transfer) writeAutomationTransfer(db, transfer)
+      })
     } finally { db.close() }
   }
 
-  private async install(raw: Buffer | null, changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[]): Promise<string> {
+  private async install(raw: Buffer | null, changes: readonly SavedLoop[], edits: readonly ScheduleOccurrenceEdit[], transfer?: TakeoverAutomationReceipt): Promise<string> {
     const originals = raw ? originalLoops(raw) : []
     const sourceDigest = this.observeLegacy(raw)
     const identity = mintObjectId()
@@ -260,6 +281,7 @@ export class ContinuousProgressLoopStore {
           db.prepare('INSERT INTO arrangement_owner VALUES (1, ?)').run(identity)
           writeLoops(db, originals.map(saveLoop))
           writeLoops(db, changes, edits)
+          if (transfer) writeAutomationTransfer(db, transfer)
         })
       } finally { db.close() }
       const current = await this.readOriginal()
@@ -278,6 +300,16 @@ export class ContinuousProgressLoopStore {
     try {
       this.verifyDatabase(db, marker)
       return readOccurrenceEdit(db, operationId)
+    } finally { db.close() }
+  }
+
+  async readAutomationTransfer(operationId: string): Promise<TakeoverAutomationReceipt | null> {
+    const marker = this.identity ?? await this.readIdentity()
+    if (marker === null && await this.readOriginal() !== 'sqlite') return null
+    const db = new DatabaseSync(this.path, { readOnly: true })
+    try {
+      this.verifyDatabase(db, marker)
+      return readAutomationTransfer(db, operationId)
     } finally { db.close() }
   }
 

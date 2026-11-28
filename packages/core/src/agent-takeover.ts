@@ -10,11 +10,23 @@ import type { AgentMuxRunRef } from './types.js'
 import type { AgentMuxSpaceAddress } from './space-control.js'
 
 /** The selected source is a locator. The original Core verifies membership and freezes its facts. */
-export type AgentTakeoverSource = { hostId: string; expectedRuntimeId?: string; agentSessionId?: string; expectedRun?: AgentMuxRunRef; closeOperationId?: string; nativeSource?: AgentNativeResumeSource; executorId?: string; organization: SpaceAuthorityRef | null }
+export type AgentTakeoverSource = { hostId: string; expectedRuntimeId?: string; agentSessionId?: string; expectedRun?: AgentMuxRunRef; closeOperationId?: string; automationOperationId?: string; nativeSource?: AgentNativeResumeSource; executorId?: string; organization: SpaceAuthorityRef | null }
+export type TakeoverAutomationIdentity = { operationId: string; sourceSessionId: string; recipientSessionId: string }
+export type TakeoverAutomationReceipt = TakeoverAutomationIdentity & { sourceAgentId: string; recipientAgentId: string; arrangementIds: string[] }
+export function parseTakeoverAutomationReceipt(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): TakeoverAutomationReceipt {
+  const p = rpcRecord(value, ['operationId', 'sourceSessionId', 'recipientSessionId', 'sourceAgentId', 'recipientAgentId', 'arrangementIds'], code)
+  const sourceSessionId = rpcString(p.sourceSessionId, 'Transfer source Session'), recipientSessionId = rpcString(p.recipientSessionId, 'Transfer destination Session')
+  const sourceAgentId = rpcString(p.sourceAgentId, 'Transfer source Agent'), recipientAgentId = rpcString(p.recipientAgentId, 'Transfer destination Agent')
+  if (sourceSessionId === recipientSessionId || sourceAgentId === recipientAgentId || !Array.isArray(p.arrangementIds))
+    return invalid('Automation transfer requires distinct original Agents and its saved arrangements.', code)
+  const arrangementIds = p.arrangementIds.map(id => rpcString(id, 'Original arrangement'))
+  if (new Set(arrangementIds).size !== arrangementIds.length) return invalid('Automation transfer arrangement IDs are duplicated.', code)
+  return { operationId: rpcString(p.operationId, 'Automation transfer operation'), sourceSessionId, recipientSessionId, sourceAgentId, recipientAgentId, arrangementIds }
+}
 export type AgentTakeoverOrganization = { reference: SpaceAuthorityRef; kind: 'project' | 'mote'; organizationId: string; title: string }
 export type AgentTakeoverNature = 'takeover' | 'promotion' | 'handson' | 'transfer'
 export type AgentTakeoverProvenance = {
-  source: { hostId: string; runtimeId: string; agentSessionId: string | null; run: AgentMuxRunRef | null; closeOperationId?: string; organization: AgentTakeoverOrganization | null; organizationIssue?: string; nativeSource?: AgentNativeResumeSource; executorId?: string }
+  source: { hostId: string; runtimeId: string; agentSessionId: string | null; run: AgentMuxRunRef | null; closeOperationId?: string; automationOperationId?: string; organization: AgentTakeoverOrganization | null; organizationIssue?: string; nativeSource?: AgentNativeResumeSource; executorId?: string }
   destination: { owner: { runtimeId: string }; address: AgentMuxSpaceAddress; organization: AgentTakeoverOrganization | null }
   nature: AgentTakeoverNature | null
 }
@@ -38,13 +50,20 @@ export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short' } as const
 const invalid = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code) }
 const run = (value: unknown): AgentMuxRunRef => { const p = rpcRecord(value, ['runId']); return { runId: rpcString(p.runId, 'Original Takeover Run') } }
 export function parseAgentTakeoverSource(value: unknown): AgentTakeoverSource {
-  const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', 'agentSessionId', 'expectedRun', 'closeOperationId', 'organization', 'nativeSource', 'executorId'])
+  const p = rpcRecord(value, ['hostId', 'expectedRuntimeId', 'agentSessionId', 'expectedRun', 'closeOperationId', 'automationOperationId', 'organization', 'nativeSource', 'executorId'])
   if (p.closeOperationId !== undefined) parseAgentStopIdentity({ agentSessionId: p.agentSessionId, expectedRun: p.expectedRun, operationId: p.closeOperationId })
   if (p.agentSessionId === undefined && (!p.nativeSource || !p.executorId || p.organization !== null || p.expectedRun !== undefined)) invalid('A native-only Takeover retains its exact native locator and Executor, without a fabricated Agent or organization.')
-  return { ...(p.closeOperationId === undefined ? {} : { closeOperationId: rpcString(p.closeOperationId, 'Original source Stop operation') }),
+  return { ...automationTransferIntent(p), ...(p.closeOperationId === undefined ? {} : { closeOperationId: rpcString(p.closeOperationId, 'Original source Stop operation') }),
     ...(p.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: rpcString(p.expectedRuntimeId, 'Original Takeover source Runtime') }), hostId: rpcString(p.hostId, 'Original Takeover Host'), ...(p.agentSessionId === undefined ? {} : { agentSessionId: rpcString(p.agentSessionId, 'Original Takeover Session') }),
     ...(p.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(p.nativeSource) }), ...(p.executorId === undefined ? {} : { executorId: rpcString(p.executorId, 'Original history Executor') }),
     organization: p.organization === null ? null : parseSpaceAuthorityRef(p.organization), ...(p.expectedRun === undefined ? {} : { expectedRun: run(p.expectedRun) }) }
+}
+function automationTransferIntent(input: Record<string, unknown>): { automationOperationId?: string } {
+  if (input.automationOperationId === undefined) return {}
+  const id = rpcString(input.automationOperationId, 'Original Automation transfer operation')
+  if (typeof input.agentSessionId !== 'string' || id === input.closeOperationId)
+    return invalid('Automation transfer requires the original managed Agent and a distinct operation.')
+  return { automationOperationId: id }
 }
 export function agentTakeoverNature(source: AgentTakeoverOrganization | null, target: AgentTakeoverOrganization | null): AgentTakeoverNature | null {
   if (!source || !target) return null
@@ -58,7 +77,7 @@ export function parseAgentTakeoverProvenance(value: unknown): AgentTakeoverProve
 
 function parseTakeoverRelation(value: unknown, recipientOnly: boolean): AgentTakeoverProvenance {
   const p = rpcRecord(value, ['source', 'destination', 'nature'])
-  const relationFields = ['hostId', 'runtimeId', 'agentSessionId', 'run', 'closeOperationId', 'organization']
+  const relationFields = ['hostId', 'runtimeId', 'agentSessionId', 'run', 'closeOperationId', 'automationOperationId', 'organization']
   const source = rpcRecord(p.source, recipientOnly ? relationFields : [...relationFields, 'organizationIssue', 'nativeSource', 'executorId'])
   const destination = rpcRecord(p.destination, ['owner', 'address', 'organization'])
   const organization = (value: unknown): AgentTakeoverOrganization | null => {
@@ -77,7 +96,7 @@ function parseTakeoverRelation(value: unknown, recipientOnly: boolean): AgentTak
   if (source.closeOperationId !== undefined) parseAgentStopIdentity({ agentSessionId: source.agentSessionId, expectedRun: source.run, operationId: source.closeOperationId })
   if (source.agentSessionId === null && (source.run !== null || origin !== null || !recipientOnly && (!source.nativeSource || !source.executorId))) invalid('The native-only source cannot claim a Session, Run or organization.')
   if (source.organizationIssue !== undefined && (typeof source.organizationIssue !== 'string' || !source.organizationIssue || origin !== null)) invalid('An original organization observation issue must keep its organization unknown.')
-  return { source: { ...(source.closeOperationId === undefined ? {} : { closeOperationId: rpcString(source.closeOperationId, 'Original source Stop operation') }), ...(source.organizationIssue === undefined ? {} : { organizationIssue: source.organizationIssue as string }), ...(source.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(source.nativeSource) }), ...(source.executorId === undefined ? {} : { executorId: rpcString(source.executorId, 'Original history Executor') }), hostId: rpcString(source.hostId, 'Original Takeover Host'), runtimeId: rpcString(source.runtimeId, 'Original Takeover Runtime'),
+  return { source: { ...automationTransferIntent(source), ...(source.closeOperationId === undefined ? {} : { closeOperationId: rpcString(source.closeOperationId, 'Original source Stop operation') }), ...(source.organizationIssue === undefined ? {} : { organizationIssue: source.organizationIssue as string }), ...(source.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(source.nativeSource) }), ...(source.executorId === undefined ? {} : { executorId: rpcString(source.executorId, 'Original history Executor') }), hostId: rpcString(source.hostId, 'Original Takeover Host'), runtimeId: rpcString(source.runtimeId, 'Original Takeover Runtime'),
     agentSessionId: source.agentSessionId === null ? null : rpcString(source.agentSessionId, 'Original Takeover Session'), run: source.run === null ? null : run(source.run), organization: origin },
     destination: { owner, address: location, organization: target }, nature: p.nature as AgentTakeoverNature | null }
 }

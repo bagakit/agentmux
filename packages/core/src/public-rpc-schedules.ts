@@ -72,9 +72,10 @@ export function scheduleMatchesCreation(schedule: ContinuousProgressLoop, reques
   if (request.mote) return sameScheduleMote(schedule, request.mote) && schedule.creationOperationId === request.operationId &&
     schedule.creationRequestDigest === scheduleRequestDigest(request)
   const { target } = request
+  const originalTarget = schedule.originalAutomationTarget ?? schedule
   if (schedule.creationOperationId !== request.operationId || schedule.inputEpoch !== request.inputEpoch ||
-      schedule.hostId !== target.hostId || schedule.agentSessionId !== target.agentSessionId ||
-      schedule.providerId !== target.providerId || schedule.workspacePath !== target.workspacePath ||
+      originalTarget.hostId !== target.hostId || originalTarget.agentSessionId !== target.agentSessionId ||
+      originalTarget.providerId !== target.providerId || originalTarget.workspacePath !== target.workspacePath ||
       !sameAutomaticInputSource(schedule.managedSource, request.managedSource) ||
       schedule.prompt !== request.prompt || schedule.afterMs !== request.afterMs ||
       continuousProgressRequestDigest([schedule.calendar, schedule.checkIn]) !== continuousProgressRequestDigest([request.calendar, request.checkIn])) return false
@@ -242,6 +243,8 @@ export type ScheduleMethod = keyof ScheduleParamsMap
 export type ScheduleCallContext = AgentMuxRpcCallContext & { moteWork?: MoteScheduledWork; scheduleCreator?: ScheduleCreator; scheduleReporter?: ScheduleResultActor; scheduleViewer?: ContinuousProgressTarget }
 export interface AgentMuxRpcSchedulesOwner {
   call<M extends ScheduleMethod>(method: M, params: ScheduleParamsMap[M], context?: ScheduleCallContext): Promise<ScheduleResultMap[M]>
+  takeoverAutomation?(target: import('./agent-takeover.js').TakeoverAutomationIdentity,
+    advance?: { assertCurrent(): Promise<void> }): Promise<import('./agent-takeover.js').TakeoverAutomationReceipt | null>
 }
 export const AGENTMUX_RPC_SCHEDULE_METHODS = {
   'schedule.result.read': 'short', 'schedule.result.publish': 'long',
@@ -383,8 +386,12 @@ function parseOccurrenceEdit(value: unknown, code: string): ScheduleOccurrenceEd
 }
 export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','occurrenceOverrides','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription','threadSpace','threadMigration','threadPromptRevisions'], code)
+  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','targetAgentId','originalAutomationTarget','providerId','workspacePath','calendar','afterMs','everyMs','occurrenceOverrides','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription','threadSpace','threadMigration','threadPromptRevisions'], code)
   optionalInputEpoch(p.inputEpoch)
+  if (p.targetAgentId !== undefined) string(p.targetAgentId, code)
+  const originalAutomationTarget = p.originalAutomationTarget === undefined ? undefined : parseScheduleTarget(p.originalAutomationTarget, code)
+  if (originalAutomationTarget && (!p.targetAgentId || originalAutomationTarget.hostId !== p.hostId || originalAutomationTarget.workspacePath !== p.workspacePath))
+    invalid('The Automation transfer must retain its original execution scope.', code)
   const work = p.moteWork === undefined ? undefined : parseMoteScheduledWork(p.moteWork)
   const subscription = p.subscription === undefined ? undefined : parseSavedScheduleSubscription(p.subscription, code)
   if (subscription) {
@@ -457,7 +464,7 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
       ...(p.currentDefinition ? [parseContinuousProgressDefinition(p.currentDefinition)] : []),
       ...(p.guidanceAdoptions ? parseContinuousProgressGuidanceAdoptions(p.guidanceAdoptions).flatMap(item => [item.oldDefinition, item.newDefinition]) : [])
     ]
-    if (reference.inputKey.agentSessionId !== p.agentSessionId || !sameAutomaticInputSource(reference.managedSource, p.managedSource as AutomaticInputSource | undefined) ||
+    if (reference.inputKey.agentSessionId !== (originalAutomationTarget ?? p).agentSessionId || !sameAutomaticInputSource(reference.managedSource, p.managedSource as AutomaticInputSource | undefined) ||
       !definitions.some(item => item.intentId === reference.futureIntent.intentId && item.operationId === reference.definitionOperationId)) invalid('The original input reference belongs to another schedule target, source or definition.', code)
   }
   if (work?.kind === 'internal' && !migration) {
