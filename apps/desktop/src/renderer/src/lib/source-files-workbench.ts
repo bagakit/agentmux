@@ -83,13 +83,19 @@ export function createSourceFilesWorkbench(ports: {
   const resolve = async (workspaceId: string): Promise<SourceFilesResolution> => {
     const workspace = ports.workspace(workspaceId)
     if (!workspace) throw new Error('The original display Workspace is unavailable. Its buffers and requests are retained.')
-    let input = ports.get().selections[workspaceId]
-    if (!input) {
+    const saved = ports.get().selections[workspaceId]
+    const savedRoot = saved?.locator?.resource
+    const movedLocalRoot = workspace.hostId === 'local' && saved?.workspace.hostId === workspace.hostId &&
+      saved.target.hostId === workspace.hostId && saved.workspace.path !== workspace.path &&
+      savedRoot?.hostId === workspace.hostId && savedRoot.workspaceId === workspace.id &&
+      savedRoot.workspacePath === saved.workspace.path && savedRoot.zonePath === saved.workspace.path
+    let input = saved
+    if (!input || movedLocalRoot) {
       const baseline = structuredClone(workspace), runtimeId = await ports.runtime(workspace.hostId)
       if (!sourceFilesWorkspaceMatches(baseline, ports.workspace(workspaceId))) throw new Error('The directory selection changed while observing its Source.')
       // Another explicit selection may have won while discovery awaited.
       input = ports.get().selections[workspaceId]
-      if (!input) {
+      if (!input || input === saved) {
         input = { workspace: baseline, target: { hostId: baseline.hostId, expectedRuntimeId: runtimeId },
           selection: { kind: 'directory', path: baseline.path } }
       }
@@ -105,6 +111,7 @@ export function createSourceFilesWorkbench(ports: {
     // A default observation is not a selected Source. Adopt only a confirmed locator;
     // failure must leave the original Workspace's existing Files path available.
     const original = ports.get().selections[workspaceId]
+    const observingMovedRoot = movedLocalRoot && original === saved
     const owns = () => sourceFilesWorkspaceMatches(input.workspace, ports.workspace(workspaceId)) && ports.get().selections[workspaceId] === original &&
       observedLocation === JSON.stringify(ports.location?.(workspaceId, 'expectedRuntimeId' in input.target ? input.target.expectedRuntimeId : input.target.reference.runtimeId) ?? null)
     if (!owns()) return { status: 'unconfirmed', issue: { code: 'SOURCE_FILES_SELECTION_CHANGED', message: 'Restore the original directory selection to check its retained requests.' } }
@@ -112,7 +119,12 @@ export function createSourceFilesWorkbench(ports: {
       expectedResource: input.registration.directory, ...(input.selection.kind === 'directory' && input.selection.registration ? { registration: input.selection.registration } : {}) } : input.selection
     const result = await ports.api.resolve(input.target, selection)
     if (!owns()) return { status: 'unconfirmed', issue: { code: 'SOURCE_FILES_SELECTION_CHANGED', message: 'Later directory selection was retained; the old observation was not adopted.' } }
-    if (result.status === 'located' || original) {
+    if (observingMovedRoot && result.status === 'located' &&
+        (result.locator.resource.workspaceId !== workspace.id || result.locator.resource.workspacePath !== workspace.path ||
+          result.locator.resource.zonePath !== workspace.path)) {
+      return { status: 'unconfirmed', issue: { code: 'SPACE_RESOURCE_CHANGED', message: 'The new directory is not confirmed as this Workspace root. Check its current folder; original work is retained.' } }
+    }
+    if (result.status === 'located' || original && !observingMovedRoot) {
       const observed = { ...input, ...(result.status === 'located' ? { locator: result.locator, issue: undefined } : {
         issue: result.status === 'unconfirmed' ? result.issue.message : result.status === 'selection-required' ? 'Choose the original Source registration before changing files.' : undefined }) }
       const retained = input !== original && original?.registration && original.registrationStatus !== 'confirmed'
