@@ -13,6 +13,7 @@ vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({
 } }))
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { api } from '../src/renderer/src/lib/api'
+import * as workbench from '../src/renderer/src/store'
 import { useAppStore, agentRegionExecution, rereadAgentRegionExecution } from '../src/renderer/src/store'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
@@ -21,8 +22,8 @@ import { composerConfig, composerDOM, composerSession } from './helpers/composer
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
 import { recoveryOperationId, recoveryReferenceNote, createRecoveryAgent, analyzeWithRecoveryMote, inspectRecoveryRequest, rereadUnobservedSession, unobservedRecoveryReference, ownsRecoverySource, type RecoverySource } from '../src/renderer/src/lib/session-recovery-actions'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import type { AgentLaunchInput, AgentLaunchResult, AgentTimelineSnapshot, ScratchTopicSnapshot } from '../src/shared/contracts'
-import type { AgentMuxAgentCreationInspection } from '@agentmux/core'
+import type { AgentLaunchInput, AgentLaunchResult, ScratchTopicSnapshot } from '../src/shared/contracts'
+import type { AgentMuxAgentCreationInspection, AgentInputSubmissionReceipt } from '@agentmux/core'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -38,6 +39,20 @@ function launched(input: AgentLaunchInput): AgentLaunchResult {
   return { created: { ...agentCreationFixture(session), creation: { createOperationId: input.createOperationId!, initialPrompt: 'confirmed' } }, session,
     timeline: { agentSessionId: session.id, revision: 0, items: [] }, projectionFailures: [] }
 }
+const chosenMote = { topicId: topic.id, tabId: 'mote-tab', regionId: 'mote-region', hostId: 'local', agentSessionId: 'chosen-mote', label: topic.title }
+function analysisReceipt(submissionId: string, runId = 'run-chosen-mote'): AgentInputSubmissionReceipt {
+  const key = { kind: 'prompt' as const, agentSessionId: chosenMote.agentSessionId, expectedRun: { runId }, submissionId }
+  const ref = { key, waitGeneration: 1 }
+  return { key, ref, persistence: 'confirmed', status: 'terminal-confirmed', observation: 'closed',
+    control: { ref, state: 'dispatch-authorized', at: 1, gateId: 'analysis' }, admission: null }
+}
+async function selectAnalysisMote() {
+  await mount(); await button('Analyze…')
+  await act(async () => [...document.querySelectorAll<HTMLInputElement>('input[type="radio"]')].find(item => item.parentElement?.textContent?.includes('Chosen Mote'))!.click())
+  const option = [...document.querySelector<HTMLSelectElement>('[aria-label="Analysis Mote"]')!.options].find(item => item.text.includes('Review Mote'))!
+  await choose('Analysis Mote', option.value)
+}
+
 beforeEach(async () => {
   terminalObservation.refresh.mockClear()
   vi.stubGlobal('crypto', webcrypto); localStorage.clear()
@@ -178,6 +193,69 @@ describe('actual SessionPane explicit recovery actions', () => {
     expect(input.agentMuxNote).toContain('This task ends with the analysis')
     expect(input.prompt).toContain('Finish after reporting your findings')
   })
+  it('delivers a first request despite unreadable history and checks only its exact input after a lost ACK', async () => {
+    const id = await recoveryOperationId(source, 'analyze')
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('lost ACK'))
+    vi.mocked(api.sessions.timeline).mockRejectedValue(new Error('History unavailable'))
+    await selectAnalysisMote(); await button('Send analysis')
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(api.sessions.timeline).not.toHaveBeenCalledWith({ hostId: 'local', agentSessionId: chosenMote.agentSessionId })
+    const receipt = analysisReceipt(id)
+    vi.mocked(api.sessions.inspectInput).mockClear().mockResolvedValueOnce(analysisReceipt(id, 'another-run'))
+      .mockResolvedValueOnce({ ...receipt, ref: analysisReceipt('another-message').ref })
+      .mockResolvedValueOnce(receipt)
+      .mockResolvedValueOnce({ ...receipt, nativeAdoption: { state: 'observed', recordId: 'accepted' } })
+    await button('Check original request')
+    expect(document.body.textContent).toContain('Delivery to the original Mote is unconfirmed')
+    await button('Check original request')
+    expect(document.body.textContent).toContain('Delivery to the original Mote is unconfirmed')
+    await button('Check original request')
+    expect(document.body.textContent).toContain('Written to the original terminal')
+    expect(document.body.textContent).not.toContain('The Agent accepted')
+    await button('Check original request')
+    expect(document.body.textContent).toContain('The Agent accepted')
+    await button('Check original request')
+    expect(document.body.textContent).toContain('The Agent accepted')
+    expect(api.sessions.inspectInput).toHaveBeenCalledTimes(4)
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
+  it('only an unadmitted analysis may continue after reopening the original workface', async () => {
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(analysisReceipt(await recoveryOperationId(source, 'analyze')))
+    const admit = useAppStore.getState().enqueueAgentSteer
+    useAppStore.setState({ enqueueAgentSteer: () => false })
+    try {
+      await selectAnalysisMote(); await choose('Original history source', 'native'); await button('Send analysis')
+      expect(document.body.textContent).toContain('Analysis not sent')
+      expect(submit).not.toHaveBeenCalled()
+      await button('Cancel'); await dom.render(null)
+    } finally { useAppStore.setState({ enqueueAgentSteer: admit }) }
+    await mount(); await button('Analyze…')
+    expect(document.querySelector<HTMLSelectElement>('[aria-label="Original history source"]')!.value).toBe('native')
+    expect(document.querySelector<HTMLSelectElement>('[aria-label="Analysis Mote"]')!.disabled).toBe(true)
+    await button('Continue analysis')
+    expect(document.body.textContent).toContain('Written to the original terminal')
+    expect(vi.mocked(api.sessions.inspectInput)).not.toHaveBeenCalled()
+    await button('Check original request')
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(submit.mock.calls[0]![2]).toBe(await recoveryOperationId(source, 'analyze'))
+  })
+  it.each([0, 1024])('checks a lost response by one frozen input with %i unrelated queues', async count => {
+    const id = await recoveryOperationId(source, 'analyze')
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('Lost input receipt'))
+    await expect(analyzeWithRecoveryMote(source, chosenMote, 'native', () => true)).rejects.toThrow('Lost input receipt')
+    const original = useAppStore.getState().spatialRequests[id]!
+    const unrelated = Object.fromEntries(Array.from({ length: count }, (_, index) => [`peer-${index}`, []]))
+    useAppStore.setState({ agentSteerQueues: unrelated, sessions: useAppStore.getState().sessions.map(session =>
+      session.kind === 'agent' && session.id === chosenMote.agentSessionId
+        ? { ...session, control: { ...session.control, run: { runId: 'next-run' } } } : session) })
+    vi.mocked(api.sessions.timeline).mockClear()
+    vi.mocked(api.sessions.inspectInput).mockClear().mockResolvedValue(analysisReceipt(id))
+    expect(await inspectRecoveryRequest(source, 'analyze')).toMatchObject({ requestId: id, message: expect.stringContaining('Written to the original terminal') })
+    expect(api.sessions.inspectInput).toHaveBeenCalledExactlyOnceWith(composerSession('chosen-mote').control, analysisReceipt(id).key, true)
+    expect(api.sessions.timeline).not.toHaveBeenCalled()
+    expect(useAppStore.getState().spatialRequests[id]).toBe(original)
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
   it('sends analysis only to the exact chosen Mote using one original operation identity and keeps both drafts', async () => {
     const old = useAppStore.getState().tabs['original-tab'], drafts = useAppStore.getState().agentComposerDrafts
     const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
@@ -210,7 +288,7 @@ describe('actual SessionPane explicit recovery actions', () => {
       expect(document.querySelector<HTMLSelectElement>('[aria-label="Analysis Mote"]')!.value).toBe(option.value)
       expect(document.querySelector<HTMLSelectElement>('[aria-label="Original history source"]')!.value).toBe('native')
       await button('Check original request'); expect(submit).not.toHaveBeenCalled(); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
-      expect(api.sessions.timeline).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: 'chosen-mote' })
+      expect(api.sessions.inspectInput).toHaveBeenLastCalledWith(composerSession('chosen-mote').control, analysisReceipt(await recoveryOperationId(source, 'analyze')).key, true)
     } finally { useAppStore.setState({ enqueueAgentSteer: enqueue }) }
   })
   it('an ACK with an empty local queue remains unknown until Core confirms the exact operation, retaining its recipient across remount', async () => {
@@ -226,8 +304,8 @@ describe('actual SessionPane explicit recovery actions', () => {
     expect(document.querySelector<HTMLSelectElement>('[aria-label="Analysis Mote"]')!.disabled).toBe(true)
     expect(document.querySelector<HTMLSelectElement>('[aria-label="Original history source"]')!.value).toBe('native')
     const id = await recoveryOperationId(source, 'analyze')
-    vi.mocked(api.sessions.timeline).mockResolvedValue({ agentSessionId: 'chosen-mote', revision: 1, items: [{ id: `prompt:${id}`, kind: 'user_message', agentSessionId: 'chosen-mote', status: 'complete' }] } as AgentTimelineSnapshot)
-    await button('Check original request'); expect(document.body.textContent).toContain('Core confirms the original analysis message')
+    vi.mocked(api.sessions.inspectInput).mockResolvedValue(analysisReceipt(id))
+    await button('Check original request'); expect(document.body.textContent).toContain('Written to the original terminal')
     expect(submit).toHaveBeenCalledTimes(1); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
   })
   it('a Core delivered witness after lost send ACK/remount settles the same message with zero resend', async () => {
@@ -235,7 +313,7 @@ describe('actual SessionPane explicit recovery actions', () => {
     vi.spyOn(api.sessions, 'submitPrompt').mockRejectedValue(new Error('lost send ACK'))
     await act(async () => { await expect(analyzeWithRecoveryMote(source, mote, 'captured', () => true)).rejects.toThrow('lost send ACK') })
     expect(useAppStore.getState().agentSteerQueues['chosen-mote']![0]!.operationId).toBe(id)
-    vi.mocked(api.sessions.timeline).mockResolvedValue({ agentSessionId: 'chosen-mote', revision: 1, items: [{ id: `prompt:${id}`, kind: 'user_message', agentSessionId: 'chosen-mote', status: 'complete' }] } as AgentTimelineSnapshot)
+    vi.mocked(api.sessions.inspectInput).mockResolvedValue(analysisReceipt(id))
     const result = await analyzeWithRecoveryMote(source, mote, 'native', () => true)
     expect(result.kind).toBe('confirmed'); expect(api.sessions.submitPrompt, JSON.stringify(useAppStore.getState().agentSteerQueues)).toHaveBeenCalledTimes(1); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
   })
@@ -250,19 +328,26 @@ describe('actual SessionPane explicit recovery actions', () => {
     const state = useAppStore.getState(), originalTarget = state.tabs['mote-tab']!
     await act(async () => useAppStore.setState({ tabs: { ...state.tabs, 'mote-tab': { ...originalTarget, topicId: 'new-topic' } }, scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { ...state.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]!, topics: [{ ...topic, id: 'new-topic' }] } } }))
     const check = await analyzeWithRecoveryMote(source, { topicId: 'new-topic', tabId: 'mote-tab', regionId: 'mote-region', hostId: 'local', agentSessionId: 'chosen-mote', label: topic.title }, 'captured', () => true)
-    expect(check.kind).toBe('unknown'); expect(api.sessions.timeline).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: 'chosen-mote' })
+    expect(check.kind).toBe('unknown'); expect(api.sessions.inspectInput).toHaveBeenLastCalledWith(composerSession('chosen-mote').control, analysisReceipt(await recoveryOperationId(source, 'analyze')).key, true)
     expect(useAppStore.getState().spatialRequests[check.requestId]!.recoveryRecipient?.topicId).toBe(topic.id)
     expect(api.sessions.submitPrompt).toHaveBeenCalledTimes(1); expect(api.sessions.launchAgent).not.toHaveBeenCalled()
   })
-  it.each(['source', 'topic', 'tab', 'region'] as const)('rejects late %s replacement after the receipt read, without queue admission or input', async changed => {
+  it.each(['source', 'topic', 'tab', 'region', 'run'] as const)('rejects late %s replacement during reservation, without queue admission or input', async changed => {
     let release!: () => void
     const submit = vi.spyOn(api.sessions, 'submitPrompt').mockResolvedValue(undefined)
-    vi.mocked(api.sessions.timeline).mockImplementation(async ref => { await new Promise<void>(resolve => { release = resolve }); return { agentSessionId: ref.agentSessionId, revision: 0, items: [] } })
+    const retain = workbench.retainRecoveryMessageIntent
+    vi.spyOn(workbench, 'retainRecoveryMessageIntent').mockImplementationOnce(async (...args) => {
+      const result = await retain(...args)
+      await new Promise<void>(resolve => { release = resolve })
+      return result
+    })
     const mote = { topicId: topic.id, tabId: 'mote-tab', regionId: 'mote-region', hostId: 'local', agentSessionId: 'chosen-mote', label: topic.title }
     const pending = analyzeWithRecoveryMote(source, mote, 'captured', () => true)
     await vi.waitFor(() => expect(release).toBeTypeOf('function'))
     const state = useAppStore.getState(), target = state.tabs['mote-tab']!
-    if (changed === 'source') useAppStore.setState({ tabs: { ...state.tabs, 'original-tab': createWorkbenchTab('original-tab', { regionId: 'original-region', kind: 'agent', phase: 'attached', workspaceId: 'workspace', sessionId: 'replacement' }) } })
+    if (changed === 'run') useAppStore.setState({ sessions: state.sessions.map(session => session.kind === 'agent' && session.id === 'chosen-mote'
+      ? { ...session, control: { ...session.control, run: { runId: 'replacement-run' } } } : session) })
+    else if (changed === 'source') useAppStore.setState({ tabs: { ...state.tabs, 'original-tab': createWorkbenchTab('original-tab', { regionId: 'original-region', kind: 'agent', phase: 'attached', workspaceId: 'workspace', sessionId: 'replacement' }) } })
     else if (changed === 'topic') useAppStore.setState({ tabs: { ...state.tabs, 'mote-tab': { ...target, topicId: 'another-topic' } } })
     else if (changed === 'tab') useAppStore.setState({ tabs: { 'original-tab': state.tabs['original-tab']! } })
     else useAppStore.setState({ tabs: { ...state.tabs, 'mote-tab': addWorkbenchRegion(target, 'mote-region', 'right', { regionId: 'other-region', kind: 'launcher', workspaceId: SCRATCH_WORKSPACE_ID }) } })
