@@ -90,6 +90,9 @@ body.workbench-detached-window { margin: 0; height: 100vh; overflow: hidden; dis
 .detached-workface__title { margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; line-height: 1.35; }
 .detached-workface__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
 .detached-workface__actions button { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 30px; }
+@media (any-pointer: coarse) {
+  .detached-workface__actions button { min-height: 44px; }
+}
 @keyframes detached-window-lift {
   from { transform: translate(-46px, 20px) scale(.97); }
   to { transform: none; }

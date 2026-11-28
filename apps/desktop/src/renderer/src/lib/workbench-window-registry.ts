@@ -22,8 +22,9 @@ function surfaceDocumentChanged(target: AppWindowTarget, previous: Document): vo
 }
 const documents = new Map<Document, WorkbenchWindowDocument>()
 const nativeVisibility = new Map<Document, boolean>()
-const visibilityListeners = new Map<Document, Set<() => void>>()
-const visibilityChanged = (doc: Document) => { for (const listener of visibilityListeners.get(doc) ?? []) listener() }
+const nativePlacementDocuments = new WeakMap<WorkbenchWindowPlacement, 'current' | 'retired'>()
+const documentListeners = new Map<Document, Set<() => void>>()
+const documentChanged = (doc: Document) => { for (const listener of documentListeners.get(doc) ?? []) listener() }
 // One read-only callback to the original App's local workface-view owner.
 let navigationStampReader: (() => object | undefined) | null = null
 export function registerWorkbenchNavigationStamp(read: () => object | undefined): () => void {
@@ -98,33 +99,56 @@ export async function placeWorkbenchWindow(target: AppWindowTarget, placement: W
 }
 export function registerWorkbenchDocument(doc: Document, identity: WorkbenchWindowDocument): () => void {
   documents.set(doc, identity)
-  const onVisibilityChanged = () => visibilityChanged(doc)
+  const onVisibilityChanged = () => documentChanged(doc)
   doc.addEventListener('visibilitychange', onVisibilityChanged)
-  changed()
-  return () => { if (documents.get(doc) === identity) { doc.removeEventListener('visibilitychange', onVisibilityChanged); documents.delete(doc); nativeVisibility.delete(doc); visibilityChanged(doc); changed() } }
+  documentChanged(doc); changed()
+  return () => { if (documents.get(doc) === identity) { doc.removeEventListener('visibilitychange', onVisibilityChanged); documents.delete(doc); nativeVisibility.delete(doc); documentChanged(doc); changed() } }
 }
-/** Native visibility only scopes presentation work; it never changes Run ownership. */
+/** Only Main can retire a previously observed native generation of the same window and target. */
 export function observeWorkbenchNativeVisibility(windows: readonly AppWindowDescriptor[]): void {
   const observedById = new Map(windows.map(window => [window.windowId, window]))
+  for (const [key, placement] of placements) {
+    const observed = observedById.get(placement.window.windowId)
+    if (observed?.documentGeneration === undefined || !observed.target || workbenchTargetKey(observed.target) !== key) continue
+    const previous = nativePlacementDocuments.get(placement)
+    if (previous === 'retired') continue
+    if (observed.documentGeneration === placement.window.documentGeneration) nativePlacementDocuments.set(placement, 'current')
+    else if (previous === 'current') {
+      // Main sends null when this exact window has no current native document.
+      nativePlacementDocuments.set(placement, 'retired')
+      documentChanged(placement.destination.ownerDocument)
+    }
+  }
   for (const [doc, identity] of documents) {
     const observed = observedById.get(identity.windowId)
     if (!observed || observed.documentGeneration !== identity.documentGeneration || observed.presentation !== 'visible' && observed.presentation !== 'hidden') continue
     const visible = observed.presentation === 'visible'
-    if (nativeVisibility.get(doc) !== visible) { nativeVisibility.set(doc, visible); visibilityChanged(doc) }
+    if (nativeVisibility.get(doc) !== visible) { nativeVisibility.set(doc, visible); documentChanged(doc) }
   }
 }
 export function workbenchDocumentVisible(doc: Document): boolean {
   return !doc.defaultView?.closed && doc.visibilityState !== 'hidden' && nativeVisibility.get(doc) !== false
 }
 /** A visibility update wakes only consumers of that actual document. */
-export function useWorkbenchDocumentVisibility(doc: Document): boolean {
-  const subscribe = useCallback((listener: () => void) => {
-    let consumers = visibilityListeners.get(doc)
-    if (!consumers) { consumers = new Set(); visibilityListeners.set(doc, consumers) }
+function useDocumentSubscription(doc: Document) {
+  return useCallback((listener: () => void) => {
+    let consumers = documentListeners.get(doc)
+    if (!consumers) { consumers = new Set(); documentListeners.set(doc, consumers) }
     consumers.add(listener)
-    return () => { consumers.delete(listener); if (!consumers.size && visibilityListeners.get(doc) === consumers) visibilityListeners.delete(doc) }
+    return () => { consumers.delete(listener); if (!consumers.size && documentListeners.get(doc) === consumers) documentListeners.delete(doc) }
   }, [doc])
-  return useSyncExternalStore(subscribe, () => workbenchDocumentVisible(doc))
+}
+export function useWorkbenchDocumentVisibility(doc: Document): boolean {
+  return useSyncExternalStore(useDocumentSubscription(doc), () => workbenchDocumentVisible(doc))
+}
+export function useWorkbenchPlacementDocument(placement: WorkbenchWindowPlacement): 'connected' | 'unconfirmed' | 'retired' {
+  const doc = placement.destination.ownerDocument
+  return useSyncExternalStore(useDocumentSubscription(doc), () => {
+    if (nativePlacementDocuments.get(placement) === 'retired') return 'retired'
+    const identity = workbenchDocumentIdentity(doc)
+    return identity?.windowId === placement.window.windowId && identity.documentGeneration === placement.window.documentGeneration
+      ? 'connected' : 'unconfirmed'
+  })
 }
 export function workbenchDocumentIdentity(doc: Document): WorkbenchWindowDocument | null { return documents.get(doc) ?? null }
 export function workbenchDocuments(): readonly Document[] { return [...documents.keys()].filter(doc => !doc.defaultView?.closed) }
