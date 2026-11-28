@@ -9777,11 +9777,11 @@ export class AgentMuxClient {
       ? { kind: producer, agentSessionId: session.agentSessionId, expectedRun, submissionId: operationId }
       : { kind: producer, agentSessionId: session.agentSessionId, expectedRun, messageId: operationId })
     // Preserve the native syntax of slash commands and structured replies.
-    const savedWire = retainWire ? frozen.prompt : messageSource?.promptWire ?? waitingSource?.promptWire
-    const identifiedHumanText = savedWire === undefined && message.authorHuman === true && !questionReply &&
+    const preparedBody = messageSource?.promptWire ?? waitingSource?.promptWire ?? composed.text
+    const identifiedHumanText = !retainWire && producer === 'prompt' && message.authorHuman === true && !questionReply &&
       Boolean(content.trim()) && !content.trimStart().startsWith('/') ? createNativeInputCorrelation(inputKey) : undefined
-    const outbound = savedWire ?? (identifiedHumanText
-      ? renderHumanMessage(agentPromptLogicalInputId(inputKey), composed.text, identifiedHumanText) : composed.text)
+    const outbound = retainWire ? frozen.prompt : identifiedHumanText
+      ? renderHumanMessage(agentPromptLogicalInputId(inputKey), preparedBody, identifiedHumanText) : preparedBody
     const provider = this.providers.get(session.providerId)
     const condition = admissionIntent.kind === 'exact-condition' ? admissionIntent.condition : admissionIntent
     const assertCurrentSubmission = (current: AgentMuxAgentSession): void => {
