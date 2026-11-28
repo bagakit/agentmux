@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { checkDocuments } from '../../../scripts/document-links.mjs'
+import { checkDocuments, isMarkdown } from '../../../scripts/document-links.mjs'
 import { runProbeProcess } from '../../../apps/desktop/scripts/probe-process.mjs'
 import { standalonePatternDocs, supportedExamples, supportedExportMap } from './supported-entries.mjs'
 import { stagePortableArchive } from './standalone/build.mjs'
@@ -61,7 +61,7 @@ async function inspect(archive, expectedPaths) {
     assert.ok(expectedPaths.includes(path), 'Unexpected archive input ' + path)
     const text = await readFile(join(archive.actual, path), 'utf8')
     for (const absolute of [root, scratch, homedir()]) assert.ok(!text.includes(absolute), 'Archive contains a machine path in ' + path)
-    if (path.endsWith('.md')) markdown.set(path, text)
+    if (isMarkdown(path)) markdown.set(path, text)
   }
   const { pages, errors } = checkDocuments(new Set(archive.paths), path => markdown.get(path))
   assert.deepEqual(errors, [], 'Broken documentation in archive: ' + errors.join(', '))
@@ -182,6 +182,11 @@ try {
   assert.equal(report.browser.passed, true, report.browser.failure)
   if (scope === 'normal') {
     report.mutations = {}
+
+    const badImage = await mutation('directory-image', directory =>
+      appendFile(join(directory, 'README.md'), '\n\n![preview](docs/)\n'))
+    await assert.rejects(inspect(badImage, originalPaths), /README\.md: docs\/ \(expected an image file\)/u)
+    report.mutations.directoryImage = { sha256: badImage.sha256, rejectedBy: 'archived README image target' }
 
     const noTypes = await mutation('missing-declaration', directory => unlink(join(directory, distribution['./components/Button'].types)))
     await inspect(noTypes, originalPaths)

@@ -41,6 +41,31 @@ test('reports all broken local targets and ignores examples and unused definitio
   assert.deepEqual(result.errors.map(error => error.split(' ')[1]), ['#gone', 'File.md', '%2e%2e/root', '%zz', 'gone.png', 'fallback.png'])
 })
 
+test('checks mixed-case Markdown extensions without folding paths or fragment names', () => {
+  const result = check({
+    'index.md': '[ok](Guide.MD#overview) [bad](Guide.MD#Overview) [case](Guide.md)',
+    'Guide.MD': '# Overview\n\n[example](missing.ts)'
+  })
+  assert.equal(result.fragments, 2)
+  assert.deepEqual(result.errors, [
+    'index.md: Guide.MD#Overview (missing heading or anchor)',
+    'index.md: Guide.md (missing file)',
+    'Guide.MD: missing.ts (missing file)'
+  ])
+})
+
+test('a directory or a Markdown page is a link destination but cannot supply an image', () => {
+  const result = check({
+    'index.md': [
+      '# Start', '', '[browse](art/) [jump](#start) ![icon](art/icon.svg#ok)',
+      '', '<picture><source srcset="art/ 1x, art/icon.svg 2x"><img src="#start"></picture>',
+      '', '![preview](notes.md)'
+    ].join('\n'),
+    'art/icon.svg': '', 'notes.md': '# Notes'
+  })
+  assert.deepEqual(result.errors, ['art/', '#start', 'notes.md'].map(url => 'index.md: ' + url + ' (expected an image file)'))
+})
+
 test('both editions must expose readable commands and actual navigation to every manifest', () => {
   const manifest = 'packages/core/vendor/ctxmux/example/manifest.json'
   const entry = other => [
