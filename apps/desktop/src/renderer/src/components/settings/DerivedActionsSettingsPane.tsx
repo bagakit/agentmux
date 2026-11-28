@@ -10,7 +10,7 @@ import type { AppConfig } from '../../../../shared/contracts'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { configuredExecutors, executorsForHost, type ExecutorChoice } from '../../lib/executors'
 import { FOCUS_GROUP_TASKS, focusGroupTaskPrompt } from '../../lib/focus-group-task'
-import { AgentExecutorPicker } from '../AgentExecutorPicker'
+import { AgentExecutorPicker, ExecutorScopePicker } from '../AgentExecutorPicker'
 import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from '../DerivePanel'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
@@ -80,17 +80,13 @@ function DerivedExecutorSettings({ action, config, update }: {
       onChange={event => update({ allowedExecutorIds: event.target.checked ? undefined : action.executorId ? [action.executorId] : [] })} />
       <span><strong>Allow all Executors</strong><small>Use the available configurations on the destination Host.</small></span>
     </label>
-    {allowed ? <div className="derived-actions__executor-scope" role="group" aria-label="Allowed Executors">
-      {[...new Set([...executors.keys(), ...allowed])].map(id => <label key={id}>
-        <input type="checkbox" checked={allowed.includes(id)} onChange={event => update({
-          allowedExecutorIds: event.target.checked ? [...allowed, id] : allowed.filter(current => current !== id)
-        })} />{executors.get(id)?.label ?? id}
-        {executors.has(id) ? null : <small>Configuration unavailable</small>}
-      </label>)}
+    {allowed ? <div className="derived-actions__agent">
+      <span aria-hidden="true">Allowed Executors</span>
+      <ExecutorScopePicker executors={[...executors.values()]} value={allowed} onValueChange={allowedExecutorIds => update({ allowedExecutorIds })} />
     </div> : null}
     <div className="derived-actions__agent">
       <span aria-hidden="true">Default Executor</span>
-      <AgentExecutorPicker presentation="field" label="Default Executor" unsetLabel="Ask each time"
+      <AgentExecutorPicker presentation="field" appearance="compact" label="Default Executor" unsetLabel="Ask each time"
         executors={eligible} selected={action.executorId ?? null} onSelect={id => update({ executorId: id || undefined })} />
     </div>
     {defaultEligible || action.skipDerivePage ? <label className="derived-actions__toggle"><Switch checked={action.skipDerivePage ?? false}

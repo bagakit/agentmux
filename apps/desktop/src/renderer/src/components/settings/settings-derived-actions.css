@@ -59,8 +59,6 @@
 .derived-actions__agent > span { color: var(--text-2); font-size: var(--fs-meta); }
 .derived-actions__agent:where(fieldset) { min-inline-size: 0; margin: 0; padding: 0; border: 0; gap: var(--sp-3); }
 .derived-actions__agent legend { margin-block-end: var(--sp-2); padding: 0; font-weight: 600; }
-.derived-actions__executor-scope { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); padding-inline: var(--sp-4); }
-.derived-actions__executor-scope label { display: flex; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; }
 .derived-actions__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); margin-top: var(--sp-5); }
 
 .derived-actions__block { display: grid; gap: var(--sp-3); margin-top: var(--sp-5); }

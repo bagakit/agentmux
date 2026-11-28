@@ -17,8 +17,10 @@ const ThemeStatusSelectedIcon = semanticIconComponent('status.selected')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 
 
+type PickerExecutor = Pick<ExecutorChoice, 'id' | 'label' | 'providerId' | 'detection' | 'source'>
+
 type ExecutorPickerProps = {
-  executors: readonly Pick<ExecutorChoice, 'id' | 'label' | 'providerId' | 'detection' | 'source'>[]
+  executors: readonly PickerExecutor[]
   selected: string | null
   onConfigure?: (() => void) | undefined
   onSelect(id: string): void
@@ -29,6 +31,27 @@ type ExecutorPickerProps = {
 } & ({ presentation?: 'catalog' } | ({
   presentation: 'field'; id?: string; label: string; unsetLabel?: string
 } & Pick<SelectionFieldProps, 'appearance' | 'placeholder' | 'menuBoundary' | 'describedBy'>))
+
+function executorOption(executor: PickerExecutor, compact: boolean) {
+  const provider = agentProviderLabel(executor.providerId)
+  const description = compact ? [provider !== executor.label ? provider : null,
+    executor.detection ? executorDetectionLabel(executor.detection) : null].filter(Boolean).join(' · ')
+    : `${provider} · ${executorDetectionLabel(executor.detection)}`
+  return { value: executor.id, label: executor.label, description,
+    icon: <AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={18} /> }
+}
+
+export function ExecutorScopePicker({ executors, value, onValueChange }: {
+  executors: readonly PickerExecutor[]; value: readonly string[]; onValueChange(value: string[]): void
+}) {
+  const available = new Set(executors.map(executor => executor.id))
+  const options = [...executors.map(executor => executorOption(executor, true)), ...value.filter(id => !available.has(id)).map(id => ({
+    value: id, label: id, description: 'Configuration unavailable'
+  }))]
+  return <SelectionField multiple label="Allowed Executors" appearance="compact" searchable value={value} options={options}
+    placeholder="Choose Executors" searchPlaceholder="Find an Executor…" emptyMessage="No matching Executors."
+    onValueChange={onValueChange} />
+}
 
 /** Host-scoped Executor identities. Catalog starts a choice; field configures one without launching. */
 export function AgentExecutorPicker(props: ExecutorPickerProps) {
@@ -59,14 +82,12 @@ export function AgentExecutorPicker(props: ExecutorPickerProps) {
     return <SelectionField id={id} label={label} describedBy={describedBy} value={selected ?? (unsetLabel ? '' : null)}
       {...(placeholder !== undefined ? { placeholder } : {})}
       {...(menuBoundary !== undefined ? { menuBoundary } : {})}
-      {...(appearance === 'identity' ? { appearance, searchPlaceholder: 'Find an Executor…', emptyMessage: 'No matching Executors.' } : {})}
+      {...(appearance !== undefined ? { appearance, searchPlaceholder: 'Find an Executor…', emptyMessage: 'No matching Executors.' } : {})}
       disabled={disabled} onValueChange={onSelect} options={[
         ...(unsetLabel ? [{ value: '', label: unsetLabel }] : []),
         ...(selected && !executors.some(executor => executor.id === selected)
           ? [{ value: selected, label: selected, description: 'Configuration unavailable', disabled: true }] : []),
-        ...choices.map(executor => ({ value: executor.id, label: executor.label,
-          description: `${agentProviderLabel(executor.providerId)} · ${executorDetectionLabel(executor.detection)}`,
-          icon: <AgentAvatar executorId={executor.id} label={executor.label} providerId={executor.providerId} size={18} /> })),
+        ...choices.map(executor => executorOption(executor, appearance === 'compact')),
       ]} />
   }
   // Only an authoritative missing command excludes a configured Agent.

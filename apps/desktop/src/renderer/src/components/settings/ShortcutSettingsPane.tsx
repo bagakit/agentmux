@@ -12,11 +12,12 @@ import type { AppConfig, ComposerShortcut } from '../../../../shared/contracts'
 import { COMPOSER_PROMPT_STATES } from '../../../../shared/composer-shortcut-library'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { SettingsSaveBar } from './SettingsSaveBar'
-import { ComposerTextarea, NativeSelect, SearchInput, TextInput } from '@agentmux/client-ui/input'
+import { ComposerTextarea, SearchInput, TextInput } from '@agentmux/client-ui/input'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
-import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
+import { AgentProviderIcon, agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { promptProblems, useGoalsPrompts } from './GoalsPromptDrafts'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
+import { SelectionField } from '../SelectionField'
 import { describeAgentDisplayState } from '../../../../shared/agent-state-presentation'
 import { SettingsConceptSummary } from './SettingsConceptSummary'
 import { useSettingsLibraryView } from './use-settings-library-view'
@@ -31,8 +32,16 @@ const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
 const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
+const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
 
 type PromptScope = { kind: 'all' } | { kind: 'shared' } | { kind: 'provider'; providerId: string }
+
+function providerScopeOptions(providerId: ComposerShortcut['providerId']) {
+  const providers = new Set<NonNullable<ComposerShortcut['providerId']>>(BUILT_IN_AGENT_PROVIDER_IDS)
+  if (providerId) providers.add(providerId)
+  return [{ value: '', label: 'Every Agent', icon: <ThemeObjectAgentIcon size={14} /> },
+    ...[...providers].map(id => ({ value: id, label: agentProviderLabel(id), icon: <AgentProviderIcon providerId={id} size={14} /> }))]
+}
 
 const promptStartingPoints = [
   { keyword: 'review', label: 'Review changes', body: getAmuxProtocolTemplate('composer-task', 'review') },
@@ -266,7 +275,9 @@ export function ShortcutSettingsPane({ config, active, onOpenGoals }: {
             </div>
             <div className="prompt-editor__reach">
               <label><span>Keyword</span><TextInput aria-describedby={`${descriptionId}-keyword`} aria-invalid={errors.some((error) => error.field === 'Keyword')} value={prompt.keyword} onChange={(event) => update(prompt.id, { keyword: event.target.value })} placeholder="eli5" /><small id={`${descriptionId}-keyword`} className={errors.some((error) => error.field === 'Keyword') ? 'settings-inline-error' : ''}>{errors.find((error) => error.field === 'Keyword')?.message ?? usageDescription}</small></label>
-              <label><span>Provider scope</span><NativeSelect aria-label="Prompt Provider scope" aria-describedby={`${descriptionId}-provider`} value={prompt.providerId ?? ''} onChange={(event) => bindProvider(prompt.id, event.target.value)}><option value="">Every Agent</option>{BUILT_IN_AGENT_PROVIDER_IDS.map((id) => <option key={id} value={id}>{agentProviderLabel(id)}</option>)}{prompt.providerId && !BUILT_IN_AGENT_PROVIDER_IDS.some((id) => id === prompt.providerId) ? <option value={prompt.providerId}>{agentProviderLabel(prompt.providerId)}</option> : null}</NativeSelect><small id={`${descriptionId}-provider`}>Shared, or available to one Provider.</small></label>
+              <label><span>Provider scope</span><SelectionField label="Prompt Provider scope" describedBy={`${descriptionId}-provider`} appearance="compact"
+                value={prompt.providerId ?? ''} options={providerScopeOptions(prompt.providerId)} onValueChange={id => bindProvider(prompt.id, id)} />
+                <small id={`${descriptionId}-provider`}>Shared, or available to one Provider.</small></label>
             </div>
             <details className="prompt-editor__usage" open={Object.hasOwn(usageOpen, prompt.id) ? usageOpen[prompt.id] : false} onToggle={event => {
               const open = event.currentTarget.open
