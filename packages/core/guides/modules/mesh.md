@@ -70,6 +70,14 @@ Each candidate binds the original Runtime, an admitted peer, and the public key 
 uses. The display name follows the Node publication policy. Discovery is read-only, and the
 receiving device's existing authorization still applies to the requested direction.
 
+To approve one candidate, read `settings mesh inspect` on the receiving Core in the same
+domain. Submit its current revision and an original operation ID to `settings mesh configure`.
+Include `deviceApproval` with the selected `authorityPublicKey`, `peerId`, `runtimeId`,
+`epoch`, `revision`, and `keyFingerprint`. Use the original configuration with only that
+candidate's `clientPublicKey` added to `endpointAccess.allowedClientKeys`. The receiving
+Core verifies the current signed candidate before saving the pin. Inspect the same operation
+after an unknown result. The reverse direction belongs to the other receiving Core.
+
 On the Mac experiencing the problem, run `amux mesh diagnose` while Desktop is open.
 The default local invocation reads the Desktop socket directly. Its report can include file
 and service observations even while the original Core is unavailable. The same JSON text is
