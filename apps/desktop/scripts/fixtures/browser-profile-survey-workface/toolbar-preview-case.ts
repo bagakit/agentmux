@@ -55,6 +55,24 @@ export async function toolbarPreviewCase({ phase, directory, window, evaluate, r
   const visible = (selector: string) => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)})?.checkVisibility())`)
   const present = (selector: string) => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)
   const openTools = async () => {
+    // Both window resizes can move More by one button between measuring and pressing it.
+    let previousToolbar = ''
+    let stableSamples = 0
+    await nativeUntil(async () => {
+      const sample = await evaluate(`(() => {
+        const button = document.querySelector(${JSON.stringify(more)})
+        if (!button?.checkVisibility()) return ''
+        const hit = button.getBoundingClientRect()
+        if (!button.contains(document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2))) return ''
+        return JSON.stringify(Array.from(button.parentElement.children).filter(node => node.checkVisibility()).map(node => {
+          const { x, y, width, height } = node.getBoundingClientRect()
+          return [x, y, width, height]
+        }))
+      })()`)
+      stableSamples = sample && sample === previousToolbar ? stableSamples + 1 : 0
+      previousToolbar = sample
+      return stableSamples >= 2
+    }, 'toolbar and More pointer target remain stable after resize')
     await chrome.click(more)
     await chrome.click('[role="menuitem"][aria-label="Browser tools"]')
     await chrome.click(settings)
@@ -97,23 +115,6 @@ export async function toolbarPreviewCase({ phase, directory, window, evaluate, r
     window.setContentSize(900, 690)
     await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
     await nativeUntil(() => evaluate(`matchMedia('(prefers-reduced-motion: reduce)').matches && document.querySelector(${JSON.stringify(scope)}).getBoundingClientRect().width <= 220`), 'extremely narrow split and reduced motion actually applied')
-    let previousToolbar = ''
-    let stableSamples = 0
-    await nativeUntil(async () => {
-      const sample = await evaluate(`(() => {
-        const button = document.querySelector(${JSON.stringify(more)})
-        if (!button?.checkVisibility()) return ''
-        const hit = button.getBoundingClientRect()
-        if (!button.contains(document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2))) return ''
-        return JSON.stringify(Array.from(button.parentElement.children).filter(node => node.checkVisibility()).map(node => {
-          const { x, y, width, height } = node.getBoundingClientRect()
-          return [x, y, width, height]
-        }))
-      })()`)
-      stableSamples = sample && sample === previousToolbar ? stableSamples + 1 : 0
-      previousToolbar = sample
-      return stableSamples >= 2
-    }, 'narrow toolbar and More pointer target remain stable after resize')
     await openTools()
     await selective('More')
     assert.equal(await visible(more), true)
