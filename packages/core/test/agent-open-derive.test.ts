@@ -125,6 +125,9 @@ describe('agent open --derive', () => {
       await build({ entryPoints: [join(core, 'src/agentmux.ts')], outfile: cli, bundle: true, packages: 'external', format: 'esm', platform: 'node' })
       const { AGENTMUX_AGENT_SESSION_ID: _session, AGENTMUX_AGENT_CAPABILITY: _capability, ...env } = process.env
       const run = (...args: string[]) => promisify(execFile)(process.execPath, [cli, '--endpoint', 'unix:' + h.endpoint, ...args], { env })
+      const help = await run('settings', 'derived-actions', 'update', '--help')
+      expect(help.stdout).toContain('Use [] to clear handoffDefaults.')
+      expect(help.stdout).toContain('Set sourceCount to single, multiple or both.')
       const inspect = await run('settings', 'derived-actions', 'inspect', 'combine')
       expect(JSON.parse(inspect.stdout)).toMatchObject({ ok: true, result: { item: { id: 'combine', value: { sourceCount: 'multiple' } } } })
       const refusal = await run('agent', 'open', '--derive', 'combine', '--from-session', source.agentSessionId, ...destination).catch(error => error)

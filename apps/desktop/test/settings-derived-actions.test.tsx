@@ -108,6 +108,7 @@ it('saves a selected Executor range and opt-in bypass on the original action', a
   await act(async () => { await f.owner.update(current => ({ ...current, agentDerivedActions: { actions: [complete] } })) })
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="derived-actions" />)
   await act(async () => row('review').click())
+  expect(pane().querySelector('[aria-label="Default Executor"]')).toBeTruthy()
   const switches = () => [...pane().querySelectorAll<HTMLInputElement>('fieldset.derived-actions__agent input[role="switch"]')]
   expect(switches().map(input => input.checked)).toEqual([true, false])
   await act(async () => switches()[0]!.click())
