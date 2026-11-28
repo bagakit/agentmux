@@ -169,7 +169,34 @@
 .composer__editor .tiptap p { margin: 0; }
 .composer-link-title { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-1) var(--sp-5); color: var(--text-2); font-size: var(--fs-meta); }
 .composer-link-title span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-paste-progress:not(:empty) { padding: var(--sp-1) var(--sp-5); color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.composer-paste-progress { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.composer-image.composer-image-preparation {
+  gap: 1px; padding: 0 1px; border-radius: 4px; background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.composer-image-preparation__state {
+  display: inline-flex; width: 13px; align-self: stretch; align-items: center; justify-content: center;
+  color: var(--text-2); pointer-events: none;
+}
+.composer-image-preparation[data-state="ready"] .composer-image-preparation__state { color: var(--green-text); }
+.composer-image-preparation__state > svg { width: 11px; height: 11px; }
+
+.composer-image-preparation[hidden] { display: none; }
+.composer-image-preparation__preview {
+  position: relative; display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box;
+  height: 1lh; min-width: 1.6lh; max-width: min(9em, 100%); overflow: hidden; border-radius: 3px;
+  background: var(--surface-2); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.composer-image-preparation__preview > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 4px; font-size: var(--fs-meta); }
+.composer-image-preparation__preview > svg { margin-left: 3px; flex: none; }
+.composer-image-preparation__preview > img { position: absolute; inset: 0; display: block; height: 100%; max-width: 100%; object-fit: contain; opacity: 0; }
+.composer-image-preparation[data-preview] .composer-image-preparation__preview > img { position: static; opacity: .65; }
+.composer-image-preparation[data-preview] .composer-image-preparation__preview > :is(span, svg) { display: none; }
+.composer-image-preparation[data-state="ready"][data-preview] .composer-image-preparation__preview > img { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .composer-image-preparation__preview > img { transition: opacity 150ms ease-out; }
+}
+
 /*
  * placeholder 只在真正 empty 时显示。判据从 JS 侧 props.value 的空/非空派生成
  * .composer__editor[data-empty='true'],CSS 只做样式激活,不做判据。
@@ -186,7 +213,7 @@
  * 派生的规范化投影,空 tiptap 的多种 shape 都投出空串,非空的多种 shape 都投出非空串。让
  * CSS 只看这个真值派生的 data-attr,就绕过了 DOM shape 枚举遗漏这一整族问题。
  */
-.composer__editor[data-empty='true'] .tiptap::before { content: attr(data-placeholder); color: var(--neutral-2); pointer-events: none; position: absolute; max-width: calc(100% - 2 * var(--sp-5)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer__editor[data-empty='true'] .tiptap:not(:has(.composer-image-preparation:not([hidden])))::before { content: attr(data-placeholder); color: var(--neutral-2); pointer-events: none; position: absolute; max-width: calc(100% - 2 * var(--sp-5)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer__editor[data-disabled='true'] { color: var(--text-3); }
 .composer__editor .composer-semantic-token { font-size: inherit; vertical-align: baseline; border-bottom: 0; text-decoration: underline; text-underline-offset: 3px; padding: 0; }
 .composer__editor .composer-semantic-token--file { display: inline; cursor: default; text-decoration: none; color: var(--text-2); background: var(--surface-1); border-radius: var(--radius-sm); padding: 1px var(--sp-2); overflow-wrap: anywhere; }

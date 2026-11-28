@@ -1,3 +1,4 @@
+import { composerImagePreparation } from '../lib/composer-image-preparation.js'
 import { insertComposerContent, replaceComposerDraft, replaceComposerRange, type ComposerInsertionHandle, type ComposerPasteImage, type ComposerDropFiles } from '../lib/composer-insertion.js'
 import { createContext, useContext, useEffect, useLayoutEffect, useImperativeHandle, useMemo, useRef, useId, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
 import { Decoration, Extension, Node, type Editor, type JSONContent } from '@tiptap/core'
@@ -239,7 +240,7 @@ export function composerExtensions(
         <ComposerImage node={node} editor={editor} getPos={getPos} readImage={readPastedImage} />
       </NodeViewWrapper>)
     }
-  }), keywordUnderlineExtension(keywords, config), composerMarkdownExtension]
+  }), keywordUnderlineExtension(keywords, config), composerMarkdownExtension, composerImagePreparation]
 }
 
 export type InlineComposerProps = {

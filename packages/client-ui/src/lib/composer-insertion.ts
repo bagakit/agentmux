@@ -2,7 +2,10 @@ import { closeHistory } from '@tiptap/pm/history'
 import { Selection } from '@tiptap/pm/state'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
-type ComposerInsertOptions = { separate?: boolean; append?: boolean; focus?: boolean }
+export type { ComposerImagePreparation } from './composer-image-preparation.js'
+import { showPreparingImages, type ComposerImagePreparation } from './composer-image-preparation.js'
+
+type ComposerInsertOptions = { separate?: boolean; append?: boolean; focus?: boolean; images?: readonly ComposerImagePreparation[] }
 export type ComposerInsert = (
   resolve: () => string | null | Promise<string | null>,
   options?: ComposerInsertOptions
@@ -52,6 +55,7 @@ export async function insertComposerContent(
     bookmark = bookmark.map(transaction.mapping)
   }
   editor.on('transaction', map)
+  const hideImages = options.images?.length ? showPreparingImages(editor, options.images) : undefined
   try {
     const value = await resolve()
     if (value === null || value === '') return
@@ -69,6 +73,7 @@ export async function insertComposerContent(
     editor.view.dispatch(closeHistory(editor.state.tr))
     if (options.focus !== false && (document.activeElement === focusOwner || editor.isFocused)) editor.commands.focus()
   } finally {
+    hideImages?.()
     editor.off('transaction', map)
   }
 }

@@ -35,7 +35,9 @@
     "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs",
     "composer-follow-up-selection": "apps/desktop/test/agent-information-surface.test.tsx",
     "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
-    "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs"
+    "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs",
+    "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
+    "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs"
   },
   "coverage": {
     "performance": [
@@ -51,7 +53,8 @@
       "ruler-preview-cost",
       "timeline-return-cost",
       "conversation-block-png",
-      "survey-opening-latency"
+      "survey-opening-latency",
+      "composer-image-preparation"
     ],
     "fluency": [
       "conversation-frames",
@@ -79,15 +82,17 @@
       "timeline-return-reader",
       "composer-follow-up-selection",
       "conversation-block-png",
-      "survey-opening-latency"
+      "survey-opening-latency",
+      "composer-image-preparation-frames"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
     },
     "memory": [
       "resource-lifetime",
-      "timeline-return-cost"
+      "timeline-return-cost",
+      "composer-image-preparation"
     ]
   },
-  "revision": "277ba6c82ef20cb5a1e7e5d1870150f4ee148e18ba15e5fda5978f70b5e66acf"
+  "revision": "f24de4ceed7197408a6cdace8d16a48c7598511dbb5a90597724411dd55b1296"
 }

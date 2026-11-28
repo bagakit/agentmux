@@ -11,7 +11,9 @@
     "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
     "retained-reading-layout": "apps/desktop/test/conversation-read-failure-presentation.test.tsx",
     "agent-menu-object-icons": "packages/client-ui/test/semantic-icon-catalog.test.tsx",
-    "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs"
+    "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
+    "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
+    "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs"
   },
   "coverage": {
     "performance": [
@@ -19,7 +21,8 @@
       "reading-activation-cost",
       "original-attachment-reader",
       "retained-reading-layout",
-      "conversation-block-png"
+      "conversation-block-png",
+      "composer-image-preparation"
     ],
     "fluency": [
       "conversation-frames",
@@ -27,7 +30,8 @@
       "conversation-fluency-gate",
       "visible-conversation-latest",
       "retained-reading-layout",
-      "conversation-block-png"
+      "conversation-block-png",
+      "composer-image-preparation-frames"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -36,5 +40,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "1dea7b4cda1bfd82e1761ea04eeebee6aa975fba9d037f77a14ba69ef16cc755"
+  "revision": "09629fc4f1d57c4acbb58bdeb41187861d66002031fc145861bb8309fd51a587"
 }
