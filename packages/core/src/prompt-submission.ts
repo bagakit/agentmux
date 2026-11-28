@@ -166,7 +166,8 @@ export async function observePromptInput<T>(signal: AbortSignal, read: () => Pro
 
 function promptMessageIdentity(message: AgentPromptMessageContent | undefined): string {
   return JSON.stringify(message === undefined ? null : [message.userContent, message.systemContext,
-    message.authorAgentSessionId, message.authorHuman === true, message.sourceDevice, message.sourceChannel, message.authorExternal, message.questionReply, message.a2aNotificationId, message.inputContext, message.inputContextSource, message.inputContextCaptureProof, message.inputImages, ...(message.focusTask === undefined ? [] : [message.focusTask])])
+    message.authorAgentSessionId, message.authorHuman === true, message.sourceDevice, message.sourceChannel, message.authorExternal, message.questionReply, message.a2aNotificationId, message.inputContext, message.inputContextSource, message.inputContextCaptureProof, message.inputImages, ...(message.focusTask === undefined ? [] : [message.focusTask]),
+    ...(message.declaredTrigger === undefined ? [] : [message.declaredTrigger])])
 }
 
 /**

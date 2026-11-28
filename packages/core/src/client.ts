@@ -542,6 +542,7 @@ type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'au
 type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'recoveryInput' | 'futureReminderNoticeId' | 'handoff' | 'assertTerminalStartup'> & {
   sourceKey?: AgentPromptInputKey
   deliveryKey?: AgentPromptInputKey
+  scheduledThreadContinuation?: true
   frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
 }
 
@@ -9425,7 +9426,8 @@ export class AgentMuxClient {
         const frozen = saved.control.retry ? (await this.inspectAgentPromptSubmission(saved.control.retry.previousKey))?.admission?.intent : undefined
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
         await this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, key.kind,
-          { sourceKey: key, deliveryKey, ...(frozen ? { frozen } : {}), ...(context.continueGate ? { handoff: saved.control.handoff! } : {}),
+          { sourceKey: key, deliveryKey, ...(context.scheduledThreadContinuation ? { scheduledThreadContinuation: true as const } : {}),
+            ...(frozen ? { frozen } : {}), ...(context.continueGate ? { handoff: saved.control.handoff! } : {}),
             assertTerminalStartup: session => {
               if (this.nativeSessionStarting(session, saved.intent.admissionIntent)) throw new TerminalStartupPending()
             },
@@ -9751,7 +9753,10 @@ export class AgentMuxClient {
     const captureProof = waitingSource?.inputContextCaptureProof ?? authority?.inputContextCaptureProof
     const capturedImages = waitingSource?.inputImages ?? authority?.inputImages
     const capturedProfile = waitingSource?.authorProfile ?? authority?.authorProfile
+    const threadTrigger = frozen ? frozen.message?.declaredTrigger
+      : inputControl?.scheduledThreadContinuation && systemContext ? readAmuxTriggerNote(systemContext)?.kind : undefined
     const authored: AgentPromptMessageContent = platformNotification ? { systemContext: platformNotification.wire, a2aNotificationId: platformNotification.notificationId } : {
+      ...(threadTrigger ? { declaredTrigger: threadTrigger } : {}),
       ...(!input.admissionIntent && authority?.focusTask ? { focusTask: authority.focusTask } : {}),
       ...(!authorAgentSessionId && !authority?.externalAuthor && input.authorHuman === true && capturedProfile ? { authorProfile: capturedProfile } : {}),
       ...(capturedImages === undefined ? {} : { inputImages: capturedImages }),
@@ -9914,7 +9919,7 @@ export class AgentMuxClient {
       stage('receipt')
       const automatic = input.expectedCompletionId !== undefined || input.expectedFutureIntent !== undefined || restoredFrom !== undefined
       const declaredTrigger = inputControl?.recoveryInput && delivered.userContent === AMUX_CONTINUE_MARKER ? 'continuation'
-        : automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined
+        : delivered.declaredTrigger ?? (automatic && delivered.systemContext ? readAmuxTriggerNote(delivered.systemContext)?.kind : undefined)
       await this.recordPromptMessageAfterSideEffect(session, operationId, 'Prompt', delivered, 'complete', inputControl?.sourceKey ?? inputKey, undefined, declaredTrigger)
     } finally { releasePreparationObservation?.() }
   }

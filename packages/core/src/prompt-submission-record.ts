@@ -11,6 +11,7 @@ import { agentPromptInputId, validateAgentLaunchPromptInputPlan, validateAgentPr
 import { normalizeMessageChannel } from './message-origin.js'
 import { parseFocusTaskReference } from './focus-control.js'
 import { normalizeOperationDevice } from './operation-device.js'
+import { isAmuxTriggerKind } from './amux-protocol-definition.js'
 import { dequal } from 'dequal'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey } from './native-input-correlation.js'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -635,6 +636,7 @@ export function normalizePromptInputIntent(value: unknown): NonNullable<NonNulla
     ...(source.message === undefined ? {} : { message: (() => {
       const message = record(source.message, 'promptCompletionAdmission.intent.message')
       return {
+        ...(isAmuxTriggerKind(message.declaredTrigger) ? { declaredTrigger: message.declaredTrigger } : {}),
         ...(message.a2aNotificationId === undefined ? {} : { a2aNotificationId: string(message.a2aNotificationId, 'original A2A notification identity') }),
         ...preparedAuthorProfileFields(message.authorProfile),
         ...(message.focusTask === undefined ? {} : { focusTask: parseFocusTaskReference(message.focusTask) }),

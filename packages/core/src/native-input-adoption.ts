@@ -134,8 +134,12 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       (intent.execution ?? 'default') === 'default' && plan.operation === 'queue-idle' && plan.expectedTurnId === undefined && frozenContent
     // A trigger comes from the frozen platform context, never from the Provider's message body.
     const message = intent.message
-    const trigger = future && !notification && message?.systemContext && !message.authorHuman &&
-      !message.authorAgentSessionId && !message.authorExternal ? readAmuxTriggerNote(message.systemContext)?.kind : undefined
+    const threadTrigger = sessionInput ? message?.declaredTrigger : undefined
+    if (threadTrigger && !frozenContent) return unconfirmed()
+    const trigger = !notification && frozenContent && message && !message.authorHuman &&
+      !message.authorAgentSessionId && !message.authorExternal
+      ? threadTrigger ?? (future && message.systemContext ? readAmuxTriggerNote(message.systemContext)?.kind : undefined)
+      : undefined
     const adoptedInput = { key, ...(notification ? { purpose: 'a2a-notification' as const } : {}), ...(trigger ? { trigger } : {}) }
     if (observation && (!notification || native.userMessageRecordId !== undefined)) {
       const originalId = native.userMessageRecordId

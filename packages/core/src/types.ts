@@ -1433,6 +1433,8 @@ export type AgentMuxAgentCreationFact = {
 
 /** Original message segments and verified authors captured before Input dispatch. */
 export type AgentPromptMessageContent = {
+  /** Trigger qualified by the original platform input owner before dispatch. */
+  declaredTrigger?: import('./amux-protocol-definition.js').AmuxTriggerKind
   /** Original Focus selection qualified by the exact input owner. */
   focusTask?: import('./focus-control.js').AgentMuxFocusTaskReference
   authorProfile?: import('./author-profile.js').AgentPreparedAuthorProfile
