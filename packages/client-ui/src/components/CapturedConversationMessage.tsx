@@ -4,7 +4,7 @@ import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { AgentTimelineItem } from '@agentmux/core'
 import { ConversationMessage, type ConversationMessageProps } from './ConversationMessage.js'
 import { conversationA2ANotificationId, conversationItemRef } from '@agentmux/core/conversation'
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { conversationTimeFormatters, formatClock } from '../lib/conversation-time.js'
 import { SemanticIcon } from '../theme/icons.js'
@@ -13,6 +13,7 @@ import { ConversationSendReceipt, ConversationSubmissionFacts, ConversationSubmi
 import { useClientUiPlatform } from '../platform.js'
 import { conversationSendReceiptState, resolveConversationShowSendReceipts } from '../lib/conversation-send-receipts.js'
 import { conversationInputTextBoundary } from '../lib/conversation-input-source.js'
+import { ConversationReplyObservationPosition } from './ConversationReplyObservationRows.js'
 export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detailsOnlyMetadata' | 'sourceLabelsInDetails' | 'showInputSource' | 'nativeResourceRecord' | 'readHistoryResource'> & {
   expandedContent: boolean
   inputReadPending: boolean
@@ -75,6 +76,7 @@ export function CapturedConversationMessage({ item, record, inputReadPending = f
 }
 
 function ReplyObservation({ item, active, reveal, children, sources, sourceLabelsInDetails }: { item: AgentTimelineItem; active: boolean; reveal: boolean; children: ReactNode; sources?: import('../lib/conversation-sources.js').ConversationSources | undefined; sourceLabelsInDetails?: boolean | undefined }) {
+  const position = useContext(ConversationReplyObservationPosition)
   const [choice, setChoice] = useState<boolean>()
   const [readOnce, setReadOnce] = useState(false)
   const [, selectionChanged] = useState(0)
@@ -96,18 +98,19 @@ function ReplyObservation({ item, active, reveal, children, sources, sourceLabel
   }, [selected, document])
   const heldPreview = useRef({ text: '', hasOriginal: false })
   const preview = useMemo(() => active ? {
-    text: conversationReplyPreview(item.content ?? ''), hasOriginal: /\S/u.test(item.content ?? '')
-  } : heldPreview.current, [active, item.content])
+    text: position ? '' : conversationReplyPreview(item.content ?? ''), hasOriginal: /\S/u.test(item.content ?? '')
+  } : heldPreview.current, [active, item.content, position])
   useEffect(() => { if (active) heldPreview.current = preview }, [active, preview])
   return <div className="conversation-reply-observation" data-captured-reply-observation={item.id} tabIndex={-1}
     data-message-source-key={conversationMessageSourceKey(item.agentSessionId, { kind: 'captured', recordId: item.id })}>
     <div className="conversation-reply-observation__controls">
       <button type="button" className="conversation-reply-observation__toggle" aria-expanded={expanded} aria-controls={bodyId}
-        aria-label={expanded ? '收起采集内容' : '展开采集内容'} onClick={() => { setChoice(!expanded); if (!expanded) setReadOnce(true) }}>
+        aria-label={position ? `${expanded ? '收起' : '展开'}第 ${position} 条快照` : expanded ? '收起采集内容' : '展开采集内容'} onClick={() => { setChoice(!expanded); if (!expanded) setReadOnce(true) }}>
         <span className="conversation-reply-observation__node"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /></span>
-        <ConversationSourceLabels sources={sourceLabelsInDetails && sources?.main ? { ...sources.main, labels: [] } : sources?.main} observation={sources?.collectedReply ?? COLLECTED_REPLY_TITLE} />
+        {position ? <span>原记录 {position}</span>
+          : <ConversationSourceLabels sources={sourceLabelsInDetails && sources?.main ? { ...sources.main, labels: [] } : sources?.main} observation={sources?.collectedReply ?? COLLECTED_REPLY_TITLE} />}
         <time>{formatClock(item.createdAt)}</time>
-        {!expanded && preview.text ? <span className="conversation-reply-observation__preview">{preview.text}</span> : null}
+        {!position && !expanded && preview.text ? <span className="conversation-reply-observation__preview">{preview.text}</span> : null}
         {!expanded && preview.hasOriginal ? <span className="conversation-reply-observation__expand">展开原文</span> : null}
       </button>
       {!expanded && item.status !== 'complete' ? <span role="status" data-status={item.status}>{item.status === 'failed' ? '记录失败' : '记录中'}</span> : null}

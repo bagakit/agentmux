@@ -11,6 +11,7 @@ import { RecordedStepsCard as WorkflowCard, RecordedToolRow as WorkflowToolRow, 
 import { ConversationMetricsDetails, ConversationMetricsInline, conversationMetricsLabel } from './ConversationMetrics.js'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { recordedProcessFailure } from '../lib/conversation-process-members.js'
+import { ConversationReplyObservationRows } from './ConversationReplyObservationRows.js'
 
 function recordedStatus(item: Pick<AgentSessionHistoryItem, 'collaboration' | 'turnOutcome'>): WorkflowObservationStatus | undefined {
   const collaboration = item.collaboration
@@ -55,7 +56,7 @@ function groupRecordTime(records: ConversationProcessProps['records']): Workflow
 }
 
 /** Read-only observations over Core records. A native reference is never a Desktop Session. */
-export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
+export function NativeProcessObservation({ id, group, indexMember, hideGroupSummary, controls, records: sourceRecords, entries, renderRecord, metrics, disclosure, initiallyExpanded, isRecordVisible, locatedRecordId, compact = false, actions, renderSummary }: ConversationProcessProps & { compact?: boolean; actions?: ReactNode; renderSummary?: (observation: RecordedProcessObservation) => ReactNode }) {
   const processId = useId()
   const [localExpanded, setExpanded] = useState(initiallyExpanded ?? !compact)
   const expanded = disclosure?.expanded ?? localExpanded
@@ -125,12 +126,14 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
     </p> : null}>
     {metrics ? <div className="native-process-observation__metrics" hidden={!expanded}><ConversationMetricsDetails observation={metrics} /></div> : null}
     {controls}
-    {layout.map(entry => {
+    <ConversationReplyObservationRows entries={entries} recordFor={entry => entry.kind === 'record' ? entry.record : undefined}
+      isRecordVisible={isRecordVisible} locatedRecordId={locatedRecordId} renderEntry={entry => {
       if (entry.kind === 'boundary') return <div key="history-boundary">{entry.content}</div>
       if (entry.kind === 'anchor') return <div key={JSON.stringify(['anchor', entry.key])}>{entry.content}</div>
       const record = entry.record, key = conversationPresentationKey(record)
       const visible = isRecordVisible?.(record) !== false
       if (conversationProcessPeer(record)) return <div key={key} hidden={!visible} inert={!visible}>{renderRecord(record)}</div>
+      if (!expanded && !readOnce) return null
       const item = record.original.kind === 'native' ? record.original.item : undefined
       const members = grouped.get(key), common = members && shared.get(members)
       const bodyId = `${processId}-${encodeURIComponent(key)}`
@@ -144,7 +147,7 @@ export function NativeProcessObservation({ id, group, indexMember, hideGroupSumm
           {...(stepDisclosure ? { onExpandedChange: (open: boolean) => stepDisclosure.onStepExpandedChange(key, open) } : {})}
           {...(stepDisclosure?.stepGroup ? { stepGroup: stepDisclosure.stepGroup } : {})}>{body}</NativeProcessStep>)
         : renderRecord(record, undefined, stepDisclosure)}</div>
-    })}
+    }} />
   </WorkflowCard>{items.flatMap(item => [item.metricsDiagnostic, item.turnOutcomeDiagnostic].flatMap((diagnostic, index) => diagnostic
     ? [<p key={JSON.stringify([item.id, index])} className="conversation-metrics__notice" role="status">{diagnostic.message}</p>] : []))}{renderSummary?.(observation)}</div>
 }

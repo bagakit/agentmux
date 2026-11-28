@@ -302,6 +302,8 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 .conversation-reply-observation__toggle { display: flex; flex: 1; align-items: center; gap: var(--sp-3); min-width: 0; min-height: 28px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .conversation-reply-observation__node { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; }
 .conversation-reply-observation__toggle > :is(time, .conversation-source-labels) { flex-shrink: 0; }
+[data-conversation-reply-snapshot-summary] { flex: 0 1 auto; }
+[data-conversation-snapshot-original] { margin-inline-start: var(--sp-3); }
 .conversation-reply-observation__toggle .conversation-source-labels { flex-wrap: nowrap; }
 .conversation-reply-observation__toggle time { font-variant-numeric: tabular-nums; }
 .conversation-reply-observation__expand { flex-shrink: 0; margin-inline-start: auto; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
