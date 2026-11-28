@@ -64,19 +64,36 @@ it('Survey and Mote use original surface and floating owners; navigation does no
   expect(useNotebookLibrary.getState().state).toBe(library)
 })
 
-it('Notes leaves a retained webpage selection and opens actual original NotebookHome at 随手记 with existing pages intact', async () => {
+it('Open Recall preserves the selected page and workface even while its saved notebook is unconfirmed', async () => {
+  const selection = { zoneId: 'reading-zone', selection: [{ tabId: 'reading-tab', regionId: 'note-region' }], active: { tabId: 'reading-tab', regionId: 'note-region' } }
+  useAppStore.setState({ recallZoneSelection: selection })
+  const writes = vi.spyOn(api.config, 'save')
+  await dom.render(<SettingsPanel onClose={() => {}} initialSection="notes" />)
+  await openSettingsDestination(dom.container, 'notes')
+  expect(useAppStore.getState()).toMatchObject({ mainSurface: 'recall', recallNotebookId: 'research', recallNoteId: 'research-page' })
+  expect(useAppStore.getState().recallZoneSelection).toBe(selection)
+  useAppStore.setState({ mainSurface: 'workbench', recallNotebookId: 'unconfirmed' })
+  await openSettingsDestination(dom.container, 'notes')
+  expect(useAppStore.getState()).toMatchObject({ mainSurface: 'recall', recallNotebookId: 'unconfirmed', recallNoteId: 'research-page' })
+  expect(useAppStore.getState().recallZoneSelection).toBe(selection)
+  expect(writes).not.toHaveBeenCalled()
+})
+
+it('With no selection the Recall surface opens the original 随手记 with existing pages intact', async () => {
+  useAppStore.setState({ recallNotebookId: null, recallNoteId: null, recallZoneSelection: null })
   const initial = useAppStore.getState(), library = useNotebookLibrary.getState().state, close = vi.fn()
   const writes = vi.spyOn(api.notebooks, 'apply')
   await dom.render(<SettingsPanel onClose={close} initialSection="notes" />)
   await openSettingsDestination(dom.container, 'notes')
   const current = useAppStore.getState()
   expect(current.mainSurface).toBe('recall')
-  expect(current.recallNotebookId).toBe(DEFAULT_NOTEBOOK_ID)
+  expect(current.recallNotebookId).toBeNull()
   expect(current.recallNoteId).toBeNull()
   expect(current.surveyZoneSelection).toBe(initial.surveyZoneSelection)
   expect(current.recallZoneSelection).toBeNull()
   expect(close).toHaveBeenCalledOnce()
   await dom.render(<GlobalRecallSurface catalog={null} projection={null} selection={current.recallZoneSelection} />)
+  expect(useAppStore.getState().recallNotebookId).toBe(DEFAULT_NOTEBOOK_ID)
   expect(dom.container.querySelector('.survey-notebook-home')).not.toBeNull()
   expect(dom.container.textContent).toContain('随手记')
   expect(dom.container.textContent).toContain('Saved from research')
