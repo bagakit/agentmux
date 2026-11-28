@@ -37,6 +37,7 @@ import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { useAgentConnectorMenu } from '../lib/use-agent-connector-menu'
 import { useAgentPromotion } from '../lib/use-agent-promotion'
 import { requestWorkbenchReferenceClose } from '../lib/workbench-close-request'
+import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { focusSourceObservationLabel } from '../lib/focus-source-model'
 
 const ThemeActionEditIcon = semanticIconComponent('action.edit')
@@ -193,6 +194,14 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
       try { requireFocusAgentMenuLocation(useAppStore.getState(), context, location.reference!); await copyTextToClipboard(text, error => useAppStore.getState().reportError(error)) }
       catch (error) { useAppStore.getState().reportError(error) }
     } }).entries) : []
+  function closeWorkface(reference: WorkbenchProjectionSelection) {
+    try {
+      const surface = useAppStore.getState().tabs[reference.tabId]?.regions[reference.regionId]
+      if (surface?.kind !== 'agent' || surface.sessionId !== context.id) throw Error('This Agent workface changed. Choose its current exact position before closing.')
+      actionOwnsFocus.current = true
+      requestWorkbenchReferenceClose(reference)
+    } catch (error) { useAppStore.getState().reportError(error) }
+  }
   return <><ContextMenu.Root modal={false} open={open} onOpenChange={open => { if (open) actionOwnsFocus.current = false; connector.onOpen(open); onOpenChange(open) }}>
     <ContextMenu.Trigger asChild onContextMenu={event => { origin.current = event.currentTarget }} onKeyDown={event => {
       if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return
@@ -225,21 +234,14 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
             onTakeOver={session ? () => openTakeover() : undefined}
             deriveControl={session?.control} onDerived={session ? action => openTakeover(action) : undefined}
             onCustomize={settings ? () => { actionOwnsFocus.current = true; settings.open('derived-actions') } : undefined}
-            nativeSourceDetails={nativeSource.details} nativeSourceCheck={nativeSource.checkAction}
+            nativeSourceDetails={nativeSource.details} nativeSourceCheck={nativeSource.checkAction} nativeSourceRecoveryLabel={nativeSource.recoveryLabel}
             onRefreshObservation={session ? refreshObservation : undefined} refreshing={refreshing}
             onRestart={() => { actionOwnsFocus.current = true; onRestoreFocus(); restart.requestRestart(context, context.name, origin.current) }}
             onStop={() => { actionOwnsFocus.current = true; onRestoreFocus(); stop.requestStop(context, context.name, origin.current) }}
-            onCloseWorkface={location?.reference ? () => {
-              try {
-                const state = useAppStore.getState(), reference = location.reference!
-                const surface = state.tabs[reference.tabId]?.regions[reference.regionId]
-                if (surface?.kind !== 'agent' || surface.sessionId !== context.id) throw Error('This Agent workface changed. Choose its current exact position before closing.')
-                actionOwnsFocus.current = true
-                requestWorkbenchReferenceClose(reference)
-              } catch (error) { useAppStore.getState().reportError(error) }
-            } : undefined}
             extensions={{ controls: forkAt.actionAt(forkOrigin, undefined, null, openFork),
-              forkAction: action => forkAt.actionAt(forkOrigin, { id: action.id, label: action.label, instruction: action.instruction }, null, openFork), workface: location ? <FocusAgentWorkspaceMenu target={context} references={location.references} issue={location.issue} /> : null,
+              forkAction: action => forkAt.actionAt(forkOrigin, { id: action.id, label: action.label, instruction: action.instruction }, null, openFork),
+              workface: location && (location.references.length > 0 || location.issue)
+                ? <FocusAgentWorkspaceMenu target={context} references={location.references} issue={location.issue} onClose={closeWorkface} /> : null,
               connections: connector.group ? <RegionMenuEntryView entry={{ kind: 'connector-group', group: connector.group }} index={0} nested
                 Item={ContextMenu.Item} Group={ContextMenu.Group} Label={ContextMenu.Label} Separator={ContextMenu.Separator}
                 Sub={ContextMenu.Sub} SubTrigger={ContextMenu.SubTrigger} SubContent={ContextMenu.SubContent} Portal={ContextMenu.Portal} /> : null,
@@ -261,6 +263,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
 /** The common menu body consumes source-qualified capabilities; no local Session lookup. */
 function SourceFocusContextMenu({ context, children, open, onOpenChange, onRename, onRestoreFocus, pinGroup, onUnpin }: Parameters<typeof LocalFocusContextMenu>[0]) {
   const access = context.access!, active = useWorkbenchPresentationActive()
+  const observationIssue = access.observation !== 'current' || Boolean(access.issue)
   const pinKeys = open && pinGroup ? focusAgentPinKeys(context, pinGroup.runtimeByHost) : undefined
   const [reading, setReading] = useState(false)
   const trigger = useRef<HTMLElement | null>(null), actionOwnsFocus = useRef(false)
@@ -287,12 +290,12 @@ function SourceFocusContextMenu({ context, children, open, onOpenChange, onRenam
             } }]} Item={ContextMenu.Item} Group={ContextMenu.Group} Label={ContextMenu.Label} />}
           onHistory={access.conversationPort && access.conversationReference ? () => setReading(true) : undefined}
           onRefreshObservation={access.refresh}
-          refreshPlacement="primary"
+          refreshPlacement={observationIssue ? 'primary' : 'details'}
           onCloseWorkface={access.close ? () => { actionOwnsFocus.current = true; access.close?.() } : undefined}
           extensions={{ workface: <ContextMenu.Item className="tab-context-menu__item" onSelect={() => access.open()}>View in Space</ContextMenu.Item>,
             identityActions: <>{access.rename && access.nameRevision !== undefined ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => { actionOwnsFocus.current = true; onRename() }}><ThemeActionEditIcon size={14} /><span>Rename Agent</span></ContextMenu.Item> : null}
               {pinKeys?.[0] && pinGroup ? <FocusAgentPinItem group={pinGroup} pinKeys={pinKeys} onUnpin={onUnpin} /> : null}</>,
-            observation: access.observation !== 'current' || access.issue ? <ContextMenu.Label className="agent-region-menu__notice">
+            observation: observationIssue ? <ContextMenu.Label className="agent-region-menu__notice" role="status">
               <InformationIcon size={14} /><span>{focusSourceObservationLabel(access.observation)}</span>
             </ContextMenu.Label> : undefined,
             details: <ContextMenu.Label className="agent-region-menu__context agent-region-menu__diagnostic">
