@@ -6,7 +6,6 @@ import { inputImageMatches } from './agent-input-resource.js'
 import { fileUploadRevision } from './public-rpc-files.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { parseAgentMuxMessagePrefix } from './agent-message-render.js'
-import { agentPromptLogicalInputId } from './agent-prompt-condition.js'
 import { readAmuxTriggerNote } from './amux-protocol-definition.js'
 import type { ConversationRef } from './conversation.js'
 import type { ConversationNativeInputImage } from './conversation-stream.js'
@@ -28,8 +27,11 @@ function sameInputImages(message: AgentPromptMessageContent | undefined, actual:
 }
 
 /** Original claim lookup only. Reading cannot settle, dispatch or rewrite an input. */
+type ReadTextMessageClaim = (messageId: string, wire: string) => Promise<AgentPromptSubmissionRecord | null>
+
 export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, ref: ConversationRef, source: AgentSessionHistorySource,
-  readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal): Promise<AgentSessionHistoryItem> {
+  readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal,
+  readTextClaim?: ReadTextMessageClaim): Promise<AgentSessionHistoryItem> {
   const native = item.conversation?.nativeInput
   const { adoptedInput: _untrusted, ...conversation } = item.conversation ?? {}
   if (native?.textMessage) delete conversation.nativeInput
@@ -37,25 +39,30 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
   const original = item.conversation ? { ...item, conversation } : item
   const text = item.kind === 'user-message' && item.contentParts[0]?.kind === 'text' ? item.contentParts[0].text : undefined
-  const frame = text?.startsWith('<amux input-ref=') ? parseAgentMuxMessagePrefix(text) : undefined
-  if (frame?.inputReference && frame.declaredHumanMessageId !== undefined) {
-    const key = nativeInputCorrelationKey(frame.inputReference)
-    if (!key || key.kind !== 'prompt' || key.agentSessionId !== ref.agentSessionId || agentPromptLogicalInputId(key) !== frame.declaredHumanMessageId || !ref.hostId) return original
+  const frame = readTextClaim && text?.startsWith('<amux>\n<msg ') ? parseAgentMuxMessagePrefix(text) : undefined
+  const messageId = frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : undefined
+  if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim && frame?.kind === 'content') {
     let claim: AgentPromptSubmissionRecord | null
-    try { claim = await readClaim(key) }
+    try { claim = await readTextClaim(messageId, text) }
     catch { signal?.throwIfAborted(); claim = null }
     signal?.throwIfAborted()
-    const admission = claim?.admission, intent = admission?.intent
-    const adopted = claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId &&
-      isDeepStrictEqual(admission?.inputKey, key) && !admission?.notApplied &&
+    const admission = claim?.admission, intent = admission?.intent, key = admission?.inputKey
+    const message = intent?.message
+    const authorMatches = frame.declaredHumanMessageId !== undefined
+      ? message?.authorHuman === true && message.authorAgentSessionId === undefined && message.authorExternal === undefined
+      : key?.kind === 'message' && key.messageId === messageId && typeof message?.authorAgentSessionId === 'string' &&
+        message.authorAgentSessionId === frame.declaredAgentSessionId && message.authorHuman === undefined && message.authorExternal === undefined
+    const adopted = key && key.agentSessionId === ref.agentSessionId &&
+      claim?.agentSessionId === ref.agentSessionId && claim.run.runId === key.expectedRun.runId && !admission?.notApplied &&
       (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&
-      intent?.message?.authorHuman === true && intent.prompt === text && isDeepStrictEqual(intent.textInputSource, source)
+      authorMatches && intent?.messageId === messageId && intent.prompt === text && isDeepStrictEqual(intent.textInputSource, source)
     const recordedImages = native?.images ?? []
     if (adopted && item.contentParts.length === 1 + recordedImages.length &&
         item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
-        sameInputImages(intent.message, recordedImages, key, ref.hostId)) {
+        sameInputImages(message, recordedImages, key, ref.hostId)) {
       return { ...original, conversation: { ...conversation,
-        nativeInput: { source, semanticItemId: item.id, clientCorrelation: frame.inputReference, textMessage: true }, adoptedInput: { key } } }
+        nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
+          ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key } } }
     }
     // Edited or unrelated text cannot borrow an earlier admission.
     if (intent?.textInputSource && !native?.images?.length) {
@@ -154,13 +161,22 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
 
 /** One bounded page; repeated canonical candidates query their exact original claim once. */
 export async function confirmNativeInputAdoptions(items: readonly AgentSessionHistoryItem[], ref: ConversationRef, source: AgentSessionHistorySource,
-  readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal): Promise<AgentSessionHistoryItem[]> {
+  readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal,
+  readTextClaim?: ReadTextMessageClaim): Promise<AgentSessionHistoryItem[]> {
   const claims = new Map<string, Promise<AgentPromptSubmissionRecord | null>>()
+  const textClaims = new Map<string, Map<string, Promise<AgentPromptSubmissionRecord | null>>>()
+  const readTextOnce: ReadTextMessageClaim | undefined = readTextClaim && ((id, wire) => {
+    let inputs = textClaims.get(id)
+    if (!inputs) textClaims.set(id, inputs = new Map())
+    let reading = inputs.get(wire)
+    if (!reading) inputs.set(wire, reading = readTextClaim(id, wire))
+    return reading
+  })
   return await Promise.all(items.map(item => confirmNativeInputAdoption(item, ref, source, key => {
     const id = JSON.stringify(key); let reading = claims.get(id)
     if (!reading) { reading = readClaim(key); claims.set(id, reading) }
     return reading
-  }, signal)))
+  }, signal, readTextOnce)))
 }
 
 /** Read adoption for the frozen Native source, including after a Run change. */
@@ -196,7 +212,7 @@ export async function inspectOriginalNativeAdoption(record: AgentPromptSubmissio
   if (!item || item.contentParts[0]?.kind !== 'text' || item.contentParts[0].text !== claim.intent.prompt ||
     !item.conversation?.nativeInput?.images?.length && item.contentParts.length !== 1) return { state: 'unconfirmed' }
   const checked = await confirmNativeInputAdoption(item, { hostId, agentSessionId }, source, async key =>
-    isDeepStrictEqual(key, inputKey) ? record : null, signal)
+    isDeepStrictEqual(key, inputKey) ? record : null, signal, async messageId => claim.intent?.messageId === messageId ? record : null)
   if (!checked.conversation?.adoptedInput) return { state: 'unconfirmed' }
   const recordId = checked.conversation.nativeInput?.userMessageRecordId ?? item.id
   return { state: 'observed', recordId, ...(item.turnId ? { turnId: item.turnId } : {}) }

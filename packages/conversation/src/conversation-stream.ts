@@ -18,14 +18,14 @@ export type ConversationInvocationRef = ConversationRef & ConversationInvocation
 export type ConversationNativeInputImage = { mimeType: string; byteLength: number; revision: string }
 /** A queue-consumer identity proves adoption only; it is never a native turn identity. */
 export type ConversationNativeInputTarget =
-  | { turnId: string; queuedSubmissionId?: never; textMessage?: never }
-  | { queuedSubmissionId: string; turnId?: never; textMessage?: never }
-  | { textMessage: true; turnId?: never; queuedSubmissionId?: never }
+  | { turnId: string; clientCorrelation: string; queuedSubmissionId?: never; textMessage?: never }
+  | { queuedSubmissionId: string; clientCorrelation: string; turnId?: never; textMessage?: never }
+  | { textMessage: true; messageId: string; clientCorrelation?: never; turnId?: never; queuedSubmissionId?: never }
 /** Produced at the original Provider/Core normalization boundary, never decoded from an opaque item ID. */
 export type ConversationRecordProvenance = {
   sameEvent?: ConversationItemRef
   /** Canonical Provider item identity; physical recordId remains independent. */
-  nativeInput?: { source: AgentSessionHistorySource; semanticItemId: string; clientCorrelation: string
+  nativeInput?: { source: AgentSessionHistorySource; semanticItemId: string
     /** Physical user-message record identified by this Provider's typed observation. */
     userMessageRecordId?: string
     images?: readonly ConversationNativeInputImage[] } & ConversationNativeInputTarget
@@ -83,7 +83,7 @@ export type ConversationInputRecord = Pick<ConversationSourceRecord, 'id' | 'ref
     | { kind: 'captured'; item: Pick<ConversationCapturedItem, 'kind' | 'source' | 'inputRef' | 'a2aNotificationId' | 'conversation'> }
 }
 /** Bounded original-reading witnesses, not a claim of whole-Session uniqueness. No bodies or write authority. */
-export type ConversationInputWitness = { record: ConversationItemRef; recordRevision: string; semanticItemId: string; clientCorrelation: string; key?: AgentPromptInputKey } & ConversationNativeInputTarget
+export type ConversationInputWitness = { record: ConversationItemRef; recordRevision: string; semanticItemId: string; key?: AgentPromptInputKey } & ConversationNativeInputTarget
 export type ConversationInputAdoptionContext = { unconfirmed?: true; witnesses: readonly ConversationInputWitness[] }
 /** Internal aggregation keeps each event’s uncertainty on its original input keys. */
 export type ConversationInputAdoptionEvidence = ConversationInputAdoptionContext & { unconfirmedKeys?: ReadonlySet<string> }
@@ -382,26 +382,28 @@ export const conversationInputWitnessGroup = (fact: ConversationInputWitness): s
   const source = fact.record.source
   return JSON.stringify([fact.record.hostId, fact.record.agentSessionId, source.kind === 'native' ? source.providerId : null,
     source.kind === 'native' ? source.nativeSessionId : null,
-    fact.textMessage ? ['text'] : fact.queuedSubmissionId === undefined ? ['turn', fact.turnId] : ['queued', fact.queuedSubmissionId], fact.clientCorrelation])
+    fact.textMessage ? ['text', fact.messageId] : fact.queuedSubmissionId === undefined
+      ? ['turn', fact.turnId, fact.clientCorrelation] : ['queued', fact.queuedSubmissionId]])
 }
 export function conversationNativeInputWitness(record: ConversationInputRecord): ConversationInputWitness | undefined {
   if (record.original.kind !== 'native' || record.reference?.source.kind !== 'native') return undefined
   const fact = record.original.item.conversation?.nativeInput, adopted = record.original.item.conversation?.adoptedInput
   // A branded canonical candidate supplies no input key or adoption authority.
   // Only an exact qualified witness can relate its complete token/source/target to a key.
-  const target = fact && (fact.textMessage ? (record.original.item.kind === 'user-message' && fact.semanticItemId === record.reference.source.recordId
-    ? { textMessage: true as const } : undefined) : fact.queuedSubmissionId === undefined
+  const target: ConversationNativeInputTarget | undefined = fact && (fact.textMessage
+    ? (adopted && record.original.item.kind === 'user-message' && fact.semanticItemId === record.reference.source.recordId
+      ? { textMessage: true, messageId: fact.messageId } : undefined)
+    : !fact.clientCorrelation.startsWith('amux-input-v1.') || fact.clientCorrelation.length > 8192 ? undefined : fact.queuedSubmissionId === undefined
     ? (record.original.item.kind === 'user-message' || record.original.item.kind === 'activity' && fact.semanticItemId === record.reference.source.recordId &&
       (!adopted || adopted.purpose === 'a2a-notification' && !record.original.item.conversation?.sameEvent ||
         fact.userMessageRecordId !== undefined && conversationSameEventTarget(record, fact.source)?.source.recordId === fact.userMessageRecordId)) &&
       record.original.item.turnId === fact.turnId && typeof fact.turnId === 'string'
-      ? { turnId: fact.turnId } : undefined
+      ? { turnId: fact.turnId, clientCorrelation: fact.clientCorrelation } : undefined
     : fact.turnId === undefined && record.original.item.turnId === undefined && fact.queuedSubmissionId === fact.clientCorrelation
-      ? { queuedSubmissionId: fact.queuedSubmissionId } : undefined)
-  return fact && fact.clientCorrelation.startsWith('amux-input-v1.') && fact.clientCorrelation.length <= 8192 &&
-    target && (!adopted || conversationInputKey(record)) && sameSource(fact.source, record.reference.source)
+      ? { queuedSubmissionId: fact.queuedSubmissionId, clientCorrelation: fact.clientCorrelation } : undefined)
+  return fact && target && (!adopted || conversationInputKey(record)) && sameSource(fact.source, record.reference.source)
     ? { record: record.reference, recordRevision: record.revision, semanticItemId: fact.semanticItemId, ...target,
-      clientCorrelation: fact.clientCorrelation, ...(adopted ? { key: adopted.key } : {}) } : undefined
+      ...(adopted ? { key: adopted.key } : {}) } : undefined
 }
 /** Merge wire contexts without promoting one event's unknown input into a whole-window failure. */
 export function mergeConversationInputAdoptionContexts(groups: readonly { records: readonly ConversationInputRecord[]; context?: ConversationInputAdoptionContext | undefined }[]): ConversationInputAdoptionEvidence {

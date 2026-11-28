@@ -14,7 +14,8 @@ export { validateAgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { parseMessageReplySelector, type AgentMuxMessageQuery, type AgentMuxMessagePage, type AgentMuxMessageMetadata } from './agent-message-query.js'
 import { isDeepStrictEqual } from 'node:util'
-import { deriveObjectId, mintObjectId } from './object-id.js'
+import { mintObjectId } from './object-id.js'
+import { issueMessageId } from './agent-message-identity.js'
 import { chmod, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
@@ -1975,7 +1976,7 @@ export class DurableAgentMuxMessageQueue {
 
   private issueMessageId(operationId: string): string {
     const incarnation = this.db.prepare('SELECT incarnation FROM metadata').get()!.incarnation
-    return deriveObjectId('agentmux-message', JSON.stringify([incarnation, operationId]))
+    return issueMessageId(String(incarnation), operationId)
   }
 
   /** Freeze the namespace for a new outbound ID and resolve any previously retained original. */

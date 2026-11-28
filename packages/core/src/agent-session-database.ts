@@ -115,6 +115,11 @@ export const scheduledOccurrenceIndexSchema = `CREATE INDEX IF NOT EXISTS schedu
 export const promptAdmissionSchema = `CREATE TABLE IF NOT EXISTS prompt_admissions (
   session_id TEXT NOT NULL, run_id TEXT NOT NULL, record_id TEXT NOT NULL,
   json TEXT NOT NULL, PRIMARY KEY(session_id, run_id, record_id));`
+/** Only locations of newly recorded MID-bearing inputs. The admission still owns the original bytes. */
+export const promptMessageLocationSchema = `CREATE TABLE IF NOT EXISTS prompt_message_locations (
+  session_id TEXT NOT NULL, message_id TEXT NOT NULL, run_id TEXT NOT NULL, record_id TEXT NOT NULL,
+  PRIMARY KEY(session_id, message_id, run_id, record_id)
+) WITHOUT ROWID;`
 export const retiredCreationIndexSchema = `CREATE INDEX IF NOT EXISTS retired_creation_operation
   ON retired_sessions(json_extract(json,'$.history.creation.createOperationId'));`
 /** Two current Sessions can never claim one terminal prompt operation; SQLite enforces it per row. */
@@ -141,6 +146,7 @@ const schema = `
   CREATE TABLE native_bindings (native_key TEXT PRIMARY KEY, session_id TEXT NOT NULL);
   CREATE INDEX session_natives ON native_bindings(session_id);
   ${promptAdmissionSchema}
+  ${promptMessageLocationSchema}
   ${scheduledOccurrenceIndexSchema}
   ${closedCreationSchema}
   ${startupObservationHistorySchema}

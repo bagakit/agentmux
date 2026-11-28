@@ -1274,6 +1274,8 @@ export type AgentMuxAgentSession = {
       run: AgentMuxRunRef
       ownerInstanceId: string
       prompt: string
+      /** Stable original message identity, independent of the physical attempt. */
+      messageId?: string
       /** Original saved source of an AMUX text message, independent of dispatch transport. */
       textInputSource?: AgentSessionHistorySource
       plan: AgentPromptInputPlan | AgentNativePromptInputPlan | AgentLaunchPromptInputPlan

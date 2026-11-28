@@ -49,7 +49,7 @@ import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
-import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
+import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
   type SessionRuntimeAddress } from './agent-session-database.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
@@ -395,6 +395,7 @@ export type AgentMuxAgentSessionStore = {
   readContinuityControlReceipt(agentSessionId: string, operationId: string): Promise<ContinuityControlStoredResult | null>
   /** Exact original claim; history is never loaded into ordinary Session metadata. */
   readPromptAdmission(agentSessionId: string, run: AgentMuxRunRef, submissionId: string): Promise<AgentPromptSubmissionRecord | null>
+  readPromptMessageClaim(query: PromptMessageClaimQuery, signal?: AbortSignal): Promise<AgentPromptSubmissionRecord | null>
   /** Exact committed evidence; never read an absent claim from a rescued projection. */
   supersededScheduledInputWasUnclaimed(source: ScheduledInputRecoverySource, signal?: AbortSignal): Promise<boolean>
   /** Read a selected original schedule window without settling or writing any input. */
@@ -2116,6 +2117,19 @@ type MemoryCapturedHistory = { stream: AgentCapturedTimelinePage['stream'];
   heads: Map<string, Extract<AgentCapturedTimelinePage['records'][number], { item: AgentTimelineItem }>>;
   versions: AgentCapturedTimelinePage['records']; retirementAfterSequence?: number }
 
+type PromptMessageClaimQuery = { agentSessionId: string; messageId: string; wire: string; source: import('./types.js').AgentSessionHistorySource }
+
+function originalPromptMessageId(record: AgentPromptSubmissionRecord): string | undefined {
+  return record.admission?.intent?.messageId
+}
+
+function matchesPromptMessageClaim(value: AgentPromptSubmissionRecord, query: PromptMessageClaimQuery): boolean {
+  const admission = value.admission, intent = admission?.intent
+  return value.agentSessionId === query.agentSessionId && intent?.messageId === query.messageId &&
+    intent.prompt === query.wire && isDeepStrictEqual(intent.textInputSource, query.source) &&
+    !admission?.notApplied && (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied')
+}
+
 export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStore {
   async readInputEpoch(): Promise<string | undefined> { return undefined }
 
@@ -2186,6 +2200,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   private readonly promptSubmissions = new Set<string>()
   private readonly sessions = new Map<string, AgentMuxStoredAgentSession>()
   private readonly promptAdmissions = new Map<string, Map<string, AgentPromptSubmissionRecord>>()
+  private readonly promptMessageLocations = new Map<string, Map<string, Set<string>>>()
   private readonly reservations = new Map<string, AgentMuxLifecycleReservation>()
   private retiredRuns: AgentMuxRunRef[] = []
   private retiredAgentSessions: AgentMuxRetiredAgentSession[] = []
@@ -2203,7 +2218,16 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
   private saveMemoryPromptAdmission(value: AgentPromptSubmissionRecord): void {
     let records = this.promptAdmissions.get(value.agentSessionId)
     if (!records) this.promptAdmissions.set(value.agentSessionId, records = new Map())
-    records.set(this.promptRecordKey(value), value)
+    const key = this.promptRecordKey(value)
+    records.set(key, value)
+    const messageId = originalPromptMessageId(value)
+    if (messageId !== undefined) {
+      let messages = this.promptMessageLocations.get(value.agentSessionId)
+      if (!messages) this.promptMessageLocations.set(value.agentSessionId, messages = new Map())
+      const locations = messages.get(messageId) ?? new Set<string>()
+      locations.add(key)
+      messages.set(messageId, locations)
+    }
   }
   /** All metadata, complete and lifecycle writes pass here before moving/removing latest. */
   private setSession(id: string, next: AgentMuxStoredAgentSession | null): void {
@@ -2231,6 +2255,20 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
 
   async readPromptAdmission(agentSessionId: string, run: AgentMuxRunRef, submissionId: string): Promise<AgentPromptSubmissionRecord | null> {
     return structuredClone(this.promptAdmission(agentSessionId, run, submissionId))
+  }
+
+  async readPromptMessageClaim(query: PromptMessageClaimQuery, signal?: AbortSignal): Promise<AgentPromptSubmissionRecord | null> {
+    signal?.throwIfAborted()
+    this.assertMemoryRecordReadable(query.agentSessionId)
+    const locations = this.promptMessageLocations.get(query.agentSessionId)?.get(query.messageId)
+    let match: AgentPromptSubmissionRecord | null = null
+    for (const key of locations ?? []) {
+      const original = this.promptAdmissions.get(query.agentSessionId)?.get(key)
+      if (!original || !matchesPromptMessageClaim(original, query)) continue
+      if (match) return null
+      match = original
+    }
+    return structuredClone(match)
   }
 
   private promptAdmission(agentSessionId: string, run: AgentMuxRunRef, submissionId: string): AgentPromptSubmissionRecord | null {
@@ -2499,6 +2537,7 @@ export class AgentMuxMemoryAgentSessionStore implements AgentMuxAgentSessionStor
     signal?.throwIfAborted()
     if (retainedHistory) this.timelines.set(expected.agentSessionId, retainedHistory)
     this.promptAdmissions.delete(expected.agentSessionId)
+    this.promptMessageLocations.delete(expected.agentSessionId)
     this.inputConversationCuts.delete(expected.agentSessionId)
     this.retiredAgentSessions[index] = stored
     return receipt
@@ -3643,6 +3682,25 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }, undefined, true)
   }
 
+  async readPromptMessageClaim(query: PromptMessageClaimQuery, signal?: AbortSignal): Promise<AgentPromptSubmissionRecord | null> {
+    return await this.withReadDatabase(db => {
+      this.assertRecordReadable(db, query.agentSessionId)
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='prompt_message_locations'").get()) return null
+      const rows = db.prepare(`SELECT admission.json FROM prompt_message_locations location
+        JOIN prompt_admissions admission USING(session_id, run_id, record_id)
+        WHERE location.session_id=? AND location.message_id=?
+          AND json_extract(admission.json, '$.admission.intent.prompt')=?
+          AND json_extract(admission.json, '$.admission.intent.textInputSource.providerId')=?
+          AND json_extract(admission.json, '$.admission.intent.textInputSource.nativeSessionId')=?
+          AND json_extract(admission.json, '$.admission.notApplied') IS NOT 1
+          AND json_extract(admission.json, '$.admission.native.outcome') IS NOT 'not-applied'
+        LIMIT 2`).all(query.agentSessionId, query.messageId, query.wire, query.source.providerId, query.source.nativeSessionId)
+      if (rows.length !== 1) return null
+      const original = parsePromptSubmissionRecord(JSON.parse(String(rows[0]!.json)))
+      return matchesPromptMessageClaim(original, query) ? original : null
+    }, () => null, signal, 'observation')
+  }
+
   async supersededScheduledInputWasUnclaimed(source: ScheduledInputRecoverySource, signal?: AbortSignal): Promise<boolean> {
     const { inputKey, futureIntent } = source.reference
     const id = inputKey.agentSessionId
@@ -3929,9 +3987,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       // no count scan, cursor ledger, file action or cross-target rewrite is needed.
       for (const table of ['captured_order_seed_members', 'captured_order_seeds', 'captured_order_roots', 'captured_order_tree_nodes', 'captured_order_cuts',
         'captured_process_headers', 'captured_record_versions', 'captured_record_heads', 'captured_input_pending',
-        'captured_input_projection', 'captured_streams', 'prompt_admissions', 'future_intents', 'startup_observation_history']) {
+        'captured_input_projection', 'captured_streams', 'prompt_message_locations', 'prompt_admissions', 'future_intents', 'startup_observation_history']) {
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table)) continue
-        const key = table === 'captured_order_seed_members' ? 'epoch,first_sequence' : 'rowid'
+        const key = table === 'captured_order_seed_members' ? 'epoch,first_sequence'
+          : table === 'prompt_message_locations' ? 'message_id,run_id,record_id' : 'rowid'
         const deleted = this.db.prepare(`DELETE FROM ${table} WHERE session_id=? AND (${key}) IN
           (SELECT ${key} FROM ${table} WHERE session_id=? LIMIT 128)`).run(id, id)
         if (deleted.changes) { this.dirty = true; return }
@@ -4994,6 +5053,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const bytes = JSON.stringify(nativeResult === undefined ? stored : { ...stored, nativeResult })
     db.prepare('INSERT INTO prompt_admissions VALUES (?, ?, ?, ?) ON CONFLICT(session_id,run_id,record_id) DO UPDATE SET json=excluded.json')
       .run(value.agentSessionId, value.run.runId, promptRecordId(value), bytes)
+    const messageId = originalPromptMessageId(value)
+    if (messageId !== undefined && !original) {
+      db.exec(promptMessageLocationSchema)
+      db.prepare('INSERT INTO prompt_message_locations VALUES (?, ?, ?, ?)').run(value.agentSessionId, messageId, value.run.runId, promptRecordId(value))
+    }
   }
   private preservePromptAdmission(db: DatabaseSync, id: string): AgentMuxStoredAgentSession | null {
     const row = db.prepare('SELECT json FROM sessions WHERE id=?').get(id)

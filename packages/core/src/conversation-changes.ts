@@ -487,13 +487,16 @@ function parseCompleteConversationUnit(value: unknown, ref: ConversationRef, acc
   if (rawAdoption && (rawAdoption.unconfirmed !== undefined && rawAdoption.unconfirmed !== true || !Array.isArray(rawAdoption.witnesses))) return bad()
   const inputAdoption: import('./conversation-stream.js').ConversationInputAdoptionContext | undefined = rawAdoption ? {
     ...(rawAdoption.unconfirmed ? { unconfirmed: true as const } : {}), witnesses: (rawAdoption.witnesses as unknown[]).map(value => {
-      const w = rpcRecord(value, ['record', 'recordRevision', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'key', 'textMessage'], 'CONTROL_PROTOCOL_ERROR'), record = itemRef(w.record, ref, accepted), key = w.key === undefined ? undefined : validateAgentPromptInputKey(w.key), semanticItemId = text(w.semanticItemId), recordRevision = revision(w.recordRevision), clientCorrelation = text(w.clientCorrelation, 8192)
+      const w = rpcRecord(value, ['record', 'recordRevision', 'semanticItemId', 'turnId', 'queuedSubmissionId', 'clientCorrelation', 'key', 'textMessage', 'messageId'], 'CONTROL_PROTOCOL_ERROR'), record = itemRef(w.record, ref, accepted), key = w.key === undefined ? undefined : validateAgentPromptInputKey(w.key), semanticItemId = text(w.semanticItemId), recordRevision = revision(w.recordRevision)
       if ([w.turnId, w.queuedSubmissionId, w.textMessage].filter(value => value !== undefined).length !== 1 || w.textMessage !== undefined && w.textMessage !== true) return bad()
-      if (record.source.kind !== 'native' || key && key.agentSessionId !== ref.agentSessionId || !clientCorrelation.startsWith('amux-input-v1.')) return bad()
-      const target = w.textMessage === true ? { textMessage: true as const } : w.queuedSubmissionId === undefined
-        ? { turnId: text(w.turnId) } : { queuedSubmissionId: text(w.queuedSubmissionId, 8192) }
+      if (record.source.kind !== 'native' || key && key.agentSessionId !== ref.agentSessionId) return bad()
+      const textMessage = w.textMessage === true
+      const clientCorrelation = textMessage ? undefined : text(w.clientCorrelation, 8192)
+      if (textMessage ? w.clientCorrelation !== undefined || !key : w.messageId !== undefined || !clientCorrelation?.startsWith('amux-input-v1.')) return bad()
+      const target = clientCorrelation === undefined ? { textMessage: true as const, messageId: text(w.messageId) } : w.queuedSubmissionId === undefined
+        ? { turnId: text(w.turnId), clientCorrelation } : { queuedSubmissionId: text(w.queuedSubmissionId, 8192), clientCorrelation }
       if (target.queuedSubmissionId !== undefined && target.queuedSubmissionId !== clientCorrelation) return bad()
-      const fact = { record, recordRevision, semanticItemId, ...target, clientCorrelation, ...(key ? { key } : {}) }
+      const fact = { record, recordRevision, semanticItemId, ...target, ...(key ? { key } : {}) }
       const local = byId.get(conversationRecordId(record))
       if (local?.revision === recordRevision && !same(conversationNativeInputWitness(local), fact)) return bad('The retained input witness contradicts a local original.')
       return fact

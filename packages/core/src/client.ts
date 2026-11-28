@@ -192,8 +192,9 @@ import { advanceDelivery, type AgentThread } from './agent-message.js'
 import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { observeMessageJournal } from './agent-message-observer.js'
-import { acpPromptEndRecordId, acpPromptRequestId, createNativeInputCorrelation, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
-import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptLogicalInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
+import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
+import { promptMessageId } from './agent-message-identity.js'
+import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest, type ScheduledPromptHistoryRequest, type ScheduledPromptHistory } from './scheduled-prompt-history.js';
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { finalPromptNativeResult, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
@@ -3982,10 +3983,14 @@ export class AgentMuxClient {
       const record = normalizeSessionHistoryPage(source, { source, items: [item], nextCursor: null }, 1).items[0]!
       if (record.id !== recordId || invocation.turnId !== undefined && record.turnId !== invocation.turnId) throw new AgentMuxError('The original lookup returned another native record.', 'CONTROL_PROTOCOL_ERROR')
       const adopted = await read(confirmNativeInputAdoption(record, { hostId: binding.sourceHostId, agentSessionId }, originalSource,
-        key => this.inspectAgentPromptSubmission(key), controller.signal))
+        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, originalSource, controller.signal)))
       await this.observeNotificationAdoptions([adopted])
       return adopted
     } finally { signal?.removeEventListener('abort', cancel); lifetime.close() }
+  }
+
+  private nativeHistoryMessageClaim(agentSessionId: string, source: AgentSessionHistorySource, signal: AbortSignal) {
+    return (messageId: string, wire: string) => this.store.readPromptMessageClaim({ agentSessionId, source, messageId, wire }, signal)
   }
 
   /** A qualified original native record can settle a lost notification ACK without replaying input or consuming Inbox. */
@@ -4861,7 +4866,8 @@ export class AgentMuxClient {
       const normalized = normalizeSessionHistoryPage(source, page, limit)
       const nativeInputCoverage = page.items.length === normalized.items.length && page.items.every((item, index) =>
         isDeepStrictEqual(item.conversation?.nativeInput, normalized.items[index]?.conversation?.nativeInput))
-      const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source, key => this.inspectAgentPromptSubmission(key), controller.signal))
+      const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,
+        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal)))
       await this.observeNotificationAdoptions(items)
       // A single page/record is only an adoption candidate. Only this original
       // whole cut may settle a queued input; no extra history scan is started.
@@ -4925,7 +4931,8 @@ export class AgentMuxClient {
         ...(page.replayGroup === undefined ? {} : { replayGroup: page.replayGroup }),
         ...(nativeSnapshot?.kind === 'scope' ? { scopeEvidence: { reference: nativeSnapshot.reference } } : {}) }, ref = { hostId: 'local', agentSessionId }
       const normalized = parseNativeConversationChangesPage({ ...ref, source: page.source, items: page.items, ...(page.digests ? { digests: page.digests } : {}), ...(page.identities ? { identities: page.identities } : {}), ...(page.recoveryRange ? { recoveryRange: { from: { agentSessionId, source, cursor: page.recoveryRange.from }, through: { agentSessionId, source, cursor: page.recoveryRange.through } } } : {}), checkpoint, more: page.more }, { ...ref, checkpoint: options.checkpoint ?? checkpoint, limit })
-      const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source, key => this.inspectAgentPromptSubmission(key), controller.signal))
+      const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,
+        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal)))
       await this.observeNotificationAdoptions(items)
       const appended = normalizeSessionHistoryPage(source, { source, items, nextCursor: null, supplementalRecords: page.supplementalRecords }, limit)
       const supplementalUpdates = options.supplementalRecords && page.supplementalUpdates
@@ -4943,6 +4950,7 @@ export class AgentMuxClient {
     items: readonly AgentSessionHistoryItem[], signal: AbortSignal, assertCurrent: () => Promise<void>): Promise<void> {
     const keys = new Map<string, AgentPromptInputKey>()
     for (const item of items) {
+      if (item.conversation?.nativeInput?.textMessage) continue
       const key = item.conversation?.adoptedInput?.key
       if (key?.agentSessionId === agentSessionId) keys.set(JSON.stringify(key), key)
     }
@@ -9778,10 +9786,13 @@ export class AgentMuxClient {
       : { kind: producer, agentSessionId: session.agentSessionId, expectedRun, messageId: operationId })
     // Preserve the native syntax of slash commands and structured replies.
     const preparedBody = messageSource?.promptWire ?? waitingSource?.promptWire ?? composed.text
-    const identifiedHumanText = !retainWire && producer === 'prompt' && message.authorHuman === true && !questionReply &&
-      Boolean(content.trim()) && !content.trimStart().startsWith('/') ? createNativeInputCorrelation(inputKey) : undefined
-    const outbound = retainWire ? frozen.prompt : identifiedHumanText
-      ? renderHumanMessage(agentPromptLogicalInputId(inputKey), preparedBody, identifiedHumanText) : preparedBody
+    const humanPrompt = producer === 'prompt' && message.authorHuman === true && !questionReply &&
+      Boolean(content.trim()) && !content.trimStart().startsWith('/')
+    const directMessage = producer === 'message' && (message.authorAgentSessionId !== undefined || message.authorHuman === true)
+    const messageId = retainWire ? frozen.messageId
+      : humanPrompt || directMessage ? promptMessageId(inputControl?.sourceKey ?? inputKey) : undefined
+    const outbound = retainWire ? frozen.prompt : humanPrompt && messageId
+      ? renderHumanMessage(messageId, preparedBody) : preparedBody
     const provider = this.providers.get(session.providerId)
     const condition = admissionIntent.kind === 'exact-condition' ? admissionIntent.condition : admissionIntent
     const assertCurrentSubmission = (current: AgentMuxAgentSession): void => {
@@ -9859,7 +9870,7 @@ export class AgentMuxClient {
               input.expectedCompletionId, input.signal, input.allowUncertainTurn, renderObservation.signal, input.expectedInputByte, admittedMessage, input.execution, input.expectedFutureIntent, assertCurrentSubmission, transportQualification,
               inputKey,
               { ...(authority ? { authority } : {}), ...inputControl, ...(restoredFrom === undefined ? {} : { restoredFrom }),
-                ...(identifiedHumanText ? { identifiedHumanText } : {}),
+                ...(messageId === undefined ? {} : { messageId }),
                 // Historical asynchronous answers are new native input, not a live
                 // callback or steer. The original thread owns idle queue dispatch.
                 ...(questionReply ? { requiredNativeSource: questionReply.source, nativeIdleOnly: true as const } : {}),

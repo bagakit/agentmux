@@ -40,14 +40,6 @@ examples:
 <msg h2a id="{{mid}}" />
 ~~~
 
-## identified-envelope
-
-~~~text
-<amux input-ref="{{reference}}">
-{{items}}
-</amux>
-~~~
-
 ## reminder
 
 ~~~text

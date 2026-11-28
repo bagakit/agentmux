@@ -55,20 +55,18 @@ function agentMessageNode(sender: string, id: string): string {
   return renderAmuxProtocol('a2a', 'agent', { sender: encodeAmuxAttribute(sender), mid: encodeAmuxAttribute(id) })
 }
 
-function renderMessageFrame(nodes: readonly string[], reminder?: string, body?: string, reference?: string): string {
+function renderMessageFrame(nodes: readonly string[], reminder?: string, body?: string): string {
   const items = [...nodes, ...(reminder === undefined ? [] : [reminderText(reminder)])].join('\n')
-  const frame = reference === undefined ? renderAmuxProtocol('a2a', 'envelope', { items })
-    : renderAmuxProtocol('a2a', 'identified-envelope', { items, reference })
+  const frame = renderAmuxProtocol('a2a', 'envelope', { items })
   return body === undefined ? frame : renderAmuxProtocol('a2a', 'direct', { header: frame, body })
 }
 
-export function renderHumanMessage(id: string, body: string, reference?: string): string {
-  return renderMessageFrame([renderAmuxProtocol('a2a', 'human', { mid: encodeAmuxAttribute(id) })], undefined, body, reference)
+export function renderHumanMessage(id: string, body: string): string {
+  return renderMessageFrame([renderAmuxProtocol('a2a', 'human', { mid: encodeAmuxAttribute(id) })], undefined, body)
 }
 
 type AgentMuxMessageReading = {
   declaredHumanMessageId?: string
-  inputReference?: string
   declaredTrigger?: AmuxTriggerKind
   protocol?: AmuxProtocolDeclaration
   reminder?: { raw: string; text: string }
@@ -265,7 +263,6 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
 
 /** Native inputs and captured deliveries share this reading grammar; copying keeps original bytes. */
 export function parseAgentMuxMessagePrefix(text: string): AgentMuxMessagePrefix | null {
-  if (text.startsWith('<amux input-ref=')) return parseMessageFrame(text)
   const hasPlatformContext = text.startsWith('<amux>')
   const contexts = hasPlatformContext ? parseDeclaredContexts(text) : null
   if (hasPlatformContext && !contexts) return null
@@ -301,8 +298,7 @@ function parseReminder(raw: string): AgentMuxMessageReading['reminder'] | null {
 }
 
 function parseMessageFrame(text: string): AgentMuxMessagePrefix | null {
-  const identified = /^<amux input-ref="(amux-input-v1\.[A-Za-z0-9_-]{1,8178})">\n/u.exec(text)
-  const opening = identified?.[0] ?? '<amux>\n', closing = '\n</amux>'
+  const opening = '<amux>\n', closing = '\n</amux>'
   if (!text.startsWith(opening + '<msg ')) return null
   const boundary = text.indexOf(closing, opening.length)
   if (boundary < 0) return null
@@ -318,9 +314,8 @@ function parseMessageFrame(text: string): AgentMuxMessagePrefix | null {
   if (human) {
     const id = decodeMessageAttribute(human[1]!)
     return id && tail ? { kind: 'content', sourceLabel: '', declaredAgentSessionId: null,
-      declaredHumanMessageId: id, body, ...(identified ? { inputReference: identified[1]! } : {}), ...(reminder ? { reminder } : {}) } : null
+      declaredHumanMessageId: id, body, ...(reminder ? { reminder } : {}) } : null
   }
-  if (identified) return null
   const references: AgentMuxMessageReference[] = []
   for (const row of rows) {
     const match = /^<msg a2a id="([^"\r\n]+)" from="([^"\r\n]+)" \/>$/u.exec(row)
