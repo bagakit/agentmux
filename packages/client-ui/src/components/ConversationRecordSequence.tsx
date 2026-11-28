@@ -2,7 +2,7 @@ import { ConversationOutlineGroup } from './ConversationOutlineGroup.js'
 import type { ConversationGroupTargets, OpenConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
 import type { ConversationLocateRequest } from '../lib/conversation-message-location.js'
 import type { ConversationProcessGroup } from '@agentmux/core/conversation'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { conversationPresentationKey, conversationProcessPeer, indexConversationProcessGroups, type ConversationProcessIndex, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { projectConversationMetrics, type ConversationMetricsObservation } from '../lib/conversation-metrics.js'
@@ -43,6 +43,11 @@ export type ConversationProcessRenderer = (props: ConversationProcessProps) => R
 export type ConversationRecordBoundary = { beforeRecordId: string; content: ReactNode }
 export type ConversationRecordInsertion = ConversationSequenceInsertion & { content: ReactNode }
 
+function nativeItem(record: ConversationRecord) {
+  return record.original.kind === 'native' ? record.original.item
+    : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? record.original.item.item : undefined
+}
+
 /** Only accepted rows enter this renderer. Disclosure uses one presentation identity. */
 export function ConversationRecordSequence({ records, sequence, sourceKey, renderRecord, renderProcess, recordBoundary,
   insertions = [], nativeSourceKey, locatedRecordId, locateRequest, isRecordVisible, openProcessGroup, groupTargets, registerGroup, groupVisible, groupPinned, active = true
@@ -69,12 +74,10 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   const [indexDisclosure, setIndexDisclosure] = useState<{ source: string; open: ReadonlySet<string> }>({ source: sourceKey, open: new Set() })
   const [focusedProcess, setFocusedProcess] = useState<string | null>(null)
   const previousIndices = useRef<{ source: string; indices: ReadonlyMap<string, ConversationProcessIndex> } | null>(null)
-  const nativeItem = (record: ConversationRecord) => record.original.kind === 'native' ? record.original.item
-    : record.original.kind === 'deferred' && record.original.item.kind === 'native' ? record.original.item.item : undefined
-  const metrics = projectConversationMetrics(records.flatMap(record => {
+  const metrics = useMemo(() => projectConversationMetrics(records.flatMap(record => {
     const item = nativeItem(record)
     return item ? [item] : []
-  }))
+  })), [records])
   function recordVisible(record: ConversationRecord) {
     const item = nativeItem(record)
     return isRecordVisible?.(record) !== false || !!item && (metrics.has(item.id) || !!item.metricsDiagnostic || !!item.turnOutcomeDiagnostic)

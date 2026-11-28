@@ -113,7 +113,9 @@ export const ConversationView = memo(function ConversationView({
   const detailScope = JSON.stringify([sourceKey, detailLevel])
   const [extraDetails, setExtraDetails] = useState({ scope: detailScope, expanded: false })
   if (extraDetails.scope !== detailScope) setExtraDetails({ scope: detailScope, expanded: false })
-  const boundaryRecord = acceptedRecords.find(record => record.source.kind === 'native' && record.rawId === acceptedBoundary?.beforeRecordId)
+  const boundaryRecordId = acceptedBoundary?.beforeRecordId
+  const boundaryRecord = useMemo(() => boundaryRecordId === undefined ? undefined
+    : acceptedRecords.find(record => record.source.kind === 'native' && record.rawId === boundaryRecordId), [acceptedRecords, boundaryRecordId])
   const layout = useConversationRecordLayout(frame, sourceKey, { ...(boundaryRecord ? { beforeRecordId: boundaryRecord.presentationKey ?? boundaryRecord.id } : {}),
     ...(acceptedInsertions ? { anchors: acceptedInsertions } : {}), active: reading.active !== false, ...(readingGeometry ? { geometry: readingGeometry } : {}), ...(presentation ? { presentation, intent: presentation.intent } : {}) })
   const bodyScope = useMemo(() => ({ work: layout.bodyWork, active: reading.active !== false }), [layout.bodyWork, reading.active])
@@ -148,25 +150,32 @@ export const ConversationView = memo(function ConversationView({
   }
   const showReading = (!page || page.agentSessionId === sessionId) &&
     (describedRecords.length > 0 || Boolean(layout.outline?.length || insertions?.length) || projection.coverage.length > 0)
+  const hasCapturedRecords = useMemo(() => showReading && describedRecords.some(record => record.original.kind === 'captured'),
+    [showReading, describedRecords])
   const originals = useMemo(() => new Map(showReading
     ? layout.originalRecords.map(record => [record.records![0]!.id, record]) : []), [showReading, layout.originalRecords])
-  if (!showReading) return null
-  const continuedProgress = new Set<string>()
-  let previousProgress: { author: string; turn?: string } | undefined
-  for (const record of describedRecords) {
-    const item = record.original.kind === 'native' ? record.original.item : undefined
-    if (record.role === 'process' || record.role === 'observation') {
-      if (previousProgress?.turn && item?.turnId && previousProgress.turn !== item.turnId) previousProgress = undefined
-      continue
+  const continuedProgress = useMemo(() => {
+    const continued = new Set<string>()
+    if (!showReading) return continued
+    let previous: { author: string; turn?: string } | undefined
+    for (const record of describedRecords) {
+      const item = record.original.kind === 'native' ? record.original.item : undefined
+      if (record.role === 'process' || record.role === 'observation') {
+        if (previous?.turn && item?.turnId && previous.turn !== item.turnId) previous = undefined
+        continue
+      }
+      const author = record.author?.kind === 'agent' ? record.author.agentSessionId : undefined
+      if (item?.messagePhase !== 'progress' || !author) { previous = undefined; continue }
+      const turn = item.turnId ?? (previous?.author === author ? previous.turn : undefined)
+      if (previous?.author === author && !(previous.turn && turn && previous.turn !== turn)) continued.add(record.id)
+      previous = { author, ...(turn ? { turn } : {}) }
     }
-    const author = record.author?.kind === 'agent' ? record.author.agentSessionId : undefined
-    if (item?.messagePhase !== 'progress' || !author) { previousProgress = undefined; continue }
-    const turn = item.turnId ?? (previousProgress?.author === author ? previousProgress.turn : undefined)
-    if (previousProgress?.author === author && !(previousProgress.turn && turn && previousProgress.turn !== turn)) continuedProgress.add(record.id)
-    previousProgress = { author, ...(turn ? { turn } : {}) }
-  }
-  const questions = new Map((page ? projectConversationQuestions({ agentSessionId: sessionId, executionHostId: reading.executionHostId, historyPage: page ?? undefined, answerContext: questionAnswerContext }) : [])
-    .map(question => [question.recordId, question]))
+    return continued
+  }, [showReading, describedRecords])
+  const questions = useMemo(() => new Map(showReading && page ? projectConversationQuestions({ agentSessionId: sessionId,
+    executionHostId: reading.executionHostId, historyPage: page, answerContext: questionAnswerContext })
+    .map(question => [question.recordId, question]) : []), [showReading, page, sessionId, reading.executionHostId, questionAnswerContext])
+  if (!showReading) return null
   const locatedRecord = locatedMessageKey ? describedRecords.find(record => conversationMessageSourceKey(sessionId, record.source) === locatedMessageKey
     || record.deferred?.records.some(source => conversationMessageSourceKey(sessionId, source.reference!.source) === locatedMessageKey)
     || record.records?.some(source => originals.has(source.id) && conversationMessageSourceKey(sessionId, originals.get(source.id)!.source) === locatedMessageKey)) : undefined
@@ -379,7 +388,7 @@ export const ConversationView = memo(function ConversationView({
       const control = event.target.closest<HTMLElement>('[data-conversation-reading-action]')
       if (control?.closest('.conversation-native-thread') === event.currentTarget) layout.bodyWork.beginReadingAt(control)
     }}
-    data-native-provider={page?.source.providerId} data-native-source={describedRecords.some(record => record.original.kind === 'captured') || insertions?.length || !page ? undefined : JSON.stringify([page.source.providerId, page.source.nativeSessionId])}>
+    data-native-provider={page?.source.providerId} data-native-source={hasCapturedRecords || insertions?.length || !page ? undefined : JSON.stringify([page.source.providerId, page.source.nativeSessionId])}>
     <ConversationCoverage coverage={projection.coverage} summary={coverageSummary} {...(onLocateRecord ? { onLocate: onLocateRecord } : {})}
       original={readProcessDetail && reading.active !== false ? { read: readProcessDetail, render: renderProcessDetail } : undefined}>{coverageDetail}</ConversationCoverage>
     {(showAdditional ? additionalKeys.size : additionalCount) > 0 ? <div className="conversation-detail-summary">
