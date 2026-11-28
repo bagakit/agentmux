@@ -571,6 +571,10 @@ export function parseRpcControlResult(method: keyof typeof AGENTMUX_RPC_CONTROL_
   if (params !== undefined) {
     // Read-only requests may omit an operation ID; compare write identity only when supplied.
     const p = rpcRecord(params), identity = method.startsWith('goal.') ? goalKeys(p, true) : { ...p }
+    if (result.operation === 'space.ls' && p.directory === true &&
+        (result.catalog.tabs.length || result.catalog.regions.length || result.catalog.locations.length || presentation !== undefined)) {
+      throw new AgentMuxError('The original device returned workface data for a Space directory request. Check the AgentMux version on that device.', 'CONTROL_PROTOCOL_ERROR')
+    }
     if (method === 'goal.focus') { identity.target = { kind: 'goal', goalId: p.goalId, ...(p.runtimeId === undefined ? {} : { runtimeId: p.runtimeId }), ...(p.namespace === undefined ? {} : { namespace: p.namespace }), ...(p.section === undefined ? {} : { section: p.section }), ...(p.nodeId === undefined ? {} : { nodeId: p.nodeId }), ...(p.bound === undefined ? {} : { bound: p.bound }) }; delete identity.runtimeId; delete identity.namespace; delete identity.section; delete identity.nodeId; delete identity.bound; identity.inputPolicy = p.input ?? 'preserve' }
     if (method === 'space.inspect' && identity.target && Object.hasOwn(identity.target as object, 'operationId')) identity.target = operationKeys(identity.target as Record<string, unknown>, true)
     const resource = SETTINGS_RESOURCE_METHOD.exec(method)

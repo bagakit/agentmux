@@ -171,6 +171,7 @@ import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type Agent
 import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleListWindow, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
+import { spatialDirectoryCatalog } from './spatial-graph.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
 import { createHash } from 'node:crypto'
 import { isAbsolute } from 'node:path'
@@ -1388,11 +1389,13 @@ export class AgentMuxRpcService {
     }
     if (!this.ports.execute && ['space.ls','space.inspect','space.bind','space.unbind'].includes(request.operation) &&
         !(this.ports.spatialAgentControl && request.operation === 'space.inspect' && 'requestId' in request.target)) {
-      const state = await this.spatial.readForLayout()
+      const directory = request.operation === 'space.ls' && request.directory
+      const state = await (directory ? this.spatial.read() : this.spatial.readForLayout())
       if (!state) throw new AgentMuxError('No durable spatial graph has been registered.', 'SPATIAL_STATE_ABSENT')
       if (request.operation === 'space.ls' || request.operation === 'space.inspect') {
         if ('requestId' in request.target) throw new AgentMuxError('No mutation journal is attached to this headless owner.', 'CONTROL_UNAVAILABLE')
-        return {operation:request.operation,catalog:spatialCatalog(state.graph,request.target)}
+        const catalog = directory ? spatialDirectoryCatalog(state.graph, request.target) : spatialCatalog(state.graph, request.target)
+        return { operation: request.operation, catalog }
       }
       if (request.operation === 'space.bind' || request.operation === 'space.unbind') {
         const next = await this.spatial.bind(request.binding,request.operation === 'space.unbind')
@@ -3777,11 +3780,12 @@ export class AgentMuxRpcService {
                 unavailable: [...(result.presentation?.unavailable ?? []), unavailable(error)] } } as AgentMuxRpcResult<M>
             }
           }
-          const state = await this.spatial.readForLayout()
+          const directory = request.operation === 'space.ls' && request.directory
+          const state = await (directory ? this.spatial.read() : this.spatial.readForLayout())
           if (!state) throw new AgentMuxError('No durable spatial graph has been registered.', 'SPATIAL_STATE_ABSENT')
           const selector = request.operation === 'space.ls' || request.operation === 'space.inspect' ? request.target as import('./space-control.js').AgentMuxSpaceSelector : {}
           context.signal?.throwIfAborted()
-          const catalog = spatialCatalog(state.graph, selector)
+          const catalog = directory ? spatialDirectoryCatalog(state.graph, selector) : spatialCatalog(state.graph, selector)
           if ((p.presentation === true || p.presentation === 'status') && this.ports.spatialPresentation) Object.assign(catalog,
             await this.ports.spatialPresentation({ graph: state.graph, catalog, target: selector, presentation: p.presentation,
               ...(method === 'space.inspect' && typeof target.spaceId === 'string' ? { imageSpaceId: target.spaceId } : {}) }, context))

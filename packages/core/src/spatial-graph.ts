@@ -226,6 +226,16 @@ export function parseAgentMuxSpatialGraph(value: unknown): AgentMuxSpatialGraph 
   assertAgentMuxSpatialGraph(value);
   return JSON.parse(JSON.stringify(value)) as AgentMuxSpatialGraph;
 }
+/** Directory reads do not inspect workface members, positions or display layouts. */
+export function spatialDirectoryCatalog(graph: AgentMuxSpatialGraph, { spaceId, zoneId }: AgentMuxSpaceSelector): AgentMuxSpaceCatalog {
+  const emptyWorkfaces = { tabs: [], regions: [], locations: [] }
+  if (!spaceId && !zoneId) return { spaces: graph.spaces, zones: graph.zones, bindings: graph.bindings, ...emptyWorkfaces }
+  const bindings = graph.bindings.filter(binding => (!spaceId || binding.spaceId === spaceId) && (!zoneId || binding.zoneId === zoneId))
+  const spaces = new Set(bindings.map(binding => binding.spaceId)), zones = new Set(bindings.map(binding => binding.zoneId))
+  return { spaces: graph.spaces.filter(space => (!spaceId || space.spaceId === spaceId) && (!zoneId || spaces.has(space.spaceId))),
+    zones: graph.zones.filter(zone => (!zoneId || zone.zoneId === zoneId) && (!spaceId || zones.has(zone.zoneId))), bindings, ...emptyWorkfaces }
+}
+
 export function spatialCatalog(graph: AgentMuxSpatialGraph, target: AgentMuxSpaceSelector = {}, agentRegions?: ReadonlyMap<string, ReadonlySet<string>>): AgentMuxSpaceCatalog {
   const labels = displayLabelDocument(graph).labels;
   const nameTab = (tab: AgentMuxSpatialGraph['tabs'][number]) => ({ ...tab, nameRevision: labels[nameTargetKey({ kind: 'tab', id: tab.tabId })]?.nameRevision ?? 0 });

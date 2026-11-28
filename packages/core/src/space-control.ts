@@ -369,7 +369,7 @@ export type AgentMuxSpaceControlRequest = Base & (
   | { operation: 'agent.rename'; agentSessionId: string; name: string | null; expectedNameRevision: number; nameSource?: 'derived' }
   | { operation: 'agent.inspect'; agentSessionId: string }
   | { operation: 'space.rename'; tabId: string; name: string | null; expectedNameRevision: number; nameSource?: 'derived' }
-  | { operation: 'space.ls'; target: AgentMuxSpaceSelector; presentation?: AgentMuxSpacePresentationSelection }
+  | { operation: 'space.ls'; target: AgentMuxSpaceSelector; presentation?: AgentMuxSpacePresentationSelection; directory?: true }
   | { operation: 'space.inspect'; presentation?: AgentMuxSpacePresentationSelection; target: AgentMuxSpaceSelector | { requestId: string } }
   | { operation: 'agent.open'; content:
       | ({ kind: 'new-agent'; executorId: string; derivedFrom?: { agentSessionId: string; expectedRun: import('./types.js').AgentMuxRunRef }; agentTarget?: AgentMuxSpaceAgentTarget; executionWorkspaceId?: string; toolWorkspaceId?: string; nativeResumeSource?: import('./types.js').AgentNativeResumeSource; prompt?: string } & import('./agent-open-contract.js').AgentOpenLaunchFields)

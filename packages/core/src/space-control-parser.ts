@@ -194,7 +194,7 @@ export function isSpaceControlOperation(value: unknown): value is AgentMuxSpaceC
 }
 
 export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_CONTROL_REQUEST'): AgentMuxSpaceControlRequest {
-  const source = fields(value, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation', 'content', 'destination', 'focus', 'caller', 'fromRegionId', 'expectedAgentSessionId', 'agentSessionId', 'runtimeId', 'tabId', 'name', 'expectedNameRevision', 'fromLocation', 'binding', 'regionId', 'withRegionId', 'mode', 'path', 'zoneId', 'spaceId', 'displayWorkspaceId', 'groupId', 'split', 'buildId', 'kind', 'baseline', 'values', 'includeChoices', 'nameSource', 'order', 'expectedOrder', 'organization', 'expected', 'collection', 'pin', 'moteMain'], code)
+  const source = fields(value, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation', 'directory', 'content', 'destination', 'focus', 'caller', 'fromRegionId', 'expectedAgentSessionId', 'agentSessionId', 'runtimeId', 'tabId', 'name', 'expectedNameRevision', 'fromLocation', 'binding', 'regionId', 'withRegionId', 'mode', 'path', 'zoneId', 'spaceId', 'displayWorkspaceId', 'groupId', 'split', 'buildId', 'kind', 'baseline', 'values', 'includeChoices', 'nameSource', 'order', 'expectedOrder', 'organization', 'expected', 'collection', 'pin', 'moteMain'], code)
   if (source.schemaVersion !== 5 || !isSpaceControlOperation(source.operation)) fail('Space Control request is invalid.', code)
   const operation = source.operation as AgentMuxSpaceControlRequest['operation']
   const base = { schemaVersion: 5 as const, requestId: spaceControlId(source.requestId, 'Request ID', code) }
@@ -262,7 +262,9 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
     fields(source, ['schemaVersion', 'requestId', 'operation', 'agentSessionId'], code)
     request = { ...base, operation, agentSessionId: spaceControlId(source.agentSessionId, 'Agent Session', code) }
   } else if (operation === 'space.ls' || operation === 'space.inspect') {
-    fields(source, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation'], code)
+    fields(source, ['schemaVersion', 'requestId', 'operation', 'target', 'presentation', ...(operation === 'space.ls' ? ['directory'] : [])], code)
+    if (source.directory !== undefined && (source.directory !== true || source.presentation !== undefined)) fail('A Space directory read cannot include workface presentation.', code)
+    const directory = source.directory === true ? { directory: true as const } : {}
     const presentation = Object.hasOwn(source, 'presentation') ? { presentation: source.presentation === 'status' ? 'status' as const : bool(source.presentation, 'presentation', code) } : {}
     if (operation === 'space.inspect' && source.target && typeof source.target === 'object' && Object.hasOwn(source.target, 'requestId')) {
       const target = fields(source.target, ['requestId'], code)
@@ -271,7 +273,7 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
       const target = selector(source.target, code)
       if (operation === 'space.inspect' && !['spaceId', 'zoneId', 'tabId', 'regionId'].some(key => Object.hasOwn(target, key))) fail('Space inspect requires one exact Space, Zone, Tab, Region, or Request.', code)
       if (operation === 'space.ls' && (target.tabId || target.regionId || Object.keys(target).length > 1)) fail('Space ls accepts one Space or Zone filter.', code)
-      request = { ...base, operation, target, ...presentation }
+      request = { ...base, operation, target, ...presentation, ...directory }
     }
   } else if (operation === 'space.bind' || operation === 'space.unbind') {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'binding'], code)
