@@ -1,12 +1,19 @@
 import { autoUpdate } from '@floating-ui/dom'
-import { useCallback, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { WorkbenchMenuHeading } from './WorkbenchMenuHeading'
 import '../styles/derive-panel.css'
 
 export const DERIVE_OFFICIAL_ICONS = { 'take-over': 'action.take-over', fork: 'action.fork-conversation', 'pass-on-experience': 'action.pass-on-experience' } as const
-export const deriveTriggerProps = { 'data-derive-trigger': '', 'aria-keyshortcuts': 'ArrowRight' } as const
+export const deriveTriggerProps = {
+  'data-derive-trigger': '', 'aria-keyshortcuts': 'ArrowRight',
+  onPointerLeave(event: PointerEvent<HTMLElement>) {
+    // A compact popover covers its trigger. Keep Radix from moving focus
+    // back to the menu when the pointer crosses into that same reader.
+    if (event.currentTarget.closest('.derive-panel')?.querySelector('.derive-panel__preview:focus-within')) event.preventDefault()
+  }
+} as const
 
 export function DeriveHeading() {
   return <WorkbenchMenuHeading label="Derive" icon="object.derived-actions" />
@@ -185,7 +192,7 @@ export function DerivePanel({ entries, footer, notice, lockedPreviewId, sampleId
       {active ? <div className="derive-panel__preview" ref={preview} data-derive-presentation={isSample ? undefined : side ?? 'compact'}>
         <DeriveReading key={active.id} ref={reading} id={previewId} title={active.label} aria-label="Action preview" data-derive-preview={active.id}
           role={compact ? 'dialog' : undefined} aria-modal={compact || undefined} tabIndex={-1}
-          back={!isSample && !lockedPreviewId && (compact || selection?.via === 'reading') ? returnToAction : undefined}
+          back={compact && !lockedPreviewId ? returnToAction : undefined}
           onFocus={() => {
             if (!lockedPreviewId) setSelection(current => current?.id === active.id && current.via === 'reading'
               ? current : { id: active.id, via: 'reading' })
