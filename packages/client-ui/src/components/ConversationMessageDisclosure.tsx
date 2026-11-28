@@ -3,7 +3,7 @@ import { SemanticIcon } from '../theme/icons.js'
 
 /** Local reading only. The caller keys this owner to the original record and content. */
 export function ConversationMessageDisclosure({ preview, reveal, children, summary, expanded = false, open: controlledOpen, onOpenChange, hidden = false }: {
-  preview: string
+  preview: ReactNode
   reveal: boolean
   children: ReactNode
   summary?: ReactNode
@@ -48,7 +48,7 @@ export function ConversationMessageDisclosure({ preview, reveal, children, summa
   }}>
     <summary>
       {summary}
-      {!open && preview ? <span className="message-disclosure__preview">{preview}{summary ? '' : '…'}</span> : null}
+      {!open && preview ? <span className="message-disclosure__preview">{preview}</span> : null}
       <span className="message-disclosure__action"><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />{summary ? open ? '收起原文' : '展开原文' : open ? 'Collapse message' : 'Show full message'}</span>
     </summary>
     <div ref={summary ? body : undefined} className="message-disclosure__body" hidden={!open} inert={!open}>{open || presented ? children : null}</div>

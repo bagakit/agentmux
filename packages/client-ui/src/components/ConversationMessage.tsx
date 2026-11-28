@@ -43,6 +43,7 @@ import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { ConversationToolPayload } from './ConversationToolPayload.js'
 import { ConversationMessageSurface, ConversationMessageBody, ConversationMessageText, ConversationSpeechCard, ConversationEventCard, ConversationRecordContent, SubagentReportCard } from './ConversationMessageCard.js'
 import { ConversationMessageDisclosure } from './ConversationMessageDisclosure.js'
+import { MarkdownExcerpt } from './MarkdownExcerpt.js'
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disclosure.js'
 
@@ -323,10 +324,15 @@ export function ConversationMessage({
   const declarations = messageDeclarations(prefix, declaredTrigger)
   const headerDeclarations = declarations && (prefix?.body.trim() || parts.length > 1 || inputContext || declarations.some(context => context.inputContext)) ? declarations : undefined
   // Eligibility is an original author fact; display's unknown -> You mapping is insufficient.
-  const humanText = quote ? quote.note : recordedSpeaker?.role === 'human' ? parts.flatMap((part, index) => part.kind === 'text' ? [index === 0 && declarations && prefix ? prefix.body : part.text] : []).join('\n\n') : ''
+  const humanText = quote ? quote.note : recordedSpeaker?.role === 'human' ? parts.flatMap((part, index) => {
+    if (part.kind !== 'text') return []
+    return [index === 0 && prefix?.kind === 'content' && (declarations || prefix.declaredHumanMessageId !== undefined)
+      ? prefix.body : sessionHistoryTextForReading(part)]
+  }).join('\n\n') : ''
   const discloseHuman = !expandedContent && (humanText.length > 1200 || humanText.split('\n').length > 12)
   const discloseBody = (body: ReactNode) => discloseHuman
-    ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])} preview={humanText.slice(0, 160).trimEnd()} reveal={located}
+    ? <ConversationMessageDisclosure key={JSON.stringify([messageId, recordSourceKey, humanText])}
+      preview={<MarkdownExcerpt content={humanText.slice(0, 160).trimEnd()} multiline />} reveal={located}
       {...(bodyExpanded === undefined ? {} : { open: bodyExpanded })} {...(onBodyExpandedChange ? { onOpenChange: onBodyExpandedChange } : {})}>{body}</ConversationMessageDisclosure>
     : body
   const eventFace = triggerCard ? conversationTriggerAppearance[triggerCard] : isSystemContext && !primaryNotice && !moteNotice

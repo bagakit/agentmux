@@ -4,6 +4,9 @@
 .message-disclosure > summary::-webkit-details-marker { display: none; }
 .message-disclosure > summary:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .message-disclosure__preview { display: block; color: var(--text); font-size: var(--fs-body); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-disclosure__preview > .markdown-excerpt { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.message-disclosure__preview .md-block-code { margin: 0; padding: var(--sp-2) var(--sp-3); overflow: visible; }
+.message-disclosure__preview .md-block-code code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-disclosure__action { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 24px; color: var(--text-3); font-size: var(--fs-micro); }
 .message-disclosure > summary:hover .message-disclosure__action { color: var(--text); }
 .message-disclosure[open] .message-disclosure__action > svg { transform: rotate(90deg); }
