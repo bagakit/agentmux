@@ -14,7 +14,7 @@ const mutations: Record<string, [string, string, string]> = {
     'const records = mergeSources(native, captured).map(record => ({ ...record, revision: conversationRevision(record.original.item) })), byId'],
   'forget-relation': ['packages/conversation/src/conversation-stream.ts', 'const target = provenance?.sameEvent ?? adopted.targets.get(record.id)', 'const target = undefined'],
   'reuse-stale-event-facts': ['packages/conversation/src/conversation-stream.ts',
-    'sameFact(related, before.relations)', 'true'],
+    "sameFact(related, before.relations.filter(relation => relation.kind === 'same-event'))", 'true'],
   'reader-source-detour': ['packages/core/src/conversation-reader.ts',
     'const timeline = projectConversationStream({ agentSessionId: ref.agentSessionId, reference: ref, records: rows,\n    scope: accepted, coverage, inputAdoption, noticeOrigins, ...(retainedUnits.size ? { previousEventOrder: [...retainedUnits.keys()].reverse() } : {}),\n    ...(source ? { nativeSource: source } : {}) }, retainedUnits)',
     `const timeline = sourceAdapterProbe({ agentSessionId: ref.agentSessionId, executionHostId: ref.hostId,
