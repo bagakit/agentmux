@@ -204,11 +204,13 @@ export function parseGitResult<M extends GitMethod>(method: M, value: unknown, p
     branchName(p.sourceBranch, code); branchName(p.targetBranch, code)
     for (const key of ['title', 'author', 'description', 'state']) text(p[key], code)
     if (p.feedback !== null) {
-      const page = rpcRecord(p.feedback, ['notes', 'clipped'], code)
-      if (typeof page.clipped !== 'boolean') invalid('Missing review page boundary.', code)
+      const page = rpcRecord(p.feedback, ['notes', 'clipped', 'partial'], code)
+      if (typeof page.clipped !== 'boolean' || page.partial !== undefined && page.partial !== true) invalid('Missing review page boundary.', code)
       array(page.notes, code, item => {
-        const note = rpcRecord(item, ['author', 'body', 'position', 'resolved'], code)
+        const note = rpcRecord(item, ['author', 'body', 'position', 'resolved', 'review', 'outdated'], code)
         text(note.author, code); text(note.body, code)
+        if (note.review !== undefined && (typeof note.review !== 'string' || !['approved', 'changes-requested', 'commented', 'dismissed'].includes(note.review))) invalid('Invalid review state.', code)
+        if (note.outdated !== undefined && note.outdated !== true) invalid('Invalid review revision status.', code)
         if (note.resolved !== null && typeof note.resolved !== 'boolean') invalid('Invalid review resolution state.', code)
         if (note.position === null) return
         const pos = rpcRecord(note.position, ['path', 'line', 'side', 'headOid'], code)

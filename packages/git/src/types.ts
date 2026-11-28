@@ -271,6 +271,8 @@ export interface GitCommitApi {
 /** Read-only feedback belongs to the original review revision, never a checkout. */
 export type GitReviewNote = {
   author: string
+  review?: 'approved' | 'changes-requested' | 'commented' | 'dismissed'
+  outdated?: true
   body: string
   resolved: boolean | null
   position: { path: string; line: number; side: 'old' | 'new'; headOid: string | null } | null
@@ -290,5 +292,5 @@ export type GitReviewResult = {
   targetBranch: string
   headOid: string
   /** First page of human feedback. A failed or unverifiable page is distinct from an empty page. */
-  feedback: { notes: GitReviewNote[]; clipped: boolean } | null
+  feedback: { notes: GitReviewNote[]; clipped: boolean; partial?: true } | null
 }

@@ -33,18 +33,20 @@ export function RemoteReview({ surface }: { surface: GitWorkbenchSurface }) {
     }
   }
   return <details className="git-remote-review">
-    <summary>Merge request</summary>
+    <summary>Pull or merge request</summary>
     <form onSubmit={event => { event.preventDefault(); void submit() }}>
-      <TextInput aria-label="Merge request URL" placeholder="Paste a GitLab merge request URL" value={url}
+      <TextInput aria-label="Pull or merge request URL" placeholder="Paste a GitHub PR or GitLab MR URL" value={url}
         autoComplete="off" spellCheck={false} onChange={event => {
           request.current++; setUrl(event.target.value); setBusy(false); setIssue(''); setResult(null)
         }} />
-      <Button type="submit" disabled={busy || !url.trim()}>{busy ? 'Reading…' : issue || result?.feedback === null ? 'Retry' : result ? 'Refresh' : 'Read'}</Button>
+      <Button type="submit" disabled={busy || !url.trim()}>{busy ? 'Reading…' : issue || result?.feedback === null || result?.feedback?.partial ? 'Retry' : result ? 'Refresh' : 'Read'}</Button>
     </form>
     {issue ? <p role="status">{issue}{result ? ' Showing the last confirmed read.' : ''}</p> : null}
     {result ? <ReviewBody review={result} /> : null}
   </details>
 }
+
+const reviewState = { approved: 'Approved', 'changes-requested': 'Changes requested', commented: 'Reviewed', dismissed: 'Dismissed' }
 
 function ReviewBody({ review }: { review: GitReviewResult }) {
   const { feedback } = review
@@ -53,13 +55,15 @@ function ReviewBody({ review }: { review: GitReviewResult }) {
     <div>{review.state} · @{review.author} · <code>{review.sourceBranch} → {review.targetBranch}</code> · <code title={review.headOid}>{review.headOid.slice(0, 8)}</code></div>
     {review.description ? <details><summary>Description</summary><p>{review.description}</p></details> : null}
     {feedback ? <>
-      <div className="git-remote-review__scope">First discussion page · {feedback.notes.length} {feedback.notes.length === 1 ? 'comment' : 'comments'}{feedback.clipped ? ' · More may be available on GitLab' : ''}</div>
-      {feedback.notes.map(({ author, body, resolved, position }, index) => <article key={index}>
-        <strong>@{author}</strong>{resolved !== null ? resolved ? ' · Resolved' : ' · Unresolved' : null}
+      <div className="git-remote-review__scope">First page · {feedback.notes.length} {feedback.notes.length === 1 ? 'item' : 'items'}{feedback.clipped ? ' · More may be available online' : ''}</div>
+      {feedback.partial ? <p role="status">Some feedback could not be verified. Retry to check again.</p> : null}
+      {feedback.notes.map(({ author, body, resolved, position, review: verdict, outdated }, index) => <article key={index}>
+        <strong>@{author}</strong>{verdict ? ' · ' + reviewState[verdict] : null}{resolved !== null ? resolved ? ' · Resolved' : ' · Unresolved' : null}
+        {outdated ? ' · Outdated' : null}
         {position ? <div><code>{position.path}:{position.line}</code> · {position.side === 'old' ? 'Old' : 'New'} side
           {position.headOid === null ? ' · Unknown revision' : position.headOid !== review.headOid ? ' · Different revision ' + position.headOid.slice(0, 8) : ''}</div> : null}
-        <p>{body}</p>
+        {body ? <p>{body}</p> : null}
       </article>)}
-    </> : <p role="status">Could not verify the discussion page. Retry to read comments.</p>}
+    </> : <p role="status">Could not verify the discussion page. Retry to read feedback.</p>}
   </section>
 }

@@ -1,19 +1,8 @@
 import type { GitCommandRunner } from './git-repository.js'
-import type { GitReviewNote, GitReviewResult } from './types.js'
+import type { GitReviewNote } from './types.js'
+import { invalid, oid, positive, record, text, type ReviewTarget, type Summary } from './review-target.js'
 
-type Summary = Omit<GitReviewResult, 'hostId' | 'workspacePath' | 'repoPath'>
-const invalid = 'The service did not confirm this review. Check the project and request URL, then try again.'
 const unavailable = 'Could not read this review. Check glab installation and login for this host, project access and the URL, then retry.'
-const oid = (value: unknown): value is string => typeof value === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)
-const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(invalid)
-  return value as Record<string, unknown>
-}
-function text(value: unknown): string {
-  if (typeof value !== 'string' || !value || value.includes('\0')) throw new Error(invalid)
-  return value
-}
 
 function position(value: unknown): GitReviewNote['position'] {
   if (!value) return null
@@ -42,23 +31,16 @@ function feedback(page: unknown, id: number): Summary['feedback'] {
   return { notes, clipped: page.length === 20 }
 }
 
-/** The original Git source must match before asking the Host's CLI to authenticate. */
-export async function readGitLabReview(runner: GitCommandRunner, source: string, url: string): Promise<Summary> {
-  const parsed = /^https:\/\/([a-z0-9.-]+(?::[0-9]+)?)\/([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+)\/-\/merge_requests\/([1-9][0-9]*)$/u.exec(url)
-  if (!parsed || !positive(Number(parsed[3])) || new URL(url).href !== url) {
-    throw new Error('Paste the full GitLab HTTPS merge request URL ending in /-/merge_requests/NUMBER.')
-  }
-  const [, host, project, number] = parsed
-  if (source !== host + '/' + project) throw new Error('This request belongs to another remote. Open its original repository or check the URL.')
-  const path = 'projects/' + encodeURIComponent(project!) + '/merge_requests/' + number
+export async function readGitLabReview(runner: GitCommandRunner, { host, project, number, url }: ReviewTarget): Promise<Summary> {
+  const path = 'projects/' + encodeURIComponent(project) + '/merge_requests/' + number
   // glab's environment overrides are not scoped per server. Use the exact host's
   // configured credentials, outside repository-local CLI settings, for both reads.
   async function get(endpoint: string): Promise<unknown> {
     try {
-      const result = await runner.run('glab', ['api', '--hostname', host!, '--method', 'GET', endpoint], {
+      const result = await runner.run('glab', ['api', '--hostname', host, '--method', 'GET', endpoint], {
         cwd: '/', timeoutMs: 12000, maxOutputBytes: 512 * 1024,
         env: {
-          GITLAB_HOST: host!, GITLAB_API_HOST: host!, GLAB_API_PROTOCOL: 'https', GLAB_CHECK_UPDATE: 'false',
+          GITLAB_HOST: host, GITLAB_API_HOST: host, GLAB_API_PROTOCOL: 'https', GLAB_CHECK_UPDATE: 'false',
           GLAB_ENABLE_CI_AUTOLOGIN: 'false', GLAB_SKIP_TLS_VERIFY: 'false', GITLAB_REPO: undefined,
           GITLAB_TOKEN: undefined, GITLAB_ACCESS_TOKEN: undefined, OAUTH_TOKEN: undefined, CI_JOB_TOKEN: undefined,
           GLAB_CLIENT_CERT: undefined, GLAB_CLIENT_KEY: undefined, GLAB_CLIENT_CERT_PASSWORD: undefined,
@@ -70,7 +52,7 @@ export async function readGitLabReview(runner: GitCommandRunner, source: string,
     throw new Error(unavailable)
   }
   const mr = record(await get(path))
-  if (mr.web_url !== url || mr.iid !== Number(number) || !positive(mr.id) || !oid(mr.sha) ||
+  if (mr.web_url !== url || mr.iid !== number || !positive(mr.id) || !oid(mr.sha) ||
       !positive(mr.project_id) || mr.target_project_id !== mr.project_id) throw new Error(invalid)
   const result: Summary = { url, title: text(mr.title), state: text(mr.state), author: text(record(mr.author).username),
     description: mr.description == null || mr.description === '' ? '' : text(mr.description),

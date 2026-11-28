@@ -7,6 +7,8 @@ import type {
   GitStatusResult, GitHistoryCommit, GitHistoryInput, GitHistoryRef, GitHistoryResult, GitHistorySnapshot,
   GitCommitDetailsInput, GitCommitDetails, GitCommitDetailsResult, GitCommitDiffDescriptor
 } from './types.js'
+import { reviewTarget } from './review-target.js'
+import { readGitHubReview } from './github-review.js'
 import { readGitLabReview } from './gitlab-review.js'
 import { normalizeGitProjectRemote } from './project-identity.js'
 
@@ -763,7 +765,9 @@ export class GitRepository {
     if (original.kind !== 'known' || original.identities.length !== 1) {
       throw new Error('Could not confirm a single project for this repository. Check its origin or sole remote and retry.')
     }
-    const result = await readGitLabReview(this.runner, original.identities[0]!, url)
+    const target = reviewTarget(original.identities[0]!, url)
+    const read = target.route === 'pull' ? readGitHubReview : readGitLabReview
+    const result = await read(this.runner, target)
     const current = await this.projectIdentity()
     if (current.kind !== 'known' || current.repoPath !== original.repoPath || current.identities.length !== 1 ||
         current.identities[0] !== original.identities[0]) throw new Error('The repository source changed. Check the original remote and retry.')
