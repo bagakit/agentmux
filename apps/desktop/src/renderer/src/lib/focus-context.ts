@@ -20,8 +20,10 @@ import { timelineSummaryItems } from './captured-timeline-presentation'
 import { observedNativeSubagents, observeAgentSession } from './agent-observation'
 import { focusNativeSubagents, type FocusNativeSubagents } from './focus-native-subagents'
 import { agentTaskStateTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
-import { agentPresentationBucket, agentPresentationState, activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
+import { focusTaskPresentation, focusRecoveryState, activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
+import type { AgentMuxAgentRecoveryPresentation } from '@agentmux/core/control'
 import type { AgentObservation } from '@agentmux/core/agent-status'
+import { agentContinuityDetail } from './continuity-presentation'
 import { originalSessionNameMetadata, type SessionNameMetadata } from './session-name-metadata'
 
 export const FOCUS_BUCKETS = ['attention', 'working', 'results', 'idle'] as const
@@ -53,7 +55,8 @@ export type FocusContext = {
   detailIsRecap: boolean
   detailKind?: 'activity' | 'message' | 'service' | 'observation'
   sourceIssueLabel?: string
-  interruptionOnly?: true
+  recovery?: AgentMuxAgentRecoveryPresentation
+  recoveryDetail?: string
   activitySemantic?: AgentObservation['semantic']
 }
 /** A retained descriptor supplies reading metadata, never a synthetic Session or current Run. */
@@ -143,19 +146,19 @@ function workingEntryTime(session: SessionSnapshot): number | null {
     && time !== undefined && Number.isFinite(time) && time > 0 ? time : null
 }
 export function focusBucketForSession(session: SessionSnapshot, hasCurrentResult: boolean, now = Date.now()): FocusBucket {
-  return agentPresentationBucket(session, session.kind === 'agent' ? observeAgentSession(session, now) : undefined, hasCurrentResult)
+  return focusTaskPresentation(session, session.kind === 'agent' ? observeAgentSession(session, now) : undefined, hasCurrentResult).bucket
 }
 /** The neutral column is a presentation group, not evidence that every member is idle. */
 export function focusNeutralGroupSummary(rows: readonly FocusContext[]): { label: string; detail: string } {
   let idle = 0, unknown = 0, recovery = 0
   for (const row of rows) {
-    if (row.runUnobserved) unknown++
-    else if (row.processState !== 'running') recovery++
+    if (row.recovery) recovery++
+    if (row.state === 'done') idle++
+    else if (row.runUnobserved) unknown++
     else if (row.activitySemantic === 'unknown' || row.activitySemantic === 'unsupported' || row.activitySemantic === undefined && row.state === 'running') unknown++
     else idle++
   }
-  const label = recovery ? 'Idle / Recovery' : unknown && !idle ? 'Activity unknown'
-    : unknown ? 'Idle / Unknown' : 'Idle / Recovery'
+  const label = unknown && !idle ? 'Activity unknown' : unknown ? 'Idle / Unknown' : 'Idle'
   return { label, detail: `Idle ${idle} · Activity unknown ${unknown} · Recovery ${recovery}` }
 }
 type FocusTimelineStamp = {
@@ -229,7 +232,8 @@ export function focusRecordFacts(records: readonly Pick<AgentConversationRecord,
     part.contentEligibility === 'private' || part.contentEligibility === 'unconfirmed')) firstPrompt = prompt.content
   const facts: FocusRecordFacts = { recap, ...(firstPrompt ? { firstPrompt } : {}), latest: latestRecord?.content ? { detail: `${label} · ${text}`, text,
     currentResult: Boolean((latestRecord.role === 'observation' || latestRecord.role === 'message' && latestRecord.author?.kind === 'agent') &&
-      (latestId === undefined || latestRecord.rawId === latestId) && latestRecord.original.kind === 'captured' && latestRecord.original.item.status === 'complete' && latestRecord.content.trim()),
+      (latestId === undefined || latestRecord.rawId === latestId) && latestRecord.original.kind === 'captured' && latestRecord.original.item.status === 'complete' &&
+      (!latestRecord.original.item.turnOutcome || latestRecord.original.item.turnOutcome.status === 'completed') && latestRecord.content.trim()),
     matchesRecap: Boolean(recap && latestRecord.content.trim() && (recap.source === 'Last reply observation' ? latestRecord.role === 'observation' : latestRecord.role === 'message' && (recap.source === 'Last assistant message') === (latestRecord.author?.kind === 'agent'))) } : null }
   conversationFactsByRecords.set(records, { latestId, facts })
   return facts
@@ -255,7 +259,16 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const observation = session.kind === 'agent' ? observeAgentSession(session, now) : undefined
   const activitySemantic = observation?.semantic
   const activityExplanation = observation ? activityObservationPresentation(observation, state !== 'disconnected') : null
-  const presentation = agentPresentationState(session, observation, Boolean(result))
+  const presentation = focusTaskPresentation(session, observation, Boolean(result))
+  const recovery = session.kind === 'agent' ? focusRecoveryState(session.control.agentSessionId, session.control.run.runId, session.processState,
+    session.runUnobserved === true, session.continuity) : undefined
+  const recoveryOperation = session.kind === 'agent' ? session.continuity : undefined
+  const matchingRecovery = recoveryOperation?.agentSessionId === (session.kind === 'agent' ? session.control.agentSessionId : undefined) &&
+    (recoveryOperation?.newRun ?? recoveryOperation?.previousRun)?.runId === session.control.run.runId ? recoveryOperation : undefined
+  const recoveryDetail = recovery
+    ? (matchingRecovery?.kind === 'pending' || matchingRecovery?.kind === 'unavailable' || matchingRecovery?.kind === 'conflict'
+      ? agentContinuityDetail(matchingRecovery) : session.status.detail ?? (session.processState === 'interrupted' && !session.runUnobserved ? 'Run interrupted · Cause unknown' : undefined))
+    : undefined
   const { bucket, stateLabel } = presentation
   const nativeSubagents = session.kind === 'agent' ? focusNativeSubagents(session, now) : undefined
   const resolvedName = session.kind === 'agent'
@@ -274,7 +287,11 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const stateEnteredAt = session.kind === 'agent' && session.currentActivity ? undefined : agentStateEnteredAt(session, now)
   let detail = 'No activity details observed', detailIsMessage = false
   let detailKind: FocusContext['detailKind'] = pending || bucket === 'attention' || state === 'disconnected' || state === 'exited' ? 'service' : undefined
-  if (bucket === 'idle' && (session.runUnobserved || session.processState === 'interrupted')) {
+  if (bucket === 'results' && result) {
+    detail = latest.text
+    detailIsMessage = true
+    detailKind = 'message'
+  } else if (bucket === 'idle' && (session.runUnobserved || session.processState === 'interrupted')) {
     detail = `${session.runUnobserved ? 'Run not observed' : 'Run interrupted'} · ${session.status.detail?.trim() || (session.runUnobserved ? 'Original Run state is unknown' : 'Cause unknown')}`
     detailKind = 'service'
   } else if (state === 'disconnected' && session.status.detail?.trim()) {
@@ -289,7 +306,7 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
     detail = facts.length ? facts.join(' · ') : session.processState === 'running'
       ? 'Run is alive · Connection status unknown' : session.processState === 'interrupted'
         ? 'Run interrupted · Cause unknown' : 'Process exited · Cause unknown'
-  } else if (result && (bucket === 'results' || bucket === 'idle' && state === 'running')) {
+  } else if (result && bucket === 'idle' && state === 'running') {
     detail = state === 'running' ? latest.detail : latest.text
     detailIsMessage = true
     detailKind = 'message'
@@ -311,14 +328,14 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   // the helper's chosen kind and it is nonempty. A newer prompt is a different fact.
   const detailIsRecap = Boolean(detailIsMessage && latest?.matchesRecap)
   const displayState = presentation.state
-  const interruptionOnly = bucket === 'idle' && !session.runUnobserved && session.processState === 'interrupted'
   const retainedRunIds = [...new Set(items.flatMap(item => item.activityState ? [item.activityState.run.runId] : []))]
   return { ...(retainedRunIds.length ? { retainedRunIds } : {}), id: session.id, ...(session.kind === 'agent' && (session.nativeHandle?.sessionId ?? session.nativeSessionId) ? { nativeSessionId: session.nativeHandle?.sessionId ?? session.nativeSessionId } : {}), name, ...(resolvedName?.nameSource ? { nameSource: resolvedName.nameSource } : {}), detail, state: displayState, stateLabel, processState: session.processState, runUnobserved: session.runUnobserved === true, bucket, kind: session.kind, providerId: session.providerId,
     ...(session.kind === 'agent' ? { executorId: session.executorId, control: session.control, ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}), ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}) } : {}),
     hostId: session.hostId, topicId, workspace, workspaceId: workspace?.id ?? `${session.hostId}:${session.workspacePath}`, workspaceName: workspace?.name ?? session.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unassigned', workspacePath: session.workspacePath,
     liveAgent: session.kind === 'agent' && session.processState === 'running', actionable: pending || isNeedsYouState(state) || session.kind === 'agent' && state === 'error', lastActivityAt,
     ...(lastHumanInputAt === undefined ? {} : { lastHumanInputAt }),
-    runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null, recap, detailIsRecap, ...(detailKind ? { detailKind } : {}), ...(interruptionOnly ? { interruptionOnly: true } : {}),
+    runId: session.control.run.runId, ...(stateEnteredAt === undefined ? {} : { stateEnteredAt }), workingEnteredAt: activitySemantic === 'active' && !(session.kind === 'agent' && session.currentActivity) ? workingEntryTime(session) : null,
+    recap: recovery && session.kind === 'agent' && session.semanticStatus?.state === 'working' ? null : recap, detailIsRecap, ...(detailKind ? { detailKind } : {}), ...(recovery ? { recovery } : {}), ...(recoveryDetail ? { recoveryDetail } : {}),
     ...(activitySemantic === undefined ? {} : { activitySemantic }), ...(nativeSubagents ? { nativeSubagents } : {}) }
 }
 function sameSessionPresentation(a: SessionSnapshot, b: SessionSnapshot, now: number): boolean {
@@ -335,6 +352,13 @@ function sameSessionPresentation(a: SessionSnapshot, b: SessionSnapshot, now: nu
     && a.status.detail === b.status.detail && a.runUnobserved === b.runUnobserved
     && a.status.source === b.status.source
     && (a.kind === 'agent' ? a.semanticStatus : undefined) === (b.kind === 'agent' ? b.semanticStatus : undefined)
+    && (a.kind === 'agent' ? a.retainedTaskIdle : undefined) === (b.kind === 'agent' ? b.retainedTaskIdle : undefined)
+    && (a.kind === 'agent' ? a.continuity?.operationId : undefined) === (b.kind === 'agent' ? b.continuity?.operationId : undefined)
+    && (a.kind === 'agent' ? a.continuity?.kind : undefined) === (b.kind === 'agent' ? b.continuity?.kind : undefined)
+    && (a.kind === 'agent' ? a.continuity?.reason : undefined) === (b.kind === 'agent' ? b.continuity?.reason : undefined)
+    && (a.kind === 'agent' ? a.continuity?.error : undefined) === (b.kind === 'agent' ? b.continuity?.error : undefined)
+    && (a.kind === 'agent' ? (a.continuity?.newRun ?? a.continuity?.previousRun)?.runId : undefined)
+      === (b.kind === 'agent' ? (b.continuity?.newRun ?? b.continuity?.previousRun)?.runId : undefined)
     && (a.kind === 'agent' ? a.currentActivity : undefined) === (b.kind === 'agent' ? b.currentActivity : undefined)
     && (a.kind === 'agent' ? observedNativeSubagents(a) : undefined) === (b.kind === 'agent' ? observedNativeSubagents(b) : undefined)
     && (a.kind !== 'terminal' || a.status.exitCode === b.status.exitCode && a.status.exitReason === b.status.exitReason)
@@ -442,10 +466,9 @@ function createFocusProjectionCache() {
       const timeline = focusTimelineForSession(input.timelines[session.id], session.control.agentSessionId), name = input.agentNames[session.id], old = cache.get(session.id)
       const durableLabel = input.nameLabels?.[nameTargetKey({ kind: 'agent-session', id: session.id })] ?? null
       const promptTitle = originalSessionNameMetadata(input.sessionNameMetadata, session.control)?.promptTitle
-      // These exact subjects always take the original idle/service branch;
-      // their result classification and detail never consume conversation text.
+      // A retained card can reuse a held result; it never requests history to classify the task.
       const deferred = mode === 'metadata' && (session.processState === 'interrupted' || session.runUnobserved === true)
-        && !session.pendingInteraction && !isNeedsYouState(session.status.state) && session.status.state !== 'error'
+        && (!timeline?.items.length || session.semanticStatus?.state === 'working' || Boolean(session.currentActivity)) && !session.pendingInteraction && !isNeedsYouState(session.status.state) && session.status.state !== 'error'
       if (old?.session && now < (old.model?.nativeSubagents?.refreshAt ?? old.coordinationModel?.nativeSubagents?.refreshAt ?? Infinity) && (!coordination || old.lane !== 'pmo' || old.coordinationModel) && old.deferred === deferred && old.activitySemantic === activitySemantic && sameSessionPresentation(old.session, session, now) && old.timeline === timeline && (mode !== undefined ? sameTimelineStamp(old.stamp, timeline) : !old.conversation || sameConversationFacts(old.conversation, timeline)) && old.name === name && old.durableLabel === durableLabel && old.promptTitle === promptTitle && old.config === input.config && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots) {
         old.session = session
         if (old.model) { rows.push(old.model); laneRows.push(old.laneModel!) }
@@ -478,7 +501,8 @@ function createFocusProjectionCache() {
           next.detail = `${next.sourceIssueLabel} · ${next.detail}`
           next.detailIsRecap = false
           next.detailKind = 'service'
-          delete next.interruptionOnly
+          delete next.recovery
+          delete next.recoveryDetail
         }
         if (next.retainedRunIds && old?.model?.retainedRunIds && sameItems(next.retainedRunIds, old.model.retainedRunIds)) next.retainedRunIds = old.model.retainedRunIds
         model = old?.model && Object.keys(next).length === Object.keys(old.model).length && Object.keys(next).every(key => next[key as keyof FocusContext] === old.model![key as keyof FocusContext]) ? old.model : next

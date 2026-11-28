@@ -2,7 +2,8 @@
   "checks": {
     "goal-read-cost": "apps/host/test/goal-active-cost.test.ts",
     "portable-host": "apps/host/test/portable-host-materializer.node-test.mjs",
-    "portable-peers": "apps/host/test/portable-host-peers.node-test.mjs"
+    "portable-peers": "apps/host/test/portable-host-peers.node-test.mjs",
+    "bounded-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -18,5 +19,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "6d96a674bc42fcad93e285d7234f4bef5f5df4894c83c1160bfda8e59adebff1"
+  "revision": "cd8029ceda35ab2360e3c297e3ac9d1f27338a33ea0a3dd633c90f3b605f8d72"
 }

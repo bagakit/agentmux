@@ -18,7 +18,7 @@ import { SPLIT_DIRECTIONS, isSplitDirection } from './split-direction-ssot.js'
 import { parseAgentMuxCreationOrigin } from './agent-creation-admission.js'
 import { parseMoteQuickDefaults, parseMoteDefaultConversation, parseMotePreferencesReadInput, parseMotePreferencesSaveInput,
   parseMotePreferencesReadResult, parseMotePreferencesSaveResult, moteExecutorPriority } from './mote/preferences.js'
-import { AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES, type AgentMuxAgentPresentationNameSource, type AgentMuxSpaceAddress, type AgentMuxSpaceCatalog, type AgentMuxSpaceControlRequest, type AgentMuxSpaceControlResult,
+import { AGENTMUX_AGENT_RECOVERY_PRESENTATIONS, AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES, type AgentMuxAgentPresentationNameSource, type AgentMuxSpaceAddress, type AgentMuxSpaceCatalog, type AgentMuxSpaceControlRequest, type AgentMuxSpaceControlResult,
   type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport, type AgentMuxSpaceSelector, type AgentMuxSpatialSave, type AgentMuxSpaceBindingTarget, type AgentMuxSpaceBindingReport, type AgentMuxSpaceRegionFact, type AgentMuxMotePresentation, type AgentMuxMoteConversationReference, type AgentMuxSurveyOrganization
 } from './space-control.js'
 
@@ -496,12 +496,13 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
       ...(Object.hasOwn(item, 'issue') ? { issue: string(item.issue, 'Appearance issue', code) } : {}) }
   }, 'Appearance', code), item => item.spaceId, 'Appearance', code) : undefined
   const agentPresentation = Object.hasOwn(source, 'agentPresentation') ? unique(list(source.agentPresentation, value => {
-    const item = fields(value, ['hostId', 'agentSessionId', 'name', 'nameSource', 'project', 'detail', 'group', 'state', 'providerId', 'recap', 'avatar', 'stateMark', 'stateLabel', 'presenceUnknown', 'lastActivityAt', 'projectGroup'], code)
+    const item = fields(value, ['hostId', 'agentSessionId', 'name', 'nameSource', 'project', 'detail', 'group', 'state', 'providerId', 'recap', 'avatar', 'stateMark', 'stateLabel', 'recovery', 'presenceUnknown', 'lastActivityAt', 'projectGroup'], code)
     const recap = item.recap === null ? null : fields(item.recap, ['text', 'source'], code)
     const avatar = Object.hasOwn(item, 'avatar') ? fields(item.avatar, ['tint', 'badge'], code) : undefined
     const grouping = Object.hasOwn(item, 'projectGroup') ? fields(item.projectGroup, ['key', 'projectId', 'hostId', 'name', 'spaceId'], code) : undefined
     if (Object.hasOwn(item, 'nameSource') && (typeof item.nameSource !== 'string' || !(AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES as readonly string[]).includes(item.nameSource))) fail('Agent presentation name source is invalid.', code)
     if (Object.hasOwn(item, 'stateMark') && (typeof item.stateMark !== 'string' || !['error', 'attention', 'working', 'results', 'unknown', 'interrupted', 'recovery', 'idle'].includes(item.stateMark))) fail('Agent presentation state mark is invalid.', code)
+    if (Object.hasOwn(item, 'recovery') && (typeof item.recovery !== 'string' || !(AGENTMUX_AGENT_RECOVERY_PRESENTATIONS as readonly string[]).includes(item.recovery))) fail('Agent recovery presentation is invalid.', code)
     if (Object.hasOwn(item, 'presenceUnknown') && typeof item.presenceUnknown !== 'boolean') fail('Agent presence presentation is invalid.', code)
     if (Object.hasOwn(item, 'lastActivityAt') && item.lastActivityAt !== null && (typeof item.lastActivityAt !== 'number' || !Number.isFinite(item.lastActivityAt) || item.lastActivityAt <= 0)) fail('Agent task activity time is invalid.', code)
 
@@ -515,6 +516,7 @@ function catalog(value: unknown, code: Code): AgentMuxSpaceCatalog {
       recap: recap ? { text: string(recap.text, 'Recap excerpt', code), source: string(recap.source, 'Recap source', code) } : null,
       ...(Object.hasOwn(item, 'stateMark') ? { stateMark: item.stateMark as NonNullable<import('./space-control.js').AgentMuxAgentPresentation['stateMark']> } : {}),
       ...(Object.hasOwn(item, 'stateLabel') ? { stateLabel: string(item.stateLabel, 'State label', code) } : {}),
+      ...(Object.hasOwn(item, 'recovery') ? { recovery: item.recovery as NonNullable<import('./space-control.js').AgentMuxAgentPresentation['recovery']> } : {}),
       ...(Object.hasOwn(item, 'presenceUnknown') ? { presenceUnknown: item.presenceUnknown as boolean } : {}),
       ...(Object.hasOwn(item, 'lastActivityAt') ? { lastActivityAt: item.lastActivityAt as number | null } : {}),
       ...(grouping ? { projectGroup: { key: spaceControlId(grouping.key, 'Project group key', code, true), projectId: spaceControlId(grouping.projectId, 'Project identity', code, true), hostId: spaceControlId(grouping.hostId, 'Project Host', code), name: string(grouping.name, 'Project group name', code), spaceId: grouping.spaceId === null ? null : spaceControlId(grouping.spaceId, 'Project Space', code, true) } } : {}),

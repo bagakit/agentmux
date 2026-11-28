@@ -199,7 +199,7 @@ import { parseScheduledPromptHistoryRequest, type ScheduledPromptHistoryRequest,
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
 import { finalPromptNativeResult, promptNativeResult, queuedPromptNativeResult } from './prompt-native-result.js'
 import { transitionAgentSemanticStatus, activityEvidenceSupersedes, nextActivityEvidenceRevision } from './agent-semantic-state.js'
-import { agentEvidenceStale, observeAgent, currentAgentSemanticStatus } from './agent-status-freshness.js';
+import { agentEvidenceStale, observeAgent, currentAgentSemanticStatus, isAgentActivityStatusSource } from './agent-status-freshness.js';
 import { runDisplayState } from './agent-run-status.js'
 import { AgentScreenEvidenceStore } from './screen-evidence.js'
 import {
@@ -11318,6 +11318,10 @@ export class AgentMuxClient {
     const information = session.recoveryInformation
     if (information && sameRun(information.run, session.run) && !this.endedRuns.has(session.run.runId) &&
         information.snapshot.nativeSessionId === session.nativeHandle?.sessionId && information.actorId === session.nativeActor?.actorId) projected.nativeInformation = structuredClone(information.snapshot)
+    const retainedTask = session.semanticStatus
+    if (retainedTask?.state === 'done' && !retainedTask.idleEvidenceConsumed && isAgentActivityStatusSource(retainedTask.source)) {
+      projected.retainedTaskIdle = true
+    }
     const watch = this.nativeStatusWatches.get(session.agentSessionId)
     if (projected.semanticStatus?.source === 'native-transcript' && (!provider || provider.observeSessionStatus &&
         (!watch || watch.key !== JSON.stringify([session.run.runId, session.nativeHandle]) || watch.unconfirmed))) {

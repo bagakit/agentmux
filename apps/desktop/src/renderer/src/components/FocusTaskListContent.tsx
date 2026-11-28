@@ -3,7 +3,7 @@ import type { FocusContext } from '../lib/focus-context'
 import { AgentContextAvatar, mandatoryAgentContextDetails } from './AgentContextContent'
 import { FocusCreationMarks } from './FocusCreationConnections'
 import { FocusCardAge } from './FocusInteractionAge'
-import { FocusContextStateMark } from './FocusContextState'
+import { FocusContextStateMark, FocusRecoveryMark } from './FocusContextState'
 import { FocusListLine } from './FocusListLine'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -41,10 +41,10 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   placeholder?: boolean
   visible?: boolean
 }) {
-  const inlineRecovery = context.bucket === 'idle' && context.processState === 'interrupted'
-  const inlineStatus = !detailAction && !context.access && !context.runUnobserved && (context.detailKind === 'observation' || inlineRecovery)
+  const inlineStatus = !detailAction && !context.access && !context.runUnobserved && context.detailKind === 'observation'
   const showStatus = context.bucket !== 'results' && !inlineStatus && mandatoryAgentContextDetails(context, 'card')
-  const showExplanation = !inlineStatus && (showStatus || context.detailKind === 'service' || context.detailKind === 'observation')
+  const showExplanation = !inlineStatus && !context.recovery &&
+    (showStatus || context.detailKind === 'service' || context.detailKind === 'observation')
   const detail = showExplanation && !context.detailIsRecap && context.detail !== context.stateLabel ? context.detail : null
   const statePrefix = `${context.stateLabel} · `
   const explanation = showStatus && detail?.startsWith(statePrefix) ? detail.slice(statePrefix.length) : detail
@@ -54,6 +54,7 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
   const subagents = context.nativeSubagents
   const mark = <span title={inlineStatus ? context.detail : context.stateLabel}><FocusContextStateMark context={context} /></span>
   const metadata = <>
+    <FocusRecoveryMark context={context} />
     <FocusCreationMarks createdBy={creationLabel} createdAgents={createdAgents} />
     {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
       <TeamIcon size={13} /><span className="focus-task-list__subagent-count">{subagents.rows.length || '?'}{subagents.rows.length && subagents.coverageUnknown ? '+' : ''}</span>
@@ -69,7 +70,7 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
       title={title ?? context.name} agentTitleSource={title == null && context.kind === 'agent' ? context.nameSource ?? '' : undefined} trailing={metadata}
       supporting={<>
         {device}
-        {inlineStatus ? <span className={`focus-task-list__summary${inlineRecovery ? ' focus-task-list__summary--recovery' : ''}`} title={context.detail}>{context.stateLabel}</span>
+        {inlineStatus ? <span className="focus-task-list__summary" title={context.detail}>{context.stateLabel}</span>
           : excerpt ? <span className="focus-task-list__summary focus-task-list__summary--excerpt">{excerpt}</span> : null}
       </>} />
     {showStatus || explanation || detailAction ? <span className="focus-task-list__detail" role={detailAction ? 'status' : undefined}>

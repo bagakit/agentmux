@@ -13,7 +13,7 @@ export type FocusFilters = {
 export const EMPTY_FOCUS_FILTERS: FocusFilters = { projects: [], states: [], types: [] }
 export const FOCUS_FILTER_STATES: readonly { id: FocusStateFilter; name: string }[] = [
   { id: 'attention', name: 'Attention' }, { id: 'working', name: 'Working' }, { id: 'results', name: 'Results' },
-  { id: 'idle', name: 'Idle / Recovery' }, { id: 'unknown', name: 'Activity unknown' }, { id: 'recovery', name: 'Needs recovery' }
+  { id: 'idle', name: 'Idle / Unknown' }, { id: 'unknown', name: 'Activity unknown' }, { id: 'recovery', name: 'Needs recovery' }
 ]
 export const FOCUS_INTERACTION_RANGES: readonly { minutes?: number; label: string; short: string }[] = [
   { minutes: 15, label: 'Past 15 minutes', short: '15 min' },
@@ -36,7 +36,7 @@ export function focusMatchesState(row: FocusContext, states: readonly FocusState
   return states.length === 0 || states.some(state => state === 'unknown'
     ? row.bucket === 'idle' && (row.runUnobserved === true || row.processState === 'running' && (row.activitySemantic === 'unknown' || row.activitySemantic === 'unsupported'))
     : state === 'recovery'
-      ? row.bucket === 'idle' && !row.runUnobserved && (row.processState === 'interrupted' || row.processState === 'exited')
+      ? row.recovery !== undefined && !row.runUnobserved
       : row.bucket === state)
 }
 

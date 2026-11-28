@@ -1142,6 +1142,10 @@ export function parseRpcAgentSession(value: unknown): ReturnType<typeof normaliz
   if (Object.hasOwn(source, 'managedHooks') || Object.hasOwn(source, 'hookBindingId') || Object.hasOwn(source, 'hookToken') || Object.hasOwn(source, 'nativeActor') || Object.hasOwn(source, 'recoveryInformation') || Object.hasOwn(source, 'initialInput') || Object.hasOwn(source, 'executorInvocation')) fail()
   try {
     const session = normalizeAgentSession(source, 'public')
+    if (source.retainedTaskIdle !== undefined) {
+      if (source.retainedTaskIdle !== true) fail()
+      session.retainedTaskIdle = true
+    }
     if (source.nativeConfiguration !== undefined) session.nativeConfiguration = parseAgentConfigurationSnapshot(source.nativeConfiguration)
     if (source.nativeInformation !== undefined) {
       const information = parseAgentInformationSnapshot(source.nativeInformation)

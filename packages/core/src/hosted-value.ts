@@ -270,6 +270,8 @@ export function parseHostedAgentSessionRead(value: unknown, agentSessionId: stri
   for (const run of session.retiredRuns) wireString(wireRecord(run, ['runId']).runId)
   if ([session.createdAt, session.updatedAt].some(value => typeof value !== 'number' || !Number.isFinite(value) || value < 0)) throw new AgentMuxError(
     'Session metadata observation times are malformed.', 'CONTROL_PROTOCOL_ERROR')
+  if (session.retainedTaskIdle !== undefined && session.retainedTaskIdle !== true) throw new AgentMuxError(
+    'The original retained task status is malformed.', 'CONTROL_PROTOCOL_ERROR')
   if (session.terminalFrontend !== undefined) parseTerminalFrontend(session.terminalFrontend, session.run as { runId: string })
   return value as import('./types.js').AgentMuxAgentSession
 }

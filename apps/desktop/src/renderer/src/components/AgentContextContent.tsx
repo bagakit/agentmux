@@ -5,7 +5,7 @@ import { MarkdownExcerpt } from '@agentmux/client-ui/components/MarkdownExcerpt'
 import type { FocusContext } from '../lib/focus-context'
 import { launcherRecapExcerpt } from '@agentmux/client-ui/conversation-recap'
 import { AgentAvatar, ResolvedAgentAvatar } from './AgentAvatar'
-import { FocusContextStateMark, FocusContextStatus } from './FocusContextState'
+import { FocusContextStateMark, FocusContextStatus, FocusRecoveryMark } from './FocusContextState'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import type { FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { FocusTopicLabel } from './FocusTopicLabel'
@@ -26,7 +26,7 @@ export function mandatoryAgentContextDetails(context: FocusContext, presentation
 export function FocusShortcutHeading({ context, title }: { context: FocusContext; title?: ReactNode }) {
   return <span className="focus-context__copy"><span className="focus-context__identity">
     <span title={context.stateLabel}><FocusContextStateMark context={context} /></span>
-    {title ?? <strong title={context.name}>{context.name}</strong>}
+    {title ?? <strong title={context.name}>{context.name}</strong>}<FocusRecoveryMark context={context} />
   </span></span>
 }
 
@@ -52,10 +52,9 @@ export function AgentContextContent({ context, metadata, identity, title, detail
   // was interrupted. The adjacent state and service reason keep that distinct
   // from a current reply or a working Agent.
   const recap = context.bucket !== 'attention' ? context.recap : null
-  const interrupted = scanCard && context.interruptionOnly && !context.access
   const sourceIssue = context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' : undefined)
   const observation = context.detailKind === 'observation'
-  const recoveryStatus = interrupted || context.runUnobserved || Boolean(sourceIssue)
+  const recoveryStatus = Boolean(context.recovery) || context.runUnobserved || Boolean(sourceIssue)
   const statusOnly = scanCard && context.bucket !== 'attention' && (recoveryStatus || observation)
   const showActivity = !scanCard && showsActivity(context, presentation)
   const mandatory = mandatoryAgentContextDetails(context, presentation)

@@ -7,7 +7,8 @@
     "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
     "local-input-reader-isolation": "packages/core/test/public-rpc-hosted-runtime.test.ts",
     "mote-diagnosis-codec": "packages/core/test/mote-chat-diagnosis.test.ts",
-    "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts"
+    "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
+    "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -25,5 +26,5 @@
       "reader-release"
     ]
   },
-  "revision": "c46dcfbe934daa99c4351b34057d5577e80297f74bcc525b654ca4f55e28afb6"
+  "revision": "2e59b5a8fe5a10a063ba9e48ba05c89e7009dfc3bb625d7881edaa101816ea8b"
 }

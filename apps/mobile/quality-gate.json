@@ -2,7 +2,8 @@
   "checks": {
     "hidden-directory-cost": "apps/mobile/test/mobile-hidden-directory-cost.test.tsx",
     "navigation-motion": "apps/mobile/test/mobile-navigation-motion.test.tsx",
-    "route-reopen": "apps/mobile/test/mobile-reopen-route.test.tsx"
+    "route-reopen": "apps/mobile/test/mobile-reopen-route.test.tsx",
+    "original-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -18,5 +19,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "12d3fa112f36de3ae8b5f1695662cc67b940e2585d5f6a6bb75577574bf0401c"
+  "revision": "f44fb5a8c8eb155aa1aae24d60f2b5d80ce5c8b0109d786279fd2475f06feb9a"
 }

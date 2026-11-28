@@ -1170,6 +1170,7 @@ export type SessionSnapshot = SessionSnapshotBase & (
       agentSessionUpdatedAt: number
       /** Durable native semantic fact, independent of the current Run's display status. */
       semanticStatus?: AgentStatus
+      retainedTaskIdle?: true
       /** Live Core activity observation; it never represents task completion. */
       currentActivity?: AgentMuxAgentSession['currentActivity']
       mainSessionActivity?: AgentMuxAgentSession['mainSessionActivity']
@@ -1384,6 +1385,7 @@ export type AgentSessionRecoveryCandidate = {
   capabilities: AgentCapabilities
   /** Core's last native semantic state; missing entry time remains unknown. */
   semanticStatus?: AgentStatus
+  retainedTaskIdle?: true
   continuity?: DesktopContinuityFacts['continuity']
   continuityOperations?: DesktopContinuityFacts['continuityOperations']
   terminalCapability?: AgentTerminalCapabilityState

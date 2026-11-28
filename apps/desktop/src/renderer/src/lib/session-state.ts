@@ -997,6 +997,7 @@ export function projectRuntimeEvent(
       completedInteractionResponse: _completedInteractionResponse,
       interactionResponseUnavailableReason: _interactionResponseUnavailableReason,
       semanticStatus: _semanticStatus,
+      retainedTaskIdle: _retainedTaskIdle,
       currentActivity: _currentActivity,
       mainSessionActivity: _mainSessionActivity,
       nativeSubagents: _nativeSubagents,
@@ -1062,6 +1063,7 @@ export function projectRuntimeEvent(
         ? { semanticStatus: structuredClone(core.session.semanticStatus) }
         : {}),
       ...(core.session.mainSessionActivity ? { mainSessionActivity: structuredClone(core.session.mainSessionActivity) } : {}),
+      ...(core.session.retainedTaskIdle ? { retainedTaskIdle: true as const } : {}),
       ...(core.session.currentActivity
         ? { currentActivity: structuredClone(core.session.currentActivity) }
         : {}),

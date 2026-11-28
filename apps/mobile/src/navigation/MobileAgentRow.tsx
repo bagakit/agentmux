@@ -67,12 +67,15 @@ export function MobileAgentRow({ agentSessionId, identity, presentation, refresh
 export function MobileAgentRowContent({ title, presentation, providerId, detail }: { title: string; presentation?: MobileAgentPresentation | undefined; providerId?: string | undefined; detail?: string | undefined }) {
   const state = presentation?.stateMark ?? 'unknown', label = mobileAgentStateLabel(presentation)
   const reason = mobileNeedsYouReason(presentation)
+  const recovery = presentation?.recovery ? {
+    pending: '待恢复', restoring: '恢复中', failed: '恢复失败', unconfirmed: '恢复待确认'
+  }[presentation.recovery] : null
   const summary = reason ? label : presentation?.recap?.text ?? detail ?? ''
   const clock = formatMobileClock(presentation?.lastActivityAt)
   return <>
     <span className="mobile-row-avatar mobile-executor-avatar"><AgentAvatarFace providerId={providerId} appearance={presentation?.avatar} size={24} />
       <span className="mobile-row-status" title={label}><FocusStateMark kind={state} presenceUnknown={presentation?.presenceUnknown} /></span></span>
-    <span className="mobile-row-copy mobile-session-copy"><span className="mobile-row-title"><strong>{title}</strong></span>
+    <span className="mobile-row-copy mobile-session-copy"><span className="mobile-row-title"><strong>{title}</strong>{recovery && <small className="mobile-agent-recovery" data-agent-recovery={presentation?.recovery}>{recovery}</small>}</span>
       <span className="mobile-row-detail"><span className="mobile-session-recap" data-state={reason ?? undefined} title={summary}>{summary}</span>
         {clock && <time dateTime={new Date(presentation!.lastActivityAt!).toISOString()}>{clock}</time>}</span>
       <small className="mobile-visually-hidden">{label}{providerId ? ` · ${agentProviderLabel(providerId)}` : ' · 元信息未确认'}</small>

@@ -1307,6 +1307,8 @@ export type AgentMuxAgentSession = {
   terminalPromptDelivery?: AgentTerminalPromptDeliveryState
   terminalOutputChannel?: AgentTerminalOutputChannelState
   semanticStatus?: AgentStatus
+  /** An unconsumed, previously confirmed idle task fact. It grants no live status or input. */
+  retainedTaskIdle?: true
   /** Original-Run native child facts; main status remains independent. */
   nativeSubagents?: import('./agent-subagent-state.js').AgentNativeSubagents
   /** Live, ordered native main-turn activity. Not a task result or durable recovery proof. */

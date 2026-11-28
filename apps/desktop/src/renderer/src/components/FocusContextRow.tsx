@@ -17,13 +17,14 @@ import { AgentContextContent, FocusShortcutHeading, mandatoryAgentContextDetails
 import type { FocusContextIdentity } from '../lib/focus-context-identity'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { FocusGoalLinks } from './FocusGoalLinks'
-import { FocusContextStateMark, FocusContextStatus } from './FocusContextState'
+import { FocusContextStatus, FocusRecoveryMark } from './FocusContextState'
 import type { FocusGoalLinks as GoalLinks } from '../lib/focus-goal-links'
 import type { FocusTopicHeading } from '../lib/focus-collection-lanes'
 import { agentWorkfaceLocationLabel } from '../lib/desktop-focus-navigation'
 import { FocusExecutionDevice, useFocusExecutionDevice } from './FocusExecutionDevice'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { FocusZoneFooter } from './FocusZoneFooter'
+import { focusRecoveryLabel } from '@agentmux/client-ui/agent-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 
 const OpenSessionIcon = semanticIconComponent('action.open-external')
@@ -91,19 +92,20 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
   const shortIssue = context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' :
     context.runUnobserved || context.detailKind === 'service' && context.bucket !== 'attention' ? context.stateLabel :
       context.detailKind === 'observation' && !context.recap ? 'Activity unknown' : undefined)
-  const status = context.interruptionOnly && !context.access ?
-    <button type="button" className="focus-context__recovery-route" aria-label={`Open session to view recovery options for ${context.name}`} title={context.detail} onClick={openSession}>
-      <FocusContextStateMark context={context} />
-    </button> : <>
-      <FocusContextStatus context={context} animate={active && visible} opacity={mandatoryAgentContextDetails(context, 'card') ? undefined : disclosure?.status} />
-      {shortIssue ? <span className="focus-context__footer-status" title={context.detail}>{shortIssue}</span> : null}
-    </>
+  const status = <>
+    <FocusContextStatus context={context} animate={active && visible} opacity={mandatoryAgentContextDetails(context, 'card') ? undefined : disclosure?.status} />
+    {context.recovery && !context.access ? <button type="button" className="focus-context__recovery-route"
+      aria-label={`Open session to view recovery options for ${context.name}`} onClick={openSession}>
+      <FocusRecoveryMark context={context} />
+    </button> : context.recovery ? <FocusRecoveryMark context={context} /> : null}
+    {shortIssue && !context.recovery ? <span className="focus-context__footer-status" title={context.detail}>{shortIssue}</span> : null}
+  </>
   const age = <FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={visible} />
   const editRoute = rename && mandatoryAgentContextDetails(context, 'card')
     ? <button type="button" className="focus-context__rename-open" aria-label="Open Agent" title="Open Agent" onClick={openSession}><OpenSessionIcon size={13} /></button> : null
   const content = (title?: ReactNode) => compact ? <FocusShortcutHeading context={context} title={title} /> : list ? <FocusTaskListContent title={title} detailAction={editRoute} context={context} createdAgents={listCreationPorts ? createdAgents : undefined} identity={hover.position} device={deviceLabel} interactionAt={interactionAt} visible={visible} creationLabel={listCreationMark ? createdBy : undefined} groupChangeSlot={groupChangeSlot} /> :
       <AgentContextContent title={title} detailAction={editRoute} context={context} identity={hover.position} presentation="card" scanCard disclosure={disclosure} metadata={<>{rename ? null : age}{groupChangeSlot}</>} />
-  const card = <button ref={hover.anchor} type="button" id={searchOptionId} data-search-active={searchActive || undefined} className={className} data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined} data-focus-list-goal={list && Boolean(goalLinks) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}${description ? ` · ${description}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, changedGroup, createdBy, createdAgents, workfaceStatus, device?.description].filter(Boolean).join(' · ') || undefined} aria-describedby={hover.describedBy} {...hover.triggerEvents}
+  const card = <button ref={hover.anchor} type="button" id={searchOptionId} data-search-active={searchActive || undefined} className={className} data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined} data-focus-list-goal={list && Boolean(goalLinks) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${context.recovery ? ` · ${focusRecoveryLabel[context.recovery]}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}${description ? ` · ${description}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, context.recoveryDetail, changedGroup, createdBy, createdAgents, workfaceStatus, device?.description].filter(Boolean).join(' · ') || undefined} aria-describedby={hover.describedBy} {...hover.triggerEvents}
     onFocus={list ? undefined : hover.triggerEvents.onFocus}
     onKeyDown={taskKey}
     aria-keyshortcuts={list ? 'ArrowUp ArrowDown Space Enter Shift+F10' : 'ArrowDown Space Enter Shift+F10'} onClick={openSession} onContextMenu={hover.close}>

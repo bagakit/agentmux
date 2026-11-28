@@ -8,7 +8,7 @@ import { projectRunProcessStatus, runExitFacts } from '@agentmux/core/run-status
 import { projectConversationSummary } from '@agentmux/core/conversation'
 import { resolveAgentPresentationName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
-import { agentPresentationState } from '@agentmux/client-ui/agent-presentation'
+import { focusRecoveryState, focusTaskPresentation } from '@agentmux/client-ui/agent-presentation'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
 import { orderFocusPresentation, resolveFocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
 import { configuredAgentFallbackLabel, readPresentationConfiguration, type PresentationConfiguration } from './presentation-configuration.js'
@@ -141,11 +141,13 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const latest = records.filter(record => record.role === 'message' || record.role === 'observation').at(-1)
       const latestItem = timeline?.items.filter(item => item.kind !== 'lifecycle').at(-1)
       const result = Boolean(latest && (latest.role === 'observation' || latest.author?.kind === 'agent') && latest.rawId === latestItem?.id
-        && latest.original.kind === 'captured' && latest.original.item.status === 'complete' && latest.content.trim())
+        && latest.original.kind === 'captured' && latest.original.item.status === 'complete' &&
+        (!latest.original.item.turnOutcome || latest.original.item.turnOutcome.status === 'completed') && latest.content.trim())
       const facts = { kind: 'agent' as const, status: statusFact, processState: exact?.run.state ?? 'interrupted' as const,
         runUnobserved: !exact, pendingInteraction: original ? agentInteractionActiveRequest(original.pendingInteraction) : undefined,
-        currentActivity: original?.currentActivity }
-      const presentation = agentPresentationState(facts, exact?.observation, result)
+        currentActivity: original?.currentActivity, semanticStatus: original?.semanticStatus, retainedTaskIdle: original?.retainedTaskIdle }
+      const presentation = focusTaskPresentation(facts, exact?.observation, result)
+      const recovery = original ? focusRecoveryState(agentSessionId, original.run.runId, facts.processState, !exact, original.continuity) : undefined
       const recap = launcherTimelineRecap(records)
       const projectRoot = resource ? configuration.workspaces.find(workspace => workspace.hostId === resource.hostId && workspace.path === (resource.repoPath ?? resource.path)) ?? resource : undefined
       const boundOwner = objectOwner ?? (!projectRoot && ownerSpaces.length === 1 ? ownerSpaces[0] : undefined)
@@ -163,7 +165,7 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       return { hostId, agentSessionId, name, ...(nameSource ? { nameSource } : {}),
         project, detail: issue ?? statusFact.detail ?? recap?.text ?? presentation.stateLabel, group: presentation.bucket,
         state: presentation.state, providerId: original?.providerId ?? '', recap: recap ? { text: recap.text, source: recap.source } : null,
-        stateLabel: presentation.stateLabel, presenceUnknown: !exact, lastActivityAt,
+        stateLabel: presentation.stateLabel, ...(recovery ? { recovery } : {}), presenceUnknown: !exact, lastActivityAt,
         stateMark: focusStateMarkKind({ ...presentation, activitySemantic: exact?.observation.semantic, runUnobserved: !exact, processState: exact?.run.state }),
         ...(avatar ? { avatar } : {}), ...(projectGroup ? { projectGroup } : {}) }
     }))

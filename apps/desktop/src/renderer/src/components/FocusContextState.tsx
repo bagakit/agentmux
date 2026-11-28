@@ -1,5 +1,6 @@
 import { SemanticIcon, semanticIconComponent, type SemanticIconComponent } from '@agentmux/client-ui/icons'
 import { FocusStateMark } from '@agentmux/client-ui/components/FocusStateMark'
+import { focusRecoveryLabel } from '@agentmux/client-ui/agent-presentation'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
 import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
 import type { FocusBucket, FocusContext } from '../lib/focus-context'
@@ -13,7 +14,7 @@ export const FOCUS_BUCKET_PRESENTATION: Record<FocusBucket, { label: string; ico
   attention: { label: 'Attention', icon: semanticIconComponent('object.inbox') },
   working: { label: 'Working', icon: ThemeStatusWorkingIcon },
   results: { label: 'Results', icon: ThemeStatusCompletedIcon },
-  idle: { label: 'Idle / Recovery', icon: semanticIconComponent('status.neutral') }
+  idle: { label: 'Idle / Unknown', icon: semanticIconComponent('status.neutral') }
 }
 
 export function FocusGroupLabel({ icon: Icon, label, count }: { icon: SemanticIconComponent; label: string; count: number }) {
@@ -34,16 +35,20 @@ export function FocusContextStatus({ context, presentation = 'scan-card', animat
 }) {
   const observation = context.detailKind === 'observation'
   const scan = presentation === 'scan-card'
-  const interrupted = scan && context.interruptionOnly && !context.access
   const sourceIssue = scan ? context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' : undefined) : undefined
   const label = sourceIssue ?? (presentation === 'row' && observation ? context.detail : context.stateLabel)
-  const hint = interrupted ? `Open session to view recovery options. ${context.detail}` :
-    context.detailKind === 'service' || observation ? context.detail : context.stateLabel
+  const hint = context.detailKind === 'service' || observation ? context.detail : context.stateLabel
   return <span className="focus-context__state" style={opacity === undefined ? undefined : { opacity }}
     title={hint} aria-hidden={!observation || undefined}>
     <FocusContextStateMark context={context} animate={animate} />
     <small>{label}</small>
+    {!scan ? <FocusRecoveryMark context={context} /> : null}
   </span>
+}
+
+export function FocusRecoveryMark({ context }: { context: FocusContext }) {
+  return context.recovery ? <span className="focus-recovery-mark" data-recovery={context.recovery}
+    title={context.recoveryDetail ?? focusRecoveryLabel[context.recovery]}>{focusRecoveryLabel[context.recovery]}</span> : null
 }
 
 function FocusWorkingMark() {

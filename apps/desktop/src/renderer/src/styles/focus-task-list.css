@@ -82,7 +82,6 @@
   color: var(--text-2);
   font-size: var(--fs-micro);
 }
-.focus-task-list__summary--recovery { flex: 0 0 auto; max-inline-size: 45%; }
 .focus-task-list__summary .markdown-excerpt strong { color: inherit; font-weight: 600; }
 .focus-task-list__summary .markdown-excerpt code { color: inherit; font-size: .95em; }
 .focus-task-list__detail {
@@ -138,7 +137,6 @@
 }
 @container focus-task-rows (max-width: 399px) {
   .focus-task-list__clock { flex: none; inline-size: auto; }
-  .focus-task-list__summary--recovery { display: none; }
 }
 @container focus-task-rows (max-width: 559px) {
   .focus-task-list__copy:has(.focus-execution-device) {

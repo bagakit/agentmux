@@ -108,6 +108,9 @@ export type AgentMuxSpaceAppearance = {
 export const AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES = ['manual', 'launch', 'derived', 'retained', 'prompt', 'fallback'] as const
 /** Read-only provenance of `AgentMuxAgentPresentation.name`; absent when unobserved. Never grants identity or naming authority. */
 export type AgentMuxAgentPresentationNameSource = (typeof AGENTMUX_AGENT_PRESENTATION_NAME_SOURCES)[number]
+export const AGENTMUX_AGENT_RECOVERY_PRESENTATIONS = ['pending', 'restoring', 'failed', 'unconfirmed'] as const
+export type AgentMuxAgentRecoveryPresentation = typeof AGENTMUX_AGENT_RECOVERY_PRESENTATIONS[number]
+
 export type AgentMuxAgentPresentation = {
   /** Execution Host observed for this Session, independent of its display project. */
   hostId?: string | null
@@ -119,6 +122,7 @@ export type AgentMuxAgentPresentation = {
   /** Original client presentation, not control or execution authority. */
   stateMark?: 'error' | 'attention' | 'working' | 'results' | 'unknown' | 'interrupted' | 'recovery' | 'idle'
   stateLabel?: string
+  recovery?: AgentMuxAgentRecoveryPresentation
   presenceUnknown?: boolean
   /** Original task event / semantic state entry, never transport or byte activity. Presentation only. */
   lastActivityAt?: number | null

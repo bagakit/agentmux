@@ -2471,6 +2471,7 @@ export function recoveryCandidateSession(
     capabilities: candidate.capabilities,
     agentSessionUpdatedAt: candidate.updatedAt,
     ...(candidate.semanticStatus ? { semanticStatus: structuredClone(candidate.semanticStatus) } : {}),
+    ...(candidate.retainedTaskIdle ? { retainedTaskIdle: true as const } : {}),
     ...projectContinuityFacts({ ...(continuity ? { continuity } : {}),
       ...(candidate.continuityOperations || continuity ? { continuityOperations: {
         ...candidate.continuityOperations, ...(continuity ? { [continuity.operationId]: continuity } : {}) } } : {}) }),

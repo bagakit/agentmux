@@ -52,7 +52,7 @@ export function readAgentPresentation(state: State, locations?: { catalog: Agent
     const avatar = executorId ? state.config?.executors[executorId]?.avatar ?? state.config?.appearance.agentAvatars?.[executorId] : undefined
     return { hostId: original?.control.kind === 'agent' ? original.control.hostId : row.hostId, agentSessionId: original?.control.kind === 'agent' ? original.control.agentSessionId : row.id, name: row.name, ...(row.nameSource ? { nameSource: row.nameSource } : {}), project: row.workspace ? row.workspaceName : 'Project unconfirmed',
       detail: row.detail, group: row.bucket, state: row.state, providerId: row.providerId ?? '',
-      stateMark: focusStateMarkKind(row), stateLabel: row.stateLabel, presenceUnknown: row.runUnobserved === true, lastActivityAt: row.lastActivityAt ?? null, ...(projectGroup ? { projectGroup } : {}),
+      stateMark: focusStateMarkKind(row), stateLabel: row.stateLabel, ...(row.recovery ? { recovery: row.recovery } : {}), presenceUnknown: row.runUnobserved === true, lastActivityAt: row.lastActivityAt ?? null, ...(projectGroup ? { projectGroup } : {}),
       recap: row.recap ? { text: row.recap.text, source: row.recap.source } : null, ...(avatar ? { avatar } : {}) }
   }), resolveFocusRecentActivityHours(state.config?.focus?.recentActivityHours) * 3_600_000)
 }

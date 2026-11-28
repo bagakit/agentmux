@@ -1,7 +1,9 @@
 import { turnWorking } from './activity-working-state.js'
 import { isNeedsYouState } from './attention-vocabulary.js'
 import type { AgentDisplayState, AgentMuxRunState, AgentStatus } from '@agentmux/core'
-import type { AgentObservation } from '@agentmux/core/agent-status'
+import { isAgentActivityStatusSource, type AgentObservation } from '@agentmux/core/agent-status'
+import type { AgentMuxAgentRecoveryPresentation } from '@agentmux/core/control'
+import type { AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
 
 export type AgentPresentationFacts = {
   kind: 'agent' | 'terminal'; processState: AgentMuxRunState
@@ -49,4 +51,44 @@ export function agentPresentationState(session: AgentPresentationFacts, observat
   const state = bucket === 'working' && activity === 'active' ? 'working'
     : session.status.state === 'working' && activity !== 'active' || bucket === 'idle' && activity === 'idle' && session.currentActivity ? 'running' : session.status.state
   return { bucket, state, stateLabel }
+}
+
+
+/** Task facts can outlive a Run. A prior Working signal cannot describe an ended or unobserved process. */
+export function focusTaskPresentation(session: AgentPresentationFacts & {
+  semanticStatus?: Pick<AgentStatus, 'state' | 'source' | 'idleEvidenceConsumed'> | undefined
+  retainedTaskIdle?: true | undefined
+}, observation: AgentObservation | undefined, hasCurrentResult: boolean): ReturnType<typeof agentPresentationState> {
+  const state = agentPresentationState(session, observation, hasCurrentResult)
+  if (session.kind !== 'agent' || session.processState === 'running' && !session.runUnobserved) return state
+  const semantic = session.semanticStatus
+  const idle = !session.currentActivity && (session.retainedTaskIdle || semantic?.state === 'done' &&
+    isAgentActivityStatusSource(semantic.source) && !semantic.idleEvidenceConsumed)
+  if (state.bucket === 'attention' && (!idle || session.pendingInteraction || isNeedsYouState(session.status.state))) return state
+  if (idle) return hasCurrentResult ? { bucket: 'results', state: 'done', stateLabel: 'Result' } : { bucket: 'idle', state: 'done', stateLabel: 'Idle' }
+  if (session.status.exitReason === 'user-stopped') return state
+  return { bucket: 'idle', state: session.status.state === 'exited' ? 'exited' : 'disconnected',
+    stateLabel: session.runUnobserved ? 'Run not observed' : 'Activity not confirmed' }
+}
+
+/** Recovery badges reflect the exact read-only Core decision. */
+export function focusRecoveryState(sessionId: string, runId: string, process: AgentMuxRunState, runUnobserved: boolean,
+  operation: Pick<AgentMuxContinuityOperation, 'agentSessionId' | 'previousRun' | 'newRun' | 'kind' | 'reason'> | undefined
+): AgentMuxAgentRecoveryPresentation | undefined {
+  const exact = operation?.agentSessionId === sessionId && (operation.newRun ?? operation.previousRun).runId === runId ? operation : undefined
+  if (exact?.kind === 'starting') return 'restoring'
+  if (runUnobserved) return 'unconfirmed'
+  if (process === 'running') return
+  if (exact?.kind === 'pending') {
+    if (exact.reason === 'intent-cancelled') return
+    if (exact.reason === 'runtime-unverified' || exact.reason === 'provider-unverified' ||
+        exact.reason === 'operation-unconfirmed' || exact.reason === 'lifecycle-unverified') return 'unconfirmed'
+    return 'pending'
+  }
+  if (exact?.kind === 'unavailable' || exact?.kind === 'conflict') return 'failed'
+  if (process === 'interrupted') return 'unconfirmed'
+}
+
+export const focusRecoveryLabel: Record<AgentMuxAgentRecoveryPresentation, string> = {
+  pending: 'Pending resume', restoring: 'Restoring', failed: 'Recovery failed', unconfirmed: 'Recovery unconfirmed'
 }

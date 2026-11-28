@@ -332,6 +332,7 @@ function projectSession(
         : {}),
       ...(capabilitiesFor ? { capabilities: capabilitiesFor(subject.providerId) } : {}),
       ...(semanticFacts ? { semanticStatus: structuredClone(semanticFacts) } : {}),
+      ...(subject.agentSession.retainedTaskIdle ? { retainedTaskIdle: true as const } : {}),
       ...(subject.agentSession.mainSessionActivity ? { mainSessionActivity: structuredClone(subject.agentSession.mainSessionActivity) } : {}),
       ...(subject.agentSession.currentActivity ? { currentActivity: structuredClone(subject.agentSession.currentActivity) } : {}),
       ...(subject.agentSession.nativeSubagents ? { nativeSubagents: structuredClone(subject.agentSession.nativeSubagents) } : {}),
@@ -1047,6 +1048,7 @@ export class RuntimeController {
           ...(session.nativeHandle ? { nativeSessionId: session.nativeHandle.sessionId } : {}),
           capabilities: capabilitiesFor(session.providerId),
           ...(session.semanticStatus ? { semanticStatus: structuredClone(session.semanticStatus) } : {}),
+          ...(session.retainedTaskIdle ? { retainedTaskIdle: true as const } : {}),
           ...structuredClone(projectSessionContinuity(session)),
           ...(session.terminalCapability
             ? { terminalCapability: structuredClone(session.terminalCapability) }

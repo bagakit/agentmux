@@ -17,7 +17,9 @@
     "workbench-reading-cost": "apps/desktop/scripts/verify-terminal-retained-cost.mjs",
     "conversation-tail-intent": "apps/desktop/test/conversation-read-failure-presentation.test.tsx",
     "ruler-preview-cost": "apps/desktop/test/conversation-keyframes.test.tsx",
-    "visible-conversation-latest": "apps/desktop/test/conversation-latest-auto.integration.test.tsx"
+    "visible-conversation-latest": "apps/desktop/test/conversation-latest-auto.integration.test.tsx",
+    "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
+    "focus-resume-cards-and-list-capture": "apps/desktop/scripts/capture-focus-disconnected-recovery.mjs"
   },
   "coverage": {
     "performance": [
@@ -49,5 +51,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "128aaa8f67a6f022bfc9f936dd6f3c8c157809f53697d88ccbd17de269f8c3d0"
+  "revision": "84782d12bc89f35cc0b092eb8b10ca5eff2ac549171b87e39d7287235a3ea041"
 }
