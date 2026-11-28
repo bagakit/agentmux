@@ -281,6 +281,13 @@ async function preservation(name: string, args: string[], presentation = 'main-v
     return { receipt, settled, actualInput: input, beforeCalls, afterCalls: calls.length }
   })
 }
+async function waitForNoticeClearance() {
+  await until(`(() => {
+    const box = document.querySelector('[data-workbench-borrowed-view-notice]')?.getBoundingClientRect()
+    const panel = document.querySelector('[data-pmo-teams-topic-floating]')?.getBoundingClientRect()
+    return box && panel?.height > 0 && (panel.top >= box.bottom || panel.right <= box.left)
+  })()`)
+}
 async function observeBorrowedHomeNotice(tabId: string, regionId: string) {
   await until(`document.querySelector('.workbench-tab-slot[data-workbench-tab-id=' + CSS.escape(${JSON.stringify(tabId)}) + '] [data-workbench-borrowed-view-notice]')`)
   const notice = await evaluate(`(() => {
@@ -577,11 +584,7 @@ app.whenReady().then(async () => {
         for (const [w, h] of [[920, 750], [980, 660]]) {
           win.setSize(w, h)
           await until(`window.outerWidth === ${w} && window.outerHeight === ${h}`)
-          await until(`(() => {
-            const box = document.querySelector('[data-workbench-borrowed-view-notice]')?.getBoundingClientRect()
-            const panel = document.querySelector('[data-pmo-teams-topic-floating]')?.getBoundingClientRect()
-            return box && panel?.height > 0 && (panel.top >= box.bottom || panel.right <= box.left)
-          })()`)
+          await waitForNoticeClearance()
           narrowNotices.push(await observeBorrowedHomeNotice(ids.mote.to.tabId, ids.mote.to.regionId))
           await screenshot(w === 920 ? 'narrow-borrowed-inline-service-window' : 'short-borrowed-inline-service-window')
         }
@@ -632,6 +635,36 @@ app.whenReady().then(async () => {
         assert.ok(actual.agentComposerDrafts[ids.mote.agent.agentSessionId].includes('草稿 continues'))
         assert.equal(actual.caret.regionId, ids.mote.to.regionId)
         return { events: actual.events.filter((one: any) => one.type.startsWith('composition')), draft: actual.agentComposerDrafts[ids.mote.agent.agentSessionId], caret: actual.caret }
+      })
+      await recordStep('group-over-borrowed-member', async () => {
+        const cursor = calls.length
+        const before = durable(await state())
+        const [width, height] = win.getSize()
+        const receipt = await cli(['space', 'focus', '--region', ids.mote.to.regionId], 1)
+        assert.equal(receipt.presentation.state, 'floating')
+        win.setSize(980, 660)
+        await until('window.outerWidth === 980 && window.outerHeight === 660')
+        await evaluate(`document.querySelector('[data-pmo-teams-topic-floating] [aria-label="创建群聊"]').click(); true`)
+        await until('document.querySelector(".mote-group--create")?.getBoundingClientRect().height > 0')
+        await waitForNoticeClearance()
+        const notice = await observeBorrowedHomeNotice(ids.mote.to.tabId, ids.mote.to.regionId)
+        await screenshot('short-group-over-borrowed-member')
+        assert.deepEqual(lifecycle(calls.slice(cursor)), [])
+        const returnCursor = calls.length
+        await evaluate('document.querySelector(".mote-group--create .mote-group__header button").click(); true')
+        await until('!document.querySelector(".mote-group--create") && window.focusProofMoteInput()?.getBoundingClientRect().height > 0')
+        win.setSize(width, height)
+        await until(`window.outerWidth === ${width} && window.outerHeight === ${height}`)
+        const deadline = Date.now() + 10000
+        while (!calls.slice(returnCursor).some(call => call.operation === 'read-topic') && Date.now() < deadline) await delay(35)
+        const after = durable(await state())
+        assert.deepEqual(after.floating, before.floating)
+        assert.deepEqual(after.agentComposerDrafts, before.agentComposerDrafts)
+        const preparation = lifecycle(calls.slice(returnCursor)).map(({ operation, args }) => ({ operation, args }))
+        assert.deepEqual(preparation, ['ensure-mote', 'read-topic'].map(operation => ({
+          operation, args: [SCRATCH_WORKSPACE_ID, before.floating.targetTopicId]
+        })))
+        return { receipt, notice, preparation }
       })
       await freshTerminalInput('mounted-target-native-input', ids.source, 'q')
       await freshTerminalInput('target-native-input', ids.target, 'x')
