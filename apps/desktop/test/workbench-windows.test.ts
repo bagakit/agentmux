@@ -632,6 +632,32 @@ describe('original workface native presentation owner', () => {
     await vi.waitFor(() => expect(f.children[0]!.destroyed).toBe(true))
     expect(f.main.visible).toBe(true); expect(f.main.destroyed).toBe(false)
   })
+  it('keeps geometry observations local while preserving queried bounds, durable placement and visibility', async () => {
+    const f = await fixture(), child = await opened(f), moved = f.children[0]!
+    for (let index = 0; index < 8; index++) {
+      await f.owner.call('app.window.open', { operationId: 'background-' + index,
+        target: { ...target, tabId: 'unrelated-' + index }, focus: false }, context)
+      f.children.at(-1)!.hide()
+    }
+    const hiddenReads = f.children.slice(1).map(window => vi.spyOn(window, 'getBounds'))
+    const changes = () => f.main.webContents.send.mock.calls.filter(([channel]) => channel === WORKBENCH_WINDOW_CHANGED)
+    const before = changes().length
+    for (const window of [f.main, moved]) for (let index = 0; index < 10; index++) {
+      window.bounds.x++; window.bounds.width++
+      window.emit('move'); window.emit('resize')
+    }
+    expect(hiddenReads.map(read => read.mock.calls.length)).toEqual(Array(8).fill(0))
+    expect(changes()).toHaveLength(before)
+    const { windows } = await f.owner.call('app.window.ls', {}, context)
+    expect(windows[0]?.bounds).toEqual(f.main.bounds)
+    expect(windows.find(window => window.windowId === child.windowId)?.bounds).toEqual(moved.bounds)
+    await vi.waitFor(async () => {
+      const saved = (await f.store.load()).state.windows.find(window => window.windowId === child.windowId)
+      expect(saved?.geometry).toMatchObject(moved.bounds)
+    })
+    moved.hide(); moved.emit('hide')
+    expect(snapshot(f).windows.find(window => window.windowId === child.windowId)?.presentation).toBe('hidden')
+  })
   it('restores original window and target identities with a new native document', async () => {
     const f = await fixture(), identity = await opened(f)
     f.children[0]!.bounds = { x: 120, y: 70, width: 800, height: 600 }

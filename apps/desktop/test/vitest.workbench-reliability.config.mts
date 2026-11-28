@@ -14,6 +14,7 @@ const edits: Record<string, [string, string, string]> = {
   'checkpoints-serial': ['apps/desktop/src/renderer/src/store/storage-checkpoint.ts', 'steps.map(step => Promise.resolve().then(step))', 'steps.map((step, index) => Promise.all(steps.slice(0, index).map(previous => previous())).then(step))'],
   'window-quit': ['apps/desktop/src/main/workbench-windows.ts', "if (!await this.persistWindows()) throw new Error('The original window arrangement is not yet durable. Current windows are retained; retry saving before Quit.')", 'await this.persistWindows()'],
   'window-focus-before-save': ['apps/desktop/src/main/workbench-windows.ts', "state === 'unknown' && focus?.operation === operation && this.hasWindowFocus(focus)", 'false'],
+  'broadcast-window-geometry': ['apps/desktop/src/main/workbench-windows.ts', 'record.geometry = this.geometry(window)', 'record.geometry = this.geometry(window); this.changed()'],
   'window-directory-ack': ['apps/desktop/src/main/workbench-window-store.ts', ', { requireDirectorySync: true }', '']
 }
 if (mutation && !edits[mutation]) throw Error('Unknown reliability mutation')
