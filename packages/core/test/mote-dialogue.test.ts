@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -16,7 +17,7 @@ import { MOTE_INPUT_GUIDANCE } from '../src/mote/input-source.js'
 import { focusReadCommand, focusTaskHandoffNote } from '../src/focus-task-guidance.js'
 import { guideSharedFocusTaskHandoff } from '../src/generated/agentmux-guides.js'
 import { guideText } from '../src/guide-text.js'
-import { agentPromptSubmissionOutcome, parseMoteDialogueResult } from '../src/mote/dialogue.js'
+import { agentPromptSubmissionOutcome, moteThreadLaunchReceipt, parseMoteDialogueResult } from '../src/mote/dialogue.js'
 import type { AgentPromptSubmissionRecord } from '../src/types.js'
 import { createAgentInputContextCaptureRecord, type AgentInputContextCaptureReader, type AgentInputContextCaptureRecord } from '../src/agent-input-context-capture.js'
 import { createMoteInputFixture, moteInputTestSource } from './helpers/mote-input-owner.js'
@@ -199,7 +200,7 @@ async function fixtureFrom(f: Awaited<ReturnType<typeof createMoteInputFixture>>
   } })
   const quick = new HostMoteQuickPreferences({ main, files: content.files!, recordMainSource: dialogue.recordMainSource,
     catalog: async () => spatialCatalog((await f.spatial.read())!.graph), executors: async () => [] })
-  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'dialogue.sock'), coreClients: f.coreClients, moteDialogue: dialogue, moteQuickPreferences: quick,
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'dialogue.sock'), spatialState: f.spatial, coreClients: f.coreClients, moteDialogue: dialogue, moteQuickPreferences: quick,
     ...(captures ? {inputContextCaptures:captures} : {}) })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
@@ -654,7 +655,7 @@ it('a replaced Browser note or unavailable capture rejects only that exact packe
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
-function endedMainRuntime(f: Awaited<ReturnType<typeof fixture>>, options: {prepare?: () => Promise<void>;lostStart?:boolean} = {}) {
+function endedMainRuntime(f: Awaited<ReturnType<typeof fixture>>, options: {prepare?: () => Promise<void>;lostStart?:boolean;state?:'interrupted'|'exited'} = {}) {
   const core=f.client as any,provider=f.client.providers.get('codex'),started:Array<{program:string;args:string[];operationKey:string}>=[]
   const recovered={runId:'recovered-original-main'},current=()=>({...f.run(recovered.runId),program:started[0]?.program??provider.executable,
     args:started[0]?.args??[],lifecycleOperationId:started[0]?.operationKey??null})
@@ -662,7 +663,7 @@ function endedMainRuntime(f: Awaited<ReturnType<typeof fixture>>, options: {prep
   core.kernel.launchIdentity=({program,args}:{program:string;args:readonly string[]})=>({program,argsDigest:createHash('sha256').update(JSON.stringify(args)).digest('base64url')})
   core.kernel.prepareStart=({program,args,cwd,env}:any)=>defineRun(program,{args,cwd,env,initialSize:{cols:80,rows:24}})
   core.kernel.creationRuntimeIdentity=()=>({runtimeId:'original-main-fixture-runtime',instanceId:'original-main-fixture',protocolVersion:18,buildIdentity:'fixture'})
-  core.kernel.status=vi.fn(async(id:string)=>id==='run-primary'?{...f.run(id),state:{type:'exited',code:0,signal:null}}:id===recovered.runId?current():await initialStatus(id))
+  core.kernel.status=vi.fn(async(id:string)=>id==='run-primary'?{...f.run(id),state:{type:options.state??'exited',code:0,signal:null}}:id===recovered.runId?current():await initialStatus(id))
   core.kernel.list=vi.fn(async()=>started.length?[current()]:[])
   core.kernel.inspectCreation=vi.fn(async(operationKey:string)=>started[0]?.operationKey===operationKey?current():null)
   core.kernel.start=vi.fn(async(spec:any)=>{started.push(spec);if(options.lostStart)throw new AgentMuxError('Original Start ACK unavailable','CTXMUX_START_UNKNOWN',undefined,{disposition:'unknown',confirmedInputBytes:null});return current()})
@@ -681,6 +682,98 @@ function endedMainRuntime(f: Awaited<ReturnType<typeof fixture>>, options: {prep
   vi.spyOn(core.screenEvidence,'wait').mockResolvedValue(1)
   return{core,started,recovered,provider}
 }
+
+const recoveryThread = { operationId: 'main-question-recovery', prompt: 'Continue exactly once' }
+async function legacyThread(f: Awaited<ReturnType<typeof fixture>>, foreign = false) {
+  const main = await f.main.readCurrentMoteMain(f.target)
+  const { operationId, prompt } = recoveryThread
+  const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
+  const identity = main.identity!
+  const current = main.current!
+  const route = { identity, operationId, roleRevision: main.roleRevision!, reference: current, runtimeId: null,
+    key: { kind: 'prompt' as const, agentSessionId: current.sessionId, expectedRun: { runId: 'run-primary' }, submissionId: operationId },
+    recoveryOperationId: 'mote-thread-resume:' + digest([identity.hostId, identity.moteId, foreign ? 'other' : operationId]),
+    intentDigest: digest(['main-thread-query', operationId, prompt, null, null]), admittedAt: Date.now() }
+  await new DurableAgentMuxMessageQueue(f.client.agentMessageQueuePath()).claimMoteMainInputRoute(route)
+  return route
+}
+
+it.each(['interrupted', 'exited'] as const)('Thread recovery carries a new prompt through the original %s Run once', async state => {
+  const f = await fixture(), runtime = endedMainRuntime(f, { state })
+  const request = { target: f.target, thread: recoveryThread }
+  const accepted = await f.rpc.call('space.mote.dialogue.input.submit', request)
+  expect(accepted.recovery).toMatchObject({ kind: 'resumed', agentSessionId: 'primary', newRun: runtime.recovered })
+  expect(accepted.input).toBeNull()
+  expect(accepted.record?.launch?.input.prompt).toBe(recoveryThread.prompt)
+  expect(moteThreadLaunchReceipt(accepted, recoveryThread.operationId, recoveryThread.prompt)?.state).toBe('launch-carried')
+  expect(moteThreadLaunchReceipt(accepted, recoveryThread.operationId, 'different')).toBeUndefined()
+  expect(moteThreadLaunchReceipt({ ...accepted, record: null }, recoveryThread.operationId, recoveryThread.prompt)).toBeUndefined()
+  expect(agentPromptSubmissionOutcome(accepted.record)).toBe('launch-carried')
+  expect(await f.rpc.call('space.mote.dialogue.input.submit', request)).toEqual(accepted)
+  expect(runtime.started).toHaveLength(1)
+  expect(f.writes).toEqual([])
+})
+
+it('Thread recovery validates caller IDs before claim and keeps malformed requests out of the journal', async () => {
+  const f = await fixture(), main = await f.main.readCurrentMoteMain(f.target), runtime = endedMainRuntime(f)
+  const original = mainPrompt(main.roleRevision!, f.target, 'exact-held')
+  const invalid = { ...original, input: { ...original.input, admissionIntent: { kind: 'manual-actor' as const } },
+    recovery: { operationId: 'not:valid' } }
+  await expect(f.rpc.call('space.mote.dialogue.input.submit', invalid)).rejects.toMatchObject({ code: 'INVALID_SESSION_ID' })
+  await expect(f.rpc.call('space.mote.dialogue.input.submit', { target: f.target, thread: { ...recoveryThread, operationId: 'bad:query' } }))
+    .rejects.toMatchObject({ code: 'INVALID_SESSION_ID' })
+  for (const operationId of ['exact-held', 'bad:query']) {
+    expect(await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId })).toEqual({ route: null, input: null, record: null })
+  }
+  expect(runtime.started).toHaveLength(0)
+})
+
+it('Thread recovery retries an exact old rejected operation via the human CLI, only once', async () => {
+  const f = await fixture(), runtime = endedMainRuntime(f)
+  const route = await legacyThread(f)
+  const original = { target: f.target, thread: recoveryThread }, retry = { ...original, retryRecovery: true as const }
+  const inspect = { target: f.target, operationId: route.operationId, thread: true as const }
+  const cli = async (action: string, input?: unknown) => runSourceObjectCli(['--endpoint', 'unix://' + join(f.root, 'dialogue.sock'),
+    'space', 'mote', 'dialogue', 'input', action, ...(input ? ['--input', '-'] : ['--help'])],
+    objectCliEnvironment(f.root, {}), input ? JSON.stringify(input) : '', 30_000, new URL('./fixtures/a2a-resumed-inbox/source-loader.mjs', import.meta.url))
+  expect((await cli('submit')).stdout).toContain('retryRecovery')
+  expect(JSON.parse((await cli('inspect', inspect)).stdout).result).toMatchObject({ retryRecovery: true, record: null, input: null })
+  await f.rpc.call('space.mote.dialogue.input.submit', original)
+  await expect(f.rpc.call('space.mote.dialogue.input.submit', { ...retry, thread: { ...retry.thread, prompt: 'changed' } }))
+    .rejects.toMatchObject({ code: 'AGENT_PROMPT_OPERATION_CONFLICT' })
+  await expect(f.rpc.call('space.mote.dialogue.input.submit', { ...retry, thread: { ...retry.thread, operationId: 'new-id' } })).rejects.toBeTruthy()
+  expect(runtime.started).toHaveLength(0)
+  const response = await cli('submit', retry)
+  expect(response.code, response.stdout + response.stderr).toBe(0)
+  const accepted = JSON.parse(response.stdout).result
+  expect(accepted.route.key).toEqual(route.key)
+  expect(accepted.recovery).toMatchObject({ operationId: accepted.route.recoveryOperationId, kind: 'resumed', newRun: runtime.recovered })
+  expect(accepted.record.launch.input).toMatchObject({ prompt: recoveryThread.prompt, submissionId: route.operationId })
+  expect(accepted.retryRecovery).toBeUndefined()
+  expect(await f.rpc.call('space.mote.dialogue.input.inspect', inspect)).toEqual(accepted)
+  expect(await f.rpc.call('space.mote.dialogue.input.submit', retry)).toEqual(accepted)
+  expect(runtime.started).toHaveLength(1)
+  expect(f.writes).toEqual([])
+})
+
+it.each(['changed-role','wrong-id','unknown-start'] as const)('Thread recovery protects %s on explicit retry', async fault => {
+  const f = await fixture(), runtime = endedMainRuntime(f, { lostStart: fault === 'unknown-start' })
+  const request = { target: f.target, thread: recoveryThread }
+  if (fault === 'unknown-start') {
+    const result = await f.rpc.call('space.mote.dialogue.input.submit', request)
+    expect(result.recovery?.launchInput?.state).toBe('unknown')
+  } else {
+    await legacyThread(f, fault === 'wrong-id')
+    if (fault === 'changed-role') await switchMain(f, 'member', 'changed-before-retry')
+  }
+  const old = await f.rpc.call('space.mote.dialogue.input.inspect', {target: f.target, operationId: recoveryThread.operationId, thread: true})
+  expect(old.retryRecovery).toBeUndefined()
+  const retry = f.rpc.call('space.mote.dialogue.input.submit', { ...request, retryRecovery: true })
+  if (fault === 'changed-role') await expect(retry).rejects.toMatchObject({code:'MOTE_MAIN_CHANGED'})
+  else await expect(retry).resolves.toMatchObject({route:{key:old.route!.key}})
+  expect(runtime.started).toHaveLength(fault === 'unknown-start' ? 1 : 0)
+  expect(f.writes).toEqual([])
+})
 
 it('a captured main recovery serializes an attempted role switch and keeps the original native launch carrier and packet',async()=>{
   const captures=new Map<string,AgentInputContextCaptureRecord>(),f=await fixture({read:async(reference)=>({reference,record:captures.get(reference.operationId)??null,diskDurability:'confirmed'})})

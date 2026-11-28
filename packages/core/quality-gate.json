@@ -57,7 +57,8 @@
     "executor-inventory-cost": "packages/core/test/executor-owner.test.ts",
     "executor-availability-cli": "packages/core/test/executor-diagnostics-public.test.ts",
     "original-host-or-sdk-launch": "packages/core/test/executor-launch-origin.test.ts",
-    "provider-history-source": "packages/core/test/provider-executor-history.test.ts"
+    "provider-history-source": "packages/core/test/provider-executor-history.test.ts",
+    "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts"
   },
   "coverage": {
     "performance": [
@@ -130,5 +131,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "7302197739685e92bda5bb61e0ac833aa5e1d7738d67f6a2b24822f248337ec7"
+  "revision": "5204a7e9bb218b07b0f0a754d5216293990bf18048a64a73c33d050ea38c6c8a"
 }

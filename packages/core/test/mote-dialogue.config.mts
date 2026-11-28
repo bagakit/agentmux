@@ -3,6 +3,8 @@ import original from './a2a-resumed-inbox.config.mts'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 const variants = {
+  'thread-unsafe-recovery-id': ['packages/core/src/public-rpc-service.ts', "id: 'mote-thread-resume-' + digest", "id: 'mote-thread-resume:' + digest"],
+  'thread-skip-repair': ['packages/core/src/public-rpc-service.ts', 'const corrected = retryRecovery && this.correctedThreadRecovery(route)', 'const corrected = undefined'],
   'handson-drop-rejection': ['packages/core/src/mote/dialogue-store.ts', "state: rejection === null ? 'pending' : 'rejected', address: null, agent: null, issue: rejection", "state: 'pending', address: null, agent: null, issue: null"],
   'handson-backlink-detached': ['packages/core/src/mote/dialogue-store.ts', "args.push(query.agent.hostId, query.agent.agentSessionId)", "args.push(query.agent.hostId, '')"],
   'initial-raw-run-required': ['apps/host/src/mote-dialogue.ts', 'dispatch.ownerAgentSessionId !== main.current.sessionId', 'dispatch.ownerAgentSessionId !== main.current.sessionId || !envelope.recipientRunId'],
