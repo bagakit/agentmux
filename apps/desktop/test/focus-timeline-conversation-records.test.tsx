@@ -339,8 +339,18 @@ it('the actual current Global page and shared ConversationView both retain user 
     await writeFile(visualInput, JSON.stringify({ now: NOW, config: useAppStore.getState().config, sessions: useAppStore.getState().sessions, agentFocus: useAppStore.getState().agentFocus, agentComposerDrafts: useAppStore.getState().agentComposerDrafts, nativePage: pages[0], timeline: await fixture.client.sessionTimeline(ID), boundary: 'Actual public Core/FileStore/Claude page from the first owning mounted case. Equal recorded timestamps remain equal; typed transport is not a Native Writer or Runtime claim.' }, null, 2) + '\n')
   }
   await render(<div data-shared-conversation><ConversationView page={pages[0]!} sessionId={ID} /></div>)
-  expect([...host.querySelectorAll('[data-shared-conversation] [data-native-record-id]')].map(node => node.getAttribute('data-native-record-id'))).toEqual(['u', 'a', 'thinking'])
-  expect(host.querySelector('[data-native-record-id="thinking"]')!.textContent).toContain('Reasoning')
+  const conversation = host.querySelector('[data-shared-conversation]')!
+  expect(conversation.querySelector('[data-native-step-id="thinking"]')).toBeNull()
+  const processDisclosure = conversation.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')
+  expect(processDisclosure).not.toBeNull()
+  await act(async () => processDisclosure!.click())
+  expect([...conversation.querySelectorAll<HTMLElement>('[data-native-record-id]')]
+    .map(node => node.dataset.nativeRecordId)).toEqual(['u', 'a', 'thinking'])
+  const reasoning = conversation.querySelector('[data-native-record-id="thinking"] [data-native-step-id="thinking"]')!
+  const stepDisclosure = reasoning.querySelector<HTMLButtonElement>('.wf-tool-row[aria-expanded="false"]')
+  expect(stepDisclosure).not.toBeNull()
+  await act(async () => stepDisclosure!.click())
+  expect(reasoning.querySelector('.log-turn__trace-summary')?.textContent).toContain('Reasoning')
   // Typed public-page contract: a non-text reply remains a reply; Claude's
   // activity record above is not relabelled to manufacture that fact.
   const nonText = { ...pages[0]!.items[1]!, id: 'non-text-reply', contentParts: [{ kind: 'reasoning' as const, text: 'Typed non-text reply' }], startedAt: Number.MAX_VALUE }
