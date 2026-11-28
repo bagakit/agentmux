@@ -403,6 +403,60 @@ it.each([
   await wait(() => expect(f.calls[1]).toEqual({ cursor: 'original-page:150', limit: 100 }))
 })
 
+it('a folded native process can extend the original history window without a time ruler', async () => {
+  const f = await fixture({ total: 550, process: true, processTurnSize: 50, timed: false })
+  const paint = await openBeforeRangeCoverage(f)
+  await paint(); await paint()
+  const accepted = () => inspectConversationConsumers(f.reference).consumers[0]?.accepted
+  const originalId = accepted()?.id
+  const groups = () => [...f.host.querySelectorAll<HTMLElement>('[data-conversation-process-group]')]
+  const initialGroups = groups().map(group => group.dataset.conversationProcessGroup)
+  expect(initialGroups).toHaveLength(2)
+  expect(f.host.querySelector('[data-has-ruler]')).toBeNull()
+  const trigger = f.host.querySelector<HTMLButtonElement>('[aria-label="History window: 24h"]')
+  expect(trigger).not.toBeNull()
+  await act(async () => {
+    trigger!.focus()
+    trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))
+  })
+  const all = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find(option => option.textContent === 'All · bounded reading')
+  expect(all).toBeDefined()
+  await act(async () => all!.click())
+  expect(f.host.querySelector('[aria-label="History window: All"]')).not.toBeNull()
+  for (const recordCount of [200, 300, 400]) {
+    await paint(); await paint()
+    await wait(() => expect(accepted()).toMatchObject({ id: originalId, recordCount }))
+  }
+  await paint(); await paint()
+  expect(f.calls).toEqual([{ limit: 100 }, ...[450, 350, 250].map(cursor => ({ cursor: `original-page:${cursor}`, limit: 100 }))])
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) =>
+    input.processDetails === 'deferred' || input.record !== undefined)).toBe(false)
+  expect(groups().map(group => group.dataset.conversationProcessGroup).slice(-2)).toEqual(initialGroups)
+  expect(groups().map(group => group.dataset.conversationProcessMembers)).toEqual(Array(8).fill('[]'))
+  expect(f.host.querySelector('[data-has-ruler]')).toBeNull()
+})
+
+it('the real time ruler still owns one history window menu for ordinary messages', async () => {
+  const f = await fixture({ total: 150, step: HOUR })
+  const paint = await openBeforeRangeCoverage(f)
+  await paint(); await paint()
+  const newest = f.host.querySelector('[data-native-record-id="original-149"]')
+  expect(newest).not.toBeNull()
+  const triggers = f.host.querySelectorAll<HTMLButtonElement>('[aria-label="History window: 24h"]')
+  expect(triggers).toHaveLength(1)
+  expect(triggers[0]!.closest('[data-has-ruler]')).not.toBeNull()
+  await act(async () => triggers[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
+  const shorter = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find(option => option.textContent === '6h reading window')
+  expect(shorter).toBeDefined()
+  await act(async () => shorter!.click())
+  await paint(); await paint()
+  expect(f.host.querySelector('[aria-label="History window: 6h"]')).not.toBeNull()
+  expect(f.host.querySelector('[data-native-record-id="original-149"]')).toBe(newest)
+  expect(f.calls).toEqual([{ limit: 100 }])
+})
+
 it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before optional ruler coverage', async direction => {
   const f = await fixture({ total: 150 }), paint = controlledPaint()
   const inspect = vi.mocked(api.conversation.readAgentConversation)

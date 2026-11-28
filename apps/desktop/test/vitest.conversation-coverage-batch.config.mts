@@ -16,6 +16,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     const edits: Record<string, [string, string]> = {
       'ignore-flat-reserve': ['reserve.distance <= previous.distance + 1 &&\n        reserve.extent <= previous.extent + 1', 'false'],
       'ignore-folded-coverage-time': ['for (const row of snapshot?.outline ?? [])', 'for (const row of [])'],
+      'hide-range-without-ruler': ['{readingActive && hasAcceptedFrame && hasConversationContent && !conversationReading?.range', '{false'],
       'count-process-completion-as-coverage': ['include(row.group.startedAt)', 'include(row.group.startedAt); include(row.group.updatedAt)'],
       'trim-prefetch-window': ['const preserveCurrent = !allowWindowShift', 'const preserveCurrent = false'],
       'trim-newer-prefetch': ['const preserveCurrent = !allowWindowShift', "const preserveCurrent = direction === 'earlier' && !allowWindowShift"],
@@ -53,7 +54,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
     let code = source
     const edit = mutation ? edits[mutation] : undefined
     const target = mutation === 'linear-anchor-scan' ? anchor : ['three-page-read-ahead', 'ignore-flat-reserve', 'ignore-readable-reserve', 'ignore-opposite-demand', 'retain-hidden-demand', 'discard-demand-before-paint'].includes(mutation ?? '') ? ahead
-      : ['native-only-demand', 'ignore-coverage-direction', 'shift-with-both-edges-visible', 'ignore-physical-scroll-end', 'ignore-first-edge'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
+      : ['hide-range-without-ruler', 'native-only-demand', 'ignore-coverage-direction', 'shift-with-both-edges-visible', 'ignore-physical-scroll-end', 'ignore-first-edge'].includes(mutation ?? '') ? 'apps/desktop/src/renderer/src/components/ActivityView.tsx'
       : ['ignore-request-limit', 'return-latest-through-source', 'tiny-frozen-packets', 'ignore-direction-priority', 'block-direction-reversal', 'preempt-on-opening-ready', 'skip-reopened-epoch', 'skip-exact-view-recovery'].includes(mutation ?? '') ? 'packages/client-ui/src/lib/use-conversation-view.ts' : owner
     if (edit && path === target) {
       if (source.split(edit[0]).length !== 2) throw new Error('Coverage batch mutation must match exactly once')
