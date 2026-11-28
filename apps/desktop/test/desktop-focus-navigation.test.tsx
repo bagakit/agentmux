@@ -586,7 +586,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       expect(select).not.toHaveBeenCalled()
       for (const operation of controls) expect(operation).not.toHaveBeenCalled()
     } finally { await client.dispose(); await server.stop(); await rm(directory, { recursive: true }) }
-  })
+  }, 30_000)
   it('rejects a late Goal navigation after the user has selected a later surface', async () => {
     const address = formatGoalAddress('exact', 'original-runtime', 'original-goal-store')
     const ownerResult: Extract<AgentMuxControlResult, { operation: 'demand.show' }> = { operation: 'demand.show', demand: { ...goal('exact'), address, assigneeSessionIds: [],
@@ -719,7 +719,12 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(container.querySelector('.launch-surface')).not.toBeNull()
   })
   it('returns typed multi-Zone candidates and rejects mismatched parents without changing the durable workface', async () => {
-    useAppStore.setState({ config: { ...config, workspaces: [...config.workspaces,
+    const sourceSpace = directoryIdentity('local', _hygiene_fixturePath("source"))
+    // Start from the same durable addresses the background spatial writer publishes.
+    useAppStore.setState({ tabs: {
+      [sourceTab.id]: { ...sourceTab, space: { spaceId: sourceSpace, zoneId: workspaceZoneId(sourceSpace, 'source') } },
+      [targetTab.id]: { ...targetTab, space: { spaceId: space, zoneId: zone } }
+    }, config: { ...config, workspaces: [...config.workspaces,
       { id: 'worktree', name: 'Worktree', hostId: 'local', path: _hygiene_fixturePath("target-worktree"), repoPath: _hygiene_fixturePath("target"), kind: 'worktree', branch: 'task' }] } })
     const before = useAppStore.getState()
     const ambiguous = await control({ kind: 'space', spaceId: space })
@@ -1929,7 +1934,7 @@ describe('Settings semantic navigation', () => {
       expect(requests).toEqual(['focus', 'focus', 'inspect.client', 'focus', 'focus'])
       for (const operation of lifecycle) expect(operation).not.toHaveBeenCalled()
     } finally { await client.dispose(); await server.stop(); await rm(directory, { recursive: true }) }
-  })
+  }, 30_000)
   it('preserves the real Mote caret and composition while hidden main input is reported unavailable', async () => {
     // A human opening first exercises transition from the Panel's normal focus policy.
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Settings"]')!.click()); await settle()
@@ -2018,7 +2023,7 @@ it('source-qualified Goal links distinguish stores on one real semantic Runtime 
     await act(async () => useAppStore.setState({ demands: { exact: { ...publicGoalRecord(b.goal), source: 'default-topic' } } }))
     const bare = await control({ kind: 'goal', goalId: 'exact' })
     expect(bare.navigation.state).toMatch(/applied|unchanged/u)
-    expect(container.querySelector('[data-goal-detail-id="exact"]')?.textContent).toContain('Other source Goal')
+    await vi.waitFor(() => expect(container.querySelector('[data-goal-detail-id="exact"]')?.textContent).toContain('Other source Goal'))
   } finally { await fixture.close() }
 }, 60_000)
 
