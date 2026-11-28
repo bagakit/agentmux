@@ -8,7 +8,7 @@ import { AgentMuxError } from './errors.js'
 import { capturedBodyGaps, capturedOrderTimes, type CapturedHistoryOpening, type CapturedConversationPage } from './captured-history.js'
 import type { CapturedOrderPosition } from './captured-history-order.js'
 import { rpcRecord } from './rpc-data.js'
-import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, conversationInputAdoptionEdges,
+import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, withinConversationGapBudget, conversationInputAdoptionEdges,
   type CapturedPageRank, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
@@ -53,7 +53,7 @@ type HistoryNavigation = {
   available?: { source: HistorySource; older: number | null; newer: number | null } | null
   evicted: EvictedPositions
 }
-type Cursor = ConversationRef & { group?: { parent: string; id: string; revision: string; cut: string }; groupOffset?: number; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
+type Cursor = ConversationRef & { group?: { parent: string; id: string; revision: string; cut: string }; groupOffset?: number; gapDetail?: true; detailOffset?: number; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
   opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; latest?: true; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; only?: HistorySource; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string; ids?: readonly string[] };
@@ -80,7 +80,8 @@ const LIVE_SPAN_RECORDS = 100
 type OpeningPage = { source: ConversationSourceRef; position: Position; loaded: LoadedBatch }
 type PendingOpening = { original: Promise<OpeningPage>; source: ConversationSourceRef; controller: AbortController; listeners: Set<() => void>; result?: OpeningPage }
 type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationUnit | ConversationBaseRange | ConversationGroupEntry)[] }
-type Snapshot = { frozenCaptured?: FrozenCapturedPage; outline?: ConversationOutlineFrame; groupNext?: number; groupOffset?: number; rows: ConversationReadRecord[]; batch: Batch; units: ConversationUnit[]; deferredUnits?: ConversationUnit[];
+type ProcessGapPage = { peers: readonly string[]; gaps: ConversationSourceCoverage['gaps'] }
+type Snapshot = { acceptedCoverage?: readonly ConversationSourceCoverage[]; processGapPages?: ProcessGapPage[]; frozenCaptured?: FrozenCapturedPage; outline?: ConversationOutlineFrame; groupNext?: number; groupOffset?: number; rows: ConversationReadRecord[]; batch: Batch; units: ConversationUnit[]; deferredUnits?: ConversationUnit[];
   pendingFragment?: { unit: ConversationUnit | ConversationGroupEntry; bytes: Buffer }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
   completesOpening?: PendingOpening; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; navigation: HistoryNavigation }
@@ -109,7 +110,7 @@ export class ConversationReaderState {
     const view = this.get(cursor.viewId, ref, cursor.scope)
     const frame = view.accepted?.frame
     if (!frame) return fail('The original reading window no longer has an accepted frame.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
-    return { scope: view.scope, coverage: frame.coverage, ...(cursor.inputProjection ? { inputProjection: cursor.inputProjection } : {}) }
+    return { scope: view.scope, coverage: frame.acceptedCoverage ?? frame.coverage, ...(cursor.inputProjection ? { inputProjection: cursor.inputProjection } : {}) }
   }
   observeOpening(token: string, ref: ConversationRef, listener: (kind: HistorySource) => void): () => void {
     const cursor = decode(token, ref, 'inspect')
@@ -352,11 +353,13 @@ function capturedRecordId(record: CapturedVersion): string {
 }
 
 function validCapturedOwner(record: CapturedVersion, agentSessionId: string): boolean {
+  if ('bodyBytes' in record) return record.recordId.length > 0
   if ('processHeader' in record) return record.processHeader.item.agentSessionId === agentSessionId && record.processHeader.item.id === record.recordId
   return record.item === null ? typeof record.recordId === 'string' && record.recordId.length > 0 : record.item.agentSessionId === agentSessionId
 }
 
 function capturedRows(ref: ConversationRef, epoch: string, record: CapturedVersion): ConversationReadRecord[] {
+  if ('bodyBytes' in record) return []
   const order = { kind: 'captured-stream' as const, epoch, firstSequence: record.firstSequence }
   if ('processHeader' in record) {
     const header = record.processHeader
@@ -365,6 +368,55 @@ function capturedRows(ref: ConversationRef, epoch: string, record: CapturedVersi
       original: { kind: 'deferred', item: header }, summaryRevision: record.summaryRevision }]
   }
   return record.item === null ? [] : [row(ref, { kind: 'captured', item: record.item }, order, record.revision)]
+}
+
+/** A bounded outline miss owns only this source version. Its existing detail cursor opens a separate exact window. */
+function processReadGaps(ref: ConversationRef, page: CapturedConversationPage, inputProjection?: 'committed'): ConversationSourceCoverage['gaps'] {
+  return page.records.flatMap(version => {
+    if (!('bodyBytes' in version)) return []
+    const record: ConversationItemRef = { ...ref, source: { kind: 'captured', recordId: version.recordId } }
+    const scope: ConversationFrontier['scope'] = { sources: [{ kind: 'captured', epoch: page.stream.epoch }] }
+    const frontier: ConversationFrontier = { ...ref, scope, ...(inputProjection ? { inputProjection } : {}),
+      cuts: [{ kind: 'captured', epoch: page.stream.epoch, sequence: version.sequence }] }
+    const anchor = { record, revision: version.revision, frontier: { ...ref, sourceHostId: ref.hostId, frontier } }
+    return [{ code: 'AGENT_SESSION_HISTORY_BUDGET', record,
+      message: `Determining the outline for this selected version requires reading ${version.bodyBytes} original bytes. Read its exact version or retry the outline with a larger budget.`,
+      continuation: encode({ ...ref, mode: 'inspect', version: 1, scope, checkpoint: frontier, position: {}, anchor, gapDetail: true,
+        ...(inputProjection ? { inputProjection } : {}) }) }]
+  })
+}
+
+function isProcessBudgetGap(gap: ConversationSourceCoverage['gaps'][number]) {
+  return gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && !!gap.continuation
+}
+
+/** A detail reference belongs to its selected physical page. Keep it while the view still
+ * holds that page's peers, or on a no-op tail of a page containing only missing bodies. */
+function retainProcessGapPages(loaded: LoadedBatch, rows: readonly ConversationReadRecord[], previous: readonly ProcessGapPage[] = []) {
+  const at = loaded.batch.coverage.findIndex(source => source.source.kind === 'captured')
+  const source = loaded.batch.coverage[at]
+  if (!source) return
+  const selected = source.gaps.filter(isProcessBudgetGap)
+  if (!selected.length && !previous.length) return
+  const peers = loaded.rows.filter(row => row.order.kind === 'captured-stream').map(row => row.id)
+  const pages: ProcessGapPage[] = selected.length ? [{ peers, gaps: selected }] : []
+  const held = new Set(rows.map(row => row.id))
+  const revisited = new Set([...peers, ...selected.map(gap => conversationRecordId(gap.record!))])
+  let remaining = Math.max(0, CONVERSATION_MAX_WINDOW_RECORDS - rows.length - selected.length)
+  const retained = []
+  for (const page of previous) {
+    if (!remaining) break
+    if (page.peers.length ? !page.peers.some(id => held.has(id)) : peers.length || selected.length) continue
+    const gaps = page.gaps.filter(gap => !revisited.has(conversationRecordId(gap.record!))).slice(0, remaining)
+    if (gaps.length) {
+      pages.push({ peers: page.peers, gaps })
+      retained.push(...gaps)
+      remaining -= gaps.length
+    }
+  }
+  if (retained.length) loaded.batch.coverage[at] = { ...source, current: source.current === 'complete-through-cut' ? 'partial' : source.current,
+    gaps: [...retained, ...source.gaps] }
+  return pages
 }
 
 function capturedPageMembership(ref: ConversationRef, page: CapturedConversationPage, ranks: readonly CapturedPageRank[] | undefined): HistoryPosition['captured'] {
@@ -482,7 +534,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       const current = initialCoverage(captured)
       coverage[coverage.findIndex(value => value.source.kind === 'captured')] = current
       if (after.unavailable) after.unavailable = after.unavailable.filter(value => value.source.kind !== 'captured')
-      current.origin = page.stream.origin; current.gaps = page.stream.gaps
+      current.origin = page.stream.origin; current.gaps = [...processReadGaps(ref, page, state.inputProjection), ...page.stream.gaps]
       current.earlier = page.more ? 'more' : page.stream.origin === 'beginning' ? 'complete' : 'unknown-before'
       current.readExtent = { through: String(page.stream.sequence) }
       if (capturedBodyGap) retiredCaptured = { through: page.stream.sequence, positions: page.records.flatMap((record, index) => {
@@ -709,9 +761,12 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
           return { recordId, firstSequence: record.firstSequence, readable: readable.has(recordId) }
         })
         const sequence = record?.sequence ?? cut.sequence
+        // Without this version's input origin the frozen journal range cannot grant a detail read.
+        const missing = state.through ? [] : processReadGaps(ref, page, state.inputProjection)
+        if (state.through && page.records.some(record => 'bodyBytes' in record)) inputGap = true
         const bodyUnavailable=Boolean(capturedBodyGap)
         const gaps=inputGap?[...(bodyUnavailable?page.stream.gaps.slice(0,-1):page.stream.gaps),{code:'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED',message:'Original input journal membership is outside or unconfirmed for this frozen range. Retain the original Session.'},...(bodyUnavailable?page.stream.gaps.slice(-1):[])]:page.stream.gaps
-        const nextCoverage: ConversationSourceCoverage = { source, origin: stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < stream.sequence || bodyUnavailable ? 'partial' : 'complete-through-cut', gaps }
+        const nextCoverage: ConversationSourceCoverage = { source, origin: stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < stream.sequence || bodyUnavailable || missing.length ? 'partial' : 'complete-through-cut', gaps: [...missing, ...gaps] }
         const inputJournal = upper?.inputJournal ?? stream.inputJournal
         rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'captured', epoch: cut.epoch, sequence, ...(inputJournal ? { inputJournal } : {}) }
         more ||= sequence < stream.sequence; coverage[at] = nextCoverage
@@ -1007,7 +1062,8 @@ async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort,
       })
       capturedBodyGap = capturedBodyGaps(page.records)[0]
       rows.push(...sourceRows)
-      coverage[at] = { source, origin: page.stream.origin, readExtent: { from, through: String(cut.sequence) }, earlier: page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: capturedBodyGap ? 'partial' : 'complete-through-cut', gaps: page.stream.gaps }
+      const missing = processReadGaps(ref, page, frontier.inputProjection)
+      coverage[at] = { source, origin: page.stream.origin, readExtent: { from, through: String(cut.sequence) }, earlier: page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: capturedBodyGap || missing.length ? 'partial' : 'complete-through-cut', gaps: [...missing, ...page.stream.gaps] }
     } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, from) }
   }
   return { rows, batch: { index: 0, offset: 0, after: {}, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: frontier, more: false } }
@@ -1090,8 +1146,8 @@ function capturedLiveExtent(members: readonly CapturedLiveMember[] | undefined):
   const readable = members?.filter(member => member.readable)
   return readable?.length ? { captured: { first: readable[0]!.firstSequence, last: readable.at(-1)!.firstSequence, count: readable.length } } : {}
 }
-async function anchorBatch(input: ConversationTimelineReadInput, port: ConversationReaderPort, state: Cursor) {
-  const anchor = input.anchor!, reference = anchor.record, rows: ConversationReadRecord[] = [], source = reference.source, coverage = state.scope.sources.map(initialCoverage)
+async function anchorBatch(input: ConversationRef, port: ConversationReaderPort, state: Cursor, anchor: ConversationVersionedAnchor) {
+  const reference = anchor.record, rows: ConversationReadRecord[] = [], source = reference.source, coverage = state.scope.sources.map(initialCoverage)
   try {
     if (source.kind === 'native') {
       const item = await port.nativeRecord(source, source.recordId, state.checkpoint?.cuts.find((cut): cut is NativeCut => cut.kind === 'native')?.checkpoint), value = row(input, { kind: 'native', item }, { kind: 'native-page', source, indexInPage: 0 })
@@ -1295,10 +1351,12 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       state = { ...ref, version: 1, mode: 'inspect', scope: selectedGroup.checkpoint.scope, checkpoint: selectedGroup.checkpoint, position: {}, processDetails: 'deferred', groupOffset,
         ...(selectedGroup.checkpoint.inputProjection ? { inputProjection: selectedGroup.checkpoint.inputProjection } : {}) }
     }
+    if (state.anchor && !state.viewId && input.view) return fail('An exact detail continuation opens its own reading window.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
     if (mode === 'changes' && !same(state.recover, (input as ConversationChangesInput).recover)) return fail('The continuation changed its original recovery scope.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
     if (mode === 'changes' && !same(state.through, (input as ConversationChangesInput).through)) return fail('The continuation changed its original upper frontier.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
     if (mode === 'changes' && !same(state.changeSource, (input as ConversationChangesInput).source)) return fail('The continuation changed the original live source it advances.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
-    if (mode === 'changes' && !same(state.checkpoint, (input as ConversationChangesInput).checkpoint.frontier) || !same(state.record, record) || !same(state.anchor, 'anchor' in input ? input.anchor : undefined)) return fail('The continuation belongs to another original frontier or anchor.')
+    const requestedAnchor = 'anchor' in input ? input.anchor : undefined
+    if (mode === 'changes' && !same(state.checkpoint, (input as ConversationChangesInput).checkpoint.frontier) || !same(state.record, record) || !same(state.anchor, requestedAnchor ?? (state.gapDetail ? state.anchor : undefined))) return fail('The continuation belongs to another original frontier or anchor.')
   } else if (mode === 'inspect' && input.view && !('anchor' in input && input.anchor) && !('record' in input && input.record) && !('nativeSource' in input && input.nativeSource)) {
     state = decode(input.view, ref, 'inspect')
     if (!state.viewId) return fail('This read does not name an original accepted view.')
@@ -1501,7 +1559,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       }
       const loaded: LoadedBatch = late ? acceptOpeningPage(view, history, late, mode === 'changes') : mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id),
         state.through || state.recover ? undefined : acceptedSupplementalRecords(history, view.rows) ?? {}, view.accepted?.frame.batch.coverage)
-        : ('anchor' in input && input.anchor) ? await anchorBatch(input, port, state)
+        : state.anchor ? await anchorBatch(ref, port, state, state.anchor)
         : await inspect()
       if (!late && mode === 'changes' && view.pendingOpening && view.accepted) {
         const pendingKind = view.pendingOpening.source.kind
@@ -1527,7 +1585,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         const prior = view.accepted
         // The accepted cut is identical. Keep its historical extent and compare
         // the source observations from this tail read.
-        if (prior && loaded.batch.coverage.every(current => {
+        if (prior && !prior.frame.batch.coverage.some(entry => entry.gaps.some(isProcessBudgetGap)) && loaded.batch.coverage.every(current => {
           const accepted = prior.frame.batch.coverage.find(source => same(source.source, current.source))
           return accepted && accepted.origin === current.origin && same(accepted.gaps, current.gaps) &&
             (accepted.current === current.current || accepted.current === 'partial' && current.current === 'complete-through-cut' && !current.gaps.length)
@@ -1649,6 +1707,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const { orderedMembers: members, ranks } = loaded.capturedMembership ?? {}
       // Only a newly reached physical prefix can settle unknown relative order.
       const extended = ranks && members?.length && !view.frozenCaptured?.byFirst.has(members.at(-1)!)
+      const processGapPages = retainProcessGapPages(loaded, rows, state.through || state.anchor ? undefined : previous?.processGapPages)
       let projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, preserveCurrent, retainedUnits, noticeOrigins, !!extended)
       let unitBytes = projected.units.reduce((sum, unit) => sum + measuredBodyBytes(unit), 0)
       if (preserveCurrent && unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This adjacent page cannot retain the accepted canonical contributions within its assembly budget. The original window and continuation remain available.', 'AGENT_CONVERSATION_WINDOW_FULL')
@@ -1664,7 +1723,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (navigation.older === null) outside.older = null
       if (navigation.newer === null) outside.newer = null
       const cut = loaded.batch.after.capturedCut ?? view.frozenCaptured
-      snapshot = { rows, batch, ...(extended && cut ? { frozenCaptured: { epoch: cut.epoch, sequence: cut.sequence, members, ranks } } : {}),
+      snapshot = { rows, batch, ...(processGapPages?.length ? { processGapPages } : {}), ...(extended && cut ? { frozenCaptured: { epoch: cut.epoch, sequence: cut.sequence, members, ranks } } : {}),
         ...(late && pending ? { completesOpening: pending } : {}), ...(relocated?.size ? { relocations: relocated } : {}), units: projected.units.reverse(), coverage: projected.coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), order: projected.order, navigation,
         ...(state.anchor ? { anchor: state.anchor } : {}), revision: baseRevision + 1, checkpoint: frontier, requestKey, outside, history, inputAdoption, inputRecords: accepted }
       if (state.processDetails === 'outline') {
@@ -1698,7 +1757,10 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     const older = () => snapshot.groupNext === undefined ? historyCursor(navigation.older) :
       encode({ ...ref, version: 1, mode: 'inspect', processDetails: 'deferred', scope: state.scope, position: {}, checkpoint: snapshot.checkpoint,
         viewId: view.id, viewRevision: snapshot.revision, groupOffset: snapshot.groupNext, ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}) })
+    let wireCoverage = snapshot.coverage
+    let nextDetailOffset: number | undefined
     const next = (index: number, offset: number): string | null => {
+      if (nextDetailOffset !== undefined) return wireCursor({ ...state, detailOffset: nextDetailOffset, position: {}, batch: { index, offset } })
       if (index < units.length) return wireCursor({ ...state, position: {}, batch: { index, offset } })
       return mode === 'inspect' ? older() : null
     }
@@ -1707,9 +1769,9 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       scope: latest.checkpoint.scope, position: {}, checkpoint: latest.checkpoint, viewId: view.id, viewRevision: snapshot.revision, latest: true,
       ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}) }) : undefined
     const result = (index: number, offset: number, entries = items) => {
-      const complete = index >= units.length
+      const complete = index >= units.length && nextDetailOffset === undefined
       const checkpoint = { ...target, sourceHostId: ref.hostId, frontier: complete ? snapshot.checkpoint : { ...state.checkpoint!, scope: snapshot.checkpoint.scope } }
-      return { ...target, ...(state.processDetails ? { processDetails: state.processDetails } : {}), sourceHostId: ref.hostId, scope: snapshot.checkpoint.scope, coverage: snapshot.coverage, order: { ...snapshot.order, direction: 'newest-first' as const }, items: entries, nextCursor: next(index, offset), budgetBytes,
+      return { ...target, ...(state.processDetails ? { processDetails: state.processDetails } : {}), sourceHostId: ref.hostId, scope: snapshot.checkpoint.scope, coverage: wireCoverage, order: { ...snapshot.order, direction: 'newest-first' as const }, items: entries, nextCursor: next(index, offset), budgetBytes,
         ...(relative ? { update: relative.update } : {}),
         window: { id: view.id, revision: snapshot.revision, itemCount: (snapshot.outline?.rows ?? snapshot.units).length, complete,
           ...(snapshot.anchor ? { anchor: { ...snapshot.anchor, frontier: checkpoint } } : {}),
@@ -1733,7 +1795,32 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     const fits = (entrySize: number, index: number, offset: number) => Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entrySize <= budgetBytes
     const append = (entry: ConversationUnitEntry, entrySize: number) => { itemsBytes += entrySize; items.push(entry) }
     let index = state.batch!.index, offset = state.batch!.offset
-    while (index < units.length && items.length < (input.limit ?? 30)) {
+    const captured = snapshot.coverage.find(source => source.source.kind === 'captured')
+    const details = captured?.gaps.filter(isProcessBudgetGap)
+    if (captured && details?.length && (state.detailOffset !== undefined ||
+        !withinConversationGapBudget('captured', captured.gaps) ||
+        Buffer.byteLength(JSON.stringify(result(units.length, 0, []))) > budgetBytes / 2)) {
+      // Coverage and units share one frozen frame and wire byte budget. Keep source
+      // diagnostics intact in its final envelope, even when they fill all 100 slots.
+      const from = state.detailOffset ?? 0
+      const withGaps = (gaps: ConversationSourceCoverage['gaps']) =>
+        snapshot.coverage.map(source => source === captured ? { ...source, gaps } : source)
+      wireCoverage = withGaps(captured.gaps.filter(gap => !isProcessBudgetGap(gap)))
+      if (from < details.length) {
+        let low = 0, high = Math.min(100, details.length - from)
+        while (low < high) {
+          const count = Math.ceil((low + high) / 2)
+          nextDetailOffset = from + count
+          wireCoverage = withGaps(details.slice(from, nextDetailOffset))
+          if (Buffer.byteLength(JSON.stringify(result(index, offset, []))) <= budgetBytes) low = count
+          else high = count - 1
+        }
+        if (!low) return fail('This selected detail reference exceeds the read budget. Increase maxBytes to read its original window.', 'AGENT_SESSION_HISTORY_BUDGET')
+        nextDetailOffset = from + low
+        wireCoverage = withGaps(details.slice(from, nextDetailOffset))
+      }
+    }
+    while (nextDetailOffset === undefined && index < units.length && items.length < (input.limit ?? 30)) {
       const unit = units[index]!
       if ('kind' in unit && unit.kind === 'base') {
         const size = entryBytes(unit)
@@ -1772,7 +1859,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       break
     }
     const page = result(index, offset)
-    if (Buffer.byteLength(JSON.stringify(page)) > budgetBytes || index < units.length && !items.length) return fail('The original unit and continuation cannot fit this budget. Increase maxBytes; no record or cut was skipped.', 'AGENT_SESSION_HISTORY_BUDGET')
+    if (Buffer.byteLength(JSON.stringify(page)) > budgetBytes || nextDetailOffset === undefined && index < units.length && !items.length) return fail('The original unit and continuation cannot fit this budget. Increase maxBytes; no record or cut was skipped.', 'AGENT_SESSION_HISTORY_BUDGET')
     const parsed = mode === 'changes' ? parseConversationChangesPageForWindow(page, { ...input, ...target, checkpoint: { ...(input as ConversationChangesInput).checkpoint, ...target } } as ConversationChangesInput) : parseConversationReadPageForWindow(page, { ...input, ...target })
     port.signal?.throwIfAborted()
     if (page.window.complete && !snapshot.acceptedWindow) {
@@ -1788,6 +1875,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         }
       }
       if (snapshot.frozenCaptured) indexFrozenCapturedPage(view, snapshot.frozenCaptured)
+      if (wireCoverage !== snapshot.coverage) snapshot.acceptedCoverage = parsed.coverage
       for (const [id, location] of snapshot.relocations ?? []) view.nativeLocations.set(id, location)
       for (const record of snapshot.inputRecords) {
         const position = record.order, id = record.reference!.source.recordId
@@ -1854,7 +1942,8 @@ export async function readAgentConversation(input: ConversationTimelineReadInput
       // A missing captured version is a local hole in this frozen read, not
       // evidence that another original record on an older page is unavailable.
       const gap = source?.gaps.find(gap => !(source.source.kind === 'captured' &&
-        gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' && gap.record === undefined && gap.continuation === undefined))
+        (gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' && gap.record === undefined && gap.continuation === undefined ||
+          gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record && gap.continuation && conversationRecordId(gap.record) !== target)))
       if (gap || source?.current === 'unavailable' || source?.current === 'unsupported') return fail(gap?.message ?? 'The original record source is unavailable. The displayed window is retained.', gap?.code ?? 'AGENT_CONVERSATION_SOURCE_UNAVAILABLE')
       const after = view.history.at(-1)?.after
       const end = record.source.kind === 'native' ? after?.native === null : after?.capturedBefore === null
@@ -1869,7 +1958,7 @@ export async function readConversationChanges(input: ConversationChangesInput, p
   return await read(parseConversationChangesInput(input), port, 'changes') as ConversationChangesPage
 }
 
-type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string; opensGroup?: true }
+type RouteCursor = { version: 'conversation-route.v1'; routeHostId: string; agentSessionId: string; sourceHostId: string; cursor: string; opensGroup?: true; opensDetail?: true }
 function routeCursor(value: RouteCursor): string {
   const body = (conversationViewUpdatePrefix(value.cursor) ?? '') + Buffer.from(JSON.stringify(value)).toString('base64url')
   return body + '.' + createHmac('sha256', key).update('conversation-route\0').update(body).digest('base64url')
@@ -1880,7 +1969,7 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
     const expected = createHmac('sha256', key).update('conversation-route\0').update(body).digest(), actual = Buffer.from(signature, 'base64url')
     if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw Error()
     const encoded = body.slice(conversationViewUpdatePrefix(body)?.length ?? 0)
-    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor', 'opensGroup'])
+    const p = rpcRecord(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')), ['version', 'routeHostId', 'agentSessionId', 'sourceHostId', 'cursor', 'opensGroup', 'opensDetail'])
     if (p.version !== 'conversation-route.v1' || p.routeHostId !== input.hostId || p.agentSessionId !== input.agentSessionId ||
       typeof p.sourceHostId !== 'string' || !p.sourceHostId || typeof p.cursor !== 'string' || !p.cursor) throw Error()
     return p as RouteCursor
@@ -1888,7 +1977,7 @@ function originalRouteCursor(cursor: string, input: ConversationRef): RouteCurso
 }
 /** The selected route owner unwraps only its own envelope. Original source bytes,
  * frontier refs, anchors and opaque source cursors are never relabelled. */
-export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string; opensGroup?: true } {
+export function forwardConversationInput<T extends ConversationTimelineReadInput | ConversationChangesInput>(input: T): { input: T; sourceHostId?: string; opensGroup?: true; opensDetail?: true } {
   const unwrap = (token: string) => {
     const relative = originalRelativeConversationView(token)
     const position = originalRouteCursor(relative ?? token, input)
@@ -1903,39 +1992,40 @@ export function forwardConversationInput<T extends ConversationTimelineReadInput
   return { input: { ...input, hostId: 'local', ...(continuation ? { cursor: continuation.cursor } : {}), ...(view ? { view: view.cursor } : {}),
     ...('checkpoint' in input ? { checkpoint: { ...input.checkpoint, hostId: 'local' }, ...(input.through?{through:{...input.through,hostId:'local'}}:{}), ...(input.recover?{recover:{...input.recover,hostId:'local'}}:{}) } : {}),
     ...('anchor' in input && input.anchor ? { anchor: { ...input.anchor, frontier: { ...input.anchor.frontier, hostId: 'local' } } } : {}) },
-    ...(sourceHostId ? { sourceHostId } : {}), ...(continuation?.opensGroup ? { opensGroup: true } : {}) }
+    ...(sourceHostId ? { sourceHostId } : {}), ...(continuation?.opensGroup ? { opensGroup: true } : {}), ...(continuation?.opensDetail ? { opensDetail: true } : {}) }
 }
 export function forwardConversationPage<T extends AgentConversationReadPage>(page: T, input: ConversationTimelineReadInput, expectedSourceHostId?: string): T {
   if (page.hostId !== 'local' || page.agentSessionId !== input.agentSessionId || expectedSourceHostId !== undefined && expectedSourceHostId !== page.sourceHostId) return fail('The selected original route returned another conversation source.')
-  const wrap = (cursor: string, opensGroup?: true) => {
+  const wrap = (cursor: string, opens?: 'group' | 'detail') => {
     const relative = originalRelativeConversationView(cursor)
     const wrapped = routeCursor({ version: 'conversation-route.v1', routeHostId: input.hostId, agentSessionId: input.agentSessionId,
-      sourceHostId: page.sourceHostId, cursor: relative ?? cursor, ...(opensGroup ? { opensGroup } : {}) })
+      sourceHostId: page.sourceHostId, cursor: relative ?? cursor, ...(opens === 'group' ? { opensGroup: true } : opens === 'detail' ? { opensDetail: true } : {}) })
     return relative ? requestRelativeConversationView(wrapped) : wrapped
   }
   return { ...page, ...(page.items.some(entry => entry.kind === 'group' || entry.kind === 'fragment' && entry.groupRead) ? {
-    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read, true) } }
-      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead, true) } : entry)
+    items: page.items.map(entry => entry.kind === 'group' ? { ...entry, group: { ...entry.group, read: wrap(entry.group.read, 'group') } }
+      : entry.kind === 'fragment' && entry.groupRead ? { ...entry, groupRead: wrap(entry.groupRead, 'group') } : entry)
   } : {}), hostId: input.hostId, budgetBytes: input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES,
     nextCursor: page.nextCursor === null ? null : wrap(page.nextCursor),
     window: { ...page.window, ...(page.window.anchor ? { anchor: { ...page.window.anchor, frontier: { ...page.window.anchor.frontier, hostId: input.hostId } } } : {}), view: page.window.view === null ? null : wrap(page.window.view), replay: wrap(page.window.replay), navigation: { older: page.window.navigation.older ? wrap(page.window.navigation.older) : null, newer: page.window.navigation.newer ? wrap(page.window.navigation.newer) : null,
         ...(page.window.navigation.latest ? { latest: wrap(page.window.navigation.latest) } : {}),
         ...(page.window.navigation.available ? { available: { older: page.window.navigation.available.older ? wrap(page.window.navigation.available.older) : null,
           newer: page.window.navigation.available.newer ? wrap(page.window.navigation.available.newer) : null } } : {}) }, checkpoint: { ...page.window.checkpoint, hostId: input.hostId } },
-    coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation) } : gap) })),
+    coverage: page.coverage.map(source => ({ ...source, gaps: source.gaps.map(gap => gap.continuation ? { ...gap, continuation: wrap(gap.continuation, isProcessBudgetGap(gap) ? 'detail' : undefined) } : gap) })),
     ...('checkpoint' in page ? { checkpoint: { ...(page as unknown as ConversationChangesPage).checkpoint, hostId: input.hostId } } : {}) }
 }
 /** The same original read is reduced to fit its exact final route envelope. No
  * fragments are reassembled, re-encoded or acknowledged by this transport step. */
 export async function readRoutedConversation<I extends ConversationTimelineReadInput | ConversationChangesInput, T extends AgentConversationReadPage>(input: I,
-  readOriginal: (request: I) => Promise<T>, releaseOriginal: (view: string) => Promise<ConversationViewReleaseResult>): Promise<T> {
+  readOriginal: (request: I) => Promise<T>, releaseOriginal: (view: string) => Promise<ConversationViewReleaseResult>, signal?: AbortSignal): Promise<T> {
   const forwarded = forwardConversationInput(input)
   const locatesGroup = 'record' in input && input.record !== undefined && input.view !== undefined
-  const opensView = locatesGroup || forwarded.opensGroup || !input.cursor && !input.view
+  const opensView = locatesGroup || forwarded.opensGroup || forwarded.opensDetail || !input.cursor && !input.view
   const budget = input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES
   let sourceBudget = budget, replay: string | undefined, unreturnedView: string | undefined
   try {
     for (let attempt = 0; attempt < 4; attempt++) {
+      signal?.throwIfAborted()
       if (sourceBudget < 4096) break
       const request = { ...forwarded.input, maxBytes: sourceBudget, ...(replay ? { cursor: replay } : {}) }
       if (replay && locatesGroup && 'record' in request) {
@@ -1946,6 +2036,7 @@ export async function readRoutedConversation<I extends ConversationTimelineReadI
       const page = await readOriginal(request)
       const result = forwardConversationPage(page, input, forwarded.sourceHostId)
       if (opensView) unreturnedView ??= page.window.view ?? page.window.replay
+      signal?.throwIfAborted()
       const overflow = Buffer.byteLength(JSON.stringify(result)) - budget
       if (overflow <= 0) return parseRoutedConversationPage(page, result, input) as T
       // Whole entries can leave unused bytes below the requested ceiling. Shrink the actual envelope so a retry makes progress.

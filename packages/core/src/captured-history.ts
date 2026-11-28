@@ -2,6 +2,7 @@ import { encodeCapturedDirectoryItem } from './session-directory-store.js'
 import { mintObjectId } from './object-id.js'
 import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
+import { CONVERSATION_DEFAULT_READ_BYTES } from './conversation-changes.js'
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
 import { capturedOrderCut, decodeCapturedRetirement, encodeCapturedRetirement, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
@@ -49,11 +50,15 @@ export type CapturedProcessVersion = {
   processHeader: CapturedConversationProcessHeader
   summaryRevision: string
 }
+type UnreadProcessVersion = Pick<CapturedProcessVersion, 'recordId' | 'firstSequence' | 'sequence' | 'revision'> & { bodyBytes: number }
+type ConversationVersion = AgentCapturedTimelineRecord | CapturedProcessVersion | UnreadProcessVersion
+export type CapturedProcessRepair = (epoch: string, version: CapturedProcessVersion) => void
+
 // Only the original ordered read supplies these times, including for a retired body.
 export const capturedOrderTimes = Symbol('capturedOrderTimes')
 export type CapturedConversationPage = Omit<AgentCapturedTimelinePage, 'records'> & {
   [capturedOrderTimes]?: ReadonlyMap<number, number | null>
-  records: Array<AgentCapturedTimelineRecord | CapturedProcessVersion>
+  records: ConversationVersion[]
 }
 
 const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers (
@@ -63,6 +68,29 @@ const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers 
 
 type ProcessVersion = { sequence: number; revision: string; item: AgentTimelineItem; retired?: number }
 export type CapturedMaintenance = CapturedOrderMaintenance & { version: ProcessVersion }
+
+function putProcessHeader(db: DatabaseSync, id: string, epoch: string, sequence: number, recordId: string,
+  revision: string, header: CapturedConversationProcessHeader, summaryRevision: string) {
+  db.prepare(`INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT(session_id,epoch,sequence) DO UPDATE SET record_id=excluded.record_id,revision=excluded.revision,
+    header_json=excluded.header_json,header_revision=excluded.header_revision
+    WHERE record_id<>excluded.record_id OR revision<>excluded.revision OR header_json<>excluded.header_json
+      OR header_revision<>excluded.header_revision`)
+    .run(id, epoch, sequence, recordId, revision, JSON.stringify(header), summaryRevision)
+}
+
+/** The read snapshot has closed. Recheck original membership and retirement under the derived writer. */
+export function repairCapturedProcessHeaders(db: DatabaseSync, id: string, epoch: string, versions: readonly CapturedProcessVersion[]) {
+  db.exec('BEGIN IMMEDIATE')
+  db.exec(processHeaderTable)
+  const live = db.prepare(`SELECT 1 FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=?
+    AND record_id=? AND revision=? AND typeof(item_json)='text' AND octet_length(item_json)>4`)
+  for (const v of versions) {
+    if (live.get(id, epoch, v.sequence, v.recordId, v.revision))
+      putProcessHeader(db, id, epoch, v.sequence, v.recordId, v.revision, v.processHeader, v.summaryRevision)
+  }
+  db.exec('COMMIT')
+}
 
 export function maintainCapturedProcessHeader({ id, stream, version }: CapturedMaintenance,
   withProjection: (write: (projection: DatabaseSync) => void) => void): void {
@@ -77,12 +105,7 @@ export function maintainCapturedProcessHeader({ id, stream, version }: CapturedM
         .run(id, stream.epoch, retired)
       if (eligible) {
         const header = capturedConversationProcessHeader(item)
-        db.prepare(`INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)
-          ON CONFLICT(session_id,epoch,sequence) DO UPDATE SET record_id=excluded.record_id,revision=excluded.revision,
-          header_json=excluded.header_json,header_revision=excluded.header_revision
-          WHERE record_id<>excluded.record_id OR revision<>excluded.revision OR header_json<>excluded.header_json
-            OR header_revision<>excluded.header_revision`)
-          .run(id, stream.epoch, sequence, item.id, revision, JSON.stringify(header), conversationRevision(header))
+        putProcessHeader(db, id, stream.epoch, sequence, item.id, revision, header, conversationRevision(header))
       }
       db.exec('COMMIT')
     })
@@ -141,7 +164,7 @@ export function hasCapturedActivity(db: DatabaseSync, id: string, epoch: string,
   return capturedHead(db, id, epoch, recordId)?.item.activityState !== undefined;
 }
 /** Read-local disclosure, never one persistent gap per retired version. */
-export function capturedBodyGaps(records: readonly (AgentCapturedTimelineRecord | CapturedProcessVersion)[]): AgentCapturedTimelineStream['gaps'] {
+export function capturedBodyGaps(records: readonly ConversationVersion[]): AgentCapturedTimelineStream['gaps'] {
   return records.some(record => 'item' in record && record.item === null)
     ? [{ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE', message: 'Selected original captured versions have retired bodies. Their headers and positions remain; latest content does not replace them.' }] : [];
 }
@@ -273,24 +296,25 @@ function selectCapturedPage(db: DatabaseSync, id: string, input: AgentCapturedTi
   }
   let rows: Record<string, unknown>[] | undefined
   if (processDetails === 'deferred') {
+    // A current non-process kind belongs to this version only at the exact latest sequence.
+    // For any other version, inspect the SQLite record header before requesting original JSON.
+    const selected = `v.sequence,v.record_id,v.revision,h.first_sequence,octet_length(v.item_json) AS body_bytes,
+      CASE WHEN typeof(v.item_json)='blob' OR octet_length(v.item_json)<=4
+        OR (h.latest_sequence=v.sequence AND h.kind NOT IN ('tool_call','lifecycle')) THEN v.item_json END AS item_json`
     try {
-      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()) {
-        // No matched projection: the ordinary body travels in the same result set.
-        // SQLite distinguishes retired values by record-header type or legacy short length.
-        // A stale projection cannot replace a retired original body.
-        rows = db.prepare(`SELECT v.sequence,v.record_id,v.revision,h.first_sequence,p.header_json,p.header_revision,
-          CASE WHEN p.sequence IS NULL OR typeof(v.item_json)='blob' OR octet_length(v.item_json)<=4 THEN v.item_json END AS item_json
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get())
+        rows = db.prepare(`SELECT ${selected},p.header_json,p.header_revision
           FROM ${from} LEFT JOIN captured_process_headers p ON p.session_id=v.session_id AND p.epoch=v.epoch
             AND p.sequence=v.sequence AND p.record_id=v.record_id AND p.revision=v.revision
           WHERE ${where}`).all(...parameters)
-      }
-    } catch { /* An unavailable derived table leaves the original batch readable. */ }
+    } catch { /* The original selection still owns the physical cost of recovery. */ }
+    rows ??= db.prepare(`SELECT ${selected} FROM ${from} WHERE ${where}`).all(...parameters)
   }
   rows ??= db.prepare(`SELECT v.*,h.first_sequence FROM ${from} WHERE ${where}`).all(...parameters)
   return result(rows)
 }
-function processVersionDecoder(db: DatabaseSync, id: string, epoch: string) {
-  return (row: Record<string, unknown>): AgentCapturedTimelineRecord | CapturedProcessVersion => {
+function processVersionDecoder(db: DatabaseSync, id: string, epoch: string, remaining: number, repair?: CapturedProcessRepair) {
+  return (row: Record<string, unknown>): ConversationVersion => {
     if (row.item_json !== null) return decode(row)
     const sequence = Number(row.sequence), recordId = String(row.record_id), revision = String(row.revision)
     try {
@@ -299,13 +323,23 @@ function processVersionDecoder(db: DatabaseSync, id: string, epoch: string) {
           conversationRevision(header) === row.header_revision)
         return { sequence, recordId, revision, firstSequence: Number(row.first_sequence), processHeader: header, summaryRevision: String(row.header_revision) }
     } catch { /* A damaged projection cannot take away the selected original. */ }
+    const firstSequence = Number(row.first_sequence), bodyBytes = Number(row.body_bytes)
+    if (bodyBytes > remaining) return { recordId, firstSequence, sequence, revision, bodyBytes }
+    remaining -= bodyBytes
     const value = db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=? AND record_id=? AND revision=?')
       .get(id, epoch, sequence, recordId, revision)
     if (!value) throw new AgentMuxError('The selected original captured version is unavailable.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
-    return decode({ ...row, ...value })
+    const original = decode({ ...row, ...value })
+    if (!original.item || !canReadCapturedProcessHeader(original.item)) return original
+    if (original.item.id !== recordId || original.item.agentSessionId !== id || conversationRevision(original.item) !== revision)
+      throw new AgentMuxError('The original captured process body disagrees with its selected identity or revision.', 'AGENT_CONVERSATION_VERSION_UNAVAILABLE')
+    const processHeader = capturedConversationProcessHeader(original.item)
+    const projected = { recordId, firstSequence, sequence, revision, processHeader, summaryRevision: conversationRevision(processHeader) }
+    repair?.(epoch, projected)
+    return projected
   }
 }
-function capturedPage<Record extends AgentCapturedTimelineRecord | CapturedProcessVersion>(id: string, stream: AgentCapturedTimelineStream,
+function capturedPage<Record extends ConversationVersion>(id: string, stream: AgentCapturedTimelineStream,
   records: Record[], more: boolean, forward: boolean, orderPage?: { next: CapturedOrderPosition | null; times: ReadonlyMap<number, number | null> }) {
   return { agentSessionId: id, stream: { ...stream, gaps: [...stream.gaps, ...capturedBodyGaps(records)] }, records,
     nextBeforeFirstSequence: more && !forward && !orderPage ? records.at(-1)!.firstSequence : null,
@@ -318,9 +352,10 @@ export function readCapturedPage(db: DatabaseSync, id: string, input: AgentCaptu
 }
 
 export const readCapturedProcessHistory = Symbol('readCapturedProcessHistory')
-export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {}): CapturedConversationPage {
+export function readCapturedProcessPage(db: DatabaseSync, id: string, input: AgentCapturedTimelineRead = {},
+  maxBytes = CONVERSATION_DEFAULT_READ_BYTES, repair?: CapturedProcessRepair): CapturedConversationPage {
   const { cut, rows, limit, epoch, orderPage } = selectCapturedPage(db, id, input, 'deferred')
-  const records = rows.slice(0, limit).map(processVersionDecoder(db, id, epoch))
+  const records = rows.slice(0, limit).map(processVersionDecoder(db, id, epoch, maxBytes, repair))
   return capturedPage(id, capturedStreamMetadata(db, id, cut), records, rows.length > limit, input.afterSequence !== undefined, orderPage)
 }
 
@@ -330,16 +365,17 @@ export const readCommittedCapturedRecord = Symbol('readCommittedCapturedRecord')
 export const readCapturedHistoryOpening = Symbol('readCapturedHistoryOpening');
 export const readConversationDuringCapturedWrite = Symbol('readConversationDuringCapturedWrite');
 export type CapturedHistoryOpening = { page: CapturedConversationPage } | { stream: AgentCapturedTimelineStream; error: unknown; ordered?: true };
-export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred'): CapturedHistoryOpening {
+export function readCapturedOpening(db: DatabaseSync, id: string, requestedLimit: number, processDetails?: 'deferred',
+  maxBytes = CONVERSATION_DEFAULT_READ_BYTES, repair?: CapturedProcessRepair): CapturedHistoryOpening {
   const original = accepted(db, id);
   try {
     if (capturedOrderCut(db, id, original)) {
       const read = processDetails === 'deferred' ? readCapturedProcessPage : readCapturedPage
-      return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }) };
+      return { page: read(db, id, { limit: requestedLimit, order: { through: original.sequence, before: [] } }, maxBytes, repair) };
     }
   } catch (error) { return { stream: capturedStreamMetadata(db, id), error, ordered: true }; }
   const { cut, rows, limit, epoch } = selectCapturedPage(db, id, { limit: requestedLimit }, processDetails);
-  const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch) : decode;
+  const read = processDetails === 'deferred' ? processVersionDecoder(db, id, epoch, maxBytes, repair) : decode;
   // Preserve the original narrow probe's proof. Only later rows can fail after it.
   const first = rows[0] ? read(rows[0]) : undefined;
   const stream = capturedStreamMetadata(db, id, cut);

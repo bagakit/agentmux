@@ -48,7 +48,7 @@ import { lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
   type SessionRuntimeAddress } from './agent-session-database.js'
@@ -63,7 +63,7 @@ import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } fr
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening, maintainCapturedProcessHeader, type CapturedMaintenance } from './captured-history.js'
+  readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening, maintainCapturedProcessHeader, repairCapturedProcessHeaders, type CapturedProcessRepair, type CapturedProcessVersion, type CapturedMaintenance } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
 import { advanceCapturedOrder } from './captured-history-order.js'
 import {
@@ -4498,8 +4498,27 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return page;
   }
 
-  async [readCapturedProcessHistory](agentSessionId: string, input: AgentCapturedTimelineRead = {}) {
-    const { value: page, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedProcessPage(db, agentSessionId, input))
+  private async readProcessProjection<T>(id: string, read: (db: DatabaseSync, repair: CapturedProcessRepair) => T) {
+    const versions: CapturedProcessVersion[] = []
+    let epoch: string | undefined
+    const snapshot = await this.readPreparedCaptured(id, db => read(db, (selectedEpoch, version) => {
+      epoch = selectedEpoch
+      versions.push(version)
+    }))
+    if (epoch !== undefined) {
+      const selectedEpoch = epoch
+      try { this.withCapturedProjection(db => repairCapturedProcessHeaders(db, id, selectedEpoch, versions)) }
+      catch (cause) {
+        process.emitWarning(`Captured process header repair failed for ${id} at ${epoch}: ${String(cause)}`,
+          { code: 'AGENT_CONVERSATION_PROCESS_HEADER_UNAVAILABLE' })
+      }
+    }
+    return snapshot
+  }
+
+  async [readCapturedProcessHistory](agentSessionId: string, input: AgentCapturedTimelineRead = {}, maxBytes?: number) {
+    const { value: page, gaps } = await this.readProcessProjection(agentSessionId,
+      (db, repair) => readCapturedProcessPage(db, agentSessionId, input, maxBytes, repair))
     page.stream.gaps.push(...gaps)
     return page
   }
@@ -4512,8 +4531,10 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }, () => undefined, signal, 'observation')
   }
 
-  async [readCapturedHistoryOpening](agentSessionId: string, limit: number, processDetails?: 'deferred'): Promise<CapturedHistoryOpening> {
-    const { value: opening, gaps } = await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit, processDetails));
+  async [readCapturedHistoryOpening](agentSessionId: string, limit: number, processDetails?: 'deferred', maxBytes?: number): Promise<CapturedHistoryOpening> {
+    const { value: opening, gaps } = processDetails
+      ? await this.readProcessProjection(agentSessionId, (db, repair) => readCapturedOpening(db, agentSessionId, limit, processDetails, maxBytes, repair))
+      : await this.readPreparedCaptured(agentSessionId, db => readCapturedOpening(db, agentSessionId, limit));
     return this.qualifyCapturedOpening(opening, gaps);
   }
 
@@ -4527,7 +4548,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   /** A separate read connection can still see the preceding acknowledged cut before this exact writer commits. */
-  async [readConversationDuringCapturedWrite](agentSessionId: string, limit: number | undefined, signal?: AbortSignal, processDetails?: 'deferred') {
+  async [readConversationDuringCapturedWrite](agentSessionId: string, limit: number | undefined, signal?: AbortSignal, processDetails?: 'deferred', maxBytes?: number) {
     const writer = this.activeCapturedWrite
     if (writer?.agentSessionId !== agentSessionId) return
     const holds = () => this.database === writer.database && writer.database.isTransaction &&
@@ -4555,7 +4576,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
           return () => { throw failure }
         }
       }
-      const opening = limit === undefined ? undefined : retainRead(() => readCapturedOpening(db, agentSessionId, limit, processDetails))
+      const opening = limit === undefined ? undefined : retainRead(() => readCapturedOpening(db, agentSessionId, limit, processDetails, maxBytes))
       const metadata = opening && descriptor.history?.nativeHandle?.kind === 'provider' ? retainRead(() => this.sessionMetadata(db, agentSessionId)) : undefined
       return { descriptor: { ...descriptor, state: descriptor.state }, metadata, opening, witness: stream.source_witness }
     }, () => undefined, signal, 'observation').catch(error => {
@@ -5065,6 +5086,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     if (this.capturedProjection)
       throw new AgentMuxError('The original ordering projection connection still awaits release.',
         'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')
+    const { DatabaseSync } = requireNative('node:sqlite') as typeof import('node:sqlite')
     const projection = new DatabaseSync(this.path)
     this.capturedProjection = projection
     try { write(projection) } finally { this.releaseCapturedProjection() }

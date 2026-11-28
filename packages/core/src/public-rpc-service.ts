@@ -3461,11 +3461,11 @@ export class AgentMuxRpcService {
       const releaseUnreturned = (view: string) => client.releaseConversationView({ hostId: 'local', agentSessionId: input.agentSessionId, view })
       if (method === 'agent.conversation.inspect') {
         const request = input as import('./conversation-changes.js').ConversationTimelineReadInput
-        const page = await readRoutedConversation(request, original => client.readAgentConversation(original, options), releaseUnreturned)
+        const page = await readRoutedConversation(request, original => client.readAgentConversation(original, options), releaseUnreturned, signal)
         return page as AgentMuxRpcResult<M>
       }
       const request = input as import('./conversation-changes.js').ConversationChangesInput
-      const page = await readRoutedConversation(request, original => client.readConversationChanges(original, options), releaseUnreturned)
+      const page = await readRoutedConversation(request, original => client.readConversationChanges(original, options), releaseUnreturned, signal)
       return page as AgentMuxRpcResult<M>
     }
     if (method === 'app.search') {

@@ -93,7 +93,7 @@ import type { AgentSessionHistoryItem } from './types.js'
 import type { AgentConversationReadPage, ConversationRef } from './conversation.js'
 import { readAgentConversation as readUnifiedConversation, conversationCheckpoint as cutUnifiedConversation, readConversationChanges as readUnifiedChanges,
   conversationReadIntent, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
-import { CONVERSATION_SOURCE_OPENING_READY, parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
+import { CONVERSATION_SOURCE_OPENING_READY, parseConversationTimelineReadInput, parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
   type ConversationTimelineReadInput, type ConversationReadOptions, type ConversationCheckpointInput, type ConversationCheckpointPage, type ConversationChangesInput,
   type ConversationChangesPage, type ConversationObservation, type ConversationObservationHandle, type ConversationWatchInput, type ConversationViewReleaseInput, type ConversationViewReleaseResult } from './conversation-changes.js'
 import { SessionHistoryObservationPool } from './session-history-observation-pool.js'
@@ -3767,6 +3767,7 @@ export class AgentMuxClient {
 
   /** One source-qualified timeline over the original native and captured owners. */
   async readAgentConversation(input: ConversationTimelineReadInput, options: ConversationReadOptions = {}): Promise<AgentConversationReadPage> {
+    input = parseConversationTimelineReadInput(input)
     return await this.withSessionRecordRead(input.agentSessionId, async () => {
       return this.observeConversationRead(input, input.cursor || input.record || input.anchor || input.view ? undefined : 'latest', async () => {
         const owner = await this.conversationReader(input, options, 'inspect')
@@ -3846,7 +3847,7 @@ export class AgentMuxClient {
     const openingStore = this.store instanceof AgentMuxFileAgentSessionStore && !('checkpoint' in input) &&
       !('record' in input && input.record) ? this.store : undefined
     const held = operation === 'inspect' && openingStore && !('nativeSource' in input && input.nativeSource) && input.inputProjection === 'committed' && !('anchor' in input && input.anchor) && !input.view
-      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal, input.processDetails && 'deferred')
+      ? await openingStore[readConversationDuringCapturedWrite](input.agentSessionId, input.cursor ? undefined : input.limit ?? 30, options.signal, input.processDetails && 'deferred', input.maxBytes)
       : undefined
     const storedDescriptor = held?.descriptor ?? await this.historyDescriptor(input.agentSessionId, options.signal)
     let descriptor = storedDescriptor
@@ -3889,7 +3890,7 @@ export class AgentMuxClient {
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
         const page = fileStore && input.processDetails !== undefined && query.recordId === undefined
-          ? await fileStore[readCapturedProcessHistory](input.agentSessionId, query)
+          ? await fileStore[readCapturedProcessHistory](input.agentSessionId, query, input.maxBytes)
           : await this.store.readCapturedHistory(input.agentSessionId, query)
         signal?.throwIfAborted()
         return { ...page, stream: applyInputCut(page.stream, cut) }
@@ -3898,7 +3899,7 @@ export class AgentMuxClient {
         const cut = committedInput ? undefined : await readInputCut(signal)
         signal?.throwIfAborted()
         const opening = await (held?.captured ? held.captured() : input.processDetails
-          ? openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, 'deferred')
+          ? openingStore[readCapturedHistoryOpening](input.agentSessionId, limit, 'deferred', input.maxBytes)
           : openingStore[readCapturedHistoryOpening](input.agentSessionId, limit))
         signal?.throwIfAborted()
         if ('page' in opening) return { page: { ...opening.page, stream: applyInputCut(opening.page.stream, cut) } }

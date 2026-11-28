@@ -90,7 +90,7 @@ export type ConversationObservationHandle = ConversationWatchOpening & { closed:
 export type ConversationReadOptions = { signal?: AbortSignal }
 export type ConversationWindowSnapshot = Omit<AgentConversationReadPage, 'items' | 'update'> & { units: readonly ConversationUnit[]; outline?: readonly ConversationOutlineRow[] }
 export type ConversationWindowAssembly = { scopeKey: string; windowId: string; revision: number; itemCount: number;
-  units: readonly ConversationUnit[]; outline?: readonly ConversationOutlineRow[]; bytes: number; eventIds: ReadonlySet<string>; recordIds: ReadonlySet<string>; fragment?: JsonReadAssembly }
+  detailGaps?: ConversationSourceCoverage['gaps']; units: readonly ConversationUnit[]; outline?: readonly ConversationOutlineRow[]; bytes: number; eventIds: ReadonlySet<string>; recordIds: ReadonlySet<string>; fragment?: JsonReadAssembly }
 
 // Exact immutable responses own their validation without retaining pages or
 // adding wire-visible properties. Copies and completed fragments remain strict.
@@ -205,9 +205,18 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
     append(unit, size)
     fragment = undefined
   }
+  // An oversized captured diagnostic inventory travels on intermediate empty-item
+  // pages of this same frame. The terminal page retains the ordinary source gaps.
+  const detailChunk = !page.window.complete && !page.items.length
+    ? page.coverage.find(source => source.source.kind === 'captured')?.gaps : undefined
+  let detailGaps = pending?.detailGaps
+  if (detailChunk?.length && detailChunk.every(gap => gap.code === 'AGENT_SESSION_HISTORY_BUDGET' && gap.record?.source.kind === 'captured' && gap.continuation)) {
+    detailGaps = [...detailGaps ?? [], ...detailChunk]
+    if (detailGaps.length > CONVERSATION_MAX_WINDOW_RECORDS || bytes(detailGaps) > CONVERSATION_MAX_UNIT_BYTES) return bad('The selected detail references exceed the bounded window.')
+  }
   if (!page.window.complete) {
     if (!page.nextCursor) return bad('An incomplete window has no exact continuation.')
-    return { kind: 'pending', pending: { scopeKey, windowId: page.window.id, revision: page.window.revision, itemCount: page.window.itemCount, units, ...(outline ? { outline } : {}), bytes: length, eventIds, recordIds, ...(fragment ? { fragment } : {}) } }
+    return { kind: 'pending', pending: { scopeKey, windowId: page.window.id, revision: page.window.revision, itemCount: page.window.itemCount, units, ...(detailGaps ? { detailGaps } : {}), ...(outline ? { outline } : {}), bytes: length, eventIds, recordIds, ...(fragment ? { fragment } : {}) } }
   }
   if (fragment || (outline ?? units).length !== page.window.itemCount || !page.window.view) return bad('The replacement window is incomplete.')
   if (page.window.group && units.some(unit => unit.event.role !== 'process' || unit.records.length !== 1 || unit.records[0]!.original.kind !== 'deferred'))
@@ -231,6 +240,8 @@ export function consumeConversationWindowPage(page: AgentConversationReadPage, p
     if (target ? !actual || actual.kind !== 'same-event' || !same(target, actual.to) : actual !== undefined) return bad('Native adoption contradicts the complete accepted window or its retained counterevidence.')
   }
   const { items: _items, update: _update, ...envelope } = page
+  if (detailGaps) envelope.coverage = envelope.coverage.map(source => source.source.kind === 'captured'
+    ? immutablePageValue({ ...source, gaps: [...detailGaps, ...source.gaps] }) : source)
   const snapshot = Object.freeze({ ...(validated ? envelope : immutablePageValue(envelope)), units: Object.freeze(units), ...(outline ? { outline: Object.freeze(outline.map(row => Object.freeze(row))) } : {}) })
   acceptedSnapshots.add(snapshot)
   return { kind: 'complete', snapshot }
