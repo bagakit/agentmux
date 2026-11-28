@@ -66,7 +66,8 @@ export function checkDocuments(files, read, generated = () => false) {
           fragments++
           if (!pages.get(target).anchors.has(anchor)) throw new Error('missing heading or anchor')
         }
-        if (!image) page.destinations.add(target)
+        // Directories are browsable, but README indexes must link to real files.
+        if (!image && files.has(target)) page.destinations.add(target)
       } catch (error) {
         errors.push(path + ': ' + href + ' (' + error.message + ')')
       }
