@@ -1424,6 +1424,8 @@ export function SessionPane({
 
   const terminalNoticeSurface = viewMode === 'terminal' && !historyOpen && !inlineHistory &&
     ((!frontendSurface && !pendingAgentRestore) || readingRetainedOutput)
+  const deferTerminalHistory = session.kind === 'terminal' && exited && !session.runUnobserved &&
+    !visible && !terminalLifetime.current.opened
   const resumeFeedback = session.kind === 'agent' ? {
     owner: { subject: session.control }, visible, busy: recovering || refreshing,
     ...(projectionPolicy.allowsRecovery ? { retry: () => void recover() } : {}),
@@ -1473,7 +1475,7 @@ export function SessionPane({
       {session.kind === 'agent' && mailboxOrigin.tabId && mailboxOrigin.regionId ? <SourceCoordinatorRequests active={visible} coordinatorControls={!pendingLaunch} origin={{ tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId }} /> : null}
       <div ref={bodyRef} className="agent-body" data-pending-interaction={session.kind === 'agent' && session.pendingInteraction ? '' : undefined} style={{ anchorName: resultSurfaceAnchor }} data-observation-surface={session.kind === 'agent' && activityShown ? 'workflow' : undefined}>
         <div className="agent-terminal-stage">
-          {session.kind === 'terminal' || viewMode === 'terminal' || needsSessionSurface || terminalLifetime.current.opened ? (
+          {!deferTerminalHistory && (session.kind === 'terminal' || viewMode === 'terminal' || needsSessionSurface || terminalLifetime.current.opened) ? (
             <div hidden={session.kind === 'agent' && (historyOpen || inlineHistory || viewMode !== 'terminal' && canReadConversation)}
               ref={element => { if (element && !pendingAgentRestore && (!frontendSurface || readingRetainedOutput) && (session.kind === 'terminal' || viewMode === 'terminal')) terminalLifetime.current.opened = true }}
               inert={historyOpen || session.kind === 'agent' && viewMode !== 'terminal' && canReadConversation} style={{ height: '100%' }}>
