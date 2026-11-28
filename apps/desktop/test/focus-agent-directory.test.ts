@@ -144,6 +144,11 @@ it('reads previously observed source-only and same-SID Agents over the CLI using
       ['space-runtime', null], ['worker-runtime', 'amux://host/remote-worker/agent/same?runtime=worker-runtime'] ])
     expect((await run('--query', 'unpublished')).items).toMatchObject([{ runtimeId: 'unpublished-runtime', reference: null, lastActivityAt: null }])
     expect(page.items.map(item => item.agentSessionId).sort()).toEqual(['agent-1', 'pinned-foreign', 'same', 'same', 'unpublished'])
+    const hostPin = 'pinned-only:' + JSON.stringify(['host', 'local', 'same'])
+    useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== 'same'), pinnedItems: { 'focus:agents:project': [hostPin] } }))
+    const same = (await run('--query', 'same')).items
+    expect(same.find(item => item.runtimeId === 'space-runtime')?.pinned).toBe(true)
+    expect(same.find(item => item.runtimeId === 'worker-runtime')?.pinned).toBe(false)
     useAppStore.setState({ meshDeviceLinks: { saved: [], draft: '' } })
     expect((await run('--query', 'same')).items.map(item => item.reference)).toEqual([null, null])
   })

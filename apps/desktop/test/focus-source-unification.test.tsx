@@ -329,6 +329,21 @@ it('labels the exact execution device and distinguishes transport loss from the 
   expect(label().textContent).not.toMatch(/Disconnected|Connecting/)
 })
 
+it('keeps a configured Host pin under its original project when only the matching Source card is available', async () => {
+  const f = await fixture({ sourceOnly: true, separateLocalRuntime: true })
+  await f.settle(1)
+  const id = JSON.stringify(['source-agent', f.owner.owner.runtimeId, SID])
+  const card = () => cards().find(item => item.dataset.sessionId === id)!
+  await vi.waitFor(() => expect(card()?.closest('[data-project-key]')?.getAttribute('data-project-key')).toBeTruthy())
+  const frame = card().closest<HTMLElement>('[data-lane-id]')!
+  const scope = 'focus:agents:' + frame.dataset.laneId
+  const key = JSON.stringify(['host', f.target.hostId, SID])
+  await act(async () => useAppStore.setState({ pinnedItems: { [scope]: ['pinned-only:' + key] } }))
+  expect(card().closest('[data-focus-agent-pin]')?.getAttribute('data-focus-agent-pin')).toBe(key)
+  expect(cards().filter(item => item.dataset.sessionId === id)).toHaveLength(1)
+  expect(useAppStore.getState().sessions).toHaveLength(0)
+})
+
 it('does not attach a replacement Runtime connection to a retained Source card', async () => {
   const f = await fixture({ sourceOnly: true, separateLocalRuntime: true })
   await f.settle(1)
