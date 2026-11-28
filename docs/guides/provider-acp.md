@@ -19,6 +19,31 @@ DeepSeek Harness 使用 `dsh --profile acp` 启动。Kiro CLI 和 Oh My Pi 默�
 
 Grok 默认使用 Terminal。在 **Interaction** 选择 ACP 时，原 Executor 以 `grok agent stdio` 连接，权限请求在当前 Agent 的输入区域处理。已有 Terminal 和 ACP 会话分别沿原通道恢复。可通过前面的公开 probe 核对选定 Executor 的握手，登录仍由 Grok 管理。[Grok CLI](https://docs.x.ai/build/cli/headless-scripting#acp)
 
+### 直接使用本机的 ACP 命令
+
+在选定 Host 的 **Agent CLIs → Executors** 中使用对应的可执行文件。已有配置没有该项时，沿原 Host 注册一个 Executor，或使用 `settings executors register`。下表的启动参数由 Provider 添加，注册时只填额外参数。目录不检查安装或登录状态，先用上面的 probe 核对具体版本和账号环境。
+
+| 名称 | Provider ID | 默认命令 | 自动添加的参数 |
+| --- | --- | --- | --- |
+| Qwen Code | `qwen-code` | `qwen` | `--acp` |
+| Goose | `goose` | `goose` | `acp` |
+| Cline | `cline` | `cline` | `--acp` |
+| Auggie CLI | `auggie` | `auggie` | `--acp` |
+| CodeBuddy Code | `codebuddy` | `codebuddy` | `--acp` |
+| Devin | `devin` | `devin` | `acp` |
+| Kilo | `kilo` | `kilo` | `acp` |
+| Qoder CLI | `qoder` | `qodercli` | `--acp` |
+| Autohand | `autohand` | `autohand` | `--acp` |
+| Muse Code | `muse` | `muse` | `acp` |
+| Mistral Vibe | `mistral-vibe` | `vibe-acp` | 无 |
+| Amp (ACP) | `amp` | `amp-acp` | 无 |
+| MiniMax Code | `minimax-code` | `code-acp` | `acp` |
+| OpenCode 2 | `opencode2` | `opencode2` | `acp` |
+
+Amp 使用独立的 [amp-acp](https://github.com/tao12345666333/amp-acp) 桥接器，MiniMax 使用 @minimax-ai/code-acp 提供的命令，Mistral 使用专用的 vibe-acp。Muse 使用 [ACP 入口](https://meta-models.github.io/muse-code-sdk/1.4/guides/editors-acp/)，仅为该子进程设置 MUSE_EXPERIMENTAL_ACP=on。OpenCode 2 的命令名因安装方式而异，可以在对应 Executor 中指定 v2 的绝对路径，保留原 OpenCode 的设置。
+
+[ACP 目录](https://github.com/agentclientprotocol/registry)列出发行方式。每个进程可以提供不同的能力。实时输出和权限以本次交互回执为准。冷恢复需要原服务支持 [session/resume 或 session/load](https://agentclientprotocol.com/protocol/v1/session-setup) 并接受原会话 ID。无法确认时保留原会话和失败原因，不创建替代会话。独立读取磁盘历史需要额外的原生支持。
+
 注册包装命令时，如果它只接收 Terminal，在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。原 Host 的 Executor 发现会回读该限制，只给这个 Executor 保留 Terminal 和仍适用的启动选项。Provider 目录继续列出该 Provider 自身提供的通道。该声明只约束新建 Agent，已保存会话沿原启动配置恢复。
 
 ## 运行与恢复
