@@ -219,7 +219,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
       try { await this.apply(state) }
       catch (error) {
         // Retain the previously active runtime on optional apply failure.
-        const issue = error instanceof AgentMuxError && error.code?.startsWith('MESH_PEER_OWNER_') ? { code: error.code, message: error.message } :
+        const issue = error instanceof AgentMuxError && (error.code?.startsWith('MESH_PEER_OWNER_') || error.code === 'MESH_GROUP_ISSUER_MISMATCH') ? { code: error.code, message: error.message } :
           { code: 'MESH_APPLY_UNAVAILABLE', message: 'The saved Mesh revision could not be applied. The prior active listener, network paths and Core remain available; inspect the original settings.' }
         if (!this.shutdown.signal.aborted) this.applyState = { state: 'unavailable', issue }
       }
@@ -263,7 +263,8 @@ export class CoreRelayGateway implements MeshNetworkPort {
     const config = state.configuration
     const group = this.groupAuthority(config)
     const local = config.role === 'disabled' ? null : this.settings!.publicIdentity()
-    const lease = group && local && !this.peerOwner ? await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, local.peerId) : undefined
+    const lease = group && local && !this.peerOwner ? await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, local.peerId,
+      local.publicKey === group.authorityPublicKey ? this.meshState!.owner.runtimeId : undefined) : undefined
     try {
       const identity = config.role === 'disabled' ? undefined : await this.settings!.reserveEpoch()
       this.shutdown.signal.throwIfAborted()
@@ -501,7 +502,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
       if ('invitation' in args) return this.joinGroup(args, group, identity, saved, existing, current)
       if (args.validUntil <= Date.now())
         throw new AgentMuxError('The original signed directory validity must extend into the future.', 'MESH_GROUP_VALIDITY_CHANGED')
-      const candidate = existing ? undefined : await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, identity.peerId)
+      const candidate = existing ? undefined : await acquireMeshPeerOwner(group.networkId, group.authorityPublicKey, identity.peerId, this.meshState!.owner.runtimeId)
       try {
         await current()
         this.shutdown.signal.throwIfAborted()

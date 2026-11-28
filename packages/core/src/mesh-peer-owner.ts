@@ -7,7 +7,7 @@ import { AgentMuxError } from './errors.js'
 
 const native = createRequire(import.meta.url)('fs-native-extensions') as { tryLock(fd: number): boolean }
 
-export async function acquireMeshPeerOwner(networkId: string, authorityPublicKey: string, peerId: string) {
+export async function acquireMeshPeerOwner(networkId: string, authorityPublicKey: string, peerId: string, issuerRuntimeId?: string) {
   const uid = process.getuid?.()
   const folder = join('/tmp', 'agentmux-mesh-peer-' + uid)
   await mkdir(folder, { recursive: true, mode: 0o700 })
@@ -23,6 +23,23 @@ export async function acquireMeshPeerOwner(networkId: string, authorityPublicKey
       throw new AgentMuxError('The local Mesh ownership lease is unconfirmed.', 'MESH_PEER_OWNER_UNAVAILABLE')
     if (!native.tryLock(handle.fd))
       throw new AgentMuxError('Another original Core on this machine holds this Mesh peer. Existing Sessions and the current owner remain available.', 'MESH_PEER_OWNER_BUSY')
+    if (issuerRuntimeId) {
+      const wrongIssuer = () => new AgentMuxError('This Mesh signing identity belongs to another original Runtime. Restore that Runtime to regain its signing history.', 'MESH_GROUP_ISSUER_MISMATCH')
+      const anchor = Buffer.from(issuerRuntimeId + '\n')
+      const size = (await handle.stat()).size
+      if (size === 0) {
+        const { bytesWritten } = await handle.write(anchor, 0, anchor.length, 0)
+        if (bytesWritten !== anchor.length) throw wrongIssuer()
+        await handle.sync()
+        const parent = await open(folder, constants.O_RDONLY | constants.O_NOFOLLOW)
+        try { await parent.sync() } finally { await parent.close() }
+      } else {
+        if (size !== anchor.length) throw wrongIssuer()
+        const original = Buffer.alloc(size)
+        const { bytesRead } = await handle.read(original, 0, size, 0)
+        if (bytesRead !== size || !original.equals(anchor)) throw wrongIssuer()
+      }
+    }
     return handle
   } catch (error) { await handle.close(); throw error }
 }
