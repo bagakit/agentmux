@@ -307,7 +307,7 @@ it('reads a merge request only on submit, ignores superseded replies and keeps t
   await vi.waitFor(() => expect(element.querySelector('.git-workbench__message')?.textContent).toBe(original.commit.message))
   const reads = commitDetails.mock.calls.length
   await click('.git-remote-review > summary')
-  const input = element.querySelector<HTMLInputElement>('[aria-label="Merge request URL"]')!
+  const input = element.querySelector<HTMLInputElement>('[aria-label="Pull or merge request URL"]')!
   const enter = (value: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -331,9 +331,19 @@ it('reads a merge request only on submit, ignores superseded replies and keeps t
     position: { side: 'old', path: 'old.ts', line: 7, headOid: 'b'.repeat(40) } }] } })
   await click('.git-remote-review form button')
   expect(element.querySelector('.git-remote-review article')?.textContent).toContain('Different revision bbbbbbbb')
+  const pull = 'https://reviews.example/team/tools/pull/9'
+  await enter(pull)
+  expect(element.querySelector('[aria-label="Remote review"]')).toBeNull()
+  lookup.mockResolvedValueOnce({ ...reply, url: pull, feedback: { clipped: true, partial: true, notes: [
+    { author: 'Sam', review: 'approved', body: '', position: null, resolved: null },
+    { author: 'Kai', body: 'Previous line', outdated: true, resolved: true, position: { path: 'old.ts', line: 41, side: 'old', headOid: null } }
+  ] } })
+  await click('.git-remote-review form button')
+  const feedback = element.querySelector('[aria-label="Remote review"]')!.textContent!
+  for (const fact of ['Approved', 'Outdated', 'Resolved', 'old.ts:41', 'Unknown revision', 'Some feedback', 'More may be available']) expect(feedback).toContain(fact)
   await click('.git-remote-review > summary')
   expect(element.querySelector('.git-workbench__message')?.textContent).toBe(original.commit.message)
-  expect(lookup).toHaveBeenCalledTimes(3)
+  expect(lookup).toHaveBeenCalledTimes(4)
   expect(commitDetails).toHaveBeenCalledTimes(reads)
   expect(api.files.write).not.toHaveBeenCalled()
 })

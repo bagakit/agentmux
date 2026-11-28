@@ -284,3 +284,58 @@ it('reads a remote review through compiled CLI, private Unix RPC, real Git ident
     await expect(owner.call('git.history', { ...target(), limit: 1 })).resolves.toMatchObject({ kind: 'ready' })
   } finally { vi.unstubAllEnvs(); spy.mockRestore(); await git('remote', 'remove', 'origin') }
 }, 45000)
+
+it('binds PR discussion pages and outdated lines to the original Git source through the same CLI', async () => {
+  const project = 'https://forge.example/team/tools', url = project + '/pull/17'
+  const input = { ...target(), url }
+  const current = 'c'.repeat(40), previous = 'a'.repeat(40)
+  const page = (nodes: unknown[], hasNextPage = false) => ({ nodes, pageInfo: { hasNextPage } })
+  const message = { author: { login: 'sam' }, body: 'An ordinary comment' }
+  const thread = { path: 'original.ts', line: 42, originalLine: 7, diffSide: 'LEFT', isOutdated: true, isResolved: false,
+    comments: page([{ ...message, body: 'Old line', originalCommit: { oid: previous } }], true) }
+  const pr = { url, number: 17, headRefOid: current, headRefName: 'topic', baseRefName: 'main', state: 'OPEN', author: { login: 'alex' },
+    title: 'Keep the selected resource', body: '', comments: page([message]), reviews: page([{ ...message, body: '', state: 'APPROVED' }]),
+    reviewThreads: page([thread, { ...thread, diffSide: 'RIGHT', isResolved: true, isOutdated: false }]) }
+  const run = host.run.bind(host)
+  let response = { repository: { url: project, pullRequest: pr } }, failed = false
+  const service = vi.spyOn(host, 'run').mockImplementation(async (command, args, options) => {
+    if (command === 'git') return run(command, args, options)
+    expect(command).toBe('gh')
+    const data = { data: response, ...(failed ? { errors: [{ message: 'PRIVATE-DIAGNOSTIC' }] } : {}) }
+    return { exitCode: failed ? 1 : 0, stdout: JSON.stringify(data), stderr: 'PRIVATE-DIAGNOSTIC' }
+  })
+  const calls = () => service.mock.calls.filter(([command]) => command !== 'git')
+  try {
+    await git('remote', 'add', 'origin', project + '.git')
+    for (const address of [url.replace('team', 'sibling'), url.replace('forge', 'other'), url.replace('/17', '/17/extra')]) {
+      await expect(owner.call('git.review', { ...input, url: address })).rejects.toThrow()
+    }
+    expect(calls(), 'no credentials used for a foreign PR').toHaveLength(0)
+    const read = await cli(['git', 'review', ...cliTarget(), '--url', url])
+    expect(read.code, read.stderr).toBe(0)
+    expect(calls()).toHaveLength(1)
+    const [, args, options] = calls()[0]!
+    expect(args.slice(0, 5)).toEqual(['api', 'graphql', '--hostname', 'forge.example', '-f'])
+    expect(args[5]).toMatch(/^query=query ReadReview/); expect(args[5]).not.toContain('mutation')
+    expect(args.slice(6)).toEqual(['-f', 'owner=team', '-f', 'name=tools', '-F', 'number=17'])
+    expect(options).toMatchObject({ cwd: '/', maxOutputBytes: 512 * 1024, timeoutMs: 12000, env: { GH_HOST: 'forge.example' } })
+    for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'GH_REPO']) {
+      expect(options?.env, 'no ambient credential or repository override').toHaveProperty(key, undefined)
+    }
+    expect(read.body.result.feedback).toMatchObject({ clipped: true, notes: [
+      { body: message.body }, { review: 'approved' },
+      { outdated: true, resolved: false, position: { path: 'original.ts', side: 'old', line: 7, headOid: previous } },
+      { resolved: true, position: { side: 'new', line: 42, headOid: current } }
+    ] })
+    failed = true
+    response = { repository: { url: project, pullRequest: { ...pr, reviewThreads: page([]), reviews: page([null]) } } }
+    const partial = await owner.call('git.review', input)
+    expect(partial.feedback, 'preserve confirmed parts of an incomplete PR').toMatchObject({ partial: true, notes: [{ body: message.body }] })
+    expect(JSON.stringify(partial)).not.toContain('PRIVATE-DIAGNOSTIC')
+    failed = false
+    response = { repository: { url: project, pullRequest: { ...pr, headRefOid: 'invalid' } } }
+    await expect(owner.call('git.review', input)).rejects.toThrow('did not confirm')
+    response = { repository: { url: project + '-wrong', pullRequest: pr } }
+    await expect(owner.call('git.review', input), 'repository response must match').rejects.toThrow('did not confirm')
+  } finally { service.mockRestore(); await git('remote', 'remove', 'origin') }
+}, 45000)
