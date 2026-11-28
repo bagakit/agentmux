@@ -82,6 +82,7 @@ export function promptPreparationFailure(error: unknown): AgentMuxError {
 export type AgentPromptProtocolInputBoundary = {
   requiresFrozenCursor: boolean
   acknowledged?: { startByte: number; endByte: number; processId: number | null }
+  nativeReplyGaps?: { startByte: number; endByte: number }[]
   invalid: boolean
   pending?: number
   origin?: { inputByte: number | null; processId: number | null }
@@ -98,6 +99,34 @@ export type AgentPromptProtocolInputBoundary = {
       evidenceGeneration: number | null; authoritative: boolean | null; completeFrameAvailable: true | null
       cols: number | null; rows: number | null; cursor: { row: number; column: number } | null } | null
   } }
+}
+
+/** Join owner-confirmed Native reply gaps before the original request acquires its input claim. */
+export async function creditNativeTerminalReplyInput(
+  kernel: Pick<CtxmuxRunAdapter, 'confirmNativeTerminalReplyInput'>, protocol: AgentPromptProtocolInputBoundary | undefined,
+  run: CtxmuxAdapterRun, signal: AbortSignal
+): Promise<void> {
+  const ready = () => protocol?.preclaim?.claimStarted === false &&
+    !protocol.invalid && !protocol.pending && !protocol.cancelled
+  if (!run.terminalReplyProfile || !protocol || !ready()) return
+  const { origin, acknowledged, nativeReplyGaps, requiresFrozenCursor } = protocol
+  // Manual Send confirms its mouse ACK's opening boundary. Unrelated trailing bytes remain admissible.
+  const startByte = origin?.inputByte, cursor = run.acceptedInputBytes
+  const endByte = requiresFrozenCursor ? cursor : acknowledged?.endByte ?? null
+  if (!origin || startByte == null || cursor === null || endByte === null || endByte > cursor || startByte >= endByte || origin.processId !== run.pid ||
+      acknowledged && (acknowledged.processId !== run.pid || acknowledged.endByte > endByte)) return
+  const confirmed = acknowledged && acknowledged.endByte > startByte ? acknowledged : undefined
+  const gaps = confirmed ? [
+    ...(nativeReplyGaps ?? []),
+    { startByte, endByte: confirmed.startByte },
+    { startByte: confirmed.endByte, endByte }
+  ].filter(gap => gap.startByte < gap.endByte) : [{ startByte, endByte }]
+  if (!gaps.length || !await kernel.confirmNativeTerminalReplyInput(run, gaps, signal)) return
+  // A competing input observation can replace the provisional boundary while this read is pending.
+  if (!signal.aborted && ready() && protocol.origin === origin && origin.inputByte === startByte && protocol.acknowledged === acknowledged) {
+    protocol.acknowledged = { startByte: Math.min(startByte, confirmed?.startByte ?? startByte), endByte, processId: run.pid }
+    delete protocol.nativeReplyGaps
+  }
 }
 
 /** Diagnostic locations within one original preclaim budget; never input authority. */
@@ -142,7 +171,7 @@ export type AgentPromptTransportQualification = Readonly<{
 function preparedInputByte(qualified: AgentPromptTransportQualification, protocol?: AgentPromptProtocolInputBoundary): number {
   if (protocol?.cancelled) throw protocol.cancelled
   const range = protocol?.acknowledged
-  if (protocol?.invalid || range && (range.processId !== qualified.processId ||
+  if (protocol?.invalid || protocol?.nativeReplyGaps?.length || range && (range.processId !== qualified.processId ||
       range.endByte > qualified.inputByte && range.startByte > qualified.inputByte)) {
     throw new AgentMuxError('The original preparation input boundary is unconfirmed.', 'AGENT_PROMPT_IMMEDIATE_TRANSPORT_UNCONFIRMED')
   }
@@ -582,9 +611,7 @@ export class AgentPromptSubmissionCoordinator {
       'Current-terminal input cannot prepare, interrupt or refresh the original TUI.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     const carrier = control?.handoff?.carrier
     if (carrier?.kind === 'pty' || carrier?.kind === 'native') plan = carrier.plan
-    let selectedCarrier: AgentInputCarrier = { kind: 'pty', plan: plan as AgentPromptInputPlan,
-      ...(transportQualification ? { qualification: { nativeSourceId: transportQualification.transport.nativeSourceId,
-        processId: transportQualification.processId, inputByte: preparedInputByte(transportQualification, protocolInput) } } : {}) }
+    let selectedCarrier: AgentInputCarrier = { kind: 'pty', plan: plan as AgentPromptInputPlan }
     let inputDispatch = session.promptCompletionAdmission?.submissionId === submissionId ? session.promptCompletionAdmission.inputDispatch : undefined
     if (inputDispatch) {
       signal = undefined
@@ -643,10 +670,24 @@ export class AgentPromptSubmissionCoordinator {
       if (recoveryIdle) await assertNativeIdle()
       await observeInput(diagnostic, 'input-authority', async () => { await control?.authority?.assertCurrent() })
       if (signal?.aborted) throw agentMuxCancellationError('Prompt delivery was cancelled before admission.', 'AGENT_PROMPT_CANCELLED', signal.reason)
+      let dispatchCarrier = selectedCarrier
+      if (control?.authorizeDispatch && !inputDispatch && selectedCarrier.kind === 'pty') {
+        if (carrier?.kind === 'pty') {
+          const retained = carrier.qualification
+          if (retained && (retained.inputByte !== run.acceptedInputBytes || retained.processId !== run.pid ||
+              retained.nativeSourceId !== transportQualification?.transport.nativeSourceId)) {
+            throw new AgentMuxError('The retained handoff input boundary changed.', 'AGENT_PROMPT_IMMEDIATE_TRANSPORT_UNCONFIRMED')
+          }
+          dispatchCarrier = carrier
+        } else if (transportQualification) dispatchCarrier = { ...selectedCarrier, qualification: {
+          nativeSourceId: transportQualification.transport.nativeSourceId, processId: transportQualification.processId,
+          inputByte: preparedInputByte(transportQualification, protocolInput)
+        } }
+      }
       nativeClaimAttempted = true
       beginClaim()
       if (control?.authorizeDispatch && !inputDispatch) {
-        const link = await control.authorizeDispatch(control.claimLease!, selectedCarrier)
+        const link = await control.authorizeDispatch(control.claimLease!, dispatchCarrier)
         if (!link) throw new AgentMuxError('The original waiting generation stopped before dispatch.', 'AGENT_INPUT_WAIT_STOPPED')
         inputDispatch = link
         // The original gate won. A later observer cancellation cannot recall it.
@@ -1296,6 +1337,10 @@ export class AgentPromptSubmissionCoordinator {
         completePromptPreparationPhase(protocolInput)
         this.deps.assertAgentRun(session, fresh)
         context.signal.throwIfAborted()
+        if (firstInputFence && fresh.terminalReplyProfile && !(carrier?.kind === 'pty' && carrier.qualification)) {
+          await creditNativeTerminalReplyInput(this.deps.kernel, protocolInput, fresh, context.signal)
+          context.signal.throwIfAborted()
+        }
         if (fresh.state.type !== 'running' || fresh.pid !== qualified.processId ||
             firstInputFence && fresh.acceptedInputBytes !== preparedInputByte(qualified, protocolInput)) {
           throw new AgentMuxError('Input or process identity changed during preparation.', 'AGENT_PROMPT_IMMEDIATE_TRANSPORT_UNCONFIRMED')

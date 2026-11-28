@@ -50,6 +50,7 @@ import {
   type RuntimeIdentity
 } from '@ctxmux/sdk'
 import { AgentMuxError } from './errors.js'
+import { nativeTerminalRepliesCoverInput } from './terminal-native-receipt.js'
 import { parseCreationRuntime, type AgentMuxCreationRuntime } from './terminal-creation-retirement.js'
 import { withCtxmuxStartupDiagnostic } from './ctxmux-startup-diagnostic.js'
 import { projectRunStorageFacts, projectStorageFailure, type AgentMuxRunStorageFacts } from './run-storage-observation.js'
@@ -1157,6 +1158,23 @@ export class CtxmuxRunAdapter {
       }
       if (error instanceof CtxmuxProtocolError && !(error instanceof CtxmuxUnsupportedCapabilityError)) throw translateCtxmuxError(error)
       throw error
+    }
+  }
+
+  /** Confirm original input bytes without opening an Attachment or changing the input cursor. */
+  async confirmNativeTerminalReplyInput(
+    run: CtxmuxAdapterRun, intervals: readonly { startByte: number; endByte: number }[], signal?: AbortSignal
+  ): Promise<boolean> {
+    const client = this.client, epoch = this.connectionEpoch, owner = this.runtime
+    if (!run.terminalReplyProfile || !client || !owner || !intervals.length) return false
+    try {
+      // Query offsets are output coordinates. An older query may be applied inside this input interval.
+      const { runtime, observation } = await client.observeTerminalReplies(run.runId, 0, { ...(signal ? { signal } : {}) })
+      return this.client === client && epoch === this.connectionEpoch && owner.runtimeId === runtime.runtimeId &&
+        owner.daemonInstanceId === runtime.daemonInstanceId && intervals.every(({ startByte, endByte }) =>
+          nativeTerminalRepliesCoverInput(observation, run, startByte, endByte))
+    } catch {
+      return false
     }
   }
 

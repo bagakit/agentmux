@@ -209,6 +209,7 @@ import {
   AgentPromptSubmissionCoordinator,
   observePromptInput,
   promptPreparationFailure,
+  creditNativeTerminalReplyInput,
   beginPromptPreparationPhase,
   completePromptPreparationPhase,
   promptPreparationObservationDetail,
@@ -13582,13 +13583,17 @@ export class AgentMuxClient {
         const protocol = observation.protocolInput!
         const range = result.appliedByteRange
         const previous = protocol.acknowledged
-        if (result.runId !== session.run.runId || result.pid !== run.pid ||
-            range.endByte - range.startByte !== Buffer.byteLength(data) ||
-            (!dispatch && range.startByte !== expectedByte) ||
-            previous && (previous.processId !== run.pid ||
-              (protocol.requiresFrozenCursor ? previous.endByte !== range.startByte : previous.endByte > range.startByte))) {
+        const exact = result.runId === session.run.runId && result.pid === run.pid &&
+          range.endByte - range.startByte === Buffer.byteLength(data) && (dispatch || range.startByte === expectedByte)
+        const hasGap = previous && protocol.requiresFrozenCursor && previous.endByte < range.startByte
+        if (!exact || previous && (previous.processId !== run.pid || previous.endByte > range.startByte) ||
+            hasGap && (!run.terminalReplyProfile || protocol.preclaim?.claimStarted)) {
           protocol.invalid = true
         } else {
+          if (hasGap) {
+            // Only the waiting preparation needs the ledger. The raw ACK stays independent.
+            (protocol.nativeReplyGaps ??= []).push({ startByte: previous.endByte, endByte: range.startByte })
+          }
           // The native writer's exact range can establish the first known
           // cursor when the earlier Run observation did not expose one.
           if (protocol.origin?.inputByte === null && protocol.origin.processId === run.pid) protocol.origin.inputByte = range.startByte
@@ -13848,6 +13853,10 @@ export class AgentMuxClient {
       preparationSignal.throwIfAborted()
       rawInput?.check()
       if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted) {
+        if (run.terminalReplyProfile) {
+          await creditNativeTerminalReplyInput(this.kernel, protocolInput, run, preparationSignal)
+          preparationSignal.throwIfAborted()
+        }
         const { acknowledged, origin, invalid, pending, requiresFrozenCursor } = protocolInput
         const cursor = run.acceptedInputBytes
         const sameProcess = acknowledged !== undefined && acknowledged.processId === run.pid &&
@@ -13858,7 +13867,7 @@ export class AgentMuxClient {
               acknowledged.startByte > origin.inputByte ||
               Math.max(origin.inputByte, acknowledged.endByte) !== cursor
             : acknowledged.endByte > cursor))
-        if (invalid || pending || rangeMismatch) throw new AgentMuxError(
+        if (invalid || pending || rangeMismatch || protocolInput.nativeReplyGaps?.length) throw new AgentMuxError(
           'The original preparation protocol input receipt is unconfirmed; the original input and terminal are kept.',
           'AGENT_PROMPT_INPUT_UNCONFIRMED',
           JSON.stringify({ stage: 'preparation-receipt', invalid, pending: pending ?? 0, rangeMismatch, requiresFrozenCursor,
