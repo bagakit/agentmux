@@ -183,8 +183,12 @@ it('dispatches an Agent arrangement to its acknowledged successor Session', asyn
     expect(agentId).not.toBe('worker')
     const successor = (await f.store.readMetadata('successor'))!
     const creationOperationId = 'same-agent-successor'
-    await f.store.compareAndSwap(successor, { ...successor, creation: { createOperationId: creationOperationId, initialPrompt: 'not-requested' } })
+    const creation = { createOperationId: creationOperationId, initialPrompt: 'not-requested' as const }
+    await f.store.compareAndSwap(successor, { ...successor, workspacePath: join(f.root, 'other-execution'), creation })
     const change = { agentId, previousSessionId: 'worker', successorSessionId: 'successor', creationOperationId }
+    await expect(f.client.adoptAgentIdentitySession(change)).rejects.toMatchObject({ code: 'AGENT_IDENTITY_UNCONFIRMED' })
+    expect(await f.client.readAgentIdentity(agentId)).toEqual({ agentId, currentSessionId: 'worker' })
+    await f.store.compareAndSwap((await f.store.readMetadata('successor'))!, { ...successor, creation })
     await expect(f.client.adoptAgentIdentitySession({ ...change, creationOperationId: 'other-operation' })).rejects.toMatchObject({ code: 'AGENT_IDENTITY_UNCONFIRMED' })
     expect(await f.client.adoptAgentIdentitySession(change)).toEqual({ agentId, currentSessionId: 'successor' })
     expect(await f.client.adoptAgentIdentitySession(change)).toEqual({ agentId, currentSessionId: 'successor' })
