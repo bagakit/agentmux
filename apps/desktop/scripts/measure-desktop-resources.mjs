@@ -281,12 +281,20 @@ async function runStage(stage, identity, run) {
     }
     if (!ready) throw new Error('Private resource Host did not emit an exact ready receipt.')
     const hostIdentity = JSON.parse(ready).owner
+    let servingOwner = hostIdentity
 
     if (fixturePath) {
       const { connectAgentMuxRpc } = await import('@agentmux/core')
       const { seedRepresentativeWorkface } = await import('./representative-resource-fixture.mjs')
       const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtimeRoot, 'control.sock') } })
-      try { await seedRepresentativeWorkface({ rpc, storePath, directory: root, workspaces, fixturePath }) }
+      try {
+        await seedRepresentativeWorkface({ rpc, storePath, directory: root, workspaces, fixturePath })
+        // Native may connect on demand. Observe the seeded owner without gating the measurement on that read.
+        if (!hostIdentity.ctxmux) {
+          servingOwner = await rpc.call('runtime.owner.identity', { expectedRuntimeId: hostIdentity.runtimeId },
+            { signal: AbortSignal.timeout(4_000) }).then(result => result.owner, () => null)
+        }
+      }
       finally { await rpc.dispose() }
     }
     const timeoutMs = Number(process.env.AGENTMUX_DESKTOP_RESOURCE_TIMEOUT_MS ?? 180_000)
@@ -307,7 +315,7 @@ async function runStage(stage, identity, run) {
     })
     run.report = JSON.parse(await readFile(reportPath, 'utf8'))
     run.isolation = { paths: hostPaths, hostPid: host.pid, desktopPid, runtimeId: hostIdentity.runtimeId,
-      ownerInstanceId: hostIdentity.ownerInstanceId }
+      ownerInstanceId: hostIdentity.ownerInstanceId, ...(fixturePath ? { servingOwner } : {}) }
     if (result.exitCode !== 0 || run.report.error) throw new Error(run.report.error ?? `Desktop resource probe exited ${result.exitCode}.`)
     if (fixturePath && run.report.mainPid !== desktopPid) throw new Error('Representative probe reported a different Main process.')
   } catch (error) {
@@ -325,11 +333,38 @@ async function runStage(stage, identity, run) {
   if (failures.length) throw new AggregateError(failures, `Desktop resource probe stage ${stage.representative ? 'representative' : 'diagnostic'} failed.`)
 }
 
-function assertRepresentativeResult(report) {
-  const status = report?.representative?.status
-  if (status !== 'passed') {
-    throw new Error(`Representative resource Gate ${status ?? 'coverage-missing'}: ${report?.representative?.issue ?? 'inspect the workload and phase receipt.'}`)
+function sameLocalService(isolation, runtimes, protocolVersion) {
+  const owner = isolation?.servingOwner
+  const local = runtimes?.filter(runtime => runtime.hostId === 'local') ?? []
+  const observed = local.length === 1 ? local[0].identity : null
+  const native = owner?.ctxmux
+  // Bind the instance the private Host reports. A protocol or build label is not a loaded image digest.
+  return native?.hostId === 'local' && observed?.hostId === 'local' &&
+    owner.processId === isolation.hostPid && owner.runtimeId === isolation.runtimeId && owner.ownerInstanceId === isolation.ownerInstanceId &&
+    observed.protocolVersion === protocolVersion && native.protocolVersion === protocolVersion &&
+    (native.processId == null || observed.processId == null || native.processId === observed.processId) &&
+    observed.instanceId === native.instanceId && observed.buildIdentity === native.buildIdentity
+}
+
+function representativeResult(run, release, protocolVersion, sourceCommit) {
+  const result = run.report?.representative
+  if (result?.scope !== 'terminal-short' || !result.evidence) {
+    return { scope: 'terminal-short', coverage: 'missing', issue: 'Terminal short-test receipt unavailable.' }
   }
+  const main = result.loadedIdentity
+  const matched = main && main.pid === run.isolation?.desktopPid && main.pid === run.report.mainPid &&
+    (!main.package || main.package.sourceCommit === sourceCommit) &&
+    main.renderer?.kind === 'bundled' && main.renderer.id === release?.id &&
+    main.renderer.identity?.shell === release?.identity?.shell && main.renderer.identity?.ctxmux === release?.identity?.ctxmux &&
+    sameLocalService(run.isolation, main.runtimes, protocolVersion)
+  return matched ? result : { ...result, coverage: 'missing', issue: result.issue ?? 'Loaded Main, Renderer or local Runtime differs from the staged candidate.' }
+}
+
+function assertRepresentativeResult(result) {
+  const failures = []
+  if (result.coverage !== 'complete' || result.issue || !Array.isArray(result.exceededPhases)) failures.push('coverage-missing')
+  if (result.exceededPhases?.length) failures.push(`budget-exceeded (${result.exceededPhases.join(', ')})`)
+  if (failures.length) throw new Error(`Terminal short test ${failures.join(', ')}: ${result.issue ?? 'inspect the workload and phase receipt.'}`)
 }
 
 async function main() {
@@ -337,7 +372,7 @@ async function main() {
   const diagnostic = { report: null, cleanup: true, daemonCount: 0 }
   const representative = { report: null, cleanup: true, daemonCount: 0 }
   const failures = []
-  let sourceCommit, trackedDiff, manifest, receiptlessDaemonCleanup = false
+  let sourceCommit, trackedDiff, manifest, release, receiptlessDaemonCleanup = false
   try {
     const [commit, status, bytes] = await Promise.all([
       execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot }),
@@ -373,6 +408,8 @@ async function main() {
     }
 
     if (diagnostic.cleanup) {
+      try { release = JSON.parse(await readFile(join(desktopRoot, 'out', 'renderer', 'release.json'), 'utf8')) }
+      catch (error) { failures.push(error) }
       try {
         await runStage({ root: representativeDirectory, runtimeRoot: representativeRuntime,
           userData: join(representativeDirectory, 'user-data'), reportPath: representativeReportPath, representative: true, initializeResourceWorkbench,
@@ -382,7 +419,8 @@ async function main() {
     }
   } catch (error) { failures.push(error) }
 
-  try { assertRepresentativeResult(representative.report) } catch (error) { failures.push(error) }
+  const shortTest = representativeResult(representative, release, manifest?.product.protocol, sourceCommit)
+  try { assertRepresentativeResult(shortTest) } catch (error) { failures.push(error) }
   let diagnosticCleanup = false
   if (diagnostic.cleanup && representative.cleanup) {
     try {
@@ -401,7 +439,7 @@ async function main() {
   const report = diagnostic.report
   const receipt = {
     ...report,
-    representative: representative.report?.representative ?? { status: 'coverage-missing', issue: 'Representative workload receipt unavailable.' },
+    representative: shortTest,
     identity: {
       agentmux: { sourceCommit, endCommit: finalCommit.stdout.trim(), trackedDiffClean: trackedDiff?.trim().length === 0,
         worktreeStable: finalStatus.stdout === trackedDiff, sourceCommitStable: finalCommit.stdout.trim() === sourceCommit,
