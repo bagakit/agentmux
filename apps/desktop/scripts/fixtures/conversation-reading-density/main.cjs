@@ -31,6 +31,11 @@ app.whenReady().then(async () => {
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' }); window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' }); window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
     await settle()
   }
+  const keyboardEscape = async () => {
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+    await settle()
+  }
   const hasNoOverflow = async () => {
     assert.equal(await read(() => document.documentElement.scrollWidth <= innerWidth), true, 'No page-wide horizontal overflow')
     assert.equal(await read(() => { const previews = [...document.querySelectorAll('.conversation-reply-observation__toggle')]; return previews.length > 0 && previews.every(node => node.scrollWidth <= node.clientWidth + 1) }), true, 'Nonempty previews fit their own available width')
@@ -79,26 +84,65 @@ app.whenReady().then(async () => {
     if (receiptGallery) {
       const mark = '#send-receipts .conversation-receipt-mark'
       await until(() => document.querySelector('#send-receipts [data-surface-mode="merged"]'))
-      await keyboardActivate('#send-receipts [data-surface-mode="merged"]')
+      const activatePhase = async (phase, intermediate) => {
+        await keyboardActivate(`#send-receipts [data-surface-mode="${phase}"]`)
+        if (intermediate) await frame(intermediate)
+        await read(() => Promise.allSettled(document.querySelector('#send-receipts .liquid-selection').getAnimations().map(animation => animation.finished)))
+        assert.equal(await read(() => {
+          const gallery = document.querySelector('#send-receipts'), pane = gallery.closest('.reading-density-preview__reading')
+          const lens = gallery.querySelector('.liquid-selection').getBoundingClientRect()
+          const selected = gallery.querySelector('[role=tab][aria-selected=true]').getBoundingClientRect()
+          return pane.scrollWidth <= pane.clientWidth &&
+            Math.abs(lens.left - selected.left) < 1 && Math.abs(lens.right - selected.right) < 1 &&
+            [...gallery.querySelectorAll('[role=tab]')].every(tab => tab.scrollWidth <= tab.clientWidth && tab.scrollHeight <= tab.clientHeight)
+        }), true, 'Receipt gallery and its phase controls fit the reading pane')
+      }
       for (const [width, theme] of [[900, 'dark'], [900, 'light'], [332, 'dark'], [332, 'light']]) {
         window.setContentSize(width, 800)
         await read(`window.readingDensityPreview.appearance(${JSON.stringify(theme)})`)
+        const thumb = '#send-receipts .log-turn__body .md-conversation-image'
+        const visibleThumbnail = () => {
+          const image = document.querySelector('#send-receipts .log-turn__body .md-conversation-image__thumb')
+          return image?.complete && image.naturalWidth > 0
+        }
+        await activatePhase('waiting')
+        await until(visibleThumbnail)
+        assert.equal(await read(() => document.querySelectorAll('#send-receipts .log-turn__body .md-conversation-image__thumb').length), 1)
+        await frame(`selected-image-${width}-${theme}.png`)
+        await activatePhase('merged', width === 900 && theme === 'dark' ? 'receipt-selection-transition.png' : undefined)
         await until(() => document.querySelector('#send-receipts[data-gallery-receipt-phase="merged"] .log-turn'))
+        await until(visibleThumbnail)
+        assert.equal(await read(() => document.querySelectorAll('#send-receipts .log-turn__body .md-conversation-image__thumb').length), 1)
         const closed = await read(() => {
           const gallery = document.querySelector('#send-receipts'), body = gallery.querySelector('.log-turn__body')
           return { bubbles: gallery.querySelectorAll('.log-turn').length, details: gallery.querySelectorAll('.conversation-original-record, .conversation-original-json').length, body: body.getBoundingClientRect().toJSON() }
         })
         assert.equal(closed.bubbles, 1); assert.equal(closed.details, 0)
         await frame(`merged-${width}-${theme}.png`)
+        await keyboardActivate(thumb)
+        await until(() => document.querySelector('[role="dialog"][data-state="open"] .md-conversation-image__lightbox'))
+        await frame(`image-lightbox-${width}-${theme}.png`)
+        await keyboardEscape()
+        await until(() => document.activeElement.matches('#send-receipts .md-conversation-image'))
         await keyboardActivate(mark)
         await keyboardActivate('#send-receipts .conversation-receipt-panel__original')
         await until(() => document.querySelector('#send-receipts [aria-label="记录详情"]:popover-open .conversation-original-record'))
         assert.deepEqual(await read(() => document.querySelector('#send-receipts .log-turn__body').getBoundingClientRect().toJSON()), closed.body)
         await frame(`merged-${width}-${theme}-details.png`)
-        window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
-        window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+        await keyboardEscape()
         await until(() => document.activeElement.matches('#send-receipts .conversation-receipt-mark'))
         result.operations.push({ width, theme, mainBubbles: closed.bubbles, detailsInFeed: closed.details, focusReturned: true })
+        for (const [phase, label] of [['file-references', '已按文件引用发送'], ['missing-image', '第 1 张图片无法发送']]) {
+          await activatePhase(phase)
+          await until(() => document.querySelector('#send-receipts .conversation-receipt-mark')?.hasAttribute('aria-label'))
+          assert.equal(await read(`document.querySelector('${mark}').getAttribute('aria-label').includes(${JSON.stringify(label)})`), true)
+          assert.equal(await read(() => document.querySelectorAll('#send-receipts .log-turn').length), 1)
+          await frame(`${phase}-${width}-${theme}.png`)
+          await keyboardActivate(mark)
+          await until(() => document.querySelector('#send-receipts [role="dialog"]:popover-open'))
+          await frame(`${phase}-${width}-${theme}-details.png`)
+          await keyboardEscape()
+        }
       }
       assert.deepEqual(result.errors, []); result.passed = true
       return
