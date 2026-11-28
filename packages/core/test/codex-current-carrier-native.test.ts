@@ -98,6 +98,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   const providers = [{ ...launchProvider,
     ...(queue ? { buildLaunch: (context: Parameters<typeof provider.buildLaunch>[0]) => ({ command: process.execPath, args: [fileURLToPath(new URL('./fixtures/codex-current-queue-worker.mjs', import.meta.url)), root, 'original', join(root, 'native-home')], env: { ...context.env } }) } : {}),
     prepareManagedLaunch: async (...args: Parameters<NonNullable<typeof provider.prepareManagedLaunch>>) => {
+      if (mode === 'ordinary' && release === '0.174.0' && args[2].kind === 'create') return { plan: args[0] }
       const prepared = await provider.prepareManagedLaunch!(...args)
       if (queue || args[2].kind === 'create' && !managedCreate) {
         expect(prepared.nativeActor).toBeUndefined(); expect(prepared).toEqual({ plan: args[0] })
@@ -234,6 +235,19 @@ function publicInput(h: Awaited<ReturnType<typeof fixture>>, id: string, prompt:
   return input
 }
 
+async function readOriginalConversation(h: Awaited<ReturnType<typeof fixture>>) {
+  let cursor: string | undefined, pending: ConversationWindowAssembly | undefined
+  for (let pageIndex = 0; pageIndex < 16; pageIndex++) {
+    const page = await h.rpc.call('agent.conversation.inspect', { hostId: 'local', agentSessionId: h.session.agentSessionId, limit: 32, ...(cursor ? { cursor } : {}) })
+    const frame = consumeConversationWindowPage(page, pending)
+    if (frame.kind !== 'complete') { cursor = page.nextCursor ?? undefined; pending = frame.pending; continue }
+    const opening = frame.snapshot.coverage.flatMap(source => source.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+    if (opening?.continuation) { cursor = opening.continuation; pending = undefined; continue }
+    return projectConversationWindow(frame.snapshot)
+  }
+  throw Error('The exact public reading window did not complete')
+}
+
 it.runIf(process.platform === 'darwin')('Codex 0.174 coalesces each real submission with its native message', async () => {
   const h = await fixture('managed-create', '0.174.0')
   try {
@@ -313,6 +327,8 @@ it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s s
     await h.rpc.call('agent.input.submit', { ...input, inputImages })
     const receipt = await h.receipt(input.operationId, 'admitted')
     expect(receipt.admission?.admission?.intent?.message?.inputImages).toMatchObject([{ upload }])
+    const wire = receipt.admission!.admission!.intent!.prompt
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ declaredHumanMessageId: input.operationId, body: prompt })
     const image = { type: 'input_image', image_url: 'data:image/png;base64,' + selectedImage }
     const modelImage = await vi.waitFor(() => {
       const users = h.requests.flatMap(request => Array.isArray(request.input) ? request.input.filter(item => item.role === 'user') : [])
@@ -321,8 +337,21 @@ it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s s
       expect(observed).toMatchObject(image)
       return observed.image_url as string
     }, { timeout: 15_000, interval: 100 })
+    await vi.waitFor(async () => {
+      const history = await h.client.sessionHistoryPage('original', { limit: 40 })
+      const observed = history.items.find(item => item.conversation?.adoptedInput?.key.kind === 'prompt' &&
+        item.conversation.adoptedInput.key.submissionId === key.submissionId)
+      expect(observed?.conversation?.nativeInput?.images).toMatchObject([{ revision: upload.revision }])
+      expect(observed?.contentParts[0]).toMatchObject({ kind: 'text', text: wire })
+    }, { timeout: 5000, interval: 100 })
     const inspection = await h.rpc.call('agent.input.inspect', { key, inspectNativeAdoption: true })
     expect(inspection.input?.nativeAdoption).toMatchObject({ state: 'observed', recordId: expect.any(String) })
+    const reading = await readOriginalConversation(h)
+    const messages = reading.inputs.filter(message => message.content === prompt || message.content === wire)
+    expect(messages).toHaveLength(1)
+    expect(messages[0]!.records.some(record => record.original.kind === 'captured')).toBe(true)
+    expect(messages[0]!.records.some(record => record.original.kind === 'native' && record.original.item.kind === 'user-message')).toBe(true)
+    expect(messages[0]!.contentParts.filter(part => part.kind === 'resource' && part.resourceType === 'image')).toHaveLength(1)
     fact('selected-image-model-and-inspect', { uploaded: upload.revision, model: fileUploadRevision(Buffer.from(modelImage.slice(modelImage.indexOf(',') + 1), 'base64')),
       nativeAdoption: inspection.input?.nativeAdoption })
     expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
@@ -457,6 +486,33 @@ it.runIf(process.platform === 'darwin')('current native actor starts and steers 
       return current
     }, { timeout: 5000, interval: 100 })
     fact('managed', { frontend, run: h.currentStatus.run, source, start: original!.admission!.native, steer: record!.admission!.native, adopted: native.conversation?.adoptedInput, wireSHA256: createHash('sha256').update(wire).digest('hex'), wireBytes: Buffer.byteLength(wire), modelOccurrences: h.inputs.filter(text => text === wire).length, foreignAdmission: null, cli: JSON.parse(cliResult.stdout).result.record?.admission?.native })
+  } finally { await h.close() }
+})
+
+it.runIf(process.platform === 'darwin')('AMUX message IDs join same-text sends through a real plain terminal', async () => {
+  const h = await fixture('ordinary', '0.174.0')
+  try {
+    const prompt = 'PRIVATE_QUEUE_EQUAL_TERMINAL_MESSAGE 原正文'
+    const ids = ['first-terminal-message', 'second-terminal-message']
+    for (const id of ids) {
+      await h.rpc.call('agent.input.submit', { ...publicInput(h, id, prompt), admissionIntent: { kind: 'manual-actor' } })
+      const input = await h.receipt(id, 'terminal-confirmed')
+      const original = input.admission?.admission
+      expect(original?.native).toBeUndefined()
+      expect(parseAgentMuxMessagePrefix(original!.intent!.prompt)).toMatchObject({ declaredHumanMessageId: id, body: prompt, inputReference: expect.any(String) })
+      await vi.waitFor(async () => {
+        expect(h.inputs.filter(text => text === original!.intent!.prompt)).toHaveLength(1)
+        const page = await h.client.sessionHistoryPage('original', { limit: 50 })
+        expect(page.items.find(item => item.conversation?.adoptedInput?.key.kind === 'prompt' && item.conversation.adoptedInput.key.submissionId === id)?.conversation?.nativeInput).toMatchObject({ textMessage: true })
+        expect((await h.client.statusAgent('original')).session.semanticStatus?.state).toBe('done')
+      }, { timeout: 20_000, interval: 100 })
+    }
+    const read = await readOriginalConversation(h)
+    const messages = read.inputs.filter(message => message.content === prompt)
+    expect(messages).toHaveLength(2)
+    expect(messages.every(message => message.records.length === 2 && message.event.relations.some(relation => relation.kind === 'same-event'))).toBe(true)
+    const positions = messages.map(message => read.records.findIndex(record => record.id === message.id))
+    expect(read.records.slice(positions[0]! + 1, positions[1]!).some(record => record.kind === 'assistant-message')).toBe(true)
   } finally { await h.close() }
 })
 

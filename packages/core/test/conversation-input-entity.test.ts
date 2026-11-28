@@ -4,6 +4,7 @@ import { appendFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
+import { renderHumanMessage } from '../src/agent-message-render.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
@@ -33,12 +34,19 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture() {
+async function fixture(textCarrier = false) {
   const f = await paginatedFixture([]); closes.push(f.close)
   const key = { kind: 'prompt' as const, agentSessionId: f.session.agentSessionId, expectedRun: f.session.run, submissionId: 'original-input' }
   const correlation = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor',
     sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' as const, clientCorrelation: correlation }
-  const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = { submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
+  const originalText = 'Original user content'
+  const wire = renderHumanMessage(key.submissionId, originalText, correlation)
+  const admission: NonNullable<AgentPromptSubmissionRecord['admission']> = textCarrier ? {
+    submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
+    transport: 'pty', startByte: 0, endByte: Buffer.byteLength(wire), acknowledged: true,
+    intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: wire, textInputSource: source,
+      plan: { kind: 'single-phase', data: wire + '\r' }, execution: 'immediate', message: { userContent: originalText, authorHuman: true } }
+  } : { submissionId: key.submissionId, operationId: key.submissionId, inputKey: key,
     transport: 'native', acknowledged: true,
     intent: { run: f.session.run, ownerInstanceId: 'original-owner', prompt: 'Generated context\nOriginal user content', plan, execution: 'immediate',
       message: { userContent: 'Original user content', systemContext: 'Generated context', authorHuman: true }, admissionIntent: { kind: 'native-conversation', source, expectedRun: f.session.run } },
@@ -61,8 +69,30 @@ async function fixture() {
   const changes = (prior: ConversationWindowSnapshot) => complete(input => rpc.call('agent.conversation.changes', {
     ...input, view: prior.window.view!, checkpoint: prior.window.checkpoint
   }), { ...reference, limit: 100 })
-  return { ...f, rpc, reference, key, captured, native, read, changes }
+  return { ...f, rpc, reference, key, captured, native, read, changes, wire }
 }
+
+it('authorizes only exact AMUX text in the original source and withdraws a duplicate witness', async () => {
+  const f = await fixture(true)
+  const original = f.native('original-text-witness', false)
+  const altered = user('altered-original', [{ type: 'text', text: f.wire + ' changed' }])
+  const bodyOnly = user('typical-native-input', [{ type: 'text', text: f.captured.content }])
+  await appendFile(f.transcriptPath, jsonl([original, bodyOnly]))
+  const first = projectConversationWindow(await f.read())
+  expect(first.inputs.map(input => input.records.length).sort()).toEqual([1, 2])
+  const joined = first.inputs.find(input => input.records.length === 2)!
+  expect(joined.content).toBe(f.captured.content)
+  expect(joined.records.find(r => r.original.kind === 'native')!.original.item.conversation?.nativeInput).toMatchObject({ textMessage: true })
+  await appendFile(f.transcriptPath, jsonl([altered]))
+  const after = projectConversationWindow(await f.read())
+  expect(after.inputs.map(input => input.records.length).sort()).toEqual([1, 1, 2])
+  expect(after.inputs.some(input => input.records.some(record => record.original.kind === 'native' &&
+    record.original.item.contentParts.some(part => part.kind === 'text' && part.text === f.wire + ' changed')))).toBe(true)
+  await appendFile(f.transcriptPath, jsonl([f.native('duplicate-original', false)]))
+  const ambiguous = projectConversationWindow(await f.read())
+  expect(ambiguous.inputs.map(input => input.records.length)).toEqual([1, 1, 1, 1, 1])
+  expect(ambiguous.inputs.some(input => input.event.coalesces?.length)).toBe(false)
+})
 
 it('the public Reader projects one exact input entity after late adoption with canonical author and all original contributions', async () => {
   const f = await fixture(), before = await f.read(), initial = projectConversationWindow(before)
