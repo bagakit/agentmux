@@ -9,14 +9,17 @@ const saved = 'packages/providers/src/codex/saved-history.ts'
 const wire = 'packages/providers/src/codex/input-protocol.ts'
 const adoption = 'packages/core/src/native-input-adoption.ts'
 const identity = 'packages/core/src/native-history-image-identity.ts'
+const resources = 'packages/core/src/agent-input-resource.ts'
 const sources = [
-  'packages/core/src/prompt-submission.ts',
+  resources, 'packages/core/src/prompt-submission.ts',
   'packages/core/src/providers/codex-native-input.ts',
   'packages/core/src/conversation-provenance.ts',
   wire, saved, adoption, identity
 ]
 
 const mutations: Record<string, [string, string, string]> = {
+  'send-original-image-paths': [resources, 'return { prompt: imageWire, images }', 'return { prompt, images }'],
+  'skip-image-file-fallback': [resources, 'if (!referenceWire) throw unavailable', 'if (!referenceWire || selected.length) throw unavailable'],
   'drop-dispatch-images': [wire, 'const attachments = (images ?? []).map(', 'const attachments = [].map('],
   'trust-mismatched-revision': [adoption, 'upload.revision === actual.revision &&', ''],
   'discard-legacy-images': [saved, 'confirmed.push(original)', 'return'],

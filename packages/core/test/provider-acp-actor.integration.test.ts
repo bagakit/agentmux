@@ -1,3 +1,4 @@
+import { parseAgentMuxMessageFrame } from '../src/agent-message-render.js'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -688,7 +689,7 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
 }, 65_000)
 
 
-it.each([true, false])('delivers an exact Host upload only when the original ACP subprocess advertises images (%s)', async imageSupported => {
+it.each(['native', 'file-references', 'unavailable'] as const)('sends the original ACP image input as %s when its resources allow it', async delivery => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
     ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
   const core = await scope.client()
@@ -701,7 +702,7 @@ it.each([true, false])('delivers an exact Host upload only when the original ACP
     const nativeSessionId = '829bc99d-fcb4-4ce3-8c7c-679b38b9c207'
     await core.configureHostExecutor({ executorId, config: {
       providerId: 'antigravity', label: 'Original ACP image fixture', command: entry('./fixtures/acp-run-cli.mjs'),
-      args: [], env: { ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release, ACP_RUN_IMAGES: imageSupported ? 'enabled' : 'absent', ACP_RUN_NATIVE_HISTORY_ID: nativeSessionId },
+      args: [], env: { ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release, ACP_RUN_IMAGES: delivery === 'native' ? 'enabled' : 'absent', ACP_RUN_NATIVE_HISTORY_ID: nativeSessionId },
       injectAgentMuxGuide: false
     } })
     const spatial = new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json'))
@@ -721,7 +722,8 @@ it.each([true, false])('delivers an exact Host upload only when the original ACP
     const bytes = Buffer.from(dataBase64, 'base64')
     const upload = { hostId: 'local', agentSessionId, expectedRun: run, operationId: 'exact-original-acp-upload',
       name: 'image.png', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
-    expect(await rpc.call('file.upload', { ...upload, dataBase64 })).toMatchObject({ status: 'uploaded' })
+    const uploaded = delivery === 'unavailable' ? undefined : await rpc.call('file.upload', { ...upload, dataBase64 })
+    if (uploaded && uploaded.status !== 'uploaded') throw Error('Expected the original upload reference')
     const prompt = 'Read the original @image.png'
     const reference = { upload, start: prompt.indexOf('@'), end: prompt.length, bodyRevision: fileUploadRevision(new TextEncoder().encode(prompt)) }
     const promptFile = join(scope.root, 'prompt.json')
@@ -733,38 +735,45 @@ it.each([true, false])('delivers an exact Host upload only when the original ACP
     }
     const receipt = await submit('original-prompt-with-image', [reference])
     const inspect = () => rpc.call('agent.input.inspect', { key: receipt.key })
-    if (imageSupported) {
+    if (uploaded) {
+      const sentText = delivery === 'native' ? 'Read the original [Image 1]' : `Read the original [Image 1: ${JSON.stringify(uploaded.path)}]`
       const sent = await until(calls, value => value.some(request => request.method === 'session/prompt'),
         'the original prompt and image content on the native subprocess', 6_000)
         .catch(async error => { throw new Error(JSON.stringify(await inspect()), { cause: error }) })
       const nativePrompt = sent.find(request => request.method === 'session/prompt')!
       expect(nativePrompt).toMatchObject({ pid: nativePid, params: { sessionId: nativeSessionId,
-        prompt: [{ type: 'text', text: prompt }, { type: 'image', mimeType: 'image/png', data: dataBase64 }] } })
+        prompt: [{ type: 'text', text: expect.any(String) }, ...(delivery === 'native' ? [{ type: 'image', mimeType: 'image/png', data: dataBase64 }] : [])] } })
       const admitted = await until(() => core.inspectAgentPromptSubmission(receipt.key), value => value?.admission?.native?.outcome === 'admitted',
         'the original native image input acknowledgement')
+      const wire = admitted?.admission?.intent?.prompt
+      expect(wire).toBe((nativePrompt.params?.prompt as Array<{ text?: string }>)[0]?.text)
+      expect(parseAgentMuxMessageFrame(wire ?? '')).toMatchObject({ body: sentText, declaredHumanMessageId: expect.any(String) })
       expect(admitted?.admission).toMatchObject({ native: { requestId: nativePrompt.id }, intent: { message: { inputImages: [{ upload }] } } })
+      expect(admitted?.admission?.intent?.imageDelivery).toBe(delivery === 'file-references' ? delivery : undefined)
       expect(JSON.stringify(admitted)).not.toContain(dataBase64)
       const items = await until(() => core.sessionHistoryPage(agentSessionId, { limit: 5 }), value =>
         value.items.some(item => item.kind === 'assistant-message'), 'the original on-disk history through the public Core reader')
       expect(items).toMatchObject({ source: { providerId: 'antigravity', nativeSessionId }, items: [
-        { kind: 'user-message', contentParts: [{ kind: 'text', text: prompt }] },
+        { kind: 'user-message', contentParts: [{ kind: 'text', text: wire }] },
         { kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Original native history reply' }] }
       ] })
       await expect(core.sessionHistoryPage(agentSessionId, { limit: 5, refreshNativeSource: true, requireCurrentSource: true }))
         .resolves.toMatchObject({ source: items.source, items: items.items })
 
     } else {
-      const waiting = await until(inspect, value => JSON.stringify(value).includes('AGENT_ACP_PROMPT_CONTENT_UNSUPPORTED'),
+      const waiting = await until(inspect, value => JSON.stringify(value).includes('AGENT_PROMPT_IMAGE_UNAVAILABLE'),
         'confirmed negotiation refusal for this exact original image input')
       expect(waiting.input).toMatchObject({ key: receipt.key, status: 'waiting', persistence: 'confirmed' })
       expect(await rpc.call('agent.input.resource', { key: receipt.key, index: 0, revision: upload.revision, maxBytes: bytes.length }))
-        .toMatchObject({ status: 'available', dataBase64 })
+        .toMatchObject({ status: 'unavailable' })
       expect(await core.inspectAgentPromptSubmission(receipt.key)).toBeNull()
       expect((await calls()).map(request => request.method)).toEqual(['initialize', 'session/new'])
       await submit('ordinary-text-same-native-session', [], 'Read the original text')
       const text = await until(calls, value => value.some(request => request.method === 'session/prompt'),
         'ordinary text still reaches the same native subprocess')
-      expect(text.at(-1)).toMatchObject({ pid: nativePid, params: { sessionId: nativeSessionId, prompt: [{ type: 'text', text: 'Read the original text' }] } })
+      expect(text.at(-1)).toMatchObject({ pid: nativePid, params: { sessionId: nativeSessionId, prompt: [{ type: 'text', text: expect.any(String) }] } })
+      const wire = (text.at(-1)!.params?.prompt as Array<{ text: string }>)[0]!.text
+      expect(parseAgentMuxMessageFrame(wire)).toMatchObject({ body: 'Read the original text', declaredHumanMessageId: expect.any(String) })
     }
   } finally {
     try {

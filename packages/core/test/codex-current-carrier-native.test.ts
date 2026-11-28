@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
+import { crc32 } from 'node:zlib'
 import { build } from 'esbuild'
 import { activateRuntime } from '../node_modules/@ctxmux/sdk/dist/index.js'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -68,7 +69,7 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   if (managedCreate) await appendFile(join(root, 'native-home', 'config.toml'), '\n[tui]\nresume_cwd = "current"\n')
   const provider = new AgentProviderRegistry().get(native ? 'codex' : 'pi')
   const entry = join(root, 'managed-entry.mjs')
-  const nativeCommand = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
+  const nativeCommand = process.env[`AGENTMUX_TEST_CODEX_BINARY_${release.replaceAll('.', '_')}`] ?? process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
   if (native) {
     expect((await runner.runProcess(nativeCommand, ['--version'], { timeoutMs: 5000 })).stdout.trim()).toBe('codex-cli ' + release)
     const helper = join(root, 'native-process-proof')
@@ -314,47 +315,94 @@ it.runIf(process.platform === 'darwin')('Codex 0.171 adopts the original startup
 
 const selectedImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
 
-it.runIf(process.platform === 'darwin').each(['0.172.0', '0.174.0'])('Codex %s sends selected image bytes and observes the same saved input', async version => {
+it.runIf(process.platform === 'darwin').each([
+  ['0.172.0', 'native'], ['0.174.0', 'native'], ['0.174.0', 'file-references']
+] as const)('Codex %s sends selected image input via %s and observes the original message', async (version, delivery) => {
   const h = await fixture('managed-create', version, undefined, true)
   try {
     if (!h.uploads) throw Error('Expected the original Host file owner')
-    const bytes = Buffer.from(selectedImage, 'base64'), prompt = 'PRIVATE_QUEUE_IMAGE @photo'
+    const first = Buffer.from(selectedImage, 'base64')
+    const metadata = Buffer.from('tEXtComment\0Second image')
+    const length = Buffer.alloc(4), checksum = Buffer.alloc(4)
+    length.writeUInt32BE(metadata.length - 4)
+    checksum.writeUInt32BE(crc32(metadata))
+    const second = Buffer.concat([first.subarray(0, -12), length, metadata, checksum, first.subarray(-12)])
+    const originalReferences = ['@original/first.png', '@original/second.png']
+    const body = (references: readonly string[]) => `PRIVATE_QUEUE_IMAGE ${references[0]} — first\n${references[1]} — second\nKeep manual @notes.txt`
+    const prompt = body(originalReferences)
     const input = publicInput(h, 'selected-image', prompt), key = h.key(input.operationId)
-    const upload = { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'original-upload',
-      name: 'original.png', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
-    expect(await h.uploads.upload({ ...upload, dataBase64: selectedImage })).toMatchObject({ status: 'uploaded' })
-    const inputImages = [{ start: prompt.indexOf('@photo'), end: prompt.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload }]
+    const inputImages = [], paths = []
+    for (const [index, bytes] of [first, second].entries()) {
+      const upload = { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: `original-upload-${index}`,
+        name: 'original.png', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+      const uploaded = await h.uploads.upload({ ...upload, dataBase64: bytes.toString('base64') })
+      if (uploaded.status !== 'uploaded') throw Error('The original attachment was not saved')
+      paths.push(uploaded.path)
+      const reference = originalReferences[index]!, start = prompt.indexOf(reference)
+      inputImages.push({ start, end: start + reference.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload })
+    }
+    if (delivery === 'file-references') vi.spyOn(h.uploads, 'read').mockResolvedValue(null)
+    const notices: string[] = []
+    const unsubscribe = h.client.onEvent(event => {
+      if (event.type === 'agent-error' && event.agentSessionId === key.agentSessionId) notices.push(event.code)
+    })
+    cleanups.push(async () => unsubscribe())
     await h.rpc.call('agent.input.submit', { ...input, inputImages })
     const receipt = await h.receipt(input.operationId, 'admitted')
-    expect(receipt.admission?.admission?.intent?.message?.inputImages).toMatchObject([{ upload }])
-    const wire = receipt.admission!.admission!.intent!.prompt
-    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ declaredHumanMessageId: receipt.admission?.admission?.intent?.messageId, body: prompt })
-    const image = { type: 'input_image', image_url: 'data:image/png;base64,' + selectedImage }
-    const modelImage = await vi.waitFor(() => {
+    const intent = receipt.admission!.admission!.intent!
+    const wire = intent.prompt
+    expect(intent.message?.inputImages).toMatchObject(inputImages)
+    expect(intent.imageDelivery).toBe(delivery === 'file-references' ? delivery : undefined)
+    const sentBody = body(paths.map((path, index) => delivery === 'file-references' ? `[Image ${index + 1}: ${JSON.stringify(path)}]` : `[Image ${index + 1}]`))
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ declaredHumanMessageId: intent.messageId, body: sentBody })
+    const expectedImages = delivery === 'native' ? [first, second].map(bytes => ({
+      type: 'input_image', image_url: 'data:image/png;base64,' + bytes.toString('base64')
+    })) : []
+    await vi.waitFor(() => {
       const users = h.requests.flatMap(request => Array.isArray(request.input) ? request.input.filter(item => item.role === 'user') : [])
-      const matching = users.find(item => item.content.some((part: { text?: string }) => part.text?.includes(prompt)))
-      const observed = matching?.content.find((part: { type: string }) => part.type === 'input_image')
-      expect(observed).toMatchObject(image)
-      return observed.image_url as string
+      const matching = users.find(item => item.content.some((part: { text?: string }) => part.text?.includes('PRIVATE_QUEUE_IMAGE')))
+      expect(matching?.content.filter((part: { type: string }) => part.type === 'input_image')).toMatchObject(expectedImages)
+      expect(matching?.content.find((part: { text?: string }) => part.text?.includes('PRIVATE_QUEUE_IMAGE'))?.text).toBe(wire)
     }, { timeout: 15_000, interval: 100 })
+    const inspection = await h.rpc.call('agent.input.inspect', { key, ...(delivery === 'native' ? { inspectNativeAdoption: true } : {}) })
+    expect(inspection.input).toMatchObject({ status: 'admitted', key, ...(delivery === 'native' ? {
+      nativeAdoption: { state: 'observed', recordId: expect.any(String) }
+    } : {}) })
     await vi.waitFor(async () => {
       const history = await h.client.sessionHistoryPage('original', { limit: 40 })
-      const observed = history.items.find(item => item.conversation?.adoptedInput?.key.kind === 'prompt' &&
+      const adopted = history.items.find(item => item.conversation?.adoptedInput?.key.kind === 'prompt' &&
         item.conversation.adoptedInput.key.submissionId === key.submissionId)
-      expect(observed?.conversation?.nativeInput?.images).toMatchObject([{ revision: upload.revision }])
-      expect(observed?.contentParts[0]).toMatchObject({ kind: 'text', text: wire })
+      expect(adopted?.contentParts[0]).toMatchObject({ kind: 'text', text: wire })
     }, { timeout: 5000, interval: 100 })
-    const inspection = await h.rpc.call('agent.input.inspect', { key, inspectNativeAdoption: true })
-    expect(inspection.input?.nativeAdoption).toMatchObject({ state: 'observed', recordId: expect.any(String) })
     const reading = await readOriginalConversation(h)
-    const messages = reading.inputs.filter(message => message.content === prompt || message.content === wire)
+    const messages = reading.inputs.filter(message => message.content.includes('PRIVATE_QUEUE_IMAGE'))
     expect(messages).toHaveLength(1)
     expect(messages[0]!.records.some(record => record.original.kind === 'captured')).toBe(true)
     expect(messages[0]!.records.some(record => record.original.kind === 'native' && record.original.item.kind === 'user-message')).toBe(true)
-    expect(messages[0]!.contentParts.filter(part => part.kind === 'resource' && part.resourceType === 'image')).toHaveLength(1)
-    fact('selected-image-model-and-inspect', { uploaded: upload.revision, model: fileUploadRevision(Buffer.from(modelImage.slice(modelImage.indexOf(',') + 1), 'base64')),
-      nativeAdoption: inspection.input?.nativeAdoption })
+    expect(h.inputs.filter(text => text.includes('PRIVATE_QUEUE_IMAGE'))).toHaveLength(1)
+    expect(notices.filter(code => code === 'AGENT_PROMPT_IMAGES_SENT_AS_FILES')).toHaveLength(delivery === 'file-references' ? 1 : 0)
     expect((await h.client.statusAgent('original')).run.acceptedInputBytes).toBe(h.initial.run.acceptedInputBytes)
+  } finally { await h.close() }
+})
+
+it.runIf(process.platform === 'darwin')('Codex 0.174.0 keeps selected image file references through ordinary terminal input', async () => {
+  const h = await fixture('ordinary', '0.174.0', undefined, true)
+  try {
+    const key = h.key('terminal-image')
+    const bytes = Buffer.from(selectedImage, 'base64')
+    const upload = { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'terminal-image-upload',
+      name: 'image.png', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+    const file = await h.uploads!.upload({ ...upload, dataBase64: selectedImage })
+    if (file.status !== 'uploaded') throw Error('Expected a readable attachment on the original Host')
+    const prompt = 'PRIVATE_QUEUE_TERMINAL_IMAGE @' + file.path
+    const inputImages = [{ start: prompt.indexOf('@'), end: prompt.length, bodyRevision: fileUploadRevision(Buffer.from(prompt)), upload }]
+    await h.rpc.call('agent.input.submit', { ...publicInput(h, key.submissionId, prompt),
+      admissionIntent: { kind: 'manual-actor' }, inputImages })
+    const receipt = await h.receipt(key.submissionId, 'terminal-confirmed')
+    const wire = receipt.admission!.admission!.intent!.prompt
+    expect(receipt.admission?.admission?.native).toBeUndefined()
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ body: prompt })
+    await vi.waitFor(() => expect(h.inputs.filter(text => text === wire)).toHaveLength(1))
   } finally { await h.close() }
 })
 

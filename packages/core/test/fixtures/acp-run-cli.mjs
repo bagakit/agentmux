@@ -133,7 +133,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     pendingPrompt = undefined
   } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && !pendingPrompt) {
     const draft = params.prompt?.[0]?.text
-    if (draft?.endsWith('Original creation draft') || draft?.endsWith('Original resumed draft') || draft?.startsWith('Read the original ')) {
+    if (draft?.endsWith('Original creation draft') || draft?.endsWith('Original resumed draft') || draft?.includes('Read the original ')) {
       if (process.env.ACP_RUN_NATIVE_HISTORY_ID) {
         const directory = join(homedir(), '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs')
         mkdirSync(directory, { recursive: true })

@@ -35,6 +35,15 @@ function wrap(event: unknown): RuntimeEvent {
   return { type: 'core', hostId: 'local', event } as RuntimeEvent
 }
 
+it('shows a file-reference delivery as a warning for the original running Agent', () => {
+  const message = 'Native images were unavailable. The message was sent with references to the original files.'
+  const event = wrap({ type: 'agent-error', agentSessionId: SESSION.id, code: 'AGENT_PROMPT_IMAGES_SENT_AS_FILES', message,
+    evidence: { source: 'agentmux', observedAt: OBSERVED_AT, run: SESSION.control.run } })
+  expect(runtimeDiagnosticNotice({ sessions: [SESSION] }, event)).toMatchObject({
+    kind: 'process-degraded', summary: message, subject: SESSION.control
+  })
+})
+
 function gapError(): RuntimeEvent {
   return wrap({
     type: 'agent-error',
