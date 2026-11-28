@@ -41,6 +41,7 @@ Core 不得依赖 Electron、React 或编辑器实现；任一侧不得复制另
 - 空快照、握手超时、探测失败或未释放的 lifecycle lease 都不是删除投影的理由。只有 Core 明确确认 Session 终局事实才允许移除；观测 unknown / unavailable 不冒充终局。失败保留原工作面和服务窗，不伪装成新 Session。
 - 活跃终端连续向上阅读与性能是 P0。结果、成本与观测条件唯一见 [交互 SSOT《Terminal 连续向上阅读历史》](docs/design/behavior/terminal-reading.md#terminal-连续向上阅读历史) 和 [密度 SSOT《Terminal 历史阅读的呈现》](docs/design/presentation/terminal-reading.md#terminal-历史阅读的呈现)。另一页可读、局部测试通过或安装成功都不能代替真实活跃会话的连续阅读。
 - 热路径工作量须随真正相关的消费者和事实增长，不因无关 Session 放大；验收同时保护正常使用、原工作面和健康 Run。
+- 修改状态、历史、保存或后台订阅前，按[持久化合同](docs/design/behavior/persistence.md)逐段检查读放大、写放大和元数据膨胀。提交前用[定向成本测试](docs/testing/strategy.md)固定操作并放大无关输入，核对实际读写量、元数据增长、原历史回查及重开。评审需检查真实消费者和旧路径变异，成本断言失败或缺失时不得将任务标为完成。
 
 ### 通用机制与 Provider 适配
 
