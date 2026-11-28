@@ -9,6 +9,7 @@ node apps/desktop/scripts/capture-focus-project-appearance.mjs --evidence .tmp/d
 ```
 
 - Open both menus with the pointer away from Derive. Hover actions without shifting the menu, move into the reading pane, then move away. The unavailable Fork reveals its exact reason in the preview.
+- Verify that the Agent menu groups Restart and Stop under Session, and placement actions and Close workface under Workface. Use the down arrow from the last Derive action to reach Restart, Stop, then Split Left without focusing a heading.
 - Read and select the original instructions. Open the editor and verify that editing leaves the delivery owner idle until explicit confirmation.
 - In narrow and short viewports, reach the stacked preview and editor with the keyboard or a dedicated touch control. Prepare the edited task in the original Launcher and verify its source reference.
 
