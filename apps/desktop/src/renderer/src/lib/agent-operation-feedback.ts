@@ -281,17 +281,25 @@ async function readAgentOperation(operation: AgentOperationFeedback) {
       // An older request may only have a creation receipt at the Agent's original owner.
       const hostId = operation.subject.hostId
       const observed = useAppStore.getState().agentOperations[key]
-      if (observed?.kind !== 'fork' || observed.confirmedForkChildId || observed.phase === 'succeeded' || observed.phase === 'retired') return
-      const childId = await api.sessions.resolveCreationSessionId(hostId, operation.operationId)
+      if (observed?.kind !== 'fork' || observed.phase === 'succeeded' || observed.phase === 'retired') return
+      const childId = observed.confirmedForkChildId ?? await api.sessions.resolveCreationSessionId(hostId, operation.operationId)
       const child = await api.sessions.creation(hostId, childId)
       if (useAppStore.getState().agentOperations[key] !== observed) return
-      if (child.kind === 'agent' && child.hostId === hostId && child.agentSessionId === childId && childId !== operation.subject.agentSessionId &&
-        child.forkedFrom?.agentSessionId === operation.subject.agentSessionId && child.creation?.createOperationId === operation.operationId &&
-        child.creation.persistence !== 'unconfirmed' && !child.creation.failure) {
+      const original = child.kind === 'retired-agent' ? child.history : child.kind === 'agent' ? child : undefined
+      const sourceId = operation.subject.agentSessionId
+      if (sourceId && child.hostId === hostId && child.agentSessionId === childId && childId !== sourceId &&
+        original?.forkedFrom?.agentSessionId === sourceId && original.creation?.createOperationId === operation.operationId &&
+        original.creation.persistence !== 'unconfirmed' && !original.creation.failure) {
+        if (child.kind === 'retired-agent') {
+          updateAgentOperation(operation, { phase: 'retired', confirmedForkChildId: childId,
+            message: '子 Agent 已创建，后来已关闭。原放置回执仍待核对。' })
+          return
+        }
         updateAgentOperation(operation, { phase: 'partial', confirmedForkChildId: childId,
           message: '原创建回执已确认。原空间操作结果仍待核对。' })
         return
       }
+      if (observed.confirmedForkChildId) return
     }
     if (!report && stillCurrent()) updateAgentOperation(operation, { phase: 'unconfirmed', message: '原操作尚未确认；检查不会重新创建 Agent。' })
   } catch (error) {

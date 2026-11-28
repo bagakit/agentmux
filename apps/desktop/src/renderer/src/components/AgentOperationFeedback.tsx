@@ -148,6 +148,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
   const forkChildId = (forkAgent?.createOperationId === operation.operationId && forkAgent.runId !== null &&
     !forkAgent.retirement && forkReport?.outcome !== 'retired') ? forkAgent.agentSessionId
     : operation.kind === 'fork' && operation.phase !== 'retired' ? operation.confirmedForkChildId ?? projectedChildId : undefined
+  const resultAgentId = operation.report?.agent?.agentSessionId ?? (operation.kind === 'fork' ? operation.confirmedForkChildId ?? forkChildId : undefined)
   const phase = forkChildId && operation.phase === 'unconfirmed' ? 'partial' : feedbackPhase(operation)
   const focusFork = compact === 'focus-fork'
   const recordedCreation = report?.requestId === operation.operationId && (report.outcome === 'opened' || report.outcome === 'partial' || report.outcome === 'retired')
@@ -269,7 +270,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onOpen, on
       </> : null}
       {operation.kind === 'stop' || operation.kind === 'restart' ? <p>原 Run：{operation.control.run.runId}</p> : null}
       {operation.callerOperationIds?.length ? <p>原请求：{operation.callerOperationIds.join(' · ')}</p> : null}
-      {operation.report?.agent || forkChildId ? <p>Agent {operation.report?.agent?.agentSessionId ?? forkChildId}</p> : null}
+      {resultAgentId ? <p>Agent {resultAgentId}</p> : null}
       {cancellation ? <>
         <div className="agent-operation-feedback__reference"><code>{cancellation.input.operationId}</code><ContentCopyButton text={cancellation.input.operationId} identity={key} label="复制取消操作编号" actionLabel="复制" /></div>
         {cancellation.issue ? <p>取消检查：{cancellation.issue}</p> : null}
