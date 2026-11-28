@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, open, readdir, readlink, realpath, rename, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -51,6 +51,12 @@ async function seal(directory) {
       if (entry.isDirectory()) {
         hash.update(JSON.stringify(['directory', name]))
         await visit(path, name + '/')
+      } else if (entry.isSymbolicLink() && prefix.startsWith('hooks/hook-runtime/interpreters/')) {
+        // Managed macOS frameworks contain relative links. Seal only their
+        // literal values, never resolve or traverse them while verifying Native.
+        const target = await readlink(path)
+        assert(!target.startsWith('/') && !target.split('/').includes('..'), 'Unexpected managed framework link.')
+        hash.update(JSON.stringify(['link', name, target]))
       } else {
         assert(entry.isFile(), 'The sealed Runtime contains an unsupported filesystem entry.')
         const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
@@ -148,7 +154,7 @@ export async function readColdRuntimeState(directory) {
 
 async function copySealedStore(source, copy, owner, expectedSeal) {
   await mkdir(copy, { mode: 0o700 })
-  await cp(source, copy, { recursive: true, mode: constants.COPYFILE_FICLONE })
+  await cp(source, copy, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
   assert(await seal(copy) === expectedSeal, 'A Runtime state directory does not match its verified cold conversion seal.')
   await confirmLease(source, owner)
 }
@@ -236,6 +242,22 @@ export async function exchangeColdRuntimeState(plan) {
   const [source, staged] = plan.swapped ? [...plan.owners].reverse() : plan.owners
   await confirmLease(plan.source, source)
   await confirmLease(plan.staged, staged)
+  // Hooks belong to Core, outside the Native converter's schema. Carry
+  // them forward only after the old Host has closed, never overwrite the
+  // retained original on rollback or follow framework links into another tree.
+  if (!plan.swapped) {
+    const hooks = join(plan.source, 'hooks')
+    const present = await lstat(hooks).catch(error => { if (error.code !== 'ENOENT') throw error })
+    if (present) {
+      assert(present.isDirectory(), 'The managed Hook directory changed during conversion.')
+      const next = join(plan.staged, 'hooks')
+      await mkdir(next, { mode: 0o700 })
+      await cp(hooks, next, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
+      assert(await probeSocketLiveness(plan.old.socketPath) === 'dead', 'Runtime returned during Hook transfer.')
+      await confirmLease(plan.source, source)
+      await confirmLease(plan.staged, staged)
+    }
+  }
   const koffi = requireNative('koffi')
   const system = koffi.load('/usr/lib/libSystem.B.dylib')
   try {
