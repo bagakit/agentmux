@@ -3117,8 +3117,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     await this.enqueue(async () => {
       const db = this.db
       const current = this.identityBinding(db, 'agent_id', agentId)
-      const successor = db.prepare("SELECT json_extract(json,'$.creation.createOperationId') AS operation FROM sessions WHERE id=?").get(successorSessionId)
-      if (!current || successor?.operation !== creationOperationId || previousSessionId === successorSessionId)
+      if (!current || previousSessionId === successorSessionId)
         throw new AgentMuxError('The Agent or authorized successor Session is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
       const retained = db.prepare('SELECT agent_id, predecessor, successor_creation FROM agent_identity_sessions WHERE session_id=?').get(successorSessionId)
       if (retained?.agent_id === agentId && retained.predecessor === previousSessionId && retained.successor_creation === creationOperationId) {
@@ -3127,6 +3126,14 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       }
       if (retained || current.currentSessionId !== previousSessionId)
         throw new AgentMuxError('The Agent already has another current Session or the proposed successor belongs to another Agent.', 'AGENT_IDENTITY_CONFLICT')
+      const scope = db.prepare(`SELECT json_extract(json,'$.hostId') AS host, json_extract(json,'$.workspacePath') AS path
+        FROM sessions WHERE id=? UNION ALL
+        SELECT json_extract(json,'$.hostId'), json_extract(json,'$.history.workspacePath') FROM retired_sessions
+        WHERE id=? AND json_type(json,'$.recordDeletion') IS NULL`).get(previousSessionId, previousSessionId)
+      const successor = db.prepare(`SELECT json_extract(json,'$.hostId') AS host, json_extract(json,'$.workspacePath') AS path,
+        creation_operation AS operation FROM sessions WHERE id=?`).get(successorSessionId)
+      if (!scope?.host || !scope.path || !successor || successor.host !== scope.host || successor.path !== scope.path || successor.operation !== creationOperationId)
+        throw new AgentMuxError('The successor creation does not confirm the original Agent execution scope.', 'AGENT_IDENTITY_UNCONFIRMED')
       signal?.throwIfAborted()
       db.prepare('UPDATE agent_identity_sessions SET is_current=0 WHERE session_id=?').run(previousSessionId)
       db.prepare('INSERT INTO agent_identity_sessions VALUES (?,?,1,?,?)').run(successorSessionId, agentId, previousSessionId, creationOperationId)
