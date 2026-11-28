@@ -15,6 +15,7 @@ process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, '--import', JSON.stringify
 
 const leaf = 'packages/core/src/public-rpc-relay.ts'
 export const carrierVariants = {
+  'text-upload': { path: leaf, from: "request.method === 'file.upload' ? frame.bytes : frame.text", to: 'frame.text', pattern: 'authenticated binary upload' },
   reopen: { path: leaf, from: '!stream && idle ? idle : createCarrier()', to: 'false && !stream && idle ? idle : createCarrier()', pattern: 'reuses sequential finite' },
   'borrow-busy': { path: leaf, from: '!stream && idle ? idle : createCarrier()', to: '(!stream && idle ? idle : (!stream ? [...carriers].find(value => value.lease && !value.lease.stream) : undefined)) ?? createCarrier()', pattern: 'held native ACK' },
   'early-idle': { path: leaf, from: 'lease.complete = !lease.stream', to: 'lease.complete = !lease.stream; if (lease.complete) idle = carrier', pattern: 'actual reader release' },

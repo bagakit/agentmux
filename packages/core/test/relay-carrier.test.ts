@@ -1,5 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { createServer } from 'node:net'
+import { readFile } from 'node:fs/promises'
+import { FileUploadOwner } from '../../../apps/host/src/file-upload-owner.js'
+import { fileUploadRevision } from '../src/public-rpc-files.js'
+import { rpcEncode } from '../src/public-rpc-frame.js'
 import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
 import { hashPublisherToken, startRelayGateway } from '@agentmux/relay/gateway'
 import * as relayLeaf from '../src/public-rpc-relay.js'
@@ -8,6 +12,43 @@ import { createMobileTerminalControl } from '../../../apps/mobile/src/terminal/c
 import { actualRelayOwner, carrierFact, held } from './helpers/relay-carrier-owner.js'
 
 const settle = <T>(promise: Promise<T>) => promise.then(value => ({ value }), error => ({ error }))
+
+it('sends one authenticated binary upload and keeps its inspection request textual', async () => {
+  const f = await actualRelayOwner()
+  const wire: { binary: boolean; bytes: number }[] = []
+  const client = await f.hosted(url => {
+    const socket = new WebSocket(url)
+    const send = socket.send.bind(socket)
+    socket.send = data => {
+      wire.push({ binary: typeof data !== 'string', bytes: typeof data === 'string' ? Buffer.byteLength(data) : (data as ArrayBuffer).byteLength })
+      send(data)
+    }
+    return socket
+  })
+  const store = vi.spyOn(FileUploadOwner.prototype, 'upload')
+  const body = Buffer.alloc(512 * 1024, 0xbf)
+  const identity = { hostId: 'local', agentSessionId: 'caller', expectedRun: { runId: 'run-caller' }, operationId: 'binary-upload',
+    name: '附件.bin', mimeType: 'application/octet-stream', byteLength: body.length, revision: fileUploadRevision(body) }
+  const params = { ...identity, dataBase64: body.toString('base64') }
+  wire.length = 0
+  const result = await client.forwardRpc!('file.upload', params)
+  expect(result.status).toBe('uploaded')
+  if (result.status !== 'uploaded') throw Error('Expected an original upload receipt')
+  expect((await readFile(result.path)).equals(body)).toBe(true)
+  const requests = f.requests.filter(row => row.frame.method === 'file.upload')
+  expect(requests).toHaveLength(1)
+  const { runtimeId, ownerInstanceId } = (await f.local.call('runtime.owner.identity', {})).owner
+  expect(requests[0]!.frame.params).toEqual({ ...params, runtimeFence: { runtimeId, ownerInstanceId } })
+  expect(store).toHaveBeenCalledTimes(1)
+  expect(wire.filter(frame => frame.binary)).toEqual([{ binary: true, bytes: Buffer.byteLength(rpcEncode(requests[0]!.frame)) + 40 }])
+  wire.length = 0
+  expect((await client.forwardRpc!('file.upload.inspect', identity)).status).toBe('uploaded')
+  expect(wire).toHaveLength(1)
+  expect(wire[0]!.binary).toBe(false)
+  await expect(client.forwardRpc!('file.upload', { ...params, expectedRun: { runId: 'another-run' } }))
+    .rejects.toMatchObject({ code: 'FILE_UPLOAD_TARGET_MISMATCH' })
+  expect(store).toHaveBeenCalledTimes(1)
+})
 
 it('rejects a late workface admission from the previous carrier generation', async () => {
   const reservation = createServer()
