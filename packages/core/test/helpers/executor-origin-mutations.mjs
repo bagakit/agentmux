@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 export const originMutants={
+ 'host-probe':['packages/core/src/client.ts','config = (await this.hostExecutorOwner.readConfiguration(session.executorId)).config','config = (await this.hostExecutorOwner.resolve(session.executorId)).config'],
+ 'host-registry':['packages/core/src/client.ts','const targetOwned = session.creation?.executorRevision !== undefined','const targetOwned = false'],
  'wide-metadata-read':['packages/core/src/client.ts','value = await this.store.readExecutorInvocation(historyAgentSessionId)','value = (await this.store.readMetadata(historyAgentSessionId))?.executorInvocation'],
  'capture':['packages/core/src/client.ts',"const executorInvocation = admitted?.executorRevision ? undefined : captureExecutorInvocation(input.providerId, executorId, createOperationId, intentDigest, input)",'const executorInvocation = undefined'],
  'read-original':['packages/core/src/client.ts',"if (!targetOwned && session.creation?.executorInvocationDigest && (!explicit || historyAgentSessionId !== undefined))",'if (false)'],

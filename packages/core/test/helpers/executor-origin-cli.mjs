@@ -12,7 +12,7 @@ const persist=()=>writeFileSync(history,JSON.stringify({sid,secret,records}))
 const prompt=at<0?args.at(-1):args[at+2]
 if(prompt&&prompt!=='original-argument')records.push({id:'launch-'+records.length,kind:'user-message',contentParts:[{kind:'text',text:prompt}]})
 persist()
-writeFileSync(join('.origin-protocol',process.pid+'.json'),JSON.stringify({pid:process.pid,sid,root:resolve(root),command:resolve(process.argv[1]),sessionId:process.env.AGENTMUX_AGENT_SESSION_ID}))
+writeFileSync(join('.origin-protocol',process.pid+'.json'),JSON.stringify({pid:process.pid,sid,root:resolve(root),command:resolve(process.argv[1]),args,sessionId:process.env.AGENTMUX_AGENT_SESSION_ID}))
 process.stdout.write('origin-private-process-ready\n')
 process.stdin.setRawMode(true)
 process.stdin.on('data',data=>{records.push({id:'input-'+records.length,kind:'user-message',contentParts:[{kind:'text',text:String(data)}]});persist();process.stdout.write('origin-private-input-recorded\n')})

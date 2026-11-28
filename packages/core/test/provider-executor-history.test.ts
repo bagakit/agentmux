@@ -31,8 +31,10 @@ async function fixture(providerId: 'codex' | 'claude', options: {
   ] : [{ uuid: 'original-user', type: 'user', sessionId: 'native-main', timestamp: fixtureIso(), message: { role: 'user', content: text } }, ...options.records ?? []]))
   close.push(original.close)
   const store = new AgentMuxFileAgentSessionStore(join(original.root, 'reader-sessions.sqlite'))
+  // Only executable observation needs the Host environment. The history reader needs its saved configuration.
+  const probeEnvironment = vi.fn(() => process.env)
   const owner = new AgentMuxHostExecutorOwner({ path: join(original.root, 'reader-executors.json'),
-    runtimeId: 'original-source-owner', catalog: () => original.client.catalog() })
+    runtimeId: 'original-source-owner', environment: probeEnvironment, catalog: () => original.client.catalog() })
   const config = { label: 'Exact Host source', providerId: options.registration === 'foreign-provider'
     ? providerId === 'codex' ? 'claude' : 'codex' : providerId,
     command: process.execPath, args: ['private-source-argument'], env: { ORIGINAL_SOURCE_PROFILE: 'host-private-value' }, injectAgentMuxGuide: false }
@@ -49,8 +51,10 @@ async function fixture(providerId: 'codex' | 'claude', options: {
     await store.reserveLifecycle(reservation)
     await store.commitLifecycle(reservation, null)
   }
-  const client = new AgentMuxClient({ store, hostExecutorOwner: owner })
+  const client = original.createClient(() => new AgentMuxClient({ store, hostExecutorOwner: owner }))
   close.push(() => client.dispose())
+  probeEnvironment.mockClear()
+  const readConfiguration = vi.spyOn(owner, 'readConfiguration')
   const resolve = vi.spyOn(owner, 'resolve'), connect = vi.spyOn(client, 'connect')
   const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map(key => vi.spyOn(Reflect.get(client, 'kernel'), key))
   const provider = client.providers.get(providerId)
@@ -63,10 +67,13 @@ async function fixture(providerId: 'codex' | 'claude', options: {
   const unchanged = async () => {
     expect(await readFile(path)).toEqual(before.native)
     expect(await store.readHistorySource(session.agentSessionId)).toEqual(before.source)
+    expect(resolve).not.toHaveBeenCalled()
+    expect(probeEnvironment).not.toHaveBeenCalled()
+    if (!options.owned) expect(readConfiguration).not.toHaveBeenCalled()
     expect(connect).not.toHaveBeenCalled()
     for (const control of controls) expect(control).not.toHaveBeenCalled()
   }
-  return { client, rpc, store, session, config, provider, resolve, page, before, unchanged,
+  return { client, rpc, store, session, config, provider, readConfiguration, page, before, unchanged,
     ref: { hostId: 'local', agentSessionId: session.agentSessionId } }
 }
 
@@ -91,7 +98,6 @@ for (const providerId of ['codex', 'claude'] as const) {
     if (result.kind !== 'complete') throw Error('Expected the original complete conversation')
     const native = result.snapshot.units.flatMap(unit => unit.records).flatMap(record => record.original.kind === 'native' ? [record.original.item] : [])
     expect(native).toEqual([...page.items].reverse())
-    expect(f.resolve).not.toHaveBeenCalled()
     await f.unchanged()
   })
 
@@ -125,7 +131,6 @@ for (const providerId of ['codex', 'claude'] as const) {
       expect((await f.client.readSessionHistoryChanges(f.session.agentSessionId, { checkpoint: nativeCut })).items).toEqual([])
       const watch = await f.client.observeSessionHistory(f.session.agentSessionId, () => {})
       watch.dispose()
-      expect(f.resolve).not.toHaveBeenCalled()
       expect(f.page).toHaveBeenCalled()
       for (const [context] of f.page.mock.calls) expect(context).toMatchObject({ command: f.provider.executable, args: [], env: {} })
       await f.unchanged()
@@ -139,7 +144,6 @@ for (const providerId of ['codex', 'claude'] as const) {
     const result = await readSessionHistoryTextResource(part, 0, { source: page.source, recordId: record.id,
       ...(record.turnId ? { turnId: record.turnId } : {}) }, request => f.client.sessionHistoryResource(f.session.agentSessionId, request))
     expect(result).toMatchObject({ kind: 'text', text })
-    expect(f.resolve).not.toHaveBeenCalled()
     await f.unchanged()
   })
 
@@ -152,7 +156,9 @@ for (const providerId of ['codex', 'claude'] as const) {
     expect((await f.rpc.call('agent.conversation.inspect', f.ref)).items).toHaveLength(1)
     const watch = await f.client.observeSessionHistory(f.session.agentSessionId, () => {}, overrides)
     watch.dispose()
-    expect(f.resolve).toHaveBeenCalled()
+    expect(f.readConfiguration).toHaveBeenCalledWith(executorId)
+    for (const args of f.readConfiguration.mock.calls) expect(args).toEqual([executorId])
+    expect(f.page).toHaveBeenCalled()
     for (const [context] of f.page.mock.calls) expect(context).toMatchObject({ command: f.config.command,
       args: f.config.args, env: f.config.env })
     await f.unchanged()
