@@ -51,7 +51,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { DatabaseSync } from 'node:sqlite'
 import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, promptMessageLocationSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
-  type SessionRuntimeAddress } from './agent-session-database.js'
+  type SessionRuntimeAddress, type SessionSignerReplacement } from './agent-session-database.js'
 import { defaultAgentMuxStateDirectory } from './runtime-paths.js'
 import { durableWriteFile, DurableWriteError } from './durable-write.js'
 import { backupRecoverySqlite, restoreMissingRecoveryFile, type RecoveryGap, type RecoverySourceMember, type RecoveryRestoreMember } from './storage-recovery.js'
@@ -3221,6 +3221,34 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       this.dirty = true
     }, undefined, CROSS_SESSION_WRITE)
     return address!
+  }
+
+  async signerReplacement(operationId: string): Promise<SessionSignerReplacement | null> {
+    return await this.withReadDatabase(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_signing_replacements'").get()) return null
+      const row = db.prepare('SELECT runtime_id, previous_key, public_key FROM runtime_signing_replacements WHERE operation_id=?').get(operationId)
+      return row ? { operationId, runtimeId: String(row.runtime_id), previousKey: row.previous_key === null ? null : String(row.previous_key),
+        publicKey: String(row.public_key) } : null
+    }, () => null)
+  }
+
+  async commitSignerReplacement(value: SessionSignerReplacement): Promise<void> {
+    await this.enqueue(async () => {
+      const address = sessionRuntimeAddress(this.db)
+      const { operationId, runtimeId, previousKey, publicKey } = value
+      this.db.exec('CREATE TABLE IF NOT EXISTS runtime_signing_replacements (operation_id TEXT PRIMARY KEY, runtime_id TEXT NOT NULL, previous_key TEXT, public_key TEXT NOT NULL)')
+      const saved = this.db.prepare('SELECT runtime_id, previous_key, public_key FROM runtime_signing_replacements WHERE operation_id=?').get(operationId)
+      const expectedKey = saved ? publicKey : previousKey
+      if (address?.runtimeId !== runtimeId || address.signerPublicKey !== expectedKey ||
+        (saved && (saved.runtime_id !== runtimeId || saved.previous_key !== previousKey || saved.public_key !== publicKey)))
+        throw new AgentMuxError('The original signing binding or operation changed. Recheck this Runtime.', 'STALE_SIGNING_RECOVERY')
+      if (!saved) {
+        this.db.prepare('UPDATE runtime_address SET signer_public_key=? WHERE singleton=1').run(publicKey)
+        this.db.prepare('INSERT INTO runtime_signing_replacements VALUES (?,?,?,?)').run(operationId, runtimeId, previousKey, publicKey)
+      }
+      // A retry must confirm the same SQLite and directory durability, including after an unknown commit.
+      this.dirty = true
+    }, undefined, CROSS_SESSION_WRITE, undefined, false)
   }
 
   async readCreationCancellation(createOperationId: string): Promise<AgentCreationCancellation | null> {

@@ -58,6 +58,15 @@ function publicKey(value: unknown): { key: KeyObject; encoded: string; fingerpri
   } catch { return failure('Invalid Agent creation public key.', 'AGENT_CREATION_AUTHORITY_INVALID') }
 }
 
+export function agentSignerFingerprint(key: string): string { return publicKey(key).fingerprint }
+
+export function mintAgentSigner(runtimeId: string): ReturnType<typeof parseOriginalCreationIdentity> {
+  const pair = generateKeyPairSync('ed25519')
+  return { schema: 'agentmux.agent-creation-authority.v1', runtimeId,
+    publicKey: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
+    privateKey: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url') }
+}
+
 /** Pure validation of the retained signer. Reading a witness grants no signing authority. */
 export function parseOriginalCreationIdentity(bytes: string) {
   const p = JSON.parse(bytes) as Record<string, unknown>
@@ -175,20 +184,22 @@ export class AgentMuxCreationAuthority {
   private readonly identityPath: string
   private readonly trustDirectory: string
   private readonly messageTrustDirectory: string
+  private readonly pinWrites = new Map<string, Promise<unknown>>()
   /** Original Runtime address, available independently of lazy signing material. */
   readonly runtimeId: string
-  private readonly expectedPublicKey: string | undefined
+  private readonly expectedPublicKey: () => string | undefined
   private readonly recoveryIdentity: (() => Promise<{ runtimeId: string; publicKey: string; privateKey: string } | null>) | undefined
   private readonly requireOriginalIdentity: boolean
   constructor(options: { stateDirectory: string; runtimeId: string;
     /** Original namespace bootstrap custody; never a public signer/import port. */
     recoveryIdentity?: () => Promise<{ runtimeId: string; publicKey: string; privateKey: string } | null>
-    requireOriginalIdentity?: boolean; expectedPublicKey?: string }) {
+    requireOriginalIdentity?: boolean; expectedPublicKey?: string | (() => string | undefined) }) {
     this.identityPath = join(options.stateDirectory, 'agent-creation-identity.json')
     this.trustDirectory = join(options.stateDirectory, 'agent-creation-trusted-sources')
     this.messageTrustDirectory = join(options.stateDirectory, 'agent-message-trusted-sources')
     this.runtimeId = options.runtimeId
-    this.expectedPublicKey = options.expectedPublicKey
+    const expected = options.expectedPublicKey
+    this.expectedPublicKey = typeof expected === 'function' ? expected : () => expected
     this.recoveryIdentity = options.recoveryIdentity
     this.requireOriginalIdentity = options.requireOriginalIdentity ?? false
     if (!options.runtimeId || options.runtimeId.length > 256 || options.runtimeId.trim() !== options.runtimeId || /[\u0000-\u001f\u007f]/u.test(options.runtimeId)) {
@@ -199,7 +210,8 @@ export class AgentMuxCreationAuthority {
     try {
       const parse = (bytes: string) => {
         const value = parseOriginalCreationIdentity(bytes)
-        if (value.runtimeId !== this.runtimeId || this.expectedPublicKey !== undefined && value.publicKey !== this.expectedPublicKey)
+        const expected = this.expectedPublicKey()
+        if (value.runtimeId !== this.runtimeId || expected !== undefined && value.publicKey !== expected)
           throw new Error('Original namespace signing binding changed')
         return value
       }
@@ -209,12 +221,7 @@ export class AgentMuxCreationAuthority {
           const expected = await this.recoveryIdentity?.()
           return expected ? parse(JSON.stringify({ schema: 'agentmux.agent-creation-authority.v1', ...expected })) : null
         },
-        create: () => {
-          const pair = generateKeyPairSync('ed25519')
-          return { schema: 'agentmux.agent-creation-authority.v1' as const, runtimeId: this.runtimeId,
-            publicKey: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64url'),
-            privateKey: pair.privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64url') }
-        },
+        create: () => mintAgentSigner(this.runtimeId),
         encode: value => JSON.stringify(value) + '\n',
         priorIdentity: async () => {
           if (this.requireOriginalIdentity) return true
@@ -287,6 +294,31 @@ export class AgentMuxCreationAuthority {
       signature: sign(null, Buffer.from(agentCreationIntentDigest(payload)), privateKey).toString('base64url') }] }
   }
   private trustPath(sourceRuntimeId: string): string { return join(this.trustDirectory, hash(sourceRuntimeId) + '.json') }
+  private async savePin<T extends AgentMuxCreationTrust>(path: string, requested: T, read: (path: string) => Promise<T>,
+    expectedFingerprint: string | undefined, conflictCode: string): Promise<T> {
+    const preceding = this.pinWrites.get(path) ?? Promise.resolve()
+    const operation = preceding.catch(() => {}).then(async () => {
+      let retained = await read(path).catch(error => { if (absent(error)) return null; throw error })
+      if (!retained && expectedFingerprint === undefined) {
+        await publishFirst(path, requested)
+        retained = await read(path)
+      }
+      if (retained?.publicKey === requested.publicKey) {
+        if (expectedFingerprint !== undefined) for (const target of [path, dirname(path)]) {
+          const handle = await open(target, 'r')
+          try { await handle.sync() } finally { await handle.close() }
+        }
+        return retained
+      }
+      if (!retained || expectedFingerprint === undefined || retained.fingerprint !== expectedFingerprint)
+        return failure('The approved source fingerprint changed. Review the saved and current fingerprints.', conflictCode)
+      await durableWriteFile(path, JSON.stringify(requested) + '\n', { mode: 0o600, requireDirectorySync: true })
+      return await read(path)
+    })
+    this.pinWrites.set(path, operation)
+    try { return await operation }
+    finally { if (this.pinWrites.get(path) === operation) this.pinWrites.delete(path) }
+  }
   private async readTrust(path: string): Promise<AgentMuxCreationTrust> {
     try {
       const trust = parseAgentMuxCreationTrust(JSON.parse(await readFile(path, 'utf8')))
@@ -309,15 +341,7 @@ export class AgentMuxCreationAuthority {
     const requested = parseAgentMuxCreationTrust({ sourceRuntimeId: input.sourceRuntimeId, publicKey: pub.encoded,
       fingerprint: pub.fingerprint, targetRuntimeId: this.runtimeId, registeredAt: Date.now(), registeredBy: principal })
     const path = this.trustPath(requested.sourceRuntimeId)
-    let retained: AgentMuxCreationTrust
-    try { retained = await this.readTrust(path) }
-    catch (error) {
-      if (!absent(error)) throw error
-      await publishFirst(path, requested)
-      retained = await this.readTrust(path)
-    }
-    if (retained.publicKey !== requested.publicKey) failure('This source Runtime already has another pinned key. The original pin was retained.', 'AGENT_CREATION_SOURCE_KEY_CONFLICT')
-    return retained
+    return await this.savePin(path, requested, value => this.readTrust(value), input.expectedSourceKeyFingerprint, 'AGENT_CREATION_SOURCE_KEY_CONFLICT')
   }
   async listTrusted(): Promise<AgentMuxCreationTrust[]> {
     let names: string[]
@@ -345,11 +369,7 @@ export class AgentMuxCreationAuthority {
     const requested: AgentMuxMessageTrust = { ...parseAgentMuxCreationTrust({ sourceRuntimeId: input.sourceRuntimeId, publicKey: pub.encoded,
       fingerprint: pub.fingerprint, targetRuntimeId: this.runtimeId, registeredAt: Date.now(), registeredBy: principal }), purpose: 'agent-message' }
     const path = this.messageTrustPath(requested.sourceRuntimeId)
-    let retained: AgentMuxMessageTrust
-    try { retained = await this.readMessageTrust(path) }
-    catch (error) { if (!absent(error)) throw error; await publishFirst(path, requested); retained = await this.readMessageTrust(path) }
-    if (retained.publicKey !== requested.publicKey) failure('This message source already has another pinned key. The original pin is retained.', 'AGENT_MESSAGE_SOURCE_KEY_CONFLICT')
-    return retained
+    return await this.savePin(path, requested, value => this.readMessageTrust(value), input.expectedSourceKeyFingerprint, 'AGENT_MESSAGE_SOURCE_KEY_CONFLICT')
   }
   async listTrustedMessageSources(): Promise<AgentMuxMessageTrust[]> {
     let names: string[]

@@ -320,6 +320,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   diagnosticCoreAuthority?(scope: AgentMuxRpcCoreClient): import('./diagnostic-evidence.js').AgentMuxDiagnosticAuthorityObservation | Promise<import('./diagnostic-evidence.js').AgentMuxDiagnosticAuthorityObservation>
   conversationLandmarks?: ConversationLandmarkStore
   storageRecovery?: StorageRecoveryPort
+  signingRecovery?: import('./agent-signing-recovery.js').SigningRecoveryPort
   storageRecoveryExports?: StorageRecoveryExportsPort
   notesStorage?: NotesStoragePort
   notebookStore?: AgentMuxNotebookStore
@@ -1471,6 +1472,14 @@ export class AgentMuxRpcService {
       const input = parseStorageRecoveryParams(method, params)
       context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
       context.signal?.throwIfAborted()
+      if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
+        const signing = this.ports.signingRecovery
+        if (!signing) throw new AgentMuxError('The original live signing owner is unavailable.', 'CONTROL_UNAVAILABLE')
+        const result = method === 'storage.signing.inspect'
+          ? await signing.inspect((input as StorageRecoveryParamsMap['storage.signing.inspect']).operationId)
+          : await signing.replace(input as StorageRecoveryParamsMap['storage.signing.replace'])
+        return parseStorageRecoveryResult(method, result, input) as AgentMuxRpcResult<M>
+      }
       if (method === 'storage.source.capture' || method === 'storage.source.release' || method === 'storage.source.inspect' || method === 'storage.source.prepare' || method === 'storage.source.restore') {
         const exports = this.ports.storageRecoveryExports
         if (!exports) throw new AgentMuxError('The original local storage source owner is unavailable. No replacement source was selected.', 'CONTROL_UNAVAILABLE')

@@ -449,7 +449,7 @@ export class AgentMuxStorageRecovery {
       this.scheduleCapture()
     }
   }
-  private async withOwnerLock<T>(access: 'read' | 'write' | 'retention', action: () => Promise<T>, importSource?: string): Promise<T> {
+  private async withOwnerLock<T>(access: 'read' | 'write' | 'retention' | 'signing', action: () => Promise<T>, importSource?: string): Promise<T> {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
     const handle = await open(this.directory + '.owner.lock', 'a+', 0o600)
     try {
@@ -461,6 +461,10 @@ export class AgentMuxStorageRecovery {
       }
       return await action()
     } finally { await handle.close() }
+  }
+
+  withSigningRecovery<T>(action: () => Promise<T>): Promise<T> {
+    return this.withOwnerLock('signing', action)
   }
 
   async retentionInspect(): Promise<RecoveryRetentionPolicy> {

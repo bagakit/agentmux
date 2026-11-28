@@ -26,10 +26,16 @@ export function recoveryFileSource(id: string, path: string, format: 'file' | 's
 
 /** The semantic owner contributes only its own state namespace, excluding ctxmux and recovery storage. */
 export function semanticRecoverySource(directory: string, recoveryDirectory: string, ownedPaths: readonly string[],
-  runtimeId: string, expectedSignerPublicKey?: string): RecoverySource {
+  runtimeId: string, expectedSignerPublicKey?: string | (() => string | undefined)): RecoverySource {
   const authorityRoots = ['agent-creation-trusted-sources', 'agent-message-trusted-sources'].map(name => resolve(directory, name))
   const authorityFile = (target: string) => authorityRoots.some(root => resolve(target) === root || resolve(target).startsWith(root + '/'))
   const signerFile = (target: string) => /^agent-creation-identity\.json(?:\.original)?$/u.test(basename(target))
+  const matchesSigner = async (file: string) => {
+    const bytes = await readProtectedIdentityFile(file, 16_384)
+    const signer = bytes === null ? null : parseOriginalCreationIdentity(bytes)
+    const expected = typeof expectedSignerPublicKey === 'function' ? expectedSignerPublicKey() : expectedSignerPublicKey
+    return signer?.runtimeId === runtimeId && (!expected || signer.publicKey === expected)
+  }
   const owns = (path: string) => ownedPaths.some(target => path === target || path.startsWith(target + '/'))
   const source = recoveryDirectorySource('core.semantic', directory, { restoreInertFiles: true, watchPaths: ownedPaths, exclude: path => {
     const selected = ownedPaths.some(target => path === target || path.startsWith(target + '/') || target.startsWith(path + '/'))
@@ -42,9 +48,7 @@ export function semanticRecoverySource(directory: string, recoveryDirectory: str
     const retired = members.filter(member => !owns(member.target))
     if (retired.length) return { state: 'unavailable', selectors: retired.map(member => ({ memberId: member.id, reason: 'RECOVERY_OWNER_RETIRED' })) }
     for (const member of members) if (signerFile(member.target)) {
-      const bytes = await readProtectedIdentityFile(member.file, 16_384)
-      const signer = bytes === null ? null : parseOriginalCreationIdentity(bytes)
-      if (!signer || signer.runtimeId !== runtimeId || expectedSignerPublicKey && signer.publicKey !== expectedSignerPublicKey)
+      if (!await matchesSigner(member.file))
         throw new AgentMuxError('The backing signer belongs to another original Runtime.', 'STORAGE_RECOVERY_INVALID')
     }
     await mkdir(output, { mode: 0o700 })
@@ -60,6 +64,7 @@ export function semanticRecoverySource(directory: string, recoveryDirectory: str
     if (authorityFile(member.target)) throw new AgentMuxError('The original source permission needs explicit approval through its existing trust owner. The backup and healthy Agents were retained.', 'RECOVERY_AUTHORITY_REAPPROVAL_REQUIRED')
     if (!owns(member.target)) return 'conflict'
     if (signerFile(member.target)) {
+      if (!await matchesSigner(member.file)) return 'conflict'
       const counterpart = member.target.endsWith('.original') ? member.target.slice(0, -9) : member.target + '.original'
       try { if ((await hashRecoveryFile(counterpart)).sha256 !== member.sha256) return 'conflict' }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }

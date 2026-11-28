@@ -9,25 +9,35 @@ import { readProtectedIdentityFile } from './immutable-identity-file.js'
 
 type RetainedAddress = NonNullable<Awaited<ReturnType<typeof retainedSessionRuntimeAddress>>>
 
-async function backupSigner(location: SemanticRuntimeLocation, address: RetainedAddress) {
+export const retainedSignerFiles = ['agent-creation-identity.json', 'agent-creation-identity.json.original',
+  'semantic-runtime.json', 'semantic-runtime.json.original']
+const signerSelectors = new Set(retainedSignerFiles.map(name => JSON.stringify(['core.semantic', name])))
+
+export async function readRetainedSigningGeneration(recovery: AgentMuxStorageRecovery, generation: string,
+  location: SemanticRuntimeLocation, runtimeId: string, expectedKey: string | null) {
+  const { manifest } = await recovery.readManifest(generation, true, signerSelectors)
+  if (manifest.namespace !== runtimeId) return null
+  const members = manifest.sources.find(source => source.id === 'core.semantic')?.members ?? []
+  for (const name of retainedSignerFiles) {
+    const member = members.find(member => member.id === name && member.target === join(location.stateDirectory, name))
+    if (!member) continue
+    const bytes = await readProtectedIdentityFile(recovery.blobPath(member.sha256), 16_384)
+    if (!bytes || recoveryDigest(bytes) !== member.sha256) continue
+    const seed = name.startsWith('agent-creation-identity.json')
+      ? parseOriginalCreationIdentity(bytes)
+      : parseSemanticRuntimeIdentity(bytes, semanticRuntimeAuthority(location.stateDirectory, location.storePath)).creationIdentity
+    if (seed?.runtimeId === runtimeId && (expectedKey === null || seed.publicKey === expectedKey)) return seed
+  }
+  return null
+}
+
+async function backupSigner(location: SemanticRuntimeLocation, address: RetainedAddress, expectedKey: string | null = null) {
   const recovery = new AgentMuxStorageRecovery(join(location.stateDirectory, 'recovery'), address.runtimeId, [])
-  const names = ['agent-creation-identity.json', 'agent-creation-identity.json.original', 'semantic-runtime.json', 'semantic-runtime.json.original']
-  const selections = new Set(names.map(name => JSON.stringify(['core.semantic', name])))
   try {
     for (const generation of address.generationIds) {
       try {
-        const { manifest } = await recovery.readManifest(generation, true, selections)
-        const members = manifest.sources.find(source => source.id === 'core.semantic')?.members ?? []
-        for (const name of names) {
-          const member = members.find(member => member.id === name && member.target === join(location.stateDirectory, name))
-          if (!member) continue
-          const bytes = await readProtectedIdentityFile(recovery.blobPath(member.sha256), 16_384)
-          if (!bytes || recoveryDigest(bytes) !== member.sha256) continue
-          const seed = name.startsWith('agent-creation-identity.json')
-            ? parseOriginalCreationIdentity(bytes)
-            : parseSemanticRuntimeIdentity(bytes, semanticRuntimeAuthority(location.stateDirectory, location.storePath)).creationIdentity
-          if (seed?.runtimeId === address.runtimeId) return seed
-        }
+        const seed = await readRetainedSigningGeneration(recovery, generation, location, address.runtimeId, expectedKey)
+        if (seed) return seed
       } catch { /* This generation supplied no verifiable signer. */ }
     }
     return null
@@ -102,7 +112,7 @@ export function recoverRetainedSigner(location: SemanticRuntimeLocation, address
     if (seed?.runtimeId === address.runtimeId && seed.publicKey === address.signerPublicKey) return seed
     const database = await inspectSessionRuntimeBinding(location.storePath)
     const backup = database && await retainedSessionRuntimeAddress(location.stateDirectory, location.storePath, database.incarnation)
-    const recovered = backup?.runtimeId === address.runtimeId ? await backupSigner(location, backup) : null
-    return recovered?.publicKey === address.signerPublicKey ? recovered : null
+    return backup?.runtimeId === address.runtimeId && address.signerPublicKey !== null
+      ? await backupSigner(location, backup, address.signerPublicKey) : null
   }
 }

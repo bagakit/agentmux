@@ -267,6 +267,7 @@ export async function readCurrentSessionDatabase(path: string, options?: { readO
 }
 
 export type SessionRuntimeAddress = { runtimeId: string; signerPublicKey: string | null }
+export type SessionSignerReplacement = { operationId: string; runtimeId: string; previousKey: string | null; publicKey: string }
 
 export function sessionRuntimeAddress(db: DatabaseSync): SessionRuntimeAddress | null {
   if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='runtime_address'").get()) return null

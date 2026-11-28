@@ -9,6 +9,7 @@ export type AgentMuxCreationTrustInput = {
   publicKey: string
   targetRuntimeId: string
   targetKeyFingerprint: string
+  expectedSourceKeyFingerprint?: string
 }
 export type AgentMuxCreationTrust = {
   sourceRuntimeId: string
@@ -49,10 +50,13 @@ function digest(value: unknown): string {
   return value
 }
 export function parseAgentMuxCreationTrustInput(value: unknown): AgentMuxCreationTrustInput {
-  const p = record(value, ['sourceRuntimeId', 'publicKey', 'targetRuntimeId', 'targetKeyFingerprint'])
+  const expected = value && typeof value === 'object' && Object.hasOwn(value, 'expectedSourceKeyFingerprint')
+  const p = record(value, ['sourceRuntimeId', 'publicKey', 'targetRuntimeId', 'targetKeyFingerprint',
+    ...(expected ? ['expectedSourceKeyFingerprint'] : [])])
   if (typeof p.publicKey !== 'string' || !p.publicKey) invalid()
   return { sourceRuntimeId: text(p.sourceRuntimeId), publicKey: p.publicKey,
-    targetRuntimeId: text(p.targetRuntimeId), targetKeyFingerprint: digest(p.targetKeyFingerprint) }
+    targetRuntimeId: text(p.targetRuntimeId), targetKeyFingerprint: digest(p.targetKeyFingerprint),
+    ...(expected ? { expectedSourceKeyFingerprint: digest(p.expectedSourceKeyFingerprint) } : {}) }
 }
 function source(value: unknown): AgentMuxCreationSource {
   const p = record(value, ['runtimeId', 'agentSessionId', 'runId'])

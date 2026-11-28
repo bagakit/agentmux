@@ -20,6 +20,7 @@ import type { AgentMuxRpcCoreClient, AgentMuxRpcServiceOptions } from './public-
 import { AgentMuxHostedRuntimeService } from './hosted-runtime-service.js'
 import { AgentMuxHostExecutorOwner } from './executor-owner.js'
 import { AgentMuxCreationAuthority } from './agent-creation-authority.js'
+import { AgentMuxSigningRecovery } from './agent-signing-recovery.js'
 import { HostRouteGateway, type HostRouteGatewayOptions, type HostRouteExecutionAccess } from './host-route-gateway.js'
 import { executionRouteRpc } from './host-route-rpc.js'
 import type { AdoptedHostRoute } from './host-route.js'
@@ -127,11 +128,15 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     }
     // Both namespace leases are already held. One Client owns metadata and Native observation;
     // a caller's unconfirmed Native startup must not dispose this semantic authority.
-    const creationAuthority = options.creationAuthority ?? new AgentMuxCreationAuthority({ stateDirectory, runtimeId,
+    const signingRecovery = !options.creationAuthority && store instanceof AgentMuxFileAgentSessionStore && durableAddress && storePath !== null
+      ? new AgentMuxSigningRecovery({ stateDirectory, storePath }, store, () => durableAddress!,
+        address => { durableAddress = address }, () => storageRecovery!, () => creationAuthority) : undefined
+    const creationAuthority: AgentMuxCreationAuthority = options.creationAuthority ?? new AgentMuxCreationAuthority({ stateDirectory, runtimeId,
       requireOriginalIdentity: storePath !== null,
-      ...(durableAddress?.signerPublicKey && storePath !== null ? {
-        expectedPublicKey: durableAddress.signerPublicKey,
-        recoveryIdentity: recoverRetainedSigner({ stateDirectory, storePath }, durableAddress)
+      ...(durableAddress && storePath !== null ? {
+        expectedPublicKey: () => durableAddress?.signerPublicKey ?? undefined,
+        recoveryIdentity: async () => await signingRecovery?.boundSigner() ??
+          (durableAddress?.signerPublicKey ? await recoverRetainedSigner({ stateDirectory, storePath }, durableAddress)() : null)
       } : {}) })
     client = new AgentMuxClient({ ...options, store, controlSocketPath: socketPath,
       retainedServiceExecutionDirectories: async () => [
@@ -240,12 +245,13 @@ export async function startHeadlessAgentMux(options: AgentMuxHeadlessRuntimeOpti
     if (store instanceof AgentMuxFileAgentSessionStore) {
       const directory = join(stateDirectory, 'recovery')
       storageRecovery = new AgentMuxStorageRecovery(directory, runtimeId, [sessionRecoverySource(store),
-        legacySessionRecoverySource(store.path), semanticRecoverySource(stateDirectory, directory, [...creationAuthority.recoveryPaths(), join(stateDirectory, 'host-executors.json')], runtimeId, durableAddress?.signerPublicKey ?? undefined), ...client.storageRecoverySources(),
+        legacySessionRecoverySource(store.path), semanticRecoverySource(stateDirectory, directory, [...creationAuthority.recoveryPaths(), join(stateDirectory, 'host-executors.json')], runtimeId, () => durableAddress?.signerPublicKey ?? undefined), ...client.storageRecoverySources(),
         ...(options.service?.spatialState ? [options.service.spatialState.storageRecoverySource()] : []),
         ...(options.recoverySources ?? [])], undefined, { admit: input => store.admitRecoveryInputCut(input) })
     }
     server = new AgentMuxControlServer({ ...options.service, socketPath, meshState: { directory: stateDirectory, owner: { runtimeId, ownerInstanceId } }, ...(options.http ? { http: options.http } : {}),
       ...(storageRecovery ? { storageRecovery } : {}),
+      ...(signingRecovery ? { signingRecovery } : {}),
       ...(options.relayGateway === undefined ? {} : { relayGateway: options.relayGateway }),
       ...((options.meshEndpoint ?? deviceAccess?.endpoint) ? { meshEndpoint: options.meshEndpoint ?? deviceAccess!.endpoint } : {}),
       ...(deviceAccess ? {

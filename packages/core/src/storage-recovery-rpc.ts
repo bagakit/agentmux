@@ -5,10 +5,12 @@ import { isObjectId } from './object-id.js'
 import type { AgentMuxStorageRecovery, RecoveryGeneration, RecoveryGap, RecoveryStatus, RecoverySourceMember, RecoveryRestoreMember, RecoveryPreparation,
   RecoveryRetentionPlan, RecoveryRetentionPolicy, RecoveryRetentionResult } from './storage-recovery.js'
 import type { RestorePreflight, RestoreObservation } from './storage-restore.js'
+import type { SigningRecoveryView, SigningReplacementRequest } from './agent-signing-recovery.js'
 
 export const STORAGE_RECOVERY_METHODS = {
   'storage.backup.create': 'long', 'storage.backup.list': 'long',
   'storage.backup.inspect': 'long', 'storage.recovery.status': 'short',
+  'storage.signing.inspect': 'long', 'storage.signing.replace': 'long',
   'storage.retention.inspect': 'long', 'storage.retention.preview': 'long', 'storage.retention.apply': 'long',
   'storage.source.capture': 'long', 'storage.source.release': 'long', 'storage.source.inspect': 'short',
   'storage.source.prepare': 'long', 'storage.source.restore': 'long',
@@ -20,6 +22,8 @@ export type StorageRecoveryParamsMap = {
   'storage.backup.list': { requireIdle?: true }
   'storage.backup.inspect': { generationId: string }
   'storage.recovery.status': Record<string, never>
+  'storage.signing.inspect': { operationId?: string }
+  'storage.signing.replace': SigningReplacementRequest
   'storage.retention.inspect': Record<string, never>
   'storage.retention.preview': { ordinaryGenerations: number }
   'storage.retention.apply': { ordinaryGenerations: number; planHash: string }
@@ -38,6 +42,8 @@ export type StorageRecoveryResultMap = {
   'storage.backup.list': Awaited<ReturnType<AgentMuxStorageRecovery['inventory']>>
   'storage.backup.inspect': { generation: RecoveryGeneration }
   'storage.recovery.status': { status: RecoveryStatus }
+  'storage.signing.inspect': SigningRecoveryView
+  'storage.signing.replace': SigningRecoveryView
   'storage.retention.inspect': { policy: RecoveryRetentionPolicy }
   'storage.retention.preview': { plan: RecoveryRetentionPlan }
   'storage.retention.apply': { receipt: RecoveryRetentionResult }
@@ -84,7 +90,20 @@ function retentionHash(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): string 
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/u.test(value)) throw new AgentMuxError('An exact recovery retention preview digest is required.', code)
   return value
 }
+const isSigningFingerprint = (value: unknown): value is string | null =>
+  value === null || typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
+
 export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(method: M, value: unknown): StorageRecoveryParamsMap[M] {
+  if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
+    const p = rpcRecord(value, method === 'storage.signing.inspect' ? ['operationId'] : ['operationId', 'runtimeId', 'expectedFingerprint'])
+    if (method === 'storage.signing.inspect') return (p.operationId === undefined ? {} : {
+      operationId: identifier(p.operationId, 'INVALID_CONTROL_REQUEST')
+    }) as StorageRecoveryParamsMap[M]
+    if (typeof p.runtimeId !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/u.test(p.runtimeId) || !isSigningFingerprint(p.expectedFingerprint))
+      throw new AgentMuxError('Confirm the exact original Runtime and signing fingerprint before replacing its key.', 'INVALID_CONTROL_REQUEST')
+    return { operationId: identifier(p.operationId, 'INVALID_CONTROL_REQUEST'), runtimeId: p.runtimeId,
+      expectedFingerprint: p.expectedFingerprint } as StorageRecoveryParamsMap[M]
+  }
   if (method === 'storage.backup.list') {
     const p = rpcRecord(value, ['requireIdle'])
     if (p.requireIdle !== undefined && p.requireIdle !== true) throw new AgentMuxError('Require an idle recovery owner using true.', 'INVALID_CONTROL_REQUEST')
@@ -200,6 +219,25 @@ function retentionPoint(point: Record<string, unknown>) {
   return { generationId: identifier(point.generationId), createdAt: count(point.createdAt) }
 }
 export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(method: M, value: unknown, params: StorageRecoveryParamsMap[M]): StorageRecoveryResultMap[M] {
+  if (method === 'storage.signing.inspect' || method === 'storage.signing.replace') {
+    const p = rpcRecord(value, ['runtimeId', 'state', 'fingerprint', 'recoveryGenerationIds', 'operation'], 'CONTROL_PROTOCOL_ERROR')
+    if (!['available', 'missing', 'recoverable', 'unconfirmed', 'replacing'].includes(String(p.state)) ||
+      !isSigningFingerprint(p.fingerprint) || !Array.isArray(p.recoveryGenerationIds) ||
+      typeof p.runtimeId !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/u.test(p.runtimeId)) return invalid()
+    const input = params as Partial<SigningReplacementRequest>
+    if (input.runtimeId !== undefined && input.runtimeId !== p.runtimeId) return invalid()
+    let operation: SigningRecoveryView['operation'] = null
+    if (p.operation !== null) {
+      const o = rpcRecord(p.operation, ['operationId', 'state', 'previousFingerprint', 'fingerprint'], 'CONTROL_PROTOCOL_ERROR')
+      const operationId = identifier(o.operationId)
+      if (!isSigningFingerprint(o.previousFingerprint) || !isSigningFingerprint(o.fingerprint) ||
+        (o.state !== 'pending' && o.state !== 'complete') || (o.state === 'complete') !== (o.fingerprint !== null) ||
+        (input.operationId !== undefined && input.operationId !== operationId)) return invalid()
+      operation = { operationId, state: o.state, previousFingerprint: o.previousFingerprint, fingerprint: o.fingerprint }
+    }
+    return { runtimeId: p.runtimeId, state: p.state as SigningRecoveryView['state'], fingerprint: p.fingerprint,
+      recoveryGenerationIds: p.recoveryGenerationIds.map(item => identifier(item)), operation } as StorageRecoveryResultMap[M]
+  }
   if (method === 'storage.retention.inspect') {
     const result = rpcRecord(value, ['policy'], 'CONTROL_PROTOCOL_ERROR')
     return { policy: retentionPolicy(result.policy) } as StorageRecoveryResultMap[M]
