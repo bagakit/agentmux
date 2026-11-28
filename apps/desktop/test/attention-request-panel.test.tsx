@@ -13,6 +13,9 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
+import { summarizeAgentAttention } from '../src/renderer/src/lib/agent-attention'
+import { dispatchNextAttention } from '../src/renderer/src/lib/workbench-shortcuts'
+import { focusNavigationSummary } from '../src/renderer/src/lib/focus-context'
 
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 // See attention-request-resolution.test.ts for the same reason: mock TerminalView so
@@ -57,6 +60,30 @@ describe('Needs you request panel', () => {
     useAppStore.setState({ config: testConfig, sessions: [session], providerCatalog: [], mainSurface: 'agents', tabs: {}, timelines: {}, agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } } })
   })
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(baseline, true); vi.restoreAllMocks() })
+
+  it.each(['working', 'waiting', 'disconnected'] as const)('keeps the same next pending request in Focus, Dock and the shortcut while %s', async state => {
+    const next = { ...session, id: 'b', label: 'Other work', status: { ...session.status, state },
+      control: { ...session.control, agentSessionId: 'b', run: { runId: 'run-b' } },
+      pendingInteraction: { ...request, id: 'request-b', agentSessionId: 'b', evidence: { ...request.evidence, run: { runId: 'run-b' } } } } satisfies AgentSnapshot
+    const respond = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    useAppStore.setState({ sessions: [session, next] })
+    await act(async () => root.render(<AttentionRequestPanel sessionId={session.id} onClose={vi.fn()} />))
+    const answer = () => [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Canary')!
+    await act(async () => answer().click())
+    expect(respond).toHaveBeenCalledTimes(1)
+    const { pendingInteraction: _answered, ...completed } = session
+    const done = { ...completed, status: { ...session.status, state: 'working' as const } }
+    await act(async () => useAppStore.setState({ sessions: [done, next] }))
+    const current = useAppStore.getState(), selectSession = vi.fn()
+    expect(summarizeAgentAttention(current.sessions).needsYou).toBe(1)
+    expect(focusNavigationSummary(current).requests).toBe(1)
+    expect(dispatchNextAttention({ ...current, selectSession })).toBe(true)
+    expect(selectSession).toHaveBeenCalledExactlyOnceWith('b')
+    expect(container.textContent).not.toContain('All caught up')
+    expect(container.querySelector('[data-request-id="request-b"]')).toBeTruthy()
+    expect(answer().disabled).toBe(state === 'disconnected')
+    expect(respond).toHaveBeenCalledTimes(1)
+  })
 
   async function renderFocus() {
     const workspace = testConfig!.workspaces[0]!
