@@ -105,6 +105,26 @@ it('reads the current loaded identity and nonempty workbench through the actual 
   expect(f.counts()).toEqual({ connections: 1, closed: 1, open: 0 })
 })
 
+it('returns a complete large workbench through one public inspection and releases the reader', async () => {
+  const large = structuredClone(observation)
+  const group = large.workbench.layouts.workspace!.groups[0]!
+  const query = 'q'.repeat(1750)
+  for (let i = 0; i < 550; i++) {
+    const id = `page-${i}`, regionId = `region-${i}`
+    group.tabOrder.push(id)
+    large.workbench.tabs.push({ id, workspaceId: 'workspace', titleRegionId: regionId,
+      layout: { root: { type: 'leaf', regionId }, activeRegionId: regionId },
+      regions: [{ kind: 'browser', regionId, workspaceId: 'workspace', browserId: id,
+        url: `https://example.test/${i}?${query}`, title: id, profileId: null, navigationId: id, error: null, loading: false }] })
+  }
+  expect(Buffer.byteLength(JSON.stringify(large))).toBeGreaterThan(1024 * 1024)
+  const f = await fixture('success', undefined, undefined, 0, () => large)
+  expect(await installer.observeUiClient(f.app)).toEqual(large)
+  expect(f.requests).toHaveLength(1)
+  expect(await readFile(f.disposed, 'utf8')).toBe('disposed\n')
+  expect(f.counts()).toEqual({ connections: 1, closed: 1, open: 0 })
+})
+
 function withoutPageReferences(value: DesktopClientObservation) {
   const { pageReferences: _pageReferences, ...survey } = value.workbench.survey!
   return { ...value, workbench: { ...value.workbench, survey } }
@@ -125,11 +145,13 @@ it('[install-page-reference-coverage] the actual inspector child retains absent 
 })
 
 it.each([{ references: [] }, { references: [{ regionId: 'original-region', browserId: 'original-browser' }] }])(
-  '[install-page-reference-coverage] both codecs retain provided page references exactly: %j', ({ references }) => {
+  '[install-page-reference-coverage] both codecs retain provided page references exactly: %j', async ({ references }) => {
     const current = { ...observation, workbench: { ...observation.workbench,
       survey: { ...observation.workbench.survey!, pageReferences: references } } }
     expect(parseDesktopClientObservation(current)).toEqual(current)
-    expect(parseDesktopClientObservationForInstall(current)).toEqual(current)
+    const f = await fixture('success', undefined, undefined, 0, () => current)
+    expect(await installer.observeUiClient(f.app)).toEqual(current)
+    expect(f.counts()).toEqual({ connections: 1, closed: 1, open: 0 })
   })
 
 it.each([null, 'unknown', [{ regionId: 'original-region' }], [{ regionId: '', browserId: 'original-browser' }],

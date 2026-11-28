@@ -13,7 +13,8 @@ const product = 'apps/desktop/scripts/package-runtime-upgrade.mjs'
 const test = 'apps/desktop/test/package-ui-observation-rpc.test.ts'
 const config = 'apps/desktop/test/package-ui-observation-budget.config.mts'
 const copied = [product, 'apps/desktop/src/shared/client-observation.ts',
-  'apps/desktop/src/shared/desktop-focus-observation.ts', 'packages/core/src/socket-liveness.ts']
+  'apps/desktop/src/shared/desktop-focus-observation.ts', 'packages/core/src/socket-liveness.ts',
+  'packages/core/src/runtime-paths.ts', 'packages/core/src/ctxmux-artifact-contract.json']
 const sdk = ['packages/core/dist/index.js', 'packages/core/dist/public-rpc-client.js',
   'packages/core/dist/public-rpc-wire.js', 'packages/core/dist/rpc-native-codec.js']
 const inputs = [...copied, test, config, 'apps/desktop/scripts/verify-ui-observation-budget.mjs', ...sdk]
@@ -42,7 +43,7 @@ async function run(label, pattern) {
   await writeFile(join(evidence, label + '.log'), result.output)
   const parsed = JSON.parse(await readFile(report, 'utf8'))
   const assertions = parsed.testResults.flatMap(suite => suite.assertionResults).filter(test => !['pending', 'skipped', 'todo'].includes(test.status))
-  assert.equal(assertions.length, pattern ? 1 : 10, 'Exact nonempty actual consumer inventory')
+  assert.equal(assertions.length, pattern ? 1 : 19, 'Exact nonempty actual consumer inventory')
   const loads = (await readFile(loaded, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse)
   const readers = loads.filter(row => row.path === product)
   assert.equal(readers.length, assertions.length, 'Every actual child loaded the selected inspector')
@@ -83,8 +84,14 @@ registerHooks({ load(url, context, nextLoad) {
   const baseline = await run('candidate')
   assert.equal(baseline.code, 0); assert.equal(baseline.signal, null); assert.equal(baseline.failed, 0)
   if (process.argv.includes('--mutations')) {
-    const text = original.get(product).toString(), before = "maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }\n  })\n  return parseDesktopClientObservation(JSON.parse(stdout))"
+    const text = original.get(product).toString(), before = "maxBuffer: AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }\n  })\n  return parseDesktopClientObservation(JSON.parse(stdout))"
     assert.equal(text.split(before).length - 1, 1, 'The exact UI wrapper is the sole mutation target')
+    await writeFile(target, text.replace('maxBuffer: AGENTMUX_CONTROL_MAX_MESSAGE_BYTES', 'maxBuffer: 1024 * 1024'))
+    try {
+      const small = await run('truncated-workbench', 'complete large workbench')
+      assert.equal(small.code, 1); assert.equal(small.signal, null); assert.equal(small.failed, 1)
+      assert.ok(small.failures[0].messages.some(message => message.includes('stdout maxBuffer')))
+    } finally { await writeFile(target, original.get(product)) }
     await writeFile(target, text.replace(before, 'timeout: 10_000, ' + before))
     try {
       const red = await run('ten-second-child-limit', 'ui-reader-budget')
