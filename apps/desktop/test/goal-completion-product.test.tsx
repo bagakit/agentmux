@@ -95,6 +95,7 @@ it('shows three distinct current gaps and their impacts before accepting the exa
   await publish(); await mount()
   const gaps = container.querySelector<HTMLElement>('[aria-label="Gaps in the current result"]')!
   const finish = button('Accept with gaps and finish')
+  expect(gaps).not.toBeNull()
   expect(gaps.closest('details')).toBeNull()
   expect(gaps.compareDocumentPosition(finish) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   for (const { id, text, note } of criteria) {
