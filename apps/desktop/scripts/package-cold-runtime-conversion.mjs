@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { basename, dirname, join, resolve } from 'node:path'
+import { probeSocketLiveness } from '../../../packages/core/src/socket-liveness.ts'
+
+const requireNative = createRequire(new URL('../../../packages/core/package.json', import.meta.url))
+const STATE_LOCK = 'state.lock'
+const RENAME_SWAP = 0x00000002 // macOS <sys/stdio.h>
+const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const byteOffset = value => Number.isSafeInteger(value) && value >= 0
+
+function sameFile(left, right) { return left.dev === right.dev && left.ino === right.ino }
+
+async function lease(directory) {
+  const root = await lstat(directory, { bigint: true })
+  assert(root.isDirectory() && root.uid === BigInt(process.getuid()) && await realpath(directory) === directory,
+    'A cold conversion requires an original, locally owned state directory.')
+  const file = await open(join(directory, STATE_LOCK), constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const lock = await file.stat({ bigint: true })
+    assert(lock.isFile() && lock.uid === root.uid, 'The original state lock file is unavailable.')
+    assert(requireNative('fs-native-extensions').tryLock(file.fd),
+      'A state directory still has a Native writer. The cold conversion was not installed.')
+    return { root, lock, file }
+  } catch (error) {
+    await file.close()
+    throw error
+  }
+}
+
+async function confirmLease(directory, owner) {
+  assert(sameFile(await lstat(directory, { bigint: true }), owner.root) &&
+    sameFile(await lstat(join(directory, STATE_LOCK), { bigint: true }), owner.lock),
+  'A state directory or its Native lock changed during cold installation.')
+}
+
+async function seal(directory) {
+  const hash = createHash('sha256')
+  async function visit(parent, prefix) {
+    const entries = await readdir(parent, { withFileTypes: true })
+    entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0)
+    for (const entry of entries) {
+      const path = join(parent, entry.name), name = prefix + entry.name
+      if (entry.isDirectory()) {
+        hash.update(JSON.stringify(['directory', name]))
+        await visit(path, name + '/')
+      } else {
+        assert(entry.isFile(), 'The sealed Runtime contains an unsupported filesystem entry.')
+        const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+        try {
+          assert((await file.stat()).isFile(), 'A sealed Runtime file changed during verification.')
+          const content = createHash('sha256')
+          for await (const bytes of file.createReadStream({ autoClose: false })) content.update(bytes)
+          hash.update(JSON.stringify(['file', name, content.digest('hex')]))
+        } finally { await file.close() }
+      }
+    }
+  }
+  await visit(directory, '')
+  return hash.digest('hex')
+}
+
+/** A review producer uses the same seal only after the Native writer has exited. */
+export async function sealColdRuntimeDirectory(directory) {
+  const path = await realpath(directory)
+  const owner = await lease(path)
+  try {
+    const result = await seal(path)
+    await confirmLease(path, owner)
+    return result
+  } finally { await owner.file.close() }
+}
+
+function validateReview(review, old, candidate) {
+  assert(old && old.socketPath === candidate.socketPath && old.stateDirectory === candidate.stateDirectory,
+    'A cold conversion must keep the original configured Runtime address.')
+  assert(review?.schema === 'agentmux.cold-runtime-conversion.v1' &&
+    review.source?.manifestSha256 === old.manifestSha256 &&
+    review.target?.manifestSha256 === candidate.manifestSha256 &&
+    old.manifestSha256 !== candidate.manifestSha256 &&
+    digest(review.source.stateSha256) && digest(review.target.stateSha256) &&
+    typeof review.target.stateDirectory === 'string' && review.target.stateDirectory,
+  'The cold conversion review does not match the selected outgoing and incoming Runtime artifacts.')
+  const { conversion, runs } = review
+  assert(Number.isSafeInteger(conversion?.source_schema) && conversion.source_schema > 0 &&
+    Number.isSafeInteger(conversion.destination_schema) && conversion.destination_schema > 0 &&
+    conversion.source_schema !== conversion.destination_schema &&
+    typeof conversion.runtime_id === 'string' && conversion.runtime_id &&
+    Array.isArray(runs) && conversion.runs === runs.length &&
+    byteOffset(conversion.retained_bytes) && byteOffset(conversion.terminal_checkpoints),
+  'The successful Native conversion receipt and original Run inventory are required.')
+  assert(review.source.runtimeId === conversion.runtime_id && review.target.runtimeId === conversion.runtime_id,
+    'The outgoing and verified converted directories must name the same original Runtime as the Native receipt.')
+  const ids = new Set()
+  for (const run of runs) {
+    assert(typeof run?.id === 'string' && run.id && !ids.has(run.id) &&
+      ['exited', 'interrupted'].includes(run.state) &&
+      byteOffset(run.published) && run.committed === run.published,
+    'The original Runtime has a missing, active or unsettled Run in the conversion review.')
+    ids.add(run.id)
+  }
+}
+
+export async function prepareColdRuntimeConversion(old, candidate, review) {
+  validateReview(review, old, candidate)
+  assert(process.platform === 'darwin', 'The cold Runtime directory exchange requires macOS.')
+  assert(await probeSocketLiveness(old.socketPath) === 'dead',
+    'An existing or unconfirmed listener prevents a cold Runtime conversion.')
+  const source = join(await realpath(dirname(old.stateDirectory)), basename(old.stateDirectory))
+  const staged = resolve(review.target.stateDirectory)
+  assert(dirname(staged) === dirname(source) && staged !== source,
+    'The verified converted state must be a separate sibling of the original Runtime directory.')
+  const plan = { kind: 'cold-conversion', old, candidate, review, source, staged, owners: [], swapped: false }
+  try {
+    plan.owners.push(await lease(source))
+    plan.owners.push(await lease(staged))
+    assert(!sameFile(plan.owners[0].root, plan.owners[1].root), 'The converted and original state are the same directory.')
+    assert(await seal(source) === review.source.stateSha256 && await seal(staged) === review.target.stateSha256,
+      'A Runtime state directory does not match its verified cold conversion seal.')
+    const { dev, ino } = plan.owners[1].lock
+    plan.targetLock = { device: dev.toString(), inode: ino.toString() }
+    return plan
+  } catch (error) {
+    await releaseColdRuntimeConversion(plan)
+    throw error
+  }
+}
+
+/** Swap under both Native locks. The canonical address never names an empty path. */
+export async function exchangeColdRuntimeState(plan) {
+  assert(await probeSocketLiveness(plan.old.socketPath) === 'dead',
+    'A Runtime listener appeared before exchanging the reviewed state directories.')
+  const [source, staged] = plan.swapped ? [...plan.owners].reverse() : plan.owners
+  await confirmLease(plan.source, source)
+  await confirmLease(plan.staged, staged)
+  const koffi = requireNative('koffi')
+  const system = koffi.load('/usr/lib/libSystem.B.dylib')
+  try {
+    const swap = system.func('int renamex_np(const char *from, const char *to, unsigned int flags)')
+    assert(swap(plan.source, plan.staged, RENAME_SWAP) === 0,
+      `Could not exchange the two reviewed Runtime state directories (errno ${koffi.errno()}).`)
+    plan.swapped = !plan.swapped
+  } finally { system.unload() }
+  const parent = await open(dirname(plan.source), constants.O_RDONLY)
+  try { await parent.sync() } finally { await parent.close() }
+}
+
+export async function releaseColdRuntimeConversion(plan) {
+  await Promise.all(plan.owners.splice(0).map(owner => owner.file.close()))
+}

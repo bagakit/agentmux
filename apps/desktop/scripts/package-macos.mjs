@@ -920,13 +920,15 @@ async function signedSourceIdentity(appPath) {
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
   quit = quitInstalledApplication, launch = relaunchInstalledApplication, preparedApplicationPath = null,
   coldRuntime = coldRuntimeRequested } = {}) {
-  const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade, prepareUiRuntime, confirmUiRuntime } = await import('./package-runtime-upgrade.mjs')
+  const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
+    prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
   const currentPath = canonicalInstallPath(homeDirectory)
   let runtimeReviewPath
   let reviewedOutgoingArtifact
+  let coldConversion
   let runtimeChanged = false
   async function readRuntimeReview() {
     if (!runtimeReviewArgument || runtimeReviewPath) return
@@ -936,7 +938,14 @@ export async function installApplication(appPath, { intent = installIntent, home
     assert(review !== null, `Cannot read the Run/resume review at ${runtimeReviewPath}; nothing proves the review happened.`)
     assert(review.trim().length > 0, `The Run/resume review at ${runtimeReviewPath} is empty.`)
     if (review.trimStart().startsWith('{')) {
-      const { outgoingArtifact } = JSON.parse(review)
+      const { outgoingArtifact, coldConversion: converted } = JSON.parse(review)
+      if (converted !== undefined) {
+        assert(intent === 'full' && !coldRuntime && typeof converted?.target?.stateDirectory === 'string' &&
+          converted.target.stateDirectory.length > 0,
+        'A verified cold conversion requires a full installation and the reviewed converted state directory.')
+        coldConversion = { ...converted, target: { ...converted.target,
+          stateDirectory: resolve(dirname(resolve(runtimeReviewPath)), converted.target.stateDirectory) } }
+      }
       if (outgoingArtifact !== undefined) {
         assert(typeof outgoingArtifact === 'string' && outgoingArtifact.length > 0,
           'The reviewed outgoing Runtime artifact must name its manifest directory.')
@@ -958,6 +967,8 @@ export async function installApplication(appPath, { intent = installIntent, home
       if (intent === 'full') await readRuntimeReview()
     }
   }
+  await readRuntimeReview()
+  assert(!coldConversion || runtimeChanged, 'The reviewed cold conversion does not replace the installed Runtime artifact.')
 
   const destination = canonicalInstallPath(homeDirectory)
   const previouslyInstalled = await pathExists(destination)
@@ -965,7 +976,7 @@ export async function installApplication(appPath, { intent = installIntent, home
   let checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || !previouslyInstalled)
   let originalRuntimeEnvironment
   async function runtimeOptions() {
-    const options = { coldOnly: coldRuntime }
+    const options = { coldOnly: coldRuntime, coldConversion }
     if (launch !== relaunchInstalledApplication) return options
     const runtimeEnvironment = await installedRuntimeEnvironment()
     assert(!originalRuntimeEnvironment || isDeepStrictEqual(originalRuntimeEnvironment, runtimeEnvironment),
@@ -1038,6 +1049,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         ? 'Explicit UI-only transaction; the existing Runtime is retained without a Native upgrade.'
         : 'No existing listener was observed. No Native upgrade was attempted; ordinary GUI startup may start a Runtime.' }
     } catch (error) {
+      await closeRuntimeUpgrade(runtimeUpgrade)
       await closeRuntimeUpgrade(uiRuntime)
       throw Object.assign(error, { transaction: { intent, ui: { status: 'not-started', error: error.message,
         ...(error.uiContinuity ? { continuity: error.uiContinuity } : {}) }, native } })
@@ -1085,6 +1097,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         throw Object.assign(new Error('A GUI appeared during cold preflight; the original application directory was not changed.'),
           { transaction: { intent, ui: { status: 'not-started' }, native } })
       }
+      const coldPlan = runtimeUpgrade?.kind === 'cold-conversion' ? runtimeUpgrade : null
       let previousInstall
       // From this point the candidate may become active or be retained by rollback.
       cutoverStarted = true
@@ -1092,6 +1105,11 @@ export async function installApplication(appPath, { intent = installIntent, home
         await mkdir(trashRoot, { recursive: true })
         const trashName = `${PRODUCT_NAME}-${new Date().toISOString().replaceAll(':', '-')}-${process.pid}.app`
         previousInstall = join(trashRoot, trashName)
+        if (coldPlan) process.stdout.write(`cold_runtime_cutover=${JSON.stringify({
+          application: destination, candidate: next, previous: previousInstall,
+          stateDirectory: coldPlan.source, alternateStateDirectory: coldPlan.staged,
+          runtimeId: coldPlan.review.conversion.runtime_id
+        })}\n`)
         await rename(destination, previousInstall)
       }
       try {
@@ -1112,7 +1130,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         }
         throw error
       }
-      if (runtimeUpgrade) {
+      if (runtimeUpgrade && !coldPlan) {
         const handoff = await finishRuntimeUpgrade(runtimeUpgrade, destination)
         process.stdout.write(`runtime_handoff=${JSON.stringify(handoff)}\n`)
         native = { status: handoff.status === 'upgraded' ? 'committed' : handoff.status === 'old-confirmed' ? 'unchanged' : 'unknown', handoff }
@@ -1134,17 +1152,50 @@ export async function installApplication(appPath, { intent = installIntent, home
       if (runtimeReviewPath) process.stdout.write(`runtime_review=${runtimeReviewPath}\n`)
       if (previousInstall) process.stdout.write(`previous_install_trashed=${previousInstall}\n`)
       process.stdout.write(`quit_previous_instance=${quitOutcome.wasRunning ? quitOutcome.pids.join(',') : 'not_running'}\n`)
-      let relaunched, observed, terminalRebindings, workbenchContinuity
-      const launchBaseline = await scopedProcesses(destination)
-      const coldReplacement = runtimeChanged && !runtimeUpgrade && !uiRuntime
+      let relaunched, observed, terminalRebindings, workbenchContinuity, launchBaseline
+      const coldReplacement = coldPlan || runtimeChanged && !runtimeUpgrade && !uiRuntime
+      let coldStateMayAcceptWork = false
       try {
-        if (coldReplacement) native = { status: 'unknown', reason: 'The candidate may initialize a new Runtime during its cold startup.' }
+        launchBaseline = await scopedProcesses(destination)
+        if (coldPlan) {
+          const { exchangeColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
+          await exchangeColdRuntimeState(coldPlan)
+          native = { status: 'unknown', reason: 'Cold Runtime activation has not been confirmed.',
+            previousStateDirectory: coldPlan.staged }
+          // Releasing the exact state locks can admit a new writer. From this
+          // point an unknown launch cannot authorize replay or rollback.
+          coldStateMayAcceptWork = true
+          await closeRuntimeUpgrade(coldPlan)
+        } else if (coldReplacement) {
+          native = { status: 'unknown', reason: 'The candidate may initialize a new Runtime during its cold startup.' }
+        }
         relaunched = await launch(destination)
-        const activation = await awaitUiActivation(destination, before, uiRuntime ?? runtimeUpgrade)
+        const activation = await awaitUiActivation(destination, before, uiRuntime ?? (coldPlan ? null : runtimeUpgrade))
         observed = activation.observation; terminalRebindings = activation.terminalRebindings; workbenchContinuity = activation.workbenchContinuity
+        if (coldPlan) native = { status: 'committed', coldConversion: await confirmColdRuntimeConversion(coldPlan, destination) }
         await confirmSemanticHostReload(semanticHost, destination)
       } catch (error) {
         const result = { intent, ui: { status: 'unknown', error: error.message }, native, candidate: destination, previous: previousInstall ?? null }
+        if (coldPlan && !coldStateMayAcceptWork) {
+          try {
+            if (coldPlan.swapped) {
+              const { exchangeColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
+              await exchangeColdRuntimeState(coldPlan)
+            }
+            await rename(destination, next)
+            await rename(previousInstall, destination)
+            await closeRuntimeUpgrade(coldPlan)
+            if (quitOutcome.wasRunning) {
+              await launch(destination)
+              await awaitUiActivation(destination, before, null)
+            }
+            result.ui = { status: 'restored', path: destination, error: error.message }
+          } catch (restoreError) {
+            result.native = { status: 'unknown', previousStateDirectory: coldPlan.staged, error: restoreError.message }
+            throw Object.assign(new AggregateError([error, restoreError], 'The original cold installation rollback is unconfirmed.'), { transaction: result })
+          }
+          throw Object.assign(error, { transaction: result })
+        }
         // An unobserved GUI cannot be force-quit or treated as safely rolled back.
         if (before && !coldReplacement && native.status !== 'committed' && previousInstall && (await processIdsForApplication(destination)).length === 0) {
           await rename(destination, next)

@@ -717,9 +717,14 @@ export async function confirmUiTerminalRebindings(plan, confirmation, originalOb
 }
 
 /** Preflight before closing the GUI. Never signals or starts a Runtime. */
-export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment, reviewedOutgoingArtifact } = {}) {
+export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly = false, runtimeEnvironment, reviewedOutgoingArtifact, coldConversion } = {}) {
   const candidate = await artifact(candidateApp, runtimeEnvironment)
   let old = currentApp ? await artifact(currentApp, runtimeEnvironment) : null
+  if (coldConversion) {
+    fail(!coldOnly, 'A verified cold conversion uses the original Runtime, not a fresh Runtime installation.')
+    const { prepareColdRuntimeConversion } = await import('./package-cold-runtime-conversion.mjs')
+    return { ...await prepareColdRuntimeConversion(old, candidate, coldConversion), runtimeEnvironment }
+  }
   fail(!old || old.socketPath === candidate.socketPath,
     'Runtime upgrade changes the host socket address. No application was changed.')
   if (coldOnly) fail(!old || old.stateDirectory === candidate.stateDirectory,
@@ -849,7 +854,44 @@ export async function finishRuntimeUpgrade(plan, currentApp) {
 }
 
 export async function closeRuntimeUpgrade(plan) {
+  if (plan?.kind === 'cold-conversion') {
+    const { releaseColdRuntimeConversion } = await import('./package-cold-runtime-conversion.mjs')
+    await releaseColdRuntimeConversion(plan)
+    return
+  }
   if (plan) await rm(plan.temporary, { recursive: true, force: true })
+}
+
+/** Confirm the actual canonical listener after a reviewed cold exchange. */
+export async function confirmColdRuntimeConversion(plan, currentApp) {
+  const { review, source, targetLock } = plan
+  const candidate = await artifact(currentApp, plan.runtimeEnvironment)
+  fail(candidate.manifestSha256 === plan.candidate.manifestSha256 && candidate.socketPath === plan.candidate.socketPath,
+    'The canonical application is not the reviewed cold Runtime candidate.')
+  const owner = await processOwner(candidate.socketPath, candidate)
+  fail(owner.state.directory === source && owner.state.device === targetLock.device && owner.state.inode === targetLock.inode,
+    'The installed Runtime does not own the verified converted state directory.')
+  const temporary = await mkdtemp(join(tmpdir(), 'agentmux-install-sdk-'))
+  try {
+    const sdkPath = await extractSdk(candidate, join(temporary, 'candidate'))
+    const { CtxmuxClient } = await import(pathToFileURL(sdkPath).href)
+    const read = (stage, target, operation) => inspectRead(stage, candidate.socketPath, target, operation)
+    const endpoint = new CtxmuxClient({ socketPath: candidate.socketPath })
+    const runtime = await read('converted runtimeInfo', {}, () => endpoint.runtimeInfo())
+    fail(runtime.runtimeId === review.conversion.runtime_id && runtime.runtimeIdPersistence === 'state_dir' &&
+      runtime.protocolGeneration === candidate.manifest.product.protocol,
+    'The cold startup did not resume the reviewed durable Runtime.')
+    const client = new CtxmuxClient({ socketPath: candidate.socketPath, expectedRuntimeIdentity: runtime })
+    for (const expected of review.runs) {
+      const run = await read('converted status', { runId: expected.id }, () => client.status(expected.id))
+      fail(run.id === expected.id && run.state.type === expected.state &&
+        run.latest_output_bytes === expected.published && run.durable_output_bytes === expected.committed,
+      'An original Run or its confirmed output position differs after cold conversion.')
+    }
+    assertServingOwner(owner, await processOwner(candidate.socketPath, candidate))
+    return { runtimeId: runtime.runtimeId, daemonInstanceId: runtime.daemonInstanceId,
+      daemonPid: owner.pid, originalRuns: review.runs.length, previousStateDirectory: plan.staged }
+  } finally { await rm(temporary, { recursive: true, force: true }) }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === script) {
