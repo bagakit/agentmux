@@ -43,6 +43,8 @@
 | `conversion` | ctxmux 成功转换的原 JSON 回执 |
 | `runs` | 封存前由原 Runtime 确认的完整 Run 清单。每条记录 `id`、已结束的 `state`、`published` 和 `committed` 输出位置。 |
 
+如果已安装的 App 已经携带候选 Runtime，而原库仍需转换，在同一评审 JSON 中设置 `outgoingArtifact`，指向原库写入者的完整制品目录。安装器按 `source.manifestSha256` 核对该制品，再使用同一个冷转换事务。当前 App 包内的候选制品不能充当原制品。
+
 目录封存摘要由安装器的 [`sealColdRuntimeDirectory`](../../apps/desktop/scripts/package-cold-runtime-conversion.mjs) 对已停机、持锁的原库和验证后的转换库分别生成。正式安装在同一事务中交换目录，并把旧库保留在评审中所选的同级目录。回执记录旧库位置及实际启动的 Runtime 身份。首次允许候选接收工作前的交换失败可回切。候选已经可能接收新操作时，若启动结果未确认，则保留两份库和两个包供原事务核对。
 
 在 macOS arm64 上，从已安装测试依赖的仓库根目录运行[隔离冷转换测试](../../apps/desktop/test/package-install-cold-conversion.test.ts)，可复现转换、提交和回切。两个变量分别指向原版和候选的完整 `darwin-arm64` 制品目录，内含同源的 daemon、SDK 与 manifest。原制品可从对应 AgentMux 提交的 [vendor 目录](../../packages/core/vendor/ctxmux/darwin-arm64/manifest.json)取出。源库资格以候选 `ctxmuxd convert-state` 的原始回执核对。版本页的 wire protocol 号码不能判断磁盘格式。
