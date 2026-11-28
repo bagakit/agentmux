@@ -8,6 +8,8 @@ const mutants: Record<string, [string, string, string]> = {
   'accept-missing-amux-images': ['packages/core/src/native-input-adoption.ts',
     'sameInputImages(message, recordedImages, admission?.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)', 'true'],
   'require-pty-native-images': ['packages/core/src/native-input-adoption.ts', '(ptyText || sameInputImages(', '(sameInputImages('],
+  'split-confirmed-input-differences': ['packages/core/src/native-input-adoption.ts', 'return { ...original, conversation: { ...conversation, inputContentDifference: key } }', 'return unconfirmed()'],
+  'admit-differing-input-content': ['packages/core/src/session-inputs.ts', 'if (candidate.contentDiffers) continue', 'void candidate.contentDiffers'],
   'omit-short-message-lookup': ['packages/core/src/native-input-adoption.ts', 'claim = await readTextClaim(messageId, text)', 'claim = null'],
   'omit-schedule-trigger': ['packages/core/src/native-input-adoption.ts', '...(trigger ? { trigger } : {})', '...{}'],
   'inspect-first-candidate-wins': ['packages/core/src/native-input-adoption.ts', 'if (candidates.length > 1)', 'if (false)'],

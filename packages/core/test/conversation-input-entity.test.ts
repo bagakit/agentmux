@@ -11,6 +11,7 @@ import { promptMessageId } from '../src/agent-message-identity.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { fileUploadRevision } from '../src/public-rpc-files.js'
+import { projectSessionInputs } from '../src/session-inputs.js'
 import { consumeConversationWindowPage, projectConversationWindow, projectConversationReading, retainConversationInputs,
   type AgentConversationReadPage, type ConversationTimelineReadInput, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentPromptSubmissionRecord, AgentTimelineItem } from '../src/types.js'
@@ -165,11 +166,41 @@ it('joins the exact terminal text input and retains its original attachment with
 
 it('keeps an image-capable native input separate when its original image witness is missing', async () => {
   const f = await fixture({ textCarrier: true, selectedImage: true, nativeImageCarrier: true })
-  await appendFile(f.transcriptPath, jsonl([f.native('native-text-without-original-image')]))
+  await appendFile(f.transcriptPath, jsonl([f.native('native-text-without-original-image', false)]))
   const reading = projectConversationWindow(await f.read())
   expect(reading.inputs.map(input => input.records.length)).toEqual([1, 1])
   expect(reading.inputs.find(input => input.source.kind === 'captured')?.records[0]?.original.item).toMatchObject({ inputImages: f.captured.inputImages })
   expect(reading.inputs.find(input => input.source.kind === 'native')?.records[0]?.original.item).not.toHaveProperty('conversation.adoptedInput')
+})
+
+it.each(['edited-text', 'missing-attachment'] as const)('groups %s using the structured original input identity without confirming adoption', async difference => {
+  const f = await fixture({ textCarrier: true, nativeImageCarrier: true, selectedImage: difference === 'missing-attachment' })
+  const before = await f.read()
+  const native = f.native('original-native-input')
+  const rawText = difference === 'edited-text' ? f.wire.replace(f.captured.content!, 'Different native text') : f.wire
+  native.payload.item.content = [{ type: 'text', text: rawText }]
+  const foreign = f.native('another-native-input')
+  foreign.payload.item.client_id = createNativeInputCorrelation(f.key)
+  foreign.payload.item.content = [{ type: 'text', text: f.wire.replace(f.captured.content!, 'Other original text') }]
+  await appendFile(f.transcriptPath, jsonl([native, foreign]))
+  for (const frame of [await f.changes(before), await f.read()]) {
+    const { inputs } = projectConversationWindow(frame)
+    const joined = inputs.find(input => input.records.length === 2)!
+    expect(inputs.map(input => input.records.length).sort()).toEqual([1, 2])
+    expect(joined).toMatchObject({ content: f.captured.content, source: { kind: 'captured' } })
+    expect(joined.event.content.map(slot => slot.placement)).toEqual(['body', 'detail'])
+    const contribution = joined.records.find(record => record.original.kind === 'native')!.original.item
+    expect(contribution).toMatchObject({ contentParts: [{ kind: 'text', text: rawText }], conversation: { inputContentDifference: f.key } })
+    expect(contribution.conversation?.adoptedInput).toBeUndefined()
+    expect(inputs.find(input => input !== joined)?.conversation?.inputContentDifference).toBeUndefined()
+  }
+  const captured = await f.rpc.call('agent.history', { ...f.reference, source: 'captured', kind: 'user-message' })
+  const nativeHistory = await f.rpc.call('agent.history', { ...f.reference, source: 'native', kind: 'user-message' })
+  const groups = projectSessionInputs({ ...f.reference, sourceHostId: f.reference.hostId,
+    messages: [...captured.userMessages ?? [], ...nativeHistory.userMessages ?? []] })
+  const grouped = groups.find(group => group.messages.length === 2)
+  expect(grouped?.primary?.source.kind).toBe('captured')
+  expect(grouped?.nativeAdmitted).toBeUndefined()
 })
 
 it('keeps claim lookups fixed when a fresh Reader view includes more unrelated native inputs', async () => {
