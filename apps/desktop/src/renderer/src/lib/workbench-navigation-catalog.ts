@@ -1,8 +1,9 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model'
-import { readSpatialSources, spatialCatalog, spatialSourceTabs } from './space-agent-control'
+import { readSpatialSources, spatialCatalog } from './space-agent-control'
 import { spatialCategorySeeds } from '../../../shared/space-addresses'
-import type { WorkbenchNavigationSurface, WorkbenchNavigationTab, WorkbenchNavigationTabs } from './workbench-tabs'
+import { navigationSourceTabs, shareNavigationTabAddresses, type WorkbenchNavigationSurface,
+  type WorkbenchNavigationTab, type WorkbenchNavigationTabs } from './workbench-tabs'
 
 type Projection = { ids: readonly string[]; tabs: WorkbenchNavigationTabs }
 const projections = new WeakMap<WorkbenchNavigationTabs, Projection>()
@@ -52,17 +53,17 @@ export function workbenchNavigationTabs(tabs: WorkbenchNavigationTabs): Workbenc
   const known = projections.get(tabs)
   if (known) return known.tabs
   const ids = Object.keys(tabs)
-  if (ids.length === previous.ids.length && ids.every((id, index) => {
+  const unchanged = ids.length === previous.ids.length && ids.every((id, index) => {
     const prior = previous.tabs[id]
     return id === previous.ids[index] && projectNavigationTab(tabs[id]!, prior) === prior
-  })) {
-    projections.set(tabs, previous)
-    return previous.tabs
-  }
-  const value = { ids, tabs: Object.fromEntries(ids.map(id => [id, projectNavigationTab(tabs[id]!, previous.tabs[id])])) }
+  })
+  const value = unchanged ? previous : { ids, tabs: Object.fromEntries(ids.map(id => [id, projectNavigationTab(tabs[id]!, previous.tabs[id])])) }
+  shareNavigationTabAddresses(tabs, value.tabs)
   projections.set(tabs, value)
-  projections.set(value.tabs, value)
-  previous = value
+  if (!unchanged) {
+    projections.set(value.tabs, value)
+    previous = value
+  }
   return value.tabs
 }
 
@@ -93,34 +94,21 @@ function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layouts']):
 const NO_TOPICS: readonly ScratchTopicSnapshot[] = []
 const NO_CATEGORIES: NonNullable<Facts['topicCategories']> = []
 type SourceFacts = Parameters<typeof readSpatialSources>[0]
-type SourceTabs = ReturnType<typeof spatialSourceTabs>
 type SourceEntry = {
   inputs: readonly unknown[]
-  retained: SourceTabs
+  retained: ReturnType<typeof navigationSourceTabs>
   sources: ReturnType<typeof readSpatialSources>
   catalog?: { inputs: readonly unknown[]; value: AgentMuxSpaceCatalog }
 }
-const sourceTabs = new WeakMap<WorkbenchNavigationTabs, SourceTabs>()
 const catalogs = new WeakMap<readonly ScratchTopicSnapshot[], SourceEntry>()
 let categorySeeds: { bindings: Facts['spaceZoneBindings']; categories: NonNullable<Facts['topicCategories']>; value: ReadonlyMap<string, string | null> } | null = null
 
 function navigationSourceEntry(state: SourceFacts, topics: readonly ScratchTopicSnapshot[]): SourceEntry {
-  let retained = sourceTabs.get(state.tabs)
-  if (!retained) {
-    retained = spatialSourceTabs(state.tabs)
-    sourceTabs.set(state.tabs, retained)
-  }
   const categories = state.topicCategories?.length ? state.topicCategories : NO_CATEGORIES
   const inputs = [state.config, state.spaceZoneBindings, categories]
   const known = catalogs.get(topics)
-  if (known && inputs.every((input, index) => input === known.inputs[index]) &&
-    (known.retained === retained || known.retained.length === retained.length && retained.every((source, index) => {
-      const prior = known.retained[index]!
-      return source.workspaceId === prior.workspaceId && source.space.spaceId === prior.space.spaceId && source.space.zoneId === prior.space.zoneId
-    }))) {
-    if (retained !== known.retained) sourceTabs.set(state.tabs, known.retained)
-    return known
-  }
+  const retained = navigationSourceTabs(state.tabs, known?.retained)
+  if (known && inputs.every((input, index) => input === known.inputs[index]) && known.retained === retained) return known
   if (!categorySeeds || categorySeeds.bindings !== state.spaceZoneBindings || categorySeeds.categories !== categories) {
     categorySeeds = { bindings: state.spaceZoneBindings, categories, value: spatialCategorySeeds(state.spaceZoneBindings, categories) }
   }

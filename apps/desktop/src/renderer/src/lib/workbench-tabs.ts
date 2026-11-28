@@ -188,6 +188,50 @@ export type WorkbenchNavigationTab = Readonly<Omit<WorkbenchTab, 'regions'>> & {
 }
 export type WorkbenchNavigationTabs = Readonly<Record<string, WorkbenchNavigationTab>>
 
+// Source projections display another Tab. Their Workspace cannot supply a local Zone resource.
+function spatialSourceAddress(tab: WorkbenchNavigationTab) {
+  return tab.source ? undefined : tab.space
+}
+
+export function spatialSourceTabs(tabs: WorkbenchNavigationTabs) {
+  return Object.values(tabs).flatMap(tab => {
+    const space = spatialSourceAddress(tab)
+    return space ? [{ workspaceId: tab.workspaceId, space }] : []
+  })
+}
+
+type SourceTabs = ReturnType<typeof spatialSourceTabs>
+const navigationSources = new WeakMap<WorkbenchNavigationTabs, { retained?: SourceTabs }>()
+
+/** Browser projections have identical addresses. Either reader can arrive first, without retaining the other Tabs. */
+export function shareNavigationTabAddresses(tabs: WorkbenchNavigationTabs, projection: WorkbenchNavigationTabs) {
+  const live = navigationSources.get(tabs)
+  const entry = navigationSources.get(projection) ?? live ?? {}
+  if (!entry.retained && live?.retained) entry.retained = live.retained
+  navigationSources.set(tabs, entry)
+  navigationSources.set(projection, entry)
+}
+
+export function navigationSourceTabs(tabs: WorkbenchNavigationTabs, previous?: SourceTabs): SourceTabs {
+  const entry = navigationSources.get(tabs) ?? {}
+  const cached = entry.retained
+  if (cached && (!previous || cached === previous)) return cached
+  const current = cached ?? spatialSourceTabs(tabs)
+  const retained = previous && current.length === previous.length && current.every((source, index) => {
+    const prior = previous[index]!
+    return source.workspaceId === prior.workspaceId && source.space.spaceId === prior.space.spaceId && source.space.zoneId === prior.space.zoneId
+  }) ? previous : current
+  entry.retained = retained
+  navigationSources.set(tabs, entry)
+  return retained
+}
+
+/** Closing Regions leaves surviving Tab addresses intact. Only complete removals can drop one. */
+export function retainNavigationSourcesAfterRemoval(before: WorkbenchNavigationTabs, after: WorkbenchNavigationTabs, removedTabIds: readonly string[]) {
+  const known = navigationSources.get(before)
+  if (known && removedTabIds.every(id => before[id] && !spatialSourceAddress(before[id]))) navigationSources.set(after, known)
+}
+
 export function initialWorkbenchRegionId(tabId: string): string {
   return deriveObjectId('workbench.initial-region', tabId)
 }

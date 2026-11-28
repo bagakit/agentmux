@@ -14,7 +14,7 @@ import type { AgentLaunchInput, AgentLaunchResult, DesktopCreationInspection, Ap
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { projectResourceWorkspace, spatialSources, topicSpatialAddress, workspaceZoneId, homeZoneId, directoryIdentity, type SpaceZoneBindings, type SpatialRequestBinding,
   type SpaceZoneResourceInput, type SpaceZoneResourceResult } from '../../../shared/space-addresses'
-import { addWorkbenchRegion, assertRegionInvariant, createWorkbenchTab, removeWorkbenchRegion,
+import { addWorkbenchRegion, assertRegionInvariant, createWorkbenchTab, removeWorkbenchRegion, spatialSourceTabs,
   type AgentWorkbenchSurface, type WorkbenchNavigationTabs, type WorkbenchTab } from './workbench-tabs'
 import { resolveSpatialCommit } from './control-spatial-commit'
 import { isSessionSurface } from './workbench-surface-kinds'
@@ -80,12 +80,6 @@ function issue(step: string, code: string, error: unknown): AgentMuxSpatialIssue
 }
 const unsaved = (layoutApplied = false): AgentMuxSpatialSave => ({ layoutApplied, clientStateWritten: false,
   storageFlushRequested: false, diskDurability: 'unconfirmed', reason: 'No save has been observed by this read.' })
-
-export function spatialSourceTabs(tabs: WorkbenchNavigationTabs) {
-  // Source Tabs are display projections. Their Workspace cannot contribute an
-  // execution resource for the original Zone (including a same-Runtime view).
-  return Object.values(tabs).flatMap(tab => tab.space && !tab.source ? [{ workspaceId: tab.workspaceId, space: tab.space }] : [])
-}
 
 export function readSpatialSources(state: Pick<SpatialReadFacts, 'config' | 'tabs' | 'spaceZoneBindings' | 'topicCategories'>,
   topics: readonly ScratchTopicSnapshot[], categorySeeds?: ReadonlyMap<string, string | null>, retained = spatialSourceTabs(state.tabs)) {

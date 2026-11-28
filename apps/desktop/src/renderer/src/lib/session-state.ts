@@ -27,6 +27,7 @@ import {
   removeWorkbenchRegion,
   removeTabsFromLayouts,
   replaceWorkbenchRegion,
+  retainNavigationSourcesAfterRemoval,
   updateWorkbenchRegion,
   workbenchSurfaces,
   type LauncherWorkbenchSurface,
@@ -707,6 +708,7 @@ export function removeSessionProjection(
       tabs[tab.id] = nextTab
     }
   }
+  retainNavigationSourcesAfterRemoval(state.tabs, tabs, removedTabIds)
   return {
     sessions: state.sessions.filter((session) => session.id !== sessionId),
     ...(state.displacedAgentSessionIds ? { displacedAgentSessionIds: state.displacedAgentSessionIds.filter((id) => id !== sessionId) } : {}),
