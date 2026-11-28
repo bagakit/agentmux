@@ -577,7 +577,9 @@ function retainedEventChain(ordered: readonly string[], previous: readonly strin
 }
 
 /** One semantic owner over accepted original records. No IO, state or input authority. */
-function sameFact(a: unknown, b: unknown) { return a === b || conversationValuesEqual(a, b) }
+function sameFact(a: unknown, b: unknown) {
+  return a === b || Array.isArray(a) && Array.isArray(b) && !a.length && !b.length || conversationValuesEqual(a, b)
+}
 
 function projectConversationGraph<Record extends ConversationSourceRecord, Event extends ConversationEventFacts>(input: ConversationStreamInput<Record>,
   materializeEvent: (event: ConversationEventFacts, records: readonly Record[]) => Event,
@@ -611,7 +613,8 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     diagnostics.push({ recordId: record.id, code, message, ...(target ? { record: target } : {}) })
     diagnosticsByRecord.set(record.id, diagnostics)
   }
-  const relations: ConversationRelation[] = [], edges = new Map<string, { target: string; relation: Extract<ConversationRelation, { kind: 'same-event' }> }>()
+  const associations = new Map<string, Extract<ConversationRelation, { kind: 'same-event' }>>()
+  const edges = new Map<string, string>()
   const adopted = conversationInputAdoptionEdges(records, input.inputAdoption)
   if (conflictingHosts) for (const record of records) gap(record, 'CONVERSATION_SOURCE_HOST_CONFLICT', 'These accepted sources have different original Host namespaces. Original records remain independently readable; they do not authorize a cross-Host association.', record.reference ?? undefined)
   for (const record of records) {
@@ -628,11 +631,11 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
         gap(record, 'CONVERSATION_RELATION_SCOPE', 'The recorded canonical target is outside this accepted source scope.', target)
       } else {
         const relation = { kind: 'same-event' as const, from: record.reference, to: target }
-        if (conversationRecordId(target) !== record.id) edges.set(record.id, { target: conversationRecordId(target), relation }); relations.push(relation)
+        associations.set(record.id, relation)
+        if (conversationRecordId(target) !== record.id) edges.set(record.id, conversationRecordId(target))
         if (!byId.has(conversationRecordId(target))) gap(record, 'CONVERSATION_ANCHOR_UNREAD', 'The canonical record is unread; accepted contribution content remains readable.', target)
       }
     }
-    relations.push(...conversationRecordRelations(record))
     if (provenance?.observes && record.reference && provenance.observes.hostId === record.reference.hostId && provenance.observes.agentSessionId === agentSessionId) {
       if (!byId.has(conversationRecordId(provenance.observes))) gap(record, 'CONVERSATION_OBSERVED_TARGET_UNREAD', 'The exact observed target is unread; this original observation remains independently readable.', provenance.observes)
     }
@@ -641,19 +644,12 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
   for (const record of native) if (record.original.kind === 'native' && record.original.item.questionAnswers?.some(answer => !readQuestions.has(answer.questionId))) {
     gap(record, 'CONVERSATION_QUESTION_TARGET_UNREAD', 'This original answer names a question whose request record is unread; its question IDs and original content are retained without guessing a record reference.', record.reference ?? undefined)
   }
-  const resolved = conversationRecordAnchors(records, new Map([...edges].map(([id, edge]) => [id, edge.target])))
+  const resolved = conversationRecordAnchors(records, edges)
   for (const id of resolved.cyclicRecordIds) { const original = byId.get(id); if (original) gap(original, 'CONVERSATION_RELATION_CYCLE', 'Conflicting event relations retain the original independent record.') }
   const anchor = (record: ConversationSourceRecord): string => resolved.anchors.get(record.id)!
-  for (const record of records) relations.push(...conversationInvocationMembers(record))
-  const relationsByRecord = new Map<string, Set<ConversationRelation>>()
-  for (const relation of relations) {
-    const from = relation.kind === 'invocation-member' ? relation.part.record : relation.from
-    const key = conversationRecordId(from), group = relationsByRecord.get(key) ?? new Set<ConversationRelation>()
-    group.add(relation); relationsByRecord.set(key, group)
-  }
   const groups = new Map<string, Record[]>()
   for (const record of records) { const id = anchor(record), group = groups.get(id) ?? []; group.push(record); groups.set(id, group) }
-  const canonicalReferences = new Map([...edges.values()].map(edge => [edge.target, edge.relation.to]))
+  const canonicalReferences = new Map([...edges].map(([from, target]) => [target, associations.get(from)!.to]))
   const forward = new Map<string, Set<string>>(), incoming = new Map([...groups.keys()].map(id => [id, 0]))
   const anchored = new Map(records.map(record => [record.id, anchor(record)]))
   // Source order constrains event placement even when an earlier observation points at a later native record.
@@ -722,13 +718,11 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     const group = groups.get(id)!
 
     const primary = conversationEventPrimary(group, id)
-    const related = [...new Set(group.flatMap(record => [...(relationsByRecord.get(record.id) ?? [])]))]
     const noticeOrigin = input.noticeOrigins?.get(primary.id)
     const noticeKey = noticeOrigin && conversationInputKey(primary)
-    if (noticeOrigin && noticeKey && primary.reference && !conflictingHosts && !adopted.ambiguous.has(noticeKey) &&
-      !adopted.unconfirmed && !adopted.unconfirmedKeys.has(noticeKey)) {
-      related.push({ kind: 'same-event', from: noticeOrigin, to: primary.reference })
-    }
+    const notice = noticeOrigin && noticeKey && primary.reference && !conflictingHosts && !adopted.ambiguous.has(noticeKey) &&
+      !adopted.unconfirmed && !adopted.unconfirmedKeys.has(noticeKey)
+      ? { kind: 'same-event' as const, from: noticeOrigin, to: primary.reference } : undefined
     const coalesces = conversationEventCoalesces(group, id, input.nativeSource, adopted.targets)
     const localRecords = new Map(group.map(record => [record.id, record])), inputKeys = new Set(group.flatMap(record => [...(adopted.recordKeys.get(record.id) ?? [])]))
     const witnesses = [...inputKeys].flatMap(key => adopted.byKey.get(key) ?? []).filter(fact => {
@@ -754,10 +748,21 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
     const issues = diagnostics.size ? [...diagnostics.values()] : undefined
     if (retained && group.length === retained.records.length && group.every((record, index) => record === retained.records[index])) {
       const before = retained.event
+      // Only same-event edges come from the wider graph. Invocation, answer and
+      // observation memberships are local to each immutable original.
+      const related = group.flatMap(record => associations.get(record.id) ?? [])
+      if (notice) related.push(notice)
       if (sameFact(reference, before.reference) && sameFact(inputAdoption, before.inputAdoption) &&
           sameFact(issues, before.diagnostics) && sameFact(coalesces.length ? coalesces : undefined, before.coalesces) &&
-          (!related.length && !before.relations.length || sameFact(related, before.relations))) return before
+          sameFact(related, before.relations.filter(relation => relation.kind === 'same-event'))) return before
     }
+    const related: ConversationRelation[] = []
+    for (const record of group) {
+      const association = associations.get(record.id)
+      if (association) related.push(association)
+      related.push(...conversationRecordRelations(record), ...conversationInvocationMembers(record))
+    }
+    if (notice) related.push(notice)
     const body = [primary, ...group.filter(record => record !== primary)]
     const content = body.flatMap(record => selectors(record).map(selector => ({ recordId: record.id, recordRevision: record.revision, selector, placement: record === primary ? 'body' as const : 'detail' as const })))
     const event: ConversationEventFacts = { id, anchorId: id, reference,
