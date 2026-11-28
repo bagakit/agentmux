@@ -8,6 +8,8 @@ for (const area of ['packages', 'apps']) for (const name of readdirSync(resolve(
   const directory = resolve(root, area, name), file = resolve(directory, 'package.json')
   if (!existsSync(file)) continue
   const pkg = JSON.parse(readFileSync(file, 'utf8'))
+  // Use the actual published entry that resolves its colocated headless xterm bundle.
+  if (pkg.name === '@agentmux/terminal-semantics') continue
   for (const [key, value] of Object.entries(pkg.exports ?? {})) {
     const target = typeof value === 'string' ? value : value.import
     if (!target?.startsWith('./dist/')) continue

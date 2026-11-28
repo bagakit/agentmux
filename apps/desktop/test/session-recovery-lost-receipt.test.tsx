@@ -99,6 +99,30 @@ it('[terminal recovery] actual Pane automatic daemon-restart recovery and remoun
   await dom.render(<WorkspaceWorkbench key="remount" workspaceId="workspace" />)
   await vi.waitFor(() => expect(api.sessions.recover).toHaveBeenCalledTimes(2))
   expect(vi.mocked(api.sessions.recover).mock.calls.every(call => call[3]?.trigger === 'startup')).toBe(true)
+  const calls = vi.mocked(api.sessions.recover).mock.calls
+  const check = () => dom.container.querySelector<HTMLButtonElement>('.terminal-recovery-notice .service-disclosure__inline-actions button')!
+  const inspect = { action: 'inspect', runtimeId: 'runtime' }
+  expect(calls[1]![3]?.terminal).toEqual(inspect)
+  expect(check().textContent).toBe('Check recovery')
+  await act(async () => { check().click(); check().click() })
+  for (const call of calls.slice(1)) {
+    expect(call[0]).toEqual(raw.control)
+    expect(call[2]).toBe('canonical-raw-operation')
+    expect(call[3]?.terminal).toEqual(inspect)
+  }
+  expect(calls.length).toBeGreaterThan(2)
+  const replacement = { ...raw, id: 'new-shell', processState: 'running' as const, interruptionReason: undefined,
+    control: { ...raw.control, runId: 'new-shell', run: { runId: 'new-shell' } } }
+  vi.mocked(api.sessions.recover).mockResolvedValueOnce({ kind: 'terminal-restarted', session: replacement as never })
+  const confirm = dom.container.querySelector<HTMLButtonElement>('.terminal-recovery-notice .service-disclosure__actions button')!
+  expect(confirm.textContent).toBe('Continue creation')
+  await act(async () => confirm.click())
+  expect(calls.at(-1)![3]?.terminal).toEqual({ action: 'continue', runtimeId: 'runtime' })
+  expect(calls.at(-1)![2]).not.toBe('canonical-raw-operation')
+  expect(dom.container.textContent).toContain('New shell after interruption')
+  expect(dom.container.textContent).toContain('It did not resume the previous command')
+  expect(useAppStore.getState().tabs[rawTab.id]?.regions['original-region']).toMatchObject({ sessionId: replacement.id })
+  expect(check()).toBeNull()
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
 
@@ -274,16 +298,18 @@ it.skipIf(!process.env.AGENTMUX_TEST_RESOLUTION_HANDOFF_RECEIPT)('recovery recei
   expect(api.sessions.stop).not.toHaveBeenCalled(); expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })
 
-it('recovery receipt: actual original Pane keeps explicit recovery reachable despite stale lifecycle-busy projection', async () => {
+it.each([true, false])('recovery receipt: actual original Pane keeps explicit recovery reachable despite stale lifecycle-busy projection (diagnostic %s)', async diagnostic => {
+  const { error, errorCode, ...withoutDiagnostic } = receipt
   const { terminalFrontend, ...ended } = original
-  useAppStore.setState({ sessions: [{ ...ended, processState: 'interrupted', continuity: receipt,
+  useAppStore.setState({ sessions: [{ ...ended, processState: 'interrupted', continuity: diagnostic ? receipt : withoutDiagnostic,
     status: { ...ended.status, detail: 'The process exited on its own. Exit code 1.', continuity: 'conflict', continuityConflict: 'lifecycle-busy' } }] })
   vi.mocked(api.sessions.recover).mockResolvedValue(pending())
   await dom.render(<WorkspaceWorkbench workspaceId="workspace" />)
   expect(dom.container.textContent).toContain('Recovery is not confirmed')
-  expect(dom.container.textContent).toContain('Your conversation and unsent draft are kept. Continue to check and resume this conversation.')
+  expect(dom.container.textContent).toContain(diagnostic ? `${errorCode}: ${error}`
+    : 'Your conversation and unsent draft are kept. Continue to check and resume this conversation.')
   const details = dom.container.querySelector('[data-workbench-region-id="original-region"] .full-page-loading .surface-state__details')!
-  expect(details.textContent).toContain(receipt.error)
+  if (diagnostic) expect(details.textContent).toContain(error)
   expect(details.textContent).toContain('The process exited on its own. Exit code 1.')
   const button = dom.container.querySelector<HTMLButtonElement>('[data-workbench-region-id="original-region"] .session-recovery-actions > button')
   expect(button).not.toBeNull(); expect(button!.disabled).toBe(false)
@@ -291,4 +317,24 @@ it('recovery receipt: actual original Pane keeps explicit recovery reachable des
   expect(api.sessions.recover).toHaveBeenCalled()
   expect(vi.mocked(api.sessions.recover).mock.calls.at(-1)![3]).toEqual({ trigger: 'manual' })
   kept()
+})
+
+it('[terminal recovery] lost terminal receipt stays checkable and reattaching the original is quiet', async () => {
+  const raw = { ...original, kind: 'terminal' as const, id: 'original-shell', processState: 'interrupted' as const, interruptionReason: 'daemon_restart',
+    control: { kind: 'terminal' as const, hostId: 'local', runId: 'original-shell', run: { runId: 'original-shell' } } }
+  const rawTab = createWorkbenchTab('original-tab', { regionId: 'original-region', workspaceId: 'workspace', kind: 'terminal', phase: 'attached', sessionId: raw.id })
+  useAppStore.setState({ sessions: [raw as never], tabs: { [rawTab.id]: rawTab } })
+  vi.mocked(api.sessions.recover).mockRejectedValueOnce(lost).mockResolvedValueOnce({ kind: 'terminal-reattached',
+    session: { ...raw, processState: 'running', interruptionReason: undefined } as never })
+  await dom.render(<WorkspaceWorkbench workspaceId="workspace" />)
+  const check = dom.container.querySelector<HTMLButtonElement>('.terminal-recovery-notice .service-disclosure__inline-actions button')!
+  expect(check.textContent).toBe('Check recovery')
+  await act(async () => check.click())
+  const calls = vi.mocked(api.sessions.recover).mock.calls
+  expect(calls).toHaveLength(2)
+  expect(calls[1]![3]?.terminal?.action).toBe('inspect')
+  expect(calls[1]![2]).toBe(calls[0]![2])
+  expect(dom.container.querySelector('.terminal-recovery-notice')).toBeNull()
+  expect(useAppStore.getState().sessions[0]?.control).toEqual(raw.control)
+  expect(api.sessions.stop).not.toHaveBeenCalled()
 })

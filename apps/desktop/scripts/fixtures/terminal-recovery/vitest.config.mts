@@ -22,6 +22,8 @@ const changes: Record<string, [string, string, string]> = {
   'desktop-new-terminal': ['apps/desktop/src/main/runtime-controller.ts', 'await client.recoverTerminal({', 'await client.createTerminal({'],
   'stop-late-view': ['apps/desktop/src/renderer/src/store.ts', '// A late view result ends only observation; it never authorizes Stop.', '// A late view result ends only observation; it never authorizes Stop.\n      await api.sessions.stop(session.control)'],
   'unchecked-hosted-result': ['packages/core/src/hosted-client.ts', "if (method === 'recoverTerminal') return parseTerminalRecoveryResult(decoded, parseTerminalRecoveryInput(wireArgs[0]))", "if (method === 'recoverTerminal') return decoded"],
+  'inspect-continues': ['apps/desktop/src/main/runtime-controller.ts', 'action: request?.terminal?.action ??', "action: request?.terminal ? 'continue' :"],
+  'hide-replacement': ['apps/desktop/src/renderer/src/store.ts', "recovery.kind === 'terminal-restarted' &&", "false &&"],
   'automatic-continuation': ['apps/desktop/src/renderer/src/components/SessionPane.tsx', "void recover('startup')", 'void recover()']
 }
 const mutation = process.env.AGENTMUX_TERMINAL_RECOVERY_MUTATION

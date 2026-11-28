@@ -9,7 +9,9 @@ const evidence = resolve(process.env.AGENTMUX_TERMINAL_RECOVERY_EVIDENCE ?? join
 await mkdir(evidence, { recursive: true })
 const product = ['packages/core/src/terminal-recovery-owner.ts', 'packages/core/src/terminal-recovery.ts', 'packages/core/src/client.ts', 'packages/core/src/hosted-client.ts',
   'packages/core/src/hosted-runtime-service.ts', 'packages/core/src/hosted-client-contract.ts', 'packages/core/src/public-rpc.ts', 'packages/core/src/public-rpc-service.ts',
-  'packages/core/src/rpc-native-codec.ts', 'packages/core/src/agentmux-cli-commands.ts', 'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/components/SessionPane.tsx']
+  'packages/core/src/rpc-native-codec.ts', 'packages/core/src/agentmux-cli-commands.ts', 'apps/desktop/src/main/runtime-controller.ts', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/components/SessionPane.tsx',
+  'apps/desktop/src/renderer/src/components/TerminalRecoveryNotice.tsx', 'apps/desktop/src/renderer/src/lib/session-state.ts',
+  'apps/desktop/src/shared/contracts.ts', 'apps/desktop/src/renderer/src/styles/terminal.css']
 const inputs = [...product, 'packages/core/test/terminal-recovery.test.ts', 'apps/desktop/test/terminal-recovery-consumer.test.ts', 'apps/desktop/test/session-recovery-lost-receipt.test.tsx', 'apps/desktop/test/terminal-recovery-native-view.test.tsx',
   ...['vitest.config.mts', 'source-loader.mjs', 'native.mjs', 'worker.mjs'].map(name => fixture + '/' + name), 'apps/desktop/scripts/verify-terminal-recovery.mjs', 'packages/core/src/ctxmux-artifact-contract.json']
 const hash = data => createHash('sha256').update(data).digest('hex')
@@ -57,6 +59,8 @@ try {
     ['desktop-new-terminal', 'actual Desktop recovery', 'apps/desktop/test/terminal-recovery-consumer.test.ts'],
     ['stop-late-view', 'late raw Terminal recovery', 'apps/desktop/test/session-recovery-lost-receipt.test.tsx'],
     ['unchecked-hosted-result', 'Hosted rejects extra authority', 'packages/core/test/terminal-recovery.test.ts'],
+    ['inspect-continues', 'checks a pinned original', 'apps/desktop/test/terminal-recovery-consumer.test.ts'],
+    ['hide-replacement', 'actual Pane automatic daemon-restart', 'apps/desktop/test/session-recovery-lost-receipt.test.tsx'],
     ['automatic-continuation', 'actual Pane automatic daemon-restart', 'apps/desktop/test/session-recovery-lost-receipt.test.tsx']
   ]) { await tests(mutation + '-red', mutation, pattern, file); await tests(mutation + '-restored', null, pattern, file) }
   const nativeReceipt = join(evidence, 'native.json')

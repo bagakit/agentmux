@@ -22,3 +22,17 @@ it('[terminal recovery] actual Desktop recovery passes the original control and 
   expect(await controller.performRecovery(old, {}, run.workspacePath, 'manual-op', { trigger: 'manual' })).toMatchObject({ kind: 'terminal-pending', recovery: { operationId: 'canonical-op' } })
   expect(recoverTerminal.mock.calls[1]![0]).toMatchObject({ operationId: 'manual-op', action: 'continue' })
 })
+
+it('[terminal recovery] actual Desktop recovery checks a pinned original without continuation and distinguishes reattachment', async () => {
+  const original = { ...run, runId: old.runId }
+  const recoverTerminal = vi.fn(async () => ({ kind: 'reattachable', expectedRun: old.run, runtimeId: 'runtime', operationId: 'inspect-op', run: original }))
+  const controller = Object.create(RuntimeController.prototype) as any
+  controller.connectedClient = async () => ({ recoverTerminal, terminalCreationRuntimeIdentity: () => ({ runtimeId: 'other-runtime' }) })
+  controller.sessionByTarget = async () => ({ id: old.runId, kind: 'terminal', control: old })
+  const result = await controller.performRecovery(old, {}, run.workspacePath, 'inspect-op', {
+    trigger: 'manual', terminal: { action: 'inspect', runtimeId: 'runtime' }
+  })
+  expect(recoverTerminal).toHaveBeenCalledWith({ expectedRun: old.run, workspacePath: run.workspacePath,
+    runtimeId: 'runtime', operationId: 'inspect-op', action: 'inspect' })
+  expect(result.kind).toBe('terminal-reattached')
+})

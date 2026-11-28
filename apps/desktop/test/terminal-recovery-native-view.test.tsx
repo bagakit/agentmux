@@ -58,8 +58,8 @@ it('[terminal recovery Native restore] a fresh UI and Core process restore the s
   await core.connect()
   try {
     const controller = Object.create(RuntimeController.prototype) as any
-    controller.connectedClient = async () => core; controller.hosts = new Map([['local', { client: core }]])
-    const create = vi.spyOn(core, 'createPreparedTerminal'), stop = vi.spyOn(api.sessions, 'stop')
+    controller.connectedClient = async () => core; controller.hosts = new Map([['local', { client: core, config: { id: 'local', kind: 'local', label: 'Private' } }]])
+    const create = vi.spyOn(core as any, 'startPreparedTerminalNative'), stop = vi.spyOn(api.sessions, 'stop')
     vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'repository', icon: null })
     vi.spyOn(api.connections, 'call').mockResolvedValue({ bindings: [] } as never)
     vi.spyOn(api.sessions, 'recover').mockImplementation((control, cwd, operationId, request) => controller.performRecovery(control, config, cwd, operationId, request))
@@ -73,6 +73,8 @@ it('[terminal recovery Native restore] a fresh UI and Core process restore the s
     expect(Object.values(currentTab.regions).some(region => 'sessionId' in region && region.sessionId === native.runId)).toBe(true)
     await act(async () => dom.render(<WorkspaceWorkbench workspaceId="workspace" />))
     expect(dom.container.querySelector('[data-canonical-terminal]')).not.toBeNull()
+    expect(dom.container.querySelector('.terminal-recovery-notice')?.textContent).toContain('New shell opened')
+    expect(dom.container.querySelector('.terminal-recovery-notice')?.textContent).toContain(input.expectedRun.runId)
     await writeFile(join(root, 'workbench-restored.json'), JSON.stringify({ processId: process.pid, expectedRun: input.expectedRun, run: recovered!.control.run,
       tabs: after.tabs, layouts: after.layouts, originalTabId: oldTab.id, sameRegionIds: true, newStartCalls: create.mock.calls.length, stopCalls: stop.mock.calls.length }))
   } finally { await core.dispose() }
