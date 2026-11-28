@@ -1,4 +1,5 @@
 import { autoUpdate, computePosition, flip, offset, shift, size, type Placement } from '@floating-ui/dom'
+import { getModalOverlayContainer } from '@agentmux/client-ui/components/Modal'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type FocusEvent, type ReactNode, type RefObject } from 'react'
 import { markWindowOverlayDismissal, WindowOverlayPortal } from './WindowOverlayHost'
 
@@ -114,7 +115,7 @@ export function useWorkbenchNameTooltip(name: string, detail: ReactNode, suppres
   const focus = (event: FocusEvent<Element>) => { if ((event.target as Element).matches(':focus-visible')) showFor(event.currentTarget) }
   return { showFor, hide, cancelHover, props: { onMouseEnter: show, onMouseLeave: hide, onFocus: focus, onPointerDown: cancelHover,
     onBlur: hide, 'aria-describedby': visible ? id : undefined },
-    content: visible ? <WindowOverlayPortal layer="tooltip"><div ref={surface} id={id} role="tooltip" tabIndex={0} className="workbench-tab-name-tooltip" style={pointerPassThrough && !overflowing ? { pointerEvents: 'none' } : undefined} onMouseEnter={keepOpen} onMouseLeave={hide} onFocus={keepOpen} onBlur={hide}>
+    content: visible ? <WindowOverlayPortal layer="tooltip" container={anchor && getModalOverlayContainer(anchor)}><div ref={surface} id={id} role="tooltip" tabIndex={0} className="workbench-tab-name-tooltip" style={pointerPassThrough && !overflowing ? { pointerEvents: 'none' } : undefined} onMouseEnter={keepOpen} onMouseLeave={hide} onFocus={keepOpen} onBlur={hide}>
       <strong>{name}</strong>{detail ? <span>{detail}</span> : null}
     </div></WindowOverlayPortal> : null }
 }

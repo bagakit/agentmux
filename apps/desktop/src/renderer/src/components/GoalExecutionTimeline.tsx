@@ -1,4 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { ModalContent, ModalPortal, ModalRoot, Title as ModalTitle } from '@agentmux/client-ui/components/Modal'
@@ -9,7 +10,9 @@ import type { GoalPlanReviewer } from '@agentmux/demand/goal-plan'
 import type { DemandRecord } from '../lib/global-demand-board'
 import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { api } from '../lib/api'
+import { moveReadingHost } from '../lib/move-reading-host'
 import { timePosition, type TimeWindow } from '../lib/timeline-scale'
+import { useWorkbenchDocument } from '../lib/workbench-document'
 import type { GoalPlanNodeView, GoalPlanReadingTarget, GoalPlanReveal } from './GoalPlanGraph'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { markWindowOverlayDismissal, wasWindowOverlayDismissed } from './WindowOverlayHost'
@@ -58,17 +61,14 @@ const approvalDelivery: Record<ApprovalObservation['delivery'], string> = {
   'native-rpc-written': 'Response written to Provider RPC'
 }
 
-function OriginalApproval({ approval, reading, onReading }: {
-  approval: ApprovalObservation
-  reading: ApprovalReading
-  onReading: (value: ApprovalReading) => void
-}) {
+function OriginalApproval({ approval }: { approval: ApprovalObservation }) {
+  const [reading, setReading] = useState<ApprovalReading>('idle')
   const originalReading = useRef<HTMLDListElement>(null)
   const { attribution, operationId, requestId } = approval, { inputKey } = attribution
   const loaded = typeof reading === 'object' ? reading : undefined
   useLayoutEffect(() => { if (loaded) originalReading.current?.focus() }, [loaded])
   async function read() {
-    onReading('loading')
+    setReading('loading')
     try {
       const receipt = await api.sessions.inspectInteraction({ kind: 'agent', hostId: 'local', agentSessionId: inputKey.agentSessionId, run: inputKey.expectedRun }, operationId)
       const original = receipt?.goalApproval
@@ -77,11 +77,11 @@ function OriginalApproval({ approval, reading, onReading }: {
           original.inputKey.agentSessionId !== inputKey.agentSessionId || original.inputKey.submissionId !== inputKey.submissionId ||
           original.inputKey.attemptId !== inputKey.attemptId || original.inputKey.expectedRun.runId !== inputKey.expectedRun.runId ||
           original.at !== attribution.at || original.actor.kind !== attribution.actor.kind || original.actor.id !== attribution.actor.id) {
-        onReading('unavailable')
+        setReading('unavailable')
         return
       }
-      onReading({ delivery: receipt.delivery, nativeCompleted: Boolean(receipt.nativeCompleted) })
-    } catch { onReading('unavailable') }
+      setReading({ delivery: receipt.delivery, nativeCompleted: Boolean(receipt.nativeCompleted) })
+    } catch { setReading('unavailable') }
   }
   return <>
     <dl ref={originalReading} tabIndex={loaded ? -1 : undefined} aria-label={loaded ? 'Original permission receipt' : undefined}>
@@ -335,6 +335,13 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   onSelect: (selection: GoalPlanReveal) => void
   onOpenRecord: (target: GoalTimelineOriginal, restoreFocus: () => void) => boolean
 }) {
+  const document = useWorkbenchDocument()
+  const host = useMemo(() => {
+    const element = document.createElement('div')
+    element.style.display = 'contents'
+    return element
+  }, [document])
+  const inlineSlot = useRef<HTMLDivElement>(null), fullscreenSlot = useRef<HTMLDivElement>(null)
   const timeline = useRef<HTMLElement>(null), detail = useRef<HTMLHeadingElement>(null)
   const fullscreenButton = useRef<HTMLButtonElement>(null), exitButton = useRef<HTMLButtonElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -342,7 +349,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const restoreFullscreenFocus = useRef(true)
   const detailsId = useId()
   const [openEvent, setOpenEvent] = useState<OpenEvent | null>(null)
-  const [approvalReading, setApprovalReading] = useState<{ intent: OpenEvent; reading: ApprovalReading } | null>(null)
   const [sourceUnavailable, setSourceUnavailable] = useState(false)
   const [zoom, setZoom] = useState(0)
   const [fullscreen, setFullscreen] = useState(false)
@@ -356,10 +362,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     element.scrollLeft = reading.center * width - viewport / 2
     element.scrollTop = reading.top
   }, [])
-  const attachScroller = useCallback((element: HTMLDivElement | null) => {
-    scroller.current = element
-    if (element) restoreScroll()
-  }, [restoreScroll])
+  const mountInline = useCallback((slot: HTMLDivElement | null) => {
+    inlineSlot.current = slot
+    if (slot) slot.append(host)
+  }, [host])
+  useLayoutEffect(() => () => host.remove(), [host])
   const observePlot = useCallback((element: HTMLDivElement | null) => {
     if (!element) return
     const observer = new ResizeObserver(([entry]) => {
@@ -372,9 +379,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   useLayoutEffect(() => {
     if (openEvent) {
       detail.current?.focus()
-      if (fullscreen && scroller.current && openEvent.trigger.isConnected) keepTimelinePointVisible(scroller.current, openEvent.trigger)
+      if (scroller.current && fullscreenSlot.current?.contains(scroller.current) && openEvent.trigger.isConnected) {
+        keepTimelinePointVisible(scroller.current, openEvent.trigger)
+      }
     }
-  }, [openEvent, fullscreen])
+  }, [openEvent])
 
   function rememberScroll() {
     const element = scroller.current
@@ -391,6 +400,11 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   function changeFullscreen(next: boolean, returnFocus = true) {
     rememberScroll()
     if (next) setInlineHeight(timeline.current?.offsetHeight ?? 0)
+    else if (inlineSlot.current && host.parentElement === fullscreenSlot.current) {
+      // The original selection still belongs to the mounted modal at this point.
+      moveReadingHost(host, inlineSlot.current)
+      restoreScroll()
+    }
     restoreFullscreenFocus.current = returnFocus
     setFullscreen(next)
   }
@@ -398,14 +412,16 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     if (fullscreen) changeFullscreen(false, false)
     onSelect(selection)
   }
-  function present(content: ReactNode) {
+  function present(body: ReactNode, variant?: 'empty' | 'receipts', emptyRow?: Row) {
     return <ModalRoot open={fullscreen} onOpenChange={changeFullscreen}>
-      {fullscreen ? <>
-        <div style={{ height: inlineHeight }} aria-hidden="true" />
+      <div className="goal-execution-time__dock" data-fullscreen={fullscreen || undefined} ref={mountInline}
+        style={fullscreen ? { height: inlineHeight } : undefined} />
+      {fullscreen ?
         <ModalPortal>
-          <ModalContent className="goal-timeline-fullscreen" aria-describedby={undefined}
+          <ModalContent ref={fullscreenSlot} className="goal-timeline-fullscreen" aria-describedby={undefined}
             onOpenAutoFocus={event => {
               event.preventDefault()
+              if (fullscreenSlot.current) moveReadingHost(host, fullscreenSlot.current)
               restoreScroll()
               const focus = openEvent ? detail.current : exitButton.current
               focus?.focus({ preventScroll: true })
@@ -421,10 +437,16 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
               if (openEvent) { event.preventDefault(); closeEvent() }
             }}>
             <ModalTitle className="goals-visually-hidden">Execution timeline for {demand.title}</ModalTitle>
-            {content}
           </ModalContent>
         </ModalPortal>
-      </> : content}
+        : null}
+      {createPortal(<section ref={timeline} tabIndex={-1}
+        className={variant ? `goal-execution-time goal-execution-time--${variant}` : 'goal-execution-time'}
+        aria-label="Execution timeline" data-goal-execution-time data-goal-time-row={emptyRow?.id}
+        data-goal-time-row-key={emptyRow ? timelineRowKey(emptyRow) : undefined}>
+        {body}
+        {eventDetail}
+      </section>, host)}
     </ModalRoot>
   }
 
@@ -454,7 +476,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       open={openEvent !== null && timelineRowKey(openEvent.row) === timelineRowKey(row) && openEvent.event.id === event.id}
       onOpen={trigger => {
         setSourceUnavailable(false)
-        setApprovalReading(null)
         setOpenEvent({ row, event, trigger })
       }} />
   }
@@ -469,7 +490,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   function closeEvent() {
     if (openEvent) restoreEvent(openEvent)
     setOpenEvent(null)
-    setApprovalReading(null)
   }
   const recorded = useMemo(() => goalExecutionRows(demand), [demand.id, demand.alignment, demand.plan, demand.delegations, demand.dispatches, demand.patrols, demand.responsibility, demand.approvalObservations])
   const wholeGoal = nodes.find(item => item.wholeGoal)
@@ -501,7 +521,6 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         return
       } else if (fullscreen) changeFullscreen(false, false)
       setOpenEvent(null)
-      setApprovalReading(null)
     }
     return <section className="goal-execution-time__detail" id={detailsId} aria-labelledby={detailsId + '-title'} onKeyDown={e => {
       if (e.key === 'Escape' && !e.nativeEvent.isComposing && !e.defaultPrevented && !wasWindowOverlayDismissed(e.nativeEvent)) {
@@ -519,11 +538,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         {reading.reference ? <div><dt>Reference</dt><dd><code>{reading.reference}</code></dd></div> : null}</dl>
       {reading.note ? <p>{reading.note}</p> : null}
       {!currentEvent || sourceUnavailable ? <p className="goals-service" role="status">The original event source is unavailable.</p> : null}
-      {currentEvent?.approval ? <OriginalApproval key={currentEvent.id} approval={currentEvent.approval}
-        reading={approvalReading?.intent === openEvent ? approvalReading.reading : 'idle'} onReading={reading => {
-          // Completion belongs to the read opened by this event intent, even after changing its presentation.
-          setApprovalReading(current => reading === 'loading' || current?.intent === openEvent ? { intent: openEvent, reading } : current)
-        }} />
+      {currentEvent?.approval ? <OriginalApproval key={currentEvent.approval.operationId} approval={currentEvent.approval} />
         : currentEvent && (target || original) ? <Button type="button" onClick={openOriginal}>
         {reading.original?.kind === 'confirmation' ? 'Open original proposal' : reading.original ? 'Open original record'
           : event.reviewOperationId ? 'Open original review' : target?.attemptId ? 'Open original attempt' : target ? 'Open Ticket' : 'Open original record'}
@@ -534,7 +549,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   if (onlyRow?.target && !onlyRow.events.length && !onlyRow.active && !onlyRow.planned) {
     const { target } = onlyRow
     const active = selected?.nodeId === target.nodeId && selected.attemptId === target.attemptId && selected.wholeGoal === target.wholeGoal
-    return present(<section ref={timeline} tabIndex={-1} className="goal-execution-time goal-execution-time--empty" aria-label="Execution timeline" data-goal-execution-time data-goal-time-row={onlyRow.id} data-goal-time-row-key={timelineRowKey(onlyRow)}>
+    return present(<>
       {fullscreen ? <header className="goal-execution-time__header">
         {timelineHeading()}
         {toolbar(false)}
@@ -543,8 +558,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         <span>No times recorded</span>
         <button type="button" data-goal-time-open aria-label={`Read ${onlyRow.title}`} aria-pressed={active} onClick={event => readTarget({ target, trigger: event.currentTarget })}>View task</button>
       </div>
-      {eventDetail}
-    </section>)
+    </>, 'empty', onlyRow)
   }
   const byId = new Map(nodes.map(item => [item.node.id, item]))
   let start = Infinity, end = -Infinity
@@ -563,7 +577,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
     )
   )
   if (receiptOnly) {
-    return present(<section ref={timeline} tabIndex={-1} className="goal-execution-time goal-execution-time--receipts" aria-label="Execution timeline" data-goal-execution-time>
+    return present(<>
       <header className="goal-execution-time__header">
         {timelineHeading()}
         {hasParticipant ? <span className="goal-execution-time__participation-key">User or device</span> : null}
@@ -576,8 +590,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
           <ul className="goal-execution-time__receipts">{row.events.map(event => <li key={event.id} data-goal-time-kind={event.kind ?? 'receipt'} data-goal-time-participant={event.participant}>{eventButton(row, event)}</li>)}</ul>
         </div>)}
       </div>
-      {eventDetail}
-    </section>)
+    </>, 'receipts')
   }
   const window = { start, end }
   const scale = TIME_ZOOM_LEVELS[zoom]!
@@ -587,7 +600,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
   const measuredWidth = plotWidth || 260 * scale
   const ticks = hasTimes ? goalTimelineTicks(window, scale, measuredWidth, tickFormat) : []
   const offset = (at: number) => timePosition(at, window)
-  return present(<section ref={timeline} tabIndex={-1} className="goal-execution-time" aria-label="Execution timeline" data-goal-execution-time>
+  return present(<>
     <header className="goal-execution-time__header">
       {timelineHeading(hasTimes ? span : 0)}
       {hasObserved || hasPlanned || hasParticipant ? <div className="goal-execution-time__legend">
@@ -598,7 +611,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
       {fullscreen || hasTimes ? toolbar(hasTimes && span >= 1000) : null}
     </header>
     {demand.approvalObservationIssue ? <p className="goals-service" role="status">{demand.approvalObservationIssue}</p> : null}
-    <div ref={attachScroller} className="goal-execution-time__scroll" tabIndex={0} role="region" aria-label="Timeline tracks">
+    <div ref={scroller} className="goal-execution-time__scroll" tabIndex={0} role="region" aria-label="Timeline tracks">
       <div className="goal-execution-time__rows" data-timed={hasTimes || undefined} style={{ '--goal-time-zoom': scale } as CSSProperties}>
       {hasTimes ? <TimelineGrid window={window} ticks={ticks} className="goal-execution-time__grid" /> : null}
       <div className="goal-execution-time__row goal-execution-time__axis">
@@ -632,10 +645,7 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         const tag = previous && !last?.kind && !last?.participant ? null : inlineMilestoneTag(points, Boolean(activity || row.planned))
         const title = [`Read ${row.title}`, state, attempt, activityDetails].filter(Boolean).join(' · ')
         function selectRow(trigger: HTMLButtonElement) {
-          if (!target) return
-          const key = timelineRowKey(row)
-          const restoreFocus = fullscreen ? () => timeline.current?.querySelector<HTMLElement>(`[data-goal-time-row-key="${CSS.escape(key)}"] [data-goal-time-open]`)?.focus() : undefined
-          readTarget({ target, trigger, ...(restoreFocus ? { restoreFocus } : {}) })
+          if (target) readTarget({ target, trigger })
         }
         return <div className={`goal-execution-time__row${target ? ' goal-execution-time__row--action' : ''}`} key={timelineRowKey(row)}
           data-goal-time-row={row.id} data-goal-time-row-key={timelineRowKey(row)} data-selected={active || undefined} data-previous={previous || undefined} tabIndex={-1}>
@@ -664,6 +674,5 @@ export function GoalExecutionTimeline({ demand, nodes, selected, onSelect, onOpe
         </div>
       })}
     </div></div>
-    {eventDetail}
-  </section>)
+  </>)
 }

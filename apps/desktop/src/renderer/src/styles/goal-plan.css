@@ -234,7 +234,10 @@
 }
 .goal-plan__reader-dock .goal-plan__reading .goal-plan__reading-header { margin-block-end: var(--sp-3); }
 .goal-plan__reading .goal-plan__reading-header h3 { font-size: var(--fs-title); line-height: 1.4; }
-.goal-plan__stage > .goal-execution-time { margin-block-start: var(--sp-4); padding-block-start: var(--sp-2); border-block-start: 1px solid var(--line-soft); }
+.goal-execution-time__dock:not([data-fullscreen]) { display: contents; }
+.goal-plan__stage > .goal-execution-time__dock[data-fullscreen],
+.goal-plan__stage > .goal-execution-time__dock .goal-execution-time { margin-block-start: var(--sp-4); }
+.goal-plan__stage > .goal-execution-time__dock .goal-execution-time { padding-block-start: var(--sp-2); border-block-start: 1px solid var(--line-soft); }
 .goal-plan__assignments { min-width: 0; padding: var(--sp-2); border-radius: var(--radius); background: var(--surface-0); }
 .goal-plan__assignments nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: var(--sp-2); }
 .goal-plan__assignments button { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--sp-1) var(--sp-2); min-width: 0; padding: var(--sp-2); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
