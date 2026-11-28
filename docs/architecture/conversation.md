@@ -337,7 +337,7 @@ Core Reader 为每个 view 保留一份位置索引（[conversation-reader.ts](.
 - 已读正文离屏、隐藏或收起后保留节点；只有内容改变或离开 Core 窗口时才随所属组件释放。隐藏与换 document 解除相应的观察，旧回调不能更新新的阅读位置。
 - Sequence 仍遍历完整的已载序列，所以这是有界窗口内的渐进首次挂载，不是固定 DOM 数量的完整虚拟列表。
 
-局部查找由 [`ReadingFind`](../../packages/client-ui/src/components/ReadingFind.tsx) 持有，范围是一个工作面已载入的可读正文，内容与滚动仍归原宿主；Desktop 的 Activity 与 Markdown 预览各自挂载它。尚未挂载的重正文经 [`ReadingFindBodies`](../../packages/client-ui/src/lib/reading-find-body.ts) 登记自己的 `reading` 文本投影与 `reveal` 回调，查找读取这份投影；移到其中的命中时，由同一回调挂载正文，再在原视口内定位。查找不读取历史或资源，也不扩大 Core 窗口。
+局部查找由 [`ReadingFind`](../../packages/client-ui/src/components/ReadingFind.tsx) 持有，范围是一个工作面已载入的可读正文，内容与滚动仍归原宿主；Desktop 的 Activity 与 Markdown 预览各自挂载它。尚未挂载的重正文经 [`ReadingFindBodies`](../../packages/client-ui/src/lib/reading-find-body.ts) 登记自己的 `reading` 文本投影与 `reveal` 回调，查找读取这份投影；移到其中的命中时，由同一回调挂载正文，再在原视口内定位。局部查找不读取历史或资源，也不扩大 Core 窗口。Desktop 对话的明确继续动作沿 [公开搜索](../../packages/core/src/search-reader.ts) 传入原 Host、Session、查找词和返回的游标；选中结果以原来源和记录 ID 打开对话阅读器，主阅读面继续保留。
 
 [`ConversationReadingRuler`](../../apps/desktop/src/renderer/src/components/ConversationReadingRuler.tsx) 独立持有可见区状态，IntersectionObserver 的更新只重绘标尺；被观察的节点同时作为 [`conversationReadingAnchor`](../../packages/client-ui/src/lib/conversation-reading-anchor.ts) 的候选，wheel／scroll 优先测量可见节点，不逐条测量历史前缀。观察尚未建立或候选失效时，仍可从当前实际 DOM 取得锚点。性能与选区、返程的验证责任见[测试策略](../testing/strategy.md#任务验收与假绿防护)；源码机制不代表用户现场的测量结果。
 
