@@ -3,7 +3,7 @@ import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { connectionLinkUrl, CONNECTION_METADATA_PATH, CONNECTION_ROUTE_HEADER, type ConnectionOffer } from '@agentmux/relay/offer'
-import { generateKeyPair } from '@agentmux/relay/e2ee'
+import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
 import { fixture } from './conversation-fixture'
 import { mobileAssetNamespace } from '@agentmux/core/mobile-web-codec'
 const ports = vi.hoisted(() => ({ connect: vi.fn(), roots: [] as Root[], pair: null as ReturnType<typeof generateKeyPair> | null }))
@@ -92,7 +92,8 @@ it.each(['CONTROL_UNAVAILABLE', 'CONTROL_TIMEOUT'])('verified pin retries origin
   expect(ports.connect.mock.calls.map(([input]) => input.offer)).toEqual([original, original])
   expect(ports.connect.mock.calls.every(([input]) => input.keyPair === key), 'The same original admitted device key survives transport retry').toBe(true)
   const { getDeviceWorkface } = await import('../src/recovery/device-workface')
-  await wait(() => expect(getDeviceWorkface().snapshot().record.host).toEqual({ origin: location.origin, hostId: original.serverId }))
+  await wait(() => expect(getDeviceWorkface().snapshot().record.host).toEqual({ origin: location.origin, hostId: original.serverId,
+    runtimeId: 'original-runtime', devicePublicKeyB64: exportPublicKey(key!.publicKey) }))
   expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled()
 })
 

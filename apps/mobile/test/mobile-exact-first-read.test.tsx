@@ -9,6 +9,8 @@ import { getDeviceWorkface, emptyDeviceWorkface } from '../src/recovery/device-w
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { createLocalDrafts } from '../src/conversation/local-drafts'
+import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
+import type { ConnectionOffer } from '@agentmux/relay/offer'
 
 const ports = vi.hoisted(() => ({ pair: null as { publicKey: Uint8Array; secretKey: Uint8Array } | null,
   roots: [] as Root[], clients: [] as AgentMuxHostedClient[] }))
@@ -18,6 +20,8 @@ vi.mock('@agentmux/core/relay-hosted', async original => {
   const module = await original<typeof import('@agentmux/core/relay-hosted')>()
   return { ...module, connectRelayHostedClient: async (...args: Parameters<typeof module.connectRelayHostedClient>) => {
     const client = await module.connectRelayHostedClient(...args); ports.clients.push(client); return client
+  }, openRelayHostedWorkface: async (...args: Parameters<typeof module.openRelayHostedWorkface>) => {
+    const opened = await module.openRelayHostedWorkface(...args); ports.clients.push(opened.client); return opened
   } }
 })
 // Only device-key storage is a controlled leaf. Root, SDK, encrypted Relay,
@@ -62,6 +66,81 @@ afterEach(async () => {
 async function wait(check: () => void) {
   await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 10000, interval: 20 })
 }
+
+async function mountConnection(offer?: ConnectionOffer) {
+  const { MobileConnectionRoot } = await import('../src/connection/MobileConnectionRoot')
+  const { createBrowserPlatform } = await import('../src/platform/browser')
+  const { createRoot } = await import('react-dom/client')
+  const root = createRoot(document.getElementById('root')!)
+  await act(async () => root.render(<MobileConnectionRoot native={false} platform={createBrowserPlatform()} {...(offer ? { offer } : {})} />))
+  return async () => {
+    await act(async () => root.unmount())
+    ports.roots.splice(ports.roots.indexOf(root), 1)
+  }
+}
+
+it('a paired mobile cold open uses the saved backup after the primary loses its listening route', async () => {
+  const f = await actualRelayOwner()
+  const { keyPair, offer: original } = f.options
+  ports.pair = keyPair
+  const alternate = { ...original.relay, endpoint: original.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:') }
+  const offer = { ...original, alternateRelays: [alternate] }
+  const owner = getDeviceWorkface(), draft = [JSON.stringify(['draft', 'caller']), 'Original cold-open draft'] as [string, string]
+  await owner.replaceBackup({ ...emptyDeviceWorkface(), selectedSessionId: 'caller',
+    conversation: { version: 1, drafts: [draft], attempts: [], responses: [] } })
+  const recordId = owner.recordIdentity()
+  f.cleanup(async () => { await act(async () => { for (const root of ports.roots.splice(0)) root.unmount() }) })
+  const paired = await mountConnection(offer)
+  const { owner: { runtimeId } } = await f.local.call('runtime.owner.identity', {})
+  await wait(() => expect(owner.snapshotIdentity().host).toEqual({ origin: location.origin, hostId: offer.serverId,
+    runtimeId, devicePublicKeyB64: exportPublicKey(keyPair.publicKey) }))
+  expect(f.requests.filter(row => row.frame.method === 'device.hello')).toHaveLength(1)
+  await paired()
+
+  const failed = new Set<string>(), Socket = WebSocket
+  vi.stubGlobal('WebSocket', class extends Socket {
+    constructor(address: string) {
+      const url = new URL(address), carrier = url.host
+      failed.add(carrier)
+      if (carrier === original.relay.endpoint) url.pathname = '/private-primary-unavailable'
+      url.host = original.relay.endpoint
+      super(url)
+    }
+  })
+  const before = f.requests.length
+  await mountConnection()
+  await wait(() => expect(failed, 'The mobile root must try the original saved standby').toContain(alternate.endpoint))
+  await wait(() => expect(ports.clients[1]?.sessionObservation().state).toBe('ready'))
+  const resumed = ports.clients[1]!
+  expect([...failed]).toEqual([original.relay.endpoint, alternate.endpoint])
+  expect(resumed.runtimeOwnerIdentity()?.runtimeId).toBe(runtimeId)
+  expect((await resumed.readAgentSession('caller'))?.run.runId).toBe('run-caller')
+  await wait(() => expect(document.querySelector('[contenteditable="true"]')?.textContent).toBe(draft[1]))
+  expect(owner.recordIdentity()).toBe(recordId)
+  expect(owner.snapshot().record.conversation.drafts).toContainEqual(draft)
+  expect(localStorage.getItem('agentmux.connection-offer.v2')).toBe(JSON.stringify(offer))
+  expect(f.requests.slice(before).map(row => row.frame.method)).toContain('runtime.events')
+  expect(f.requests.slice(before).some(row => row.frame.method === 'device.hello')).toBe(false)
+  expect(f.rawInput).not.toHaveBeenCalled()
+})
+
+it('the mobile cold entry keeps the original device when its stored credential differs', async () => {
+  const f = await actualRelayOwner()
+  const original = f.options.offer
+  const record = getDeviceWorkface()
+  const { owner: { runtimeId } } = await f.local.call('runtime.owner.identity', {})
+  await record.replaceBackup({ ...emptyDeviceWorkface(), host: { origin: location.origin, hostId: original.serverId,
+    runtimeId, devicePublicKeyB64: exportPublicKey(f.options.keyPair.publicKey) } })
+  localStorage.setItem('agentmux.connection-offer.v2', JSON.stringify(original))
+  ports.pair = generateKeyPair()
+  const before = f.handshakes()
+  const unmount = await mountConnection()
+  try {
+    await wait(() => expect(document.body.textContent).toContain('原连接密钥无法确认'))
+    expect(f.handshakes()).toBe(before)
+    expect(ports.clients).toHaveLength(0)
+  } finally { await unmount() }
+})
 
 it('actual main reads its original conversation and editable draft before the complete Host directory', async () => {
   const f = await actualRelayOwner(), entered = held(), release = held()

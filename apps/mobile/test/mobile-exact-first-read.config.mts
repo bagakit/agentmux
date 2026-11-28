@@ -10,7 +10,8 @@ const root = resolve(import.meta.dirname, '../../..'), trace = process.env.MOBIL
 const graph = process.env.MOBILE_EXACT_GRAPH
 const mutant = process.env.MOBILE_EXACT_MUTANT
 const variants: Record<string, { file: string; before: string; after: string; test: string }> = {
-  'wait-whole-directory': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: "sessions: 'summary', waitForReady: false", after: "sessions: 'summary', waitForReady: true", test: '^actual main reads' },
+  'wait-whole-directory': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'waitForReady: false', after: 'waitForReady: true', test: '^actual main reads' },
+  'ignore-saved-mobile-standby': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: 'if (reopenSavedWorkface) {', after: 'if (false) {', test: '^a paired mobile cold open' },
   'directory-closes-conversation': { file: 'apps/mobile/src/connection/MobileConnectionRoot.tsx', before: '        release = value.onEvent(event => {',
     after: "        release = value.onEvent(event => {\n          if (event.type === 'session-observation-state' && event.observation.state === 'unavailable') { observation = { state: 'disconnected', message: 'Directory failed' }; publish(); return }", test: '^actual main reads' },
   'focus-misses-empty-ready': { file: 'apps/mobile/src/navigation/MobileSpatialNavigation.tsx', before: "if (event.type === 'session-observation-state') {", after: "if (event.type === 'session-observation-state') return\n      if (false) {", test: '^the original Focus' },
