@@ -18,6 +18,9 @@ import * as appStore from '../src/renderer/src/store'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchNavigationCatalog, workbenchSessionCatalog } from '../src/renderer/src/lib/workbench-navigation-catalog'
+import { createCollaborationSessionSelector } from '../src/renderer/src/lib/collaboration-map-presentation'
+import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
+import { reduceAgentMembershipSnapshot } from '../src/renderer/src/lib/session-state'
 import { readFocusAgentPresentation } from '../src/renderer/src/lib/desktop-presentation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -282,17 +285,101 @@ it('reports a retained card clipped by its original Focus workface as hidden', a
  expect(readFocusAgentPresentation(useAppStore.getState().focusAgentReveal)).toMatchObject({ presentationSessionId: 'retained', state: 'hidden' })
  expect(useAppStore.getState().sessions.some(session => session.id === 'retained')).toBe(false)
 })
+it.each([1, 256])('checks only the replaced map Session among %i unrelated Agents', count => {
+ const changed = working('changed')
+ let reads = 0
+ const sessions = new Proxy([...Array.from({ length: count }, (_, index) => working('peer-' + index)), changed], {
+  get(target, key, receiver) {
+   if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+   return Reflect.get(target, key, receiver)
+  }
+ })
+ const select = createCollaborationSessionSelector()
+ expect(select(sessions)).toBe(sessions)
+ const output = { ...changed, latestOutputBytes: 1 }
+ const next = replaceSessionPresentation(sessions, changed, output)
+ expect(reads).toBeGreaterThan(count)
+ reads = 0
+ expect(select(next)).toBe(sessions)
+ expect(reads).toBe(1)
+ const current = replaceSessionPresentation(next, output, { ...output, latestOutputBytes: 2, processState: 'exited' })
+ expect(select(current)).toBe(current)
+ const last = current[count]!
+ const renamed = replaceSessionPresentation(current, last, { ...last, label: 'Retained Agent renamed' })
+ expect(select(renamed)).toBe(renamed)
+})
+it('retains original map metadata across cloned byte cursors without borrowing another Host or Run', () => {
+ const local = working('original')
+ const peer = { ...working('remote-alias'), hostId: 'remote', control: { ...local.control, hostId: 'remote' } }
+ const state = { ...useAppStore.getState(), sessions: [local, peer] }
+ const changed = structuredClone([local, peer])
+ changed[0]!.latestOutputBytes = 19
+ changed[1]!.latestOutputBytes = 37
+ const next = reduceAgentMembershipSnapshot(state, { sessions: changed, recoveryCandidates: [] })
+ expect(next.sessions).toEqual(changed)
+ expect(next.sessions[0]!.control).toBe(local.control)
+ expect(next.sessions[1]!.control).toBe(peer.control)
+ const select = createCollaborationSessionSelector()
+ expect(select(state.sessions)).toBe(state.sessions)
+ expect(select(next.sessions)).toBe(state.sessions)
+ const replacement = structuredClone(changed)
+ replacement[0]!.latestOutputBytes++
+ replacement[1]!.latestOutputBytes = 1
+ replacement[1] = { ...replacement[1]!, control: { ...peer.control, run: { runId: 'new-remote-run' } } }
+ const current = reduceAgentMembershipSnapshot(next, { sessions: replacement, recoveryCandidates: [] })
+ expect(current.sessions).toEqual(replacement)
+ expect(current.sessions[0]!.control).toBe(local.control)
+ expect(select(current.sessions)).toBe(current.sessions)
+})
 it('keeps a hidden Focus reader stable when unrelated Session snapshots change', async () => {
  const render = vi.fn()
+ const target = { ...working('target'), label: 'Target task' }
+ const terminal = { kind: 'terminal' as const, id: 'raw', providerId: null, hostId: 'local', workspacePath: workspace.path,
+  label: 'Terminal', createdAt: 1, updatedAt: 1, latestOutputBytes: 0, processState: 'running' as const,
+  status: { state: 'running' as const, source: 'run-process' as const, observedAt: 1 },
+  control: { kind: 'terminal' as const, hostId: 'local', runId: 'raw', run: { runId: 'raw' } } }
+ const terminalRecovery = { kind: 'pending' as const, operationId: 'raw-recovery' }
+ // No saved Regions to resume. Resync the live membership through the original Store.
+ useAppStore.setState({ tabs: {}, layouts: {}, sessions: [working('original'), target, { ...terminal, terminalRecovery }], agentNames: { original: 'Original task' } })
+ const reads = vi.spyOn(api.sessions, 'snapshot')
+ vi.spyOn(api.sessions, 'nameMetadata').mockResolvedValue({ sessionNameMetadata: [] })
+ const binding = vi.spyOn(api.sessions, 'syncRuntimeBindings').mockResolvedValue([])
  await dom.render(<Profiler id="original-focus" onRender={render}><GlobalFocusSurface /></Profiler>)
  await query('Target task')
  expect(card('original')).toBeNull()
  await act(async () => useAppStore.getState().revealFocusAgent({ hostId: 'local', agentSessionId: 'target' }))
  await act(async () => useAppStore.getState().setFocusView('map'))
+ const mapCard = () => document.querySelector('.collaboration-map[data-desktop-focus-view="map"] .focus-context[data-session-id="target"]')
+ await settleCollaborationCanvas(() => expect(mapCard()?.textContent).toContain('Target task'))
  render.mockClear()
- await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'original' ? { ...session, latestOutputBytes: session.latestOutputBytes + 1 } : session) })))
+ const publish = async (sessions: typeof initial.sessions) => {
+  const expected = binding.mock.calls.length + 1
+  reads.mockResolvedValueOnce({ sessions: structuredClone(sessions), recoveryCandidates: [] })
+  await act(async () => {
+   useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: { type: 'connection-state', state: 'restored',
+    observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' }, evidence: { source: 'run-process', observedAt: expected } } })
+   await vi.waitFor(() => expect(binding).toHaveBeenCalledTimes(expected))
+  })
+  expect(reads).toHaveBeenLastCalledWith('local')
+  expect(useAppStore.getState().sessions[2]).toMatchObject({ id: terminal.id, terminalRecovery })
+ }
+ const original = useAppStore.getState().sessions[0]!
+ expect(original.id).toBe('original')
+ const output = { ...original, latestOutputBytes: original.latestOutputBytes + 1 }
+ await publish([output, target, terminal])
+ expect(useAppStore.getState().sessions[0]!.latestOutputBytes).toBe(output.latestOutputBytes)
+ expect(render).not.toHaveBeenCalled()
+ const advanced = { ...terminal, latestOutputBytes: 29 }
+ await publish([output, target, advanced])
+ expect(useAppStore.getState().sessions[2]!.latestOutputBytes).toBe(29)
  expect(render).not.toHaveBeenCalled()
  expect(useAppStore.getState().focusAgentReveal).toMatchObject({ agentSessionId: 'target', pending: false })
+ const exited = { ...advanced, latestOutputBytes: 30, processState: 'exited' as const }
+ await publish([output, target, exited])
+ expect(useAppStore.getState().sessions[2]).toEqual({ ...exited, terminalRecovery })
+ await publish([output, { ...target, latestOutputBytes: 1, label: 'Target task renamed' }, exited])
+ expect(useAppStore.getState().sessions.find(session => session.id === target.id)?.label).toBe('Target task renamed')
+ await settleCollaborationCanvas(() => expect(mapCard()?.textContent).toContain('Target task renamed'))
 })
 it('reveals a Mote card without selecting it as an execution task or navigating Space', async () => {
  vi.spyOn(appStore, 'agentRegionExecution').mockImplementation(reference =>
