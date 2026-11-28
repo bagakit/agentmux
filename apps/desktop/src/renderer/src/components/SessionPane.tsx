@@ -330,8 +330,6 @@ export function SessionPane({
 }) {
   const observationVisible = visible || presentations.some(target => target.visible !== false)
   useObservedConsumerCommit('sessionPane', observationVisible)
-  const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
-    timeline: observationVisible, sessionActivityTime: observationVisible, displayNames: observationVisible }), [sessionId, visible, readOnly, observationVisible])
   const projectionPolicy = sessionRegionProjectionPolicy(readOnly)
   type DerivedAction = 'take-over' | 'mote-promotion' | 'pass-on-experience' | AgentDerivedAction
   const [derivedSelection, setDerivedSelection] = useState<{ action: DerivedAction; key: string; displayId: string | null; origin: OpenHttpLinkOrigin;
@@ -342,6 +340,10 @@ export function SessionPane({
     tabGroupId: primaryReference.groupId, tabId: primaryReference.tabId } : linkOrigin,
   [linkOrigin.workspaceId, linkOrigin.tabGroupId, linkOrigin.tabId, linkOrigin.regionId, linkOrigin.sessionId,
     primaryReference?.displayWorkspaceId, primaryReference?.groupId, primaryReference?.tabId])
+  const consumerScope = useMemo(() => ({ sessionIds: [sessionId], navigation: visible && !readOnly,
+    pane: { tabId: mailboxOrigin.tabId, regionId: linkOrigin.regionId },
+    timeline: observationVisible, sessionActivityTime: observationVisible, displayNames: observationVisible }),
+  [sessionId, visible, readOnly, observationVisible, mailboxOrigin.tabId, linkOrigin.regionId])
   const selectOwnRegion = useMemo(() => createPaneSelection(linkOrigin.regionId, primaryPresentation.onSelectRegion,
     primaryPresentation.survey, primaryPresentation.surface, mailboxOrigin.workspaceId, mailboxOrigin.tabId, mailboxOrigin.tabGroupId),
   [linkOrigin.regionId, primaryPresentation.onSelectRegion, primaryPresentation.survey, primaryPresentation.surface,
@@ -530,9 +532,10 @@ export function SessionPane({
     terminal: visible && !historyOpen && !inlineHistory && viewMode === 'terminal' && session && linkOrigin.regionId
       ? { regionId: linkOrigin.regionId, sessionId: session.id, runId: session.control.run.runId } : undefined,
     active: visible })
-  const incomingReveal = useAppStore(state => {
+  const incomingReveal = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => {
     const intent = state.conversationRevealIntent
-    return intent?.presentationSessionId === sessionId && intent.routeHostId === agentControl?.hostId &&
+    return intent?.presentationSessionId === sessionId && intent.reference.regionId === linkOrigin.regionId &&
+      intent.routeHostId === agentControl?.hostId &&
       intent.itemRef.agentSessionId === agentControl.agentSessionId ? intent : null
   })
   // One fact/observation owner, with demand from every actually visible reading stage.
@@ -627,7 +630,6 @@ export function SessionPane({
   useEffect(() => {
     if (!incomingReveal || incomingReveal.claimed || !incomingReveal.isCurrent() || readOnly) return
     const reference = incomingReveal.reference
-    if (linkOrigin.regionId !== reference.regionId) return
     const target = presentations.find(target => target.visible !== false && target.reference &&
       sameWorkbenchProjectionSelection({ ...target.reference, regionId: linkOrigin.regionId! }, reference))
     const primary = visible && mailboxOrigin.workspaceId === reference.displayWorkspaceId && mailboxOrigin.tabGroupId === reference.groupId && mailboxOrigin.tabId === reference.tabId
@@ -803,7 +805,7 @@ export function SessionPane({
   }
   const onTakeOver = takeOverAt(mailboxOrigin)
   // A Focus card hands its derived action to this exact Region; only a matching Session and Run opens it here.
-  const derivedRequest = useAppStore(state => {
+  const derivedRequest = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => {
     const request = state.regionDerivedActionRequest
     return request && request.regionId === linkOrigin.regionId && request.tabId === mailboxOrigin.tabId ? request : null
   })

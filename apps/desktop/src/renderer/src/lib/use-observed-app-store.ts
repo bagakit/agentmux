@@ -38,10 +38,11 @@ const sessionFactsByKind = {
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
   agentOperation: []
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
-type ConsumerFacts<K extends ConsumerKind> = Pick<State, typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' | (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | typeof navigationFacts[number] : K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' : never)>
+type ConsumerFacts<K extends ConsumerKind> = Pick<State, typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' | (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | 'conversationRevealIntent' | 'regionDerivedActionRequest' | typeof navigationFacts[number] : K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' : never)>
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
   readonly navigation: boolean
+  readonly pane?: { readonly tabId: string | undefined; readonly regionId: string | undefined }
   readonly timeline?: boolean
   readonly sessionActivityTime?: boolean
   readonly displayNames?: boolean
@@ -49,6 +50,7 @@ export type RetainedConsumerScope = {
 type Listener = () => void
 const listenersByScope = new Map<RetainedConsumerScope, { kind: ConsumerKind; listeners: Set<Listener> }>()
 const scopesBySession = new Map<string, Set<RetainedConsumerScope>>()
+const panesByRegion = new Map<string, Set<RetainedConsumerScope>>()
 let unsubscribe: (() => void) | undefined
 type CurrentGraph = ReturnType<typeof currentCoreSpatialGraph>
 let observedGoalGraph: CurrentGraph = null
@@ -114,6 +116,24 @@ function notify(current: State, previous: State): void {
       if (fact === 'sessionNameMetadata') {
         if (kind === 'sessionPane' || kind === 'workbenchTab') changed.add(scope)
       } else if (!fact || (sessionFactsByKind[kind] as readonly string[]).includes(fact)) changed.add(scope)
+    }
+  }
+  // Replacing or clearing an intent also invalidates its previous recipient.
+  if (previous.conversationRevealIntent !== current.conversationRevealIntent) {
+    for (const intent of [previous.conversationRevealIntent, current.conversationRevealIntent]) {
+      if (!intent) continue
+      for (const scope of scopesBySession.get(intent.presentationSessionId) ?? []) {
+        if (scope.pane?.regionId === intent.reference.regionId) changed.add(scope)
+      }
+    }
+  }
+  if (previous.regionDerivedActionRequest !== current.regionDerivedActionRequest) {
+    // The mounted Region must be able to reject a stale Session or Run itself.
+    for (const request of [previous.regionDerivedActionRequest, current.regionDerivedActionRequest]) {
+      if (!request) continue
+      for (const scope of panesByRegion.get(request.regionId) ?? []) {
+        if (scope.pane?.tabId === request.tabId) changed.add(scope)
+      }
     }
   }
   const graph = currentCoreSpatialGraph(), beforeGraph = observedGoalGraph
@@ -209,6 +229,11 @@ function subscribe(kind: ConsumerKind, scope: RetainedConsumerScope, listener: L
   if (!listeners) {
     listeners = new Set()
     listenersByScope.set(scope, { kind, listeners })
+    const regionId = scope.pane?.regionId
+    if (regionId !== undefined) {
+      const panes = panesByRegion.get(regionId) ?? new Set()
+      panes.add(scope); panesByRegion.set(regionId, panes)
+    }
     for (const id of scope.sessionIds) {
       const scopes = scopesBySession.get(id) ?? new Set()
       scopes.add(scope); scopesBySession.set(id, scopes)
@@ -221,6 +246,12 @@ function subscribe(kind: ConsumerKind, scope: RetainedConsumerScope, listener: L
     listeners!.delete(listener)
     if (listeners!.size === 0) {
       listenersByScope.delete(scope)
+      const regionId = scope.pane?.regionId
+      if (regionId !== undefined) {
+        const panes = panesByRegion.get(regionId)!
+        panes.delete(scope)
+        if (!panes.size) panesByRegion.delete(regionId)
+      }
       for (const id of scope.sessionIds) {
         const scopes = scopesBySession.get(id)!
         scopes.delete(scope)
