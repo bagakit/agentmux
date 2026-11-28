@@ -53,7 +53,9 @@
     "acp-probe": "packages/core/test/provider-acp-probe.integration.test.ts",
     "provider-catalog-wire": "packages/core/test/provider-catalog-wire.test.ts",
     "provider-contract": "packages/core/test/provider-conformance.test.ts",
-    "review-cli": "apps/desktop/test/git-public-control.test.ts"
+    "review-cli": "apps/desktop/test/git-public-control.test.ts",
+    "executor-inventory-cost": "packages/core/test/executor-owner.test.ts",
+    "executor-availability-cli": "packages/core/test/executor-diagnostics-public.test.ts"
   },
   "coverage": {
     "performance": [
@@ -79,7 +81,8 @@
       "a2a-idle-retry",
       "a2a-pending-receipt",
       "browser-export-identity",
-      "ticket-source-reads"
+      "ticket-source-reads",
+      "executor-inventory-cost"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -125,5 +128,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "47bcba70dede4555084c324609baca2290375f23374f39ede4e9046af944192a"
+  "revision": "76150efc0cdff0d9851def0e05ead9c13cbc54cd724b9046af914ee69b649f48"
 }
