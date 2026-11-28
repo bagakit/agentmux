@@ -136,7 +136,8 @@
     "a2a-pending-sent-receipt": "apps/desktop/test/mailbox-a2a.test.tsx",
     "recall-history-receipt": "apps/desktop/test/note-file-session.test.ts",
     "run-service-membership": "apps/desktop/test/run-service-projection.test.ts",
-    "terminal-viewport-cost": "apps/desktop/scripts/verify-terminal-render-visibility.mjs"
+    "terminal-viewport-cost": "apps/desktop/scripts/verify-terminal-render-visibility.mjs",
+    "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -202,7 +203,8 @@
       "a2a-pending-sent-receipt",
       "recall-history-receipt",
       "run-service-membership",
-      "terminal-viewport-cost"
+      "terminal-viewport-cost",
+      "terminal-live-queue"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -305,7 +307,8 @@
       "recall-history-receipt",
       "run-service-membership",
       "terminal-viewport-cost",
-      "retained-session-notification-cost"
+      "retained-session-notification-cost",
+      "terminal-live-queue"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -320,5 +323,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "2cc0febfdc31fbdc40b08185902392ff08bca5836f655e0c1fcaa9498d6ca337"
+  "revision": "a6388546e27ecbd89505c22702103e8d956b97dea4a7b18514320233c9a1cc9f"
 }

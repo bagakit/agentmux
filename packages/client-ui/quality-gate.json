@@ -30,7 +30,8 @@
     "composer-mobile-actions": "apps/mobile/test/composer-tool-groups.test.tsx",
     "folded-reply-snapshots": "apps/desktop/test/conversation-collected-reply.test.tsx",
     "context-loaded-conversation": "apps/desktop/test/context-loaded-conversation.integration.test.tsx",
-    "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx"
+    "mobile-question-navigation": "apps/mobile/test/mobile-focus-request.test.tsx",
+    "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -46,7 +47,8 @@
       "terminal-history-batches",
       "visible-file-visuals",
       "folded-reply-snapshots",
-      "context-loaded-conversation"
+      "context-loaded-conversation",
+      "terminal-live-queue"
     ],
     "fluency": [
       "conversation-frames",
@@ -71,7 +73,8 @@
       "composer-mobile-actions",
       "folded-reply-snapshots",
       "context-loaded-conversation",
-      "mobile-question-navigation"
+      "mobile-question-navigation",
+      "terminal-live-queue"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -80,5 +83,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "f8e0ad160618a197f1b34c9d80f2a1c0e0abf37fb033830f11851427ccc4516f"
+  "revision": "17c5a2acb5c1798bd8066d1a4a5e8c4d5a65f63c0656e647a510d3074feaf8a4"
 }
