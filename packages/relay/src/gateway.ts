@@ -9,6 +9,7 @@ export { hashPublisherToken, type RelayPublisherGrant } from './publisher-admiss
 export type { RelayConnectionInfo } from './routing-server.js'
 export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure, signRelayMeshDirectory, parseRelayMeshDirectory, compareRelayMeshDirectories, signRelayMeshAdmissionRequest, parseRelayMeshAdmissionRequest, signRelayMeshAdmissionReceipt, parseRelayMeshAdmissionReceipt } from './mesh-protocol.js'
 export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember, RelayMeshDialFailure, RelayMeshNodeProfile, RelayMeshPublishedNode, RelayMeshDirectory, RelayMeshAdmissionRequest, RelayMeshAdmissionReceipt } from './mesh-protocol.js'
+export type { RelayMeshDeviceAccessIdentity, RelayMeshDeviceAccessCandidate } from './mesh-protocol.js'
 export { requestMeshAdmission, type MeshAdmissionDestination } from './mesh-admission.js'
 export { acquireRelayMeshIdentity, inspectRelayMeshState, reconcileRelayMeshState } from './mesh-state.js'
 export type { RelayMeshStateInspection } from './mesh-state.js'
@@ -42,7 +43,7 @@ export function parseRelayGatewayConfiguration(value: unknown): RelayGatewayConf
 export function createRelayGateway(
   input: RelayGatewayOptions,
   nodeProfile?: () => Promise<RelayMeshNodeProfile | null>,
-  group?: Pick<RelayMeshPorts, 'adoptDirectory' | 'admission' | 'publisherEndpoint'>,
+  group?: Pick<RelayMeshPorts, 'adoptDirectory' | 'admission' | 'publisherEndpoint' | 'deviceAccessIdentity'>,
 ) {
   let options = structuredClone(input)
   let admission = createPublisherAdmission(input.publishers)
@@ -79,6 +80,7 @@ export function createRelayGateway(
     updateGroupDirectory: (directory: import('./mesh-protocol.js').RelayMeshDirectory) => mesh!.updateGroupDirectory(directory),
     inspectMesh: () => mesh!.inspect(), inspectMeshDialFailure: (peerId: string) => mesh!.inspectDialFailure(peerId),
     refreshNodeProfile: () => mesh!.refreshNodeProfile(),
+    refreshDeviceAccessIdentity: () => mesh!.refreshDeviceAccessIdentity(),
     resolvePublisher: (serverId: string, originPeerId?: string) => mesh!.resolvePublisher(serverId, originPeerId),
     connectionInfo: router.connectionInfo,
     async stop(): Promise<void> { if(stopped)return;stopped=true;await mesh!.stop();await router.stop() },

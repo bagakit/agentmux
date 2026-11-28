@@ -1,11 +1,13 @@
 {
   "checks": {
     "backpressure": "packages/relay/test/local-relay-backpressure.test.ts",
-    "mesh-state": "packages/relay/test/mesh-state.test.ts"
+    "mesh-state": "packages/relay/test/mesh-state.test.ts",
+    "mesh-device-access": "packages/relay/test/mesh-network.test.ts"
   },
   "coverage": {
     "performance": [
-      "backpressure"
+      "backpressure",
+      "mesh-device-access"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -17,5 +19,5 @@
       "gap": "已有背压断言，缺少真实长连接驻留和释放测量。"
     }
   },
-  "revision": "e2d4a9a0f77cc2f48d2c37e7e17b900c286a26c5649085bb025cc7797387878d"
+  "revision": "885fdc76147b44d6e998d94ccc3b2be2ab3a2316cbc8c9e2e7ac3cfead5a10e9"
 }

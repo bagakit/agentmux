@@ -83,6 +83,19 @@ export type RelayMeshNodeProfile = {
   location: { latitude: number; longitude: number; label: string; source: 'node' | 'site' | 'public-egress'; accuracyKm?: number } | null;
 };
 export type RelayMeshPublishedNode = RelayMeshNodeProfile & { peerId: string; viaPeerId: string };
+export type RelayMeshDeviceAccessIdentity = { runtimeId: string; displayName: string; clientPublicKey: string };
+export type MeshDeviceAccessBody = {
+  networkId: string; authorityPublicKey: string; peerId: string; epoch: number; revision: number;
+  identity: RelayMeshDeviceAccessIdentity | null;
+};
+export const meshDeviceAccessPurpose = 'agentmux-relay-mesh-device-access/1';
+export function verifyMeshDeviceAccess(body: MeshDeviceAccessBody, signature: unknown, group: { networkId: string; authorityPublicKey: string }, memberKey: string): boolean {
+  return body.networkId === group.networkId && body.authorityPublicKey === group.authorityPublicKey &&
+    verifyMesh({ purpose: meshDeviceAccessPurpose, ...body }, signature, memberKey);
+}
+export type RelayMeshDeviceAccessCandidate = RelayMeshDeviceAccessIdentity & {
+  networkId: string; authorityPublicKey: string; peerId: string; epoch: number; revision: number; keyFingerprint: string;
+};
 export interface RelayMeshObservation {
   protocol: 1;
   state: 'disabled' | 'active';
@@ -101,6 +114,7 @@ export interface RelayMeshObservation {
   records: RelayMeshRecord[];
   membership?: { revision: number; validUntil: number; members: string[] };
   publishedNodes?: RelayMeshPublishedNode[];
+  deviceAccessCandidates?: RelayMeshDeviceAccessCandidate[];
   routes: RelayMeshRoute[];
   circuits: {
     circuitId: string;
@@ -110,6 +124,16 @@ export interface RelayMeshObservation {
   }[];
 }
 const fail = (): never => { throw new Error('Invalid Relay Mesh protocol or configuration.'); };
+export function parseMeshDeviceAccessIdentity(value: unknown): RelayMeshDeviceAccessIdentity {
+  const row = meshObject(value, ['runtimeId', 'displayName', 'clientPublicKey']);
+  const { runtimeId, displayName } = parseRelayMeshNodeProfile({ runtimeId: row.runtimeId, displayName: row.displayName, location: null });
+  meshBytes(row.clientPublicKey, 32);
+  return { runtimeId, displayName, clientPublicKey: meshString(row.clientPublicKey) };
+}
+
+export function deviceAccessKeyFingerprint(clientPublicKey: string): string {
+  return 'sha256:' + createHash('sha256').update(clientPublicKey).digest('hex');
+}
 export function parseRelayMeshNodeProfile(value: unknown): RelayMeshNodeProfile {
   const p = meshObject(value, ['runtimeId', 'displayName', 'location']);
   if (typeof p.displayName !== 'string' || p.displayName.length > 96 || /[\u0000-\u001f\u007f]/u.test(p.displayName)) fail();
@@ -269,7 +293,7 @@ export function parseRelayMeshRecord(value: unknown): RelayMeshRecord {
     advertisedIngress: meshList(p.advertisedIngress).map(parseRelayMeshEndpoint), signature: meshString(p.signature) };
 }
 export function parseRelayMeshObservation(value: unknown): RelayMeshObservation {
-  const p = meshObject(value, ['protocol', 'state', 'networkId', 'identity', 'peers', 'records', 'routes', 'circuits', 'publishedNodes', 'membership'])
+  const p = meshObject(value, ['protocol', 'state', 'networkId', 'identity', 'peers', 'records', 'routes', 'circuits', 'publishedNodes', 'membership', 'deviceAccessCandidates'])
   if (p.protocol !== 1 || !['disabled', 'active'].includes(p.state as string)) fail()
   const identity = p.identity === null ? null : (() => {
     const i = meshObject(p.identity, ['peerId', 'publicKey', 'epoch'])
@@ -306,13 +330,30 @@ export function parseRelayMeshObservation(value: unknown): RelayMeshObservation 
   })
   const networkId = p.networkId === null ? null : meshString(p.networkId)
   const membership = p.membership === undefined ? undefined : parseObservedMembership(p.membership)
+  let deviceAccessCandidates: RelayMeshDeviceAccessCandidate[] | undefined
+  if (p.deviceAccessCandidates !== undefined) {
+    if (!membership || !identity || !networkId) return fail()
+    const members = new Set(membership.members), epochs = new Map(records.map(r => [r.originPeerId, r.epoch]))
+    const reachable = new Set(routes.filter(r => r.endpoint).map(r => JSON.stringify([r.originPeerId, r.endpoint!.runtimeId])))
+    deviceAccessCandidates = meshList(p.deviceAccessCandidates).map(value => {
+      const { networkId: domain, authorityPublicKey, peerId, epoch, revision, keyFingerprint, ...fields } = meshObject(value,
+        ['networkId', 'authorityPublicKey', 'peerId', 'epoch', 'revision', 'keyFingerprint', 'runtimeId', 'displayName', 'clientPublicKey'])
+      const device = parseMeshDeviceAccessIdentity(fields), peer = meshString(peerId)
+      meshBytes(authorityPublicKey, 32)
+      if (domain !== networkId || !members.has(peer) || peer === identity.peerId || epochs.get(peer) !== epoch ||
+          !reachable.has(JSON.stringify([peer, device.runtimeId])) || keyFingerprint !== deviceAccessKeyFingerprint(device.clientPublicKey)) return fail()
+      return { ...device, networkId, authorityPublicKey: meshString(authorityPublicKey), peerId: peer, epoch: meshInteger(epoch), revision: meshInteger(revision), keyFingerprint }
+    })
+    if (new Set(deviceAccessCandidates.map(d => d.peerId)).size !== deviceAccessCandidates.length ||
+        new Set(deviceAccessCandidates.map(d => d.authorityPublicKey)).size > 1) return fail()
+  }
   if (p.state === 'disabled') {
     if (identity !== null || networkId !== null || peers.length || records.length || routes.length || circuits.length || publishedNodes?.length || membership) fail()
   } else if (!identity || !networkId || records.some(r => r.networkId !== networkId) ||
     routes.some(r => r.path[0] !== identity.peerId) || circuits.some(c => !c.path.includes(identity.peerId))) fail()
   for (const ids of [peers.map(x => x.peerId), records.map(x => x.originPeerId), routes.map(x => membership ? x.originPeerId + ':' + x.serverId : x.serverId), circuits.map(x => x.circuitId), publishedNodes?.map(x => x.peerId) ?? []])
     if (new Set(ids).size !== ids.length) fail()
-  return { protocol: 1, state: p.state as RelayMeshObservation['state'], networkId, identity, peers, records, routes, circuits, ...(membership ? { membership } : {}), ...(publishedNodes ? { publishedNodes } : {}) }
+  return { protocol: 1, state: p.state as RelayMeshObservation['state'], networkId, identity, peers, records, routes, circuits, ...(membership ? { membership } : {}), ...(publishedNodes ? { publishedNodes } : {}), ...(deviceAccessCandidates ? { deviceAccessCandidates } : {}) }
 }
 function parsePublisherEndpoint(value: unknown): RelayMeshPublisherEndpoint {
   const endpoint = meshObject(value, ['runtimeId', 'daemonPublicKeyB64'])
