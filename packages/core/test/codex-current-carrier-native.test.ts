@@ -520,6 +520,14 @@ it.runIf(process.platform === 'darwin')('AMUX message IDs join same-text sends t
     expect(messages.every(message => message.records.length === 2 && message.event.relations.some(relation => relation.kind === 'same-event'))).toBe(true)
     const positions = messages.map(message => read.records.findIndex(record => record.id === message.id))
     expect(read.records.slice(positions[0]! + 1, positions[1]!).some(record => record.kind === 'assistant-message')).toBe(true)
+    await h.reopen()
+    const reopened = await readOriginalConversation(h)
+    expect(reopened.inputs.filter(message => message.content === prompt).map(message => message.id)).toEqual(messages.map(message => message.id))
+    const resumed = await h.resumeOriginal()
+    expect(resumed.run.runId).not.toBe(h.initial.run.runId)
+    const recovered = await readOriginalConversation(h)
+    expect(recovered.inputs.filter(message => message.content === prompt).map(message => [message.id, message.records.length]))
+      .toEqual(messages.map(message => [message.id, 2]))
   } finally { await h.close() }
 })
 
@@ -533,15 +541,18 @@ it.runIf(process.platform === 'darwin')('current ordinary TUI creation keeps its
     const prompt = 'PRIVATE_QUEUE_ORDINARY_INPUT 同一终端'
     await h.rpc.call('agent.input.submit', { ...publicInput(h, 'ordinary-input', prompt), admissionIntent: { kind: 'manual-actor' } })
     const terminal = await h.receipt('ordinary-input', 'terminal-confirmed')
-    await vi.waitFor(() => expect(h.inputs.filter(text => text === prompt)).toHaveLength(1), { timeout: 20_000, interval: 100 })
     const savedInput = await h.client.inspectAgentPromptSubmission(terminal.key)
-    expect(savedInput?.admission).toMatchObject({ acknowledged: true, intent: { prompt, admissionIntent: { kind: 'manual-actor' } } })
+    const wire = savedInput!.admission!.intent!.prompt, messageId = savedInput!.admission!.intent!.messageId
+    expect(messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+    expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({ declaredHumanMessageId: messageId, body: prompt })
+    await vi.waitFor(() => expect(h.inputs.filter(text => text === wire)).toHaveLength(1), { timeout: 20_000, interval: 100 })
+    expect(savedInput?.admission).toMatchObject({ acknowledged: true, intent: { prompt: wire, admissionIntent: { kind: 'manual-actor' } } })
     expect(savedInput?.admission?.native).toBeUndefined()
     await h.reopen()
     expect((await h.client.statusAgent('original')).session.nativeHandle).toEqual(originalNative)
     expect(await h.client.inspectAgentPromptSubmission(terminal.key)).toEqual(savedInput)
     fact('ordinary', { run: h.initial.run, target: originalNative, nativeActor: null, receipt: terminal.status,
-      inputOccurrences: h.inputs.filter(text => text === prompt).length, claim: savedInput?.admission })
+      inputOccurrences: h.inputs.filter(text => text === wire).length, claim: savedInput?.admission })
     const resumed = await h.resumeOriginal()
     const saved = await h.store().readMetadata('original')
     const frozen = saved!.promptCompletionAdmission!.intent!
