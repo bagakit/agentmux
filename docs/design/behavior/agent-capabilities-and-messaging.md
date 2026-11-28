@@ -244,7 +244,7 @@ Focus 卡片、Agents 列表、Agent Region 的右键与 More 使用同一个共
 
 ## Agent 派生动作
 
-Derive 把一个或多个准确原 Agent 的资料交给一个明确的 Agent 目的地。普通 Agent 菜单限定当前来源，Focus 限定本次原组与所选成员。多来源交付是一份任务和一份目标回执，原 Session、Run、工作面及未发送草稿继续保留。派生与会话生命周期分开，呈现归[共享 Agent 菜单的动作层级](../presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。
+Derive 把一个或多个准确原 Agent 的资料交给一个明确的 Agent 目的地。普通 Agent 菜单限定当前来源，Focus 使用[本次组或右键选区](focus-context.md#项目组讨论与建议)。多来源交付是一份任务和一份目标回执，原 Session、Run、工作面及未发送草稿继续保留。派生与会话生命周期分开，呈现归[共享 Agent 菜单的动作层级](../presentation/agent-capabilities-and-messaging.md#共享-agent-菜单的动作层级)。
 
 - **官方动作。** Take over、Fork current conversation 与 Pass on experience 为官方默认提供，行为与确认各归原合同：[接手原会话的工作](session-recovery.md#接手原会话的工作)、[从 Region 显式 fork 到新工作面](session-recovery.md#从-region-显式-fork-到新工作面)与[Agent 工作经验的转正](knowledge-workflows.md#agent-工作经验的转正)。官方动作只读，用户只能显示或隐藏；隐藏只影响菜单，不移除恢复失败时等其他入口的 Take over。
 - **用户动作。** 用户可新增自己的派生动作：菜单名、起点（新 Agent 读取原工作，可任选 Agent；或 Provider 原生 Fork 当前对话）、动作自有的指令正文，以及仅对新 Agent 起点有意义的默认 Agent。指令归动作所有，不引用 Prompts：Prompt 是输入框片段且需识别词，派生指令是交给新会话的任务说明。默认 Agent 只决定候选的首位与初始焦点，不跳过选择或自动创建。
