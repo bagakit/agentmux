@@ -40,6 +40,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     this.relay = this.routes ?? createAgentMuxRpcRelayClient(options)
   }
   pinRuntime(runtimeId: string): void { this.routes?.pinRuntime(runtimeId) }
+  refreshDescription(): void { this.routes?.refreshDescription() }
   async hello(name: string): Promise<void> {
     const { value } = await this.exchange('device.hello', { name })
     const result = parseAgentMuxRpcDeviceResult('device.hello', value, { name })
@@ -207,14 +208,14 @@ type RelayHostedConnection<P extends AgentMuxHostedSessionProjection> = HostedRe
 }
 
 export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(
-  options: RelayHostedConnection<P> & { name: string; waitForReady?: boolean }
+  options: RelayHostedConnection<P> & { name?: string; waitForReady?: boolean }
 ) {
   return (await openRelayHostedClient(options)).client
 }
 
 /** Open one new Hosted workface using an already paired key and saved offers. */
 export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionProjection = 'full'>(
-  options: Omit<RelayHostedConnection<P>, 'readSameOriginDescription'> & {
+  options: RelayHostedConnection<P> & {
     keyPair: KeyPair; savedOffers?: readonly import('@agentmux/relay/offer').ConnectionOffer[]
     observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void
   }
@@ -265,7 +266,10 @@ async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(
       }
     }
     const owner = options.waitForReady === false ? await client.readRuntimeOwnerIdentity({ signal: options.signal }) : client.runtimeOwnerIdentity()
-    if (owner) rpc.pinRuntime(owner.runtimeId)
+    if (owner) {
+      rpc.pinRuntime(owner.runtimeId)
+      rpc.refreshDescription()
+    }
     if (options.signal.aborted) { await client.dispose(); throw cancelled() }
     const relay = opening ? opening.workfaceRelay() : options.offer.relay
     if (!relay) throw new AgentMuxError('The original workface reader ended during opening.', 'CONTROL_UNAVAILABLE')

@@ -107,6 +107,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     open(request: JSONRPCRequest, onFrame: (frame: unknown) => Error | void,
       onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<HostedRelayReader>
     pinRuntime(runtimeId: string): void
+    refreshDescription(): void
     preflightWorkface(expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<string>
     advanceWorkfaceOpening(signal: AbortSignal): Promise<boolean>
     workfaceRelay(): RelayAddress | undefined
@@ -396,6 +397,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     pinRuntime(value) {
       if (runtimeId !== undefined) return
       runtimeId = value
+    },
+    refreshDescription() {
       if (readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
     },
     async open(request, onFrame, onEnd, signal, stream) {

@@ -75,9 +75,10 @@ function sameGoalOperation(a: MobileGoalOperation, b: MobileGoalOperation): bool
   return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
 }
 export type DeviceWorkface = Navigation & { version: 1;
-  agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: { origin: string; hostId: string } | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
+  agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: DeviceWorkfaceHost | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
   moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
   topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[] }
+type DeviceWorkfaceHost = { origin: string; hostId: string; runtimeId?: string; devicePublicKeyB64?: string }
 type StorageGetter = () => DeviceStorage
 const defaultStorage: StorageGetter = () => localStorage
 const MAX_BYTES = 2 * 1024 * 1024
@@ -98,6 +99,13 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
   return value as Record<string, unknown>
 }
 function id(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256 }
+function validateHost(value: unknown): void {
+  const keys = ['origin', 'hostId']
+  if (Object.hasOwn(value ?? {}, 'runtimeId') || Object.hasOwn(value ?? {}, 'devicePublicKeyB64')) keys.push('runtimeId', 'devicePublicKeyB64')
+  const host = record(value, keys)
+  if (!isWorkfaceOrigin(host.origin) || !id(host.hostId) || keys.length > 2 &&
+    (!id(host.runtimeId) || typeof host.devicePublicKeyB64 !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(host.devicePublicKeyB64))) throw invalid()
+}
 function phase(value: unknown): value is PromptAttempt['phase'] {
   return value === 'sending' || value === 'unknown' || value === 'rejected' || value === 'confirmed'
 }
@@ -294,10 +302,7 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   if (v.version !== 1 || !(v.selectedSessionId === null || id(v.selectedSessionId))
     || !(v.hostUrl === '' || isWorkfaceOrigin(v.hostUrl))
     || !(v.panel === 'conversation' || v.panel === 'sessions' || v.panel === 'terminal')) throw invalid()
-  if (v.host !== null) {
-    const host = record(v.host, ['origin', 'hostId'])
-    if (!isWorkfaceOrigin(host.origin) || !id(host.hostId)) throw invalid()
-  }
+  if (v.host !== null) validateHost(v.host)
   parseDraftRecord(v.conversation)
   if (v.goalDrafts !== undefined) parseMobileGoalDrafts(v.goalDrafts)
   if (v.goalDraftConflicts !== undefined) parseMobileGoalDraftConflicts(v.goalDraftConflicts)
@@ -1047,14 +1052,21 @@ export class DeviceWorkfaceStore {
       return { ...value, goalIntents: next }
     }, expectedRecordId).catch(error => { if (error instanceof DeviceWorkfaceRecordChangedError || !this.issue) throw error }).finally(() => this.notifyGoalIntents())
   }
-  confirmHost(host: NonNullable<DeviceWorkface['host']>): Promise<void> {
+  confirmHost(host: DeviceWorkfaceHost, expectedRecordId?: string | null): Promise<void> {
     return this.update(value => {
-      if (!isWorkfaceOrigin(host.origin) || !id(host.hostId)) throw invalid()
-      if (value.host && (value.host.hostId !== host.hostId)) {
+      validateHost(host)
+      const previous = value.host
+      if (previous && previous.hostId !== host.hostId) {
         throw new DeviceHostMismatchError('当前连接的 Mac 和保存工作面的 Mac 不同。请连回之前那台 Mac，或另建一份工作面。')
       }
+      if (previous?.origin === host.origin && previous.runtimeId) {
+        if (host.runtimeId && (host.runtimeId !== previous.runtimeId || host.devicePublicKeyB64 !== previous.devicePublicKeyB64)) {
+          throw new DeviceHostMismatchError('当前连接与已保存的 Runtime 或设备身份不同。原工作面仍保留。')
+        }
+        return value
+      }
       return { ...value, host: { ...host } }
-    })
+    }, expectedRecordId)
   }
   private recoverUnconfirmed(record: DeviceWorkface): DeviceWorkface {
     let conversation = record.conversation

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
-import { connectRelayHostedClient } from '@agentmux/core/relay-hosted'
+import { connectRelayHostedClient, openRelayHostedWorkface } from '@agentmux/core/relay-hosted'
 import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 import { parseConnectionOffer, readPinnedConnectionOffer, type ConnectionOffer, type ConnectionPin } from '@agentmux/relay/offer'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
@@ -11,7 +11,7 @@ import type { MobileConnection } from '../conversation/use-hosted-conversation'
 import { getDeviceWorkface } from '../recovery/device-workface'
 import { withDeviceStorageLock } from '../recovery/device-storage-lock'
 import { deviceRelayIdentity, existingDeviceRelayIdentity } from './relay-identity'
-import type { KeyPair } from '@agentmux/relay/e2ee'
+import { exportPublicKey, type KeyPair } from '@agentmux/relay/e2ee'
 import { MobileWebCatalogObservation, useMobileWebObservation } from '../mobile-web/use-mobile-web-observation'
 import { MobileWebUpdateSafetyProvider } from '../mobile-web/update-safety'
 import { finishReloadIdentity, matchesReloadIdentity, mobileUpdateFragment, prepareReloadIdentity, reloadOfferIdentity } from './reload-identity'
@@ -95,7 +95,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
       catch { offerNotice = '这次的连接链接没有保存到这台设备；当前连接可继续使用，下次请从 Mac 重新打开连接链接。'; return false }
     }
     let selected: ConnectionOffer | undefined, original: ConnectionOffer | undefined, saved: string | null = null, unpaired = false
-    const pinOrigin = location.origin, pinRecord = getDeviceWorkface().recordIdentity()
+    const pinOrigin = location.origin, { recordId: pinRecord, host: originalHost } = getDeviceWorkface().snapshotIdentity()
     const pinSourceCurrent = () => {
       try { return !controller.signal.aborted && location.origin === pinOrigin && getDeviceWorkface().recordIdentity() === pinRecord && localStorage.getItem(OFFER_KEY) === saved }
       catch { return false }
@@ -145,8 +145,14 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           setConnection({ state: 'connecting', message: '正在连接 Mac', paired: true })
         }
         const updating = !native && location.hash === mobileUpdateFragment
-        const keyPair = pinKey ?? (updating || desktopOpening ? await existingDeviceRelayIdentity() : await deviceRelayIdentity())
+        const selectedOffer = selected!
+        const pairedHost = !deviceAccess && originalHost?.origin === pinOrigin && originalHost.hostId === selectedOffer.serverId ? originalHost : undefined
+        const keyPair = pinKey ?? (updating || desktopOpening || pairedHost ? await existingDeviceRelayIdentity() : await deviceRelayIdentity())
         if (pin && keyPair) pinKey = keyPair
+        if (pairedHost && (!keyPair || pairedHost.devicePublicKeyB64 && pairedHost.devicePublicKeyB64 !== exportPublicKey(keyPair.publicKey))) {
+          setConnection({ state: 'unavailable', message: '这台设备的原连接密钥无法确认。请恢复原设备身份后重新检查，原工作面仍保留。', paired: true })
+          return
+        }
         if (!keyPair && desktopOpening) throw new Error('Pair this device using one of its saved connections before opening automatically.')
         if (!keyPair || updating && !matchesReloadIdentity(keyPair, reloadOfferIdentity(selected!), reloadRecordIdentity(selected!.serverId))) throw new Error('更新网页后，设备身份、工作面或 Mac 连接对不上，请恢复后重试。')
         if (controller.signal.aborted) return
@@ -167,9 +173,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           if (controller.signal.aborted) return
         }
         const name = deviceAccess ? 'AgentMux Desktop' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : '浏览器'
-        const selectedOffer = selected!
         const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
           selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
+        const savedRuntime = pairedHost?.runtimeId
+        const reopenSavedWorkface = !updating && !pin && !offer && savedRuntime && selectedOffer.alternateRelays?.length
         let value: AgentMuxHostedClient
         let currentRelay: (() => ConnectionOffer['relay'] | undefined) | undefined
         let readCurrentWorkface: ReadCurrentDesktopWorkface | undefined
@@ -192,8 +199,21 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           selected = admitted.offer
           keepOffer(admitted.offer)
         } else {
-          value = await connectRelayHostedClient({ offer: selectedOffer, keyPair, name, signal: controller.signal, sessions: 'summary', waitForReady: false,
-            ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) })
+          const options = { offer: selectedOffer, keyPair, signal: controller.signal, sessions: 'summary' as const,
+            ...(savedRuntime ? { expectedRuntimeId: savedRuntime } : {}),
+            ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) }
+          if (reopenSavedWorkface) {
+            value = (await openRelayHostedWorkface(options)).client
+            if (controller.signal.aborted || !pinSourceCurrent()) {
+              await value.dispose()
+              if (controller.signal.aborted) return
+              pinAwaitingRetry = true
+              setConnection({ state: 'unavailable', message: '连接期间原工作面或连接记录已变化，请核对后重新检查。', paired: true })
+              return
+            }
+          } else {
+            value = await connectRelayHostedClient({ ...options, ...(savedRuntime ? {} : { name }), waitForReady: false })
+          }
         }
         if (controller.signal.aborted) { await value.dispose(); return }
         if (pin) {
@@ -242,7 +262,11 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
               : { state: 'disconnected', message: '连接中断，正在自动重连。' }
           publish()
         })
-        try { await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: selected!.serverId }) }
+        const runtimeId = !deviceAccess ? value.runtimeOwnerIdentity?.()?.runtimeId : undefined
+        try {
+          await getDeviceWorkface().confirmHost({ origin: pinOrigin, hostId: selected!.serverId,
+            ...(runtimeId ? { runtimeId, devicePublicKeyB64: exportPublicKey(keyPair.publicKey) } : {}) }, !deviceAccess ? pinRecord : undefined)
+        }
         catch { bindingNotice = '设备工作面保存尚未确认，当前连接可继续使用；请保全工作面或恢复设备存储。' }
         publish()
       } catch (error) {
