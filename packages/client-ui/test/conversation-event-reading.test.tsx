@@ -3,11 +3,12 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
-import { composeAgentPrompt, formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
+import { composeAgentPrompt, composeOutboundMessage, formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'
 import { projectConversationReading } from '../src/lib/conversation-records.js'
 import { ConversationView } from '../src/components/ConversationView.js'
 import { ConversationMessage } from '../src/components/ConversationMessage.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
+import { createSpeakerResolver, speakerOfExternalAuthor } from '../src/lib/conversation-speaker.js'
 
 const copy = vi.fn<ClientUiPlatform['copyText']>(async () => true)
 const platform: ClientUiPlatform = { copyText: copy, overlayContainer: () => document.body, bindComposerFocus: () => () => {},
@@ -53,8 +54,49 @@ it.each(['heartbeat', 'calendar', 'automation'] as const)('puts short %s events 
   expect(row.querySelector('.log-turn__event-reading .log-turn__body')?.textContent).toBe(captured.content)
   expect(row.querySelector('.log-turn__head')?.nextElementSibling).toBe(row.querySelector('.log-turn__event-reading'))
   expect(row.querySelector('.log-turn__system-toggle')).toBeNull()
-  expect(row.querySelector('.log-turn__event-title')?.textContent).toBe({ heartbeat: 'Mote 心跳', calendar: '日历安排', automation: '自动继续' }[kind])
+  expect(row.querySelector('.log-turn__event-title')?.textContent).toBe({ heartbeat: 'Mote 心跳', calendar: '日历安排', automation: '自动化' }[kind])
   expect(row.querySelector(`.log-turn__event-icon [data-semantic-icon="${kind === 'automation' ? 'object.automation' : 'object.schedule'}"]`)).not.toBeNull()
+})
+it('renders the recorded system author and an explicit heartbeat as the same schedule event', async () => {
+  const body = '请检查待办事项。'
+  const content = composeAgentPrompt(body, formatAmuxTriggerNote('heartbeat', '原调度说明。')).text
+  await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationMessage active
+    speaker={{ role: 'system', id: 'agentmux' }} declaredTrigger="heartbeat" content={content} /></ClientUiProvider>))
+  const row = host.querySelector<HTMLElement>('[data-conversation-event-kind="heartbeat"]')!
+  expect(row.querySelector('.log-turn__event-reading')?.textContent).toBe(body)
+  expect(row.textContent).not.toContain('<amux>')
+  await click(row, '[aria-label="查看 AMUX 协议"]')
+  expect(row.querySelector('.conversation-detail-popover pre')?.textContent).toBe(content)
+})
+it('shows the readable summary of a system note and keeps its raw frame in the disclosure', async () => {
+  const note = '继续核对原交付。'
+  const content = composeOutboundMessage({ amux: note })
+  await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationMessage active
+    speaker={{ role: 'system', id: 'agentmux' }} content={content} /></ClientUiProvider>))
+  const row = host.querySelector<HTMLElement>('[data-conversation-event-kind="system"]')!
+  expect(row.querySelector('.log-turn__system-summary')?.textContent).toBe(note)
+  expect(row.textContent).not.toContain('<amux>')
+  await click(row, '.log-turn__system-toggle')
+  expect(row.querySelector('.log-turn__event-reading')?.textContent).toContain(note)
+})
+it('labels the original connector group or private chat without guessing a different room', async () => {
+  const application = { domain: 'chat.example', appId: 'original-app' }
+  const speaker = speakerOfExternalAuthor({ kind: 'external', connectionId: 'connection',
+    actor: { application, userId: 'person', idType: 'user-id' }, externalConversationId: 'room', externalMessageId: 'original',
+    bindingId: 'binding', bindingRevision: 1, grantId: 'grant', grantRevision: 1 })
+  const draw = async (describeSpeaker: ReturnType<typeof createSpeakerResolver>) => {
+    await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationMessage active
+      speaker={speaker} content="请核对。" describeSpeaker={describeSpeaker} /></ClientUiProvider>))
+    return host.querySelector('.conversation-channel-origin')!
+  }
+  const exact = { application, externalConversationId: 'room' }
+  let origin = await draw(createSpeakerResolver({ originalChannel: { ...exact, kind: 'group', name: '设计评审群' } }))
+  expect(origin.textContent).toBe('设计评审群')
+  expect(origin.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('chat.example')
+  origin = await draw(createSpeakerResolver({ originalChannel: { ...exact, kind: 'private' } }))
+  expect(origin.textContent).toBe('私聊')
+  origin = await draw(createSpeakerResolver({ originalChannel: { ...exact, externalConversationId: 'other-room', kind: 'private' } }))
+  expect(origin.textContent).toBe('')
 })
 it('reads an adopted native heartbeat as a Schedule event with a single title and complete wire Copy', async () => {
   const note = '原调度说明。', body = '请检查还未跟进的事项。'
