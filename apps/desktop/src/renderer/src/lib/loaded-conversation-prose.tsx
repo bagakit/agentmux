@@ -1,5 +1,5 @@
 import { conversationItemRef, type ConversationItemRef } from '@agentmux/core/conversation'
-import { readableReadingBody } from '@agentmux/client-ui/reading-find'
+import { excludesReadingText, readableReadingBody, readingBlockSelector } from '@agentmux/client-ui/reading-find'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
 import { createContext, useRef, type ReactNode, type RefObject } from 'react'
@@ -31,8 +31,9 @@ const proseLimit = 3
 const previewLimit = 112
 const longProse = 160
 const speech = '.log-turn[data-conversation-item-ref]:not([data-process-content], [data-native-collaboration], [data-recorded-identity], [data-reference-evidence], [data-conversation-event-kind], [data-a2a-notification-id])'
-const excluded = 'details, script, style, svg, input, textarea, select, summary, button:not(.md-link), [hidden], [inert], [aria-hidden="true"], [data-reading-find-exclude], [data-reading-find-boundary], .md-code-toolbar, .md-footnote-backlinks, .log-turn, .conversation-a2a-notice, [data-protocol-kind], .conversation-protocol, .log-turn__citation, .log-turn__packet-text'
-const block = 'p, br, li, td, th, pre, h1, h2, h3, h4, h5, h6, blockquote'
+// Find also searches other disclosed material. Only Markdown disclosures belong to message prose.
+const excluded = 'details:not(.md-details), [data-reading-find-boundary], .log-turn, .conversation-a2a-notice, [data-protocol-kind], .conversation-protocol, .log-turn__citation, .log-turn__packet-text'
+const block = `br, ${readingBlockSelector}`
 
 function measureSpeech(row: HTMLElement, feed: HTMLElement): Pick<LoadedProse, 'characters' | 'preview'> {
   let preview = '', characters = 0, previewLength = 0
@@ -69,7 +70,7 @@ function measureSpeech(row: HTMLElement, feed: HTMLElement): Pick<LoadedProse, '
       acceptNode(node) {
         if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT
         const element = node as HTMLElement
-        if (element.matches(excluded)) return NodeFilter.FILTER_REJECT
+        if (excludesReadingText(element) || element.matches(excluded)) return NodeFilter.FILTER_REJECT
         if (element.hasAttribute('style') && !readableReadingBody(element, prose)) return NodeFilter.FILTER_REJECT
         if (element.matches('pre > code')) {
           // Syntax colors are spans within the code's one displayed text.

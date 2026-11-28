@@ -1,6 +1,18 @@
 /** Ephemeral ranges over the current readable DOM. Never changes text or Selection. */
 export type ReadingMatch = { range: Range; text: string; offset: number; occurrence: number; body: HTMLElement | null; opaque: boolean }
 
+export const readingBlockSelector = 'p, li, td, th, pre, h1, h2, h3, h4, h5, h6, blockquote, [data-reading-find-block]'
+const controls = 'button:not(.md-link), input, textarea, select, summary, nav, script, style, svg, .md-code-toolbar, .md-footnote-backlinks, [contenteditable]:not([contenteditable="false"]), [role="button"]:not(.md-link), [role="textbox"], [data-reading-find-exclude]'
+
+function hiddenForReading(element: HTMLElement) {
+  return element.hidden || element.inert || element.getAttribute('aria-hidden') === 'true' || (element.tagName === 'DETAILS' && !element.hasAttribute('open'))
+}
+
+/** Skip entire subtrees before measuring styles or collecting rendered text. */
+export function excludesReadingText(element: HTMLElement): boolean {
+  return hiddenForReading(element) || element.matches(controls)
+}
+
 export function readingMatches(root: HTMLElement, query: string, bodySelector: string): Range[] {
   return readingMatchDetails(root, query, bodySelector).map(match => match.range)
 }
@@ -9,12 +21,11 @@ export function readingMatchDetails(root: HTMLElement, query: string, bodySelect
   if (!query) return []
   const document = root.ownerDocument
   const view = document.defaultView
-  const excluded = 'button:not(.md-link), input, textarea, select, summary, nav, script, style, svg, .md-code-toolbar, .md-footnote-backlinks, [contenteditable]:not([contenteditable="false"]), [role="button"]:not(.md-link), [role="textbox"], [data-reading-find-exclude]'
   const walker = document.createTreeWalker(root, 5, {
     acceptNode(node) {
       if (node.nodeType === 1) {
         const element = node as HTMLElement
-        if (element.matches(excluded) || element.hidden || element.inert || element.getAttribute('aria-hidden') === 'true' || (element.tagName === 'DETAILS' && !element.hasAttribute('open'))) return 2
+        if (excludesReadingText(element)) return 2
         const style = view?.getComputedStyle(element)
         if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') return 2
         return element.tagName === 'BR' || element.matches('[data-reading-find-boundary], .md-math') ? 1 : 3
@@ -27,7 +38,7 @@ export function readingMatchDetails(root: HTMLElement, query: string, bodySelect
     if (node.nodeType === 1) { groups.push({ block: node as Element, boundary: null, nodes: [], text: '' }); continue }
     const text = node as Text
     const body = text.parentElement!.closest(bodySelector)!
-    const block = text.parentElement!.closest('p, li, td, th, pre, h1, h2, h3, h4, h5, h6, blockquote, [data-reading-find-block]') ?? body
+    const block = text.parentElement!.closest(readingBlockSelector) ?? body
     const boundary = text.parentElement!.closest('[data-reading-find-boundary], .md-math')
     let group = groups.at(-1)
     if (!group || group.block !== block || group.boundary !== boundary) { group = { block, boundary, nodes: [], text: '' }; groups.push(group) }
@@ -69,7 +80,7 @@ export function literalReadingMatches(text: string, expression: RegExp): { offse
 export function readableReadingBody(node: HTMLElement, root: HTMLElement): boolean {
   if (!root.contains(node) || node.closest('[data-reading-find-exclude]')) return false
   for (let element: HTMLElement | null = node; element; element = element.parentElement) {
-    if (element.hidden || element.inert || element.getAttribute('aria-hidden') === 'true' || element.matches('details:not([open])')) return false
+    if (hiddenForReading(element)) return false
     const style = element.ownerDocument.defaultView?.getComputedStyle(element)
     if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse') return false
     if (element === root) return true
