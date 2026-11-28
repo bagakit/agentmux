@@ -11,7 +11,8 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
   const root = resolve(import.meta.dirname, '../../../..')
   const evidence = evidenceRoot ? join(evidenceRoot, name) : join(root, '.tmp', name)
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-  const inputs = [...new Set([...tests, ...sources, ...(owningConfig ? [owningConfig] : [])])]
+  const configSources = sources.includes('vitest.config.ts') ? ['vitest.dist-freshness.ts', 'scripts/package-build-identity.mjs'] : []
+  const inputs = [...new Set([...tests, ...sources, ...configSources, ...(owningConfig ? [owningConfig] : [])])]
   const original = new Map(await Promise.all(inputs.map(async file => [file, await readFile(join(root, file))])))
   const hashes = values => Object.fromEntries([...values].map(([file, bytes]) => [file, digest(bytes)]))
   const receipt = { schema: 'agentmux.renderer-source-mutation.v1', passed: false, name,
@@ -74,7 +75,8 @@ export async function verifyRendererSourceMutations({ name, tests, sources, muta
     for (const file of ['package.json', 'tsconfig.base.json', 'vitest.setup.ts']) await cp(join(root, file), join(copy, file), { mode: fsConstants.COPYFILE_FICLONE })
     await symlink(join(root, 'node_modules'), join(copy, 'node_modules'))
     const packageDirectories = workspacePackages ?? ['packages/core', 'packages/browser', 'packages/layout', 'packages/demand', 'packages/client-ui', 'packages/git',
-      'packages/identity', 'packages/relay', 'packages/diagnostic-evidence', 'packages/capsule', 'packages/editor-extensions', 'apps/host', 'apps/mobile']
+      'packages/identity', 'packages/relay', 'packages/diagnostic-evidence', 'packages/capsule', 'packages/editor-extensions',
+      'packages/providers', 'packages/conversation', 'packages/connectors', 'packages/terminal-semantics', 'apps/host', 'apps/mobile']
     for (const directory of packageDirectories) {
       const destination = join(copy, directory)
       await mkdir(destination, { recursive: true })
