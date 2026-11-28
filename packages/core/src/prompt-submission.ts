@@ -250,7 +250,7 @@ export type AgentPromptInputAuthority = Readonly<{
   retainForAcceptedInput?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority']
 }>
 
-export type AgentPostLaunchInputControl = Pick<AgentPromptInputAuthority, 'assertCurrent' | 'assertSession'> & { inputEpoch?: string }
+export type AgentPostLaunchInputControl = Pick<AgentPromptInputAuthority, 'assertCurrent' | 'assertSession'> & { inputEpoch?: string; messageId?: string }
 
 /** Private producer restrictions, never a public prompt option or reusable grant. */
 export type AgentPromptInputControl = {

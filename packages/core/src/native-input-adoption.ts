@@ -4,7 +4,7 @@ import type { AgentSessionHistoryDescriptor } from './types.js'
 import { isDeepStrictEqual } from 'node:util'
 import { inputImagesMatchNative } from './agent-input-resource.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
-import { parseAgentMuxMessageFrame, parseAgentMuxMessagePrefix } from './agent-message-render.js'
+import { parseAgentMuxMessagePrefix } from './agent-message-render.js'
 import { channelInputMessageId } from './agent-message-input.js'
 import { readAmuxTriggerNote } from './amux-protocol-definition.js'
 import type { ConversationRef } from './conversation.js'
@@ -17,7 +17,8 @@ const sameInputImages = (message: AgentPromptMessageContent | undefined, actual:
   inputImagesMatchNative(imageDelivery === 'file-references' ? [] : message?.inputImages ?? [], actual, key, hostId, message?.userContent)
 
 /** Original claim lookup only. Reading cannot settle, dispatch or rewrite an input. */
-type ReadTextMessageClaim = (messageId: string, wire: string) => Promise<AgentPromptSubmissionRecord | null>
+type TextMessageClaim = AgentPromptSubmissionRecord | { launchInputKey: AgentPromptInputKey }
+type ReadTextMessageClaim = (messageId: string, wire: string) => Promise<TextMessageClaim | null>
 
 export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, ref: ConversationRef, source: AgentSessionHistorySource,
   readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal,
@@ -29,14 +30,20 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
   if (native?.userMessageRecordId !== undefined) delete conversation.sameEvent
   const original = item.conversation ? { ...item, conversation } : item
   const text = item.kind === 'user-message' && item.contentParts[0]?.kind === 'text' ? item.contentParts[0].text : undefined
-  const frame = readTextClaim && text !== undefined ? parseAgentMuxMessageFrame(text) : undefined
+  const frame = readTextClaim && text !== undefined ? parseAgentMuxMessagePrefix(text) : undefined
   const channelMid = readTextClaim && text !== undefined ? channelInputMessageId(text) : undefined
   const messageId = frame?.kind === 'content' ? frame.declaredHumanMessageId ?? frame.declaredMessageId : channelMid
   if (text !== undefined && messageId !== undefined && ref.hostId && readTextClaim) {
-    let claim: AgentPromptSubmissionRecord | null
+    let claim: TextMessageClaim | null
     try { claim = await readTextClaim(messageId, text) }
     catch { signal?.throwIfAborted(); claim = null }
     signal?.throwIfAborted()
+    if (claim && 'launchInputKey' in claim) {
+      // Creation can carry its text before an ordinary prompt claim exists.
+      if (frame?.declaredHumanMessageId !== messageId || item.contentParts.length !== 1 || native?.images?.length) return original
+      return { ...original, conversation: { ...conversation,
+        nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true }, adoptedInput: { key: claim.launchInputKey } } }
+    }
     const admission = claim?.admission, intent = admission?.intent, key = admission?.inputKey
     const message = intent?.message
     const managedMessage = key?.kind === 'message' && key.messageId === messageId
@@ -165,7 +172,7 @@ export async function confirmNativeInputAdoptions(items: readonly AgentSessionHi
   readClaim: (key: AgentPromptInputKey) => Promise<AgentPromptSubmissionRecord | null>, signal?: AbortSignal,
   readTextClaim?: ReadTextMessageClaim): Promise<AgentSessionHistoryItem[]> {
   const claims = new Map<string, Promise<AgentPromptSubmissionRecord | null>>()
-  const textClaims = new Map<string, Map<string, Promise<AgentPromptSubmissionRecord | null>>>()
+  const textClaims = new Map<string, Map<string, Promise<TextMessageClaim | null>>>()
   const readTextOnce: ReadTextMessageClaim | undefined = readTextClaim && ((id, wire) => {
     let inputs = textClaims.get(id)
     if (!inputs) textClaims.set(id, inputs = new Map())

@@ -1261,7 +1261,8 @@ function normalizeInitialInput(value: unknown, agentSessionId: string): NonNulla
   const body = (value: unknown) => typeof value === 'string' && value.length > 0 && Buffer.byteLength(value) <= MAX_STORED_TEXT_BYTES
   if (Object.keys(p).some(key => !['inputEpoch', 'input', 'prompt', 'message', 'digest', 'delivery', 'lifecycleOperationId', 'launchPlan', 'state', 'key', 'receipt'].includes(key)) ||
       Object.keys(input).some(key => !['submissionId', 'prompt'].includes(key)) ||
-      Object.keys(message).some(key => !['userContent', 'systemContext', 'authorAgentSessionId'].includes(key)) ||
+      Object.keys(message).some(key => !['userContent', 'systemContext', 'authorAgentSessionId', 'authorHuman'].includes(key)) ||
+      message.authorHuman !== undefined && (message.authorHuman !== true || message.authorAgentSessionId !== undefined || !body(message.userContent)) ||
       typeof input.prompt !== 'string' || Buffer.byteLength(input.prompt) > MAX_STORED_TEXT_BYTES ||
       message.userContent !== (input.prompt.trim() ? input.prompt : undefined) ||
       !body(p.prompt) || p.digest !== createHash('sha256').update(p.prompt as string).digest('base64url')) {

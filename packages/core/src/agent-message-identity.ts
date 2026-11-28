@@ -6,6 +6,11 @@ export function issueMessageId(namespace: string, operationId: string): string {
   return deriveObjectId('agentmux-message', JSON.stringify([namespace, operationId]))
 }
 
+/** Creation already has an original Session and operation, before its Run exists. */
+export function initialHumanMessageId(agentSessionId: string, operationId: string): string {
+  return issueMessageId(JSON.stringify(['create', agentSessionId]), operationId)
+}
+
 export function promptMessageId(key: AgentPromptInputKey): string {
   const logicalId = agentPromptLogicalInputId(key)
   return key.kind === 'message' ? logicalId

@@ -195,7 +195,7 @@ import type { AgentMuxExecutorProbeResult } from './control.js'
 import { AgentMuxClientEventPublisher } from './client-event-publisher.js'
 import { observeMessageJournal } from './agent-message-observer.js'
 import { acpPromptEndRecordId, acpPromptRequestId, nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
-import { promptMessageId } from './agent-message-identity.js'
+import { initialHumanMessageId, promptMessageId } from './agent-message-identity.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptCondition, agentPromptInputId, agentPromptNotApplied, validateAgentDirectedPromptTarget, validateAgentPromptAdmissionIntent, validateAgentPromptCondition, validateAgentPromptInputKey, type AgentPromptAdmissionIntent, type AgentPromptInputKey } from './agent-prompt-condition.js';
 import { parseScheduledPromptHistoryRequest, type ScheduledPromptHistoryRequest, type ScheduledPromptHistory } from './scheduled-prompt-history.js';
 import { agentTurnCompletionIdentity, agentTurnEndEvidence, agentNativeTurnEnd, nativeTurnEndScopeMatches, agentNativeInteractionEnd, nativeInteractionEndScopeMatches, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
@@ -3993,14 +3993,23 @@ export class AgentMuxClient {
       const record = normalizeSessionHistoryPage(source, { source, items: [item], nextCursor: null }, 1).items[0]!
       if (record.id !== recordId || invocation.turnId !== undefined && record.turnId !== invocation.turnId) throw new AgentMuxError('The original lookup returned another native record.', 'CONTROL_PROTOCOL_ERROR')
       const adopted = await read(confirmNativeInputAdoption(record, { hostId: binding.sourceHostId, agentSessionId }, originalSource,
-        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, originalSource, controller.signal)))
+        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, originalSource, controller.signal, metadata)))
       await this.observeNotificationAdoptions([adopted])
       return adopted
     } finally { signal?.removeEventListener('abort', cancel); lifetime.close() }
   }
 
-  private nativeHistoryMessageClaim(agentSessionId: string, source: AgentSessionHistorySource, signal: AbortSignal) {
-    return (messageId: string, wire: string) => this.store.readPromptMessageClaim({ agentSessionId, source, messageId, wire }, signal)
+  private nativeHistoryMessageClaim(agentSessionId: string, source: AgentSessionHistorySource, signal: AbortSignal,
+    metadata: AgentMuxStoredAgentSession | null) {
+    const input = metadata?.initialInput, handle = metadata?.nativeHandle
+    const launch = input?.key && input.message.authorHuman &&
+      handle?.kind === 'provider' && handle.providerId === source.providerId && handle.sessionId === source.nativeSessionId &&
+      (input.state === 'launch-carried' || input.state === 'terminal-confirmed' || input.state === 'native-admitted')
+      ? { id: initialHumanMessageId(agentSessionId, input.lifecycleOperationId), wire: input.prompt, key: input.key } : undefined
+    return async (messageId: string, wire: string) => {
+      if (launch?.id === messageId) return launch.wire === wire ? { launchInputKey: launch.key } : null
+      return await this.store.readPromptMessageClaim({ agentSessionId, source, messageId, wire }, signal)
+    }
   }
 
   /** A qualified original native record can settle a lost notification ACK without replaying input or consuming Inbox. */
@@ -4877,7 +4886,7 @@ export class AgentMuxClient {
       const nativeInputCoverage = page.items.length === normalized.items.length && page.items.every((item, index) =>
         isDeepStrictEqual(item.conversation?.nativeInput, normalized.items[index]?.conversation?.nativeInput))
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,
-        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal)))
+        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal, metadata)))
       await this.observeNotificationAdoptions(items)
       // A single page/record is only an adoption candidate. Only this original
       // whole cut may settle a queued input; no extra history scan is started.
@@ -4942,7 +4951,7 @@ export class AgentMuxClient {
         ...(nativeSnapshot?.kind === 'scope' ? { scopeEvidence: { reference: nativeSnapshot.reference } } : {}) }, ref = { hostId: 'local', agentSessionId }
       const normalized = parseNativeConversationChangesPage({ ...ref, source: page.source, items: page.items, ...(page.digests ? { digests: page.digests } : {}), ...(page.identities ? { identities: page.identities } : {}), ...(page.recoveryRange ? { recoveryRange: { from: { agentSessionId, source, cursor: page.recoveryRange.from }, through: { agentSessionId, source, cursor: page.recoveryRange.through } } } : {}), checkpoint, more: page.more }, { ...ref, checkpoint: options.checkpoint ?? checkpoint, limit })
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source,
-        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal)))
+        key => this.inspectAgentPromptSubmission(key), controller.signal, this.nativeHistoryMessageClaim(agentSessionId, source, controller.signal, metadata)))
       await this.observeNotificationAdoptions(items)
       const appended = normalizeSessionHistoryPage(source, { source, items, nextCursor: null, supplementalRecords: page.supplementalRecords }, limit)
       const supplementalUpdates = options.supplementalRecords && page.supplementalUpdates
@@ -7106,6 +7115,9 @@ export class AgentMuxClient {
     }
     await preparation(() => this.validateOwnedAgentCreation(input, agentSessionId))
     const originalPrompt = initialEnvelope ? renderAgentMuxMessageEnvelope(initialEnvelope) : input.prompt
+    const humanMessageId = !initialEnvelope && !createdBy && originalPrompt?.trim()
+      ? initialHumanMessageId(agentSessionId, lifecycleOperationId) : undefined
+    const launchRequest = humanMessageId ? renderHumanMessage(humanMessageId, originalPrompt!) : originalPrompt
     await preparation(() => this.prepareExecutionEnvironment())
     if (signal?.aborted) throw signal.reason
     let reservation: Awaited<ReturnType<AgentMuxAgentSessionRegistry['reserveNew']>> | undefined
@@ -7131,7 +7143,7 @@ export class AgentMuxClient {
       // 拒绝，而运行时引导默认开、`composeAgentLaunchPrompt` 因此几乎总是非空，那等于这个
       // Provider 根本起不来。分流由 splitLaunchPromptByDelivery 唯一决定，两条生命周期路径共用；
       // 它同时交出 deferred 的那一半，下面必须真的送出去（见 deliverPostLaunchPrompt）。
-      const composed = nativeResumeSource && !originalPrompt?.trim() && !input.agentMuxTask?.trim() ? { text: '', systemContext: undefined } : composeAgentLaunchPrompt(originalPrompt, forkSource ? true : input.injectAgentMuxGuide,
+      const composed = nativeResumeSource && !originalPrompt?.trim() && !input.agentMuxTask?.trim() ? { text: '', systemContext: undefined } : composeAgentLaunchPrompt(launchRequest, forkSource ? true : input.injectAgentMuxGuide,
         [forkSource ? agentForkIdentityReminder(agentSessionId, forkSource) : undefined,
           createdBy ? agentSpawnContext(createdBy) : undefined, input.sourceAgentMuxNote, input.agentMuxNote].filter(Boolean).join('\n\n') || undefined, input.optionalContext, input.agentMuxTask,
         provider.catalog.capabilities.followUpPrompts === 'assistant-reply')
@@ -7189,6 +7201,7 @@ export class AgentMuxClient {
         prompt: composed.text, digest: createHash('sha256').update(composed.text).digest('base64url'),
         message: { ...(composed.systemContext ? { systemContext: composed.systemContext } : {}),
           ...(originalPrompt?.trim() ? { userContent: originalPrompt } : {}),
+          ...(humanMessageId ? { authorHuman: true } : {}),
           ...(initialEnvelope?.senderSessionId ? { authorAgentSessionId: initialEnvelope.senderSessionId } : {}) },
         delivery: managedLaunch?.promptDelivery === 'post-launch' || deferredPrompt.trim() ? 'post-launch' : 'launch',
         lifecycleOperationId, launchPlan: { program: plan.command, argsDigest: createHash('sha256').update(JSON.stringify(plan.args)).digest('base64url') }, state: 'prepared'
@@ -7458,6 +7471,7 @@ export class AgentMuxClient {
           'user',
           { status: promptConfirmed ? 'complete' : 'failed',
             ...(!initialEnvelope ? { publicContent: 'confirmed' as const, ...(readySession.initialInput?.key ? { inputRef: readySession.initialInput.key } : {}) } : {}),
+            ...(humanMessageId ? { authorHuman: true } : {}),
             ...(initialEnvelope?.senderSessionId ? { authorAgentSessionId: initialEnvelope.senderSessionId } : {}) }
         )
       }
@@ -12463,6 +12477,7 @@ export class AgentMuxClient {
       }
       await this.deliverPostLaunchPrompt(provider, current, run, input.lifecycleOperationId,
         input.prompt, input.message, input.key.submissionId, nativeSource, {
+          ...(input.message.authorHuman ? { messageId: initialHumanMessageId(current.agentSessionId, input.lifecycleOperationId) } : {}),
           ...optionalInputEpoch(input.inputEpoch),
           assertCurrent: async () => { await assertCurrent?.(); await this.assertCreationInputCurrent(session, run) }
         })
@@ -12526,7 +12541,7 @@ export class AgentMuxClient {
               {
                 ...(originalKey ? { onlyIfUnclaimed: true } : {}),
                 ...(nativeSource ? { requiredNativeSource: nativeSource } : {}),
-                ...(control ? { authority: control } : {}),
+                ...(control ? { authority: control, messageId: control.messageId } : {}),
                 assertTerminalStartup: selected => {
                   if (this.nativeSessionStarting(selected, startup)) throw new TerminalStartupPending()
                 }
