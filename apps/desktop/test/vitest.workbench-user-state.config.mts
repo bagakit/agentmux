@@ -16,8 +16,8 @@ const edits: Record<string, { module: string; anchor: string; changed: string; s
   'side-question-ignore-revision': { module: 'workbench-user-database.ts',
     anchor: "if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected)", changed: 'if (false)' },
   'side-question-read-all': { module: 'workbench-user-database.ts',
-    anchor: `const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(key)`,
-    changed: `const row = database.prepare("SELECT name, body FROM document_rows WHERE scope = 'sideQuestionDraft'").all().find(item => item.name === key)` }
+    anchor: `const row = database.prepare("SELECT body FROM document_rows WHERE scope = ? AND name = ?").get(scope, key)`,
+    changed: `const row = database.prepare("SELECT name, body FROM document_rows WHERE scope = ?").all(scope).find(item => item.name === key)` }
 }
 if (mutation && !edits[mutation]) throw Error('Unknown native owner mutation')
 

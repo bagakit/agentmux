@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import type { WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
+import { knowledgeDraftKey, type SavedKnowledgeDraft } from '../src/shared/topic-knowledge-draft'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../src/shared/side-question-draft'
 import { attentionQuestionDraftAddress, type AttentionQuestionDraftOwner } from '../src/shared/attention-question-draft'
 import { createHash } from 'node:crypto'
@@ -87,8 +88,7 @@ const sideRecord: SavedSideQuestionDraft = { revision: 'draft-first', draft: { o
   expectedNativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'native-session', transcriptPath: join(tmpdir(), 'amux-private-side.jsonl') }
 }, messageId: 'original-message', quote: 'Original quotation\nSecond line', question: '  Keep my actual question.  ', started: false } }
 
-it('reopens the actual side-question member in new processes and preserves the parent draft after abrupt writer exit', async () => {
-  const { path } = await fixture()
+function draftProcess(path: string, input: unknown, record: unknown) {
   const source = pathToFileURL(resolve('apps/desktop/src/main/workbench-user-state.ts')).href
   const loader = resolve('packages/core/scripts/helpers/core-source-loader.mjs')
   async function run(code: string, abrupt = false): Promise<string> {
@@ -98,7 +98,7 @@ it('reopens the actual side-question member in new processes and preserves the p
       const target = JSON.parse(owner), draft = JSON.parse(record);
       ${code}`
     const worker = spawn(process.execPath, ['--import', loader, '--input-type=module', '--eval', script, '--',
-      path, JSON.stringify(sideOwner), JSON.stringify(sideRecord), value('Original parent reply draft')], { stdio: ['ignore', 'pipe', 'pipe'] })
+      path, JSON.stringify(input), JSON.stringify(record), value('Original parent reply draft')], { stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = ''
     worker.stdout.on('data', chunk => { stdout += chunk }); worker.stderr.on('data', chunk => { stderr += chunk })
     const timeout = setTimeout(() => worker.kill('SIGKILL'), 12_000)
@@ -107,11 +107,53 @@ it('reopens the actual side-question member in new processes and preserves the p
         worker.on('error', fail)
         worker.on('close', (code, signal) => {
           if (abrupt ? signal === 'SIGKILL' && stdout === 'committed' : code === 0) done(stdout)
-          else fail(new Error(`Private side-question process: ${code}/${signal}: ${stderr}`))
+          else fail(new Error(`Private workbench draft process: ${code}/${signal}: ${stderr}`))
         })
       })
     } finally { clearTimeout(timeout) }
   }
+  return run
+}
+
+function knowledgeRecord(root: string): SavedKnowledgeDraft {
+  const target = { topicId: 'original', expectedResource: { workspaceId: 'work', hostId: 'local', workspacePath: root,
+    zoneId: 'original-zone', zonePath: join(root, 'original') } }
+  const fields = { title: 'Actual title', scope: 'Original scope', content: 'Newer edit', form: 'derived', certainty: 'proposal' } as const
+  return { revision: 'first', draft: { entryId: 'draft-id', target, fields, submission: {
+    topicId: target.topicId, expectedResource: target.expectedResource, entryId: 'draft-id', ...fields,
+    content: 'Frozen submission', sources: [], expectedRevision: null } } }
+}
+
+it('recovers a knowledge draft and its distinct frozen submission in another process after abrupt writer exit', async () => {
+  const { path, root } = await fixture(), record = knowledgeRecord(root)
+  const key = knowledgeDraftKey(record.draft.target)
+  const run = draftProcess(path, key, record)
+  await run(`await store.write(parent)
+    const { KnowledgeDraftSession } = await import(${JSON.stringify(pathToFileURL(resolve('apps/desktop/src/renderer/src/lib/knowledge-draft-session.ts')).href)})
+    const session = new KnowledgeDraftSession(target, store)
+    await session.load()
+    session.edit(draft.draft)
+    const interval = setInterval(() => session.edit({ ...draft.draft }), 50)
+    setTimeout(async () => {
+      clearInterval(interval)
+      if (!(await store.readKnowledgeDraft(target))) throw Error('Continuous editing postponed the first draft write')
+      process.stdout.write('committed', () => process.kill(process.pid, 'SIGKILL'))
+    }, 1400)`, true)
+  const restored = JSON.parse(await run(`process.stdout.write(JSON.stringify({ record: await store.readKnowledgeDraft(target),
+    parent: JSON.parse(await store.read()).state.agentComposerDrafts }))`))
+  expect(restored.record.draft).toEqual(record.draft)
+  expect(restored.parent).toEqual({ 'original-region': 'Original parent reply draft' })
+  const store = new WorkbenchUserStateStore(path)
+  await expect(store.writeKnowledgeDraft(key, 'stale', null)).rejects.toMatchObject({ code: 'KNOWLEDGE_DRAFT_CONFLICT' })
+  await expect(store.readKnowledgeDraft(key)).resolves.toEqual(restored.record)
+  const other = knowledgeDraftKey({ ...record.draft.target, expectedResource: { ...record.draft.target.expectedResource!, zonePath: join(root, 'other') } })
+  expect(await store.readKnowledgeDraft(other)).toBeNull()
+  expect(() => store.writeKnowledgeDraft(other, null, record)).toThrow('could not be verified')
+}, 30_000)
+
+it('reopens the actual side-question member in new processes and preserves the parent draft after abrupt writer exit', async () => {
+  const { path } = await fixture()
+  const run = draftProcess(path, sideOwner, sideRecord)
   const read = 'process.stdout.write(JSON.stringify({ draft: await store.readSideQuestionDraft(target), parent: JSON.parse(await store.read()).state.agentComposerDrafts }));'
   await run('await store.write(parent); await store.writeSideQuestionDraft(target, null, draft); process.stdout.write("committed", () => process.kill(process.pid,"SIGKILL"));', true)
   expect(JSON.parse(await run(read))).toEqual({ draft: sideRecord, parent: { 'original-region': 'Original parent reply draft' } })
@@ -136,10 +178,12 @@ it('uses the exact original side-question Host, Session and occurrence and rejec
   expect((await readDocument(first)).state.agentComposerDrafts).toEqual({ 'original-region': 'Untouched parent' })
 })
 
-it('reads and writes a single side-question row at either history size', async () => {
+it.each(['side-question', 'knowledge'])('reads and writes a single %s row at either history size', async kind => {
   const { path } = await fixture(), owner = new WorkbenchUserStateStore(path)
   await owner.write(value('Original parent reply draft'))
-  const key = sideQuestionDraftKey(sideOwner)
+  const record = knowledgeRecord(path), address = knowledgeDraftKey(record.draft.target)
+  const scope = kind === 'knowledge' ? 'topicKnowledgeDraft' : 'sideQuestionDraft'
+  const key = kind === 'knowledge' ? createHash('sha256').update(address).digest('hex') : sideQuestionDraftKey(sideOwner)
   const sample = async () => {
     const receipt = { reads: 0, bytesRead: 0, writes: 0, bytesWritten: 0 }
     const prepare = DatabaseSync.prototype.prepare
@@ -161,23 +205,29 @@ it('reads and writes a single side-question row at either history size', async (
       return statement
     })
     try {
-      expect(await owner.readSideQuestionDraft(sideOwner)).toEqual(sideRecord)
-      await owner.writeSideQuestionDraft(sideOwner, sideRecord.revision, { ...sideRecord, revision: 'changed', draft: { ...sideRecord.draft, question: 'Updated' } })
+      if (kind === 'knowledge') {
+        expect(await owner.readKnowledgeDraft(address)).toEqual(record)
+        await owner.writeKnowledgeDraft(address, record.revision, { ...record, revision: 'changed',
+          draft: { ...record.draft, fields: { ...record.draft.fields, content: 'Updated' } } })
+      } else {
+        expect(await owner.readSideQuestionDraft(sideOwner)).toEqual(sideRecord)
+        await owner.writeSideQuestionDraft(sideOwner, sideRecord.revision, { ...sideRecord, revision: 'changed', draft: { ...sideRecord.draft, question: 'Updated' } })
+      }
       return receipt
     } finally { measure.mockRestore() }
   }
   const database = new DatabaseSync(owner.databasePath)
   try {
-    const put = database.prepare("INSERT OR REPLACE INTO document_rows VALUES ('sideQuestionDraft', ?, ?)")
-    put.run(key, JSON.stringify(sideRecord))
+    const put = database.prepare("INSERT OR REPLACE INTO document_rows VALUES (?, ?, ?)")
+    put.run(scope, key, JSON.stringify(kind === 'knowledge' ? record : sideRecord))
     const baseline = await sample()
     database.exec('BEGIN')
-    for (let index = 0; index < 1_000; index++) put.run(`unrelated-${index}`, 'x'.repeat(1024))
-    put.run(key, JSON.stringify(sideRecord))
+    for (let index = 0; index < 1_000; index++) put.run(scope, `unrelated-${index}`, 'x'.repeat(1024))
+    put.run(scope, key, JSON.stringify(kind === 'knowledge' ? record : sideRecord))
     database.exec('COMMIT')
     expect(await sample()).toEqual(baseline)
     expect(baseline).toMatchObject({ reads: 2, writes: 2 })
-    expect(database.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'sideQuestionDraft'").get()?.count).toBe(1_001)
+    expect(database.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = ?").get(scope)?.count).toBe(1_001)
     expect(database.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'recoveryRevisions'").get()?.count).toBe(1)
   } finally { database.close() }
 })

@@ -17,13 +17,13 @@ const files = {
 const mutations = {
   'direct-close': {
     file: files.editor,
-    from: 'if (dirty || submission) setConfirmDiscard(true)\n    else onClose()',
-    to: 'onClose()',
+    from: 'if (dirty || submission) setConfirmDiscard(true)\n    else void discard()',
+    to: 'void discard()',
   },
   'auto-confirm-observation': {
     file: files.editor,
     from: 'setCheckedMatch(entry)',
-    to: 'finish(entry)',
+    to: 'await finish(entry, fields)',
   },
   'retarget-retained-result': {
     file: files.panel,

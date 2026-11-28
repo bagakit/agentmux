@@ -84,6 +84,25 @@ async function registerTestBridge(controller: RuntimeController, config: typeof 
   }
 }
 
+it('round-trips the original knowledge draft through preload and Main without permitting stale deletes', async () => {
+  const { knowledgeDraftKey } = await import('../src/shared/topic-knowledge-draft')
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
+  const dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+  try {
+    const target = { topicId: 'research', expectedResource: { hostId: 'local', workspaceId: 'scratch',
+      workspacePath: bridge.directory, zoneId: 'original', zonePath: join(bridge.directory, 'topic') } }
+    const key = knowledgeDraftKey(target), ui = bridge.api!.ui
+    const record = { revision: 'original', draft: { target, entryId: 'entry', fields: {
+      title: 'Original note', scope: '', content: 'Draft', form: 'derived', certainty: 'proposal' } } } as const
+    await expect(ui.writeKnowledgeDraft(key, null, record)).resolves.toBe(record.revision)
+    await expect(ui.writeKnowledgeDraft(key, 'stale', null)).rejects.toMatchObject({ code: 'KNOWLEDGE_DRAFT_CONFLICT' })
+    await expect(ui.readKnowledgeDraft(knowledgeDraftKey({ ...target, topicId: 'other' }))).resolves.toBeNull()
+    await expect(ui.readKnowledgeDraft(key)).resolves.toEqual(record)
+    await expect(ui.writeKnowledgeDraft(key, record.revision, null)).resolves.toBeNull()
+    await expect(ui.readKnowledgeDraft(key)).resolves.toBeNull()
+  } finally { await dispose() }
+})
+
 it('carries side-question reads, writes and revision conflicts through the actual preload and Main', async () => {
   const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
   const dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
