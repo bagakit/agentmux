@@ -31,7 +31,7 @@ import { callPublicGoalControl } from '@agentmux/core'
 import { publicGoalRecord } from '@agentmux/host/goal-projection'
 import { goalLinkBuildPlugin, goalLinkOwnerFixture } from './helpers/goal-link-owner'
 import { App } from '../src/renderer/src/App'
-import { useAppStore } from '../src/renderer/src/store'
+import { checkpointSpatialWorkbench, useAppStore } from '../src/renderer/src/store'
 import { addWorkbenchRegion, createWorkbenchTab, focusWorkbenchTabRegion, removeWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs'
 import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses'
 import { desktopWorkbenchObservationSchema } from '../src/shared/client-observation'
@@ -132,6 +132,11 @@ function trackFixtureWrite<T>(write: Promise<T>): Promise<T> {
   fixtureWrites.add(write)
   void write.then(() => fixtureWrites.delete(write), () => fixtureWrites.delete(write))
   return write
+}
+// The first Core publication assigns Space/Zone addresses and may adopt a new layout
+// object. Establish that baseline before checking navigation for reference changes.
+async function confirmInitialPlacement() {
+  await act(async () => { await checkpointSpatialWorkbench() })
 }
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) }) }
 async function control(target: AgentMuxDesktopFocusTarget, inputPolicy: 'preserve' | 'target' = 'preserve') {
@@ -656,6 +661,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(document.activeElement?.closest('[data-workbench-region-id]')).toBeNull()
   })
   it('hands a pending exact input request to the original Terminal when its Session facts permit the first mount', async () => {
+    await confirmInitialPlacement()
     const healthySessions = useAppStore.getState().sessions
     const launch = vi.spyOn(api.sessions, 'launchAgent'), stop = vi.spyOn(api.sessions, 'stop')
     await act(async () => useAppStore.setState({ sessions: [source] })); await settle()
@@ -684,6 +690,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(launch).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled()
   })
   it('selects a zero-Tab Zone without automatic prewarm, detection or a new Session/Tab', async () => {
+    await confirmInitialPlacement()
     const warm = vi.spyOn(useAppStore.getState(), 'prewarmTerminal'), terminal = vi.spyOn(api.sessions, 'launchTerminal')
     const detect = vi.spyOn(api.executors, 'detect')
     const before = useAppStore.getState().tabs
@@ -1199,6 +1206,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     await act(async () => stateRoot.unmount()); stateHost.remove(); await settle()
     const right = floating.querySelector<HTMLElement>('[data-workbench-region-id="primary-input-right"] [role="textbox"]')!
     expect(right).toBeTruthy(); expect(right.isConnected).toBe(true)
+    await confirmInitialPlacement()
     const before = useAppStore.getState(), held = readPmoTeamsTopicFloatingState()
     const localFocus = vi.spyOn(before, 'focusRegion')
     const lifecycle = [vi.spyOn(api.sessions, 'launchAgent'), vi.spyOn(api.sessions, 'stop')]
