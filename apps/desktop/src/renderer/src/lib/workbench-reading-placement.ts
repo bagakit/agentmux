@@ -3,21 +3,20 @@ import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scrol
 function isHtmlElement(node: Node | null | undefined): node is HTMLElement {
   return node?.nodeType === 1 && (node as Element).namespaceURI === 'http://www.w3.org/1999/xhtml'
 }
-type ReadingRange = { start: Node; startOffset: number; end: Node; endOffset: number }
+type ReadingSelection = { anchor: Node; anchorOffset: number; focus: Node; focusOffset: number }
 type ReadingScroll = { element: HTMLElement; top: number; left: number }
-function captureReadingRanges(host: HTMLElement): ReadingRange[] {
+function captureReadingSelection(host: HTMLElement): ReadingSelection | null {
   const selection = host.ownerDocument.getSelection()
-  return selection ? Array.from({ length: selection.rangeCount }, (_, index) => {
-    const range = selection.getRangeAt(index)
-    return host.contains(range.startContainer) && host.contains(range.endContainer)
-      ? { start: range.startContainer, startOffset: range.startOffset, end: range.endContainer, endOffset: range.endOffset }
-      : null
-  }).filter((range): range is ReadingRange => range !== null) : []
+  const anchor = selection?.anchorNode
+  if (!selection || !anchor || !host.contains(anchor)) return null
+  const focus = selection.focusNode
+  return focus && host.contains(focus)
+    ? { anchor, anchorOffset: selection.anchorOffset, focus, focusOffset: selection.focusOffset } : null
 }
-function captureReadingScrolls(host: HTMLElement, ranges: ReadingRange[], activeElement: Element | null): ReadingScroll[] {
+function captureReadingScrolls(host: HTMLElement, selection: ReadingSelection | null, activeElement: Element | null): ReadingScroll[] {
   const containers = new Set<HTMLElement>()
   const readers = host.querySelectorAll<HTMLElement>('[data-workbench-reading-scroll]')
-  for (const node of [...readers, ...ranges.flatMap(range => [range.start, range.end]), activeElement]) {
+  for (const node of [...readers, selection?.anchor, selection?.focus, activeElement]) {
     let element = isHtmlElement(node) ? node : node?.parentElement
     while (element && host.contains(element)) {
       containers.add(element)
@@ -31,9 +30,9 @@ function captureReadingScrolls(host: HTMLElement, ranges: ReadingRange[], active
   }
   return scrolls
 }
-function restoreReadingRanges(host: HTMLElement, ranges: ReadingRange[], activeElement: Element | null, active: boolean, reparentedWithoutInput = false): void {
+function restoreReadingSelection(host: HTMLElement, saved: ReadingSelection | null, activeElement: Element | null, active: boolean, reparentedWithoutInput: boolean): void {
   if (!host.isConnected) return
-  if (!ranges.every(endpoints => host.contains(endpoints.start) && host.contains(endpoints.end))) return
+  if (saved && (!host.contains(saved.anchor) || !host.contains(saved.focus))) return
   const document = host.ownerDocument
   const currentInput = document.activeElement
   const restoreInput = active && currentInput === document.body && isHtmlElement(activeElement) && host.contains(activeElement) &&
@@ -41,43 +40,30 @@ function restoreReadingRanges(host: HTMLElement, ranges: ReadingRange[], activeE
     !activeElement.closest('[hidden], [inert], [aria-hidden="true"]')
   // A scroll-only snapshot has no selection to repair. Keep the original input
   // repair path below, including its protection for a later selection elsewhere.
-  if (ranges.length === 0 && !restoreInput) return
+  if (!saved && !restoreInput) return
   const selection = document.getSelection()
   if (!selection) return
-  if (ranges.length === 0 && selection.rangeCount) {
-    const current = selection.getRangeAt(0)
-    if (!current.collapsed && !host.contains(selection.anchorNode)) return
-  }
+  const hasRange = selection.rangeCount > 0
+  if (!saved && hasRange) return
   if (currentInput !== activeElement && isHtmlElement(currentInput) &&
     currentInput !== document.body) return
   // A later selection is the user's current intent. Only repair a DOM-induced
   // collapse, or preserve the exact same already-restored endpoints.
-  let unchanged = selection.rangeCount === ranges.length
-  for (let index = 0; index < selection.rangeCount; index++) {
-    const current = selection.getRangeAt(index)
-    const original = ranges[index]
-    if (!original) return
-    const same = current.startContainer === original.start && current.startOffset === original.startOffset &&
-      current.endContainer === original.end && current.endOffset === original.endOffset
-    if (!same) unchanged = false
-    if (!same && (!current.collapsed || current.startContainer.nodeType === 3 && !reparentedWithoutInput)) return
+  const unchanged = saved && hasRange && selection.anchorNode === saved.anchor && selection.anchorOffset === saved.anchorOffset &&
+    selection.focusNode === saved.focus && selection.focusOffset === saved.focusOffset
+  if (!unchanged && hasRange) {
+    const current = selection.getRangeAt(0)
+    if (!current.collapsed || current.startContainer.nodeType === 3 && !reparentedWithoutInput) return
   }
   // Reparenting can blur a live editor to body. Restore only that exact input
   // in an active presentation; a later focused control remains the user's intent.
   if (restoreInput) activeElement.focus({ preventScroll: true })
-  if (unchanged) return
-  selection.removeAllRanges()
-  for (const endpoints of ranges) {
-    const range = document.createRange()
-    range.setStart(endpoints.start, endpoints.startOffset)
-    range.setEnd(endpoints.end, endpoints.endOffset)
-    selection.addRange(range)
-  }
+  if (saved && !unchanged) selection.setBaseAndExtent(saved.anchor, saved.anchorOffset, saved.focus, saved.focusOffset)
 }
 type ReadingSnapshot = {
   document: Document
   hadDocumentFocus: boolean
-  ranges: ReadingRange[]
+  selection: ReadingSelection | null
   scrolls: ReadingScroll[] | null
   activeElement: Element | null
   retiring: boolean
@@ -106,27 +92,27 @@ export function createWorkbenchReadingPlacement(host: HTMLElement) {
     } else {
       // Opening a parked reader can change document focus, but its scrolling
       // remains the original reader's state until the user interacts there.
-      snapshot.ranges = []
+      snapshot.selection = null
       snapshot.activeElement = null
     }
   }
   function capture(scroll: boolean, retiring = false): void {
     if (!host.isConnected) return
     if (snapshot) {
-      if (scroll && !snapshot.scrolls) snapshot.scrolls = captureReadingScrolls(host, snapshot.ranges, snapshot.activeElement)
+      if (scroll && !snapshot.scrolls) snapshot.scrolls = captureReadingScrolls(host, snapshot.selection, snapshot.activeElement)
       snapshot.retiring ||= retiring
       return
     }
     const document = host.ownerDocument
-    const ranges = captureReadingRanges(host)
+    const selection = captureReadingSelection(host)
     const activeElement = document.activeElement
-    const scrolls = scroll ? captureReadingScrolls(host, ranges, activeElement) : null
-    const captured = { document, ranges, scrolls, activeElement, retiring, moved: false, hadDocumentFocus: document.hasFocus() }
+    const scrolls = scroll ? captureReadingScrolls(host, selection, activeElement) : null
+    const captured = { document, selection, scrolls, activeElement, retiring, moved: false, hadDocumentFocus: document.hasFocus() }
     snapshot = captured
     // A requested destination can arrive in a later commit. The visible original
     // remains the reading owner until a move or the outgoing slot's removal.
     queueMicrotask(() => { if (snapshot === captured && !captured.moved && !captured.retiring) clear() })
-    if (ranges.length || scrolls?.length || activeElement && host.contains(activeElement)) {
+    if (selection || scrolls?.length || activeElement && host.contains(activeElement)) {
       listenDocument = document
       for (const event of userEvents) document.addEventListener(event, onUserInput, true)
     }
@@ -148,7 +134,7 @@ export function createWorkbenchReadingPlacement(host: HTMLElement) {
         if (adopted || left && element.scrollLeft === 0) element.scrollLeft = left
       }
     }
-    if (visible) restoreReadingRanges(host, original.ranges, original.activeElement,
+    if (visible) restoreReadingSelection(host, original.selection, original.activeElement,
       active && (!adopted || original.hadDocumentFocus), adopted || focused === original.activeElement)
   }
   return {
