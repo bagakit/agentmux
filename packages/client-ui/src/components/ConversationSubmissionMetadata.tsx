@@ -26,7 +26,7 @@ const inputAttention: Record<AgentInputSubmissionObservation['status'], string |
 }
 const sentAsReferences = '已按文件引用发送'
 const terminalReferences = '已按文件引用送入终端 · Agent 接收待核实'
-const unavailableImageLabel = (index: number) => `第 ${index} 张图片不可用`
+const unavailableImageLabel = (index: number) => `第 ${index} 张图片无法发送`
 const replaceImageHint = '可从发送队列移回草稿后替换'
 
 function inputMark(item: AgentTimelineItem, confirmed: boolean, sending = false): ConversationReceiptMark {
