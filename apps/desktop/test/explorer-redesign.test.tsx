@@ -4,13 +4,14 @@ import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import type { GitDiscardTarget } from '../src/shared/git-contracts'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 const fixture = vi.hoisted(() => ({ refresh: vi.fn(async () => true), refreshDir: vi.fn(async (_path: string) => true), load: vi.fn(async () => true) }))
 vi.mock('../src/renderer/src/hooks/useGitStatus', () => {
   // Like the real hook, keep the observed status stable across local React renders.
   const result = {
   status: { kind: 'git-repository', hostId: 'local', repoPath: _hygiene_fixturePath("Users/reader/project"), repoRelativePrefix: '', branch: 'main',
-    changes: [{ path: 'one.ts', indexStatus: ' ', worktreeStatus: 'M', staged: false, untracked: false }] },
+    changes: [{ path: 'one.ts', origPath: null, index: ' ', worktree: 'M', staged: false, unstaged: true, untracked: false }] },
     loading: false, error: null, refresh: fixture.refresh
   }
   return { useGitStatus: () => result }
@@ -298,8 +299,10 @@ describe('actual Explorer shared header and interactions', () => {
 
   it('keeps compact Changes status and focused stage/discard wired to original Git coordinates', async () => {
     const stage = vi.fn(async () => undefined), discard = vi.fn(async () => undefined)
+    const prepareDiscard = vi.fn(async (_id: string, target: GitDiscardTarget) =>
+      ({ ...target, revision: 'reviewed', source: 'a'.repeat(40) }))
     const original = window.agentmux
-    Object.defineProperty(window, 'agentmux', { configurable: true, value: { git: { stage, discard } } })
+    Object.defineProperty(window, 'agentmux', { configurable: true, value: { git: { stage, discard, prepareDiscard } } })
     try {
       await dom.render(<ChangesPanel workspace={workspace} />)
       const mark = element('.change-row__state')
@@ -314,7 +317,9 @@ describe('actual Explorer shared header and interactions', () => {
       expect(discard).not.toHaveBeenCalled()
       expect(element('[aria-label="Confirm discard one.ts"]').classList.contains('change-row__discard--armed')).toBe(true)
       await event(element('[aria-label="Confirm discard one.ts"]'), 'click')
-      expect(discard.mock.calls).toEqual([['one', 'one.ts', false]])
+      expect(prepareDiscard).toHaveBeenCalledExactlyOnceWith('one', { hostId: workspace.hostId, repoPath: workspace.path,
+        change: expect.objectContaining({ path: 'one.ts', index: ' ', worktree: 'M', untracked: false }) })
+      expect(discard.mock.calls).toEqual([['one', await prepareDiscard.mock.results[0]!.value]])
       expect(fixture.refresh).toHaveBeenCalledTimes(2)
     } finally { Object.defineProperty(window, 'agentmux', { configurable: true, value: original }) }
   })

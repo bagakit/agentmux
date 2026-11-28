@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import type { GitDiscardTarget } from '../src/shared/git-contracts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mountThemeRuntime, previewTheme, GRAPHITE_THEME } from '@agentmux/client-ui/theme'
 import { semanticIconHref } from '@agentmux/client-ui/icons'
@@ -61,12 +62,16 @@ it('remote Git actions expose exact verbs, keep individual role overrides and di
   await act(async () => pushButton.click()); expect(push).toHaveBeenCalledExactlyOnceWith(workspace.id); expect(fetch).not.toHaveBeenCalled()
 })
 
+const review = (target: GitDiscardTarget) =>
+  ({ ...target, revision: 'original-entry', source: target.change.untracked ? null : 'a'.repeat(40) })
+
 it('tracked discard and untracked deletion keep their original two-step confirmation and exact native targets', async () => {
   const discard = vi.fn(async () => {}), status = vi.fn(async () => ({ kind: 'git-repository' as const, hostId: workspace.hostId, repoPath: workspace.path, repoRelativePrefix: '', branch: 'main', changes: [
     { path: 'tracked.md', origPath: null, index: ' ', worktree: 'M', staged: false, unstaged: true, untracked: false },
     { path: 'untracked.md', origPath: null, index: '?', worktree: '?', staged: false, unstaged: true, untracked: true }
   ] }))
-  window.agentmux = { git: { status, discard } } as unknown as typeof window.agentmux
+  const prepareDiscard = vi.fn(async (_id: string, target: GitDiscardTarget) => review(target))
+  window.agentmux = { git: { status, discard, prepareDiscard } } as unknown as typeof window.agentmux
   await dom.render(<ChangesPanel workspace={workspace} />)
   for (const [path, role, untracked] of [['tracked.md', 'git.discard-changes', false], ['untracked.md', 'action.remove', true]] as const) {
     const button = dom.container.querySelector<HTMLButtonElement>(`[aria-label="Discard ${path}"]`)!
@@ -75,7 +80,9 @@ it('tracked discard and untracked deletion keep their original two-step confirma
     await act(async () => button.click()); expect(discard).toHaveBeenCalledTimes(before)
     expect(button.getAttribute('aria-label')).toBe(`Confirm ${untracked ? 'delete untracked file' : 'discard'} ${path}`); expect(button.title).toContain('cannot be undone')
     expect(button.classList.contains('change-row__discard--armed')).toBe(true)
-    await act(async () => button.click()); expect(discard).toHaveBeenLastCalledWith(workspace.id, path, untracked)
+    const prepared = await prepareDiscard.mock.results.at(-1)!.value
+    expect(prepared).toMatchObject({ hostId: workspace.hostId, repoPath: workspace.path, change: { path, untracked } })
+    await act(async () => button.click()); expect(discard).toHaveBeenLastCalledWith(workspace.id, prepared)
   }
   expect(discard).toHaveBeenCalledTimes(2)
 })
@@ -89,7 +96,8 @@ it.each([true, false])('requires fresh consent after leaving Changes, replacemen
       changes: [{ path: 'report.md', origPath: null, index: remove ? '?' : ' ', worktree: remove ? '?' : 'M',
         staged: false, unstaged: true, untracked: remove }] }
   })
-  window.agentmux = { git: { status, discard } } as unknown as typeof window.agentmux
+  const prepareDiscard = vi.fn(async (_id: string, target: GitDiscardTarget) => review(target))
+  window.agentmux = { git: { status, discard, prepareDiscard } } as unknown as typeof window.agentmux
   const click = async (selector = '.change-row__discard') => act(async () => dom.container.querySelector<HTMLButtonElement>(selector)!.click())
   await dom.render(<ChangesPanel workspace={workspace} active />)
   await click()
@@ -104,5 +112,36 @@ it.each([true, false])('requires fresh consent after leaving Changes, replacemen
   await click()
   expect(discard).not.toHaveBeenCalled()
   await click()
-  expect(discard).toHaveBeenCalledExactlyOnceWith(workspace.id, 'report.md', untracked)
+  const prepared = await prepareDiscard.mock.results.at(-1)!.value
+  expect(prepared.change).toMatchObject({ path: 'report.md', untracked })
+  expect(discard).toHaveBeenCalledExactlyOnceWith(workspace.id, prepared)
+})
+
+it('drops a cancelled review and requires fresh consent after a rejected discard', async () => {
+  const change = { path: 'report.md', origPath: null, index: '?', worktree: '?', staged: false, unstaged: false, untracked: true }
+  const target = { hostId: workspace.hostId, repoPath: workspace.path, change }
+  const status = async () => ({ ...target, kind: 'git-repository', repoRelativePrefix: '', branch: 'main', changes: [change] })
+  let finish!: (reviewed: ReturnType<typeof review>) => void
+  const pending = new Promise<ReturnType<typeof review>>(resolve => { finish = resolve })
+  const prepareDiscard = vi.fn(async () => review(target)).mockReturnValueOnce(pending)
+  const discard = vi.fn(async () => {}).mockRejectedValueOnce(new Error('File replaced. Refresh Changes.'))
+  window.agentmux = { git: { status, discard, prepareDiscard } } as unknown as typeof window.agentmux
+  await dom.render(<ChangesPanel workspace={workspace} />)
+  const click = async (selector = '.change-row__discard') =>
+    act(async () => dom.container.querySelector<HTMLButtonElement>(selector)!.click())
+  expect(prepareDiscard).not.toHaveBeenCalled()
+  await click()
+  expect(dom.container.querySelector('[aria-label="Checking report.md"]')?.closest('[aria-busy="true"]')).toBeTruthy()
+  expect(dom.container.querySelector('[aria-label="Checking report.md"]')?.querySelector('[data-icon-animation="spin"]')).toBeTruthy()
+  await click('.change-row__cancel')
+  await act(async () => finish({ ...review(target), revision: 'cancelled' }))
+  await click()
+  expect(discard).not.toHaveBeenCalled()
+  await click()
+  expect(discard).toHaveBeenCalledExactlyOnceWith(workspace.id, review(target))
+  expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain('Refresh Changes')
+  await click()
+  expect(discard).toHaveBeenCalledTimes(1)
+  await click()
+  expect(discard).toHaveBeenCalledTimes(2)
 })
