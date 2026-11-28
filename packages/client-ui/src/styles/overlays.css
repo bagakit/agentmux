@@ -29,3 +29,37 @@
   scrollbar-width: thin;
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
 }
+
+/* Themed action surfaces for shared dropdowns and workbench menus. */
+.tab-context-menu, .agent-dropdown-menu--action-list {
+  padding: var(--sp-2);
+  border-radius: var(--radius);
+  color: var(--text-2);
+  /* Surface fill plus elevation carries the layer; a border would be a second, competing edge. */
+  background: var(--surface-2);
+  box-shadow: var(--elev-3), var(--hl-strong), 0 0 0 1px var(--scrim-2);
+}
+.agent-dropdown-menu--action-list {
+  min-inline-size: min(176px, var(--radix-dropdown-menu-content-available-width, 100vw));
+  z-index: var(--layer-popover);
+  pointer-events: auto;
+}
+
+.tab-context-menu__item, .agent-dropdown-menu__action {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 26px;
+  padding: var(--sp-1) var(--sp-4);
+  border-radius: var(--radius-sm);
+  outline: none;
+  font-size: var(--fs-body);
+  font-weight: 450;
+  line-height: 18px;
+  letter-spacing: -0.005em;
+  user-select: none;
+  transition: color 90ms ease, background 90ms ease;
+}
+.tab-context-menu__item[data-highlighted], .tab-context-menu__item:hover:where(:not([data-disabled])),
+.agent-dropdown-menu__action[data-highlighted], .agent-dropdown-menu__action:hover:where(:not([data-disabled])) { color: var(--text); background: var(--wash-2); }
+.tab-context-menu__item[data-disabled], .agent-dropdown-menu__action[data-disabled] { opacity: .35; }

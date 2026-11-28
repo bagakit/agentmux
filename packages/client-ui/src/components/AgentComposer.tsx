@@ -136,9 +136,9 @@ export function AgentComposer({
       </button>
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
-      <DropdownMenu.Content align="end" side="top" sideOffset={4}>
-        <DropdownMenu.Item onSelect={onSubmit}>{submitLabel ?? 'Send now'}</DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={onQueue}>{queueLabel}</DropdownMenu.Item>
+      <DropdownMenu.Content className="agent-dropdown-menu--action-list" aria-label="Send options" align="end" side="top" sideOffset={4} collisionPadding={8}>
+        <DropdownMenu.Item className="agent-dropdown-menu__action" onSelect={onSubmit}>{submitLabel ?? 'Send now'}</DropdownMenu.Item>
+        <DropdownMenu.Item className="agent-dropdown-menu__action" onSelect={onQueue}>{queueLabel}</DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root> : null
