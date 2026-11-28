@@ -130,6 +130,39 @@ it('distinguishes an invalid Explorer name from a refused write at the original 
   expect(await readFile(join(f.source.project, 'next.txt'), 'utf8')).toBe('Another file in the original resource')
 }, 60000)
 
+it('loads a confirmed relocated project root in Files while keeping original requests and other selections', async () => {
+  const f = await fixture(), id = f.workspace.id
+  await expect(f.store.getState().resolveFilesSource(id)).resolves.toMatchObject({ status: 'located' })
+  const inputs = f.store.getState().sourceFilesInputs
+  const current = inputs.selections[id]!
+  const oldPath = join(f.root, 'old-project')
+  const stale = {
+    ...current, workspace: { ...current.workspace, path: oldPath },
+    locator: { ...current.locator!, resource: { ...current.locator!.resource, workspacePath: oldPath, zonePath: oldPath } }
+  }
+  const unrelated = Object.fromEntries(Array.from({ length: 500 }, (_, index) => [`unrelated-${index}`, stale]))
+  f.store.setState({ sourceFilesInputs: { ...inputs, selections: { ...unrelated, [id]: stale } } })
+  const resolve = vi.mocked(f.api.sourceFiles.resolve).mockClear()
+  resolve.mockResolvedValueOnce({ status: 'unconfirmed', issue: { code: 'CONTROL_UNAVAILABLE', message: 'Original Source is temporarily unavailable.' } })
+  await expect(f.store.getState().resolveFilesSource(id)).resolves.toMatchObject({ status: 'unconfirmed' })
+  expect(f.store.getState().sourceFilesInputs.selections[id]).toBe(stale)
+  resolve.mockResolvedValueOnce({ status: 'located', locator: {
+    ...current.locator!, resource: { ...current.locator!.resource, workspaceId: 'another-workspace' }
+  } })
+  await expect(f.store.getState().resolveFilesSource(id)).resolves.toMatchObject({ status: 'unconfirmed', issue: { code: 'SPACE_RESOURCE_CHANGED' } })
+  expect(f.store.getState().sourceFilesInputs.selections[id]).toBe(stale)
+  const { label } = await mountExplorer(f)
+  expect(label.textContent).toContain('original.txt')
+  expect(f.store.getState().sourceFilesInputs).toMatchObject({ selections: { [id]: { locator: current.locator } } })
+  const final = f.store.getState().sourceFilesInputs
+  expect(final.selections['unrelated-499']).toBe(stale)
+  expect(final.pending).toBe(inputs.pending)
+  expect(final.folderRequests).toBe(inputs.folderRequests)
+  expect(resolve.mock.calls.map(([, selection]) => selection)).toEqual(
+    Array.from({ length: 3 }, () => ({ kind: 'mount', mount: current.locator!.mount }))
+  )
+}, 60000)
+
 it('renames and creates through the original Source and shows the confirmed tree', async () => {
   const f = await fixture()
   const { container, label } = await mountExplorer(f)
