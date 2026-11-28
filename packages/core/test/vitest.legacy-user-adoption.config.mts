@@ -8,6 +8,12 @@ const root = resolve(import.meta.dirname, '../../..')
 const provider = 'packages/providers/src/codex/saved-history.ts'
 const core = 'packages/core/src/native-input-adoption.ts'
 const mutations: Record<string, [string, string, string]> = {
+  'omit-peer-observation': [core, '!human && !trigger && !peer && !notification', '!human && !trigger && !notification'],
+  'allow-edited-peer': [core, "key.kind === 'message' && defaultInput && frozenContent &&", "key.kind === 'message' && defaultInput &&"],
+  'omit-typed-notice': [core, '(!notification || native.userMessageRecordId !== undefined)', '!notification'],
+  'use-typed-user-for-notice': ['packages/conversation/src/conversation-stream.ts', 'if (notice) {', 'if (false && notice) {'],
+  'lose-typed-notice-origin': ['packages/conversation/src/conversation-stream.ts', 'const noticeOrigin = input.noticeOrigins?.get(primary.id)',
+    'const noticeOrigin = group.length === 1 ? input.noticeOrigins?.get(primary.id) : undefined'],
   'omit-joined-trigger': ['packages/core/src/conversation.ts', 'original.item.conversation?.adoptedInput?.trigger : original.item.declaredTrigger', 'undefined : original.item.declaredTrigger'],
   'discard-saved-pair': [provider, 'if (original) return { source:', 'if (false) return { source:'],
   'trust-nonuser-provenance': [provider, "object(object(provenance[0]).provenance).type !== 'user' ||", ''],
@@ -40,5 +46,6 @@ export default defineConfig({ root, resolve: { alias: { ...conversationSourceAli
     if (code !== original) return { code, map: null }
   } }],
   test: { globalSetup: [], passWithNoTests: false, fileParallelism: false, maxWorkers: 1, testTimeout: 45000,
-    include: ['packages/core/test/codex-legacy-user-adoption.test.ts', 'packages/core/test/codex-legacy-notice-reading.test.ts'] }
+    include: ['packages/core/test/codex-legacy-user-adoption.test.ts', 'packages/core/test/codex-legacy-notice-reading.test.ts',
+      'packages/core/test/codex-legacy-a2a-reading.test.ts'] }
 })
