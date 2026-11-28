@@ -73,6 +73,9 @@ and the specific decision they require.
 - **Supervisor** uses `goal plan assignment` for a Ticket and `goal assign` or `goal handoff` for
   Goal responsibility. Use `goal delegate` to dispatch a ready Ticket, `goal collect` to collect
   its exact report, and `goal delegations` to read attempts and execution facts.
+  In an authorized active Goal Loop use `goal plan dispatch --goal ID --node ID --revision N --loop ID --operation-id ID`
+  after checking existing work. Read the original loopId from the continuation dispatch in `goal delegations`.
+  A claim or named executor stays bound. Keep the same operation on retry. Advance independent work while a slot is unavailable.
   For finite work or a Goal Loop use `goal start --help`.
 - **Independent reviewer** runs the declared check and files `goal plan review` for the exact
   reported attempt. Passing the review unlocks its dependents. Keep the failed attempt and thread
