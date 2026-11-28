@@ -90,12 +90,15 @@ export class RunControlOperations {
     if (!previous) return null
     this.same(previous, request, actor); return previous.receipt as ReceiptFor<R>
   }
-  async prepare<R extends ControlRequest>(request: R, actor: RunControlActor, runtime: AgentMuxCreationRuntime): Promise<ReceiptFor<R>> {
+  /** A confirmed refusal uses the same admission record and is never claimable for dispatch. */
+  async prepare<R extends ControlRequest>(request: R, actor: RunControlActor, runtime: AgentMuxCreationRuntime, refusal?: AgentMuxError): Promise<ReceiptFor<R>> {
     return this.locked(request.operationId, async newAdmission => {
       const prior = await this.readRecord(request.operationId, newAdmission)
       if (prior) { this.same(prior, request, actor); return prior.receipt as ReceiptFor<R> }
       const common = { operationId: request.operationId, target: request.target, actor, runtime,
-        phase: 'prepared' as const, outcome: 'not-dispatched' as const, acknowledgement: null, diskDurability: 'confirmed' as const }
+        ...(refusal ? { phase: 'settled' as const, outcome: 'not-applied' as const, issue: refusal.message }
+          : { phase: 'prepared' as const, outcome: 'not-dispatched' as const }),
+        acknowledgement: null, diskDurability: 'confirmed' as const }
       const receipt: ControlReceipt = 'configId' in request
         ? { ...common, target: request.target, action: 'agent-configuration', configId: request.configId, value: request.value, nativeOperationId: mintObjectId() }
         : 'action' in request
@@ -104,7 +107,9 @@ export class RunControlOperations {
           nativeOperationId: request.action === 'terminal-interrupt' || request.action === 'terminal-input' && terminalInputDescriptor(request).bytes === 0 ? null : mintObjectId() }
         : { ...common, target: request.target, action: 'agent-posture', controlId: request.controlId, modeId: request.modeId, nativeOperationId: mintObjectId() }
       const record: Record = { schemaVersion: 1, request, requestDigest: digest({ request, actor }), receipt }
-      await this.save(record); return structuredClone(receipt) as ReceiptFor<R>
+      await this.save(record)
+      if (refusal) throw refusal
+      return structuredClone(receipt) as ReceiptFor<R>
     })
   }
   async claim<R extends ControlRequest>(request: R, actor: RunControlActor): Promise<{ receipt: ReceiptFor<R>; dispatched: boolean }> {

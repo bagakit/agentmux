@@ -10688,11 +10688,6 @@ export class AgentMuxClient {
     if (!sameRun(session.run, input.target.expectedRun) || session.providerId !== input.target.providerId)
       throw new AgentMuxError('The original posture Session/Run/Provider changed.', 'STALE_AGENT_SESSION')
     const provider = this.providers.get(session.providerId), control = provider.catalog.postureControl
-    if (!control || control.id !== input.controlId || postureControlDigest(control) !== input.expectedControlDigest)
-      throw new AgentMuxError('The Provider posture declaration changed or is unsupported. Read its original declaration.', 'STALE_POSTURE_CONTROL')
-    if (!control.modes.some(mode => mode.id === input.modeId)) throw new AgentMuxError('This Provider does not declare that posture mode.', 'AGENT_POSTURE_UNSUPPORTED')
-    const plan = provider.planPostureSet(input.modeId)
-    if (!plan.data) throw new AgentMuxError('Provider posture input cannot be empty.', 'INVALID_AGENT_PROVIDER')
     const runtime = this.terminalCreationRuntimeIdentity()
     if (runtime.runtimeId !== input.target.runtimeId) throw new AgentMuxError('The original posture Native Runtime changed.', 'TERMINAL_RUNTIME_MISMATCH')
     const assertCurrent = async () => {
@@ -10700,6 +10695,15 @@ export class AgentMuxClient {
       if (this.terminalCreationRuntimeIdentity().instanceId !== runtime.instanceId)
         throw new AgentMuxError('The original posture Native owner changed before input.', 'TERMINAL_RUNTIME_MISMATCH')
     }
+    if (!control || control.id !== input.controlId || postureControlDigest(control) !== input.expectedControlDigest) {
+      await assertCurrent()
+      // The caller can recover a lost refusal through the same operation ID.
+      return await operations.prepare(input, actor, runtime,
+        new AgentMuxError('The Provider posture declaration changed or is unsupported. Read its original declaration.', 'STALE_POSTURE_CONTROL'))
+    }
+    if (!control.modes.some(mode => mode.id === input.modeId)) throw new AgentMuxError('This Provider does not declare that posture mode.', 'AGENT_POSTURE_UNSUPPORTED')
+    const plan = provider.planPostureSet(input.modeId)
+    if (!plan.data) throw new AgentMuxError('Provider posture input cannot be empty.', 'INVALID_AGENT_PROVIDER')
     await assertCurrent()
     await operations.prepare(input, actor, runtime)
     await assertCurrent()
