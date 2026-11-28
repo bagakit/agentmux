@@ -77,6 +77,12 @@ and the specific decision they require.
 - **Independent reviewer** runs the declared check and files `goal plan review` for the exact
   reported attempt. Passing the review unlocks its dependents. Keep the failed attempt and thread
   when arranging rework.
+  For a workflow request, match `reviewRequest.expectedOwner` to `sources[].result.owner`
+  in `goal plan discover`. Use that source's `hostId` on your own Core with
+  `goal plan review-request --host ID --input FILE`. Read with the original `reviewRequest`
+  object alone. Add `review` with the verdict, actual check, evidence and note to submit.
+  Read again without `review` to reconcile a lost reply. Keep the original operation and
+  report any access or evidence gap before deciding.
 - **Confirmer or accepter** uses `goal confirm` for the exact proposal version and
   `goal accept` for the current result. The authorized Supervisor may confirm. A person
   accepts the result, except for a fully verified result within an explicit closeout handoff.
