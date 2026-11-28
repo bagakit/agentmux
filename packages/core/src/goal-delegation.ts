@@ -1,3 +1,5 @@
+import { parseGoalReviewRequest, parseGoalReviewReceipt, type GoalReviewRequest, type GoalReviewReceipt } from './goal-review-request.js'
+export { workflowVerdict } from './goal-review-request.js'
 import { isObjectId } from '@agentmux/identity'
 import { parseGoalAgentReference } from './goal-agent-reference.js'
 import { parseDemandPatrols, parseDemandPatrolReportInput, type DemandPatrol, type DemandPatrolReportInput, type DemandPatrolBinding } from '@agentmux/demand/goal-patrol'
@@ -99,6 +101,7 @@ export type GoalDelegationParamsMap = {
   'goal.plan.assignment': GoalPlanNodeWrite & { expectedRevision: number; assignment: GoalPlanAssignment }
   'goal.plan.claim': GoalPlanNodeWrite & { hostId?: string; claimToken: string }
   'goal.plan.revise': GoalPlanTarget & { revision: GoalPlanRevisionInput }
+  'goal.plan.review-request': GoalReviewRequest
   'goal.plan.review': { goalId: string; review: GoalPlanReviewInput }
 }
 type GoalReviewInputObservation = { state: 'prepared' | 'confirmed' | 'unknown'; reason: string }
@@ -109,7 +112,7 @@ export type GoalDelegationResult = { goalId: string; goalUpdatedAt: number; dele
 export type GoalReportSubmissionResult = { kind: 'report-submission'; goalId: string; delegationOperationId: string;
   sourceMessageId: string; submission: AgentMuxRpcResult<'agent.send'> }
 export type GoalReportResult = GoalDelegationResult | GoalReportSubmissionResult
-export type GoalDelegationResultMap = { [M in GoalDelegationMethod]: M extends 'goal.plan.active' ? GoalActivePlanResult : M extends 'goal.report' ? GoalReportResult : M extends 'goal.closeout' ? GoalCloseoutResult : GoalDelegationResult }
+export type GoalDelegationResultMap = { [M in GoalDelegationMethod]: M extends 'goal.plan.review-request' ? GoalReviewReceipt : M extends 'goal.plan.active' ? GoalActivePlanResult : M extends 'goal.report' ? GoalReportResult : M extends 'goal.closeout' ? GoalCloseoutResult : GoalDelegationResult }
 /** Supplied after transport/Core caller admission, never from an editable business payload. */
 export type GoalDelegationAuthority = { actor: { kind: 'agent' | 'user' | 'device'; id: string }; hostId?: string; runId?: string; runtimeId?: string
   /** Receiver-verified return aliases for the same signer and live owner instance. */
@@ -131,6 +134,7 @@ function id(value: unknown): string {
   return value
 }
 export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method: M, value: unknown): GoalDelegationParamsMap[M] {
+  if (method === 'goal.plan.review-request') return parseGoalReviewRequest(value) as GoalDelegationParamsMap[M]
   if (method === 'goal.closeout') {
     const p = record(value, ['goalId', 'attempt', 'agentSessionId', 'runId', 'operationId', 'inspect'])
     if (p.inspect !== undefined && p.inspect !== true) throw new AgentMuxError('Closeout inspect must be true when supplied.', 'INVALID_CONTROL_REQUEST')
@@ -210,6 +214,7 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
     : method === 'goal.collect' ? { operationId: id(p.operationId), collection: parseDemandDelegationCollectionInput(p.collection) } : {}) } as GoalDelegationParamsMap[M]
 }
 export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(method: M, value: unknown, input: GoalDelegationParamsMap[M]): GoalDelegationResultMap[M] {
+  if (method === 'goal.plan.review-request') return parseGoalReviewReceipt(value, input as GoalReviewRequest) as GoalDelegationResultMap[M]
   if (method === 'goal.closeout') {
     const request = input as GoalCloseout
     const p = record(value, [...Object.keys(request), 'state', 'reason', 'receipt', 'observations', 'observationIssue', 'stop', 'error'])

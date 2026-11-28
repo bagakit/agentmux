@@ -46,7 +46,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     private readonly responsibility?: Pick<GoalResponsibilityOwner, 'observe' | 'progress'>,
     private readonly patrol?: Pick<GoalPatrolOwner, 'request' | 'continue' | 'report' | 'observe'>,
     private readonly planOwner?: () => Promise<{ runtimeId: string; namespace: string }>,
-    private readonly workflowReview?: Pick<GoalWorkflowReviewOwner, 'reviewer' | 'observe'>) {}
+    private readonly workflowReview?: Pick<GoalWorkflowReviewOwner, 'reviewer' | 'observe' | 'reviewRequest'>) {}
 
   async call<M extends GoalDelegationMethod>(method: M, request: GoalDelegationParamsMap[M],
     context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority): Promise<GoalDelegationResultMap[M]> {
@@ -56,6 +56,10 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       const input = request as GoalDelegationParamsMap['goal.closeout']
       if (!this.closeout) throw new AgentMuxError('The original Goal Host has no worker closeout owner.', 'CONTROL_UNAVAILABLE')
       return await this.closeout(input, context, authority) as GoalDelegationResultMap[M]
+    }
+    if (method === 'goal.plan.review-request') {
+      if (!this.workflowReview) throw new AgentMuxError('The workflow review owner is unavailable. Keep this original request.', 'CONTROL_UNAVAILABLE')
+      return await this.workflowReview.reviewRequest(request as GoalDelegationParamsMap['goal.plan.review-request'], context, authority) as GoalDelegationResultMap[M]
     }
     if (method === 'goal.plan.active') return await this.readActivePlan(request as GoalActivePlanQuery, authority) as GoalDelegationResultMap[M]
     const input = request as GoalDelegationParamsMap[Exclude<GoalDelegationMethod, 'goal.plan.active'>]
@@ -132,7 +136,8 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
       // The store refuses the node's own executor; any other admitted Agent or person may review.
       const { review } = input as GoalDelegationParamsMap['goal.plan.review']
       const receipt = await this.demands.reviewPlanNode(input.goalId, review,
-        { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) })
+        { ...authority.actor, ...(authority.hostId ? { hostId: authority.hostId } : {}), ...(authority.runtimeId ? { runtimeId: authority.runtimeId } : {}) },
+        { ...(authority.hostId === 'local' && authority.runId ? { runId: authority.runId } : {}), ...(owner ? { owner } : {}) })
       passRecorded = review.verdict === 'pass' && receipt.replayed !== true
     }
     if (method === 'goal.progress') {

@@ -1,7 +1,8 @@
-import { agentPromptCondition, decideContinuousProgress, decideFutureProgress } from '@agentmux/core'
-import type { GoalDelegationObservation } from '@agentmux/core/goal-delegation'
+import { AgentMuxError, type AgentMuxRpcCallContext, agentPromptCondition, decideContinuousProgress, decideFutureProgress } from '@agentmux/core'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { workflowVerdict, type GoalDelegationAuthority, type GoalDelegationParamsMap, type GoalDelegationResultMap, type GoalDelegationObservation } from '@agentmux/core/goal-delegation'
 import { formatGoalTicketLink } from '@agentmux/core/sharing'
-import type { Demand, DemandStore, DemandStoreChanges, DemandStoreSnapshot } from '@agentmux/demand'
+import { matchesGoalTicketDelivery, type Demand, type DemandStore, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
 import type { DemandDelegation, GoalWorkflowReviewRequest, GoalWorkflowReviewer } from '@agentmux/demand/delegations'
 import { currentGoalWorkflowDelivery, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { GoalRuntimePort } from './goal-runtime.js'
@@ -182,7 +183,8 @@ export class GoalWorkflowReviewOwner {
       const agentMuxNote = JSON.stringify({ schema: 'agentmux.goal-workflow-review.v1', goalId, ticket,
         goalOwner: owner, nodeId: node.id, delegationOperationId, deliveryHash: request.deliveryHash,
         reviewOperationId: operationId + '-verdict', check: node.check,
-        next: 'Read amux goal --skill and the exact Ticket and delivery at the original Goal owner. Use an approved route to that owner. Run the declared check against the exact delivered resource and version. Record the actual check, result and evidence with goal plan review using these identities. If access, resource, or evidence is unconfirmed, leave it pending and report the gap. Approval of the Goal remains with its person.' })
+        reviewRequest: { expectedOwner: owner, goalId, nodeId: node.id, delegationOperationId, deliveryHash: request.deliveryHash, operationId },
+        next: renderAmuxProtocol('goal-task', 'workflow-review') })
       const inputEpoch = await this.runtime.readInputEpoch(reviewer.hostId)
       signal.throwIfAborted()
       const saved = await this.demands.saveWorkflowReviewInput(goalId, delegationOperationId, operationId, {
@@ -217,6 +219,48 @@ export class GoalWorkflowReviewOwner {
     { futureIntent: occurrence, inputByte: observed.inputByte!, isCurrent: () => !signal.aborted, signal },
     undefined, undefined, input.agentMuxNote, 'api')
     this.changed([goalId])
+  }
+
+  /** A reviewer gets a projection of one assigned delivery, including its own durable verdict. */
+  async reviewRequest(input: GoalDelegationParamsMap['goal.plan.review-request'], context: AgentMuxRpcCallContext,
+    authority: GoalDelegationAuthority): Promise<GoalDelegationResultMap['goal.plan.review-request']> {
+    const { expectedOwner, goalId, nodeId, delegationOperationId, deliveryHash, operationId } = input
+    const owner = await this.planOwner()
+    if (owner.runtimeId !== expectedOwner.runtimeId || owner.namespace !== expectedOwner.namespace)
+      throw new AgentMuxError('Read the original workflow request at its exact Goal owner.', 'CONTROL_REQUEST_CONFLICT')
+    const goal = await this.demands.get(goalId, { activity: 'latest' })
+    const attempt = goal?.delegations?.find(entry => entry.operationId === delegationOperationId)
+    const request = attempt?.collection?.workflowReview, report = attempt?.report
+    const assigned = request?.reviewer
+    if (!goal || !attempt || !assigned || !report?.delivery || request.input?.attemptedAt === undefined ||
+        authority.actor.kind !== 'agent' || authority.actor.id !== assigned.agentSessionId || authority.runtimeId !== assigned.runtimeId ||
+        authority.runId !== request.input.runId || !(authority.verifiedHostIds ?? [authority.hostId]).includes(assigned.hostId) ||
+        request.operationId !== operationId || request.deliveryHash !== deliveryHash || attempt.planNodeId !== nodeId ||
+        report.delivery.hash !== deliveryHash || report.delivery.authorRuntimeId === assigned.runtimeId && report.authorAgentSessionId === assigned.agentSessionId)
+      throw new AgentMuxError('Only the assigned Agent and Run may inspect this exact workflow delivery.', 'CONTROL_PERMISSION_DENIED')
+    if (!matchesGoalTicketDelivery(goalId, attempt, owner))
+      throw new AgentMuxError('The original Ticket report differs from the requested delivery. Reconcile its original collection.', 'CONTROL_REQUEST_CONFLICT')
+    const verdictId = operationId + '-verdict'
+    let review = goal.plan?.reviews.find(item => item.operationId === verdictId)
+    const node = review ? goal.plan?.nodes.find(item => item.id === nodeId) : currentGoalWorkflowDelivery(goal, attempt)
+    if (!node) throw new AgentMuxError('This delivery is no longer current. Ask the original Supervisor to check the current attempt.', 'CONTROL_REQUEST_CONFLICT')
+    if (!review) {
+      const observed = await this.observeRequest(request)
+      if (observed.state !== 'confirmed') throw new AgentMuxError('The original review input is unconfirmed. Read the same request again.', 'CONTROL_UNAVAILABLE')
+    }
+    context.signal?.throwIfAborted()
+    await context.assertCurrent?.()
+    if (input.review) {
+      const saved = await this.demands.reviewPlanNode(goalId, workflowVerdict(input, input.review),
+        { kind: 'agent', id: assigned.agentSessionId, runtimeId: assigned.runtimeId, hostId: assigned.hostId },
+        { runId: authority.runId, workflowOperationId: operationId, owner })
+      review = saved.demand.plan?.reviews.find(item => item.operationId === verdictId)
+    }
+    return { expectedOwner, goalId, nodeId, delegationOperationId, deliveryHash, operationId,
+      reviewer: { runtimeId: assigned.runtimeId, agentSessionId: assigned.agentSessionId, runId: request.input.runId },
+      outcome: node.outcome, check: node.check, criteria: attempt.capturedCriteria, authorRuntimeId: report.delivery.authorRuntimeId,
+      report: { operationId: report.operationId, replyMessageId: report.replyMessageId, authorAgentSessionId: report.authorAgentSessionId,
+        grounding: report.grounding }, ...(review ? { review } : {}) }
   }
 
   async observe(attempt: DemandDelegation): Promise<GoalDelegationObservation['workflowReview']> {

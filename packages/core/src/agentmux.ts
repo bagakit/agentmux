@@ -338,7 +338,7 @@ async function main(): Promise<number> {
   if (method === 'system.endpoint') invocation.params = {}
   if (!isAgentMuxRpcMethod(method)) throw new AgentMuxError('Command has no public service method.', 'INVALID_CLI_ARGUMENT')
   const credentials = agentMuxRpcEnvironmentCredentials()
-  if (credentials && invocation.sourceHost && (method === 'goal.plan.discover' ||
+  if (credentials && invocation.sourceHost && (method === 'goal.plan.discover' || method === 'goal.plan.review-request' ||
       (method === 'goal.plan.active' || method === 'goal.plan.claim' || method === 'goal.plan') && invocation.params.hostId !== undefined))
     throw new AgentMuxError('Discover work from the Agent’s original Core. Use --host on the Ticket command instead of --source-host.', 'INVALID_CLI_ARGUMENT')
   const client = await connectAgentMuxCliSource({ endpoint, ...(invocation.sourceHost === undefined ? {} : { sourceHost: invocation.sourceHost }), ...(credentials ? { credentials } : {}) })

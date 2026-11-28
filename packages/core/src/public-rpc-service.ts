@@ -522,6 +522,7 @@ const NATIVE_FIELDS = {
   'goal.plan.active': ['goalId', 'view', 'expectedOwner', 'hostId'],
   'goal.plan.assignment': ['goalId', 'nodeId', 'expectedRevision', 'operationId', 'expectedOwner', 'assignment'],
   'goal.plan.claim': ['goalId', 'nodeId', 'claimToken', 'operationId', 'expectedOwner', 'hostId'],
+  'goal.plan.review-request': ['hostId', 'expectedOwner', 'goalId', 'nodeId', 'delegationOperationId', 'deliveryHash', 'operationId', 'review'],
   'goal.plan.revise': ['goalId', 'revision', 'expectedOwner'], 'goal.plan.review': ['goalId', 'review'],
   'goal.participation.confirm': ['goalId','creationOperationId','hostId','agentSessionId','expectedRun','evidence','operationId'],
   'goal.watch': [],
@@ -3048,7 +3049,7 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('Use a transport-approved person or device. An authenticated Supervisor can also confirm its original Goal.', 'CONTROL_PERMISSION_DENIED')
       }
     }
-    if (method === 'goal.plan.discover' || method === 'goal.plan.peer' ||
+    if (method === 'goal.plan.discover' || method === 'goal.plan.peer' || method === 'goal.plan.review-request' ||
         (method === 'goal.plan.active' || method === 'goal.plan.claim' || method === 'goal.plan') &&
         rpcRecord(params).hostId !== undefined && rpcRecord(params).hostId !== 'local') {
       // An Agent's capability stays on its own Core, even if another connected

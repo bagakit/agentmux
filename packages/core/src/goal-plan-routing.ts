@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
+import { verifyGoalTicketProof } from '@agentmux/demand/goal-ticket-crypto'
 import { AgentMuxError } from './errors.js'
 import { AGENTMUX_CONTROL_REQUEST_TIMEOUT_MS } from './control.js'
 import { observeRead } from './observation-read.js'
@@ -156,13 +157,14 @@ async function remotePlan(request: RemotePlan, peer: AgentMuxRpcCoreClient, loca
   const transport = context.signal ? { signal: context.signal } : {}
   context.signal?.throwIfAborted()
   await context.assertCurrent?.()
-  let result: unknown
+  let result: unknown, fingerprint: string | undefined
   if ('run' in actor && actor.run) {
     if (request.method === 'goal.plan' || !local.attestGoalPlanCall || !context.caller)
       denied('The original Agent can discover and claim eligible Tickets. Full remote plan inspection requires the original user.')
     const authority = await client.agentCreationAuthority(transport)
     context.signal?.throwIfAborted()
     if (authority.runtimeId !== runtimeId) unavailable('The original Goal signing identity is unconfirmed.')
+    fingerprint = authority.fingerprint
     // Only a single discovery may reuse its read proof on an equivalent
     // carrier. The signed destination, instance, actor and request stay fixed.
     const key = discoveryProofs && JSON.stringify([runtimeId, ownerInstanceId, authority.publicKey, authority.fingerprint])
@@ -174,11 +176,24 @@ async function remotePlan(request: RemotePlan, peer: AgentMuxRpcCoreClient, loca
     context.signal?.throwIfAborted()
     result = await client.forwardRpc('goal.plan.peer', { request, proof }, transport, fence)
   } else {
-    if (context.caller || request.method === 'goal.plan.claim' || request.method === 'goal.plan.active' && request.params.view === 'claimable')
+    if (context.caller || request.method === 'goal.plan.review-request' || request.method === 'goal.plan.claim' || request.method === 'goal.plan.active' && request.params.view === 'claimable')
       denied('Only the original Agent can discover claimable work or claim a Ticket.')
     result = await client.forwardRpc(request.method, request.params, transport, fence)
   }
   assertSameConnection(client, target)
+  if (request.method === 'goal.plan.review-request') {
+    const saved = parseGoalDelegationRpcResult(request.method, result, request.params)
+    if (!fingerprint || saved.reviewer.agentSessionId !== actor.actor.id || saved.reviewer.runtimeId !== actor.runtimeId || saved.reviewer.runId !== actor.runId)
+      throw new AgentMuxError('The review receipt belongs to another Agent or Run. Reconcile the original operation.', 'CONTROL_PROTOCOL_ERROR')
+    if (saved.review?.completion) {
+      try {
+        verifyGoalTicketProof(saved.review.completion, { fingerprint, goalId: saved.goalId, hash: saved.review.completion.hash })
+      } catch {
+        throw new AgentMuxError('The original Goal completion signature is unconfirmed. Read the same review request again.', 'CONTROL_PROTOCOL_ERROR')
+      }
+    }
+    return saved
+  }
   if (request.method === 'goal.plan.active') {
     const active = parseGoalDelegationRpcResult(request.method, result, request.params)
     if (active.owner.runtimeId !== runtimeId)
@@ -204,6 +219,12 @@ export async function routeGoalPlan(routes: Routes, method: PlanMethod | 'goal.p
   const local = locals[0]!.client
   if (method === 'goal.plan.peer') return receive(routes, local, context, value)
   const actor = await authenticate(local, context)
+  if (method === 'goal.plan.review-request') {
+    if (!context.caller) denied('Only the assigned Agent can use a workflow review request.')
+    const input = parseGoalDelegationParams(method, value)
+    if (!input.hostId || input.hostId === 'local')
+      return parseGoalDelegationRpcResult(method, await routes.owner.call(method, input, context, actor), input)
+  }
   if (method !== 'goal.plan.discover') {
     const { hostId, ...params } = parseGoalDelegationParams(method, value)
     if (!hostId || hostId === 'local') throw new AgentMuxError('Choose the exact remote Ticket source.', 'INVALID_CONTROL_REQUEST')
