@@ -4,8 +4,9 @@ import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDiscussion, type MoteGroupLoc
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
-import { useClientUiPlatform, useMarkdownCopyText } from '../platform.js'
+import { chineseConversationToolLabels, ClientUiProvider, useClientUiPlatform, useMarkdownCopyText } from '../platform.js'
 import { useContentCopyAction } from '../lib/use-content-copy-action.js'
+import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { ConversationSpeakerScope, createSpeakerResolver } from '../lib/conversation-speaker.js'
 import { Button } from './Button.js'
 import { IconButton } from './IconButton.js'
@@ -17,7 +18,10 @@ import type { MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
 export { MoteGroupAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { groupDraftBody, groupDraftMentions, MoteGroupMessageInput, MoteGroupMessageText } from './MoteGroupMessageInput.js'
 import { MoteGroupProgress } from './MoteGroupProgress.js'
-import { AgentMarkdown } from './AgentMarkdown.js'
+import { AgentMarkdown, type OpenHttpLink } from './AgentMarkdown.js'
+import { ContentCopyButton } from './ContentCopyButton.js'
+import { ConversationBodyWorkContext } from './ConversationProgressiveBody.js'
+import { useConversationBodyWork } from '../lib/conversation-body-work.js'
 import { ComposerLayoutToggle, type ComposerToolPhase } from './ComposerLayoutToggle.js'
 import { ConversationLatestButton } from './ConversationLatestButton.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
@@ -92,6 +96,7 @@ type Props = {
   draft?: DraftOwner
   creation?: CreationOwner
   positions?: MoteGroupReadingPositions
+  openHttpLink?: OpenHttpLink | undefined
   renderThread?(thread: MoteGroupLocalThread): ReactNode
   renderLinkedThread?(thread: MoteGroupRemoteThread, reference: SpaceAuthorityRef): ReactNode
 }
@@ -299,16 +304,23 @@ function mergeDiscussions(previous: Map<string, MoteGroupDiscussion[]>, entries:
 
 const noMembers: readonly MoteGroupMember[] = []
 
-const GroupMessageBody = memo(function GroupMessageBody({ message, members }: { message: MoteGroupMessage; members: readonly MoteGroupMember[] }) {
+function GroupQuoteText({ body, fallback }: { body: string | undefined; fallback: string }) {
+  return useMemo(() => body ? conversationReplyPreview(body) || fallback : fallback, [body, fallback])
+}
+
+const GroupMessageBody = memo(function GroupMessageBody({ message, members, openHttpLink, visible }: {
+  message: MoteGroupMessage; members: readonly MoteGroupMember[]; openHttpLink: OpenHttpLink | undefined; visible: boolean
+}) {
   const recipients = message.participation ? [] : message.deliveries.filter(delivery => !delivery.participation).map(delivery => delivery.moteId)
   const decorate = (body: string) => <MoteGroupMessageText body={body} recipients={recipients} members={members} />
-  return message.author.kind === 'mote'
-    ? <AgentMarkdown content={message.body} className="mote-group__markdown" decorateText={decorate} />
-    : <div className="mote-group__input-text">{decorate(message.body)}</div>
+  return <AgentMarkdown content={message.body} inputMode={message.author.kind === 'human'} className="mote-group__markdown" primaryMessageBody visible={visible}
+    decorateText={decorate} {...(openHttpLink ? { openHttpLink } : {})} />
 })
 
-function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, renderLinkedThread, positions, candidates, linkedInvites, topicCandidates = [], renderMoteAvatar, renderMemberPresence, onOpenTopicFiles }: Props & { groupId: string }) {
-  const { renderMessageAvatar } = useClientUiPlatform()
+function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, renderLinkedThread, positions, openHttpLink, candidates, linkedInvites, topicCandidates = [], renderMoteAvatar, renderMemberPresence, onOpenTopicFiles }: Props & { groupId: string }) {
+  const platform = useClientUiPlatform()
+  const { renderMessageAvatar } = platform
+  const readingPlatform = useMemo(() => ({ ...platform, conversationToolLabels: chineseConversationToolLabels }), [platform])
   const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
   const timelineId = useId()
   const [messages, setMessages] = useState<MoteGroupMessage[]>(initialGroup?.lastMessage ? [initialGroup.lastMessage] : [])
@@ -365,6 +377,8 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const publicView = !moteId && !membersOpen
   const readingActive = active && publicView
   const scroll = useConversationReadingPosition(groupId, readingActive, positions?.get(groupId), position => positions?.set(groupId, position))
+  const bodyWork = useConversationBodyWork(scroll.content, readingActive, messages, scroll.readingGeometry)
+  const bodyScope = useMemo(() => ({ work: bodyWork, active: readingActive }), [bodyWork, readingActive])
   const list = scroll.viewport
 
   const readProgress = useCallback(async (messageId?: string) => {
@@ -460,14 +474,6 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     const end = messages.at(-1)
     scroll.committed({ itemCount: messages.length, lastItemId: end?.id ?? null, lastItemLength: end?.body.length ?? 0 })
   }, [messages, scroll.committed])
-  useLayoutEffect(() => {
-    const viewport = list.current, content = scroll.content.current
-    if (!readingActive || !viewport || !content) return
-    const observer = new ResizeObserver(scroll.layoutChanged)
-    observer.observe(viewport)
-    observer.observe(content)
-    return () => observer.disconnect()
-  }, [readingActive, list, scroll.content, scroll.layoutChanged])
   useEffect(() => {
     if (!focusView.current || membersOpen) return
     focusView.current = false
@@ -627,7 +633,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     </div> : null}
     {publicView ? <div className="mote-group__reading">
       <div className="mote-group__timeline" id={timelineId} ref={list} data-workbench-reading-scroll role="tabpanel" tabIndex={0} aria-label="公开群聊记录">
-        <div className="mote-group__reading-content" ref={scroll.content}>
+        <ClientUiProvider platform={readingPlatform}><ConversationBodyWorkContext.Provider value={bodyScope}><div className="mote-group__reading-content" ref={scroll.content}>
           {cursor !== null ? <Button type="button" disabled={loading} onClick={() => { scroll.detach(); void read(cursor) }}>更早的消息</Button> : null}
           {!messages.length && !issue ? <div className="mote-group__empty">
             <h3>{!loaded.current ? '正在读取消息' : '开始群聊'}</h3>
@@ -652,14 +658,17 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
                   speaker: { role: 'human', id: message.author.id }, name: author(message), size: 34
                 }) : null}</MoteChatAvatar>}
               <div className="mote-group__message-content"><div className="mote-group__byline"><strong>{author(message)}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{time(message.createdAt)}</time>
+                {message.body ? <ContentCopyButton text={message.body} identity={message.id} label="复制消息" /> : null}
                 {!locked ? <button className="mote-group__quote-action" type="button" aria-label={`回复 ${author(message)} 的消息`} onClick={() => {
                   edit({ ...value, replyToMessageId: message.id })
                   composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true })
                 }}>回复</button> : null}</div>
                 <div className="mote-group__bubble-row">
                   <div className="mote-group__bubble">
-                    {message.replyToMessageId ? <p className="mote-group__quote">{reply ? `${author(reply)} · ${reply.body}` : '回复一条较早的消息'}</p> : null}
-                    <GroupMessageBody message={message} members={group?.members ?? noMembers} />
+                    {message.replyToMessageId ? <p className="mote-group__quote">
+                      {reply ? `${author(reply)} · ` : null}<GroupQuoteText body={reply?.body} fallback="回复一条较早的消息" />
+                    </p> : null}
+                    <GroupMessageBody message={message} members={group?.members ?? noMembers} openHttpLink={openHttpLink} visible={readingActive} />
                   </div>
                   {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)}
                     renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
@@ -671,7 +680,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
             </article>
           })}
           <div ref={scroll.tail} className="mote-group__tail" aria-hidden="true" />
-        </div>
+        </div></ConversationBodyWorkContext.Provider></ClientUiProvider>
       </div>
       {!scroll.atTail || newerAvailable ? <div className="mote-group__latest"><ConversationLatestButton onClick={jumpToLatest} /></div> : null}
     </div> : null}
@@ -683,7 +692,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
         actions={<Button onClick={() => removeRecipients(unavailableRecipients)}>清除失效点名</Button>}>{unavailableRecipients.length} 个点名已失效</Notice> : null}
       {draftRecipients.length ? <Notice density="compact" actions={<Button onClick={() => removeRecipients(draftRecipients)}>清除受众</Button>}>
         已保存受众：{draftRecipients.map(id => roster.get(id)?.name).join('、')}</Notice> : null}
-      {value.replyToMessageId ? <div className="mote-group__quote-preview"><span>{messages.find(message => message.id === value.replyToMessageId)?.body ?? '回复原消息'}</span>
+      {value.replyToMessageId ? <div className="mote-group__quote-preview"><span><GroupQuoteText body={byMessage.get(value.replyToMessageId)?.body} fallback="回复原消息" /></span>
         <Button type="button" aria-label="取消引用" disabled={locked} onClick={() => { const { replyToMessageId: _, ...rest } = value; edit(rest) }}>取消</Button></div> : null}
       <MoteGroupMessageInput value={value} members={activeMembers} locked={locked} active={active} onEdit={edit} renderAvatar={renderMoteAvatar}
         {...(!locked && !overLimit ? { onSend: () => composer.current?.requestSubmit() } : {})}

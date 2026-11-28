@@ -28,6 +28,11 @@ const defaultConversationToolLabels: ConversationToolLabels = {
   input: 'Input', output: 'Output'
 }
 
+export const chineseConversationToolLabels: ConversationToolLabels = {
+  copy: '复制', copying: '正在复制…', copied: '已复制', retryCopy: '重新复制',
+  formatJson: '格式化 JSON', formatJsonHint: '格式化便于阅读；复制时保留原文', input: '输入', output: '输出', self: '我'
+}
+
 /** Client-owned IO and presentation. Nothing here discovers a Runtime or retains its facts. */
 export type ClientUiPlatform = ClientUiOverlayHost & {
   /** Client-owned reading preference; never an input or Runtime capability. */

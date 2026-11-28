@@ -1,8 +1,7 @@
 import type { ConversationOutlineRow } from '@agentmux/core/conversation'
 import { selectedConversationReadingNode } from './conversation-reading-anchor.js'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useClientUiOwnerDocument } from '../overlay-host.js'
-import { ConversationBodyWork, conversationReadingNode, conversationScrollParent, type ConversationReadingGeometry } from './conversation-body-work.js'
+import { useConversationBodyWork, conversationReadingNode, conversationScrollParent, type ConversationReadingGeometry } from './conversation-body-work.js'
 import { conversationRecordId, conversationRevision } from '@agentmux/core/conversation'
 import type { ConversationRecord } from './conversation-records.js'
 import { conversationPresentationKey, projectConversationRecordSequence, type ConversationSequence, type ConversationSequenceInsertion } from './conversation-record-sequence.js'
@@ -167,8 +166,6 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   beforeRecordId, anchors = [], active = true, intent, presentation, geometry
 }: { beforeRecordId?: string; anchors?: readonly ConversationSequenceInsertion[]; active?: boolean; intent?: unknown; presentation?: ConversationPresentationPort; geometry?: ConversationReadingGeometry } = {}) {
   const root = useRef<HTMLElement>(null)
-  const [bodyWork] = useState(() => new ConversationBodyWork())
-  const ownerDocument = useClientUiOwnerDocument()
   const committed = useRef<{ source: string; frame: T; sequence: ConversationSequence; placements: Map<string, Placement>; intent: unknown } | null>(null)
   // Borrow the Reader's records without keeping a cancelled candidate alive.
   const [prepared] = useState(() => new WeakMap<ConversationPresentationFrame['records'], PreparedProjection>())
@@ -196,9 +193,7 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   const reason = prior && active && changedFrame ? protection(root.current, prior.placements, incoming, protectAnchor) : null
   const held = reason !== null
   const accepted = held && prior ? prior : { source: sourceKey, frame, sequence, placements: incoming, intent }
-  useLayoutEffect(() => { bodyWork.connect(root.current, active, geometry) })
-  useLayoutEffect(() => { bodyWork.updateShells() }, [bodyWork, accepted.sequence, active, ownerDocument])
-  useLayoutEffect(() => () => bodyWork.disconnect(), [bodyWork])
+  const bodyWork = useConversationBodyWork(root, active, accepted.sequence, geometry)
   useLayoutEffect(() => {
     committed.current = accepted
     if (prepared.get(accepted.frame.records)?.projection.placements === accepted.placements) prepared.delete(accepted.frame.records)

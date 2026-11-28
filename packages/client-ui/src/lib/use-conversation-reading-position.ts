@@ -101,10 +101,6 @@ export function useConversationReadingPosition(identity: string, active: boolean
     else if (!state.current.following) restore()
     else syncPosition()
   }, [active, selected, detach, pin, restore, syncPosition])
-  const layoutChanged = useCallback(() => {
-    if (state.current.following && !selected()) pin()
-    else restore()
-  }, [pin, restore, selected])
   useLayoutEffect(() => { if (active && state.current.following) pin(); else if (active) restore() }, [identity, active, pin, restore])
-  return { viewport, content, tail, readingGeometry, resumeAtBottom, committed, layoutChanged, atTail, detach, latest }
+  return { viewport, content, tail, readingGeometry, resumeAtBottom, committed, atTail, detach, latest }
 }

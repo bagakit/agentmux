@@ -1,5 +1,5 @@
 import { useMobileCommands } from './use-mobile-commands'
-import { mobileConversationToolLabels } from '../platform/browser'
+import { chineseConversationToolLabels } from '@agentmux/client-ui/platform'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
 import { observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
@@ -558,7 +558,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const pageClient = reading.pageOwner?.client, pageSessionId = reading.pageOwner?.agentSessionId
   const readMoteInput = useMemo(() => createMobileMoteInputReader(pageClient ?? null, pageSessionId ?? null), [pageClient, pageSessionId])
   const conversationPlatform = useMemo(() => ({ ...conversationIoPlatform,
-    conversationToolLabels: mobileConversationToolLabels,
+    conversationToolLabels: chineseConversationToolLabels,
     messageLayout: 'stacked' as const,
     readMoteInput,
     moteMemberName: (...args: Parameters<NonNullable<ClientUiPlatform['moteMemberName']>>) =>

@@ -47,12 +47,9 @@ function imageFrame(node: ImageNode): CSSProperties | undefined {
     ...(node.height ? { height: node.height, '--md-image-height': node.height, '--md-image-width': node.width ? '100%' : 'auto' } : {}) }
 }
 
-// The Host owns file reads and link destinations; this renderer never opens a URL on its own.
-function defaultOpenHttpLink(): void {}
-
 type InlineContext = {
   decorateText?: ((text: string) => ReactNode) | undefined
-  openHttpLink: OpenHttpLink
+  openHttpLink: OpenHttpLink | undefined
   openWorkspaceFile?: OpenWorkspaceFile
   readPastedImage?: ReadPastedImage
   renderWorkspaceImage?: RenderWorkspaceImage
@@ -196,9 +193,11 @@ function Inline({ nodes, context }: { nodes: InlineNode[]; context: InlineContex
     }
     if (target.kind !== 'http') return <Fragment key={key}><Inline nodes={node.children} context={labelContext} /></Fragment>
     const url = target.url
-    function open(event: MouseEvent<HTMLAnchorElement> | KeyboardEvent<HTMLAnchorElement>) {
+    const { openHttpLink } = context
+    if (!openHttpLink) return <span key={key} title={url}><Inline nodes={node.children} context={labelContext} /></span>
+    const open = (event: MouseEvent<HTMLAnchorElement> | KeyboardEvent<HTMLAnchorElement>) => {
       const point = 'clientX' in event ? { x: event.clientX, y: event.clientY } : event.currentTarget.getBoundingClientRect()
-      context.openHttpLink(url, {
+      openHttpLink(url, {
         metaKey: event.metaKey, ctrlKey: event.ctrlKey, altKey: event.altKey,
         clientX: point.x, clientY: point.y
       })
@@ -328,7 +327,7 @@ function MarkdownCapsule({ uri, capsuleId, title, active, inert, presentationKey
 }
 
 function Block({ node, context, path, topLevel = false }: { node: BlockNode; context: InlineContext; path: string; topLevel?: boolean }) {
-  if (topLevel && node.kind === 'paragraph' && !context.readOnly && !context.documentMode && context.openHttpLink !== defaultOpenHttpLink) {
+  if (topLevel && node.kind === 'paragraph' && !context.readOnly && !context.documentMode && context.openHttpLink) {
     const content = node.children.filter(child => child.kind !== 'text' || child.text.trim())
     const link = content.length === 1 && content[0]?.kind === 'link' ? content[0] : null
     const target = link ? resolveLink(link, context) : null
@@ -425,12 +424,13 @@ type AgentMarkdownProps = {
 
 /** Shared safe content renderer. Parsing is lazy until display or an explicit local query. */
 export function AgentMarkdown(props: AgentMarkdownProps) {
-  const { content, className, openHttpLink = defaultOpenHttpLink, openWorkspaceFile, readPastedImage,
+  const { content, className, openHttpLink, openWorkspaceFile, readPastedImage,
     workspaceRoot = '', homeDir = '', sourcePath, documentMode = false, inputMode = false, readOnly = false,
     readOnlyImages = false, renderWorkspaceImage, renderImage, outline = false, visible = true, reveal = false, embedIdentity, readingLayout, renderCard } = props
   const renderObjectLink = useObjectLinkRenderer()
   const hasDiagramRenderer = Boolean(useMarkdownDiagramRenderer())
   const embedCapsules = Boolean(useCapsuleEmbedRenderer() && embedIdentity && !readOnly && !documentMode)
+  const opensHttpLinks = Boolean(openHttpLink && !readOnly)
   const isInput = inputMode && !documentMode
   const previewCards = documentMode && Boolean(renderCard)
   const parseMode = documentMode && (outline && !readOnly || previewCards) ? 'document' : documentMode || isInput ? 'blocks' : 'auto'
@@ -440,14 +440,14 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
     return () => {
       if (!evaluated) {
         evaluated = true
-        if (parseMode !== 'auto' || looksLikeMarkdown(content) || embedCapsules && splitObjectLinkReferences(content).some(segment => segment.kind === 'object' && segment.reference.target.kind === 'capsule')) {
+        if (parseMode !== 'auto' || opensHttpLinks && /https?:\/\//iu.test(content) || looksLikeMarkdown(content) || embedCapsules && splitObjectLinkReferences(content).some(segment => segment.kind === 'object' && segment.reference.target.kind === 'capsule')) {
           const document = parseMode === 'document' ? parseAgentMarkdownDocument(content, { previewCards }) : null
           value = { document, blocks: document?.blocks ?? parseAgentMarkdown(content) }
         }
       }
       return value
     }
-  }, [content, parseMode, embedCapsules, previewCards])
+  }, [content, parseMode, opensHttpLinks, embedCapsules, previewCards])
   const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, hasDiagramRenderer, embedCapsules, embedIdentity, decorateText: props.decorateText, renderCard,
     ...(!readOnly && !documentMode && renderObjectLink ? { renderObjectLink } : {}),
     ...(sourcePath ? { sourcePath } : {}), ...(!readOnly && openWorkspaceFile ? { openWorkspaceFile } : {}),

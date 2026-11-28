@@ -1,3 +1,5 @@
+import { useLayoutEffect, useState, type RefObject } from 'react'
+import { useClientUiOwnerDocument } from '../overlay-host.js'
 import { observeVisibleWork } from './use-visible-work.js'
 import { markProgrammaticReadingScroll } from './reading-scroll.js'
 import { selectedConversationReadingNode } from './conversation-reading-anchor.js'
@@ -28,6 +30,15 @@ export function conversationScrollParent(root: HTMLElement | null): HTMLElement 
 }
 export function conversationReadingNode(node: HTMLElement): HTMLElement | null {
   return node.dataset.conversationProcessKey ? node.querySelector<HTMLElement>('.wf-card--observation > .wf-observation__header > .wf-head') : node
+}
+
+export function useConversationBodyWork(root: RefObject<HTMLElement | null>, active: boolean, revision: unknown, geometry?: ConversationReadingGeometry) {
+  const [work] = useState(() => new ConversationBodyWork())
+  const ownerDocument = useClientUiOwnerDocument()
+  useLayoutEffect(() => { work.connect(root.current, active, geometry) })
+  useLayoutEffect(() => { work.updateShells() }, [work, revision, active, ownerDocument])
+  useLayoutEffect(() => () => work.disconnect(), [work])
+  return work
 }
 
 /** One reading position's DOM work. Holds nodes/callbacks, never message bodies or Reader facts. */

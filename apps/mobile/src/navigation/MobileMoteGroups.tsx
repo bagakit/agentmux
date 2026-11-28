@@ -205,10 +205,10 @@ export function MobileMoteGroups({ client, connected, moteId, positions, openHtt
       actions={<Button type="button" onClick={() => setCandidateRevision(value => value + 1)}>重读 Topics</Button>}>{topicCandidates.error}</Notice> : null}
     {draftNotice ? <Notice tone="warning" density="compact" messageRole="status">{draftNotice}</Notice> : null}
     <MoteGroupConversation call={call} initialGroup={groups.groups.find(group => group.id === groupId)} candidates={candidates.values} topicCandidates={topicCandidates.values} groupId={groupId} creating={creating}
-      renderMoteAvatar={renderMoteAvatar} active={!files} onOpenTopicFiles={(target, trigger) => { fileTrigger.current = trigger; setFiles(target) }}
+      renderMoteAvatar={renderMoteAvatar} active={!files} openHttpLink={openHttpLink} onOpenTopicFiles={(target, trigger) => { fileTrigger.current = trigger; setFiles(target) }}
       {...(moteId ? { initialMoteId: moteId } : {})} initialMembers={view !== 'create' && view.members}
       onOpen={groupId => setView({ groupId, members: false })} onChanged={groups.observe} onClose={() => setView(null)} positions={positions} {...custody}
-      renderThread={thread => <MobileMoteGroupThread client={connected && sourceMatches() ? client : null} thread={thread} />} />
+      renderThread={thread => <MobileMoteGroupThread client={connected && sourceMatches() ? client : null} thread={thread} openHttpLink={openHttpLink} />} />
     </div>
     {files && groupId && <MoteGroupFiles key={groupId} target={files} groupId={groupId} call={call}
       name={topicCandidates.values.find(candidate => candidate.target.zoneId === files.zoneId)?.name}
@@ -240,7 +240,9 @@ function MobileMoteGroupMemberAvatar({ id, name, appearance, ensure }: {
   return <MobileMoteSpeakerAvatar spaceId={id} name={name} appearance={appearance ?? undefined} size={18} />
 }
 
-function MobileMoteGroupThread({ client, thread }: { client: AgentMuxHostedClient | null; thread: MoteGroupLocalThread }) {
+function MobileMoteGroupThread({ client, thread, openHttpLink }: {
+  client: AgentMuxHostedClient | null; thread: MoteGroupLocalThread; openHttpLink: OpenHttpLink | undefined
+}) {
   const reading = useConversationView(client, thread, Boolean(client), { identity: 'mobile-mote-group-thread' })
   const content = useMemo(() => reading.reading ? describeConversationWindow(reading.reading) : null, [reading.reading])
   const issue = reading.error ?? reading.observationError
@@ -249,7 +251,8 @@ function MobileMoteGroupThread({ client, thread }: { client: AgentMuxHostedClien
       actions={<Button type="button" onClick={() => void reading.refresh()}>重读原会话</Button>}>{issue.message}</Notice>}
     {content ? <ConversationView sessionId={thread.agentSessionId} executionHostId={thread.hostId} records={content.records} originalRecords={content.originalRecords}
       page={content.historyPage ?? null} coverage={content.timeline.coverage} coverageSummary="阅读范围与来源" showInputSource={false}
-      detailsOnlyMetadata sourceLabelsInDetails active={Boolean(client)} readProcessDetail={reading.readProcessDetail} />
+      detailsOnlyMetadata sourceLabelsInDetails active={Boolean(client)} readProcessDetail={reading.readProcessDetail}
+      {...(openHttpLink ? { openHttpLink } : {})} />
       : !issue && <p role="status">{client ? '正在读取群内会话…' : '群内会话的原连接暂不可用。'}</p>}
     {reading.hasMore && <Button type="button" onClick={() => void reading.earlier()}>更早的会话记录</Button>}
   </section>

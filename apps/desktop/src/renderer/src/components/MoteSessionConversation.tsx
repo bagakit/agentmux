@@ -4,6 +4,7 @@ import { useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbo
 import { MotePeriodConversation, type MotePeriodConversationProps } from '@agentmux/client-ui/components/MotePeriodConversation'
 import { createSpeakerResolver, type DescribeSpeaker } from '@agentmux/client-ui/conversation-speaker'
 import { api } from '../lib/api'
+import type { OpenHttpLink } from '@agentmux/client-ui/components/AgentMarkdown'
 import { ActivityView } from './ActivityView'
 import { OriginalInputWaitingControl } from './OriginalInputWaitingControl'
 import type { ConversationReadSource } from '../../../shared/conversation-read'
@@ -19,10 +20,11 @@ export function DesktopMotePeriodConversation({ source, name, visible, onOpenOri
 }
 
 /** One exact original Session. Reading never creates, recovers or retargets it. */
-export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source, originalSessionName }: {
+export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source, originalSessionName, openHttpLink }: {
   hostId: string; agentSessionId: string; identity: string; active: boolean
   source?: ConversationReadSource
   originalSessionName?: string
+  openHttpLink?: OpenHttpLink
 }) {
   const reference = useMemo(() => ({ hostId, agentSessionId }), [hostId, agentSessionId])
   const sourceHost = source?.hostId, runtimeId = source?.expectedRuntimeId
@@ -41,6 +43,7 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
     data-mote-earlier-source={originalSessionName ? JSON.stringify(reference) : undefined}>
     <ActivityView key={readingIdentity} sessionId={agentSessionId} executionHostId={hostId} capability="complete-events"
       conversationReading={{ reference, identity: readingIdentity, enabled: active, opened: true, readCaptured: true, ...(port ? { port } : {}) }}
+      {...(openHttpLink ? { openHttpLink } : {})}
       readingNotice={originalSessionName ? <header className="mote-conversation__handoff">
         <span>{originalSessionName} · 原 Agent 对话</span><small>原 Session 全段，可能包含其他时期的工作</small>
       </header> : null}

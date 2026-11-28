@@ -92,6 +92,11 @@ export function useDesktopGroupMotes(workspace: WorkspaceRecord | undefined, mot
 
 const readInvitationRoutes = async (signal: AbortSignal) => (await api.hostRoutes.call({ hostId: 'local' }, 'route.choices', {}, signal)).routes
 
+/** Club readers can be detached from every workbench Region. */
+function openGroupHttpLink(url: string): void {
+  void api.ui.openExternal(url).catch(useAppStore.getState().reportError)
+}
+
 function LinkedGroupThread({ thread, reference, identity, active }: {
   thread: MoteGroupRemoteThread; reference: SpaceAuthorityRef; identity: string; active: boolean
 }) {
@@ -103,7 +108,7 @@ function LinkedGroupThread({ thread, reference, identity, active }: {
     return matching?.length === 1 ? matching[0] : undefined
   })
   if (!host) return <Notice tone="warning" density="compact" messageRole="status">在 Mote 收件箱链接原 Base 后，即可读取这段群内会话。</Notice>
-  return <MoteSessionConversation hostId="local" agentSessionId={thread.agentSessionId} identity={identity} active={active}
+  return <MoteSessionConversation hostId="local" agentSessionId={thread.agentSessionId} identity={identity} active={active} openHttpLink={openGroupHttpLink}
     source={{ hostId: host.id, expectedRuntimeId: thread.runtimeId }} />
 }
 export function DesktopGroupMoteAvatar({ workspace, topic }: { workspace: WorkspaceRecord; topic: ScratchTopicSnapshot }) {
@@ -146,10 +151,10 @@ export function DesktopMoteGroup({ groupId, initialGroup, moteId, members, creat
       renderMemberPresence={({ reference, name }) => reference ? <LinkedMotePresence entry={linkedMotes.find(entry => linkedMoteKey(entry) === linkedMoteKey({ reference }))
         ?? { reference, name }} /> : null}
       active={!activeFiles} onOpenTopicFiles={(target, trigger) => { fileTrigger.current = trigger; setFiles({ groupId, target }) }}
-      groupId={groupId} creating={creating}
+      groupId={groupId} creating={creating} openHttpLink={openGroupHttpLink}
       {...(moteId === undefined ? {} : { initialMoteId: moteId })} {...(members === undefined ? {} : { initialMembers: members })}
       onOpen={onOpen} onClose={onClose} onChanged={onChanged} onPerspectiveChange={onPerspectiveChange} draft={draft} creation={creation} positions={positions}
-      renderThread={thread => <MoteSessionConversation {...thread} identity={'mote-group:' + groupId} active={!activeFiles} />}
+      renderThread={thread => <MoteSessionConversation {...thread} identity={'mote-group:' + groupId} active={!activeFiles} openHttpLink={openGroupHttpLink} />}
       renderLinkedThread={(thread, reference) => <LinkedGroupThread thread={thread} reference={reference} identity={'mote-group:' + groupId} active={!activeFiles} />} />
     {activeFiles && groupId && <MoteGroupFiles key={groupId} call={api.moteGroup.call} groupId={groupId} target={activeFiles.target} name={original?.name} onBack={() => setFiles(null)}
       actions={original && <Button onClick={() => {
@@ -250,7 +255,7 @@ export function DesktopMoteThreadGroups({ moteId, active, observe, onCount }: {
         trailing={group.lastMessage && <MoteRailTime at={group.lastMessage.createdAt} />} />,
       actions: <Button type="button" onClick={() => requestMoteGroupFloatingOpen(group.id)}>打开公开群聊</Button>,
       conversation: (visible: boolean) => thread ? <MoteGroupThreadIdentity thread={thread} members={group.members} renderAvatar={renderAvatar}>
-        <MoteSessionConversation {...thread} identity={'mote-group:' + group.id} active={visible} />
+        <MoteSessionConversation {...thread} identity={'mote-group:' + group.id} active={visible} openHttpLink={openGroupHttpLink} />
       </MoteGroupThreadIdentity>
         : <p className="mote-conversation__muted">这位 Mote 尚未参与发言或讨论。首次参与时建立原群内会话。</p>
     }]
