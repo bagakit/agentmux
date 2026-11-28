@@ -190,7 +190,7 @@ export function RegionMenuEntryView({ entry, index, Item, Separator, Group = Con
     {!nested && entry.group.entries.length > 0 ? <Label className="agent-connector-menu__label">{entry.group.label}</Label> : null}
     {entry.group.entries.map(action => <Item key={action.label} className="tab-context-menu__item" onSelect={action.onSelect}><ThemeObjectConversationsIcon size={14} /><span>{action.label}</span></Item>)}
     {entry.group.issue ? <WorkbenchMenuSubmenu label={`${entry.group.label} service notice`} icon={<InformationIcon size={14} />}
-      Sub={Sub} SubTrigger={SubTrigger} SubContent={SubContent} Portal={Portal}>
+      className="agent-region-menu__service" Sub={Sub} SubTrigger={SubTrigger} SubContent={SubContent} Portal={Portal}>
       <Label className="agent-region-menu__context" role="status">{entry.group.issue}</Label>
     </WorkbenchMenuSubmenu> : null}
   </Group>
