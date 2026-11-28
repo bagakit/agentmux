@@ -50,7 +50,8 @@
     "revision-explanation-reading": "apps/desktop/test/goal-supervisor-rail.test.tsx",
     "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
-    "attention-question-draft-storage": "apps/desktop/test/workbench-user-state.test.ts"
+    "attention-question-draft-storage": "apps/desktop/test/workbench-user-state.test.ts",
+    "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs"
   },
   "coverage": {
     "performance": [
@@ -75,7 +76,8 @@
       "signing-settings-consumer",
       "native-mesh-space-directory",
       "conversation-side-reference",
-      "attention-question-draft-storage"
+      "attention-question-draft-storage",
+      "conversation-find-history"
     ],
     "fluency": [
       "conversation-frames",
@@ -113,7 +115,8 @@
       "native-mesh-space-workface",
       "revision-explanation-reading",
       "conversation-side-reference",
-      "attention-question-draft"
+      "attention-question-draft",
+      "conversation-find-history"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -124,5 +127,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "695000793259f7b8be80c1c7d1e8dca94a52e222077e9efa74be91bd15da50e7"
+  "revision": "cf459a5669513a322dde1a4c333ed23c234abcc8e8bd22f40c3b0bc67106e9df"
 }

@@ -125,9 +125,10 @@ function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: Conversat
 /** Presentation lifetime for the original public Reader. The client retains only
  * complete accepted frames and transport assembly; Core owns source pages/joins. */
 export function useConversationView(client: ConversationViewClient | null, reference: ConversationRef | undefined, active: boolean,
-  options: { identity?: string; processDetails?: 'outline'; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; retainLatest?: true; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
+  options: { identity?: string; initialRecord?: ConversationTimelineReadInput['record']; processDetails?: 'outline'; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; retainLatest?: true; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
     beforeCommit?(snapshot: ConversationWindowSnapshot, operation: Operation, displayed: ConversationWindowSnapshot | null, replayingHeldIntent: boolean): boolean } = {}) {
   const key = reference ? JSON.stringify([reference.hostId, reference.agentSessionId, options.identity]) : ''
+  const initialRecord = options.initialRecord
   const processDetails = options.processDetails ?? 'deferred'
   const inputProjection = options.inputProjection
   const retainLatest = options.retainLatest
@@ -850,7 +851,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
       void openFirstViewWatch(parked.snapshot, String(attempts), undefined)
     } else {
       prepareLatestWhileReadingHistory()
-      void read(parked ? 'resume' : 'latest')
+      if (!parked && initialRecord) void read('latest', { record: initialRecord })
+      else void read(parked ? 'resume' : 'latest')
     }
     return () => {
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
@@ -865,7 +867,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.handle?.dispose()
       if (owner.current === current) owner.current = null
     }
-  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection, retainLatest, processDetails])
+  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection, retainLatest, processDetails, initialRecord])
   useEffect(() => () => {
     const explicit = nextActiveRead.current
     if (explicit?.client === client && explicit.key === key) nextActiveRead.current = null

@@ -26,8 +26,8 @@ function ReadingFindTrigger() {
 }
 
 /** One workface's loaded readable body; the original host still owns content and scrolling. */
-export function ReadingFind({ children, source, active = true, label, bodySelector, scrollSelector, onOpen, className = '' }: {
-  children: ReactNode | ((trigger: ReactNode) => ReactNode); source: unknown; active?: boolean; label: string; bodySelector: string; scrollSelector: string; onOpen?: () => void; className?: string
+export function ReadingFind({ children, source, active = true, label, bodySelector, scrollSelector, onOpen, renderMore, className = '' }: {
+  children: ReactNode | ((trigger: ReactNode) => ReactNode); source: unknown; active?: boolean; label: string; bodySelector: string; scrollSelector: string; onOpen?: () => void; renderMore?: ((query: string) => ReactNode) | undefined; className?: string
 }) {
   const owner = useMemo(() => ({}), [source, active])
   const latest = useRef<object | null>(owner); latest.current = owner
@@ -225,10 +225,12 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
           onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
           onChange={event => { if (current()) { selected.current = null; pending.current = null; setResult({ owner, count: 0, index: 0 }); setReading({ owner, open: true, query: event.target.value }) } }}
           onKeyDown={event => { if (!event.nativeEvent.isComposing && !composing && event.key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1) } }} /></label>
+        {renderMore ? <small className="reading-find__scope">已载正文</small> : null}
         <output aria-live="polite" className="reading-find__count">{query ? `${currentResult.count ? currentResult.index + 1 : 0} / ${currentResult.count}` : '0 / 0'}</output>
         <button type="button" disabled={!currentResult.count} aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => move(-1)}><SemanticIcon name="navigation.up" size={13} /></button>
         <button type="button" disabled={!currentResult.count} aria-label="Next match" title="Next match (Enter)" onClick={() => move(1)}><SemanticIcon name="navigation.down" size={13} /></button>
         <button type="button" aria-label="Close find" title="Close find (Escape)" onClick={close}><SemanticIcon name="action.close" size={13} /></button>
+        {query && !composing ? renderMore?.(query) : null}
     </div> : null}
     <ReadingFindBodies.Provider value={bodyRegistry}><div ref={content} className="reading-find__content" tabIndex={-1}>
       <FindTrigger.Provider value={findTrigger}>{readingContent}</FindTrigger.Provider>

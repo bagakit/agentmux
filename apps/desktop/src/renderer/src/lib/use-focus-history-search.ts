@@ -7,7 +7,7 @@ import { api } from './api'
 
 export type FocusHistoryHit = { reference: AgentMuxSearchHistoryReference; entry: Extract<AgentSessionHistoryReadEntry, { kind: 'item' }>; nativeSource?: AgentSessionHistoryReadPage['nativeSource'] }
 export const focusHistoryHitKey = (hit: FocusHistoryHit) => JSON.stringify([hit.reference.hostId, hit.reference.agentSessionId, hit.reference.source, hit.nativeSource?.providerId, hit.nativeSource?.nativeSessionId, hit.entry.item.id])
-type Search = { confirmed: boolean; matched: number; trimmed: number; query: string; label: string; input: AgentMuxSearchInput; nextCursor: string | null; remaining: number; total: number; completed: number; examined: number; hits: FocusHistoryHit[]; issues: string[]; loading: boolean }
+type Search = { confirmed: boolean; readError?: string; matched: number; trimmed: number; query: string; label: string; input: AgentMuxSearchInput; nextCursor: string | null; remaining: number; total: number; completed: number; examined: number; hits: FocusHistoryHit[]; issues: string[]; loading: boolean }
 /** One explicit reading projection, using the shared Host query owner and its continuations. */
 export function useFocusHistorySearch(query: string, visible: boolean) {
  const [result, setResult] = useState<Search | null>(null), [expandedKey, setExpandedKey] = useState<string | null>(null)
@@ -55,7 +55,8 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
   active.current?.abort(); const controller = new AbortController(), epoch = ++generation.current, originalQuery = latest.current.query
   active.current = controller
   const next = { ...initial, hits: [...initial.hits], issues: [...initial.issues], loading: true }
-  setResult(next)
+  delete next.readError
+  setResult({ ...next, hits: initial.hits, issues: initial.issues })
   const current = () => epoch === generation.current && !controller.signal.aborted && latest.current.visible && (latest.current.query === originalQuery || retainedLocalQuery.current === latest.current.query)
   try {
    const page = await api.search.query({ ...next.input, ...(next.nextCursor ? { cursor: next.nextCursor } : {}) }, { signal: controller.signal })
@@ -71,19 +72,26 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
    next.trimmed += retain(next.hits)
   } catch (error) {
    if (!current()) return
-   next.issues.push(presentError(error))
+   next.readError = presentError(error)
   }
   if (current()) { next.loading = false; setResult({ ...next }); active.current = null }
  }, [])
+ const startInput = useCallback((input: AgentMuxSearchInput, label: string) => {
+  pinned.current = null; setExpandedKey(null)
+  void read({ confirmed: false, matched: 0, trimmed: 0, query: input.query, label,
+   input, nextCursor: null, remaining: 0, total: 0, completed: 0, examined: 0, hits: [], issues: [], loading: false })
+ }, [read])
+ const startScoped = useCallback((reference: Pick<AgentSessionHistoryDescriptor, 'hostId' | 'agentSessionId'>) => {
+  if (latest.current.visible && query.length) startInput({ mode: 'history', query, hostId: reference.hostId,
+   agentSessionId: reference.agentSessionId, limit: 30, scanLimit: 1600 }, query)
+ }, [query, startInput])
  const start = useCallback((selected?: AgentSessionHistoryDescriptor, name?: string, overrideCaseSensitive?: boolean) => {
   if (!latest.current.visible || !selected && !query.trim()) return
   const matchCase = overrideCaseSensitive ?? latest.current.caseSensitive
   const input: AgentMuxSearchInput = { mode: 'history', query: selected ? '' : query.trim(), limit: 30, scanLimit: 1600,
    ...(selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : { caseSensitive: matchCase }) }
-  pinned.current = null; setExpandedKey(null)
-  void read({ confirmed: false, matched: 0, trimmed: 0, query: input.query, label: selected ? name ?? 'Recorded conversation' : input.query,
-   input, nextCursor: null, remaining: 0, total: 0, completed: 0, examined: 0, hits: [], issues: [], loading: false })
- }, [query, read])
+  startInput(input, selected ? name ?? 'Recorded conversation' : input.query)
+ }, [query, startInput])
  const toggleCaseSensitive = useCallback(() => {
   const next = !latest.current.caseSensitive
   setCaseSensitive(next)
@@ -93,5 +101,5 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
   }
  }, [start])
  const more = useCallback(() => { if (result && !result.loading) void read(result) }, [result, read])
- return { result, caseSensitive, toggleCaseSensitive, start, more, cancel, close, expandedKey, expand, retainForLocalQuery }
+ return { result, caseSensitive, toggleCaseSensitive, start, startScoped, more, cancel, close, expandedKey, expand, retainForLocalQuery }
 }

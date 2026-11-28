@@ -32,6 +32,13 @@ export function useRecallSourceNavigation(identity: string, active: boolean) {
 
 /** Reopen the same original reader when there is no confirmed current Session workface. */
 export function RecallOriginalRecord({ card, onClose }: { card: RecallCard; onClose: () => void }) {
+  return <OriginalConversationRecord reference={card.reference} routeHostId={card.routeHostId} title={card.title}
+    identity={JSON.stringify(['recall-card', card.id, card.reference])} onClose={onClose} />
+}
+
+export function OriginalConversationRecord({ reference, routeHostId, title, identity, onClose, returnFocus }: {
+  reference: RecallCard['reference']; routeHostId: string; title: string; identity: string; onClose(): void; returnFocus?: HTMLElement
+}) {
   const [issue, setIssue] = useState<string | null>(null)
   const [located, setLocated] = useState(false)
   const [controller, setController] = useState<AbortController | null>(null)
@@ -39,35 +46,37 @@ export function RecallOriginalRecord({ card, onClose }: { card: RecallCard; onCl
     const current = new AbortController()
     setController(current)
     return () => current.abort()
-  }, [card])
+  }, [identity])
   const request = useMemo<ConversationRevealRequest | null>(() => controller && ({
-    generation: 1, record: card.reference, signal: controller.signal,
-    sourceKey: conversationMessageSourceKey(card.reference.agentSessionId, card.reference.source) ?? '',
+    generation: 1, record: reference, signal: controller.signal,
+    sourceKey: conversationMessageSourceKey(reference.agentSessionId, reference.source) ?? '',
     isCurrent: () => !controller.signal.aborted,
     present: () => !controller.signal.aborted,
     complete(found, error) {
       if (controller.signal.aborted) return
       if (found) setLocated(true)
-      setIssue(found ? null : error ?? 'The exact original message could not be located. Its saved card is kept.')
+      setIssue(found ? null : error ?? 'The exact original message could not be located.')
     }
-  }), [card, controller])
+  }), [reference, controller])
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
-      <Dialog.Content className="dialog-surface recall-original-record" aria-describedby={undefined}>
+      <Dialog.Content className="dialog-surface recall-original-record" aria-describedby={undefined} onCloseAutoFocus={event => {
+        if (returnFocus?.isConnected) { event.preventDefault(); returnFocus.focus({ preventScroll: true }) }
+      }}>
         <header>
-          <Dialog.Title>{card.title}</Dialog.Title>
+          <Dialog.Title>{title}</Dialog.Title>
           <Dialog.Close type="button" className="icon-button" aria-label="Close original conversation"><Close size={15}/></Dialog.Close>
         </header>
         {issue ? <p role="status">{issue}</p> : null}
         <ActivityView
-          sessionId={card.reference.agentSessionId}
-          executionHostId={card.routeHostId}
+          sessionId={reference.agentSessionId}
+          executionHostId={routeHostId}
           capability="complete-events"
           compactUnavailable
           revealRequest={located ? null : request}
-          conversationReading={{ reference: { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId },
-            identity: JSON.stringify(['recall-card', card.id, card.reference]), enabled: true, opened: true, readCaptured: true }}
+          conversationReading={{ reference: { hostId: routeHostId, agentSessionId: reference.agentSessionId },
+            identity, initialRecord: reference, enabled: true, opened: true, readCaptured: true }}
         />
       </Dialog.Content>
     </DocumentOverlayPortal>

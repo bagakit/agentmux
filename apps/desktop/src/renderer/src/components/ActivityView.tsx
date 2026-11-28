@@ -12,6 +12,7 @@ import { projectConversationWindow, type ConversationRecord } from '@agentmux/cl
 import { conversationReadSourceKey, unreadSubmissionReadSources } from '@agentmux/client-ui/conversation-sources'
 import { clearSelectionForReadingNavigation, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
+import { ConversationHistoryFind } from './ConversationHistoryFind'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
@@ -1234,6 +1235,9 @@ export function ActivityView({
         }
       }}><ReadingFind
     active={readingEnabled} source={JSON.stringify([executionHostId, sessionId, conversationReading?.identity])}
+    renderMore={conversationReading && readingVisible && !conversationReading.range ? query =>
+      <ConversationHistoryFind key={JSON.stringify([conversationReading.identity, query])} query={query}
+        reference={conversationReading.reference} routed={!conversationReading.port && conversationReading.reference.hostId === executionHostId && conversationReading.reference.agentSessionId === sessionId} /> : undefined}
     label="loaded conversation" bodySelector=".log-turn__body, .log-row__prose, .conversation-tool-trace__payload, .wf-native-process__body, .log-diff__body" scrollSelector=".activity-feed"
     onOpen={() => {
       followRef.current = { ...followRef.current, following: false }

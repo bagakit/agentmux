@@ -17,6 +17,7 @@ export type ConversationReading = {
   /** A live Run fences the window; a retired Session needs no invented Run. */
   identity: string
   enabled: boolean
+  initialRecord?: ConversationItemRef
   range?: BoundedConversationReading
   opened?: boolean
   onClose?: (() => void) | undefined
@@ -104,7 +105,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   }
   useLayoutEffect(admitRange, [reading?.enabled, pendingRange])
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, documentVisible && reading?.enabled === true && !range, {
-    processDetails: 'outline', retainLatest: true,
+    processDetails: 'outline', retainLatest: true, initialRecord: reading?.initialRecord,
     ...(reading ? { identity: reading.identity } : {}),
     // The local bridge and Core ship together. Pinned and routed readers keep
     // their existing input policy until their own Core advertises support.
@@ -276,7 +277,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
   const previousRecord = nativeMetadata[boundaryIndex - 1]
-  const session = { page, projection, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
+  const session = { page, projection, settledReads: view.settledReads, acceptHeld: view.acceptHeld, presentationIntent: presentationIntent.current, snapshot: view.snapshot, readActivity: { sourceRead: view.sourceRead, loading: view.loading }, openProcessGroup: view.openProcessGroup, readProcessDetail: view.readProcessDetail, inspect: view.inspect, noteDiagnostic: view.noteDiagnostic, capturedSnapshot: projection?.captured,
     captured: projection?.captured.items ?? null, capturedLoading: view.loading, capturedHasMore: view.hasMore,
     workingTurnId: acceptedBinding.current.key === key ? reading?.workingTurnId : undefined,
     readCapturedEarlier: readEarlier,
