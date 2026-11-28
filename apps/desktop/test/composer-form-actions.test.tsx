@@ -1,17 +1,11 @@
+// @vitest-environment happy-dom
 import { createElement } from 'react'
 import { renderClientUiMarkup as renderToStaticMarkup } from './helpers/client-ui-render'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentComposer } from '@agentmux/client-ui/components/AgentComposer'
 import { AgentComposerTools } from '../src/renderer/src/components/AgentComposerTools.js'
 import { allStyleRules } from './helpers/styles.js'
-
-// 四条 Composer 表单/动作诉求（interaction SSOT「Composer 静息形态与主操作」）：
-//   1. 静息即一行；2. 切换键两行态重排、一行态更弱；3. Send/Interrupt 收成图标但保住区分；
-//   4. Cmd/Ctrl+Enter 直接 steer，与裸 Enter 的"常规发送"两个意图互不退化。
-//
-// keydown 用例把组件当函数调，读 InlineComposer 那层的 onKeyDown——与 agent-composer.test.tsx 同一
-// 套路。断言两个方向都判：不只证明 Cmd+Enter 会 steer，还证明裸 Enter 在该排队时**不** steer、
-// 且 Cmd+Enter 不会既 steer 又排队（不双触发）。
+import { composerDOM } from './helpers/composer-dom-fixture'
 
 describe('Composer 静息即一行（诉求 1）', () => {
   it('AgentComposerTools 默认档位是 collapsed——工具排收起，只留切换键', () => {
@@ -55,118 +49,54 @@ describe('切换键的位置与密度（诉求 2）', () => {
   })
 })
 
-describe('Send 与 Interrupt 收成图标但保住区分（诉求 3）', () => {
+describe('Composer action routing', () => {
+  const dom = composerDOM()
+
   it.each([
     { draft: '', working: true, send: false },
     { draft: 'steer me', working: true, send: true },
     { draft: 'ask', working: false, send: true }
-  ])('exposes the separate actions for draft $draft and working $working', ({ draft, working, send }) => {
-    const markup = renderToStaticMarkup(createElement(AgentComposer, {
-      value: draft, disabled: false, placeholder: 'Ask', onChange: vi.fn(), onSubmit: vi.fn(),
-      ...(working ? { onInterrupt: vi.fn() } : {})
-    }))
-    expect(markup.includes('aria-label="Interrupt the current turn"')).toBe(working)
-    expect(markup.includes('lucide-square')).toBe(working)
-    expect(markup.includes('aria-label="Send"')).toBe(send)
-    expect(markup.includes('lucide-arrow-up')).toBe(send)
-  })
-})
-
-// -----------------------------------------------------------------------------
-// Cmd/Ctrl+Enter 直接 steer（诉求 4）。
-//
-// 语义：裸 Enter 走「常规发送」——忙时（onQueue 在场）排进下一轮，闲时直接提交；Cmd/Ctrl+Enter 走
-// 「插进当前这一轮」——无论忙闲都调 onSubmit（交付/mid-turn 是 Core 的判断）。两个意图绝不互相退化。
-// -----------------------------------------------------------------------------
-describe('Cmd/Ctrl+Enter 直接 steer（诉求 4）', () => {
-  type KeyTree = { props: { children: [{ props: { onKeyDown(event: unknown, caret?: number): void } }, ...unknown[]] } }
-
-  function keydown(
-    props: Parameters<typeof AgentComposer>[0],
-    event: Record<string, unknown>
-  ): { preventDefault: ReturnType<typeof vi.fn> } {
-    const tree = AgentComposer(props) as unknown as KeyTree
-    const preventDefault = vi.fn()
-    tree.props.children[0].props.onKeyDown({ key: 'Enter', shiftKey: false, ...event, preventDefault })
-    return { preventDefault }
-  }
-
-  it('闲着时 Cmd+Enter 有确定含义：照常提交，不是 no-op', () => {
-    // 设计约束：Agent 闲着时 Cmd+Enter 也必须有确定含义。没有「当前 turn」可插，它就是常规提交
-    // （send() 开新一轮），而不是什么都不做。
-    const onSubmit = vi.fn()
-    const { preventDefault } = keydown(
-      { value: 'go', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit },
-      { metaKey: true }
-    )
-    expect(onSubmit, '闲着时 Cmd+Enter 什么也没做——它成了 no-op').toHaveBeenCalledTimes(1)
-    expect(preventDefault).toHaveBeenCalled()
+  ])('offers the correct actions for draft "$draft" while working is $working', async ({ draft, working, send }) => {
+    const onSubmit = vi.fn(), onInterrupt = vi.fn()
+    await dom.render(<AgentComposer value={draft} disabled={false} placeholder="Ask" onChange={vi.fn()}
+      onSubmit={onSubmit} {...(working ? { onInterrupt } : {})} />)
+    const action = (label: string) => dom.container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+    const interrupt = action('Interrupt the current turn')
+    const submit = action('Send')
+    expect(Boolean(interrupt)).toBe(working)
+    expect(Boolean(submit)).toBe(send)
+    for (const button of [interrupt, submit]) {
+      if (button) expect(button.querySelector('svg')).not.toBeNull()
+    }
+    if (send) await dom.click('button[aria-label="Send"]')
+    expect(onSubmit).toHaveBeenCalledTimes(Number(send))
+    expect(onInterrupt).not.toHaveBeenCalled()
+    if (working) await dom.click('button[aria-label="Interrupt the current turn"]')
+    expect(onInterrupt).toHaveBeenCalledTimes(Number(working))
+    expect(onSubmit).toHaveBeenCalledTimes(Number(send))
   })
 
-  it('Ctrl+Enter 与 Cmd+Enter 等价（跨平台的同一个意图）', () => {
-    const onSubmit = vi.fn()
-    keydown(
-      { value: 'go', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit },
-      { ctrlKey: true }
-    )
-    expect(onSubmit).toHaveBeenCalledTimes(1)
+  it.each([
+    ['idle Cmd', false, { metaKey: true }, 'direct'],
+    ['idle Ctrl', false, { ctrlKey: true }, 'direct'],
+    ['busy Cmd', true, { metaKey: true }, 'direct'],
+    ['busy Ctrl', true, { ctrlKey: true }, 'direct'],
+    ['busy Enter', true, {}, 'queue']
+  ] as const)('%s delivers the draft once', async (_, busy, modifiers, route) => {
+    const onSubmit = vi.fn(), onQueue = vi.fn()
+    await dom.render(<AgentComposer value="draft" disabled={false} placeholder="Ask" onChange={vi.fn()}
+      onSubmit={onSubmit} {...(busy ? { onQueue } : {})} />)
+    expect((await dom.press('Enter', modifiers)).defaultPrevented).toBe(true)
+    expect(onSubmit).toHaveBeenCalledTimes(Number(route === 'direct'))
+    expect(onQueue).toHaveBeenCalledTimes(Number(route === 'queue'))
   })
 
-  it('忙时 Cmd+Enter 插进当前这一轮（onSubmit），不是排进下一轮（onQueue）', () => {
-    const onSubmit = vi.fn()
-    const onQueue = vi.fn()
-    keydown(
-      { value: 'steer now', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit, onQueue },
-      { metaKey: true }
-    )
-    expect(onSubmit, '忙时 Cmd+Enter 没有直接 steer').toHaveBeenCalledTimes(1)
-    expect(onQueue, 'Cmd+Enter 退化成了排队——两个意图混了').not.toHaveBeenCalled()
-  })
-
-  it('反面：忙时裸 Enter 走常规发送（排队），**不** steer', () => {
-    // 没有这条，把 Cmd+Enter 分支删掉、让裸 Enter 也 steer，前面几条照样绿。裸 Enter 忙时必须排队。
-    const onSubmit = vi.fn()
-    const onQueue = vi.fn()
-    keydown(
-      { value: 'later', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit, onQueue },
-      {}
-    )
-    expect(onQueue, '裸 Enter 忙时没有排队').toHaveBeenCalledTimes(1)
-    expect(onSubmit, '裸 Enter 忙时直接 steer 了——它退化成了 Cmd+Enter 的意图').not.toHaveBeenCalled()
-  })
-
-  it('Cmd+Enter 不双触发——只 steer 一次，不同时排队', () => {
-    const onSubmit = vi.fn()
-    const onQueue = vi.fn()
-    keydown(
-      { value: 'once', disabled: false, placeholder: 'Ask…', onChange: vi.fn(), onSubmit, onQueue },
-      { metaKey: true }
-    )
-    expect(onSubmit).toHaveBeenCalledTimes(1)
+  it.each([true, false])('keeps direct submission distinct from a queue-only action with disabled=$0', async disabled => {
+    const onQueue = vi.fn(), onSubmit = vi.fn()
+    await dom.render(<AgentComposer value="draft" disabled={disabled} placeholder="Ask" onChange={vi.fn()}
+      onQueue={onQueue} {...(disabled ? { onSubmit } : {})} />)
+    await dom.press('Enter', { metaKey: true })
+    expect(onSubmit).not.toHaveBeenCalled()
     expect(onQueue).not.toHaveBeenCalled()
-  })
-
-  it('不能提交时 Cmd+Enter 也不提交——canSubmit 门对它同样成立', () => {
-    // disabled（canSubmit false）时 Cmd+Enter 不得越过提交门；否则它成了绕过「面此刻不能写」的后门。
-    const onSubmit = vi.fn()
-    const { preventDefault } = keydown(
-      { value: 'blocked', disabled: true, placeholder: 'Agent is not running', onChange: vi.fn(), onSubmit },
-      { metaKey: true }
-    )
-    expect(onSubmit, 'disabled 时 Cmd+Enter 仍然提交了').not.toHaveBeenCalled()
-    expect(preventDefault).not.toHaveBeenCalled()
-  })
-
-  it('待答卡片状态下 Cmd+Enter 不退化成排队——canSubmit 为 false 时它落空但也不排队', () => {
-    // 承重反例：待答卡片时 onSubmit 缺席（canSubmit=false）、onQueue 在场。
-    // Cmd+Enter 从 steer 分支落空后，若 QUEUE 分支不带 `!metaKey` 守卫就会把它接走（退化成裸 Enter 的
-    // "排队"意图）。这一条钉住那道守卫：Cmd+Enter 在这里既不 submit（本就不能）也不 queue。
-    const onQueue = vi.fn()
-    const { preventDefault } = keydown(
-      { value: 'card is up', disabled: false, placeholder: 'Answer…', onChange: vi.fn(), onQueue },
-      { metaKey: true }
-    )
-    expect(onQueue, 'Cmd+Enter 在待答卡片下退化成了排队——两个意图混了').not.toHaveBeenCalled()
-    expect(preventDefault).not.toHaveBeenCalled()
   })
 })
