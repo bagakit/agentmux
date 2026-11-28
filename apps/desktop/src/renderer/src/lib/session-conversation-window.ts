@@ -261,9 +261,13 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   }
   const readEarlier = () => { if (!prepareDirection('earlier')) void navigate('older') }
   const readError = automaticReadError ? null : windowFullDirection ? view.sourceError : view.error
+  const observationError = view.observationError
+  const observationErrors = observationError instanceof AggregateError ? observationError.errors : [observationError]
+  const observationSourceChanged = observationErrors.some(error => error?.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
   const issue = readError ? { kind: 'read' as const, message: readError.message }
     : bindingChanged ? { kind: 'source' as const, message: 'Native source changed. The original window is retained.' }
-    : view.observationError ? { kind: conversationObservationKind(view.observationError, view.inspect().watch.closed), message: view.observationError.message } : null
+    : observationError ? { kind: observationSourceChanged && observationErrors.length === 1 ? 'source' as const
+      : conversationObservationKind(observationError, view.inspect().watch.closed), message: observationError.message } : null
   const error = issue?.message ?? null
   const issueLoading = issue?.kind === 'source'
     ? view.loading && view.operation === 'latest' && requestedBinding.current.bindingKey === bindingKey
@@ -271,8 +275,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const currentOutside = Boolean(view.snapshot?.window.navigation.newer || view.newerAvailable || view.held)
   // Only a failed original version or window gives opening a fresh cut a different outcome from Retry.
   const canOpenFreshCurrent = Boolean(view.snapshot && (staleWindow || originalVersionUnavailable(readErrorCode)
-    || (view.observationError instanceof AggregateError ? view.observationError.errors : [view.observationError])
-      .some(error => error?.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+    || observationSourceChanged
     || view.sourceError && view.snapshot.coverage.some(source => source.current === 'unavailable' && source.gaps.some(gap => originalVersionUnavailable(gap.code)))))
   const expiredHistorical = view.historical && (view.error as { code?: string } | null)?.code === 'AGENT_CONVERSATION_VIEW_EXPIRED'
   const boundaryIndex = nativeMetadata.findIndex(item => item.id === boundary.current)
