@@ -23,7 +23,10 @@ const changes: Record<string, { path: string; before: string; after: string }> =
 if (mutation && !changes[mutation]) throw Error('Unknown Channel profile mutation')
 export default defineConfig({ ...base, cacheDir: resolve(root, '.cache/channel-profile-consumer'),
   // UI browser sources have explicit aliases; native Main and SDK dependencies retain Node conditions.
-  resolve: { ...base.resolve, conditions: ['node', 'import', 'default'], alias: [...base.resolve!.alias as [], { find: /^@noble\/hashes\/(.+)$/u, replacement: resolve(root, 'packages/core/node_modules/@noble/hashes/$1') }] },
+  resolve: { ...base.resolve, conditions: ['node', 'import', 'default'], alias: [
+    { find: '@agentmux/terminal-semantics/headless', replacement: resolve(root, 'packages/terminal-semantics/dist/headless.js') },
+    ...base.resolve!.alias as [], { find: /^@noble\/hashes\/(.+)$/u, replacement: resolve(root, 'packages/core/node_modules/@noble/hashes/$1') }
+  ] },
   ssr: { ...base.ssr, resolve: { conditions: ['node', 'import', 'default'] } },
   plugins: [...base.plugins!, { name: 'channel-profile-loaded-owner', enforce: 'pre', transform(original, id) {
     const file = id.split('?')[0]!

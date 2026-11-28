@@ -7,6 +7,8 @@ import type { AgentSessionUserMessage, AgentTimelineItem } from '@agentmux/core'
 import type { AgentMuxClient } from '../../../packages/core/src/client'
 import { projectSessionUserMessages } from '@agentmux/core'
 import { projectSessionInputs } from '@agentmux/core/conversation'
+import { renderAgentMuxMessageEnvelope } from '@agentmux/core/agent-message-render'
+import { composeOutboundMessage } from '@agentmux/core/agent-outbound-message'
 import { inputMailboxItemKey } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { channelMetadataFixture, actorSubject, groupSubject } from '../../../packages/connectors/test/fixtures/channel-metadata.js'
 import { registerConnectorIpc } from '../src/main/connector-ipc'
@@ -250,7 +252,7 @@ it.each([false, true])('profile field observation reaches original Inputs Info w
     actor: await f.get(), group: await f.get(groupSubject), selectedKey: key, wire }, null, 2))
 }, 30_000)
 
-it('native sender -> original profile cache -> public RPC -> registered IPC/preload -> mounted SessionPane original-record reader and exact renamed group', async () => {
+it('connector speech from the native SDK uses the original profile through the mounted SessionPane', async () => {
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   let messages: AgentSessionUserMessage[] = []
   await vi.waitFor(async () => { messages = projectSessionUserMessages({ agentSessionId: 'original-agent', timeline: await f.client.sessionTimeline('original-agent') }); expect(messages.some(message => message.author.kind === 'external')).toBe(true) })
@@ -282,8 +284,11 @@ it('native sender -> original profile cache -> public RPC -> registered IPC/prel
     entry.kind === 'item' && entry.item.event.reference.source.kind === 'captured' && entry.item.event.reference.source.recordId === external.rawId)?.item.event
   expect(originalEvent?.author).toEqual(external.author)
   expect(originalRecord!.querySelector('.log-turn__body')).not.toBeNull()
-  await vi.waitFor(() => { expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__sender')?.textContent).toBe('Original native person'); expect(dom.container.querySelector('[data-group-name]')?.textContent).toBe('Original native group') })
-  expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__node img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
+  expect(originalRecord!.dataset.messageBubble).toBe('true')
+  expect(originalRecord!.querySelector('.conversation-channel-origin')?.textContent).toMatch(/Feishu|open\.feishu\.cn/u)
+  expect(originalRecord!.textContent).not.toContain('来源未核对')
+  await vi.waitFor(() => { expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__who')?.textContent).toBe('Original native person'); expect(dom.container.querySelector('[data-group-name]')?.textContent).toBe('Original native group') })
+  expect(originalRecord!.querySelector('.conversation-person__face img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
   await vi.waitFor(() => { expect(metadataReady).toBe(true); expect(metadataInFlight).toBe(0) })
   const openedActorReads = calls.filter(call => call.method === 'connection.metadata.get' && call.input.subject.kind === 'actor').length
   expect(openedActorReads).toBeGreaterThan(0)
@@ -292,7 +297,7 @@ it('native sender -> original profile cache -> public RPC -> registered IPC/prel
   if (groupSubject.kind !== 'conversation') throw Error('The original native group subject is required')
   await f.transport.receive({ schema: '2.0', header: { event_id: 'ui-native-rename', event_type: 'im.chat.updated_v1', app_id: f.config.application.appId }, event: { chat_id: groupSubject.externalConversationId } })
   expect(f.transport.ack().at(-1)).toEqual({ code: 200 })
-  await vi.waitFor(() => { expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__sender')?.textContent).toBe('Renamed person'); expect(dom.container.querySelector('[data-group-name]')?.textContent).toBe('Renamed original group') })
+  await vi.waitFor(() => { expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__who')?.textContent).toBe('Renamed person'); expect(dom.container.querySelector('[data-group-name]')?.textContent).toBe('Renamed original group') })
   expect(calls.filter(call => call.method === 'connection.metadata.get' && call.input.subject.kind === 'actor')).toHaveLength(openedActorReads + 1)
   // A later display-read failure must keep the last observed name and the
   // authenticated original message, while making this read's uncertainty visible.
@@ -307,7 +312,7 @@ it('native sender -> original profile cache -> public RPC -> registered IPC/prel
   const detail = dom.container.querySelector<HTMLButtonElement>('[data-speaker-role=external] button[aria-label="Message details"]')!
   await act(async () => detail.click())
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Saved · current read unconfirmed'))
-  expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__sender')?.textContent).toBe('Renamed person')
+  expect(dom.container.querySelector('[data-speaker-role=external] .log-turn__who')?.textContent).toBe('Renamed person')
   expect(JSON.parse(originalRecord!.dataset.conversationAuthor!)).toEqual(external.author)
   await dom.render(frame(false))
   const hiddenReads = calls.filter(call => call.method === 'connection.metadata.get' && call.input.subject.kind === 'actor').length
@@ -316,6 +321,31 @@ it('native sender -> original profile cache -> public RPC -> registered IPC/prel
   await vi.waitFor(() => expect(metadataChanges).toBeGreaterThan(previousChanges))
   expect(calls.filter(call => call.method === 'connection.metadata.get' && call.input.subject.kind === 'actor')).toHaveLength(hiddenReads)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+})
+
+it('connector speech from an unverified native record keeps its text and original protocol without trusting the declared photo', async () => {
+  const original = (await originalMessages()).find(message => message.author.kind === 'external')!
+  if (original.author.kind !== 'external') throw Error('Expected the fixture to include an external input')
+  const body = '@reviewer 这条需要跟进。'
+  const note = 'Read the original request before replying.'
+  const wire = composeOutboundMessage({ amux: note, user: renderAgentMuxMessageEnvelope({
+    sender: original.author, senderSessionId: null, messageId: original.id, body, channelProfile: (await f.get()).entry.observation as import('@agentmux/core/connections').ChannelActorProfileObservation
+  }) })
+  expect(wire).toContain('https://cdn.example/person.png')
+  const describe = vi.fn()
+  await dom.render(<ConversationMessage messageId="unverified" content={wire} speaker={{ role: 'unknown', id: 'unknown' }} describeSpeaker={describe} />)
+  const card = dom.container.querySelector<HTMLElement>('.log-turn')!
+  expect(card.dataset.speakerRole).toBe('external')
+  expect(card.dataset.messageBubble).toBe('true')
+  expect(card.querySelector('.conversation-person')?.textContent).toContain('Original native person')
+  expect(card.querySelector('.conversation-channel-avatar')?.textContent).toBe('O')
+  expect(card.querySelector('img')).toBeNull()
+  expect(card.querySelector('.conversation-channel-origin')?.textContent).toBe('open.feishu.cn来源未核对')
+  expect(card.querySelector('.log-turn__body')?.textContent?.trim()).toBe(body)
+  expect(card.querySelector('button.conversation-person')).toBeNull()
+  expect(describe).not.toHaveBeenCalled()
+  await dom.click('.conversation-input-details__toggle')
+  expect(document.body.querySelector('.conversation-protocol__original pre')?.textContent).toBe(wire)
 })
 it('the shared input row and its original detail use the same observed channel avatar and keep identity when images fail', async () => {
   let messages: AgentSessionUserMessage[] = []
@@ -345,15 +375,15 @@ it('the shared input row and its original detail use the same observed channel a
   await act(async () => row.click())
   const turn = dom.container.querySelector<HTMLElement>('[data-speaker-role="external"]')!
   expect(turn).not.toBeNull()
-  expect(turn.querySelector('.log-turn__node img')?.getAttribute('src')).toBe(row.querySelector('img')!.getAttribute('src'))
-  expect(turn.querySelector('.log-turn__node img')?.getAttribute('width')).toBe('20')
+  expect(turn.querySelector('.conversation-person__face img, .log-turn__node img')?.getAttribute('src')).toBe(row.querySelector('img')!.getAttribute('src'))
+  expect(turn.querySelector('.conversation-person__face img, .log-turn__node img')?.getAttribute('width')).toBe('20')
   await act(async () => row.querySelector('img')!.dispatchEvent(new Event('error')))
   expect(row.querySelector('img')).toBeNull()
   expect(row.querySelector('strong')?.textContent).toBe('Original native person')
-  expect(turn.querySelector('.log-turn__node img')).not.toBeNull()
-  await act(async () => turn.querySelector('.log-turn__node img')!.dispatchEvent(new Event('error')))
-  expect(turn.querySelector('.log-turn__node img')).toBeNull()
-  expect(turn.querySelector('.log-turn__sender')?.textContent).toBe('Original native person')
+  expect(turn.querySelector('.conversation-person__face img, .log-turn__node img')).not.toBeNull()
+  await act(async () => turn.querySelector('.conversation-person__face img, .log-turn__node img')!.dispatchEvent(new Event('error')))
+  expect(turn.querySelector('.conversation-person__face img, .log-turn__node img')).toBeNull()
+  expect(turn.querySelector('.log-turn__who')?.textContent).toBe('Original native person')
   expect(refresh).not.toHaveBeenCalled(); expect(loadEarlier).not.toHaveBeenCalled()
   expect(calls.some(call => call.method === 'connection.metadata.refresh')).toBe(false)
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
@@ -414,15 +444,15 @@ it('Terminal Mailbox reads its visible original authors and the Desktop history 
   const detail = panel.querySelector<HTMLElement>('.composer-mailbox__detail .log-turn')!
   expect(detail, 'The ordinary row selection opens its original Desktop detail').not.toBeNull()
   expect(detail.querySelector('.log-turn__body')?.textContent).toBe(record.content)
-  expect(detail.querySelector('.log-turn__node img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
-  expect(detail.querySelector('.log-turn__node img')?.getAttribute('width')).toBe('20')
+  expect(detail.querySelector('.conversation-person__face img, .log-turn__node img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
+  expect(detail.querySelector('.conversation-person__face img, .log-turn__node img')?.getAttribute('width')).toBe('20')
   expect(JSON.parse(detail.dataset.conversationItemRef!)).toEqual({ hostId: 'local', agentSessionId: session.id,
     source: { kind: 'captured', recordId: record.id } })
   const text = detail.querySelector('p')!.firstChild!, range = document.createRange()
   range.setStart(text, 0); range.setEnd(text, 8); window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range)
-  await act(async () => detail.querySelector('.log-turn__node img')!.dispatchEvent(new Event('error')))
-  expect(detail.querySelector('.log-turn__node img')).toBeNull()
-  expect(detail.querySelector('.log-turn__sender')?.textContent).toBe('Original native person')
+  await act(async () => detail.querySelector('.conversation-person__face img, .log-turn__node img')!.dispatchEvent(new Event('error')))
+  expect(detail.querySelector('.conversation-person__face img, .log-turn__node img')).toBeNull()
+  expect(detail.querySelector('.log-turn__who')?.textContent).toBe('Original native person')
   expect(window.getSelection()!.toString()).toBe('Original')
   expect(useAppStore.getState().viewModes[session.id]).toBe('terminal')
   expect(inspectConversationConsumers(session.control).consumers).toHaveLength(0)
@@ -493,8 +523,8 @@ it('Activity demands channel profiles only when Earlier admits the original acto
     expect(JSON.parse(originalRecord!.dataset.conversationAuthor!)).toEqual(external.author)
   })
   await vi.waitFor(() => {
-    expect(originalRecord!.querySelector('.log-turn__sender')?.textContent).toBe('Original native person')
-    expect(originalRecord!.querySelector('.log-turn__node img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
+    expect(originalRecord!.querySelector('.log-turn__who')?.textContent).toBe('Original native person')
+    expect(originalRecord!.querySelector('.conversation-person__face img, .log-turn__node img')?.getAttribute('src')).toBe('https://cdn.example/person.png')
   })
   expect(actorReads().length).toBeGreaterThan(0)
   expect(actorReads().every(read => read.input.connectionId === f.config.connectionId && JSON.stringify(read.input.subject) === JSON.stringify(actorSubject))).toBe(true)
@@ -525,7 +555,7 @@ it('an enabled hidden Activity preparation does not read profiles and a foreign 
   const original = submittedRecord(external.rawId)!
   expect(original).not.toBeNull()
   await vi.waitFor(() => {
-    expect(original.querySelector('.log-turn__sender')?.textContent).toBe('Original native person')
+    expect(original.querySelector('.log-turn__who')?.textContent).toBe('Original native person')
     expect(metadataReady).toBe(true); expect(metadataInFlight).toBe(0)
   })
   const localReads = actorReads().length
@@ -540,8 +570,8 @@ it('an enabled hidden Activity preparation does not read profiles and a foreign 
     foreign = submittedRecord(external.rawId)
     expect(foreign).not.toBeNull()
   })
-  expect(foreign!.querySelector('.log-turn__sender')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
-  expect(foreign!.querySelector('.log-turn__node img')).toBeNull()
+  expect(foreign!.querySelector('.log-turn__who')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
+  expect(foreign!.querySelector('.conversation-person__face img, .log-turn__node img')).toBeNull()
   await act(async () => foreign!.querySelector<HTMLButtonElement>('button[aria-label="Message details"]')!.click())
   expect(foreign!.textContent).toContain('Profile metadata is unavailable for this Host or source')
   expect(JSON.parse(foreign!.dataset.conversationAuthor!)).toEqual(external.author)
@@ -557,7 +587,7 @@ it('an enabled hidden Activity preparation does not read profiles and a foreign 
   await vi.waitFor(() => expect(metadataChanges).toBeGreaterThan(changed))
   await vi.waitFor(() => expect(controlChanges).toBeGreaterThan(0))
   expect(actorReads()).toHaveLength(localReads)
-  expect(foreign!.querySelector('.log-turn__sender')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
+  expect(foreign!.querySelector('.log-turn__who')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
   expect(f.inner.kernel.input).toHaveBeenCalledOnce(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
@@ -621,17 +651,17 @@ it('late local profile results cannot cross source Host, route Host, visibility 
     const sourceReads = entered
     await act(async () => release())
     await vi.waitFor(() => expect(metadataInFlight).toBe(0))
-    expect(dom.container.querySelector('.log-turn__sender')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
-    expect(dom.container.querySelector('.log-turn__node img')).toBeNull(); expect(entered).toBe(sourceReads)
+    expect(dom.container.querySelector('.log-turn__who')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
+    expect(dom.container.querySelector('.conversation-person__face img, .log-turn__node img')).toBeNull(); expect(entered).toBe(sourceReads)
     await dom.render(<Sender owner={{ ...local, hostId: 'other-host' }} />)
-    expect(dom.container.querySelector('.log-turn__node img')).toBeNull(); expect(entered).toBe(sourceReads)
+    expect(dom.container.querySelector('.conversation-person__face img, .log-turn__node img')).toBeNull(); expect(entered).toBe(sourceReads)
     await dom.render(<Sender owner={local} visible={false} />)
     expect(entered).toBe(sourceReads)
     await dom.render(<Sender owner={local} current={second} />)
     await vi.waitFor(() => expect(entered).toBeGreaterThan(sourceReads))
     await vi.waitFor(() => expect(metadataInFlight).toBe(0))
-    expect(dom.container.querySelector('.log-turn__sender')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
-    expect(dom.container.querySelector('.log-turn__node img')).toBeNull()
+    expect(dom.container.querySelector('.log-turn__who')?.textContent).toBe(`${author.actor.userId} · ${author.actor.application.domain}`)
+    expect(dom.container.querySelector('.conversation-person__face img, .log-turn__node img')).toBeNull()
     expect(actorReads().at(-1)!.input.connectionId).toBe(second.connectionId)
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   } finally { release() }
@@ -743,7 +773,7 @@ it('unavailable display notifications preserve the actual recorded sender and re
       inputSource={original.source} recordedIdentity describeSpeaker={createSpeakerResolver({ lookupExternal: author => profiles.get(channelProfileKey(author)) })} />
   }
   await dom.render(<OriginalSender />)
-  await vi.waitFor(() => expect(dom.container.querySelector('.log-turn__sender')?.textContent).toBe('Original native person'))
+  await vi.waitFor(() => expect(dom.container.querySelector('.log-turn__who')?.textContent).toBe('Original native person'))
   await dom.click('button[aria-label="Message details"]')
   expect(dom.container.textContent).toContain('Live profile updates unavailable')
   expect(dom.container.textContent).toContain('Saved · current read unconfirmed')
