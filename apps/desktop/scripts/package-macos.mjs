@@ -878,9 +878,8 @@ async function qualifyUi(appPath, before, { outgoing = false, progress }) {
   }
 }
 
-// The outgoing read is one public read-only RPC. A loaded original Main can miss its own short Control
-// budget; that is an unknown observation, not an unhealthy GUI. Retry only the missing read within the
-// GUI hang guard. A qualification failure on an actual observation (loading, storage, identity) still rejects.
+// Retry the missing read or an explicitly pending save under the same GUI guard.
+// Every retry must requalify the whole sample before it can become the outgoing baseline.
 async function qualifyOutgoingUi(appPath) {
   const deadline = Date.now() + GUI_STARTUP_HANG_GUARD_MS
   return reportGuiQualification('outgoing-gui', async progress => {
@@ -888,7 +887,7 @@ async function qualifyOutgoingUi(appPath) {
       try { return (await qualifyUi(appPath, null, { outgoing: true, progress })).observation }
       catch (error) {
         progress.failedCheck()
-        if (error.uiContinuity || Date.now() >= deadline) throw error
+        if ((error.uiContinuity && error.code !== 'WORKBENCH_SAVE_PENDING') || Date.now() >= deadline) throw error
       }
       progress.checking('retry-delay')
       await new Promise(resolve => setTimeout(resolve, 250))

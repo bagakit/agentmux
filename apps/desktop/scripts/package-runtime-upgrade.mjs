@@ -1178,8 +1178,11 @@ export function requireOutgoingWorkbenchStorage(observation) {
     (spatial.lastFailureCode ? ` (last failure ${spatial.lastFailureCode}).` : '.') : ''
   fail(user?.availability === 'present' && receipt?.diskDurability === 'confirmed' && receipt.path === user.path &&
     typeof user.contentDigest === 'string' && user.contentDigest === receipt.contentDigest && user.sizeBytes === receipt.sizeBytes &&
-    current?.userStatePending === false && current.userStateContentDigest === user.contentDigest &&
+    typeof current.userStatePending === 'boolean' && current.userStateContentDigest === user.contentDigest &&
     spatial.aligned === true && typeof storage.spatialRevision === 'number' &&
     spatial.revision === storage.spatialRevision,
     'The original workbench storage owner is unconfirmed. The existing interface and Runs were kept; restore storage access and retry the update.' + unsavedSince)
+  if (current.userStatePending) throw Object.assign(new Error(
+    'The workbench save is still pending. The existing interface and Runs were kept; finish saving before retrying the update.'
+  ), { code: 'WORKBENCH_SAVE_PENDING' })
 }
