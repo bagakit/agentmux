@@ -88,15 +88,18 @@ test('default scope checks Git changes and keeps source warnings advisory', t =>
 test('verification scripts can trace Node assert and fs namespaces', t => {
   const { cwd, write, commit } = repository(t)
   commit()
-  write('packages/fixture/scripts/verify-operation.mjs', `import * as fs from 'node:fs/promises'
+  const verification = `import * as fs from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { fileURLToPath as path } from 'node:url'
 const source = await fs.readFile(path(new URL('../src/operation.ts', import.meta.url)), 'utf8')
 assert.match(source, /return 1/)
-`)
+`
+  write('packages/fixture/scripts/verify-operation.mjs', verification)
+  write('packages/fixture/scripts/prepare-operation.mjs', verification)
   const found = warnings(run(cwd))
-  assert.equal(found.length, 1)
-  assert.match(found[0], /^packages\/fixture\/scripts\/verify-operation\.mjs:5:\d+:.*packages\/fixture\/src\/operation\.ts/)
+  assert.equal(found.length, 2)
+  assert.match(found[0], /^packages\/fixture\/scripts\/prepare-operation\.mjs:5:\d+:.*packages\/fixture\/src\/operation\.ts/)
+  assert.match(found[1], /^packages\/fixture\/scripts\/verify-operation\.mjs:5:\d+:.*packages\/fixture\/src\/operation\.ts/)
 })
 
 test('a bad baseline is a tool failure rather than a successful empty check', t => {
