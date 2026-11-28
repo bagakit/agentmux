@@ -553,7 +553,7 @@ it('[handoff-continuity] carries the original workbench through real installer c
     unconfirmedBeforeHandoff: [{ runId: departed.id, reason: 'run_not_found' }] } })
 }, 30_000)
 
-it.each(['bound', 'missing workbench', 'different Runtime', 'running without control', 'raw Terminal without control', 'untyped error'] as const)(
+it.each(['bound', 'missing workbench', 'different Runtime', 'running without control', 'unobserved Agent', 'wrong Agent', 'raw Terminal without control', 'untyped error'] as const)(
   '[handoff-continuity] refuses to signal on %s with missing exact Run evidence', async variant => {
     const f = await fixture(), departed = { ...f.run, id: 'departed-run', pid: 12346 }
     const setStatus = await f.exerciseExactNativeReader([departed, f.run]), plan = await f.prepare()
@@ -562,13 +562,34 @@ it.each(['bound', 'missing workbench', 'different Runtime', 'running without con
       variant === 'bound' ? departed.id : f.run.id)
     const region = observed?.workbench.tabs[0]?.regions[0]
     if (variant === 'running without control') Object.assign(region!, { control: null })
+    if (variant === 'unobserved Agent') Object.assign(region!, { control: null, processState: null })
+    if (variant === 'wrong Agent') region!.control.agentSessionId = 'another-session'
     if (variant === 'raw Terminal without control') Object.assign(region!, { kind: 'terminal', sessionId: departed.id,
       control: null, processState: null })
     setStatus({ [f.run.id]: f.run, ...(variant === 'untyped error' ? { [departed.id]: 'unavailable' as const } : {}) })
     const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, observed)
     expect(outcome).toMatchObject({ status: 'unknown', signalSent: false, unconfirmedBeforeHandoff: [] })
     expect(outcome.error).toContain(variant === 'untyped error' ? 'Private observation failed' : departed.id)
+    if (variant === 'unobserved Agent' || variant === 'wrong Agent') expect(outcome.error).toContain('Region agent')
     expect(f.signal).not.toHaveBeenCalled()
+  }, 30_000
+)
+
+it.each(['all present', 'same Run ID on another Host'] as const)(
+  '[handoff-continuity] keeps an eligible handoff with %s', async variant => {
+    const f = await fixture(), other = { ...f.run, id: 'other-run', pid: 12346 }
+    const setStatus = await f.exerciseExactNativeReader([other, f.run]), plan = await f.prepare()
+    const observed = originalWorkbench(f.runtime, other.id)
+    const region = observed.workbench.tabs[0]!.regions[0]!
+    if (variant === 'all present') Object.assign(region, { control: null, processState: null })
+    else region.control.hostId = 'remote'
+    setStatus({ [f.run.id]: f.run, ...(variant === 'all present' ? { [other.id]: other } : {}) })
+    const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate, observed)
+    expect(outcome).toMatchObject({ status: 'upgraded', originalRuns: variant === 'all present' ? 2 : 1,
+      unconfirmedBeforeHandoff: variant === 'all present' ? [] : [{ runId: other.id, reason: 'run_not_found' }] })
+    expect(f.signal.mock.calls).toEqual([[process.pid, 'SIGHUP']])
+    expect((await installer.confirmUiRuntime(plan)).originalRuns.map((row: { id: string }) => row.id))
+      .toEqual(variant === 'all present' ? [other.id, f.run.id] : [f.run.id])
   }, 30_000
 )
 

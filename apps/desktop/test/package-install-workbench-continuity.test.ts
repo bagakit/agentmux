@@ -699,11 +699,11 @@ it('a relaunched GUI that answers after the former 30-second window still commit
   expect(result.ui.status).toBe('committed')
   expect(io.reads).toBe(2)
 })
-it('a Region that had no confirmed Run before the update keeps the activated GUI and reports it unconfirmed', async () => {
+it.each(['launching', 'attached'] as const)('a %s Region without a confirmed Run keeps the activated GUI and reports it unconfirmed', async phase => {
   const f = await fixture()
   for (const side of [io.before!.workbench, after()]) {
     const region = side.tabs[0]!.regions[0]! as { control: unknown; phase: string; regionId: string }
-    region.control = null; region.phase = 'launching'
+    Object.assign(region, { control: null, phase, processState: phase === 'attached' ? null : 'running' })
   }
   const result = await install(f)
   expect(result.ui.status).toBe('unknown')
