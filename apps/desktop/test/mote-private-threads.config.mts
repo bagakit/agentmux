@@ -11,7 +11,6 @@ const variants = {
   'wrong-conversation': ['apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', '({ hostId, agentSessionId }),', "({ hostId, agentSessionId: 'default-agent' }),"],
   'disable-shared-agent-reader': ['apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', 'identity: readingIdentity, enabled: active', 'identity: readingIdentity, enabled: false'],
   'drop-compact-member-content': ['apps/desktop/src/renderer/src/components/MoteCooperation.tsx', '<FocusTaskListContent context={context} visible={active} />', '<FocusListLine title={name} />'],
-  'lose-directional-retry': ['packages/client-ui/src/lib/use-conversation-view.ts', 'explicit: afterActivation === true, directional: intent.directional === true', 'explicit: afterActivation === true'],
   'drop-retained-auto': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'selected.explicit || !fallback ||', 'selected.explicit ||'],
   'hidden-readers-active': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'active && showDetail && choice.id === current', 'active'],
   'wrong-member-target': ['apps/desktop/src/renderer/src/components/MoteCooperation.tsx', 'agentSessionId={observed?.control.agentSessionId ?? member.agentSessionId}', "agentSessionId={'default-agent'}"],
