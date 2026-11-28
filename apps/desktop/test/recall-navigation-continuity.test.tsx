@@ -8,6 +8,7 @@ import type { Editor } from '@tiptap/core'
 import { newNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { LocalExecutionHost } from '@agentmux/core'
 import { applyNotebookChange, DEFAULT_NOTEBOOK_ID, emptyNotebookState, type NotebookChange } from '@agentmux/core/notebook-catalog'
+import { FileReadOwner } from '@agentmux/host/file-read-owner'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { WorkspaceFiles } from '../src/main/workspace-files'
@@ -312,4 +313,79 @@ it('opens the explicitly created Notebook when the default directory is first re
     expect(button('[aria-label="Switch notebook"]')?.textContent).toContain('Newly created')
     expect(currentView()).toBe('directory')
   } finally { release() }
+})
+
+it('keeps one saved search through directory, original block, sidebar and back without rereading the batch', async () => {
+  const searchReads: string[] = []
+  const workspace = useAppStore.getState().config!.workspaces[0]!
+  const owner = new FileReadOwner({ catalog: async () => spatialCatalog(useAppStore.getState(), []),
+    workspace: id => id === workspace.id ? workspace : undefined, files })
+  vi.spyOn(api.files, 'readPublic').mockImplementation(async params => {
+    if (params.maxBytes) searchReads.push(params.path)
+    return owner.read(params)
+  })
+  await dom.render(<Recall />)
+  const field = dom.container.querySelector<HTMLInputElement>('.notebook-find--sidebar input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'Original research')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(searchReads).toEqual([])
+  await dom.click('[aria-label="Search saved contents in Research"]')
+  const saved = '.recall-directory-content .recall-find-saved-result'
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(button(saved)?.querySelector('mark')?.textContent, dom.container.querySelector('.recall-directory-content')?.textContent).toBe('Original research')
+  }, { timeout: 10000 })
+  const main = dom.container.querySelector('.recall-directory-content')!
+  expect(main.textContent).toContain('Read 1 of 1 saved pages in Research.')
+  expect(main.textContent).not.toContain('No matching pages')
+  expect(dom.container.querySelector('.survey-notebook-pages .recall-find-status')?.textContent).toContain('1 saved text match.')
+  expect(dom.container.querySelectorAll('.recall-find-saved-result')).toHaveLength(1)
+  expect(searchReads).toEqual([note.path])
+  await act(async () => useAppStore.getState().setRecallSidebarCollapsed(true))
+  expect(button(saved)?.dataset.noteId).toBe(note.noteId)
+  expect(dom.container.querySelectorAll('.recall-find-saved-result')).toHaveLength(1)
+  await act(async () => useAppStore.getState().setRecallSidebarCollapsed(false))
+  await dom.click(saved)
+  await originalEditor('Original research')
+  expect(useAppStore.getState().recallNoteId).toBe(note.noteId)
+  expect(button('.survey-notebook-pages .recall-find-saved-result')?.dataset.noteId).toBe(note.noteId)
+  await dom.click('.notebook-breadcrumb')
+  expect(button(saved)?.dataset.noteId).toBe(note.noteId)
+  expect(searchReads).toEqual([note.path])
+  await dom.click('[aria-label="Archived pages"]')
+  expect(button('.recall-find-saved-result')).toBeNull()
+  expect(useAppStore.getState().documents[documentKey(workspaceId, note.path)]?.content).toContain('Original research')
+  expect(api.files.write).not.toHaveBeenCalled()
+})
+
+it.each(['tree', 'cards'])('returns to the original %s row at its reading offset and keyboard focus', async view => {
+  const original = HTMLElement.prototype.getBoundingClientRect
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
+    const viewport = this.closest<HTMLElement>('.recall-directory-content')
+    if (viewport && this.matches('button[data-note-id="research-note"]')) {
+      return new DOMRect(0, 680 - viewport.scrollTop, 200, 40)
+    }
+    return original.call(this)
+  })
+  await dom.render(<Recall />)
+  if (view === 'cards') await dom.click('[aria-label="Cards view"]')
+  const scroller = () => dom.container.querySelector<HTMLElement>('.recall-directory-content')!
+  const selector = '.recall-directory-content button[data-note-id="research-note"]'
+  scroller().scrollTop = 531
+  const row = button(selector)!
+  row.focus()
+  await act(async () => row.click())
+  await originalEditor('Original research')
+  await dom.click('[aria-label="Notebook directory: Research"]')
+  expect(scroller().scrollTop).toBe(531)
+  expect(document.activeElement).toBe(button(selector))
+  await act(async () => button(selector)!.click())
+  await originalEditor('Original research')
+  await dom.click('[aria-label="Archived pages"]')
+  await dom.click('.notebook-breadcrumb')
+  expect(button(selector)).toBeNull()
+  expect(scroller().scrollTop).toBe(0)
+  expect(api.files.write).not.toHaveBeenCalled()
 })
