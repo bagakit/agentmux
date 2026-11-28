@@ -574,7 +574,7 @@ function AgentConnectorForm({ original, mode: initialMode, initialSection, resum
     : approvedMembers === 0 ? 'Sharing settings are saved locally. Approve a member before they can send requests from the group.'
     : 'The saved link, automatic sync and member access are separate. Activity shows actual message receipts.'
 
-  const memberAccess = showingCurrentBinding && binding ? <ConnectorMemberAccess heading={false} binding={binding} facts={roomFacts}
+  const memberAccess = showingCurrentBinding && binding ? <ConnectorMemberAccess heading={false} hostingTarget={hostingTarget} binding={binding} facts={roomFacts}
     grants={actors?.bindingId === binding.bindingId && actors.revision === binding.revision ? currentGrants : null}
     access={actors?.bindingId === binding.bindingId && actors.revision === binding.revision ? actors.access : null}
     creator={creatorInvitation.creator} drafts={memberDrafts} changeDrafts={setMemberDrafts}

@@ -1,6 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConnectorEntityIdentity, ConnectorIdentityField, ConnectorProfileUpdates } from './ConnectorEntityIdentity'
-import { useEffect, useId, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useId, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { sameConnectionApplication, channelMetadataSubjectKey, type ConnectionActor, type ConnectionGrant, type ConnectionMemberAccess, type RoomBinding } from '@agentmux/core/connections'
@@ -8,6 +8,9 @@ import type { ConnectorRoomIntent } from '../lib/connector-room-intent'
 import { connectorMemberBaselineCurrent, connectorMemberDirty, connectorMemberKey, editConnectorMemberDraft, savedMemberCapabilities, type ConnectorMemberDrafts } from '../lib/connector-member-draft'
 import type { useConnectorRoomFacts } from './ConnectorRoomSelection'
 import { ConnectorMemberChoices } from './ConnectorMemberChoices'
+import type { ConnectionHostingTarget } from '../../../shared/contracts'
+import { presentError } from '@agentmux/client-ui/error-presentation'
+import { api } from '../lib/api'
 
 const AccessIcon = semanticIconComponent('status.permission')
 const capabilitySummary = (values: ConnectionGrant['capabilities']) => values.map(value => value === 'input' ? 'Send requests' : value === 'answer' ? 'Answer questions' : 'Permission decisions').join(' · ') || 'No Agent access'
@@ -15,6 +18,7 @@ type MemberIntent = Extract<ConnectorRoomIntent, { method: 'connection.grant' | 
 export type ConnectorMemberRequest = { intent: MemberIntent; state: 'not-dispatched' | 'unconfirmed' | 'applied' | 'refused' }
 type Props = {
   heading?: boolean
+  hostingTarget: ConnectionHostingTarget
   binding: RoomBinding
   facts: ReturnType<typeof useConnectorRoomFacts>
   grants: ConnectionGrant[] | null
@@ -29,6 +33,56 @@ type Props = {
   inspect(intent: MemberIntent): void
   resume(intent: MemberIntent): void
   review(actor: ConnectionActor, draftKey: string, refused?: MemberIntent): void
+}
+
+type InheritancePreview = { revision: string; capabilities: ConnectionGrant['capabilities'] }
+
+/** Read only this member, on demand. The inherited rule itself stays with the bot. */
+function BotInheritance({ binding, hostingTarget, actor, name, continuing, save }: Pick<Props, 'binding' | 'hostingTarget'> & {
+  actor: ConnectionActor; name: string; continuing: boolean; save?: (() => void) | undefined
+}) {
+  const [preview, setPreview] = useState<InheritancePreview>()
+  const [checking, setChecking] = useState(true)
+  const [issue, setIssue] = useState('')
+  const generation = useRef(0)
+  const currentSave = useRef(save)
+  currentSave.current = save
+  async function check(beforeSave?: InheritancePreview) {
+    const token = ++generation.current
+    setChecking(true)
+    setIssue('')
+    try {
+      const result = await api.connections.call('connection.application.access.get', { connectionId: binding.connectionId, actor }, hostingTarget)
+      if (generation.current !== token) return
+      const grant = result.grants[0]
+      if (result.connectionId !== binding.connectionId || !sameConnectionApplication(result.application, actor.application) ||
+          result.grants.length > 1 || grant && (!sameConnectionApplication(grant.actor.application, actor.application) ||
+            grant.actor.userId !== actor.userId || grant.actor.idType !== actor.idType)) {
+        throw new Error('The bot or member could not be verified.')
+      }
+      const revision = JSON.stringify([result.connectionRevision, grant?.grantId, grant?.revision])
+      setPreview({ revision, capabilities: savedMemberCapabilities(grant) })
+      if (beforeSave && revision !== beforeSave.revision) setIssue('Bot settings changed. Review the new access before saving.')
+      else if (beforeSave) currentSave.current?.()
+    } catch (error) {
+      if (generation.current === token) { setPreview(undefined); setIssue(presentError(error)) }
+    } finally { if (generation.current === token) setChecking(false) }
+  }
+  // The parent keys this editor by hosting owner, binding revision and member.
+  useEffect(() => { void check(); return () => { generation.current++ } }, [])
+  return <>
+    <p className="agent-connector-note">{continuing
+      ? 'Continuing the original change will apply these bot settings and follow future changes.'
+      : 'Bot settings will apply after Save and follow future changes.'}</p>
+    {preview ? <ConnectorMemberChoices name={name} value={preview.capabilities} scope="group" disabled /> : null}
+    {checking ? <p role="status">Checking bot settings…</p> : null}
+    {issue ? <p role="status" className="agent-connector-note">{issue}</p> : null}
+    {!preview && !checking ? <Button onClick={() => void check()}>Check bot settings</Button> : null}
+    {preview && save ? <div className="connector-member-row__actions">
+      <button type="button" className="primary-button" data-member-save disabled={checking}
+        onClick={() => void check(preview)}>{continuing ? 'Continue original change' : 'Save bot inheritance'}</button>
+    </div> : null}
+  </>
 }
 
 /** Native membership is an observation; the Host alone resolves inherited/effective access. */
@@ -84,6 +138,7 @@ export function ConnectorMemberAccess(props: Props) {
       const observed = observation(row.actor), grant = localGrant(row.actor, observed)
       const originalSource = observed ? observed.local.kind === 'none' ? 'application' : 'room' : grant ? 'room' : ''
       const desiredSource = draft?.source ?? (draft ? 'room' : originalSource)
+      const inheriting = desiredSource === 'application' && originalSource === 'room'
       const confirmed = observed ? observed.effective?.state === 'active' ? observed.effective.capabilities : [] : savedMemberCapabilities(grant)
       const desired = draft?.capabilities ?? (originalSource === 'room' ? savedMemberCapabilities(grant) : confirmed)
       const requests = props.requests.filter(value => value.intent.input.actor.idType === row.actor.idType && value.intent.input.actor.userId === row.actor.userId)
@@ -96,6 +151,9 @@ export function ConnectorMemberAccess(props: Props) {
       const refused = refusals[0], reviewRequired = refusals.some(value => !draft?.reviewedOperations?.includes(value.intent.input.operationId))
       const busy = props.flights.has(key), baselineCurrent = !!draft && !reviewRequired && connectorMemberBaselineCurrent(draft, grant)
       const needsReview = !!draft && !baselineCurrent
+      const resumeInheritance = pending?.state === 'not-dispatched' && pending.intent.method === 'connection.binding.member.inherit'
+        && binding.state === 'active' ? pending.intent : null
+      const canSave = dirty && !pending && binding.state === 'active' && baselineCurrent
       const unresolved = dirty || needsReview || !!pending || reviewRequired || busy
       const expanded = editing.has(key) || unresolved
       const controlsId = `${editorId}-${index}`
@@ -111,15 +169,23 @@ export function ConnectorMemberAccess(props: Props) {
         <details className="agent-connector-disclosure"><summary>Account details</summary><ConnectorIdentityField identityKey={key} label={row.actor.idType} value={row.actor.userId} /><ConnectorIdentityField identityKey={key} label="App ID" value={row.actor.application.appId} />{!row.observed ? <small>Not in the current member page</small> : null}</details>
         {expanded ? <div id={controlsId} className="connector-member-row__editor" data-member-editor>
         <label className="agent-connector-field">Access settings<select aria-label={`Access source for ${row.name}`} value={desiredSource} onChange={event => changeSource(event.target.value as 'room' | 'application')}><option value="" disabled>Source unconfirmed</option><option value="application">Use bot settings</option><option value="room">Only this group</option></select></label>
-        {desiredSource === 'application' && originalSource === 'room' ? <p className="agent-connector-note">Bot settings will apply after Save. Current confirmed access: {capabilitySummary(confirmed)}.</p> : <><p className="agent-connector-note">{desiredSource === 'application' ? 'Inherited from this bot’s member settings.' : 'An explicit decision for this group.'}</p><ConnectorMemberChoices name={row.name} value={desired} change={change} scope="group" disabled={desiredSource !== 'room'} /></>}
+        {!inheriting ? <>
+          <p className="agent-connector-note">{desiredSource === 'application' ? 'Inherited from this bot’s member settings.' : 'An explicit decision for this group.'}</p>
+          <ConnectorMemberChoices name={row.name} value={desired} change={change} scope="group" disabled={desiredSource !== 'room'} />
+        </> : null}
+        {inheriting || resumeInheritance ? <BotInheritance
+          key={JSON.stringify([props.hostingTarget, key, grant?.grantId, grant?.revision, resumeInheritance?.input.operationId])}
+          hostingTarget={props.hostingTarget} binding={binding} actor={row.actor} name={row.name} continuing={!!resumeInheritance}
+          save={busy ? undefined : resumeInheritance ? () => props.resume(resumeInheritance)
+            : canSave && grant ? () => props.save(row.actor, [], grant, 'application') : undefined} /> : null}
         {dirty || needsReview ? <p className="agent-connector-note">Last confirmed access: {capabilitySummary(confirmed)}</p> : null}
         {observed?.local.kind === 'review-required' ? <p className="agent-connector-note">The original group decision needs a current review. Its saved choices do not grant access until you explicitly save or inherit.</p> : null}
         {pending ? <p className="agent-connector-note">Original request: {pending.intent.method === 'connection.grant' ? capabilitySummary(pending.intent.input.capabilities) : 'Use bot settings'}. The controls above remain your editable draft.</p> : null}
         {refused ? <p className="agent-connector-note">{reviewRequired ? 'An earlier change was refused. Review current access to correct your changes.' : 'The original refusal is kept. Your revised choices are not saved yet.'}</p> : null}
         <div className="connector-member-row__actions">
           {pending ? <button className="small-button" data-member-inspect disabled={busy} onClick={() => props.inspect(pending.intent)}>Check original result</button> : null}
-          {pending?.state === 'not-dispatched' && binding.state === 'active' ? <button className="small-button" disabled={busy} onClick={() => props.resume(pending.intent)}>Continue original change</button> : null}
-          {dirty && !pending && binding.state === 'active' && baselineCurrent ? <button className="primary-button" data-member-save disabled={busy} onClick={() => props.save(row.actor, draft!.capabilities, draft!.baseline === 'unconfirmed' ? null : draft!.baseline, desiredSource === 'application' ? 'application' : 'room')}>{desiredSource === 'application' ? 'Save bot inheritance' : 'Save for this group'}</button> : null}
+          {pending?.state === 'not-dispatched' && !resumeInheritance && binding.state === 'active' ? <button className="small-button" disabled={busy} onClick={() => props.resume(pending.intent)}>Continue original change</button> : null}
+          {!inheriting && canSave ? <button className="primary-button" data-member-save disabled={busy} onClick={() => props.save(row.actor, draft!.capabilities, draft!.baseline === 'unconfirmed' ? null : draft!.baseline, 'room')}>Save for this group</button> : null}
           {needsReview || refused && reviewRequired ? <button className="small-button" data-member-review disabled={busy} onClick={() => props.review(row.actor, key, refused?.intent)}>Review current access</button> : null}
           {dirty || needsReview ? <button className="agent-connector-text-action" disabled={busy} onClick={() => props.changeDrafts(previous => ({ ...previous, [key]: { bindingId: binding.bindingId, bindingRevision: binding.revision, actor: row.actor, baseline: grant === undefined ? 'unconfirmed' : grant, source: originalSource === 'room' ? 'room' : 'application', capabilities: originalSource === 'room' ? savedMemberCapabilities(grant) : confirmed } }))}>Discard changes</button> : null}
           {refused ? <button className="agent-connector-text-action" disabled={busy} onClick={() => props.inspect(refused.intent)}>View refused result</button> : null}
