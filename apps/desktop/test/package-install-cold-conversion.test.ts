@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createPackageIdentity, readPackageIdentity } from '../scripts/package-identity.mjs'
 import { sealColdRuntimeDirectory } from '../scripts/package-cold-runtime-conversion.mjs'
 import { repairInstalledRuntime } from '../scripts/repair-installed-runtime.mjs'
+import { ctxmuxOwnerReceiptPath } from '../../../packages/core/src/runtime-paths.js'
 
 const exec = promisify(execFile)
 const platform = 'darwin-arm64'
@@ -59,15 +60,13 @@ vi.mock('node:fs/promises', async original => {
 })
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && versions.every(Boolean))('reviewed cold conversion through installApplication', () => {
-  let sandbox: string, reviewPath: string, reviewArgument: string
+  let sandbox: string, reviewPath: string
   let installApplication: typeof import('../scripts/package-macos.mjs').installApplication
   const processes = new Set<ChildProcess>()
 
   beforeAll(async () => {
     sandbox = await mkdtemp('/private/tmp/amux-convert-install-')
     reviewPath = join(sandbox, 'review.json')
-    reviewArgument = '--runtime-reviewed=' + reviewPath
-    process.argv.push(reviewArgument)
     ;({ installApplication } = await import('../scripts/package-macos.mjs'))
   })
   async function stop(child: ChildProcess) {
@@ -85,7 +84,6 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     vi.unstubAllEnvs()
   })
   afterAll(async () => {
-    process.argv.splice(process.argv.indexOf(reviewArgument), 1)
     if (processes.size === 0) await rm(sandbox, { recursive: true })
   })
 
@@ -181,12 +179,13 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       return [gui.pid]
     })
     const install = async (options = {}) => {
-      await writeFile(reviewPath, JSON.stringify(review))
-      return installApplication(newApp, { homeDirectory: home, launch, ...options })
+      const text = JSON.stringify(review)
+      await writeFile(reviewPath, text)
+      return installApplication(newApp, { homeDirectory: home, launch, reviewedRuntime: { path: reviewPath, text }, ...options })
     }
-    async function repair(operationId: string, beforeInstall?: () => Promise<void>) {
+    async function repair(operationId: string, beforeInstall?: () => Promise<void>, expectedReviewDigest?: string) {
       await writeFile(reviewPath, JSON.stringify(review))
-      return repairInstalledRuntime(reviewPath, operationId, { homeDirectory: home,
+      return repairInstalledRuntime(reviewPath, operationId, { homeDirectory: home, expectedReviewDigest,
         install: async (app: string, options: Parameters<typeof installApplication>[1]) => {
           await beforeInstall?.()
           return installApplication(app, { ...options, launch })
@@ -209,7 +208,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
       expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
     }
-    return { oldApp, sourceApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review,
+    return { home, oldApp, sourceApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review,
       install, repair, readRepair, expectNoCutover, originalIsKept, launch }
   }
 
@@ -281,6 +280,49 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     expect(f.launch).toHaveBeenCalledOnce()
     await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
+  }, 30_000)
+
+  it('keeps a confirmed no-change receipt when the review changes after confirmation', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const digest = sha(Buffer.from(JSON.stringify(f.review)))
+    f.review.outgoingArtifact = join(f.newApp, vendor)
+    await expect(f.repair('changed-review', undefined, digest)).rejects.toThrow('changed after confirmation')
+    await expect(f.readRepair('changed-review')).resolves.toMatchObject({
+      operationId: 'changed-review', reviewDigest: digest, status: 'settled',
+      ui: { status: 'not-started' }, native: { status: 'unchanged' }
+    })
+    await f.originalIsKept()
+  }, 30_000)
+
+  it('prepares the normal repair from the original Native receipt and retained App', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const { inspectColdRuntimeRepair, prepareColdRuntimeRepair } = await import('../scripts/package-runtime-upgrade.mjs')
+    await expect(inspectColdRuntimeRepair(f.oldApp, f.home, process.env)).resolves.toMatchObject({
+      state: 'unavailable', sourceSchema: 6, detail: expect.stringContaining('receipt is missing')
+    })
+    const outgoing = join(f.sourceApp, vendor)
+    const bytes = await readFile(join(outgoing, 'manifest.json'))
+    const manifest = JSON.parse(bytes), manifestSha256 = sha(bytes)
+    const savedRoot = join(f.home, '.Trash'), savedApp = join(savedRoot, 'AgentMux-retained-1.app')
+    await mkdir(savedRoot)
+    await rename(f.sourceApp, savedApp)
+    await writeFile(ctxmuxOwnerReceiptPath(f.socket, f.original, manifestSha256), JSON.stringify({
+      schema: 'agentmux.ctxmux-owner.v1', manifestSha256,
+      sourceCommit: manifest.source.commit, sourceTree: manifest.source.tree, daemonPath: join(outgoing, 'bin/ctxmuxd'),
+      daemonSha256: manifest.binaries.find(({ name }: { name: string }) => name === 'ctxmuxd').sha256,
+      runtimeId: f.original.runtimeId, daemonInstanceId: f.original.daemonInstanceId,
+      socketPath: f.socket, stateDirectory: f.state
+    }), { mode: 0o600 })
+    const preparation = await prepareColdRuntimeRepair(f.oldApp, f.home, process.env, 'automatic-repair')
+    expect(preparation).toMatchObject({ sourceSchema: 6, targetSchema: 12, runtimeId: f.original.runtimeId, originalRuns: 1 })
+    expect(await sealColdRuntimeDirectory(f.state)).toBe(f.sourceSeal)
+    const result = await repairInstalledRuntime(preparation.reviewFile, 'automatic-repair', {
+      homeDirectory: f.home, expectedReviewDigest: preparation.digest,
+      install: (app: string, options: Parameters<typeof installApplication>[1]) => installApplication(app, { ...options, launch: f.launch })
+    })
+    expect(result).toMatchObject({ operationId: 'automatic-repair', native: { status: 'committed',
+      coldConversion: { runtimeId: f.original.runtimeId, originalRuns: 1 } } })
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
   }, 30_000)
 
   it('restores the original package and state if publication fails before admitting a writer', async () => {

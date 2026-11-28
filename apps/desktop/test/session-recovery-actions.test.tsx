@@ -42,7 +42,7 @@ beforeEach(async () => {
   terminalObservation.refresh.mockClear()
   vi.stubGlobal('crypto', webcrypto); localStorage.clear()
   vi.spyOn(api.config, 'get').mockResolvedValue({ ...composerConfig, workspaces: [...composerConfig.workspaces, scratch], executors: { ...composerConfig.executors, claude: { ...composerConfig.executors.codex!, providerId: 'claude', label: 'Claude' } } })
-  vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], warnings: [] } as never); vi.spyOn(api.demands, 'list').mockResolvedValue([])
+  vi.spyOn(api.providers, 'list').mockResolvedValue({ catalog: [], catalogsByHost: {}, warnings: [] }); vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], timelines: {}, recoveryCandidates: [] })
   vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
@@ -74,6 +74,19 @@ async function choose(label: string, value: string) { const select = document.qu
 function preserved(originalTab: unknown, drafts: unknown) { expect(useAppStore.getState().tabs['original-tab']).toBe(originalTab); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts); expect(useAppStore.getState().activeWorkspaceId).toBe('workspace'); expect(useAppStore.getState().sessions.some(item => item.id === 'original')).toBe(true) }
 
 describe('actual SessionPane explicit recovery actions', () => {
+  it('shows the original repair receipt when the original Session is observed after reopening', async () => {
+    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue({
+      state: 'operation', operationId: 'original-native-repair', native: 'committed', ui: 'committed'
+    })
+    const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair')
+    await mount()
+    await button('Check Runtime repair')
+    expect(read).toHaveBeenCalledWith({ tabId: 'original-tab', regionId: 'original-region', agentSessionId: 'original' }, true)
+    expect(dom.container.textContent).toContain('Runtime repaired.')
+    expect(dom.container.textContent).toContain('original-native-repair')
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it.each(['exited', 'interrupted'] as const)('renders the original executable failure for an %s Run and preserves its operation', async processState => {
     useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'original' ? { ...session, processState } : session) }))
     const original = useAppStore.getState().sessions.find(item => item.id === 'original')!
@@ -305,6 +318,57 @@ function graphFor(original: Awaited<ReturnType<typeof unobservedOriginal>>) {
 }
 
 describe('actual unobserved SessionPane original reference', () => {
+  it('offers repair beside Check original and inspects an unconfirmed result without resubmitting', async () => {
+    const original = await unobservedOriginal('local')
+    useAppStore.setState({ recoveryCandidates: [candidate(original)] })
+    const target = { tabId: identity.tabId, regionId: identity.regionId, agentSessionId: identity.agentSessionId }
+    const pending = { state: 'operation', operationId: 'original-native-repair', native: 'unknown', ui: 'unknown' } as const
+    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValueOnce({ state: 'available', sourceSchema: 6 })
+      .mockResolvedValue({ ...pending, native: 'committed', ui: 'committed' })
+    const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair').mockResolvedValue(pending)
+    await mount()
+    expect(dom.container.textContent).toContain('Check original')
+    expect(dom.container.textContent).toContain('Runtime state schema 6')
+    expect(read).toHaveBeenCalledWith(target)
+
+    await button('Repair local Runtime…')
+    expect(request).toHaveBeenCalledExactlyOnceWith(target)
+    expect(dom.container.textContent).toContain(pending.operationId)
+    expect(dom.container.textContent).toContain('Runtime repair result is unconfirmed.')
+
+    await button('Check Runtime repair')
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read).toHaveBeenLastCalledWith(target)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(dom.container.textContent).toContain('Runtime repaired.')
+    expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
+    noLifecycle()
+  })
+
+  it('keeps a remote original outside the local repair surface', async () => {
+    const original = await unobservedOriginal()
+    useAppStore.setState({ recoveryCandidates: [candidate(original)] })
+    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue({ state: 'available', sourceSchema: 6 })
+    await mount()
+    expect(dom.container.textContent).toContain('Check original')
+    expect(dom.container.textContent).not.toContain('Repair local Runtime')
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('explains the missing original artifact and uses the existing reviewed recovery path', async () => {
+    const original = await unobservedOriginal('local')
+    useAppStore.setState({ recoveryCandidates: [candidate(original)] })
+    const missing = 'The original Runtime artifact receipt is missing.'
+    vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue({ state: 'unavailable', sourceSchema: 6, detail: missing })
+    const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair').mockResolvedValue(null)
+    await mount()
+    expect(dom.container.textContent).toContain(missing)
+    expect(dom.container.textContent).toContain('Check original')
+    expect(dom.container.textContent).not.toContain('Repair local Runtime…')
+    await button('Select migration review…')
+    expect(request).toHaveBeenCalledExactlyOnceWith({ tabId: identity.tabId, regionId: identity.regionId, agentSessionId: identity.agentSessionId })
+    noLifecycle()
+  })
 
   it.each<{ kind: 'prepared-agent-creation' | 'closed-agent-creation'; healthy: boolean }>([
     { kind: 'prepared-agent-creation', healthy: false }, { kind: 'closed-agent-creation', healthy: false },
