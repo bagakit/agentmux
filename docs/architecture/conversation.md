@@ -22,6 +22,8 @@
 
 公共 Reader 的完整窗口经 [`projectConversationWindow`](../../packages/core/src/conversation.ts) 适配为共同消息行及可访问的 originals；适配保留已接受的事件、角色和顺序，不重新关联记录。`projectConversationReading` 与 `projectConversationRecords` 仍提供纯投影能力。共同的 `useConversationView` 为已接受窗口生成 Core reading，Desktop、Mobile 与 Focus 复用这一结果，再经 UI 的 [`describeConversationWindow`](../../packages/client-ui/src/lib/conversation-records.ts) 添加 speaker、来源标签及 coverage 的呈现，不为同一窗口再次展开记录或建立输入索引。提交前的候选窗口尚未被接受，仍由 `projectConversationWindow(snapshot)` 独立投影，不复用当前保留帧的 reading。缺少记录的 source Host 时仍保留正文，不从当前焦点补一个引用。source namespace 与 client route 的区别见[协议](../specs/conversation-protocol.md#unified-reading-and-changes)。
 
+组装器用[私有弱集合](../../packages/core/src/conversation-window-ownership.ts)标记已接受的不可变窗口。同一条完整单元沿用原对象时，适配器按路由、来源和会话复用该单元的事件行与输入，首次访问原记录时再构建对应的行。弱引用项不持有父窗。调用方持有的可写副本每次独立适配，延迟记录始终使用当前窗口切点。窗口内的顺序、成员和来源索引仍按本次窗口构建。
+
 共同输入的消费直接使用 `projectConversationWindow` 结果中的 `inputs` 实体列表，保留 canonical event、revision、作者与全部贡献；`record.input` 仍供单来源详情使用。Desktop 的 [`useSessionUserMessages`](../../apps/desktop/src/renderer/src/lib/session-user-messages.ts) 与 Agent 卡片的 Recent inputs 直接消费实体。Core 在消费者首次读取 `originalRecords` 时构建该窗口的逐来源投影，后续读取复用同一数组及原记录引用。Desktop Composer 与 Mobile 邮箱的来源检索以这些 raw inputs 为种子，沿 `agent.history` 的原记录 ID 寻址和分页。Desktop 的 `sourceMessages` 也在来源检索首次取用时构建。固定预览补入在途实体时，经 Core 的纯函数 `retainConversationInputs` 按当前 coalescence 保留已显示的实体及其阅读版本，同一实体只占一个输入位置。
 
 ### 语义流的模块边界
