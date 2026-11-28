@@ -28,7 +28,7 @@ The two Electron processes share one private user-data directory. They compare t
 
 ## Card order and status-group entry
 
-Pass `--card-recency` to compare confirmed activity time, stable scan order, explicit refresh and the independent interaction filter. The actual Focus surface receives two working-to-results updates. While the first card holds keyboard focus, its original group holds the card in place. After focus leaves, the card leads Results and receives a short marker. Capture the marker during and after its animation. In a new scan, the compact list presents the next completion without animation under reduced motion. It clears that exact marker when the user opens the new result. The two private Electron processes exercise the original layout persistence with controlled Session facts and compare original Run identities.
+Pass `--card-recency` to compare confirmed activity time, stable scan order, explicit refresh and the independent interaction filter. The actual Focus surface receives several working-to-results updates. While the first card holds keyboard focus, its original group holds the card in place. After focus leaves, the card leads Results and receives a point at the end of its heading. Capture it during and after its animation, then compare the alignment of multiple marked and unmarked headings. In a new scan, the compact list presents the next completion without animation under reduced motion. Opening the new result clears the exact point and keeps the heading and time in place. The two private Electron processes exercise the original layout persistence with controlled Session facts and compare original Run identities.
 
 ## Project Tab workfaces
 

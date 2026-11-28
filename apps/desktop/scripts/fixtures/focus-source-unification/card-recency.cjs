@@ -97,6 +97,24 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   const task = id => project + ' button.focus-context[data-session-id="' + id + '"]'
   const marker = id => project + ' [data-focus-presentation-session="' + id + '"] .focus-context__group-change'
   const marked = id => read(`Boolean(document.querySelector(${JSON.stringify(marker(id))}))`)
+  const markerLayout = id => read(`(() => {
+    const card = document.querySelector(${JSON.stringify(task(id))})
+    const slot = card.querySelector('.focus-context__group-change-slot')
+    const line = slot.closest('.focus-context__identity, .focus-context__pending-heading, .focus-task-list__line')
+    const slotBox = slot.getBoundingClientRect(), lineBox = line.getBoundingClientRect()
+    const box = slot.querySelector('.focus-context__group-change')?.getBoundingClientRect()
+    const mid = rect => (rect.top + rect.bottom) / 2
+    const time = line.querySelector('time')?.getBoundingClientRect()
+    return { width: slotBox.width, trailingInset: lineBox.right - slotBox.right,
+      titleOffset: line.querySelector('strong').getBoundingClientRect().left - lineBox.left,
+      timeInset: time && lineBox.right - time.right, verticalOffset: box && mid(box) - mid(lineBox) }
+  })()`)
+  const assertAligned = geometry => {
+    assert.equal(geometry.width, 6, 'The fixed slot stays narrow')
+    assert.ok(Math.abs(geometry.trailingInset) <= 1, 'The slot ends at the heading edge')
+    assert.ok(Number.isFinite(geometry.verticalOffset) && Math.abs(geometry.verticalOffset) <= 1,
+      'The dot shares the heading center line')
+  }
   const initialResults = await resultOrder()
   assert.ok(initialResults.length > 1, 'The destination has several established results')
   assert.equal(await read(`Boolean(document.querySelector(${JSON.stringify(project + ' .focus-context__group-change')}))`), false,
@@ -126,11 +144,18 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     const opacity = Number(getComputedStyle(mark).opacity)
     return mark.getAnimations().some(item => item.playState === 'paused') && opacity > .25 && opacity < 1
   })()`))
-  await capture('card-group-entry-opening.png', 'The latest result enters at the top with a short animated edge marker')
+  assertAligned(await markerLayout('coverage'))
+  await capture('card-group-entry-opening.png', 'The latest result enters with a small animated dot at the end of its heading')
   await read(`Promise.allSettled(document.querySelector(${JSON.stringify(marker('coverage'))}).getAnimations().map(animation => {
     animation.play(); return animation.finished
   }))`)
   await capture('card-group-entry-cards.png', 'The new result stays marked after the animation finishes')
+  await read(`window.focusCardRecencyProof.complete('retention'); window.focusCardRecencyProof.complete('exports')`)
+  await until('three recent movers have aligned heading markers', async () =>
+    await marked('retention') && await marked('exports') && await marked('coverage'))
+  for (const id of ['coverage', 'retention', 'exports']) assertAligned(await markerLayout(id))
+  assert.equal((await markerLayout(initialResults[0])).width, 6, 'An unmarked heading reserves the same slot')
+  await capture('card-group-entry-alignment.png', 'Multiple recently moved cards align their dots with the title and share the row-end inset')
 
   await controls.choose('list')
   win.setContentSize(600, 860)
@@ -152,9 +177,15 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   assert.ok(await read(`document.querySelector(${JSON.stringify(task('rollout'))}).getAttribute('aria-description').includes('Moved to this group')`))
   await read(`document.querySelector(${JSON.stringify(task('rollout'))}).scrollIntoView({block:'center'})`)
   await capture('card-group-entry-list-reduced.png', 'Compact list displays its new marker immediately with reduced motion')
+  const beforeOpening = await markerLayout('rollout')
+  assertAligned(beforeOpening)
   await click(task('rollout'))
   await until('opening the exact Agent clears the marker', async () => !await marked('rollout'))
   assert.equal(await read(`document.querySelector(${JSON.stringify(task('rollout'))})?.getAttribute('aria-pressed')`), 'true')
+  const afterOpening = await markerLayout('rollout')
+  for (const key of ['width', 'titleOffset', 'timeInset', 'trailingInset']) {
+    assert.equal(beforeOpening[key], afterOpening[key], 'Opening the task keeps its heading and time in place: ' + key)
+  }
   await capture('card-group-entry-opened.png', 'The opened Agent remains selected and its entry marker clears')
   assert.deepEqual(await read('window.focusCardRecencyProof.runs()'), before)
   assert.equal(await read('window.taskLayoutProof.checkpoint()'), 'list')
