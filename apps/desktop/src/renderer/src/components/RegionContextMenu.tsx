@@ -161,6 +161,16 @@ export function RegionCopyLinkRow({ entries, ...primitives }: {
   return <WorkbenchCopyLinkRow {...primitives} actions={regionCopyLinkActions(entries)} />
 }
 
+export function RegionSwapMenuRows({ entries, Item }: {
+  entries: readonly RegionSwapMenuEntry[]
+  Item: typeof ContextMenu.Item
+}) {
+  return <>{entries.map(target => <Item key={target.targetRegionId} className="tab-context-menu__item"
+    textValue={target.label} title={target.label} onSelect={target.onSelect}>
+    <span>{target.label}</span>
+  </Item>)}</>
+}
+
 export function RegionMenuEntryView({ entry, index, Item, Separator, Group = ContextMenu.Group, Label = ContextMenu.Label, nested = false,
   Sub = ContextMenu.Sub, SubTrigger = ContextMenu.SubTrigger, SubContent = ContextMenu.SubContent, Portal = ContextMenu.Portal }: {
   entry: RegionMenuEntry
@@ -195,10 +205,7 @@ export function RegionMenuEntryView({ entry, index, Item, Separator, Group = Con
   if (entry.kind === 'layout') return <WorkbenchLayoutMenuRows entries={entry.entries} Item={Item} Group={Group} Label={Label} />
   if (entry.kind === 'swaps') return <WorkbenchMenuSubmenu label="Swap Region…" icon={<ThemeActionReplaceIcon size={14} />}
     Sub={Sub} SubTrigger={SubTrigger} SubContent={SubContent} Portal={Portal} className="region-swap-menu">
-        {entry.entries.map(target => <Item key={target.targetRegionId} className="tab-context-menu__item"
-          textValue={target.label} title={target.label} onSelect={target.onSelect}>
-          <span>{target.label}</span>
-        </Item>)}
+    <RegionSwapMenuRows entries={entry.entries} Item={Item} />
   </WorkbenchMenuSubmenu>
   if (entry.kind === 'stop') return <Item className="tab-context-menu__item" onSelect={entry.onSelect}><ThemeActionStopIcon size={14} /><span>Stop Agent</span></Item>
   if (entry.kind === 'restart') return <Item className="tab-context-menu__item" onSelect={entry.onSelect}><ThemeActionRestartIcon size={14} /><span>Restart Session…</span></Item>
