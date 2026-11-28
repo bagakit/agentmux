@@ -130,6 +130,8 @@ Git、配置与空间持久化结果分别成立。失败保原事实和可接�
 
 Space 的 Git 工具与 Files + Zones／Agents 平级，在原侧栏内提供 Changes、History 与 Branches。Files + Zones 不再嵌套 Git 的三向切换；Branch/worktree 创建管理、比较、同步与完整源码控制保留在 Git 资源操作面，不因入口重排删除原能力。公共发现与导航继续使用同一 Space／Zone 身份，Git 查询与打开沿原 typed RPC／CLI／宿主 owner，不另建 Git 或 Zone 注册表。
 
+在仓库评审中提交合并请求完整链接时，沿原资源的 Git owner 核对 Host、工作目录、配置的远端、目标项目和请求身份。仅以该服务实例原有的授权只读获取请求、准确版本及有界讨论，公共查询与界面消费同一回执。讨论位置属于原评审版本，旧版本与未知位置不冒充当前源码。目标不符或无法核实时明确受阻步骤，读取不全时保留已确认的请求并标明范围和重试。输入、切换与隐藏不主动联网，不切分支、改索引、写评审或改变原提交阅读与 Agent。
+
 文件树与 Changes 的文件动作沿准确 Zone、资源及显示绑定抵达原对象；普通打开保留原格式默认动作，显式源码／Diff 不与普通打开混同。用户明确点击的目标输入意图由原 caret owner 承接，不能据此把公开文件导航的 focus 当作 caret 授权；公开导航与保输入合同只见[公共控制](public-control.md#agent-通过-cli-打开文件与控制原工作面)。异步发现或读取期间的后来导航、输入与原资源分别保留，不以同路径、首位置或迟到回执把工作面拉回旧 Zone。
 
 **Changes 的对象是准确 worktree，而不是选中的引用。** 默认消费所选 Zone 明确绑定的资源 Workspace／Host／目录，显示实际目录和当前 checkout 分支；Zone 的展示 Workspace 不能冒充执行资源。无明确 Zone 时使用该 Folder 原已确认的工作目录；已明确 Zone 但其资源未知时持续说明未知与恢复动作，不暗用项目主目录或其他 worktree 执行写入。文件树旁可显示同一资源的轻量改动摘要并直达 Git Changes，完整 Staged／Changes、stage／unstage／discard／commit／PR 动作只由原组件和事务 owner 执行。摘要未知不冒充零改动，也不关闭原文件与 Agent 工作面。

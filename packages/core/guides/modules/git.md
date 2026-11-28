@@ -16,6 +16,10 @@ worktree paths, current branches and detached HEAD without creating Zones or cha
 Non-Git and unavailable are distinct; preserve the old workface and treat older observations
 as historical while retrying the same exact resource. Registration names are not current branches.
 
+Use git review with the original resource and HTTPS URL for a read-only remote
+request and its first discussion page. Keep the returned review revision distinct
+from local files. If a page is unavailable, check service access and retry.
+
 Use git worktree close for product closeout after integrating the work. It gathers the
 original Tabs into the same project's default workspace while retaining Session/Run and
 execution cwd. workface moved confirms the saved display move; pending keeps its unfinished
