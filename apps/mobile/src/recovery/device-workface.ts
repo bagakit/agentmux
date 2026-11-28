@@ -78,7 +78,7 @@ export type DeviceWorkface = Navigation & { version: 1;
   agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: DeviceWorkfaceHost | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
   moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
   topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[] }
-type DeviceWorkfaceHost = { origin: string; hostId: string; runtimeId?: string; devicePublicKeyB64?: string }
+type DeviceWorkfaceHost = { origin: string; hostId: string; runtimeId?: string; deviceKeyFingerprint?: string }
 type StorageGetter = () => DeviceStorage
 const defaultStorage: StorageGetter = () => localStorage
 const MAX_BYTES = 2 * 1024 * 1024
@@ -101,10 +101,10 @@ function record(value: unknown, keys: readonly string[]): Record<string, unknown
 function id(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256 }
 function validateHost(value: unknown): void {
   const keys = ['origin', 'hostId']
-  if (Object.hasOwn(value ?? {}, 'runtimeId') || Object.hasOwn(value ?? {}, 'devicePublicKeyB64')) keys.push('runtimeId', 'devicePublicKeyB64')
+  if (Object.hasOwn(value ?? {}, 'runtimeId') || Object.hasOwn(value ?? {}, 'deviceKeyFingerprint')) keys.push('runtimeId', 'deviceKeyFingerprint')
   const host = record(value, keys)
   if (!isWorkfaceOrigin(host.origin) || !id(host.hostId) || keys.length > 2 &&
-    (!id(host.runtimeId) || typeof host.devicePublicKeyB64 !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(host.devicePublicKeyB64))) throw invalid()
+    (!id(host.runtimeId) || typeof host.deviceKeyFingerprint !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(host.deviceKeyFingerprint))) throw invalid()
 }
 function phase(value: unknown): value is PromptAttempt['phase'] {
   return value === 'sending' || value === 'unknown' || value === 'rejected' || value === 'confirmed'
@@ -1060,7 +1060,7 @@ export class DeviceWorkfaceStore {
         throw new DeviceHostMismatchError('当前连接的 Mac 和保存工作面的 Mac 不同。请连回之前那台 Mac，或另建一份工作面。')
       }
       if (previous?.origin === host.origin && previous.runtimeId) {
-        if (host.runtimeId && (host.runtimeId !== previous.runtimeId || host.devicePublicKeyB64 !== previous.devicePublicKeyB64)) {
+        if (host.runtimeId && (host.runtimeId !== previous.runtimeId || host.deviceKeyFingerprint !== previous.deviceKeyFingerprint)) {
           throw new DeviceHostMismatchError('当前连接与已保存的 Runtime 或设备身份不同。原工作面仍保留。')
         }
         return value

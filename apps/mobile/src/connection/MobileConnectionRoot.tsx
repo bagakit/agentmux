@@ -11,7 +11,8 @@ import type { MobileConnection } from '../conversation/use-hosted-conversation'
 import { DEVICE_WORKFACE_KEY, DeviceHostMismatchError, DeviceWorkfaceRecordChangedError, getDeviceWorkface } from '../recovery/device-workface'
 import { withDeviceStorageLock } from '../recovery/device-storage-lock'
 import { deviceRelayIdentity, existingDeviceRelayIdentity } from './relay-identity'
-import { exportPublicKey, type KeyPair } from '@agentmux/relay/e2ee'
+import type { KeyPair } from '@agentmux/relay/e2ee'
+import { fileUploadRevision } from '@agentmux/core/files'
 import { MobileWebCatalogObservation, useMobileWebObservation } from '../mobile-web/use-mobile-web-observation'
 import { MobileWebUpdateSafetyProvider } from '../mobile-web/update-safety'
 import { finishReloadIdentity, matchesReloadIdentity, mobileUpdateFragment, prepareReloadIdentity, reloadOfferIdentity } from './reload-identity'
@@ -154,7 +155,8 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         const pairedHost = !deviceAccess && originalHost?.origin === pinOrigin && originalHost.hostId === selectedOffer.serverId ? originalHost : undefined
         const keyPair = pinKey ?? (updating || desktopOpening || pairedHost ? await existingDeviceRelayIdentity() : await deviceRelayIdentity())
         if (pin && keyPair) pinKey = keyPair
-        if (pairedHost && (!keyPair || pairedHost.devicePublicKeyB64 && pairedHost.devicePublicKeyB64 !== exportPublicKey(keyPair.publicKey))) {
+        const deviceKeyFingerprint = keyPair && fileUploadRevision(keyPair.publicKey)
+        if (pairedHost && (!keyPair || pairedHost.deviceKeyFingerprint && pairedHost.deviceKeyFingerprint !== deviceKeyFingerprint)) {
           setConnection({ state: 'unavailable', message: '这台设备的原连接密钥无法确认。请恢复原设备身份后重新检查，原工作面仍保留。', paired: true })
           return
         }
@@ -214,12 +216,11 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         }
         if (controller.signal.aborted) { await value.dispose(); return }
         const runtimeId = !deviceAccess ? value.runtimeOwnerIdentity?.()?.runtimeId : undefined
-        const devicePublicKeyB64 = exportPublicKey(keyPair.publicKey)
         const matchesWorkface = () => {
           const current = workface.snapshotIdentity(), host = current.host
           return location.origin === pinOrigin && current.recordId === pinRecord &&
             (host ? host.hostId === selectedOffer.serverId && (!pairedHost || host.origin === pinOrigin) &&
-              (!host.runtimeId || host.runtimeId === runtimeId && host.devicePublicKeyB64 === devicePublicKeyB64) : !originalHost)
+              (!host.runtimeId || host.runtimeId === runtimeId && host.deviceKeyFingerprint === deviceKeyFingerprint) : !originalHost)
         }
         const retireChangedWorkface = () => {
           pinAwaitingRetry = true
@@ -314,7 +315,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         }
         try {
           await workface.confirmHost({ origin: pinOrigin, hostId: selected!.serverId,
-            ...(runtimeId ? { runtimeId, devicePublicKeyB64 } : {}) }, !deviceAccess ? pinRecord : undefined, controller.signal)
+            ...(runtimeId && deviceKeyFingerprint ? { runtimeId, deviceKeyFingerprint } : {}) }, !deviceAccess ? pinRecord : undefined, controller.signal)
         }
         catch (error) {
           if (controller.signal.aborted || owned !== value) return
