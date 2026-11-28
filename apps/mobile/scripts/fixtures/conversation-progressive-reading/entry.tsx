@@ -95,6 +95,8 @@ async function connect() {
         requestCursor: input.cursor ?? null, earlierWindow,
         ...(setup.tiered ? { tier: tierReadingReceipt(input, page, started) } : {}), olderCursor: page.window.navigation.older ?? null,
         windowId: page.window.id, revision: page.window.revision, complete: page.window.complete, anchor: page.window.anchor ?? null, navigation: page.window.navigation,
+        items: page.window.itemCount, opening: page.coverage.filter(row => row.gaps.some(gap =>
+          gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')).map(row => row.source.kind),
         nativeCut: page.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor,
         nativeIds: page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.flatMap(record =>
           record.original.kind === 'native' ? [record.original.item.id] : []) : []) })
