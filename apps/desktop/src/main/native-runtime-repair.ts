@@ -9,7 +9,7 @@ import type { NativeRuntimeRepairTarget, NativeRuntimeRepairView } from '../shar
 
 const execute = promisify(execFile)
 const targetFields = ['tabId', 'regionId', 'agentSessionId'] as const
-type OriginalOperation = { operationId: string; reviewFile: string; target: NativeRuntimeRepairTarget }
+type OriginalOperation = { operationId: string; reviewFile: string; target: NativeRuntimeRepairTarget; reviewDigest?: string }
 type Eligibility = Extract<NativeRuntimeRepairView, { state: 'available' | 'unavailable' }>
 type Review = { digest: string; sourceSchema: number; targetSchema: number; originalRuns: number }
 let preparing = false
@@ -54,7 +54,8 @@ async function readOriginalOperation(): Promise<OriginalOperation | null> {
   if (!value || typeof value.operationId !== 'string' || typeof value.reviewFile !== 'string') {
     throw new Error('The original Runtime repair reference is unreadable.')
   }
-  return { operationId: value.operationId, reviewFile: value.reviewFile, target: parseTarget(value.target) }
+  return { operationId: value.operationId, reviewFile: value.reviewFile, target: parseTarget(value.target),
+    ...(typeof value.reviewDigest === 'string' && /^[a-f0-9]{64}$/u.test(value.reviewDigest) ? { reviewDigest: value.reviewDigest } : {}) }
 }
 
 async function observeOriginal(operation: OriginalOperation): Promise<Extract<NativeRuntimeRepairView, { state: 'operation' }>> {
@@ -63,6 +64,8 @@ async function observeOriginal(operation: OriginalOperation): Promise<Extract<Na
     const result = await callRepairWorker(['inspect', operation.operationId, operation.reviewFile]) as {
       operationId?: string; status?: string; native?: { status?: string }; ui?: { status?: string; reason?: string }; issue?: string
     } | null
+    if (result === null) return { ...fallback, canRetireUnstarted: true,
+      detail: 'The installer has not recorded an original claim for this repair.' }
     if (result?.operationId !== operation.operationId) return fallback
     const detail = typeof result.issue === 'string' ? result.issue : result.ui?.reason
     const native = result.status === 'settled' && (result.native?.status === 'committed' || result.native?.status === 'unchanged')
@@ -72,16 +75,28 @@ async function observeOriginal(operation: OriginalOperation): Promise<Extract<Na
 }
 
 export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLocalRegion: (target: NativeRuntimeRepairTarget) => Promise<boolean>) {
-  async function eligibility(target: NativeRuntimeRepairTarget): Promise<Eligibility | null> {
+  let sharedEligibility: Promise<Eligibility | null> | undefined
+  async function eligibility(target: NativeRuntimeRepairTarget, fresh = false): Promise<Eligibility | null> {
     const installation = installedAppPath()
     if (!installation || !await originalLocalRegion(target) || await probeSocketLiveness(defaultCtxmuxSocketPath()) !== 'dead') return null
-    return await callRepairWorker(['eligibility', 'observe', installation]) as Eligibility | null
+    const read = () => callRepairWorker(['eligibility', 'observe', installation]) as Promise<Eligibility | null>
+    if (fresh) {
+      await sharedEligibility?.catch(() => null)
+      return read()
+    }
+    sharedEligibility ??= read().finally(() => { sharedEligibility = undefined })
+    return sharedEligibility
   }
   async function observe(input: unknown, receiptOnly = false): Promise<NativeRuntimeRepairView | null> {
     const target = parseTarget(input)
     if (!installedAppPath()) return null
     const original = await readOriginalOperation()
-    if (original && targetFields.every(field => original.target[field] === target[field])) return observeOriginal(original)
+    if (original && targetFields.every(field => original.target[field] === target[field])) {
+      const previous = await observeOriginal(original)
+      if (receiptOnly || previous.native !== 'committed') return previous
+      const current = await eligibility(target)
+      return current ? { ...current, previousOperationId: previous.operationId } : previous
+    }
     return receiptOnly ? null : eligibility(target)
   }
   async function request(input: unknown, chooseReview: boolean, assertCurrent: () => void): Promise<NativeRuntimeRepairView | null> {
@@ -101,7 +116,7 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
         }
       }
       const installation = installedAppPath()
-      const current = await eligibility(target)
+      const current = await eligibility(target, true)
       if (!installation || !current) throw new Error('The original local Runtime is not eligible for cold repair now.')
       operationId = mintObjectId()
       let review: Review, reviewFile: string
@@ -124,9 +139,9 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
         buttons: ['Keep working', 'Repair and reopen'], defaultId: 0, cancelId: 0 })
       if (decision.response !== 1) return null
       assertCurrent()
-      if (!await eligibility(target) || installation !== installedAppPath()) throw new Error('The original Runtime changed during review. Check it again.')
+      if (!await eligibility(target, true) || installation !== installedAppPath()) throw new Error('The original Runtime changed during review. Check it again.')
       assertCurrent()
-      await durableWriteFile(operationPath(), JSON.stringify({ target, reviewFile, operationId }), { requireDirectorySync: true })
+      await durableWriteFile(operationPath(), JSON.stringify({ target, reviewFile, operationId, reviewDigest: review.digest }), { requireDirectorySync: true })
       launchRequested = true
       await callRepairWorker(['launch', operationId, reviewFile, installation, review.digest])
       return { state: 'operation', operationId, native: 'unknown', ui: 'unknown' }
@@ -138,5 +153,23 @@ export function nativeRuntimeRepairForWindow(window: BrowserWindow, originalLoca
       } finally { preparing = false }
     }
   }
-  return { observe, request }
+  async function retireUnstarted(input: unknown, assertCurrent: () => void): Promise<NativeRuntimeRepairView | null> {
+    const target = parseTarget(input)
+    const installation = installedAppPath()
+    const original = await readOriginalOperation()
+    if (!installation || !original || !targetFields.every(field => original.target[field] === target[field])) return null
+    const previous = await observeOriginal(original)
+    if (!previous.canRetireUnstarted) return previous
+    assertCurrent()
+    try {
+      await callRepairWorker(['retire-unstarted', original.operationId, original.reviewFile, installation,
+        ...(original.reviewDigest ? [original.reviewDigest] : [])])
+    } catch (error) {
+      const current = await observeOriginal(original)
+      if (current.canRetireUnstarted) throw error
+      return current
+    }
+    return observeOriginal(original)
+  }
+  return { observe, request, retireUnstarted }
 }

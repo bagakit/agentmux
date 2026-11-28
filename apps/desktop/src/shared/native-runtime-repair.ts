@@ -5,6 +5,6 @@ export type NativeRuntimeRepairTarget = {
 }
 
 export type NativeRuntimeRepairView =
-  | { state: 'available'; sourceSchema: number }
-  | { state: 'unavailable'; sourceSchema?: number; detail: string }
-  | { state: 'operation'; operationId: string; native: 'unknown' | 'committed' | 'unchanged'; ui: string; detail?: string }
+  | { state: 'available'; sourceSchema: number; previousOperationId?: string }
+  | { state: 'unavailable'; sourceSchema?: number; detail: string; previousOperationId?: string }
+  | { state: 'operation'; operationId: string; native: 'unknown' | 'committed' | 'unchanged'; ui: string; detail?: string; canRetireUnstarted?: true }

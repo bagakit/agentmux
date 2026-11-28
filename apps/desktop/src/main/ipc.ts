@@ -1869,6 +1869,8 @@ export async function registerIpc(args: {
     nativeRuntimeRepair.observe(target, receiptOnly === true))
   handleWithEvent('ui:requestNativeRuntimeRepair', (event, target: unknown, chooseReview: unknown) => nativeRuntimeRepair.request(target, chooseReview === true,
     () => assertAppDocumentSender(event, contents, args.appDocumentSources())))
+  handleWithEvent('ui:retireUnstartedNativeRuntimeRepair', (event, target: unknown) =>
+    nativeRuntimeRepair.retireUnstarted(target, () => assertAppDocumentSender(event, contents, args.appDocumentSources())))
   handleWithEvent('ui:prepareMeshIdentity', async (event, runtimeId?: string) => {
     assertAppDocumentSender(event, contents, args.appDocumentSources())
     if (runtimeId !== undefined && (typeof runtimeId !== 'string' || !runtimeId.trim() || runtimeId.length > 200)) throw new Error('The original Mesh identity reference is invalid.')

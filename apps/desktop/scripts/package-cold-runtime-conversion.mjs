@@ -5,6 +5,7 @@ import { copyFile, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, r
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { probeSocketLiveness } from '../../../packages/core/src/socket-liveness.ts'
 
@@ -95,8 +96,8 @@ export async function discardColdRuntimeCopy(directory, expectedSeal) {
   }
 }
 
-function coldDatabaseMetadata(directory) {
-  const db = new DatabaseSync(join(directory, 'state.sqlite3'), { readOnly: true })
+function coldDatabaseMetadata(database) {
+  const db = new DatabaseSync(database, { readOnly: true })
   try {
     const { user_version: schema } = db.prepare('PRAGMA user_version').get()
     const metadata = db.prepare('SELECT schema_version, runtime_id FROM runtime_meta WHERE singleton = 1').get()
@@ -113,19 +114,30 @@ export async function readColdRuntimeState(directory) {
   const owner = await lease(source)
   let temporary
   try {
-    temporary = await mkdtemp(join(tmpdir(), 'amxdb-'))
-    const database = 'state.sqlite3'
-    for (const name of [database, database + '-wal']) {
-      const input = join(source, name)
-      const entry = await lstat(input).catch(error => {
-        if (error.code === 'ENOENT' && name !== database) return null
+    const databaseName = 'state.sqlite3'
+    const database = join(source, databaseName), wal = database + '-wal'
+    const ownerFile = async (path, optional = false) => {
+      const entry = await lstat(path).catch(error => {
+        if (optional && error.code === 'ENOENT') return null
         throw error
       })
-      if (!entry) continue
-      assert(entry.isFile() && BigInt(entry.uid) === owner.root.uid, 'The original Runtime database files are unavailable.')
-      await copyFile(input, join(temporary, name), constants.COPYFILE_FICLONE)
+      if (entry) assert(entry.isFile() && BigInt(entry.uid) === owner.root.uid, 'The original Runtime database files are unavailable.')
+      return entry
     }
-    const metadata = coldDatabaseMetadata(temporary)
+    await ownerFile(database)
+    const walEntry = await ownerFile(wal, true)
+    if (!walEntry?.size) {
+      // Immutable mode reads only the checkpointed database and creates no SQLite sidecars.
+      const uri = pathToFileURL(database)
+      uri.searchParams.set('immutable', '1')
+      const metadata = coldDatabaseMetadata(uri.href)
+      await confirmLease(source, owner)
+      return { directory: source, ...metadata }
+    }
+    temporary = await mkdtemp(join(tmpdir(), 'amxdb-'))
+    await copyFile(database, join(temporary, databaseName), constants.COPYFILE_FICLONE)
+    await copyFile(wal, join(temporary, databaseName + '-wal'), constants.COPYFILE_FICLONE)
+    const metadata = coldDatabaseMetadata(join(temporary, databaseName))
     await confirmLease(source, owner)
     return { directory: source, ...metadata }
   } finally {
@@ -201,7 +213,8 @@ export async function prepareColdRuntimeConversion(old, candidate, review, verif
       const sourceCopy = join(temporary, 'source'), targetCopy = join(temporary, 'target')
       await copySealedStore(source, sourceCopy, plan.owners[0], review.source.stateSha256)
       await copySealedStore(staged, targetCopy, plan.owners[1], review.target.stateSha256)
-      const sourceMetadata = coldDatabaseMetadata(sourceCopy), targetMetadata = coldDatabaseMetadata(targetCopy)
+      const sourceMetadata = coldDatabaseMetadata(join(sourceCopy, 'state.sqlite3'))
+      const targetMetadata = coldDatabaseMetadata(join(targetCopy, 'state.sqlite3'))
       assert(sourceMetadata.runtimeId === review.conversion.runtime_id && sourceMetadata.schema === review.conversion.source_schema &&
         targetMetadata.runtimeId === sourceMetadata.runtimeId && targetMetadata.schema === review.conversion.destination_schema,
       'The cold review does not match the original Runtime database identity and schemas.')

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readFile, realpath, rmdir, unlink } from 'node:fs/promises'
+import { link, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, rmdir, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,15 +36,20 @@ async function syncDirectory(path) {
   try { await handle.sync() } finally { await handle.close() }
 }
 
-// Both entries are immutable. A partial result is distinguishable from the
-// previously synced original intent and never authorizes another cutover.
+// Publish only a complete entry; linking grants one caller the original claim.
 async function publish(path, receipt) {
-  const handle = await open(path, 'wx', 0o600)
+  const directory = dirname(path)
+  const staging = await mkdtemp(join(directory, '.receipt-'))
   try {
-    await handle.writeFile(JSON.stringify(receipt) + '\n')
-    await handle.sync()
-  } finally { await handle.close() }
-  await syncDirectory(dirname(path))
+    const temporary = join(staging, 'entry')
+    const handle = await open(temporary, 'wx', 0o600)
+    try {
+      await handle.writeFile(JSON.stringify(receipt) + '\n')
+      await handle.sync()
+    } finally { await handle.close() }
+    await link(temporary, path)
+    await syncDirectory(directory)
+  } finally { await rm(staging, { recursive: true }) }
 }
 
 async function readReceipt(path) {
@@ -59,7 +64,16 @@ export async function inspectInstalledRuntimeRepair(reviewFile, operationId) {
   catch (error) { if (error.code === 'ENOENT') return null; throw error }
   let original
   try { original = await readReceipt(join(directory, 'original.json')) }
-  catch { return { operationId, reviewPath, status: 'unknown', issue: 'The original Runtime repair intent could not be confirmed.' } }
+  catch (error) {
+    if (error.code === 'ENOENT') {
+      const hasResult = await lstat(join(directory, 'result.json')).then(() => true, cause => {
+        if (cause.code === 'ENOENT') return false
+        throw cause
+      })
+      if (!hasResult) return null
+    }
+    return { operationId, reviewPath, status: 'unknown', issue: 'The original Runtime repair intent could not be confirmed.' }
+  }
   assert(original?.schema === receiptSchema && original.operationId === operationId && original.reviewPath === reviewPath,
     'This receipt belongs to a different original Runtime repair.')
   try {
@@ -104,7 +118,7 @@ function desktopRuntimeEnvironment() {
 async function inspectRepairEligibility(installationPath) {
   confirmInstallationPath(installationPath)
   const { inspectColdRuntimeRepair } = await import('./package-runtime-upgrade.mjs')
-  const result = await inspectColdRuntimeRepair(installationPath, homedir(), desktopRuntimeEnvironment())
+  const result = await inspectColdRuntimeRepair(installationPath, desktopRuntimeEnvironment())
   return result ? { state: result.state, sourceSchema: result.sourceSchema, detail: result.detail } : null
 }
 
@@ -147,37 +161,40 @@ async function reviewInstalledRuntimeRepair(reviewFile, installationPath) {
 /** Same-App cold repair through the original installer and reviewed state exchange. */
 export async function repairInstalledRuntime(reviewFile, operationId, {
   homeDirectory = homedir(), installationPath = canonicalInstallPath(homeDirectory), expectedReviewDigest,
-  runtimeEnvironment, install = installApplication
+  runtimeEnvironment, install = installApplication, retireUnstarted = false
 } = {}) {
   confirmInstallationPath(installationPath, homeDirectory)
   const { reviewPath, operations, directory } = await operationPath(reviewFile, operationId)
   let review, reviewFailure
-  try { review = await readInstalledRuntimeReview(reviewPath) }
-  catch (error) {
-    if (!expectedReviewDigest) throw error
-    reviewFailure = error
-  }
-  if (expectedReviewDigest && review?.digest !== expectedReviewDigest) {
-    reviewFailure ??= new Error('The reviewed Runtime request changed after confirmation.')
+  if (!retireUnstarted) {
+    try { review = await readInstalledRuntimeReview(reviewPath) }
+    catch (error) {
+      if (!expectedReviewDigest) throw error
+      reviewFailure = error
+    }
+    if (expectedReviewDigest && review?.digest !== expectedReviewDigest) {
+      reviewFailure ??= new Error('The reviewed Runtime request changed after confirmation.')
+    }
   }
   const original = {
-    schema: receiptSchema, operationId, reviewPath, reviewDigest: expectedReviewDigest ?? review.digest,
-    ...(!reviewFailure ? { sourceManifest: review.conversion.source?.manifestSha256,
+    schema: receiptSchema, operationId, reviewPath, reviewDigest: expectedReviewDigest ?? review?.digest ?? null,
+    ...(review && !reviewFailure ? { sourceManifest: review.conversion.source?.manifestSha256,
       candidateManifest: review.conversion.target?.manifestSha256 } : {})
   }
   await mkdir(operations, { recursive: true, mode: 0o700 })
   await confirmPrivateDirectory(operations)
-  try { await mkdir(directory, { mode: 0o700 }) }
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  await confirmPrivateDirectory(directory)
+  await syncDirectory(dirname(operations))
+  await syncDirectory(operations)
+  try { await publish(join(directory, 'original.json'), original) }
   catch (error) {
     if (error.code === 'EEXIST') throw Error('This Runtime repair operation already exists. Inspect its original receipt.')
     throw error
   }
-  await syncDirectory(dirname(operations))
-  await syncDirectory(operations)
-  await publish(join(directory, 'original.json'), original)
 
   let transaction, failure = reviewFailure
-  if (reviewFailure) {
+  if (retireUnstarted || reviewFailure) {
     transaction = { native: { status: 'unchanged' }, ui: { status: 'not-started' } }
   } else {
     try {
@@ -191,7 +208,7 @@ export async function repairInstalledRuntime(reviewFile, operationId, {
     }
   }
   const recoveryFailure = transaction?.ui?.recoveryFailure
-  let issue = failure?.message
+  let issue = retireUnstarted ? 'The original Runtime repair was retired before the installer claimed it.' : failure?.message
   if (recoveryFailure) {
     const context = recoveryContext[recoveryFailure.stage] ?? 'Recovery of the original App could not be confirmed.'
     issue = [issue, context, recoveryFailure.reason].filter(Boolean).join(' ')
@@ -238,6 +255,9 @@ if (process.argv[1] && resolve(process.argv[1]) === script) {
     else if (action === 'discard' && rest.length === 1) {
       await discardPreparedReview(operationId, reviewFile, rest[0])
       result = { operationId }
+    } else if (action === 'retire-unstarted' && (rest.length === 1 || rest.length === 2)) {
+      const [installationPath, expectedReviewDigest] = rest
+      result = await repairInstalledRuntime(reviewFile, operationId, { installationPath, expectedReviewDigest, retireUnstarted: true })
     } else if (action === 'review' && rest.length === 1) result = await reviewInstalledRuntimeRepair(reviewFile, rest[0])
     else if (action === 'launch' && rest.length === 2) result = await launchWorker(operationId, reviewFile, rest[0], rest[1])
     else if (action === 'apply-detached' && rest.length === 3) {

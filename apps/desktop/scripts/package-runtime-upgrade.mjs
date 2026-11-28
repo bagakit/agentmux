@@ -45,11 +45,14 @@ async function runtimeArtifact(core, runtimeEnvironment, root = join(core, 'vend
   fail(archiveName === basename(archiveName), 'The Runtime SDK archive must belong to this artifact.')
   const archivePath = join(root, archiveName)
   fail(hash(await readFile(archivePath)) === manifest.sdk.archive.sha256, 'Runtime SDK archive digest does not match its artifact.')
-  // Read the address from the actual App, not the packaging checkout's artifact.
-  const paths = await import(pathToFileURL(join(core, 'dist/runtime-paths.js')).href)
   return { root, manifest, manifestSha256: hash(bytes), daemonPath, daemonSha256: daemon.sha256, daemonVersion: daemon.version,
     daemonCdHash: await artifactCodeIdentity(daemonPath, daemon.sha256), archivePath, corePath: join(core, 'dist/index.js'),
-    socketPath: paths.defaultCtxmuxSocketPath(runtimeEnvironment), stateDirectory: paths.defaultCtxmuxStateDirectory(runtimeEnvironment) }
+    ...await runtimeLocation(core, runtimeEnvironment) }
+}
+
+async function runtimeLocation(core, runtimeEnvironment) {
+  const paths = await import(pathToFileURL(join(core, 'dist/runtime-paths.js')).href)
+  return { socketPath: paths.defaultCtxmuxSocketPath(runtimeEnvironment), stateDirectory: paths.defaultCtxmuxStateDirectory(runtimeEnvironment) }
 }
 
 async function artifact(app, runtimeEnvironment) {
@@ -60,7 +63,6 @@ async function coldRepairSource(candidate, appPath, homeDirectory, runtimeEnviro
   const ownerDirectory = dirname(candidate.socketPath)
   const names = await readdir(ownerDirectory)
   const owners = new Map()
-  let alreadyCurrent = false
   for (const name of names) {
     if (!/^owner-[a-f0-9]{64}\.json$/u.test(name)) continue
     const file = join(ownerDirectory, name)
@@ -72,10 +74,8 @@ async function coldRepairSource(candidate, appPath, homeDirectory, runtimeEnviro
       typeof receipt.daemonPath !== 'string' || !receipt.daemonPath.startsWith('/') ||
       !/^[a-f0-9]{64}$/u.test(receipt.manifestSha256) || typeof receipt.daemonInstanceId !== 'string' ||
       ctxmuxOwnerReceiptPath(candidate.socketPath, receipt, receipt.manifestSha256) !== file) continue
-    if (receipt.manifestSha256 === candidate.manifestSha256) alreadyCurrent = true
-    else owners.set(receipt.manifestSha256, receipt)
+    if (receipt.manifestSha256 !== candidate.manifestSha256) owners.set(receipt.manifestSha256, receipt)
   }
-  if (alreadyCurrent) return { state: 'current' }
   if (owners.size !== 1) return { state: 'unavailable', detail: owners.size
     ? 'Several original Runtime artifacts are recorded. Select a reviewed conversion to identify the source.'
     : 'The original Runtime artifact receipt is missing. Select a reviewed conversion for this state.' }
@@ -107,18 +107,17 @@ async function coldRepairSource(candidate, appPath, homeDirectory, runtimeEnviro
 }
 
 /** Observe the installed candidate and the exact stopped source; do not start a daemon here. */
-export async function inspectColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment) {
-  const candidate = await artifact(appPath, runtimeEnvironment)
-  if (await probeSocketLiveness(candidate.socketPath) !== 'dead') return null
+export async function inspectColdRuntimeRepair(appPath, runtimeEnvironment) {
+  const location = await runtimeLocation(join(appPath, coreRelative), runtimeEnvironment)
+  if (await probeSocketLiveness(location.socketPath) !== 'dead') return null
   const { readColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
-  let source
-  try { source = await readColdRuntimeState(candidate.stateDirectory) }
-  catch (error) {
+  try {
+    const source = await readColdRuntimeState(location.stateDirectory)
+    return { state: 'available', sourceSchema: source.schema, source }
+  } catch (error) {
     if (error.code === 'ENOENT') return null
     return { state: 'unavailable', detail: 'The original Native database schema or its cold lock could not be confirmed.' }
   }
-  const { old, ...selection } = await coldRepairSource(candidate, appPath, homeDirectory, runtimeEnvironment, source)
-  return selection.state === 'current' ? null : { ...selection, sourceSchema: source.schema, source, old, candidate }
 }
 
 
@@ -419,9 +418,13 @@ async function inspectColdStore(selected, directory, temporary, label, runtimeId
 /** Create the ordinary reviewed conversion from its exact Native owners. */
 export async function prepareColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment, operationId) {
   fail(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/u.test(operationId), 'An original Runtime repair operation ID is required.')
-  const qualification = await inspectColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment)
+  const qualification = await inspectColdRuntimeRepair(appPath, runtimeEnvironment)
   fail(qualification?.state === 'available', qualification?.detail ?? 'The original Runtime is no longer eligible for cold repair.')
-  const { source, old, candidate } = qualification
+  const { source } = qualification
+  const candidate = await artifact(appPath, runtimeEnvironment)
+  const original = await coldRepairSource(candidate, appPath, homeDirectory, runtimeEnvironment, source)
+  fail(original.state === 'available', original.detail)
+  const { old } = original
   const { copyColdRuntimeState, sealColdRuntimeDirectory } = await import('./package-cold-runtime-conversion.mjs')
   const parent = dirname(source.directory)
   const reviewDirectory = join(parent, 'repair-' + operationId)

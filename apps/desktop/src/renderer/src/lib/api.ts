@@ -935,6 +935,7 @@ const mockApi: AgentMuxDesktopApi = {
     retryLocalRuntimeRecovery: async () => ({ state: 'unchanged' }),
     readNativeRuntimeRepair: async () => null,
     requestNativeRuntimeRepair: async () => null,
+    retireUnstartedNativeRuntimeRepair: async () => null,
     prepareMeshIdentity: async () => { throw new Error('Separate Mesh identity setup requires AgentMux Desktop.') },
     openMeshDevice: async () => { throw new Error('Opening a device workspace requires AgentMux Desktop.') },
     onMeshDeviceConnected: () => () => {},
