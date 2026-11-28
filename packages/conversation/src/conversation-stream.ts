@@ -218,7 +218,9 @@ export function conversationEventPrimary<Record extends ConversationSourceRecord
     }
   }
   const originalInput = primary.original.kind === 'native' ? primary.original.item.conversation?.nativeInput : undefined
-  if (originalInput?.queuedSubmissionId !== undefined || originalInput?.textMessage) {
+  // Text-only evidence uses the saved authored body. Qualified native images
+  // supply the inline resource bytes at the positions recorded by that body.
+  if (originalInput?.queuedSubmissionId !== undefined || originalInput?.textMessage && !originalInput.images?.length) {
     const key = conversationInputKey(primary)
     if (key) return records.find(record => record.original.kind === 'captured' && conversationInputKey(record) === key) ?? primary
   }

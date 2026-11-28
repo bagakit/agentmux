@@ -302,9 +302,10 @@ export function ConversationMessage({
           {...(describeSpeaker ? { describeSpeaker } : {})} workspaceRoot={workspaceRoot} homeDir={homeDir}
           {...(openWorkspaceFile ? { openWorkspaceFile } : {})} {...(readPastedImage ? { readPastedImage } : {})}
           {...(openHttpLink ? { openHttpLink } : {})} {...(timeFormatter ? { timeFormatter } : {})} /> : null
+  const adoptedImageBody = prefix ? prefix.kind === 'content' && prefix.declaredHumanMessageId !== undefined ? prefix.body : undefined : firstText
   const inlineAdoptedImages = useMemo(() => {
-    if (prefix || !adoptedImageRecords?.length || !readHistoryResource || !nativeResourceRecord || typeof content === 'string') return
-    const images = conversationAdoptedImages(adoptedImageRecords, nativeResourceRecord.recordId, content)
+    if (adoptedImageBody === undefined || !adoptedImageRecords?.length || !readHistoryResource || !nativeResourceRecord || typeof content === 'string') return
+    const images = conversationAdoptedImages(adoptedImageRecords, nativeResourceRecord.recordId, content, adoptedImageBody)
     if (!images) return
     const read: ReadPastedImage = async path => {
       const hit = images.get(path)

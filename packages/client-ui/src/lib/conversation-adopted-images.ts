@@ -10,7 +10,7 @@ export type AdoptedImagePart = { part: ImagePart; index: number }
 
 /** In a Core-coalesced input, place an exact native resource at its original selected upload token. */
 export function conversationAdoptedImages(records: readonly ConversationSourceRecord[], recordId: string,
-  parts: readonly AgentSessionHistoryContentPart[]): Map<string, AdoptedImagePart> | undefined {
+  parts: readonly AgentSessionHistoryContentPart[], authoredText: string): Map<string, AdoptedImagePart> | undefined {
   const body = parts[0]
   if (body?.kind !== 'text' || body.readingRange) return
   const witness = records.find(record => {
@@ -26,20 +26,20 @@ export function conversationAdoptedImages(records: readonly ConversationSourceRe
   if (!original || original.original.kind !== 'captured') return
   const saved = original.original.item
   const selected = saved.inputImages
-  if (saved.content !== body.text || selected?.length !== images.length || parts.length !== images.length + 1) return
+  if (saved.content !== authoredText || selected?.length !== images.length || parts.length !== images.length + 1) return
 
-  const bodyRevision = fileUploadRevision(new TextEncoder().encode(body.text))
+  const bodyRevision = fileUploadRevision(new TextEncoder().encode(authoredText))
   const mentions = new Map<string, number>()
-  for (const part of splitPastedImageReferences(body.text)) {
+  for (const part of splitPastedImageReferences(authoredText)) {
     if (part.kind === 'image') mentions.set(part.path, (mentions.get(part.path) ?? 0) + 1)
   }
-  const rendered = new Set(markdownImageReferences(body.text, parseAgentMarkdown(body.text), true, () => false).map(part => part.path))
+  const rendered = new Set(markdownImageReferences(authoredText, parseAgentMarkdown(authoredText), true, () => false).map(part => part.path))
   const result = new Map<string, AdoptedImagePart>()
   for (const [i, image] of selected.entries()) {
     const part = parts[i + 1], native = images[i]!
     if (part?.kind !== 'resource' || part.resourceType !== 'image' || image.observation !== 'confirmed' || image.bodyRevision !== bodyRevision ||
       image.upload.revision !== native.revision || image.upload.mimeType !== native.mimeType || image.upload.byteLength !== native.byteLength) return
-    const token = splitPastedImageReferences(body.text.slice(image.start, image.end).trimEnd())
+    const token = splitPastedImageReferences(authoredText.slice(image.start, image.end).trimEnd())
     if (token.length !== 1 || token[0]?.kind !== 'image') continue
     const path = token[0].path
     // An inert or repeated mention has no unique inline reader. Keep the recorded part in its original position.
