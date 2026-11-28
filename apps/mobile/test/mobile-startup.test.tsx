@@ -106,6 +106,7 @@ it.each(['success', 'failure'] as const)('actual main cancels only pending metad
   await wait(() => expect(read).toHaveBeenCalledOnce())
   expect(ports.connect).not.toHaveBeenCalled(); await action('取消本次读取')
   expect(requests[0]!.aborted).toBe(true)
+  expect(document.body.textContent).toContain('工作面与连接记录保留')
   await act(async () => { window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')) })
   expect(read).toHaveBeenCalledOnce(); expect(ports.connect).not.toHaveBeenCalled()
   await action('重新检查连接'); await wait(() => expect(read).toHaveBeenCalledTimes(2))
