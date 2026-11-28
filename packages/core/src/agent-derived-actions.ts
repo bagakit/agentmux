@@ -38,7 +38,8 @@ export function parseAgentDeriveHandoffDefaults(actionId: AgentBuiltInDerivedAct
 }
 
 /** A user-authored action. Its instruction belongs to the action, not to the composer Prompt library. */
-export type AgentDerivedAction = { id: string; label: string; base: AgentDerivedActionBase; instruction: string; executorId?: string; sourceCount?: AgentDerivedActionSourceCount }
+export type AgentDerivedAction = { id: string; label: string; base: AgentDerivedActionBase; instruction: string; sourceCount?: AgentDerivedActionSourceCount
+  executorId?: string; allowedExecutorIds?: string[]; skipDerivePage?: boolean }
 /** Saved preferences. Built-ins are never copied into the user list; hiding is not deleting. */
 export type AgentDerivedActionsConfig = { actions?: AgentDerivedAction[]; hidden?: AgentBuiltInDerivedActionId[];
   handoffDefaults?: Partial<Record<AgentBuiltInDerivedActionId, AgentDeriveHandoffChoiceId[]>> }
@@ -61,20 +62,39 @@ export function supportsAgentDerivedActionSources(action: Pick<AgentDerivedActio
   return scope === 'both' || (count === 1 ? scope === 'single' : scope === 'multiple')
 }
 
+export function allowsAgentDerivedExecutor(action: Pick<AgentDerivedAction, 'allowedExecutorIds'>, executorId: string): boolean {
+  return action.allowedExecutorIds === undefined || action.allowedExecutorIds.includes(executorId)
+}
+
+export function requireAgentDerivedExecutor(action: Pick<AgentDerivedAction, 'allowedExecutorIds'>, executorId: string): void {
+  if (!allowsAgentDerivedExecutor(action, executorId)) invalid('This derived action does not allow the selected Executor.')
+}
+
+function isExecutorId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\0\r\n]/u.test(value)
+}
+
 /** Fields of one user action, without its identity. Shared by Desktop persistence, the resource owner and the CLI. */
 export function parseAgentDerivedActionFields(value: unknown): Omit<AgentDerivedAction, 'id'> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('A derived action needs label, base and instruction.')
   const fields = value as Record<string, unknown>
-  if (Object.keys(fields).some(key => !['label', 'base', 'instruction', 'executorId', 'sourceCount'].includes(key))) invalid('A derived action accepts only label, base, instruction, executorId and sourceCount.')
+  if (Object.keys(fields).some(key => !['label', 'base', 'instruction', 'executorId', 'sourceCount', 'allowedExecutorIds', 'skipDerivePage'].includes(key)))
+    invalid('A derived action accepts label, base, instruction, executorId, sourceCount, allowedExecutorIds and skipDerivePage.')
   const label = typeof fields.label === 'string' ? fields.label.trim() : ''
   if (!label || label.length > AGENT_DERIVED_ACTION_LIMITS.label || /[\0\r\n]/u.test(label)) invalid(`A derived action needs a one-line name of up to ${AGENT_DERIVED_ACTION_LIMITS.label} characters.`)
   if (fields.base !== 'new-agent' && fields.base !== 'fork') invalid('A derived action base is new-agent or fork.')
   const instruction = typeof fields.instruction === 'string' ? fields.instruction : ''
   if (!instruction.trim() || instruction.length > AGENT_DERIVED_ACTION_LIMITS.instruction || instruction.includes('\0')) invalid(`A derived action needs an instruction of up to ${AGENT_DERIVED_ACTION_LIMITS.instruction} characters.`)
-  if (Object.hasOwn(fields, 'executorId')) {
-    if (fields.base === 'fork') invalid('A fork continues the same Provider; it has no Agent choice.')
-    if (typeof fields.executorId !== 'string' || !fields.executorId || fields.executorId.length > 256 || /[\0\r\n]/u.test(fields.executorId)) invalid('The default Agent must be an exact configured Executor ID.')
-  }
+  const { executorId, allowedExecutorIds, skipDerivePage } = fields
+  if (fields.base === 'fork' && [executorId, allowedExecutorIds, skipDerivePage].some(value => value !== undefined))
+    invalid('A fork continues the same Provider and requires an explicit destination.')
+  if (Object.hasOwn(fields, 'executorId') && !isExecutorId(executorId)) invalid('The default Agent must be an exact configured Executor ID.')
+  if (Object.hasOwn(fields, 'allowedExecutorIds') &&
+    (!Array.isArray(allowedExecutorIds) || !allowedExecutorIds.length || !allowedExecutorIds.every(isExecutorId) || new Set(allowedExecutorIds).size !== allowedExecutorIds.length))
+    invalid('Select at least one exact Executor ID, each once, or allow all Executors.')
+  if (typeof executorId === 'string' && Array.isArray(allowedExecutorIds)) requireAgentDerivedExecutor({ allowedExecutorIds }, executorId)
+  if (Object.hasOwn(fields, 'skipDerivePage') && typeof skipDerivePage !== 'boolean') invalid('Skip Derive page must be a boolean.')
+  if (skipDerivePage && executorId === undefined) invalid('Choose a default Executor before skipping the Derive page.')
   let sourceCount: AgentDerivedActionSourceCount | undefined
   if (Object.hasOwn(fields, 'sourceCount')) {
     const requested = fields.sourceCount
@@ -82,7 +102,8 @@ export function parseAgentDerivedActionFields(value: unknown): Omit<AgentDerived
     if (fields.base === 'fork' && requested !== 'single') invalid('A fork needs exactly one source Agent.')
     sourceCount = requested
   }
-  return { label, base: fields.base, instruction, ...(typeof fields.executorId === 'string' ? { executorId: fields.executorId } : {}),
+  return { label, base: fields.base, instruction, ...(typeof executorId === 'string' ? { executorId } : {}),
+    ...(Array.isArray(allowedExecutorIds) ? { allowedExecutorIds: [...allowedExecutorIds] } : {}), ...(skipDerivePage ? { skipDerivePage: true } : {}),
     ...(sourceCount === undefined ? {} : { sourceCount }) }
 }
 

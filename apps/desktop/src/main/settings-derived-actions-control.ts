@@ -81,10 +81,10 @@ export async function executeSettingsDerivedActionsControl(request: Request, own
       return withConfig(current, { ...config, actions: actions.filter(action => action.id !== id) })
     }
     if (Object.hasOwn(request.changes, 'id')) fail('SETTING_IDENTITY_IMMUTABLE', 'Resource identity cannot be changed.')
-    // null clears optional fields; scope omission keeps the original single-source default.
     const combined: Record<string, unknown> = { ...existing.value, ...request.changes }
-    if (request.changes.executorId === null) delete combined.executorId
-    if (request.changes.sourceCount === null) delete combined.sourceCount
+    for (const field of ['executorId', 'sourceCount', 'allowedExecutorIds', 'skipDerivePage']) {
+      if (request.changes[field] === null) delete combined[field]
+    }
     const value = parsed(() => parseAgentDerivedActionFields(combined))
     checkExpected(existing.value, request.expected, Object.keys(request.changes), id)
     changed = !configValuesEqual(value, existing.value)

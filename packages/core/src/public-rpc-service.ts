@@ -61,7 +61,7 @@ import { isImageMethod, parseImageParams, parseImageResult, type AgentMuxRpcImag
 import { agentPromptSubmissionOutcome, isHumanPromptAdmission } from './agent-input-wait.js'
 import { moteMainHandoverInputId, moteMainBindingDefaults, moteMainBaseline, spatialAgentOpenRecord, isSpatialAgentAssociation, spatialAgentAssociationRecord } from './spatial-agent-open-contract.js'
 import { agentTakeoverInput } from './agent-takeover-context.js'
-import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, supportsAgentDerivedActionSources } from './agent-derived-actions.js'
+import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields, requireAgentDerivedExecutor, supportsAgentDerivedActionSources } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
 import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod, type MoteDialogueIdentity, type MoteDialogueInputRead, type MoteDialogueInputInspection, type MoteThreadInputSubmit, type MoteThreadQuery } from './mote/dialogue.js'
 import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
@@ -937,6 +937,7 @@ export class AgentMuxRpcService {
     }
     const chosen = executorId ?? action.executorId
     if (!chosen) throw new AgentMuxError('Choose the Agent with --executor; this action has no default Agent.', 'INVALID_CONTROL_REQUEST')
+    requireAgentDerivedExecutor(action, chosen)
     const state = await this.spatial.read()
     if (!state) throw new AgentMuxError('The original derived action destination is unavailable.', 'SPATIAL_STATE_ABSENT')
     const location = spatialDestination(spatialCatalog(state.graph), request.destination,
