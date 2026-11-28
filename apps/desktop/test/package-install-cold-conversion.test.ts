@@ -3,11 +3,12 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createPackageIdentity, readPackageIdentity } from '../scripts/package-identity.mjs'
 import { sealColdRuntimeDirectory } from '../scripts/package-cold-runtime-conversion.mjs'
+import { repairInstalledRuntime } from '../scripts/repair-installed-runtime.mjs'
 
 const exec = promisify(execFile)
 const platform = 'darwin-arm64'
@@ -183,6 +184,22 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       await writeFile(reviewPath, JSON.stringify(review))
       return installApplication(newApp, { homeDirectory: home, launch, ...options })
     }
+    async function repair(operationId: string, beforeInstall?: () => Promise<void>) {
+      await writeFile(reviewPath, JSON.stringify(review))
+      return repairInstalledRuntime(reviewPath, operationId, { homeDirectory: home,
+        install: async (app: string, options: Parameters<typeof installApplication>[1]) => {
+          await beforeInstall?.()
+          return installApplication(app, { ...options, launch })
+        } })
+    }
+    async function readRepair(operationId: string) {
+      const { stdout } = await exec(process.execPath, [
+        fileURLToPath(new URL('../scripts/repair-installed-runtime.mjs', import.meta.url)), 'inspect', operationId, reviewPath
+      ])
+      const receipt = JSON.parse(stdout)
+      expect(receipt.ok).toBe(true)
+      return receipt.result
+    }
     async function expectNoCutover() {
       expect((await readPackageIdentity(oldApp)).sourceCommit).toBe(installedSource.repeat(40))
       expect(launch).not.toHaveBeenCalled()
@@ -192,7 +209,8 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
       expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
     }
-    return { oldApp, sourceApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review, install, expectNoCutover, originalIsKept }
+    return { oldApp, sourceApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review,
+      install, repair, readRepair, expectNoCutover, originalIsKept, launch }
   }
 
   async function expectReplay(client: any, runId: string) {
@@ -238,13 +256,31 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
   it('restores the same-artifact installation and original store after an exchange sync failure', async () => {
     const f = await fixture({ candidateAlreadyInstalled: true })
     gui.failureAfterExchange = dirname(f.state)
-    await expect(f.install()).rejects.toMatchObject({ message: 'Private failure syncing the exchanged directory',
+    await expect(f.repair('exchange-failure')).rejects.toMatchObject({ message: 'Private failure syncing the exchanged directory',
       transaction: { ui: { status: 'restored' }, native: { status: 'unchanged' } } })
+    await expect(f.readRepair('exchange-failure')).resolves.toMatchObject({ operationId: 'exchange-failure',
+      status: 'settled', ui: { status: 'restored' }, native: { status: 'unchanged' } })
     await f.originalIsKept()
     await daemon(f.sourceApp, f.socket, f.state)
     const client = new f.old.CtxmuxClient({ socketPath: f.socket })
     expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
     await expectReplay(client, f.run.id)
+  }, 30_000)
+
+  it('queries the original same-App repair after cold activation and refuses to reapply it', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const result = await f.repair('original-repair', async () => {
+      await expect(f.readRepair('original-repair')).resolves.toMatchObject({ operationId: 'original-repair', status: 'unknown' })
+      await expect(f.repair('original-repair')).rejects.toThrow('Runtime repair operation already exists')
+      await f.originalIsKept()
+    })
+    expect(result).toMatchObject({ operationId: 'original-repair', publication: 'confirmed', status: 'settled',
+      native: { status: 'committed', coldConversion: { runtimeId: f.original.runtimeId, originalRuns: 1 } } })
+    await expect(f.readRepair('original-repair')).resolves.toMatchObject({ reviewDigest: result.reviewDigest, native: result.native })
+    await expect(f.repair('original-repair')).rejects.toThrow('Runtime repair operation already exists')
+    expect(f.launch).toHaveBeenCalledOnce()
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
   }, 30_000)
 
   it('restores the original package and state if publication fails before admitting a writer', async () => {
