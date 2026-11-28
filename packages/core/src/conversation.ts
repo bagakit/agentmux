@@ -51,11 +51,13 @@ export function conversationA2ANotificationId({ original }: Pick<AgentConversati
 /** Only an out-of-window saved counterpart of this exact native notification
  * moves the primary originals to the captured position. */
 export function savedConversationNotificationOrigin(event: ConversationEvent | undefined, source: ConversationItemRef | undefined, notice: string | undefined): ConversationItemRef | undefined {
-  if (!notice || source?.source.kind !== 'native' || event?.role !== 'notice' || event.recordIds.length !== 1 ||
-    event.reference?.source.kind !== 'native' || conversationRecordId(source) !== event.id || event.recordIds[0] !== event.id) return
+  if (!notice || source?.source.kind !== 'native' || event?.role !== 'notice' || event.reference?.source.kind !== 'native') return
+  const sourceId = conversationRecordId(source)
+  if (!event.recordIds.includes(sourceId)) return
   for (const relation of event.relations) if (relation.kind === 'same-event' && relation.from.source.kind === 'captured' &&
     relation.from.source.recordId === capturedSystemContextId(notice) && relation.from.hostId === event.reference.hostId &&
-    relation.from.agentSessionId === event.reference.agentSessionId && conversationRecordId(relation.to) === event.id) return relation.from
+    relation.from.agentSessionId === event.reference.agentSessionId && conversationRecordId(relation.to) === sourceId &&
+    !event.recordIds.includes(conversationRecordId(relation.from))) return relation.from
 }
 
 /** One accepted input event, with its original submission/adoption records.

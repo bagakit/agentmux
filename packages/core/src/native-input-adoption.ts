@@ -85,7 +85,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     const trigger = future && !notification && message?.systemContext && !message.authorHuman &&
       !message.authorAgentSessionId && !message.authorExternal ? readAmuxTriggerNote(message.systemContext)?.kind : undefined
     const adoptedInput = { key, ...(notification ? { purpose: 'a2a-notification' as const } : {}), ...(trigger ? { trigger } : {}) }
-    if (observation && !notification) {
+    if (observation && (!notification || native.userMessageRecordId !== undefined)) {
       const originalId = native.userMessageRecordId
       if (!originalId) return intent.message?.a2aNotificationId === undefined ? original : unconfirmed()
       const human = key.kind === 'prompt' && intent.message?.authorHuman === true && intent.message.authorAgentSessionId === undefined &&
@@ -93,7 +93,9 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
         (addressed || sessionInput || target?.kind === 'exact-condition' &&
           isDeepStrictEqual(target.condition.expectedRun, key.expectedRun) && (intent.execution ?? 'default') === 'default' &&
           plan.expectedTurnId === undefined && (plan.operation === 'queue-idle' || plan.operation === 'start-or-steer'))
-      if ((!human && !trigger) || originalId === item.id) return unconfirmed()
+      const peer = key.kind === 'message' && defaultInput && frozenContent && !!message?.authorAgentSessionId &&
+        message.authorHuman === undefined && message.authorExternal === undefined && message.a2aNotificationId === undefined
+      if ((!human && !trigger && !peer && !notification) || originalId === item.id) return unconfirmed()
       return { ...original, conversation: { ...conversation, adoptedInput,
         sameEvent: { ...ref, source: { kind: 'native', ...source, recordId: originalId } } } }
     }

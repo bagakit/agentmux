@@ -1,7 +1,7 @@
 import { capturedSystemContextId, savedConversationNotificationOrigin, type ConversationItemRef } from './conversation.js'
 import type { ConversationFrontier } from './conversation-changes.js'
 import type { ConversationReaderPort } from './conversation-reader.js'
-import { conversationValuesEqual, type ConversationEvent, type ConversationSourceRecord } from './conversation-stream.js'
+import { conversationRecordId, conversationValuesEqual, type ConversationEvent, type ConversationSourceRecord } from './conversation-stream.js'
 import type { AgentTimelineItem } from './types.js'
 
 type OriginalUnit = { event: ConversationEvent; records: readonly Pick<ConversationSourceRecord, 'revision'>[] }
@@ -24,8 +24,10 @@ export async function readConversationNoticeOrigins(rows: readonly ConversationS
     const id = capturedSystemContextId(adopted.key.submissionId)
     loaded ??= new Set(rows.flatMap(value => value.original.kind === 'captured' ? [value.original.item.id] : []))
     if (loaded.has(id)) continue
-    const unit = sameCut ? retained.get(row.id) : undefined
-    const confirmed = unit?.records[0]?.revision === row.revision && savedConversationNotificationOrigin(unit.event, row.reference, adopted.key.submissionId)
+    const target = row.original.item.conversation?.sameEvent
+    const unit = sameCut ? retained.get(target ? conversationRecordId(target) : row.id) : undefined
+    const confirmed = unit?.records[unit.event.recordIds.indexOf(row.id)]?.revision === row.revision &&
+      savedConversationNotificationOrigin(unit.event, row.reference, adopted.key.submissionId)
     if (confirmed) { origins.set(row.id, confirmed); continue }
     if (!originals.has(id)) {
       let item: AgentTimelineItem | undefined

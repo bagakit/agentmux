@@ -193,9 +193,22 @@ export function conversationEventAuthor(records: readonly ConversationSourceReco
   if (authors.size > 1) return { author: { kind: 'unknown' }, conflictingRecordIds: explicit.map(value => value.record.id) }
   return { author: authors.values().next().value ?? conversationRecordAuthor(primary, sessionId), conflictingRecordIds: [] }
 }
-/** A native queue consumer is evidence of the original Core input, never a new speech producer. */
+/** Keep the canonical reading address independent of the record that supplies the body and role. */
 export function conversationEventPrimary<Record extends ConversationSourceRecord>(records: readonly Record[], anchorId: string): Record {
   const primary = records.find(record => record.id === anchorId) ?? records.find(record => record.original.kind === 'native') ?? records[0]!
+  // A typed user input can be the physical anchor of a qualified platform notice.
+  if (records.length > 1 && primary.original.kind === 'native') {
+    const notice = records.find(record => {
+      const provenance = record.original.item.conversation
+      return record.original.kind === 'native' && provenance?.adoptedInput?.purpose === 'a2a-notification' &&
+        provenance.sameEvent !== undefined && conversationRecordId(provenance.sameEvent) === anchorId
+    })
+    if (notice) {
+      const key = conversationInputKey(notice)
+      return records.find(record => record.original.kind === 'captured' && record.original.item.kind === 'system_message' &&
+        key !== undefined && conversationInputKey(record) === key) ?? notice
+    }
+  }
   if (primary.original.kind === 'native' && primary.original.item.conversation?.nativeInput?.queuedSubmissionId !== undefined) {
     const key = conversationInputKey(primary)
     if (key) return records.find(record => record.original.kind === 'captured' && conversationInputKey(record) === key) ?? primary
@@ -357,8 +370,8 @@ export function conversationNativeInputWitness(record: ConversationInputRecord):
   // Only an exact qualified witness can relate its complete token/source/target to a key.
   const target = fact && (fact.queuedSubmissionId === undefined
     ? (record.original.item.kind === 'user-message' || record.original.item.kind === 'activity' && fact.semanticItemId === record.reference.source.recordId &&
-      (!adopted || adopted.purpose === 'a2a-notification' || fact.userMessageRecordId !== undefined &&
-        conversationSameEventTarget(record, fact.source)?.source.recordId === fact.userMessageRecordId)) &&
+      (!adopted || adopted.purpose === 'a2a-notification' && !record.original.item.conversation?.sameEvent ||
+        fact.userMessageRecordId !== undefined && conversationSameEventTarget(record, fact.source)?.source.recordId === fact.userMessageRecordId)) &&
       record.original.item.turnId === fact.turnId && typeof fact.turnId === 'string'
       ? { turnId: fact.turnId } : undefined
     : fact.turnId === undefined && record.original.item.turnId === undefined && fact.queuedSubmissionId === fact.clientCorrelation
@@ -643,7 +656,7 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
 
     const primary = conversationEventPrimary(group, id)
     const related = [...new Set(group.flatMap(record => [...(relationsByRecord.get(record.id) ?? [])]))]
-    const noticeOrigin = group.length === 1 ? input.noticeOrigins?.get(primary.id) : undefined
+    const noticeOrigin = input.noticeOrigins?.get(primary.id)
     const noticeKey = noticeOrigin && conversationInputKey(primary)
     if (noticeOrigin && noticeKey && primary.reference && !conflictingHosts && !adopted.ambiguous.has(noticeKey) &&
       !adopted.unconfirmed && !adopted.unconfirmedKeys.has(noticeKey)) {
