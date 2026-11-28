@@ -650,23 +650,32 @@ async function verifyDmg(dmgPath, temporaryRoot, source, signedWorkspaceMoveHelp
   }
 }
 
-// AppKit sends an ordinary Quit to this exact running application. Its Boolean
-// acknowledges the request; the Desktop save and OS exit still have to finish.
-const requestMacApplicationQuit = `
+// Read the AppKit launch identity on both sides of the OS ownership check.
+// AppKit launchDate and the process table's birth are different events.
+const macApplicationIdentity = `
 ObjC.import('AppKit');
 function run(argv) {
   var target = JSON.parse(argv[0]);
   var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(target.pid);
   if (app.isNil() || app.terminated) return 'not-running';
-  if (Number(app.processIdentifier) !== target.pid ||
+  if (app.launchDate.isNil()) return 'identity-unconfirmed';
+  var launchDate = Number(app.launchDate.timeIntervalSince1970);
+  if (!isFinite(launchDate)) return 'identity-unconfirmed';
+  if (target.observe) return String(launchDate);
+  if (Number(app.processIdentifier) !== target.pid || launchDate !== target.launchDate ||
       ObjC.unwrap(app.bundleIdentifier) !== target.bundleId ||
       app.bundleURL.isNil() || ObjC.unwrap(app.bundleURL.URLByResolvingSymlinksInPath.path) !== target.bundlePath ||
-      app.executableURL.isNil() || ObjC.unwrap(app.executableURL.URLByResolvingSymlinksInPath.path) !== target.executable ||
-      app.launchDate.isNil() || Math.floor(Number(app.launchDate.timeIntervalSince1970)) !== target.launchSecond)
+      app.executableURL.isNil() || ObjC.unwrap(app.executableURL.URLByResolvingSymlinksInPath.path) !== target.executable)
     return 'identity-mismatch';
   return app.terminate ? 'requested' : 'declined';
 }
 `
+
+async function inspectOrQuitApplication(target) {
+  const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', macApplicationIdentity, JSON.stringify(target)],
+    { capture: true, timeoutMs: 5_000 })
+  return stdout.trim()
+}
 
 /** Keep the original process fence until the GUI and its serving helpers actually exit. */
 async function quitInstalledApplication(appPath, originalOwners, semanticHost, originalMainPid) {
@@ -676,6 +685,10 @@ async function quitInstalledApplication(appPath, originalOwners, semanticHost, o
   // Independent execution ownership ends GUI ancestry, including branches
   // through Native. Semantic shutdown retains its separate narrow Node scope.
   const independentOwners = semanticOwner ? [semanticOwner] : []
+  const originalMain = originalOwners.find(owner => owner.pid === originalMainPid)
+  const launchDate = originalMain
+    ? Number(await inspectOrQuitApplication({ pid: originalMainPid, observe: true }).catch(() => undefined))
+    : undefined
   const scope = await scopedProcesses(appPath, originalOwners, independentOwners)
   const running = scope.serving, { crashReporter } = scope
   let previousOwners = scope.admissions, lastScope = scope
@@ -683,22 +696,19 @@ async function quitInstalledApplication(appPath, originalOwners, semanticHost, o
     process.stdout.write(`ignored_detached_crash_reporter=${crashReporter.join(',')} (orphaned Electron crash handler; serves no bundle, left for the OS to reap)\n`)
   }
   if (running.length === 0) return { wasRunning: false, pids: [], admissions: previousOwners }
-  const originalMain = originalOwners.find(owner => owner.pid === originalMainPid)
   const currentMain = scope.ownershipObservation.admissions.get(originalMainPid)
-  const launchSecond = Math.floor(Date.parse(originalMain?.birth ?? '') / 1000)
   const request = { pid: originalMainPid, status: 'identity-unconfirmed' }
   if (originalMain && currentMain?.uid === process.getuid() && currentMain.uid === originalMain.uid &&
       currentMain.birth === originalMain.birth && currentMain.confirmedGui?.source === 'bound-gui' &&
-      Number.isSafeInteger(launchSecond)) {
+      Number.isFinite(launchDate) && launchDate > 0) {
     const bundlePath = await realpath(appPath)
     const bundleId = await plistValue(join(bundlePath, 'Contents/Info.plist'), 'CFBundleIdentifier')
     assert(/^[a-zA-Z0-9.-]+$/.test(bundleId), 'Application bundle identity is invalid; no quit was requested.')
     try {
-      const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', requestMacApplicationQuit,
-        JSON.stringify({ pid: originalMainPid, bundleId, bundlePath, executable: scope.ownershipObservation.executable, launchSecond })],
-      { capture: true, timeoutMs: 5_000 })
-      const status = stdout.trim()
-      request.status = ['requested', 'declined', 'not-running', 'identity-mismatch'].includes(status) ? status : 'request-unconfirmed'
+      const status = await inspectOrQuitApplication({
+        pid: originalMainPid, bundleId, bundlePath, executable: scope.ownershipObservation.executable, launchDate
+      })
+      request.status = ['requested', 'declined', 'not-running', 'identity-mismatch', 'identity-unconfirmed'].includes(status) ? status : 'request-unconfirmed'
     } catch { request.status = 'request-unconfirmed' }
   }
   const remaining = await waitForProcessExit(async () => {
