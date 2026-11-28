@@ -1,5 +1,7 @@
 import { appendFileSync, readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
+import type { AgentMuxRunAttachment } from '@agentmux/core'
+import { planTerminalRepair } from '../src/renderer/src/lib/terminal-repair'
 import {
   TerminalLiveOutputQueue,
   composeTerminalLiveOutputWrite,
@@ -30,6 +32,49 @@ function chunk(startByte: number, size: number): TerminalLiveOutputChunk {
 function totalBytes(chunks: readonly TerminalLiveOutputChunk[]): number {
   return chunks.reduce((sum, item) => sum + (item.endByte - item.startByte), 0)
 }
+
+it('retains only unsettled live views across a covering cut, duplicate and delayed snapshots within the same budget', () => {
+  const snapshot = (latestOutputBytes: number, resizeRevision: number) =>
+    ({ run: { latestOutputBytes }, resizeRevision, terminal: { type: 'basic-vt' } } as AgentMuxRunAttachment)
+  const newer = snapshot(14, 2)
+  const earlier = snapshot(8, 1)
+  const geometry = { size: { cols: 132, rows: 45 }, throughByte: 10, resizeRevision: 2 }
+  const pending = chunk(10, 4)
+  for (const mode of ['preserve-live', 'replace-covered'] as const) {
+    const queue = new TerminalLiveOutputQueue(5)
+    queue.admit(chunk(4, 4))
+    expect(queue.take().batch).toHaveLength(1) // write still in flight
+    queue.admit(geometry)
+    queue.admit(pending)
+    for (const seed of [earlier, newer, earlier, newer]) queue.admitSnapshot(seed, mode)
+    expect(queue.byteLength).toBe(mode === 'preserve-live' ? 4 : 0)
+    expect(queue.take().snapshot?.snapshot).toBe(newer)
+    if (mode === 'preserve-live') {
+      expect(queue.take().resize).toBe(geometry)
+      expect(queue.take().batch[0]).toBe(pending)
+    }
+    expect(queue.length).toBe(0)
+    queue.admit(pending)
+    queue.admitSnapshot(newer, mode)
+    expect(queue.admit(chunk(14, 3))).toBe(mode === 'preserve-live' ? 4 : 0)
+    expect(queue.byteLength).toBe(3)
+    expect(queue.take().snapshot?.snapshot).toBe(newer)
+    expect(queue.take().batch).toEqual([chunk(14, 3)])
+  }
+})
+
+it('orders late overlapping live ranges across a resize and keeps the failed prefix historical', () => {
+  const queue = new TerminalLiveOutputQueue()
+  queue.admit(chunkOf(8, 'IJK'))
+  queue.admit(chunkOf(3, 'DEFGHI'))
+  queue.admit(chunkOf(8, 'IJK'))
+  const spans = planTerminalRepair(queue, 5, 12)
+  const first = [...spans([chunkOf(0, 'abcdefg')], 0)]
+  const second = [...spans([chunkOf(7, 'hijkl')], 7)]
+  expect([...first, ...second].map(group => [!!group.live, Buffer.concat(group.parts.map(part => part.dataBytes)).toString()])).toEqual([
+    [false, 'abcde'], [true, 'FG'], [true, 'HIJK'], [false, 'l']
+  ])
+})
 
 it('leaves a gap at the head of the next parser batch while joining contiguous bytes', () => {
   const pending = new TerminalLiveOutputQueue()
