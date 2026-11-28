@@ -1012,12 +1012,12 @@ export const AUTHORED_ICON_DEFINITIONS = {
   },
   "resume-point": {
     shapes: [
-      ["path", { d: "M4.4 5.8h9.05a5.95 5.95 0 0 1 0 11.9H12" }],
-      ["rect", { x: "3", y: "14.8", width: "5.8", height: "5.8", rx: "1", fill: "currentColor", stroke: "none" }]
+      ["path", { d: "M3.6 5.5h10.8a6 6 0 0 1 0 12" }],
+      ["path", { d: "M2.8 13.5h3v7.8h-3z M8 13.5h3v7.8H8z", fill: "currentColor", stroke: "none" }]
     ],
     design: {
-      rest: "A return line stops just short of the block cursor marking the retained place.",
-      motion: { kind: "still", animation: "none", description: "The cursor and return line stay still.", trigger: "The original Session is pending resume." }
+      rest: "A return line ends beside two pause bars: the original Session is being held for later resumption.",
+      motion: { kind: "still", animation: "none", description: "The pause bars and return line stay still.", trigger: "The original Session is pending resume." }
     }
   },
   "session-resume": {
