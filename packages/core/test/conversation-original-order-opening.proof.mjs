@@ -215,6 +215,81 @@ async function proveFaultAndRollback() {
     console.log(JSON.stringify({ proof: 'fault-and-rollback', writerContinued: true,
       failedRebuildRolledBack: true, frozenOriginalPreserved: true, resultAfterRebuild: 'after-fault' }))
   })
+  for (const fault of ['probe', 'savepoint', 'derived-rollback', 'derived-close']) {
+    await withIsolatedStore(async ({ client, store, db }) => {
+      await capture(store, newest, 100)
+      prepare(db)
+      const original = capturedStream(db, agentSessionId)
+      const exec = DatabaseSync.prototype.exec
+      const close = DatabaseSync.prototype.close
+      let projection, failedClose = false
+      let originalWasCommitted = false
+      if (fault === 'probe') db.exec('ALTER TABLE captured_order_cuts RENAME COLUMN indexed_through TO broken_probe')
+      if (fault === 'derived-rollback') db.exec(`CREATE TRIGGER broken_derived_transaction BEFORE INSERT ON captured_order_members
+        BEGIN SELECT RAISE(ROLLBACK, 'test derived transaction rollback'); END`)
+      if (fault === 'derived-close') db.exec(`CREATE TRIGGER broken_derived_transaction BEFORE INSERT ON captured_order_members
+        BEGIN SELECT RAISE(ABORT, 'test derived statement failure'); END`)
+      DatabaseSync.prototype.exec = function (sql) {
+        if (sql === 'SAVEPOINT advance_captured_order') {
+          projection = this
+          originalWasCommitted = db.prepare('SELECT 1 FROM captured_record_versions WHERE session_id=? AND record_id=?')
+            .get(agentSessionId, 'original-during-fault') !== undefined
+          if (fault === 'savepoint') throw Error('test derived transaction could not start')
+        }
+        return exec.call(this, sql)
+      }
+      DatabaseSync.prototype.close = function () {
+        if (fault === 'derived-close' && this === projection) {
+          failedClose = true
+          throw Error('test derived close failure')
+        }
+        close.call(this)
+      }
+      let result
+      try { result = await capture(store, 'original-during-fault', 200) }
+      finally {
+        DatabaseSync.prototype.exec = exec
+        DatabaseSync.prototype.close = close
+      }
+      assert(result.changed)
+      assert.equal(result.position.sequence, original.sequence + 1)
+      if (fault !== 'probe') assert(originalWasCommitted, 'the authoritative append must already be committed before projection begins')
+      if (fault === 'derived-close') assert(failedClose)
+      const exact = await store.readCapturedHistory(agentSessionId, { epoch: original.epoch, throughSequence: result.position.sequence,
+        recordId: result.position.id, recordRevision: result.position.revision, limit: 1 })
+      assert.equal(exact.records[0].item.content, 'original-during-fault')
+      const unavailable = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
+      assert(unavailable.coverage.some(row => row.source.kind === 'captured' &&
+        row.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')))
+      if (fault === 'probe') db.exec('ALTER TABLE captured_order_cuts RENAME COLUMN broken_probe TO indexed_through')
+      if (fault === 'derived-rollback' || fault === 'derived-close') db.exec('DROP TRIGGER broken_derived_transaction')
+      const unchanged = await capture(store, 'original-during-fault', 200)
+      assert(!unchanged.changed)
+      assert.deepEqual(unchanged.position, result.position)
+      assert.equal(db.prepare('SELECT count(*) AS versions FROM captured_record_versions WHERE session_id=? AND record_id=?')
+        .get(agentSessionId, result.position.id).versions, 1)
+      prepare(db)
+      const recovered = await complete(client, { ...reference, limit: 2, inputProjection: 'committed' })
+      assert.deepEqual(ids(recovered), [result.position.id, newest])
+      if (fault === 'derived-close') {
+        try { assert((await capture(store, 'following-original-write', 300)).changed) }
+        finally { close.call(projection) }
+      }
+      console.log(JSON.stringify({ proof: 'order-maintenance-fault', fault, original: result.position, durableVersions: 1, recovered: true }))
+    })
+  }
+  await withIsolatedStore(async ({ store, db }) => {
+    await capture(store, newest, 100)
+    prepare(db)
+    const original = capturedStream(db, agentSessionId)
+    db.exec(`CREATE TRIGGER broken_original_transaction BEFORE INSERT ON captured_record_versions
+      BEGIN SELECT RAISE(ROLLBACK, 'test original capture rollback'); END`)
+    await assert.rejects(capture(store, 'cannot-confirm-original', 200), /Session persistence is unavailable/)
+    assert.deepEqual(capturedStream(db, agentSessionId), original)
+    assert.equal(db.prepare('SELECT indexed_through FROM captured_order_cuts WHERE session_id=? AND epoch=?')
+      .get(agentSessionId, original.epoch).indexed_through, original.sequence)
+    console.log(JSON.stringify({ proof: 'original-capture-rollback', originalConfirmed: false, indexAdvanced: false }))
+  })
 }
 
 async function proveSparseNavigation(processDetails) {
