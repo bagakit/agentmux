@@ -59,15 +59,20 @@ it('does not observe hidden or unsaved connections and does not borrow a previou
   expect(dom.container.textContent).not.toContain(snapshot.source.fingerprint)
   expect(approve).not.toHaveBeenCalled()
 })
-it('keeps a conflicting original key and never offers a replacement approval', async () => {
-  read.mockResolvedValue({ ...snapshot, target: { ...snapshot.target, sources: [{ sourceRuntimeId: snapshot.source.runtimeId,
-    publicKey: 'another-key', fingerprint: 'c'.repeat(64), targetRuntimeId: host.runtimeId!, registeredAt: 1,
-    registeredBy: { kind: 'user', id: 'original-user' } }] } })
+it('replaces the conflicting creation pin only after review of the original and current keys', async () => {
+  const oldPin = { ...trustedSnapshot.target.sources[0]!, publicKey: 'another-key', fingerprint: 'c'.repeat(64) }
+  const reviewed = { ...snapshot, target: { ...snapshot.target, sources: [oldPin] } }
+  read.mockResolvedValue(reviewed)
   await render()
-  expect(dom.container.textContent).toContain('original key will be retained')
-  expect(dom.container.querySelector('.primary-button')).toBeNull()
+  expect(dom.container.textContent).toContain(oldPin.fingerprint)
+  expect(dom.container.textContent).toContain(snapshot.source.fingerprint)
+  expect(dom.container.querySelector<HTMLButtonElement>('.primary-button')!.disabled).toBe(true)
   expect(approve).not.toHaveBeenCalled()
+  await dom.click('input[type=checkbox]'); await dom.click('.primary-button')
+  expect(approve).toHaveBeenCalledExactlyOnceWith(host, reviewed)
+  expect(dom.container.textContent).toContain('This source is trusted on Build server')
 })
+
 it('discards late observations and verification when the same saved route is replaced', async () => {
   let resolve!: (value: HostCreationTrustSnapshot) => void
   read.mockReturnValueOnce(new Promise<HostCreationTrustSnapshot>(done => { resolve = done }))

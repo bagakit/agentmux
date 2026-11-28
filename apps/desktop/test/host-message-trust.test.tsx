@@ -58,15 +58,23 @@ it('does not read hidden or unsaved connections or reuse a verified replacement 
   expect(direction(0).querySelector<HTMLInputElement>('input')!.checked).toBe(false)
   expect(approve).not.toHaveBeenCalled()
 })
-it('retains a conflicting purpose pin and offers no replacement approval', async () => {
-  read.mockResolvedValue({ ...snapshot, remote: { ...snapshot.remote, sources: [{ purpose: 'agent-message',
-    sourceRuntimeId: snapshot.local.authority.runtimeId, publicKey: 'other-key', fingerprint: 'c'.repeat(64),
-    targetRuntimeId: host.runtimeId!, registeredAt: 1, registeredBy: { kind: 'user', id: 'original-user' } }] } })
+it('replaces the reviewed message pin for the selected direction only', async () => {
+  const oldPin = { purpose: 'agent-message' as const, sourceRuntimeId: snapshot.local.authority.runtimeId,
+    publicKey: 'other-key', fingerprint: 'c'.repeat(64), targetRuntimeId: host.runtimeId!, registeredAt: 1,
+    registeredBy: { kind: 'user' as const, id: 'original-user' } }
+  const reviewed = { ...snapshot, remote: { ...snapshot.remote, sources: [oldPin] } }
+  read.mockResolvedValue(reviewed)
   await render()
-  expect(direction(0).textContent).toContain('original trust is retained')
-  expect(direction(0).querySelector('input')).toBeNull()
+  expect(direction(0).textContent).toContain(oldPin.fingerprint)
+  expect(direction(0).textContent).toContain(snapshot.local.authority.fingerprint)
+  expect(direction(0).querySelector<HTMLButtonElement>('button')!.disabled).toBe(true)
   expect(approve).not.toHaveBeenCalled()
+  await allow(0)
+  expect(approve).toHaveBeenCalledExactlyOnceWith(host, reviewed, 'outbound')
+  expect(direction(0).textContent).toContain('Messages from this source are trusted')
+  expect(direction(1).textContent).toContain('Message source approval required')
 })
+
 it('keeps unknown approval through hiding and read failure; only a successful read reconciles it', async () => {
   approve.mockRejectedValueOnce(new Error('Reply lost'))
   await render(); await allow(0)
