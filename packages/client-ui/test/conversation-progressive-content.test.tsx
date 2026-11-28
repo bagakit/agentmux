@@ -285,6 +285,44 @@ it('measures only nearby shells during ordinary scrolling and keeps far work pen
   expect(body(0).dataset.conversationBodyPresented).toBe('false')
 })
 
+it.each([0, 1])('uses the actual reading position after a restored scroll followed by %i px of user motion', async userMotion => {
+  host.scrollTop = 6150
+  await render({ viewport: () => host, following: () => false, pinToBottom: vi.fn() })
+  await near([62]); await frame()
+  const original = shell(62)
+  expect(original.getBoundingClientRect().top).toBe(50)
+  heights.set(58, 300)
+  await act(async () => Sizes.all.find(size => size.targets.has(host))!.emit())
+  expect(host.scrollTop).toBe(6350)
+  await near([61])
+  await act(async () => host.dispatchEvent(new Event('scroll')))
+  if (userMotion) {
+    host.scrollTop += userMotion
+    await act(async () => host.dispatchEvent(new Event('scroll')))
+  }
+  expanded.set(61, 1472)
+  await frame()
+  expect(body(61).dataset.conversationBodyPresented).toBe('true')
+  if (userMotion) expect(shell(61).getBoundingClientRect().top).toBe(-50 - userMotion)
+  else expect(original.getBoundingClientRect().top).toBe(50)
+})
+
+it('releases the old anchor when scrolling outruns visibility and picks up the next visible shell', async () => {
+  await render({ viewport: () => host, following: () => false, pinToBottom: vi.fn() })
+  await near([62]); await frame()
+  const resize = Sizes.all.find(size => size.targets.has(host))!
+  host.scrollTop = 8200
+  await act(async () => host.dispatchEvent(new Event('scroll')))
+  heights.set(58, 300)
+  await act(async () => resize.emit())
+  expect(host.scrollTop).toBe(8200)
+  await near([82])
+  expect(shell(82).getBoundingClientRect().top).toBe(200)
+  heights.set(65, 300)
+  await act(async () => resize.emit())
+  expect(shell(82).getBoundingClientRect().top).toBe(200)
+})
+
 it('rebinds an adopted reading position and rejects its old realm callbacks', async () => {
   await render(); await near([60])
   const old = observer(), oldFrames = [...frames.values()]

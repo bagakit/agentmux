@@ -45,6 +45,59 @@ it('leaves scrolling alone when the retained row or its geometry is missing', ()
   expect(setScroll).not.toHaveBeenCalled()
 })
 
+it.each([
+  { kind: 'record', extra: 0 }, { kind: 'record', extra: 4240 }, { kind: 'layout', extra: 0 }
+])('keeps the $kind offset when a prepended placeholder expands with $extra more pixels of earlier rows', ({ kind, extra }) => {
+  const { viewport, row, growBelow } = foldedPage()
+  growBelow(20000)
+  let prepend = 0, expanded = 0
+  const earlier = document.createElement('div')
+  if (kind === 'layout') {
+    delete row.dataset.nativeRecordId
+    row.dataset.conversationLayoutKey = 'captured'
+    earlier.dataset.conversationLayoutKey = 'earlier'
+  } else earlier.dataset.nativeRecordId = 'earlier'
+  earlier.getBoundingClientRect = () => new DOMRect(0, prepend - 16 - viewport.scrollTop, 300, 128 + expanded)
+  row.getBoundingClientRect = () => new DOMRect(0, prepend + expanded + 242 - viewport.scrollTop, 300, 1600)
+  const original = conversationReadingAnchor(viewport)!
+  expect(original.kind).toBe(kind)
+  viewport.prepend(earlier)
+  prepend = 4286
+  restoreConversationAnchor(viewport, original)
+  expect(earlier.getBoundingClientRect().top).toBe(-16)
+  expect(row.getBoundingClientRect().top).toBe(242)
+  const enumerate = vi.spyOn(viewport, 'querySelectorAll')
+  const capture = () => conversationReadingAnchor(viewport, undefined, false, [earlier, row], original)
+  const retained = capture()!
+  prepend += extra
+  expanded = 1472
+  restoreConversationAnchor(viewport, retained)
+  expect(row.getBoundingClientRect().top).toBe(242)
+  expect(viewport.scrollTop).toBe(prepend + expanded)
+  expect(enumerate).not.toHaveBeenCalled()
+})
+
+it('lets a fresh gesture, selected text or motion away from the original offset choose a new anchor', () => {
+  const { viewport, row, growBelow } = foldedPage()
+  growBelow(800)
+  const original = conversationReadingAnchor(viewport)!
+  const earlier = document.createElement('div')
+  earlier.dataset.nativeRecordId = 'earlier'; earlier.textContent = 'Selected body'
+  earlier.getBoundingClientRect = () => new DOMRect(0, 10, 300, 120)
+  viewport.prepend(earlier)
+  const capture = () => conversationReadingAnchor(viewport, undefined, false, [earlier, row], original)
+  expect(capture()).toEqual(original)
+  expect(conversationReadingAnchor(viewport, undefined, false, [earlier, row])?.id).toBe('earlier')
+  const range = document.createRange(); range.selectNodeContents(earlier.firstChild!); getSelection()!.addRange(range)
+  expect(capture()?.id).toBe('earlier')
+  getSelection()!.removeAllRanges()
+  viewport.scrollTop = 1
+  expect(capture()?.id).toBe('earlier')
+  viewport.scrollTop = 0
+  row.remove()
+  expect(capture()?.id).toBe('earlier')
+})
+
 it('anchors the selected native original before a stale visible leading-group candidate', () => {
   const viewport = document.createElement('div'), group = document.createElement('div'), card = document.createElement('div'), head = document.createElement('button'), row = document.createElement('div')
   group.dataset.conversationProcessKey = 'leading'; card.className = 'wf-card--observation'; card.dataset.observationId = 'stable-leading'
