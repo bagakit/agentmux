@@ -11,6 +11,7 @@ assert.ok(process.argv.slice(2).length <= 1 && process.argv.slice(2).every(arg =
 const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop, '../..')
 const require = createRequire(join(desktop, 'package.json')), fixture = join(desktop, 'scripts/fixtures/mote-silhouette-layout')
 const owner = 'packages/client-ui/src/styles/mote-identity.css', original = await readFile(join(repository, owner), 'utf8')
+const silhouette = 'apps/desktop/src/renderer/src/components/MoteSilhouetteArt.tsx'
 const evidence = resolve(process.env.AGENTMUX_MOTE_SILHOUETTE_EVIDENCE ?? join(repository, '.local/state/mote-silhouette-layout', randomUUID()))
 const privateRoot = await mkdtemp(join(tmpdir(), 'agentmux-mote-silhouette-')), hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const receipt = { schema: 'agentmux.mote-silhouette-layout-verification.v1', passed: false, owner, originalSHA256: hash(original), cases: [] }
@@ -38,23 +39,45 @@ async function run(mode, referenceFile) {
       for (const [file, source] of consumed) inputs.set(relative(repository, file), hash(source))
       if (consumed.has(join(repository, owner))) {
         assert.equal(hash(consumed.get(join(repository, owner))), hash(original), 'Exact original CSS owner actually consumed')
-        const rules = []; root.walkRules(rule => { if (rule.source?.input?.file === join(repository, owner) && rule.selector === '.mote-identity-motion:has(svg:is(.mote-face, .mote-silhouette-art))') rules.push(rule) })
-        assert.equal(rules.length, 1, 'Actual shared silhouette isolation is uniquely consumed')
-        if (mode === 'inline-flex') rules[0].selector = '.mote-identity-motion:has(svg.mote-face)'
-        transformed.set(owner, { original: hash(original), loaded: hash(mode === 'inline-flex' ? original.replace(':has(svg:is(.mote-face, .mote-silhouette-art))', ':has(svg.mote-face)') : original), mutation: mode === 'inline-flex' })
+        if (mode === 'svg-glyph') {
+          const carrier = ', .space-object-icon[data-space-icon-source="manual"]'
+          const drawing = ', [data-space-icon-source="manual"] > svg'
+          const restoreSvgMotion = value => value.replaceAll(carrier, '').replaceAll(drawing, '')
+          const changed = []
+          root.walkRules(rule => {
+            if (rule.source?.input?.file !== join(repository, owner)) return
+            const selector = restoreSvgMotion(rule.selector)
+            if (selector !== rule.selector) { rule.selector = selector; changed.push(selector) }
+          })
+          assert.equal(changed.length, 2, 'The glyph regression restores both ambient and gesture motion to SVG')
+          transformed.set(owner, { original: hash(original), loaded: hash(restoreSvgMotion(original)), mutation: mode })
+        }
       }
     } }] } },
     plugins: [{ name: 'actual-mote-silhouette-owner', enforce: 'pre', async load(id) {
-      if (id.startsWith(repository + '/') && !id.includes('/node_modules/') && !id.includes('?')) inputs.set(relative(repository, id), hash(await readFile(id)))
+      if (!id.startsWith(repository + '/') || id.includes('/node_modules/') || id.includes('?')) return null
+      const file = relative(repository, id), bytes = await readFile(id)
+      inputs.set(file, hash(bytes))
+      if (file === silhouette && mode === 'svg-bones') {
+        // Restore the old SVG transform carriers around the same art and bone tree.
+        const source = bytes.toString('utf8')
+        const code = source.replace(/<foreignObject className="mote-silhouette__articulation"[^>]*>([\s\S]*?)<\/foreignObject>/, (_, bones) => '<>' + bones
+          .replaceAll('<div', '<g').replaceAll('</div>', '</g>').replaceAll('mote-silhouette__bone ', '')
+          .replaceAll('drawing(clippedEyes)', 'clippedEyes').replaceAll('drawing(body)', 'body') + '</>')
+        assert.notEqual(code, source, 'The SVG-bone regression was applied')
+        transformed.set(file, { original: hash(bytes), loaded: hash(code), mutation: mode })
+        return code
+      }
       return null
     } }],
     build: { target: 'esnext', outDir: renderer, emptyOutDir: true, minify: false } })
   for (const file of [owner, 'apps/desktop/src/renderer/src/components/SpaceObjectIcon.tsx',
-    'apps/desktop/src/renderer/src/components/MoteIdentityMotion.tsx', 'apps/desktop/src/renderer/src/components/MoteSilhouetteArt.tsx',
+    'apps/desktop/src/renderer/src/components/MoteIdentityMotion.tsx', silhouette,
     'apps/desktop/src/renderer/src/components/MoteAvatarCrop.tsx', 'packages/client-ui/src/lib/mote-face-motion.ts',
     'apps/desktop/src/renderer/src/styles/space-object-appearance.css', 'apps/desktop/src/renderer/src/styles/workbench.css'])
     assert.ok(inputs.has(file), 'Real owner and original consumer compiled: ' + file)
-  assert.equal(transformed.size, 1)
+  if (mode === 'svg-bones') assert.ok(transformed.has(silhouette))
+  if (mode === 'svg-glyph') assert.ok(transformed.has(owner))
   for (const file of ['apps/desktop/scripts/verify-mote-silhouette-layout.mjs', 'apps/desktop/scripts/fixtures/mote-silhouette-layout/main.cjs', 'apps/desktop/scripts/probe-process.mjs']) inputs.set(file, hash(await readFile(join(repository, file))))
   for (const [file, digest] of inputs) {
     if (protectedInputs.has(file)) assert.equal(protectedInputs.get(file), digest, 'Same candidate inputs throughout native comparison: ' + file)
@@ -75,13 +98,19 @@ async function run(mode, referenceFile) {
     const result = JSON.parse(await readFile(join(root, 'receipt.json')))
     assert.equal(result.versions.electron, require('electron/package.json').version)
     receipt.cases.push({ mode, root, exit: processReceipt.exitCode, resultSHA256: hash(await readFile(join(root, 'receipt.json'))) })
-    if (mode === 'inline-flex') {
+    if (mode === 'svg-bones') {
       assert.equal(processReceipt.exitCode, 1); assert.equal(result.passed, false); assert.equal(result.cases.length, 2)
-      assert.equal(result.error?.message, 'Original Mote silhouette consumers must keep part layout local and independent of unrelated workfaces')
-      assert.equal(result.costOracle.local, false, 'Reverting actual silhouette isolation lets original SVG invalidation escape to the document')
-      assert.ok(result.cases.every(row => row.costs.documentLayouts > 0), 'Both unrelated-workface scales reproduce document Layout')
+      assert.equal(result.error?.message, 'Original Mote silhouette bones must stay off the native per-frame style path')
+      assert.equal(result.costOracle.frameStylesBounded, false, 'Both real SVG bones still receive native animation style invalidations')
+      assert.ok(result.cases.every(row => row.costs.silhouetteStyleBatches > 150), 'Both unrelated-workface scales reproduce repeated silhouette animation restyles')
+    } else if (mode === 'svg-glyph') {
+      assert.equal(processReceipt.exitCode, 1); assert.equal(result.passed, false); assert.equal(result.cases.length, 1)
+      assert.equal(result.error?.message, 'Native silhouette motion stays bounded beside live output')
+      assert.ok(result.cases[0].costs.genericSvgStyleInvalidations > 150, 'An animated SVG glyph reproduces repeated style work in the mixed consumer')
     } else { assert.equal(processReceipt.exitCode, 0, JSON.stringify(result.error)); assert.equal(result.passed, true) }
-    console.log(JSON.stringify({ mode, passed: result.passed, expected: mode === 'inline-flex' ? 'RED' : 'GREEN', costs: result.cases.map(row => ({ scale: row.scale, count: row.additional, live: row.live, documentLayouts: row.costs.documentLayouts, localLayouts: row.costs.localLayouts, taskMs: row.costs.taskUnionMs, layoutMs: row.costs.statistics.Layout.totalMs })) }))
+    console.log(JSON.stringify({ mode, passed: result.passed, expected: ['svg-bones','svg-glyph'].includes(mode) ? 'RED' : 'GREEN', costs: result.cases.map(row => ({ scale: row.scale, count: row.additional, live: row.live,
+      silhouetteStyleBatches: row.costs.silhouetteStyleBatches, silhouetteStyleBurstMs: row.costs.silhouetteStyleBurstMs,
+      documentLayouts: row.costs.documentLayouts, localLayouts: row.costs.localLayouts, taskMs: row.costs.taskUnionMs, layoutMs: row.costs.statistics.Layout?.totalMs ?? 0 })) }))
     return root
   } finally {
     await writeFile(join(root, 'native.log'), output)
@@ -91,7 +120,10 @@ async function run(mode, referenceFile) {
 }
 try {
   const candidate = await run(process.argv.includes('--smoke') ? 'smoke' : process.argv.includes('--behavior-only') ? 'behavior' : 'candidate')
-  if (process.argv.includes('--mutations') && !process.argv.includes('--smoke')) { await run('inline-flex', join(candidate, 'receipt.json')); await run('restored', join(candidate, 'receipt.json')) }
+  if (process.argv.includes('--mutations')) {
+    const reference = join(candidate, 'receipt.json')
+    await run('svg-bones', reference); await run('svg-glyph', reference); await run('restored', reference)
+  }
   for (const [file, digest] of protectedInputs) assert.equal(hash(await readFile(join(repository, file))), digest, 'Consumed source unchanged: ' + file)
   const review = ['# Mote silhouette layout · independent visual review', '', 'Read fixtures/mote-silhouette-layout/scenario.md and the owning Mote presentation contract. Open the complete images below; this script does not approve aesthetics.', '']
   for (const row of receipt.cases) {

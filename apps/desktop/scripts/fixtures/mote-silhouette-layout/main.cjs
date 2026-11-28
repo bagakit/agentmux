@@ -22,7 +22,7 @@ async function trace(label, work) {
   const listener = (_event, method, params) => { if (method === 'Tracing.tracingComplete') done(params) }
   win.webContents.debugger.on('message', listener)
   try {
-    await send('Tracing.start', { categories: '-*,devtools.timeline,disabled-by-default-devtools.timeline,toplevel,disabled-by-default-devtools.timeline.invalidationTracking', transferMode: 'ReturnAsStream' }); tracing = true
+    await send('Tracing.start', { categories: '-*,blink,devtools.timeline,disabled-by-default-devtools.timeline,toplevel,disabled-by-default-devtools.timeline.invalidationTracking', transferMode: 'ReturnAsStream' }); tracing = true
     await work(); await send('Tracing.end'); tracing = false
     const finished = await Promise.race([complete, delay(5000).then(() => { throw Error('Native trace did not finish') })])
     assert.equal(finished.dataLossOccurred, false); assert.ok(finished.stream); stream = finished.stream
@@ -33,16 +33,35 @@ async function trace(label, work) {
     fs.writeFileSync(path.join(evidence, label + '.trace.json.gz'), gzipSync(bytes))
     const pid = win.webContents.getOSProcessId(), tid = events.find(e => e.pid === pid && e.name === 'thread_name' && e.args?.name === 'CrRendererMain')?.tid
     assert.ok(tid, 'Actual renderer main thread is present')
-    const main = events.filter(e => e.pid === pid && e.tid === tid && e.ph === 'X'), statistics = {}
+    const renderer = events.filter(e => e.pid === pid && e.tid === tid)
+    const main = renderer.filter(e => e.ph === 'X'), statistics = {}
     for (const e of main) { const s = statistics[e.name] ??= { count: 0, totalMs: 0, maxMs: 0 }; s.count++; s.totalMs += e.dur / 1000; s.maxMs = Math.max(s.maxMs, e.dur / 1000) }
     const tasks = main.filter(e => e.name === 'ThreadControllerImpl::RunTask'), layouts = main.filter(e => e.name === 'Layout')
-    assert.ok(tasks.length > 0 && layouts.length > 0, 'Nonempty native pipeline observation')
-    const isLocalRoot = root => root.nodeName?.startsWith('svg ') || root.nodeName === "DIV class='mote-avatar-crop__stage'"
-    const bounded = layouts.filter(e => e.args?.beginData?.partialLayout && e.args?.endData?.layoutRoots?.length > 0 && e.args.endData.layoutRoots.every(isLocalRoot))
+    assert.ok(tasks.length > 0, 'Nonempty native pipeline observation')
+    const isLocalRoot = root => root.nodeName?.startsWith('svg ') || root.nodeName?.startsWith("DIV class='mote-silhouette__bone ") || root.nodeName === "DIV class='mote-avatar-crop__stage'"
+    const bounded = layouts.filter(e => e.args?.beginData?.partialLayout === true && e.args?.endData?.layoutRoots?.every(isLocalRoot) !== false)
     const local = layouts.filter(e => e.args?.beginData?.partialLayout && e.args?.endData?.layoutRoots?.length > 0 && e.args.endData.layoutRoots.every(r => r.nodeName?.startsWith('svg ')))
-    const global = layouts.filter(e => e.args?.endData?.layoutRoots?.some(r => r.nodeName === '#document'))
-    const invalidations = events.filter(e => e.pid === pid && e.name === 'LayoutInvalidationTracking')
+    const global = layouts.filter(e => e.args?.beginData?.partialLayout === false || e.args?.endData?.layoutRoots?.some(r => r.nodeName === '#document'))
+    const invalidations = renderer.filter(e => e.name === 'LayoutInvalidationTracking')
+    const styleInvalidations = renderer.filter(e => e.name === 'StyleRecalcInvalidationTracking' && e.args?.data?.reason === 'Animation')
+    const silhouetteStyles = styleInvalidations.filter(e => /\bmote-silhouette__(head|eyes)\b/.test(e.args.data.nodeName ?? '')).sort((a, b) => a.ts - b.ts)
+    const service = main.filter(e => e.name === 'AnimationTimeline::serviceAnimations').sort((a, b) => a.ts - b.ts)
+    const batches = new Set()
+    let next = 0
+    for (const invalidation of silhouetteStyles) {
+      while (next < service.length && service[next].ts + service[next].dur < invalidation.ts) next++
+      if (next < service.length && service[next].ts <= invalidation.ts) batches.add(service[next].ts)
+    }
+    let burstStart = 0, previous = -Infinity, maxBurst = 0
+    for (const time of batches) {
+      if (time - previous > 50000) burstStart = time
+      maxBurst = Math.max(maxBurst, time - burstStart)
+      previous = time
+    }
     return { rendererPid: pid, mainTid: tid, events: events.length, trace: label + '.trace.json.gz', taskUnionMs: unionMs(tasks), statistics,
+      silhouetteStyleBatches: batches.size, silhouetteStyleInvalidations: silhouetteStyles.length,
+      silhouetteStyleBurstMs: maxBurst / 1000,
+      genericSvgStyleInvalidations: styleInvalidations.filter(e => e.args.data.nodeName === "svg class='semantic-icon'").length,
       localLayouts: local.length, boundedLayouts: bounded.length, escapedLayouts: layouts.length - bounded.length, documentLayouts: global.length,
       localLayoutMs: local.reduce((sum, e) => sum + e.dur / 1000, 0),
       layoutObjects: [...new Set(layouts.map(e => e.args?.beginData?.totalObjects))],
@@ -52,7 +71,11 @@ async function trace(label, work) {
 }
 function visible(state) {
   assert.deepEqual(state.errors, []); assert.equal(state.slots.length, 7)
-  for (const slot of state.slots) { assert.equal(slot.motion, 'on', slot.slot + ' original motion enabled'); assert.equal(slot.visible, 'on'); assert.ok(slot.svgRect.width > 0 && slot.svgRect.height > 0); assert.ok(slot.animations.length > 0) }
+  for (const slot of state.slots) {
+    assert.equal(slot.motion, 'on', slot.slot + ' original motion enabled'); assert.equal(slot.visible, 'on')
+    assert.ok(slot.svgRect.width > 0 && slot.svgRect.height > 0); assert.ok(slot.animations.length > 0)
+    assert.ok(slot.animations.every(a => a.name !== 'mote-presence' && a.name !== 'mote-gesture-presence'), slot.slot + ' only the silhouette rig animates')
+  }
   assert.equal(state.slots.find(s => s.slot === 'preview').rect.width, 104, 'Original avatar preview consumes its direct-child slot rule')
   assert.equal(state.buttons.length, 5); for (const button of state.buttons) assert.equal(button.hit, true, button.slot + ' original hit target')
 }
@@ -63,8 +86,10 @@ async function pixels(state, frame) {
 }
 async function capture(label) { const bytes = (await win.webContents.capturePage()).toPNG(); fs.writeFileSync(path.join(evidence, label + '.png'), bytes); result.frames.push({ file: label + '.png', sha256: hash(bytes) }) }
 const geometry = state => state.slots.map(slot => ({ slot: slot.slot, rect: slot.rect, svgRect: slot.svgRect }))
+const frameStylesBounded = row => row.costs.silhouetteStyleBurstMs < 500
 async function observe(scale, additional = false, live = false) {
   await read(`proof.scale(${scale});proof.extra(${additional});proof.output(${live});proof.neighbours(${live})`); await delay(200)
+  if (additional) await until('Array.from(document.querySelectorAll("#extra .mote-identity-motion")).filter(n=>n.dataset.moteMotion==="on").length === 6')
   await read('proof.reset()')
   if (mode === 'smoke') await read('document.querySelectorAll(".mote-identity-motion").forEach(n=>n.getAnimations({subtree:true}).forEach(a=>a.currentTime=11000))')
   const before = await facts(); visible(before); const samples = [], label = `${mode}-${scale}-${additional ? 'more' : 'fixed'}-${live ? 'live' : 'idle'}`
@@ -73,7 +98,8 @@ async function observe(scale, additional = false, live = false) {
   for (const slot of before.slots) { assert.ok(new Set(samples.map(sample => sample.slots.find(s => s.slot === slot.slot).hash)).size > 1, slot.slot + ' visibly moves'); assert.ok(new Set(samples.map(sample => JSON.stringify(sample.slots.find(s => s.slot === slot.slot).bones))).size > 1, slot.slot + ' native part matrices move') }
   if (mode !== 'smoke') assert.ok(samples.at(-1).at - samples[0].at >= 14000)
   if (live) assert.ok(after.terminal.completed - before.terminal.completed > 200)
-  const row = { scale, additional, live, before, after, samples, costs }; result.cases.push(row); await capture(label); return row
+  const durationSeconds = (samples.at(-1).at - samples[0].at) / 1000
+  const row = { scale, additional, live, before, after, samples, costs, durationSeconds }; result.cases.push(row); await capture(label); return row
 }
 async function inputProof() {
   await read('proof.output(true);proof.focus();proof.scroll(900)'); const before = await facts(), r = before.terminal.rect
@@ -144,13 +170,26 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ width: 1280, height: 840, show: false, focusable: false, skipTaskbar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } }); win.showInactive(); await win.loadFile(html); win.webContents.debugger.attach('1.3'); attached = true
     await send('Emulation.setFocusEmulationEnabled', { enabled: true }); await until('window.proof?.ready&&proof.facts().cropReady&&proof.facts().slots.every(s=>s.motion==="on")')
     result.native = { rendererPid: win.webContents.getOSProcessId(), mainPid: process.pid, visible: win.isVisible(), offscreen: win.webContents.isOffscreen(), gpu: app.getGPUFeatureStatus() }; await capture('original-slots')
-    if (mode === 'behavior') { result.input = await inputProof(); result.behavior = await behaviorProof() } else {
+    if (mode === 'behavior') { result.input = await inputProof(); result.behavior = await behaviorProof() }
+    else if (mode === 'svg-glyph') {
+      assert.ok(frameStylesBounded(await observe(16000, false, true)), 'Native silhouette motion stays bounded beside live output')
+    } else {
     const small = await observe(200), large = mode === 'smoke' ? small : await observe(16000)
     const reference = referenceFile ? JSON.parse(fs.readFileSync(referenceFile, 'utf8')) : null
-    result.budget = reference?.budget ?? { taskUnionMs: small.costs.taskUnionMs * 2 + 100, layoutMs: small.costs.statistics.Layout.totalMs * 2 + 25 }
-    result.costOracle = { local: [small, large].every(row => row.costs.localLayouts > 0 && row.costs.escapedLayouts === 0 && row.costs.documentLayouts === 0), independent: large.costs.taskUnionMs <= result.budget.taskUnionMs && large.costs.statistics.Layout.totalMs <= result.budget.layoutMs }
+    const layoutMs = row => row.costs.statistics.Layout?.totalMs ?? 0
+    const local = row => row.costs.escapedLayouts === 0 && row.costs.documentLayouts === 0
+    result.budget = reference?.budget ?? { taskUnionMs: small.costs.taskUnionMs * 2 + 100, layoutMs: layoutMs(small) * 2 + 25 }
+    result.costOracle = { local: [small, large].every(local), independent: large.costs.taskUnionMs <= result.budget.taskUnionMs && layoutMs(large) <= result.budget.layoutMs,
+      frameStylesBounded: [small, large].every(frameStylesBounded) }
+    assert.ok(result.costOracle.frameStylesBounded, 'Original Mote silhouette bones must stay off the native per-frame style path')
     assert.ok(result.costOracle.local && result.costOracle.independent, 'Original Mote silhouette consumers must keep part layout local and independent of unrelated workfaces')
-    if (mode === 'candidate') { const related = await observe(16000, true); assert.equal(related.before.visibleMotionCount, large.before.visibleMotionCount + 6); assert.equal(related.costs.escapedLayouts, 0, 'Additional related consumers keep layout bounded'); await observe(16000, false, true); await read('proof.output(true)'); result.input = await inputProof(); result.behavior = await behaviorProof() }
+    if (mode === 'candidate') {
+      const related = await observe(16000, true)
+      assert.equal(related.before.visibleMotionCount, large.before.visibleMotionCount + 6)
+      assert.ok(local(related) && frameStylesBounded(related), 'Additional related consumers keep native motion bounded')
+      assert.ok(frameStylesBounded(await observe(16000, false, true)), 'Native silhouette motion stays bounded beside live output')
+      await read('proof.output(true)'); result.input = await inputProof(); result.behavior = await behaviorProof()
+    }
     }
     result.passed = true
   } catch (error) { result.error = { name: error.name, code: error.code, message: error.message, stack: error.stack }; console.error(error); try { result.failureFacts = await facts() } catch {} }
