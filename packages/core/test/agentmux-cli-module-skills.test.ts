@@ -177,10 +177,13 @@ describe('local progressive AgentMux module skills', () => {
   it('actual Goal and Browser reads succeed against a dead endpoint before credential or Runtime checks', async () => {
     const dead = `unix:${join(root, 'never-started.sock')}`
     const goal = await run(['--endpoint', dead, 'goal', '--skill'])
+    const delegations = await run(['--endpoint', dead, 'goal', 'delegations', '--help'])
     const browser = await run(['--endpoint', dead, 'browser', '--skill'])
     expect(goal.code, goal.stderr).toBe(0)
+    expect(delegations.code, delegations.stderr).toBe(0)
     expect(browser.code, browser.stderr).toBe(0)
-    expect(goal.stdout).toContain(goalRoleGuidanceContract())
+    expect(goal.stdout).toContain('goal delegations --help')
+    expect(delegations.stdout).toContain(goalRoleGuidanceContract())
     expect(browser.stdout).toContain('amux browser run --help')
     const program = await run(['--endpoint', dead, '--help', 'browser', 'run'])
     expect(program.code, program.stderr).toBe(0)
@@ -311,7 +314,7 @@ describe('local progressive AgentMux module skills', () => {
     expect((await readdir(root, { recursive: true })).sort()).toEqual(originalFiles)
   })
 
-  it('uses one Goal role contract for the module and default handbook and preserves exact source context', () => {
+  it('shares Goal role guidance with the default handbook and preserves exact source context', () => {
     const context = { role: 'manager' as const, goalId: 'G /\n--goal other', agentSessionId: 'SID-original',
       runId: 'RUN-original', source: { kind: 'patrol', operationId: 'OP-original', messageId: 'M-original', threadId: 'T-original' } }
     const guidance = goalRoleGuidance(context)
@@ -320,7 +323,6 @@ describe('local progressive AgentMux module skills', () => {
       agentSessionId: context.agentSessionId, runId: context.runId, source: context.source })
     expect(guidance.split(AGENTMUX_GOAL_SKILL_ENTRY)).toHaveLength(2)
     expect(agentMuxPmoPlaybook().document).toContain(goalRoleGuidance({ role: 'manager' }))
-    expect(agentMuxModuleSkill('goal')).toContain(goalRoleGuidanceContract())
     expect(goalRoleGuidance({ role: 'executor' })).toContain('Report each criterion as met, gap or unknown with evidence')
     expect(guidance).toContain('inspect the frozen scope')
     expect(guidance).toContain('do not establish acceptance')

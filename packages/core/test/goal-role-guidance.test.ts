@@ -40,8 +40,8 @@ it('keeps exact responsibility and both human closeout choices in either role', 
   for (const role of ['manager', 'executor'] as const) {
     const guide = goalRoleGuidance({ role }).replace(/\s+/gu, ' ')
     expect(guide).toContain('Keep the same Goal, version, operation, Host, Session, Run and message/thread after uncertain results')
-    expect(guide).toContain('goal accept` accepts without closing the Goal')
-    expect(guide).toContain('goal accept --finish` also ends this Goal\'s scheduled follow-up and preserves gaps, execution history and the original Agents')
+    expect(guide).toContain('`goal accept` without `--finish` accepts without closing the Goal.')
+    expect(guide).toContain("`goal accept --finish --work-round N --operation-id OP` uses the `workRound` returned by `goal inspect`. It also ends this Goal's scheduled follow-up and preserves gaps, execution history and the original Agents.")
   }
   expect(goalRoleGuidance({ role: 'executor' })).toContain('Keep responsibility until verified handoff')
   expect(goalRoleGuidance({ role: 'manager' })).toContain('A late report belongs to its earlier scope')

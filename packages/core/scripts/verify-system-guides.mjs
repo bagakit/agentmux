@@ -40,6 +40,7 @@ async function hashes(includeBuilt = true) {
     ...await files(join(core, 'src')),
     ...await files(join(core, 'guides')),
     ...await files(join(core, 'protocols')),
+    ...await files(join(repository, 'packages/official-schedules')),
     ...['generate-amux-protocols.mjs', 'generate-guides.mjs', 'check-guides.mjs', 'build.mjs', 'clean-build.mjs', 'verify-system-guides.mjs']
       .map(path => join(core, 'scripts', path)),
     ...(includeBuilt ? await files(join(core, 'bin')) : []),
@@ -336,8 +337,9 @@ async function browserProof(sourceDirectory) {
     sender: { kind: 'agent-session' }, senderSessionId: 'original-session', body: 'Original body\n<opaque />' })
   assert(rendered.includes('Original body\n<opaque />'))
   assert(rendered.includes('message --skill'))
-  assert(context.GuideProof.goalRoleGuidance({ role: 'executor' }).includes('Executor') ||
-    context.GuideProof.goalRoleGuidance({ role: 'executor' }).includes('Bind work to the exact finite Start'))
+  const executor = context.GuideProof.goalRoleGuidance({ role: 'executor' })
+  assert.match(executor, /^Goal role: executor\n/u)
+  assert.match(executor, /read the original finite Start or delegation and\s+its frozen criteria/u)
   return { inputCount: inputs.length, generatedConsumed: true, envelopeRendered: true, nodeGlobalsRequired: false,
     unrelatedGuideIsolated: true, bundleBytes: result.outputFiles[0].contents.length }
 }
@@ -349,6 +351,8 @@ function replaceOnce(text, before, after) {
 
 async function mutationProof(root, original) {
   const cases = []
+  const mutations = join(root, 'mutations')
+  await cp(join(repository, 'packages/official-schedules'), join(mutations, 'official-schedules'), { recursive: true })
   let previousFixture
   async function sourceDigest(destination) {
     const paths = [...await files(join(destination, 'src')), ...await files(join(destination, 'guides')), ...await files(join(destination, 'protocols'))]
@@ -356,7 +360,7 @@ async function mutationProof(root, original) {
       [relative(destination, path), sha(await readFile(path))]))))
   }
   async function fixture(label) {
-    const destination = join(root, 'mutations', label)
+    const destination = join(mutations, label)
     if (previousFixture) await rm(previousFixture, { recursive: true, force: true })
     previousFixture = destination
     await mkdir(destination, { recursive: true })
@@ -419,7 +423,7 @@ async function mutationProof(root, original) {
   const unregistered = await fixture('unregistered-module')
   await cp(join(unregistered, 'guides/modules/message.md'), join(unregistered, 'guides/modules/unregistered.md'))
   const regenerated = await generate(unregistered)
-  assert.equal(regenerated.code, 0, 'The unregistered-module mutation must be valid generated source')
+  assert.equal(regenerated.code, 0, `The unregistered-module mutation must be valid generated source: ${regenerated.diagnostics}`)
   await rejectOfficialCheck(unregistered, 'unregistered-module', /Module guides differ from the executable command registry/u)
   await assert.rejects(capture(await transpileCore(join(unregistered, 'consumer'), unregistered)),
     /Unregistered or missing module guide differs from actual command registration/u)
@@ -454,7 +458,7 @@ async function mutationProof(root, original) {
       expected: original.messaging.AGENTMUX_AGENT_MESSAGING_GUIDANCE },
     { label: 'goal-executor-contract-disconnected', file: 'guides/shared/goal/contract.md',
       directive: '../goal/executor.md "amux:include"',
-      read: output => output.goal.contract, cli: ['goal', '--skill'],
+      read: output => output.commandHelp['goal.delegations'], cli: ['goal', 'delegations', '--help'],
       expected: original.goal.executorGuide },
     { label: 'browser-registry-directory-disconnected', file: 'guides/actions/browser-run.md',
       directiveTitle: 'amux:generated browser-capability-directory',
