@@ -1,13 +1,14 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useCallback, useMemo, useState } from 'react'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
+import { savedDeviceLinkTarget } from '../../../../shared/mesh-device-link'
 import type { MeshNetworkInspection } from '@agentmux/core/mesh-network'
 import { api } from '../../lib/api'
 import { MeshDeviceAccess } from './MeshDeviceAccess'
 import { savedMeshDevices, verifySavedDeviceIdentity, visitSavedDeviceRoutes } from '../../lib/saved-mesh-devices'
 import { ClusterMachinesPane } from './ClusterMachinesPane'
 import { useSettingsObservation, useSettingsObservationActive } from './SettingsObservation'
-import { meshPeerLabel, meshPeerState, meshTopologyModel } from './mesh-topology'
+import { meshRouteId, meshPeerLabel, meshPeerState, meshTopologyModel } from './mesh-topology'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
 import { separateNodePublicationPrefix } from '../SettingsNavigation'
@@ -23,18 +24,27 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
   const [relayEdges, setRelayEdges] = useState<HostRouteEdge[]>([])
   const [relayIssue, setRelayIssue] = useState('')
   const [resourceRefresh, setResourceRefresh] = useState(0)
-  const [mesh, setMesh] = useState<{ separateRuntime: string | null; snapshot: MeshNetworkInspection }>()
+  const [mesh, setMesh] = useState<{ separateRuntime: string | null; original?: MeshNetworkInspection; separate?: MeshNetworkInspection }>()
+  const [meshSource, setMeshSource] = useState<'original' | 'separate'>('separate')
   const [meshIssue, setMeshIssue] = useState('')
+  const [meshOpening, setMeshOpening] = useState<{ routeId: string; pending: boolean; issue?: string }>()
   const [pairedChecks, setPairedChecks] = useState<ReadonlySet<string>>()
   const observing = useSettingsObservationActive(active)
   const observe = useCallback(async (signal: AbortSignal) => {
     setResourceRefresh(refresh => refresh + 1)
-    const network = api.mesh.call('mesh.inspect', {}, { signal, ...(separateMeshRuntime ? { separateRuntimeId: separateMeshRuntime } : {}) })
-      .then(snapshot => {
-        if (signal.aborted) return
-        setMesh({ separateRuntime: separateMeshRuntime, snapshot })
-        setMeshIssue('')
-      }, cause => { if (!signal.aborted) setMeshIssue(cause instanceof Error ? cause.message : String(cause)) })
+    const network = (async () => {
+      const read = (runtimeId?: string) => api.mesh.call('mesh.inspect', {}, { signal, ...(runtimeId ? { separateRuntimeId: runtimeId } : {}) })
+      const original = read()
+      const separate = separateMeshRuntime ? read(separateMeshRuntime) : Promise.resolve(undefined)
+      const [local, alternate] = await Promise.allSettled([original, separate])
+      if (signal.aborted) return
+      const localSnapshot = local.status === 'fulfilled' ? local.value : undefined
+      const separateSnapshot = alternate.status === 'fulfilled' && alternate.value?.owner.runtimeId === separateMeshRuntime ? alternate.value : undefined
+      setMesh({ separateRuntime: separateMeshRuntime, ...(localSnapshot ? { original: localSnapshot } : {}),
+        ...(separateSnapshot ? { separate: separateSnapshot } : {}) })
+      const failure = separateMeshRuntime ? alternate : local
+      setMeshIssue(failure.status === 'rejected' ? failure.reason instanceof Error ? failure.reason.message : String(failure.reason) : '')
+    })()
     const routes = api.hostRoutes.call({ hostId: 'local' }, 'route.edges', {}, signal).then(({ edges }) => {
       if (!signal.aborted) { setRelayEdges(edges.filter(edge => edge.kind === 'relay')); setRelayIssue('') }
     }).catch(cause => {
@@ -54,11 +64,41 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
     await Promise.all([network, routes, pairing])
   }, [links.saved, separateMeshRuntime])
   const { reading, refresh } = useSettingsObservation(observing, observe)
-  const matchingMesh = mesh?.separateRuntime === separateMeshRuntime &&
-    (!separateMeshRuntime || mesh.snapshot.owner.runtimeId === separateMeshRuntime) ? mesh.snapshot : undefined
+  const currentSources = mesh?.separateRuntime === separateMeshRuntime ? mesh : undefined
+  const original = currentSources?.original, separate = currentSources?.separate
+  const duplicate = Boolean(original?.network?.identity && separate?.identity &&
+    original.network.identity.peerId === separate.identity.peerId &&
+    separate.apply.issue?.code === 'MESH_PEER_OWNER_BUSY')
+  const hasIndependentSources = Boolean(original?.network?.membership && separate?.network?.membership &&
+    original.network.identity?.peerId !== separate.network.identity?.peerId)
+  const observeSeparate = Boolean(separateMeshRuntime && !duplicate && (!hasIndependentSources || meshSource === 'separate'))
+  const matchingMesh = observeSeparate ? separate : original
   const discovered = useMemo(() => meshTopologyModel(matchingMesh), [matchingMesh])
   const remotePeers = discovered.peers.filter(peer => !peer.own)
   const reachablePeers = new Set(discovered.routes.map(route => route.originPeerId))
+  const group = matchingMesh?.network?.membership
+  const groupRoutes = new Map<string, typeof discovered.routes>()
+  for (const route of discovered.routes) {
+    if (!route.endpoint) continue
+    const routes = groupRoutes.get(route.originPeerId) ?? []
+    routes.push(route)
+    groupRoutes.set(route.originPeerId, routes)
+  }
+  async function openGroupDevice(route: (typeof discovered.routes)[number]) {
+    const target = route.endpoint, networkId = matchingMesh?.network?.networkId
+    if (!target || !networkId || !matchingMesh) return
+    setMeshOpening({ routeId: meshRouteId(route), pending: true })
+    try {
+      const receipt = await api.mesh.call('mesh.group.link', { networkId, peerId: route.originPeerId, serverId: route.serverId, ...target }, {
+        expectedOwner: matchingMesh.owner, ...(observeSeparate && separateMeshRuntime ? { separateRuntimeId: separateMeshRuntime } : {}),
+      })
+      const result = await api.ui.openMeshDevice(savedDeviceLinkTarget(receipt.url, target.runtimeId))
+      if (result && 'unavailable' in result) throw new Error(result.unavailable)
+      setMeshOpening(undefined)
+    } catch (cause) {
+      setMeshOpening({ routeId: meshRouteId(route), pending: false, issue: cause instanceof Error ? cause.message : String(cause) })
+    }
+  }
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">
     <ClusterMachinesPane hosts={config.hosts} devices={devices} active={observing} reveal={navigationRequest} relayEdges={relayEdges} pairedChecks={pairedChecks}
       relayIssue={relayIssue} directoryReading={reading} refreshRevision={resourceRefresh} onRefreshDirectory={refresh}
@@ -79,12 +119,26 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
       <header className="cluster-machine-detail-heading"><h4>Discovered on {matchingMesh?.network?.networkId ?? 'Mesh'}</h4>
         {remotePeers.length ? <Button onClick={() => onNavigate('hosts')}>View in Mesh</Button> : null}
       </header>
+      {hasIndependentSources ? <div role="group" aria-label="Mesh observation source">
+        <Button type="button" aria-pressed={!observeSeparate} onClick={() => setMeshSource('original')}>This Mac</Button>
+        <Button type="button" aria-pressed={observeSeparate} onClick={() => setMeshSource('separate')}>Separate Mesh identity</Button>
+      </div> : null}
       {meshIssue ? <details className="field-hint"><summary>Mesh discovery unavailable</summary>{meshIssue}</details> : null}
       <ul className="cluster-machine-paths">
-        {remotePeers.map(peer => <li key={peer.id} className="cluster-machine-path">
-          <span className="cluster-machine-path-label"><strong>{meshPeerLabel(peer)}</strong><small>{meshPeerState(peer)}</small></span>
-          <small>{reachablePeers.has(peer.id) ? 'Endpoint path observed' : 'No endpoint path observed'}</small>
-        </li>)}
+        {remotePeers.map(peer => {
+          const routes = groupRoutes.get(peer.id) ?? []
+          const opening = routes.some(route => meshRouteId(route) === meshOpening?.routeId) ? meshOpening : undefined
+          return <li key={peer.id} className="cluster-machine-path">
+            <span className="cluster-machine-path-label"><strong>{meshPeerLabel(peer)}</strong><small>{meshPeerState(peer)}</small>
+              {opening?.issue ? <small role="status">{opening.issue}</small> : null}</span>
+            <small>{reachablePeers.has(peer.id) ? 'Endpoint path observed' : 'No endpoint path observed'}</small>
+            {group ? routes.map(route => <Button key={meshRouteId(route)} type="button" disabled={meshOpening?.pending}
+              onClick={() => void openGroupDevice(route)} aria-label={routes.length > 1 ? 'Remote View for ' + route.endpoint!.runtimeId : undefined}>
+              {opening?.pending && opening.routeId === meshRouteId(route) ? 'Opening…' :
+                routes.length > 1 ? 'Remote View · ' + route.endpoint!.runtimeId : 'Remote View'}
+            </Button>) : null}
+          </li>
+        })}
       </ul>
     </section> : null}
     {unreadableLinks > 0 ? <p role="status" className="field-hint">{unreadableLinks === 1

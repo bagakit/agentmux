@@ -70,13 +70,15 @@ export function meshPeerFormPatch(form: MeshForm, code: string, peer: MeshPeerCo
 export function meshConfiguration(form: MeshForm, baseline: MeshNetworkConfiguration, own?: { peerId: string; publicKey: string }): MeshNetworkConfiguration {
   const before = meshForm(baseline, own?.peerId), configuration = structuredClone(baseline)
   configuration.role = form.role; configuration.networkId = form.networkId
+  if (baseline.group && (form.peers !== before.peers || form.networkId !== before.networkId))
+    throw new Error('Manage signed membership from the original Mesh group.')
   if (form.peers !== before.peers || form.networkId !== before.networkId) {
     const codes = form.peers.split(/\s+/u).filter(Boolean).map(decodeMeshPeerCode)
     if (codes.some(code => code.networkId !== form.networkId)) throw new Error('Peer codes must belong to this network. Keep the original codes or choose their network name.')
     configuration.members = codes.map(code => ({ peerId: code.peerId, publicKey: code.publicKey }))
     configuration.peers = codes.filter(code => code.direct !== false && code.peerId !== own?.peerId).map(code => ({ peerId: code.peerId, endpoints: code.endpoints }))
   }
-  if (own && form.role !== 'disabled') {
+  if (own && form.role !== 'disabled' && !baseline.group) {
     const member = configuration.members.find(member => member.peerId === own.peerId)
     if (member && member.publicKey !== own.publicKey) throw new Error('The local network identity differs from its original Core public key. Keep the original identity.')
     if (!member) configuration.members = [...configuration.members, { peerId: own.peerId, publicKey: own.publicKey }]

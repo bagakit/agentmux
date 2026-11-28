@@ -13,6 +13,7 @@ import { SettingsSaveBar } from './SettingsSaveBar'
 import { MeshAccessLinks } from './MeshAccessLinks'
 import { MeshOperatorTarget } from './MeshOperatorTarget'
 import { MeshPeerPairing } from './MeshPeerPairing'
+import { MeshGroupControls } from './MeshGroupControls'
 import { MeshGatewayJoin } from './MeshGatewayJoin'
 import { ServiceWindowNotice } from '../ServiceWindowNotice'
 import { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
@@ -246,13 +247,18 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   const conflict = newer ? <div className="mesh-conflict" role="alert"><span>The saved version changed. Your edit is retained.</span><button className="small-button" onClick={() => void resolveDraft(false)}>Use saved</button><button className="small-button" onClick={() => void resolveDraft(true)}>Keep my draft</button></div> : null
   const pendingAction = pending ? <div className="mesh-pending"><button className="small-button" disabled={saving || reading} onClick={() => void inspect(pending.operationId)}>Inspect original save</button><code>{pending.operationId}</code></div> : null
 
-  if (join) return <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
+  if (join) return <>
+    {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group) ?
+      <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId}
+        configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh} joinOnly /> : null}
+    <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
     issue={issue} draftIssue={editIssue} notice={notice} reading={reading} saving={saving} pending={pending}
     onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onInspectPeerDial={inspectPeerDial} onCopy={copy} copyFeedback={copyFeedback}
     onAccess={onAccess} onManage={onManage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
     identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
     preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}
     onOriginalIdentity={() => setAuthoredWorkbench({ meshGatewayRuntimeId: null })} />
+  </>
 
   return <div className="mesh-network-settings" data-mesh-settings data-settings-field="mesh-configuration"
     data-settings-editor-state={active && !settings && !issue && !identityRecovery.notice && (operatorRequest?.field === 'mesh-link' || operatorRequest?.field === 'mesh-device-approval') ? 'loading' : undefined}>
@@ -310,6 +316,9 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
       {!pending?.peerApproval ? pendingAction : null}
       {notice ? <p role="status" className="mesh-network-notice">{notice}</p> : null}
     </> : null}
+    {settings && form && (settings.configuration.role === 'disabled' || settings.configuration.group) ?
+      <MeshGroupControls settings={settings} target={target} separateRuntimeId={separateRuntimeId}
+        configuration={() => meshConfiguration(form, settings.configuration, settings.identity ?? undefined)} refresh={refresh} /> : null}
     {settings && form && saved ? <div ref={linkSection} className="mesh-settings-share"><MeshAccessLinks active={active} target={target} separateRuntimeId={separateRuntimeId} deviceLabel={deviceLabel} snapshot={snapshot} offerText={originalOffer} copy={copy}
       onInput={text => { void updateMeshSettingsDraft(saved.owner.runtimeId, value => retained({ ...value, baseline: value?.baseline ?? saved,
         form: value?.form ?? form, linkInput: text })).catch(cause => setIssue(message(cause))) }} /></div> : null}
