@@ -515,6 +515,7 @@ type InputWaitingContext = {
   authorAgentSessionId?: string
   authority?: import('./prompt-submission.js').AgentPromptInputAuthority
   messageContinuation?: boolean
+  scheduledThreadContinuation?: boolean
   continueGate?: true
   controller: AbortController
   runtimeWake: boolean
@@ -529,7 +530,7 @@ type InputWaitingContext = {
   storageRetry?: ReturnType<typeof setTimeout> | undefined
 }
 
-type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'authority' | 'messageContinuation'> & {
+type InputWaitAdmission = Pick<InputWaitingContext, 'authorAgentSessionId' | 'authority' | 'messageContinuation' | 'scheduledThreadContinuation'> & {
   continueGate?: boolean
   /** A row returned by the original journal; dispatch still rechecks the current record. */
   committed?: AgentInputJournalEntry
@@ -8141,6 +8142,8 @@ export class AgentMuxClient {
       this.validateControlledPrompt(input)
       const key = { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
       const binding = input.admissionIntent
+      const scheduledThreadContinuation = context?.scheduledThreadContinuation === true && context.assertCurrent !== undefined &&
+        input.authorHuman === false && input.inputContext === undefined && binding.kind === 'session-conversation'
       const accepted = await readOrSave(async () => {
         await authority?.assertCurrent()
         const session = await this.currentStoredAgentSession(input.agentSessionId)
@@ -8148,8 +8151,8 @@ export class AgentMuxClient {
         if (!saved) assertAgentInputEpoch(session, input)
         const authorHuman = saved?.intent.source.kind === 'prompt' ? saved.intent.source.authorHuman : input.authorHuman
         const changedRun = !sameRun(session.run, input.expectedRun)
-        const recovered = !saved && changedRun && isHumanPromptAdmission(binding.kind) &&
-          input.authorHuman === true && input.inputContext === undefined
+        const recovered = !saved && changedRun && input.inputContext === undefined &&
+          (scheduledThreadContinuation || isHumanPromptAdmission(binding.kind) && input.authorHuman === true)
           ? originalInputResumeEnvironment(session, input.expectedRun.runId) : undefined
         if (!saved && changedRun && !recovered) throw new AgentMuxError(
           'The original input Run changed before saving.', 'STALE_AGENT_SESSION',
@@ -8194,7 +8197,7 @@ export class AgentMuxClient {
         const { authorHuman: _requestedAuthor, ...content } = input
         return await this.acceptInputWaiting(accepted.saved.control.ref,
           { ...content, ...(accepted.authorHuman === undefined ? {} : { authorHuman: accepted.authorHuman }) },
-          { ...(authority ? { authority } : {}), committed: accepted.saved,
+          { ...(authority ? { authority } : {}), committed: accepted.saved, scheduledThreadContinuation,
             ...(accepted.retainedAuthority ? { retainedAuthority: accepted.retainedAuthority } : {}),
             ...(accepted.confirmPersistence ? { confirmPersistence: true } : {}) })
       }
@@ -8826,6 +8829,9 @@ export class AgentMuxClient {
       ...(prompt.authorAgentSessionId ? { authorAgentSessionId: prompt.authorAgentSessionId } : {}),
       ...(waitingAuthority ? { authority: waitingAuthority } : {}),
       messageContinuation: Boolean(recipientContinuation || authority?.externalAuthor || prompt.localHumanMessage),
+      scheduledThreadContinuation: !input.caller && context?.scheduledThreadContinuation === true && context.assertCurrent !== undefined &&
+        saved.intent.source.kind === 'prompt' && saved.intent.source.authorHuman === false && saved.intent.source.inputContext === undefined &&
+        saved.intent.admissionIntent.kind === 'session-conversation',
       continueGate
     })
   }
@@ -9152,12 +9158,12 @@ export class AgentMuxClient {
     this.hookBindings.delete(runId)
   }
 
-  private canResumeInput(intent: AgentInputJournalIntent, session: AgentMuxAgentSession, messageContinuation = false): boolean {
+  private canResumeInput(intent: AgentInputJournalIntent, session: AgentMuxAgentSession, messageContinuation = false, scheduledThreadContinuation = false): boolean {
     const expected = intent.environment
     // External continuation requires a live authenticated original author or recipient.
     // Persisted attribution never restores this permission on startup.
     const target = intent.admissionIntent
-    const eligible = this.isRetainedHumanInput(intent) || messageContinuation && intent.source.kind === 'message'
+    const eligible = this.isRetainedHumanInput(intent) || messageContinuation && intent.source.kind === 'message' || scheduledThreadContinuation
     const sameSelectedSource = target.kind !== 'native-conversation' || session.nativeHandle?.kind === 'provider' &&
       target.source.providerId === session.nativeHandle.providerId && target.source.nativeSessionId === session.nativeHandle.sessionId
     return eligible && sameSelectedSource && expected.providerId === session.providerId && expected.executorId === session.executorId &&
@@ -9175,7 +9181,7 @@ export class AgentMuxClient {
   }
 
   private async retainOriginalInputWait(ref: AgentInputWaitRef, input: AgentMuxAgentPromptInput,
-    { authorAgentSessionId, authority, messageContinuation = false, continueGate = false, committed, confirmPersistence, retainedAuthority }: InputWaitAdmission): Promise<void> {
+    { authorAgentSessionId, authority, messageContinuation = false, scheduledThreadContinuation = false, continueGate = false, committed, confirmPersistence, retainedAuthority }: InputWaitAdmission): Promise<void> {
     try {
       const saved = committed ?? await this.messageQueue.inspectInput({ key: ref.key })
       if (!saved) throw new AgentMuxError('Original input persistence is unconfirmed.', 'AGENT_INPUT_NOT_FOUND')
@@ -9197,8 +9203,8 @@ export class AgentMuxClient {
             retainedAuthority = undefined
             const ownedAuthority = authority && { ...authority, ...(accepted ? { assertCurrent: accepted.assertCurrent } : {}) }
             if (ownedAuthority) delete ownedAuthority.retainForAcceptedInput
-            const controller = new AbortController(), context: InputWaitingContext = { ref, input, messageContinuation, ...(continueGate ? { continueGate: true as const } : {}),
-              controller, runtimeWake: true, sessionWake: this.isRetainedHumanInput(saved.intent) || messageContinuation, requested: true, active: false, sequence: saved.sequence,
+            const controller = new AbortController(), context: InputWaitingContext = { ref, input, messageContinuation, scheduledThreadContinuation, ...(continueGate ? { continueGate: true as const } : {}),
+              controller, runtimeWake: true, sessionWake: this.isRetainedHumanInput(saved.intent) || messageContinuation || scheduledThreadContinuation, requested: true, active: false, sequence: saved.sequence,
               ...(confirmPersistence ? { confirmPersistence } : {}),
               backgroundOrder: saved.intent.source.kind !== 'prompt' || saved.intent.source.authorHuman !== false ? 'protected' : saved.intent.source.backgroundPriority ? 'priority' : 'ordinary',
               ...(authorAgentSessionId ? { authorAgentSessionId } : {}), ...(ownedAuthority ? { authority: ownedAuthority } : {}) }
@@ -9312,7 +9318,7 @@ export class AgentMuxClient {
       if (receipt) await this.publishInputReceipt(receipt)
       return
     }
-    const continuation = this.isRetainedHumanInput(saved.intent) || context.messageContinuation === true
+    const continuation = this.isRetainedHumanInput(saved.intent) || context.messageContinuation === true || context.scheduledThreadContinuation === true
     const waiting = async (reason: import('./agent-input-wait.js').AgentInputWaitReason) => {
       context.runtimeWake = reason.wake === 'runtime-restored'
       context.sessionWake = reason.wake === 'session-restored' || reason.wake === 'runtime-restored' && continuation
@@ -9352,7 +9358,7 @@ export class AgentMuxClient {
         const assertTarget = (value: AgentMuxAgentSession) => {
           const expected = saved.intent.environment
           targetChanged = !sameRun(value.run, deliveryKey.expectedRun) || expected.providerId !== value.providerId || expected.executorId !== value.executorId ||
-            !sameRun(value.run, key.expectedRun) && !this.canResumeInput(saved.intent, value, context.messageContinuation)
+            !sameRun(value.run, key.expectedRun) && !this.canResumeInput(saved.intent, value, context.messageContinuation, context.scheduledThreadContinuation)
           if (targetChanged) throw new AgentMuxError('The saved input is not authorized for this Session recovery target. Its original intent is retained.', 'AGENT_PROMPT_SOURCE_CHANGED')
         }
         assertTarget(selected)

@@ -1142,7 +1142,7 @@ export class DurableAgentMuxMessageQueue {
     if (next.deliveryKey !== undefined) {
       if (next.state !== 'dispatch-authorized' || next.deliveryKey.attemptId !== next.retry?.attemptId ||
           next.deliveryKey.expectedRun.runId !== ref.key.expectedRun.runId && !this.canBindResumedInput(current.intent)) throw new AgentMuxError(
-        'Only an original human or external directed input can freeze delivery to its confirmed resumed Session.', 'INVALID_AGENT_INPUT_CONTROL')
+        'This original input cannot freeze delivery to a resumed Session.', 'INVALID_AGENT_INPUT_CONTROL')
       const key = validateAgentInputDeliveryKey(ref.key, next.deliveryKey)
       const deliveryId = agentInputJournalKey(key), ownerId = agentInputJournalKey(ref.key)
       const existing = this.db.prepare('SELECT input_id FROM input_delivery_bindings WHERE delivery_id=?').get(deliveryId)
@@ -1410,8 +1410,9 @@ export class DurableAgentMuxMessageQueue {
 
   /** Structural journal eligibility, not a grant: Core checks the current author and recovery target. */
   private canBindResumedInput(intent: AgentInputJournalIntent): boolean {
-    if (intent.source.kind === 'prompt') return isHumanPromptAdmission(intent.admissionIntent.kind) &&
-      intent.source.authorHuman === true && intent.source.inputContext === undefined
+    if (intent.source.kind === 'prompt') return intent.source.inputContext === undefined && (
+      isHumanPromptAdmission(intent.admissionIntent.kind) && intent.source.authorHuman === true ||
+      intent.admissionIntent.kind === 'session-conversation' && intent.source.authorHuman === false)
     const sender = this.message(intent.source.messageId)?.envelope.sender.kind
     return sender === 'external' || sender === 'human' && intent.admissionIntent.kind === 'manual-actor'
   }
@@ -1437,7 +1438,7 @@ export class DurableAgentMuxMessageQueue {
       const deliveryKey = continuing ? current.control.deliveryKey : delivery && !isDeepStrictEqual(delivery.key, ref.key) ? validateAgentInputDeliveryKey(ref.key, delivery.key) : undefined
       if (deliveryKey && (deliveryKey.attemptId !== current.control.retry?.attemptId ||
           deliveryKey.expectedRun.runId !== ref.key.expectedRun.runId && !this.canBindResumedInput(current.intent))) throw new AgentMuxError(
-        'Only the original human or external directed input may first deliver after its Session resumes.', 'INVALID_AGENT_INPUT_CONTROL')
+        'This original input cannot first deliver after its Session resumes.', 'INVALID_AGENT_INPUT_CONTROL')
       if (delivery) {
         await delivery.assertTarget()
         signal?.throwIfAborted()

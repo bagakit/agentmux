@@ -56,6 +56,11 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
   const originalThreadId = (work: InternalScheduleThread, scheduleId: string, at: number) =>
     stable('mote-schedule-thread', [scheduleId, work.thread === 'reuse' ? null : at])
 
+  function rejoinSession(id: string, session: { agentSessionId: string; run: AgentMuxRunRef }, assertCurrent: () => Promise<void>) {
+    return client().ensureAgentContinuity({ agentSessionId: session.agentSessionId, expectedRun: session.run,
+      operationId: stable('thread-rejoin', [id, session.agentSessionId, session.run.runId]), trigger: 'input' }, { assertCurrent })
+  }
+
   async function choose(preferred: () => readonly string[], previous?: string) {
     const inventory = await client().listHostExecutors({ refresh: true })
     const healthy = inventory.executors.filter(item => item.availability === 'available').map(item => item.executorId)
@@ -86,8 +91,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
           original = { ...original, preparedOccurrenceAt: occurrenceAt }
           saveThread(id, original)
         }
-        const resumed = await client().ensureAgentContinuity({ agentSessionId: source.agentSessionId, expectedRun: source.run,
-          operationId: stable('thread-rejoin', [id, source.agentSessionId, source.run.runId]), trigger: 'input' }, { assertCurrent })
+        const resumed = await rejoinSession(id, source, assertCurrent)
         if (resumed.kind === 'resumed' || resumed.kind === 'reattachable') return resumed.session
         const ended = resumed.kind === 'unavailable' && ['run-ended', 'run-missing'].includes(resumed.evidence.kind) &&
           ['native-conversation-absent', 'provider-resume-unsupported'].includes(resumed.reason)
@@ -167,12 +171,24 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
       const exact = key(claim, operationId)
       let receipt = await client().inspectAgentInput({ key: exact })
       await assertCurrent()
+      const inputContext = { assertCurrent: assertDispatchAllowed, scheduledThreadContinuation: true as const }
+      const needsSession = receipt?.control.waiting?.reason === 'session-resume-needed'
+      if (!receipt || receipt.persistence === 'confirmed' && receipt.control.state === 'enabled' &&
+          (receipt.continuation === 'rejoin-wait' || needsSession)) {
+        const source = await client().inspectAgentCreation(claim.sessionId)
+        if (source.kind === 'retired-agent' && !receipt) throw new AutomaticInputNotDispatchedError('The original Thread Agent retired before Core saved this input.')
+        if (source.kind === 'agent' && source.agentSessionId === claim.sessionId && source.workspacePath === expectedPath &&
+            (source.run.runId !== claim.run.runId || needsSession)) {
+          await assertDispatchAllowed()
+          const recovered = await rejoinSession(threadId, source, assertDispatchAllowed)
+          if (recovered.kind !== 'resumed' && recovered.kind !== 'reattachable')
+            return unconfirmed(`The original Thread Session recovery is ${'reason' in recovered ? recovered.reason : recovered.kind}; the original input is retained.`)
+        }
+      }
       if (receipt?.persistence === 'confirmed' && receipt.continuation) {
         await assertDispatchAllowed()
-        receipt = await client().rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, { assertCurrent: assertDispatchAllowed })
+        receipt = await client().rejoinAgentInputWaiting({ ref: receipt.ref, scope: 'wake-only' }, inputContext)
       } else if (!receipt) {
-        const source = await client().inspectAgentCreation(claim.sessionId)
-        if (source.kind === 'retired-agent') throw new AutomaticInputNotDispatchedError('The original Thread Agent retired before Core saved this input.')
         const note = report
           ? renderAmuxProtocol('schedule-input', 'mote-thread-report', { schedule: scheduleId, occurrence: String(occurrenceAt), operation: operationId, thread: threadId })
           : renderAmuxProtocol('schedule-input', 'mote-thread', { thread: threadId })
@@ -182,7 +198,7 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
         await assertDispatchAllowed()
         const submitted = await client().submitAgentPrompt({ agentSessionId: claim.sessionId, expectedRun: claim.run,
           operationId, prompt: body, agentMuxNote: formatAmuxTriggerNote('calendar', [note, predecessor].filter(Boolean).join('\n\n')), authorHuman: false, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate',
-          ...(claim.inputEpoch === undefined ? {} : { inputEpoch: claim.inputEpoch }) }, { assertCurrent: assertDispatchAllowed })
+          ...(claim.inputEpoch === undefined ? {} : { inputEpoch: claim.inputEpoch }) }, inputContext)
         receipt = submitted && 'control' in submitted ? submitted : await client().inspectAgentInput({ key: exact })
       }
       const outcome = deliveryOf(receipt, claim, operationId)
