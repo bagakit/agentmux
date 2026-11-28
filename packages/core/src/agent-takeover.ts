@@ -32,7 +32,7 @@ export type AgentTakeoverRecord = {
 }
 export type AgentTakeoverPage = {
   owner: SpaceAuthoritySource; direction: AgentTakeoverQuery['direction']; subject: AgentTakeoverQuery['subject']; records: AgentTakeoverRecord[]; nextCursor: string | null
-  coverage: { scope: 'selected-owner'; history: 'recorded-takeovers' }
+  coverage: { scope: 'selected-owner'; history: 'recorded-takeovers'; audience?: 'recipient' }
 }
 export const AGENT_TAKEOVER_METHODS = { 'agent.takeover.ls': 'short' } as const
 const invalid = (message: string, code = 'INVALID_CONTROL_REQUEST'): never => { throw new AgentMuxError(message, code) }
@@ -53,7 +53,13 @@ export function agentTakeoverNature(source: AgentTakeoverOrganization | null, ta
   return source.reference.runtimeId === target.reference.runtimeId && source.kind === target.kind && source.organizationId === target.organizationId ? 'takeover' : 'transfer'
 }
 export function parseAgentTakeoverProvenance(value: unknown): AgentTakeoverProvenance {
-  const p = rpcRecord(value, ['source', 'destination', 'nature']), source = rpcRecord(p.source, ['hostId', 'runtimeId', 'agentSessionId', 'run', 'closeOperationId', 'organization', 'organizationIssue', 'nativeSource', 'executorId'])
+  return parseTakeoverRelation(value, false)
+}
+
+function parseTakeoverRelation(value: unknown, recipientOnly: boolean): AgentTakeoverProvenance {
+  const p = rpcRecord(value, ['source', 'destination', 'nature'])
+  const relationFields = ['hostId', 'runtimeId', 'agentSessionId', 'run', 'closeOperationId', 'organization']
+  const source = rpcRecord(p.source, recipientOnly ? relationFields : [...relationFields, 'organizationIssue', 'nativeSource', 'executorId'])
   const destination = rpcRecord(p.destination, ['owner', 'address', 'organization'])
   const organization = (value: unknown): AgentTakeoverOrganization | null => {
     if (value === null) return null
@@ -69,7 +75,7 @@ export function parseAgentTakeoverProvenance(value: unknown): AgentTakeoverProve
   if (target && (target.reference.runtimeId !== owner.runtimeId) || !retainedProjectTakeover && p.nature !== agentTakeoverNature(origin, target))
     invalid('Takeover nature or destination disagrees with its original organization facts.')
   if (source.closeOperationId !== undefined) parseAgentStopIdentity({ agentSessionId: source.agentSessionId, expectedRun: source.run, operationId: source.closeOperationId })
-  if (source.agentSessionId === null && (!source.nativeSource || !source.executorId || source.run !== null || origin !== null)) invalid('The native-only source cannot claim a Session, Run or organization.')
+  if (source.agentSessionId === null && (source.run !== null || origin !== null || !recipientOnly && (!source.nativeSource || !source.executorId))) invalid('The native-only source cannot claim a Session, Run or organization.')
   if (source.organizationIssue !== undefined && (typeof source.organizationIssue !== 'string' || !source.organizationIssue || origin !== null)) invalid('An original organization observation issue must keep its organization unknown.')
   return { source: { ...(source.closeOperationId === undefined ? {} : { closeOperationId: rpcString(source.closeOperationId, 'Original source Stop operation') }), ...(source.organizationIssue === undefined ? {} : { organizationIssue: source.organizationIssue as string }), ...(source.nativeSource === undefined ? {} : { nativeSource: parseAgentNativeResumeSource(source.nativeSource) }), ...(source.executorId === undefined ? {} : { executorId: rpcString(source.executorId, 'Original history Executor') }), hostId: rpcString(source.hostId, 'Original Takeover Host'), runtimeId: rpcString(source.runtimeId, 'Original Takeover Runtime'),
     agentSessionId: source.agentSessionId === null ? null : rpcString(source.agentSessionId, 'Original Takeover Session'), run: source.run === null ? null : run(source.run), organization: origin },
@@ -92,13 +98,15 @@ export function takeoverOrganization(space: import('./space-control.js').AgentMu
 }
 export function parseAgentTakeoverPage(value: unknown, input: AgentTakeoverQuery): AgentTakeoverPage {
   const p = rpcRecord(value, ['owner', 'direction', 'subject', 'records', 'nextCursor', 'coverage'], 'CONTROL_PROTOCOL_ERROR')
-  const owner = rpcRecord(p.owner, ['runtimeId', 'ownerInstanceId']), source = rpcRecord(p.subject, ['runtimeId', 'agentSessionId']), coverage = rpcRecord(p.coverage, ['scope', 'history'])
+  const owner = rpcRecord(p.owner, ['runtimeId', 'ownerInstanceId']), source = rpcRecord(p.subject, ['runtimeId', 'agentSessionId']), coverage = rpcRecord(p.coverage, ['scope', 'history', 'audience'])
+  const recipientOnly = coverage.audience === 'recipient'
   if (owner.runtimeId !== input.expectedRuntimeId || p.direction !== input.direction || source.runtimeId !== input.subject.runtimeId || source.agentSessionId !== input.subject.agentSessionId ||
+    (coverage.audience !== undefined && (!recipientOnly || input.direction !== 'incoming')) ||
     coverage.scope !== 'selected-owner' || coverage.history !== 'recorded-takeovers' || !Array.isArray(p.records) || p.records.length > (input.limit ?? 50)) invalid('The Takeover page belongs to another original owner or source.', 'CONTROL_PROTOCOL_ERROR')
   let previous = ''
   const records = (p.records as unknown[]).map(value => {
     const row = rpcRecord(value, ['requestId', 'agent', 'takeover', 'phase', 'issue']), agent = rpcRecord(row.agent, ['hostId', 'runtimeId', 'agentSessionId', 'run'])
-    const requestId = rpcString(row.requestId, 'Original Takeover operation'), takeover = parseAgentTakeoverProvenance(row.takeover)
+    const requestId = rpcString(row.requestId, 'Original Takeover operation'), takeover = parseTakeoverRelation(row.takeover, recipientOnly)
     if (requestId <= previous || !['prepared', 'active', 'retired', 'unconfirmed'].includes(String(row.phase)) || row.issue !== null && typeof row.issue !== 'string' ||
       (input.direction === 'outgoing' ? takeover.source.runtimeId !== input.subject.runtimeId || takeover.source.agentSessionId !== input.subject.agentSessionId : agent.runtimeId !== input.subject.runtimeId || agent.agentSessionId !== input.subject.agentSessionId) || takeover.destination.owner.runtimeId !== input.expectedRuntimeId) invalid('The Takeover record changed its original source or order.', 'CONTROL_PROTOCOL_ERROR')
     previous = requestId
@@ -106,7 +114,7 @@ export function parseAgentTakeoverPage(value: unknown, input: AgentTakeoverQuery
       takeover, phase: row.phase as AgentTakeoverRecord['phase'], issue: row.issue as string | null }
   })
   return { owner: { runtimeId: input.expectedRuntimeId, ownerInstanceId: rpcString(owner.ownerInstanceId, 'Original Takeover owner instance') }, direction: input.direction, subject: input.subject,
-    records, nextCursor: p.nextCursor === null ? null : rpcString(p.nextCursor, 'Original Takeover cursor'), coverage: { scope: 'selected-owner', history: 'recorded-takeovers' } }
+    records, nextCursor: p.nextCursor === null ? null : rpcString(p.nextCursor, 'Original Takeover cursor'), coverage: { scope: 'selected-owner', history: 'recorded-takeovers', ...(recipientOnly ? { audience: 'recipient' } : {}) } }
 }
 
 /** Verify the selected original organization against exact execution identity, never Host aliases or cwd. */

@@ -4600,9 +4600,17 @@ export class AgentMuxRpcService {
       case 'agent.takeover.ls': {
         if (this.ports.callOriginalCore) { result = await this.ports.callOriginalCore('local', method, params, context); break }
         const input = parseAgentTakeoverQuery(p)
-        if (caller || !context.principal || !['user', 'device'].includes(context.principal.kind)) throw new AgentMuxError('Original Takeover relation reading requires the person or device.', 'CONTROL_PERMISSION_DENIED')
-        const local = await this.hosted('runtime.owner.identity', { expectedRuntimeId: input.expectedRuntimeId }, context), owner = (await local.owner.call('runtime.owner.identity', {}, context)).owner
-        if (owner.runtimeId !== input.expectedRuntimeId) throw new AgentMuxError('This is another original Takeover admission Core.', 'RUNTIME_OWNER_MISMATCH')
+        if (caller) {
+          if (input.direction !== 'incoming' || input.subject.agentSessionId !== caller.agentSessionId || input.subject.runtimeId !== (await caller.client.agentCreationAuthority()).runtimeId) {
+            throw new AgentMuxError('The authenticated Agent can only read original Takeovers addressed to its exact Session and Runtime.', 'CONTROL_PERMISSION_DENIED')
+          }
+        } else if (!context.principal || !['user', 'device'].includes(context.principal.kind)) {
+          throw new AgentMuxError('Original Takeover relation reading requires its authenticated recipient, person or device.', 'CONTROL_PERMISSION_DENIED')
+        }
+        const local = await this.ports.hostedRuntime?.()
+        if (!local) throw new AgentMuxError('The original Takeover admission owner is unavailable.', 'CONTROL_UNAVAILABLE')
+        if (context.runtimeFence) local.assertFence(context.runtimeFence)
+        const owner = (await local.call('runtime.owner.identity', { expectedRuntimeId: input.expectedRuntimeId }, context)).owner
         const scope = JSON.stringify([input.expectedRuntimeId, input.direction, input.subject.runtimeId, input.subject.agentSessionId])
         let after = ''
         if (input.cursor) {
@@ -4634,10 +4642,17 @@ export class AgentMuxRpcService {
               if (metadata.creation.initialPrompt === 'unknown' || metadata.creation.initialPrompt === 'unconfirmed' || metadata.creation.persistence === 'unconfirmed') record.issue = [record.issue, 'The original creation or first input acknowledgement is unconfirmed. Inspect its exact operation without replaying.'].filter(Boolean).join('\n')
             }
           } catch (cause) { record.issue = [record.issue, cause instanceof Error ? cause.message : String(cause)].filter(Boolean).join('\n') }
+          if (caller) {
+            // Relation access does not include the source's private locator or raw diagnostics.
+            const { nativeSource: _source, executorId: _executor, organizationIssue: _issue, ...relation } = record.takeover.source
+            record.takeover = { ...record.takeover, source: relation }
+            if (record.issue) record.issue = 'The original admission owner has an unconfirmed observation. Check the same Takeover operation.'
+          }
           records.push(record)
         }
         const page: AgentTakeoverPage = { owner: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, direction: input.direction, subject: input.subject, records,
-          nextCursor: selected.hasMore && records.length ? Buffer.from(JSON.stringify({ scope, after: records.at(-1)!.requestId })).toString('base64url') : null, coverage: { scope: 'selected-owner', history: 'recorded-takeovers' } }
+          nextCursor: selected.hasMore && records.length ? Buffer.from(JSON.stringify({ scope, after: records.at(-1)!.requestId })).toString('base64url') : null,
+          coverage: { scope: 'selected-owner', history: 'recorded-takeovers', ...(caller ? { audience: 'recipient' } : {}) } }
         result = parseAgentTakeoverPage(page, input); break
       }
       case 'agent.spawn.ls': {
