@@ -37,6 +37,7 @@ const session: SessionSnapshot = { id: 'reading-run', kind: 'terminal', provider
   control: { kind: 'terminal', hostId: 'local', runId: 'reading-run', run: { runId: 'reading-run' } } }
 let root: Root, container: HTMLDivElement, configuration: AppConfig
 let receive: (event: RuntimeEvent) => void
+let refreshObservation: (() => Promise<void>) | null = null
 function attachment(seed: string, tail = '', throughByte = fence, resizes: AgentMuxTerminalResize[] = []): SessionAttachResult {
   const bytes = encoder.encode(tail), latestOutputBytes = throughByte + bytes.length
   return { attachmentId: 'reading-attachment', session: { ...session, latestOutputBytes },
@@ -83,6 +84,7 @@ async function ready(value: SessionAttachResult, readingPlacement?: TerminalRead
     sessions: api.sessions, services: createRunServiceProjection(), refresh: async () => value.session
   } } : { linkOrigin: origin }
   await act(async () => root.render(createElement(TerminalView, { session: value.session,
+    onObservationRefresh: refresh => { refreshObservation = refresh },
     interactiveResize: false, visible: true, autoFocus: false, themeId: configuration.appearance.terminalTheme, ...sourceProps })))
   if (readingPlacement) await act(async () => await vi.waitFor(() =>
     expect(rendererPerformance.snapshot().terminals.find(value => value.runId === session.id)).toMatchObject({ liveReady: true })))
@@ -270,6 +272,47 @@ it.each([false, true])('cold rebuild after an early reveal respects new reading 
   expect(replacement.getSelection()).toBe(interacted ? '' : 'ROW300')
 })
 
+it.each(['history', 'latest'] as const)('observation refresh respects a newer choice of %s while the reply is pending', async intent => {
+  const initial = attachment(history)
+  const terminal = await ready(initial)
+  await act(() => terminal.scrollToLine(300))
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(initial.session)
+  let release!: (value: SessionAttachResult) => void
+  const reply = new Promise<SessionAttachResult>(resolve => { release = resolve })
+  const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockReturnValue(reply)
+  await act(async () => {
+    const pending = refreshObservation!()
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, initial.attachmentId, fence))
+    terminal.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: intent === 'history' ? -80 : 80 }))
+    terminal.scrollToLine(intent === 'history' ? 150 : terminal.buffer.normal.baseY)
+    terminal.select(0, 150, 6)
+    release(attachment(history, '\r\nLIVE'))
+    await pending
+  })
+  const buffer = terminal.buffer.normal
+  expect(buffer.getLine(buffer.length - 1)?.translateToString(true)).toBe('LIVE')
+  expect(buffer.viewportY).toBe(intent === 'history' ? 150 : buffer.baseY)
+  expect(terminal.getSelection()).toBe('ROW150')
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+it('observation refresh follows the original cells across a width change', async () => {
+  const rows = Array.from({ length: 600 }, (_, index) => ('ROW' + index).padEnd(60, '-')).join('\r\n')
+  const initial = attachment(rows)
+  const terminal = await ready(initial)
+  await act(() => { terminal.scrollToLine(150); terminal.select(0, 150, 6) })
+  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(initial.session)
+  vi.spyOn(api.sessions, 'refreshAttachment').mockResolvedValue(attachment(rows, '', fence, [
+    { throughByte: fence, resizeRevision: 4, size: { cols: 40, rows: 24 } }
+  ]))
+  await act(async () => { await refreshObservation!() })
+  expect(terminal.cols).toBe(40)
+  const buffer = terminal.buffer.normal
+  expect(buffer.getLine(buffer.viewportY)?.translateToString(true)).toMatch(/^ROW150-/)
+  expect(terminal.getSelection()).toBe('ROW150')
+  expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
 it.each(['reading', 'latest'] as const)('live reconnect keeps the original %s intent and real selection without reimporting its seed', async intent => {
   const terminal = await ready(attachment(history))
   await act(async () => {
@@ -399,6 +442,26 @@ it('restores the persisted original viewport after the Renderer forgets its Regi
   expect(write).toHaveBeenLastCalledWith(origin.regionId, null)
 })
 
+
+it('keeps an unreadable saved position until the user chooses to follow the latest output', async () => {
+  pruneTerminalRegionReading(new Set())
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockRejectedValue(new Error('Reading storage unavailable'))
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockResolvedValue()
+  const terminal = await ready(attachment(history))
+  expect(container.textContent).toContain('Original terminal reading position unavailable')
+  await checkpointTerminalViewReadings()
+  expect(write).not.toHaveBeenCalled()
+  await act(() => {
+    terminal.element!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 }))
+    terminal.scrollToBottom()
+  })
+  expect(container.textContent).not.toContain('Original terminal reading position unavailable')
+  await checkpointTerminalViewReadings()
+  await checkpointTerminalViewReadings()
+  expect(write).toHaveBeenCalledExactlyOnceWith(origin.regionId, null)
+  await act(() => terminal.input('approved-input', true))
+  expect(vi.mocked(api.sessions.write).mock.calls[0]?.slice(0, 3)).toEqual([session.control, 'approved-input', 'user'])
+})
 
 it('keeps the old reading preference and live input when its durable checkpoint is unavailable', async () => {
   const position = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
