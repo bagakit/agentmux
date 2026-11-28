@@ -1063,18 +1063,41 @@ export async function installApplication(appPath, { intent = installIntent, home
       const quitOutcome = previouslyInstalled && running.length > 0
         ? await quit(destination, previousScope.admissions, semanticHost)
         : { wasRunning: false, pids: [], admissions: previousScope.admissions }
+
+      async function preCutoverFailure(error, stage, restoreDirectory) {
+        const ui = { status: 'not-started', error: error.message, failure: { stage, reason: error.message } }
+        let recoveryStage = 'restore-original-app-directory'
+        try {
+          if (restoreDirectory) {
+            await restoreDirectory()
+            recoveryStage = 'confirm-original-ui-runtime'
+            if (uiRuntime) await confirmUiRuntime(uiRuntime)
+          }
+          if (quitOutcome.wasRunning) {
+            recoveryStage = 'relaunch-original-app'
+            await launch(destination)
+            recoveryStage = 'observe-original-workbench'
+            await awaitUiActivation(destination, before, uiRuntime)
+            ui.status = 'restored'
+          }
+        } catch (recoveryError) {
+          ui.status = 'unknown'
+          ui.recoveryFailure = { stage: recoveryStage, reason: recoveryError.message }
+        }
+        return Object.assign(error, { transaction: { intent, ui, native } })
+      }
+
+      let stage = 'prepare-semantic-host-reload'
       try {
         if (!semanticHost && previouslyInstalled) {
           semanticHost = await prepareSemanticHostReload(currentPath, next)
         }
+        stage = 'stop-semantic-host'
         await stopSemanticHostForInstall(semanticHost)
+        stage = 'confirm-ui-runtime'
         if (uiRuntime) await confirmUiRuntime(uiRuntime)
       } catch (error) {
-        if (quitOutcome.wasRunning) {
-          await launch(destination)
-          await awaitUiActivation(destination, before, uiRuntime)
-        }
-        throw Object.assign(error, { transaction: { intent, ui: { status: quitOutcome.wasRunning ? 'restored' : 'not-started', error: error.message }, native } })
+        throw await preCutoverFailure(error, stage)
       }
       // A pending action in the old GUI could have started a Runtime after the
       // first absent-listener observation. Recheck that same owner after GUI exit.
@@ -1088,12 +1111,7 @@ export async function installApplication(appPath, { intent = installIntent, home
           }
         }
         catch (error) {
-          if (quitOutcome.wasRunning) {
-            await launch(destination)
-            await awaitUiActivation(destination, before, uiRuntime)
-            error.transaction = { intent, ui: { status: 'restored', error: error.message }, native }
-          }
-          throw error
+          throw await preCutoverFailure(error, checkFullRuntime ? 'recheck-runtime-upgrade' : 'recheck-ui-runtime')
         }
       }
       if (running.length === 0 && (await processIdsForApplication(destination)).length > 0) {
@@ -1121,15 +1139,7 @@ export async function installApplication(appPath, { intent = installIntent, home
         // The old installation must remain the active one if the final cutover fails. Restore it
         // from Trash before surfacing the failure; user data is never part of this rollback.
         if (previousInstall && await pathExists(previousInstall)) {
-          await rename(previousInstall, destination).catch((restoreError) => {
-            throw new AggregateError([error, restoreError], 'Could not install candidate or restore the previous application')
-          })
-          if (uiRuntime) await confirmUiRuntime(uiRuntime)
-          if (quitOutcome.wasRunning) {
-            await launch(destination)
-            await awaitUiActivation(destination, before, uiRuntime)
-            error.transaction = { intent, ui: { status: 'restored', error: error.message }, native }
-          }
+          throw await preCutoverFailure(error, 'install-candidate-app', () => rename(previousInstall, destination))
         }
         throw error
       }

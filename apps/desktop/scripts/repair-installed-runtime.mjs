@@ -11,6 +11,10 @@ import { canonicalInstallPath, knownApplicationPaths } from './package-identity.
 import { installApplication } from './package-macos.mjs'
 
 const receiptSchema = 'agentmux.cold-runtime-repair.v1'
+const recoveryContext = {
+  'relaunch-original-app': 'Reopening the original App could not be confirmed.',
+  'observe-original-workbench': 'The reopened workbench could not be verified.'
+}
 
 async function operationPath(reviewFile, operationId) {
   assert(typeof operationId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/u.test(operationId),
@@ -188,12 +192,20 @@ export async function repairInstalledRuntime(reviewFile, operationId, {
       transaction = error?.transaction
     }
   }
+  const recoveryFailure = transaction?.ui?.recoveryFailure
+  let issue = failure?.message
+  if (recoveryFailure) {
+    const context = recoveryContext[recoveryFailure.stage] ?? 'Recovery of the original App could not be confirmed.'
+    issue = [issue, context, recoveryFailure.reason].filter(Boolean).join(' ')
+  }
   const result = {
     operationId, reviewDigest: original.reviewDigest, status: 'settled',
     native: transaction?.native ?? { status: 'unknown' },
     ui: { status: transaction?.ui?.status ?? 'unknown',
-      ...(typeof transaction?.ui?.reason === 'string' ? { reason: transaction.ui.reason } : {}) },
-    ...(failure ? { issue: failure.message } : {})
+      ...(typeof transaction?.ui?.reason === 'string' ? { reason: transaction.ui.reason } : {}),
+      ...(transaction?.ui?.failure ? { failure: transaction.ui.failure } : {}),
+      ...(recoveryFailure ? { recoveryFailure } : {}) },
+    ...(issue !== undefined ? { issue } : {})
   }
   let receipt
   try {
