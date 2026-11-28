@@ -147,7 +147,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     onRefreshObservation={onRefreshObservation} refreshing={refreshing}
     nativeSourceDetails={nativeSource.details} nativeSourceCheck={nativeSource.checkAction}
     extensions={{ context: contextual?.tools, controls: currentConversationActions, forkAction,
-      workspace: entries.some(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind)) ? entries
+      workface: entries.some(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind)) ? entries
         .filter(entry => ['layout', 'swaps', 'promote', 'window'].includes(entry.kind))
         .map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index}
           Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label}

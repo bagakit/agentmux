@@ -2,16 +2,14 @@ import { autoUpdate } from '@floating-ui/dom'
 import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
+import { WorkbenchMenuHeading } from './WorkbenchMenuHeading'
 import '../styles/derive-panel.css'
 
 export const DERIVE_OFFICIAL_ICONS = { 'take-over': 'action.take-over', fork: 'action.fork-conversation', 'pass-on-experience': 'action.pass-on-experience' } as const
 export const deriveTriggerProps = { 'data-derive-trigger': '', 'aria-keyshortcuts': 'ArrowRight' } as const
 
 export function DeriveHeading() {
-  return <div className="derive-panel__heading">
-    <span>Derive</span>
-    <SemanticIcon name="object.derived-actions" size={14} aria-hidden="true" />
-  </div>
+  return <WorkbenchMenuHeading label="Derive" icon="object.derived-actions" />
 }
 
 export type DerivePanelEntry = { id: string; label: string; control: ReactNode; preview(): ReactNode }

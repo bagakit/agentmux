@@ -11,6 +11,7 @@ import type { RegionExecutionHost } from '../lib/region-execution-host'
 import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel, type DerivePanelEntry } from './DerivePanel'
 import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
+import { WorkbenchMenuHeading } from './WorkbenchMenuHeading'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
 const Customize = semanticIconComponent('object.settings')
@@ -35,7 +36,7 @@ export type AgentMenuExtensions = {
   controls?: CurrentForkMenuAction | null | undefined
   /** Renders a user's fork-based action through the same Fork controller and receipt. */
   forkAction?: ((action: AgentDerivedAction) => CurrentForkMenuAction | null) | undefined
-  workspace?: ReactNode
+  workface?: ReactNode
   connections?: ReactNode
   maintenance?: ReactNode
 }
@@ -175,7 +176,7 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
 }) {
   const Menu = useContext(WorkbenchMenuScope)
   const canControl = !readOnly && sessionKind === 'agent'
-  const lifecycle = canControl && (onRestart || onStop) || onCloseWorkface
+  const lifecycle = canControl && (onRestart || onStop)
   const refresh = onRefreshObservation ? <Menu.Item className="tab-context-menu__item" disabled={refreshing} onSelect={onRefreshObservation}>
     <Refresh size={14} /><span>{refreshing ? 'Refreshing observation…' : 'Refresh observation'}</span>
   </Menu.Item> : null
@@ -214,18 +215,16 @@ export function AgentMenuContent({ name, executorLabel, sessionId, sessionKind =
     </Menu.Group>
     {sessionKind === 'agent' ? <AgentMenuDerive canControl={canControl} deriveControl={deriveControl} onTakeOver={onTakeOver} onLearn={onLearn}
       onDerived={onDerived} onCustomize={onCustomize} controls={extensions.controls} forkAction={extensions.forkAction} /> : null}
-    {lifecycle ? <>
-      <Menu.Separator className="tab-context-menu__separator" />
-      <Menu.Group aria-label="Session lifecycle">
-        {canControl && onRestart ? <Menu.Item className="tab-context-menu__item" onSelect={onRestart}><Restart size={14} /><span>Restart Session…</span></Menu.Item> : null}
-        {canControl && onStop ? <Menu.Item className="tab-context-menu__item" onSelect={onStop}><Stop size={14} /><span>Stop Agent</span></Menu.Item> : null}
-        {onCloseWorkface ? <Menu.Item className="tab-context-menu__item" onSelect={onCloseWorkface}><Close size={14} /><span>Close workface…</span></Menu.Item> : null}
-      </Menu.Group>
-    </> : null}
-    {extensions.workspace ? <>
-      <Menu.Separator className="tab-context-menu__separator" />
-      <Menu.Group aria-label="Workspace">{extensions.workspace}</Menu.Group>
-    </> : null}
+    {lifecycle ? <Menu.Group aria-label="Session lifecycle">
+      <WorkbenchMenuHeading label="Session" icon="object.session" />
+      {onRestart ? <Menu.Item className="tab-context-menu__item" onSelect={onRestart}><Restart size={14} /><span>Restart Session…</span></Menu.Item> : null}
+      {onStop ? <Menu.Item className="tab-context-menu__item" onSelect={onStop}><Stop size={14} /><span>Stop Agent</span></Menu.Item> : null}
+    </Menu.Group> : null}
+    {extensions.workface || onCloseWorkface ? <Menu.Group aria-label="Workface">
+      <WorkbenchMenuHeading label="Workface" icon="object.workface" />
+      {extensions.workface}
+      {onCloseWorkface ? <Menu.Item className="tab-context-menu__item" onSelect={onCloseWorkface}><Close size={14} /><span>Close workface…</span></Menu.Item> : null}
+    </Menu.Group> : null}
     {extensions.connections || maintenance ? <>
       <Menu.Separator className="tab-context-menu__separator" />
       {extensions.connections ? <WorkbenchMenuSubmenu label="Connections" icon={<Connections size={14} />}

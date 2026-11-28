@@ -239,7 +239,7 @@ function LocalFocusContextMenu({ open, context, children, onOpenChange, onRename
               } catch (error) { useAppStore.getState().reportError(error) }
             } : undefined}
             extensions={{ controls: forkAt.actionAt(forkOrigin, undefined, null, openFork),
-              forkAction: action => forkAt.actionAt(forkOrigin, { id: action.id, label: action.label, instruction: action.instruction }, null, openFork), workspace: location ? <FocusAgentWorkspaceMenu target={context} references={location.references} issue={location.issue} /> : null,
+              forkAction: action => forkAt.actionAt(forkOrigin, { id: action.id, label: action.label, instruction: action.instruction }, null, openFork), workface: location ? <FocusAgentWorkspaceMenu target={context} references={location.references} issue={location.issue} /> : null,
               connections: connector.group ? <RegionMenuEntryView entry={{ kind: 'connector-group', group: connector.group }} index={0} nested
                 Item={ContextMenu.Item} Group={ContextMenu.Group} Label={ContextMenu.Label} Separator={ContextMenu.Separator}
                 Sub={ContextMenu.Sub} SubTrigger={ContextMenu.SubTrigger} SubContent={ContextMenu.SubContent} Portal={ContextMenu.Portal} /> : null,
@@ -289,7 +289,7 @@ function SourceFocusContextMenu({ context, children, open, onOpenChange, onRenam
           onRefreshObservation={access.refresh}
           refreshPlacement="primary"
           onCloseWorkface={access.close ? () => { actionOwnsFocus.current = true; access.close?.() } : undefined}
-          extensions={{ workspace: <ContextMenu.Item className="tab-context-menu__item" onSelect={() => access.open()}>View in Space</ContextMenu.Item>,
+          extensions={{ workface: <ContextMenu.Item className="tab-context-menu__item" onSelect={() => access.open()}>View in Space</ContextMenu.Item>,
             identityActions: <>{access.rename && access.nameRevision !== undefined ? <ContextMenu.Item className="tab-context-menu__item" onSelect={() => { actionOwnsFocus.current = true; onRename() }}><ThemeActionEditIcon size={14} /><span>Rename Agent</span></ContextMenu.Item> : null}
               {pinKeys?.[0] && pinGroup ? <FocusAgentPinItem group={pinGroup} pinKeys={pinKeys} onUnpin={onUnpin} /> : null}</>,
             observation: access.observation !== 'current' || access.issue ? <ContextMenu.Label className="agent-region-menu__notice">
