@@ -60,6 +60,7 @@
 .conversation-receipt-mark:focus-visible, .conversation-receipt-panel__original:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .conversation-receipt-mark[data-failed], .conversation-receipt-panel__state[data-failed] { color: var(--red-text); }
 .conversation-receipt-panel__state { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--text); font-size: var(--fs-meta); }
+.conversation-receipt-panel__hint { margin: 0; color: var(--text-2); font-size: var(--fs-meta); }
 .conversation-receipt-panel__facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px var(--sp-3); margin: 0; font-size: var(--fs-meta); line-height: 1.45; }
 .conversation-receipt-panel__facts dt { color: var(--text-3); }
 .conversation-receipt-panel__facts dd { margin: 0; color: var(--text-2); font-variant-numeric: tabular-nums; }

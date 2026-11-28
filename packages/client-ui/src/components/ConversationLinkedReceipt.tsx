@@ -56,7 +56,7 @@ export function ConversationLinkedReceipt({ mark, clock, hide, reveal, revealRec
     setPage('original')
     onOpenChange?.(true)
   }
-  const title = mark.label + ' · 原提交 ' + clock
+  const title = [mark.label, mark.hint, '原提交 ' + clock].filter(Boolean).join(' · ')
   return <><button ref={trigger} type="button" {...conversationReceiptMarkAttributes(mark, title)} hidden={!visible} aria-haspopup="dialog"
     aria-expanded={Boolean(page)} aria-controls={page ? id : undefined} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onClick={() => page ? close() : setPage('status')}>
@@ -65,6 +65,7 @@ export function ConversationLinkedReceipt({ mark, clock, hide, reveal, revealRec
     <ConversationDetailPopover anchor={trigger.current} avoidOverlapWith={trigger.current.closest<HTMLElement>('[data-message-id]')}
       id={id} title={page === 'status' ? '投递状态' : page === 'record' ? '记录详情' : '原提交'} onClose={close}
       heading={page === 'status' ? <span className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.label}</span> : undefined}>
+      {page === 'status' && mark.hint ? <p className="conversation-receipt-panel__hint">{mark.hint}</p> : null}
       {page === 'status' && <div className="conversation-receipt-panel__footer">
         <dl className="conversation-receipt-panel__facts"><dt>原发送时间</dt><dd>{clock}</dd></dl>
         <button type="button" className="conversation-receipt-panel__original" onClick={showRecordLink ? () => setPage('record') : readOriginal}>

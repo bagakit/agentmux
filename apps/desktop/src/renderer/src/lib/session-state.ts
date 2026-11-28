@@ -321,7 +321,7 @@ function gapObservationDetail(o: AgentMuxAttachmentGapObservation): string {
 export function runtimeDiagnosticNotice(
   state: Pick<SessionProjectionState, 'sessions'> & Partial<Pick<SessionProjectionState, 'pendingAgentLaunches'>>,
   event: RuntimeEvent
-): { message: string; summary: string; subject?: SessionControl; cause?: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED'; runtimeOperation?: RuntimeOperationNotice; kind?: 'process-degraded' } | null {
+): { message: string; summary: string; subject?: SessionControl; cause?: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED'; runtimeOperation?: RuntimeOperationNotice } | null {
   const core = event.event
   if (core.type !== 'agent-error') return null
   // The exact pending Region displays this ongoing Core wait and settles it on creation.
@@ -365,9 +365,7 @@ export function runtimeDiagnosticNotice(
       ? `Last confirmed Agent state: ${confirmed.status.state}; Run state: ${confirmed.processState}.`
       : `Last confirmed Run state: ${confirmed.processState}.`
     : 'The affected current Session could not be confirmed.'
-  const fileReferencesSent = core.code === 'AGENT_PROMPT_IMAGES_SENT_AS_FILES'
-  const recovery = fileReferencesSent ? 'The original input receipt records this delivery.'
-    : core.code === 'OUTPUT_GAP'
+  const recovery = core.code === 'OUTPUT_GAP'
     ? 'Refresh the terminal observation to check available output. This does not establish complete history or confirm input delivery.'
     : 'Check the terminal and error details before choosing a recovery action.'
   const gap = core.code === 'OUTPUT_GAP' ? core.evidence.outputGap : undefined
@@ -381,7 +379,7 @@ export function runtimeDiagnosticNotice(
   return {
     message: `${summary}\n\nDiagnostic:\nSource: ${core.evidence.source}. ${mode}${observation}\n${recovery}` +
       (core.failure ? `\n\nOriginal failure:\n${JSON.stringify(core.failure, null, 2)}` : ''),
-    ...(fileReferencesSent ? { kind: 'process-degraded' as const, summary: core.message } : { summary }),
+    summary,
     ...(core.lifecycle && core.agentSessionId ? { runtimeOperation: { hostId: event.hostId, agentSessionId: core.agentSessionId,
       lifecycle: core.lifecycle, observedAt: core.evidence.observedAt } } : {}),
     ...(confirmed ? { subject: confirmed.control } : {}),

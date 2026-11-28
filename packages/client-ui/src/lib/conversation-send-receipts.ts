@@ -24,8 +24,9 @@ export function conversationSendReceiptState(record: ConversationSourceRecord, n
   const failedRecord = item?.status === 'failed' || refused
   const accepted = originalInputAcceptance(item?.inputSubmission, nativeAccepted)
   const confirmed = accepted !== undefined && !refused
-  const pending = !confirmed && !failedRecord && status === 'waiting' && item?.inputSubmission?.observation === 'owned'
-  return { confirmed, attention: failedRecord || !confirmed, pending }
+  const pending = !confirmed && !failedRecord && status === 'waiting' && item?.inputSubmission?.observation === 'owned' &&
+    item.inputSubmission.unavailableImage === undefined
+  return { confirmed, attention: failedRecord || !confirmed || item?.inputSubmission?.imageDelivery === 'file-references', pending }
 }
 
 /** Defaults only. Original disclosure intent, focus, selection and actual visibility

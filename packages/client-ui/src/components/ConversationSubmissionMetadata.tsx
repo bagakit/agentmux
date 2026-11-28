@@ -24,13 +24,26 @@ const inputAttention: Record<AgentInputSubmissionObservation['status'], string |
   waiting: '等待 Agent', stopped: '已停止等待', 'terminal-confirmed': 'Agent 接收待核实',
   admitted: null, 'launch-carried': 'Agent 接收待核实', 'not-applied': '未送达 Agent', unknown: '送达待核实'
 }
+const sentAsReferences = '已按文件引用发送'
+const terminalReferences = '已按文件引用送入终端 · Agent 接收待核实'
+const unavailableImageLabel = (index: number) => `第 ${index} 张图片不可用`
+const replaceImageHint = '可从发送队列移回草稿后替换'
 
 function inputMark(item: AgentTimelineItem, confirmed: boolean, sending = false): ConversationReceiptMark {
   if (item.externalInput?.state === 'refused') return { icon: 'status.failed', label: '未提交 Agent · 请求被拒绝', brief: '未提交', failed: true }
   if (item.inputSubmission?.status === 'not-applied') return { icon: 'status.failed', label: inputStatus['not-applied'], brief: '未送达', failed: true }
+  if (confirmed && item.status !== 'failed' && item.inputSubmission?.imageDelivery === 'file-references') {
+    return { icon: 'conversation.delivery-admitted', label: sentAsReferences, brief: '文件引用' }
+  }
   if (confirmed) return { icon: 'conversation.delivery-admitted', label: inputStatus.admitted,
     ...(item.status === 'failed' ? { label: inputStatus.admitted + ' · 原提交记录失败', brief: '记录失败' } : {}) }
   if (item.status === 'failed') return { icon: 'status.failed', label: '原提交记录失败', brief: '记录失败', failed: true }
+  if (item.inputSubmission?.unavailableImage !== undefined) return {
+    icon: 'status.failed', label: unavailableImageLabel(item.inputSubmission.unavailableImage), hint: replaceImageHint, brief: '需换图', failed: true
+  }
+  if (item.inputSubmission?.imageDelivery === 'file-references') return {
+    icon: 'conversation.delivery-unconfirmed', label: terminalReferences, brief: '文件引用', unconfirmed: true
+  }
   if (item.inputSubmission?.observation === 'rejoin-needed') return { icon: 'conversation.delivery-unconfirmed', label: '原输入观察需要重新接入', brief: '待核实', unconfirmed: true }
   switch (item.inputSubmission?.status) {
     case 'waiting': return sending ? { icon: 'conversation.delivery-sending', label: '发送中 · 等待 Agent 接收', sending: true } : { icon: 'conversation.delivery-waiting', label: '等待 Agent 接收' }
@@ -134,6 +147,8 @@ export function ConversationSubmissionSummary({ record, renderClock, showTime = 
   if (attentionOnly) {
     const attention = refused ? item.externalInput?.code === 'INGRESS_ACTOR_NOT_AUTHORIZED' ? '未提交 · 成员未获输入权限'
       : item.externalInput?.code === 'INGRESS_INPUT_OUTSIDE_SCOPE' ? '未提交 · 不在触发范围' : '请求被拒绝'
+      : item.inputSubmission?.imageDelivery === 'file-references' ? item.inputSubmission.status === 'admitted' ? sentAsReferences : terminalReferences
+      : item.inputSubmission?.unavailableImage !== undefined ? unavailableImageLabel(item.inputSubmission.unavailableImage)
       : item.inputSubmission ? inputAttention[item.inputSubmission.status] : item.inputRef ? '接收待核实' : null
     return attention || item.status === 'failed' ? <span className="conversation-submission-summary" role="status" data-status={item.status}
       data-input-status={item.inputSubmission?.status} title="原输入状态；在消息详情中查看完整记录与回执">{activity}{item.status === 'failed' ? <span>原记录失败{attention ? ' · ' : ''}</span> : null}{attention}</span> : null
@@ -175,6 +190,9 @@ export function ConversationSubmissionFacts({ record }: { record: ConversationSo
         ? '在当前 Agent 的 Connections 打开此群的 Member access，核对准确成员权限。查看或修改权限不会重发这条旧消息。'
         : '在当前 Agent 的 Connections 打开此群，查看原收件回执与共享范围。查看不会重新提交这条消息。'}</dd></> : null}</> : null}
     {item.inputSubmission ? <><dt>处理状态</dt><dd><code>{item.inputSubmission.status}</code> · {inputStatus[item.inputSubmission.status]}</dd>
+      {item.inputSubmission.imageDelivery === 'file-references' ? <><dt>图片送达</dt><dd>{
+        item.inputSubmission.status === 'admitted' ? sentAsReferences : terminalReferences}</dd></> : null}
+      {item.inputSubmission.unavailableImage !== undefined ? <><dt>图片送达</dt><dd>{unavailableImageLabel(item.inputSubmission.unavailableImage)} · {replaceImageHint}</dd></> : null}
       <dt>输入观察</dt><dd>{item.inputSubmission.observation === 'rejoin-needed' ? '需重新接入原输入观察' : item.inputSubmission.observation === 'owned' ? '原 Core 正在观察' : '原输入回执已记录'}</dd></> : null}
     <dt>时间口径</dt><dd>{item.inputRef ? '原提交记录时间，不是原生接纳或执行完成时间。' : '原记录时间，不是已提交、原生接纳或执行完成时间。'}</dd>
   </dl>
