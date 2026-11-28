@@ -8,7 +8,7 @@ import { rpcRecord } from './rpc-data.js'
 import { mintObjectId } from './object-id.js'
 import { parseAgentConfigurationSet, parseAgentConfigurationReceipt, type AgentConfigurationSet, type AgentConfigurationReceipt } from './agent-configuration.js'
 import { parsePostureSet, parsePostureSetResult, type PostureSet, type PostureReceipt } from './agent-posture.js'
-import { parseTerminalControl, parseTerminalControlResult, terminalInputDescriptor, type TerminalControlRequest, type TerminalControlReceipt } from './terminal-control.js'
+import { parseTerminalControl, parseTerminalControlReceipt, parseTerminalControlResult, terminalInputDescriptor, type TerminalControlInspect, type TerminalControlRequest, type TerminalControlReceipt } from './terminal-control.js'
 import type { RunControlActor } from './run-control-context.js'
 import type { AgentMuxCreationRuntime } from './terminal-creation-retirement.js'
 
@@ -129,23 +129,62 @@ export class RunControlOperations {
     if (receipt.phase !== 'dispatching' || digest(receipt.actor) !== digest(actor)) throw conflict()
     const record: Record = { schemaVersion: 1, request, requestDigest: digest({ request, actor }), receipt }
     record.receipt = { ...record.receipt, ...update, phase: 'settled', diskDurability: 'unconfirmed' } as ControlReceipt
-    // Retain the observed ACK even if admission to the receipt writer fails.
-    // The durable dispatch claim already prevents any later reinput.
-    this.observed.set(request.operationId, structuredClone(record))
+    return await this.saveSettlement(record) as ReceiptFor<R>
+  }
+
+  async inspectTerminal(query: TerminalControlInspect, observeInput: (runId: string, original: {
+    ownerInstanceId: string; operationId: string; expectedByte: number
+  }) => Promise<{ startByte: number; endByte: number } | null>, signal?: AbortSignal): Promise<TerminalControlReceipt | null> {
+    const record = await this.readRecord(query.operationId)
+    if (!record) return null
+    if (!('action' in record.request) || record.request.target.run.runId !== query.run.runId ||
+      query.runtimeId !== undefined && record.request.target.runtimeId !== query.runtimeId) {
+      throw new AgentMuxError('The original operation belongs to another raw target or action.', 'RUN_CONTROL_OPERATION_CONFLICT')
+    }
+    const current = record.receipt as TerminalControlReceipt
+    if (record.request.action !== 'terminal-input' || current.outcome !== 'unknown' || !current.nativeOperationId) return current
+    const { issue: _previousIssue, ...held } = current
     try {
-      await this.locked(request.operationId, async () => {
+      const range = await observeInput(current.target.run.runId, {
+        ownerInstanceId: current.ownerInstanceId, operationId: current.nativeOperationId, expectedByte: record.request.expectedByte
+      })
+      if (!range) return current
+      const receipt = parseTerminalControlReceipt({
+        ...held, phase: 'settled', outcome: 'applied', diskDurability: 'unconfirmed',
+        acknowledgement: { kind: 'input', runId: current.target.run.runId, appliedByteRange: range, acceptedThroughByte: range.endByte }
+      })
+      return await this.saveSettlement({ ...record, receipt }) as TerminalControlReceipt
+    } catch (error) {
+      signal?.throwIfAborted()
+      const detail = 'Original Native input receipt could not be confirmed: ' + String(error)
+      return { ...current, issue: current.issue ? current.issue + ' ' + detail : detail }
+    }
+  }
+
+  private async saveSettlement(record: Record): Promise<ControlReceipt> {
+    const id = record.request.operationId
+    const previous = this.observed.get(id)
+    // A late lost-ACK error cannot displace an exact Native observation.
+    if (!previous || previous.receipt.outcome === 'unknown') this.observed.set(id, record)
+    try {
+      const saved = await this.locked(id, async () => {
         // A missing or replaced disk member is not permission to reconstruct or
         // overwrite it. Keep only the obtained ACK in this original live owner.
-        const prior = await this.readRecord(request.operationId, false, true)
-        if (!prior || prior.requestDigest !== record.requestDigest || prior.receipt.phase !== 'dispatching' ||
-          prior.receipt.nativeOperationId !== dispatched.nativeOperationId || digest(prior.receipt.runtime) !== digest(dispatched.runtime)) throw conflict()
-        const durable = { ...record, receipt: { ...record.receipt, diskDurability: 'confirmed' as const } }
-        await this.save(durable); record.receipt = durable.receipt; this.observed.delete(request.operationId)
+        const prior = await this.readRecord(id, false, true)
+        if (!prior || prior.requestDigest !== record.requestDigest || prior.receipt.phase === 'prepared' ||
+          prior.receipt.nativeOperationId !== record.receipt.nativeOperationId || digest(prior.receipt.runtime) !== digest(record.receipt.runtime)) throw conflict()
+        const observed = this.observed.get(id) ?? record
+        const durable = prior.receipt.outcome === 'unknown' ? { ...observed, receipt: { ...observed.receipt } } : prior
+        if (durable !== prior) await this.save(durable)
+        return { observed, receipt: durable.receipt }
       })
+      if (this.observed.get(id) === saved.observed) this.observed.delete(id)
+      return structuredClone(this.observed.get(id)?.receipt ?? saved.receipt)
     } catch (error) {
-      record.receipt.issue = 'The original native receipt was observed; receipt persistence or writer release reported an error. ' + String(error)
-      this.observed.set(request.operationId, structuredClone(record))
+      if (this.observed.get(id) === record) {
+        record.receipt.issue = 'The original native receipt was observed; receipt persistence or writer release reported an error. ' + String(error)
+      }
+      return structuredClone(this.observed.get(id)?.receipt ?? record.receipt)
     }
-    return structuredClone(record.receipt) as ReceiptFor<R>
   }
 }

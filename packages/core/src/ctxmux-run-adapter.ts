@@ -1847,6 +1847,22 @@ export class CtxmuxRunAdapter {
     }
   }
 
+  async observeInputReceipt(runId: string, operation: Omit<CtxmuxAdapterInputOperation, 'data'>, signal?: AbortSignal): Promise<{
+    startByte: number; endByte: number
+  } | null> {
+    // Inspect only the existing socket. This operation does not activate Native.
+    const client = this.client ?? new CtxmuxClient({ socketPath: this.socketPath })
+    try {
+      const outcome = await client.observeInputReceipt({
+        daemonInstance: operation.ownerInstanceId,
+        operationKey: operation.operationId,
+        runId,
+        expectedByte: operation.expectedByte
+      }, signal ? { signal } : {})
+      return outcome.state === 'applied' ? { startByte: outcome.range.start_byte, endByte: outcome.range.end_byte } : null
+    } catch (error) { throw translateCtxmuxError(error) }
+  }
+
   async resize(runId: string, cols: number, rows: number): Promise<{ run: CtxmuxAdapterRun; cols: number; rows: number }> {
     try {
       const accepted = await this.requireClient().resize(runId, { cols, rows })

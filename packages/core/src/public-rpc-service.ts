@@ -4377,7 +4377,7 @@ export class AgentMuxRpcService {
           const value = scope.client.forwardRpc || this.ports.callOriginalCore
             ? parseTerminalControlInspection(this.ports.callOriginalCore ? await this.ports.callOriginalCore(hostId, 'terminal.operation.inspect', original, await this.inputForwardContext(context))
               : await scope.client.forwardRpc!('terminal.operation.inspect', original, await this.inputForwardContext(context)), original)
-            : scope.client.inspectTerminalControl ? await scope.client.inspectTerminalControl(original)
+            : scope.client.inspectTerminalControl ? await scope.client.inspectTerminalControl(original, context.signal)
               : (() => { throw new AgentMuxError('The original Terminal receipt owner is unavailable.', 'CONTROL_UNAVAILABLE') })()
           result = parseTerminalControlInspection({ ...value, hostId, operation: value.operation ? { ...value.operation, target: { ...value.operation.target, hostId } } : null }, query)
         } else {

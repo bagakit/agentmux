@@ -6143,13 +6143,12 @@ export class AgentMuxClient {
     } catch (error) { diagnostic.settle(false); throw error }
   }
 
-  async inspectTerminalControl(value: TerminalControlInspect): Promise<{ hostId: string; run: AgentMuxRunRef; operationId: string; operation: TerminalControlReceipt | null }> {
+  async inspectTerminalControl(value: TerminalControlInspect, signal?: AbortSignal): Promise<{ hostId: string; run: AgentMuxRunRef; operationId: string; operation: TerminalControlReceipt | null }> {
     const input = parseTerminalControlInspect(value)
     if (input.hostId !== 'local') throw new AgentMuxError('Inspect the exact original Terminal Core.', 'INVALID_CONTROL_REQUEST')
-    const held = await this.runControlOperations().inspect(input.operationId)
-    if (held && (held.action === 'agent-posture' || held.action === 'agent-configuration' || held.target.run.runId !== input.run.runId || input.runtimeId !== undefined && held.target.runtimeId !== input.runtimeId))
-      throw new AgentMuxError('The original operation belongs to another raw target or action.', 'RUN_CONTROL_OPERATION_CONFLICT')
-    return { hostId: 'local', run: { ...input.run }, operationId: input.operationId, operation: held as TerminalControlReceipt | null }
+    const operation = await this.runControlOperations().inspectTerminal(input,
+      (runId, original) => this.kernel.observeInputReceipt(runId, original, signal), signal)
+    return { hostId: 'local', run: { ...input.run }, operationId: input.operationId, operation }
   }
 
   async controlTerminal(value: TerminalControlRequest, context: RunControlContext): Promise<TerminalControlReceipt> {
