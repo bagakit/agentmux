@@ -72,6 +72,8 @@ type AgentMuxMessageReading = {
   reminder?: { raw: string; text: string }
   /** Complete input-leading declarations, preserved as original source spans. */
   declaredContexts?: readonly { raw: string; inputContext?: BrowserInputContext }[]
+  /** The opening line of a text-only declaration when there is no independent message. */
+  declarationHeadline?: string
   /** Parsed text declaration only; never an authenticated author or input grant. */
   declaredChannel?: AgentMuxChannelDeclaration
   /** Declared history only. The original Host owns its range and input authority. */
@@ -205,6 +207,7 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
   const opening = '<amux>'
   if (!text.startsWith(opening)) return null
   const declaredContexts: { raw: string; inputContext?: BrowserInputContext }[] = []
+  let headline: string | undefined
   let start = 0, previousEnd = 0
   while (text.startsWith(opening, start)) {
     const message = parseMessageFrame(text.slice(start))
@@ -241,7 +244,13 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
         const note = (children[2]?.textContent ?? '').slice(1, -1)
         if (composeOutboundMessage({ amux: formatAmuxTriggerNote(trigger.kind, note) }) !== raw) return null
         declaredTrigger = trigger.kind
-      } else if (children.some(node => node.nodeType !== 3)) return null
+      } else {
+        if (children.some(node => node.nodeType !== 3)) return null
+        if (!headline) {
+          const line = /^([^\r\n]{1,120})([^\r\n])?/u.exec(root.textContent?.trimStart() ?? '')
+          if (line) headline = line[1]!.trimEnd() + (line[2] ? '…' : '')
+        }
+      }
     } catch {
       return null
     }
@@ -255,7 +264,9 @@ function parseDeclaredContexts(text: string): AgentMuxMessagePrefix | null {
       previousEnd = end
       start = next
     } else {
-      return { kind: 'content', sourceLabel: '', declaredAgentSessionId: null, declaredContexts, body: text.slice(end) }
+      const body = text.slice(end)
+      return { kind: 'content', sourceLabel: '', declaredAgentSessionId: null, declaredContexts, body,
+        ...(headline && !body.trim() ? { declarationHeadline: headline } : {}) }
     }
   }
   return null

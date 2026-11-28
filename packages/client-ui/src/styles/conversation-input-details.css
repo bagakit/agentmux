@@ -45,7 +45,9 @@
 .conversation-detail-popover__content { min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .conversation-detail-popover .conversation-input-details__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .conversation-detail-popover__content pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
-.conversation-declaration__toggle { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); cursor: pointer; }
+.conversation-declaration__toggle { display: inline-flex; align-items: center; gap: 4px; max-inline-size: 100%; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); cursor: pointer; text-align: start; }
+.conversation-declaration__toggle > svg { flex: none; }
+.conversation-declaration__label { display: -webkit-box; min-inline-size: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .conversation-declaration__toggle:is(:hover, [aria-expanded=true]) { background: var(--wash-2); color: var(--text); }
 .conversation-declaration__icon[aria-expanded='true'] { background: var(--wash-2); color: var(--text); }
 .conversation-declaration__toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }

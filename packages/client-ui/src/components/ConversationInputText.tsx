@@ -83,7 +83,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
         {reading}
       </ConversationProtocolCard> : reading}
     {contexts}
-    {declarations && !declarationsInHeader ? <ConversationDeclarations contexts={declarations} inline /> : null}
+    {declarations && !declarationsInHeader ? <ConversationDeclarations contexts={declarations} inline headline={prefix?.declarationHeadline} /> : null}
     {prefix?.declaredChannelQuote ? <ConversationChannelQuote quote={prefix.declaredChannelQuote.quote} raw={prefix.declaredChannelQuote.raw} /> : null}
   </>
 }

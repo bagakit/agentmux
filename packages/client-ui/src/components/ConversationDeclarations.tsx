@@ -11,8 +11,8 @@ export function messageDeclarations(prefix: AgentMuxMessagePrefix | null | undef
     !prefix.declaredChannelQuote && !prefix.sourceLabel && prefix.declaredContexts?.length ? prefix.declaredContexts : undefined
 }
 
-export function ConversationDeclarations({ contexts, inline = false }: { contexts: Contexts; inline?: boolean }) {
-  return <ConversationProtocolButton identity={contexts} inline={inline}>
+export function ConversationDeclarations({ contexts, inline = false, headline }: { contexts: Contexts; inline?: boolean; headline?: string | undefined }) {
+  return <ConversationProtocolButton identity={contexts} inline={inline} {...(headline ? { label: headline } : {})}>
     <div className="conversation-declarations"><p>{contexts.length === 1 ? '随消息附带的说明' : '随消息附带的 ' + contexts.length + ' 段说明'}</p>
       {contexts.map((context, index) => <details key={index} className="log-turn__declared-context conversation-protocol-disclosure">
         <summary><SemanticIcon name="navigation.disclosure" size={12} className="conversation-protocol-disclosure__chevron" aria-hidden="true" />
@@ -31,7 +31,7 @@ export function ConversationProtocolButton({ identity, inline = false, label = i
     <button type="button" className={inline ? 'conversation-declaration__toggle' : 'log-turn__action conversation-declaration__icon'}
       title={label} aria-label={label} aria-haspopup="dialog" aria-expanded={Boolean(anchor)} aria-controls={anchor ? id : undefined}
       onClick={event => setOpened(anchor ? null : { identity, button: event.currentTarget })}>
-      <SemanticIcon name="object.amux-protocols" size={14} aria-hidden="true" />{inline ? label : null}
+      <SemanticIcon name="object.amux-protocols" size={14} aria-hidden="true" />{inline ? <span className="conversation-declaration__label">{label}</span> : null}
     </button>
     {anchor ? <ConversationDetailPopover anchor={anchor} avoidOverlapWith={anchor.closest<HTMLElement>('[data-message-id], [data-conversation-event-kind]')} attachToOwner={attachToEvent} id={id} title={title} onClose={() => setOpened(null)}>
       {children}
