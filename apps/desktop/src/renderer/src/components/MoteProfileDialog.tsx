@@ -36,6 +36,7 @@ export function MoteProfileDialog({ scope, reference, onOpenPath, onClose, retur
   onClose(): void; returnFocus(): HTMLElement | null
 }) {
   const ownerDocument = useWorkbenchDocument(), content = useRef<HTMLDivElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const key = 'mote-profile:' + JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id, scope.rootPath])
   const retained = useLauncherState(state => state.drafts[key]?.moteProfile)
   const persistenceIssue = useLauncherState(state => state.persistenceIssue)
@@ -97,10 +98,14 @@ export function MoteProfileDialog({ scope, reference, onOpenPath, onClose, retur
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}>
     <Dialog.Overlay className="dialog-scrim mote-behavior-overlay" />
     <Dialog.Content ref={content} className="dialog-surface mote-profile-dialog" aria-busy={busy}
-      onOpenAutoFocus={event => { event.preventDefault(); content.current?.querySelector<HTMLInputElement>('input')?.focus() }}
+      onOpenAutoFocus={event => {
+        event.preventDefault()
+        const firstAvailable = content.current?.querySelector<HTMLInputElement>('input:not(:disabled)') ?? heading.current
+        firstAvailable?.focus({ preventScroll: true })
+      }}
       onCloseAutoFocus={event => { event.preventDefault(); const node = returnFocus(), active = ownerDocument.activeElement
         if (node?.isConnected && (active === ownerDocument.body || !active?.isConnected || content.current?.contains(active))) node.focus({ preventScroll: true }) }}>
-      <header className="mote-behavior-header"><div><Dialog.Title>Edit profile</Dialog.Title><Dialog.Description>Introduce your Mote and what you’ll work on together.</Dialog.Description></div></header>
+      <header className="mote-behavior-header"><div><Dialog.Title ref={heading} tabIndex={-1}>Edit profile</Dialog.Title><Dialog.Description>Introduce your Mote and what you’ll work on together.</Dialog.Description></div></header>
       <form onSubmit={event => { event.preventDefault(); void save() }}>
         <div className="mote-profile-dialog__body">
           <label>Name<TextInput aria-label="Mote name" value={draft?.name ?? ''} disabled={!draft} maxLength={SCRATCH_TOPIC_TITLE_MAX_LENGTH}

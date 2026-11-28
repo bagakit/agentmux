@@ -18,6 +18,9 @@
     "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mote-settings-disclosure": "apps/desktop/test/mote-quick-mode.test.tsx",
+    "mote-profile-entry": "apps/desktop/test/mote-profile-entry.test.tsx",
+    "mote-profile-cost": "apps/desktop/test/mote-details-cost.test.tsx",
+    "mote-settings-feedback": "apps/desktop/test/mote-initialization.test.tsx",
     "mote-settings-renderer": "apps/desktop/scripts/verify-mote-initialization-renderer.mjs",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
     "mesh-connection-graph": "apps/desktop/test/mesh-topology.test.tsx",
@@ -90,6 +93,8 @@
     "performance": [
       "local-render-work",
       "mote-settings-disclosure",
+      "mote-profile-cost",
+      "mote-profile-entry",
       "focus-consumer-cost",
       "focus-fork-receipt",
       "focus-ticket-reading",
@@ -140,6 +145,8 @@
       "focus-ticket-reading",
       "mote-quick-settings",
       "mote-settings-renderer",
+      "mote-profile-entry",
+      "mote-settings-feedback",
       "mesh-device-entry",
       "mesh-connection-graph",
       "mesh-settings-recovery",
@@ -196,5 +203,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "7dee51e8b17f4ee0c6e8ee3b7458e63e72c70bb04603fc681303038de647b0a7"
+  "revision": "9662c97107b86355890933bbbc8926265894138d1ecd5cc3ab18f780967e9fa4"
 }

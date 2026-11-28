@@ -36,5 +36,5 @@ export function moteHeartbeatPresentation(reading: MotePresenceReading | undefin
   if (reason === 'input-unconfirmed') return { state: 'attention', label: 'Check delivery', detail: 'A heartbeat may have been delivered. Check the original input before resuming.' }
   if (reason === 'persistence-unconfirmed') return { state: 'attention', label: 'Care needs checking', detail: 'Saving the original arrangement is unconfirmed. Inspect it before continuing.' }
   if (reason === 'timing-unrepresentable') return { state: 'attention', label: 'Care needs checking', detail: 'The original schedule cannot determine its next opportunity. Review its timing.' }
-  return { state: 'unknown', label: 'Pause needs checking', detail: 'This heartbeat is paused. Its original reason and pause time were not recorded; review the original arrangement.' }
+  return { state: 'unknown', label: 'Pause needs checking', detail: 'Its original reason and pause time were not recorded. Review the original arrangement.' }
 }

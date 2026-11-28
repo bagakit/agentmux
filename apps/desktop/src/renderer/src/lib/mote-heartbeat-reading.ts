@@ -115,7 +115,9 @@ function createReader(key: string, target: MotePreferencesTarget, initialScope: 
       if (!disposed && cut === generation && !document.hidden) {
         const unavailable = Boolean(sourceChanged || saved.issue || !saved.maintenance || saved.maintenance.status === 'unconfirmed' || !moteHeartbeatReadingMatchesSource(saved))
         if (full) { needsSource = unavailable; nextSourceRead = Date.now() + retryDelay; retryDelay = unavailable ? Math.min(30000, retryDelay * 2) : 5000 }
-        if (sourceChanged) { needsSource = true; requested = true }
+        // A lightweight difference warrants a full read. If the full read still
+        // disagrees with inspect, let the existing source retry timer reconcile it.
+        if (sourceChanged && !full) { needsSource = true; requested = true }
         publish({ saved: unavailable && state.saved ? state.saved : saved, loading: false, deliveryCue: updateDeliveryCue(saved, unavailable),
           unavailable, issue: sourceChanged ? 'The original arrangement changed. Reading this Mote’s current heartbeat.' : saved.issue ?? saved.maintenance?.issue ?? null })
         readReports()

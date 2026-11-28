@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps } from 'react'
+import { Fragment, useMemo, useState, type ComponentProps, type ReactNode, type MouseEvent } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { MoteExecutorPriority } from '@agentmux/client-ui/components/MoteExecutorPriority'
 import { moteExecutorPriority } from '@agentmux/core/mote-preferences'
@@ -30,14 +30,31 @@ type PriorityProps = ComponentProps<typeof MoteExecutorPriority> & { startExpand
 export function MoteExecutorSettings({ startExpanded, ...props }: PriorityProps) {
   const order = moteExecutorPriority(props.defaults)
   const names = order.map(id => props.choices.find(option => option.id === id)?.name ?? id)
-  const [open, setOpen] = useState(startExpanded)
-  return <details className="mote-settings__priority" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="mote-settings__row">
+  const [initiallyOpen] = useState(startExpanded)
+  const revealFirstExecutor = ({ currentTarget }: MouseEvent<HTMLElement>) => {
+    const disclosure = currentTarget.closest('details')
+    const body = currentTarget.closest<HTMLElement>('.mote-quick-mode-dialog__body')
+    if (!disclosure || disclosure.open || !body) return
+
+    const scrollTop = body.scrollTop
+    // Native summary activation happens after the click handler, for pointer and keyboard alike.
+    body.ownerDocument.defaultView?.requestAnimationFrame(() => {
+      if (!disclosure.isConnected || !disclosure.open || body.scrollTop !== scrollTop) return
+      const first = disclosure.querySelector('.mote-executor-priority li:first-child')
+        ?? disclosure.querySelector('.mote-executor-priority .selection-field')
+        ?? disclosure.querySelector('.mote-executor-priority p')
+      if (!first) return
+      const clipped = first.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom
+      if (clipped > 0) body.scrollTop = scrollTop + Math.ceil(clipped)
+    })
+  }
+  return <details className="mote-settings__priority" open={initiallyOpen}>
+    <summary className="mote-settings__row" onClick={revealFirstExecutor}>
       <Agent size={15} aria-hidden /><span>Executor priority</span>
       <span className="mote-settings__value" title={names.join(' → ')}>
         {names[0] ?? 'Choose an Executor'}{names.length > 1 ? ' +' + (names.length - 1) : ''}
       </span>
-      <Disclosure size={14} aria-hidden />
+      <Disclosure className="mote-settings__disclosure-icon" size={14} aria-hidden />
     </summary>
     <MoteExecutorPriority {...props} />
   </details>
@@ -49,15 +66,19 @@ const files = [
   { label: 'Settings file', path: MOTE_QUICK_MODE_PATH, Icon: File },
 ]
 
-export function MoteSettingsFiles({ onOpen }: { onOpen(path: string): void }) {
+export function MoteSettingsFiles({ onOpen, issueFile, feedback }: {
+  onOpen(path: string): void; issueFile?: string | undefined; feedback?: ReactNode
+}) {
   return <section aria-label="Mote files">
     <h3 className="mote-settings__heading">Open in editor</h3>
     <div className="mote-settings__group">
-      {files.map(({ label, path, Icon }) => <button key={path} type="button" className="mote-settings__row"
-        onClick={() => onOpen(path)}>
-        <Icon size={15} aria-hidden /><span>{label}</span>
-        <span className="mote-settings__value">{path}</span><Next size={14} aria-hidden />
-      </button>)}
+      {files.map(({ label, path, Icon }) => <Fragment key={path}>
+        <button type="button" className="mote-settings__row" onClick={() => onOpen(path)}>
+          <Icon size={15} aria-hidden /><span>{label}</span>
+          <span className="mote-settings__value">{path}</span><Next size={14} aria-hidden />
+        </button>
+        {issueFile === path ? feedback : null}
+      </Fragment>)}
     </div>
   </section>
 }

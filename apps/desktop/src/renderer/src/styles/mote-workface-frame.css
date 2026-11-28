@@ -48,8 +48,16 @@
 .mote-details__profile-facts :is(dt, dd) { margin: 0; min-width: 0; font-size: var(--fs-meta); line-height: 1.6; }
 .mote-details__profile-facts dt { color: var(--text-3); }
 .mote-details__profile-facts dd { color: var(--text-2); text-align: end; overflow-wrap: anywhere; }
-.mote-details__edit-profile { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 0; border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
-.mote-details__edit-profile:hover { color: var(--text); }
+.mote-details__identity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mote-details__identity-actions > button, .mote-behavior-summary__edit {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 7px;
+  border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer;
+}
+.mote-details__identity-actions > [data-mote-settings-entry] {
+  background: var(--surface-2); border-color: var(--line-soft); color: var(--text); font-weight: 550;
+}
+.mote-details__identity-actions > button:hover, .mote-behavior-summary__edit:hover { background: var(--surface-3); color: var(--text); }
 .mote-details__recent { padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .mote-details__identity { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; text-align: start; }
 .mote-details__identity > div { min-width: 0; width: 100%; }
@@ -195,8 +203,6 @@
 .mote-profile__preferences > summary::-webkit-details-marker { display: none; }
 .mote-profile__preferences[open] > summary svg { transform: rotate(180deg); }
 
-.mote-profile__about .mote-quick-mode { border-top: 0; padding-top: 0; }
-.mote-profile__about .mote-quick-mode__row { font-size: var(--fs-meta); }
 .mote-details__ideas { width: 100%; max-width: 1120px; margin-inline: auto; }
 .mote-ideas__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 11px; }
 .mote-ideas__heading h3 { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 600; }
@@ -232,7 +238,7 @@
 .mote-ideas__source code { display: block; margin-block: 10px; overflow-wrap: anywhere; }
 .mote-details__ideas[data-reading="false"] .mote-details__preview { display: none; }
 .mote-details__ideas[data-reading="true"] .mote-ideas__library { display: none; }
-.mote-details :is(.mote-details__edit-profile, .mote-details__note, .mote-details__introduction > button, .mote-upcoming__item, .mote-profile__preferences > summary, .mote-ideas__back, .mote-ideas__source > summary):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.mote-details :is(.mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-details__note, .mote-details__introduction > button, .mote-upcoming__item, .mote-profile__preferences > summary, .mote-ideas__back, .mote-ideas__source > summary):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 @container mote-details (min-width: 640px) {
   .mote-ideas__browser { grid-template-columns: clamp(220px, 32%, 320px) minmax(0, 1fr); align-items: start; gap: 24px; }
   .mote-details__ideas[data-reading] :is(.mote-ideas__library, .mote-details__preview) { display: block; }
@@ -240,11 +246,10 @@
   .mote-ideas__welcome { display: flex; min-height: 200px; border: 1px dashed var(--line-soft); border-radius: var(--radius); }
 }
 @media (pointer: coarse) {
-  .mote-details__navigation-bar > .surface-mode-switch button, .mote-details__edit-profile, .mote-details__note, .mote-ideas__back, .mote-profile__preferences > summary { min-height: 44px; }
+  .mote-details__navigation-bar > .surface-mode-switch button, .mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-details__note, .mote-ideas__back, .mote-profile__preferences > summary { min-height: 44px; }
   .mote-details__avatar, .mote-details__name .icon-button { min-width: 44px; min-height: 44px; }
 }
 .mote-behavior-action { min-width: 32px; min-height: 32px; flex-shrink: 0; }
-.mote-behavior-summary .mote-behavior-action { width: 32px; height: 32px; }
 .mote-behavior-tooltip { position: fixed; z-index: var(--layer-tooltip); max-width: 208px; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text); box-shadow: var(--elev-3), var(--hl-strong); font-size: var(--fs-meta); pointer-events: none; overflow-wrap: anywhere; }
 .mote-behavior-dialog { position: fixed; z-index: var(--layer-dialog); top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; display: flex; flex-direction: column; overflow: hidden; container-type: inline-size; }
 .mote-behavior-header { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; padding: 24px 24px 18px; }
