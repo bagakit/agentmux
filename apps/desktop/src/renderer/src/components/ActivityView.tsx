@@ -1,3 +1,4 @@
+import { ConversationReferenceAction, ConversationSideReference, useReferenceReveal } from './ConversationSideReference'
 import { ConversationLandmarkScope } from './ConversationLandmarks'
 import { MoteActivityConversation } from './MoteActivityConversation'
 import { CapturedProcessRecord } from '@agentmux/client-ui/components/CapturedProcessRecord'
@@ -186,7 +187,7 @@ export function ActivityView({
   readingNotice,
   compactUnavailable,
   readingAction,
-  revealRequest,
+  revealRequest: externalReveal,
   capability,
   displayState,
   activitySemantic,
@@ -358,6 +359,9 @@ export function ActivityView({
   const capturedItems = readingWindow.captured
   const items = capturedItems ?? []
   const readingEnabled = conversationReading?.enabled !== false
+  const referenceScope = JSON.stringify([executionHostId, sessionId, conversationReading?.identity])
+  const referenceNavigation = useReferenceReveal(feedEl, readingEnabled && documentVisible, referenceScope, externalReveal)
+  const revealRequest = externalReveal ?? referenceNavigation.request
   const readingVisible = readingEnabled && documentVisible && conversationReading?.consumer?.visible !== false &&
     conversationReading?.consumer?.activityShown !== false
   const readingActive = readingVisible && conversationReading?.enabled === true
@@ -943,7 +947,7 @@ export function ActivityView({
     return () => cancelAnimationFrame(frame)
   }, [revealRequest, feedEl, originalConversationRecords, nativeHistoryPage, readingEnabled, executionHostId,
     Boolean(conversationReading), conversationReading?.consumer?.activityShown,
-    readingWindow.snapshot, readingWindow.loading, readingWindow.held, readingWindow.error])
+    readingWindow.snapshot, readingWindow.settledReads, readingWindow.loading, readingWindow.held, readingWindow.error])
 
   // Segment elements keyed by segment key, so a resolved event index can find its host row and the
   // observer can watch each one.
@@ -1213,8 +1217,22 @@ export function ActivityView({
     return moteConversation ? <>{readingAction && !moteMainService ? <div className="activity-feed__session-actions" aria-label="原 Agent 会话操作" data-original-session-actions><span>原 Agent 会话</span>{readingAction}</div> : null}{moteInitialReading && !moteMainService ? <div className="activity-feed__reading-header" data-mote-initial-reading data-initial-reading={initialReading || undefined}>{emptyReadStatus}</div> : null}<details className="mote-conversation__reading-tools"><summary>{moteMainService ? '详情与原会话' : '阅读与来源'}</summary>{header}</details></> : header
   }
 
+  const messageRecordActions: NonNullable<ComponentProps<typeof ConversationView>['renderRecordActions']> = (reference, active, hostId, record) => <>
+    {renderRecordActions?.(reference, active, hostId)}
+    <ConversationReferenceAction reference={reference} record={record} routeHostId={hostId} describeSpeaker={describeSpeaker} />
+  </>
   const renderSurface = (content: (findTrigger: ReactNode) => JSX.Element): JSX.Element => {
-    return <ConversationLandmarkScope><ReadingFind className="activity-feed-frame"
+    return <ConversationLandmarkScope><ConversationSideReference source={referenceScope}
+      active={readingEnabled && documentVisible} onReveal={conversationReading ? referenceNavigation.reveal : revealLoadedRecord}
+      readHistoryResource={readHistoryResource} readPastedImage={readPastedImage} workspaceRoot={workspaceRoot} homeDir={homeDir}
+      preserveReading={() => {
+        const anchor = feedEl && captureReadingAnchor(feedEl)
+        return () => {
+          if (!feedEl || !anchor) return
+          anchorRef.current = restoreConversationAnchor(feedEl, anchor)
+          markProgrammaticReadingScroll(feedEl)
+        }
+      }}><ReadingFind
     active={readingEnabled} source={JSON.stringify([executionHostId, sessionId, conversationReading?.identity])}
     label="loaded conversation" bodySelector=".log-turn__body, .log-row__prose, .conversation-tool-trace__payload, .wf-native-process__body, .log-diff__body" scrollSelector=".activity-feed"
     onOpen={() => {
@@ -1222,7 +1240,7 @@ export function ActivityView({
       if (feedEl) anchorRef.current = captureReadingAnchor(feedEl)
     }}>
     {findTrigger => <>{content(findTrigger)}{readingOverlay}</>}
-  </ReadingFind></ConversationLandmarkScope>
+  </ReadingFind></ConversationSideReference></ConversationLandmarkScope>
   }
 
   // Native reading and the original Mote dialogue/dispatches are independent
@@ -1297,7 +1315,7 @@ export function ActivityView({
           item={entry.item}
           {...capturedPresentation}
           {...(entry.record ? { record: entry.record } : {})}
-          messageActions={<>{entry.record && conversationItemRef(entry.record) && renderRecordActions?.(conversationItemRef(entry.record)!, readingEnabled, executionHostId)}{entry.item.kind === 'assistant_message' && entry.item.agentSessionId === sessionId &&
+          messageActions={<>{entry.record && conversationItemRef(entry.record) && messageRecordActions(conversationItemRef(entry.record)!, readingEnabled, executionHostId, entry.record)}{entry.item.kind === 'assistant_message' && entry.item.agentSessionId === sessionId &&
             !entry.item.authorAgentSessionId && entry.item.authorHuman !== true && entry.item.authorExternal === undefined && entry.item.source !== 'user'
             ? renderMessageActions?.({ kind: 'captured', agentSessionId: sessionId, recordId: entry.item.id }) : null}</>}
           conversationSessionId={sessionId}
@@ -1391,7 +1409,7 @@ export function ActivityView({
         {...(onQuestionReply ? { onQuestionReply } : {})}
         {...(onQuestionDraftChange ? { onQuestionDraftChange } : {})}
         active={readingVisible}
-        {...(renderRecordActions ? { renderRecordActions } : {})}
+        renderRecordActions={messageRecordActions}
         {...(renderMessageActions ? { renderMessageActions } : {})}
         renderProcess={props => <ConversationProcessObservation process={props} scope={processScope}
           selected={pinnedProcess} onSelect={setPinnedProcess} onLocate={revealLoadedRecord} active={readingEnabled && documentVisible} />}

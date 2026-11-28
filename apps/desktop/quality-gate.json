@@ -47,7 +47,8 @@
     "signing-settings-consumer": "apps/desktop/test/agent-signing-recovery-settings.test.tsx",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "native-mesh-space-workface": "apps/desktop/test/mesh-native-space-ui.test.tsx",
-    "revision-explanation-reading": "apps/desktop/test/goal-supervisor-rail.test.tsx"
+    "revision-explanation-reading": "apps/desktop/test/goal-supervisor-rail.test.tsx",
+    "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs"
   },
   "coverage": {
     "performance": [
@@ -70,7 +71,8 @@
       "conversation-side-question",
       "conversation-side-question-storage",
       "signing-settings-consumer",
-      "native-mesh-space-directory"
+      "native-mesh-space-directory",
+      "conversation-side-reference"
     ],
     "fluency": [
       "conversation-frames",
@@ -106,7 +108,8 @@
       "conversation-side-question-preload",
       "signing-settings-consumer",
       "native-mesh-space-workface",
-      "revision-explanation-reading"
+      "revision-explanation-reading",
+      "conversation-side-reference"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -117,5 +120,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "c18b9d508675e7402afdf22520ac14bfe5b92d78c17944b51ab3ad6f5ea9397a"
+  "revision": "171c8e4efc0a3f292c6bd1c530470adafa5ddab54b4915d6061b36cfc4afaa08"
 }

@@ -88,7 +88,7 @@ type Props = ReadingProps & {
   locateRequest?: ConversationLocateRequest | null
   recordBoundary?: ConversationRecordBoundary
   renderProcess?: ConversationProcessRenderer
-  renderRecordActions?: (reference: ConversationItemRef, active: boolean, routeHostId?: string) => ReactNode
+  renderRecordActions?: (reference: ConversationItemRef, active: boolean, routeHostId: string | undefined, record: ConversationRecord) => ReactNode
   renderMessageActions?: (source: ConversationReplySource) => ReactNode
   /** Hosts may retain an existing annotation/disclosure identity without replacing presentation. */
   messageIdForRecord?: (item: AgentSessionHistoryItem) => string
@@ -379,7 +379,7 @@ export const ConversationView = memo(function ConversationView({
           {...(describeSpeaker ? { describeSpeaker } : {})}
           {...(item.startedAt === undefined ? {} : { createdAt: item.startedAt })}
           {...(user && onContinue ? { onContinue: () => onContinue(buildNativeContinuationPrompt(page, item)) } : {})}
-          messageActions={<>{itemRef && renderRecordActions?.(itemRef, reading.active !== false, record.executionHostId)}{item.kind === 'assistant-message' && renderMessageActions?.({ kind: 'native', agentSessionId: sessionId,
+          messageActions={<>{itemRef && renderRecordActions?.(itemRef, reading.active !== false, record.executionHostId, record)}{item.kind === 'assistant-message' && renderMessageActions?.({ kind: 'native', agentSessionId: sessionId,
               providerId: page.source.providerId, nativeSessionId: page.source.nativeSessionId, recordId: item.id })}</>}
           {...reading} />
       return <div key={recordId} data-conversation-layout-key={record.presentationKey ?? record.id} className="conversation-native-thread__record" data-native-source={JSON.stringify([page.source.providerId, page.source.nativeSessionId])} data-native-record-id={item.id}>
