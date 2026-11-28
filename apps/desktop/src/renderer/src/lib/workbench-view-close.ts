@@ -34,6 +34,8 @@ export type WorkbenchViewClosePlan = {
     owner: WorkbenchViewCloseSurfaceOwner
     /** Every resource this Region's removal waits on: its own, plus the Agent a Browser binds. */
     resourceKeys: ReadonlyArray<WorkbenchViewCloseResource['key']>
+    /** The planner confirmed another View keeps this Session after the close. */
+    sessionRetainedElsewhere?: boolean
   }>
   resources: readonly WorkbenchViewCloseResource[]
   reservedSessionIds: readonly string[]
@@ -138,8 +140,11 @@ export function planWorkbenchViewClose(input: {
     if (!isSessionSurface(surface)) {
       return { owner: surfaceOwner(surface, sessions), resourceKeys: [] }
     }
-    if (surface.phase !== 'attached' || attachedOutsideView.has(surface.sessionId)) {
+    if (surface.phase !== 'attached') {
       return { owner: surfaceOwner(surface, sessions), resourceKeys: [] }
+    }
+    if (attachedOutsideView.has(surface.sessionId)) {
+      return { owner: surfaceOwner(surface, sessions), resourceKeys: [], sessionRetainedElsewhere: true }
     }
     const key = stopResource(sessions.get(surface.sessionId), surface.kind)
     return { owner: surfaceOwner(surface, sessions, true), resourceKeys: key ? [key] : [] }
@@ -383,10 +388,11 @@ export function sessionsShownOutsideClosingViews(input: {
 }): Set<string> {
   const shown = new Set<string>()
   for (const tab of Object.values(input.tabs)) {
+    if (tab.source) continue // The original Source owns these Views independently.
     for (const surface of workbenchSurfaces(tab)) {
       if (input.isClosing(tab, surface.regionId)) continue
       if (isSessionSurface(surface)) {
-        if (surface.phase === 'attached') shown.add(surface.sessionId)
+        if (surface.phase === 'attached' && !surface.source) shown.add(surface.sessionId)
         continue
       }
       if (surface.kind !== 'browser') continue

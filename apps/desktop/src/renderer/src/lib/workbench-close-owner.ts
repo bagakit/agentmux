@@ -110,8 +110,13 @@ export function captureWorkbenchClose(state: State, input: SpaceClosePrepare): S
         witness: fileWitness(state, surface, witnesses), regionIds })
     }
   }
-  return { ...plan, surfaces: plan.surfaces.map(s => ({ owner: { ...s.owner }, resourceKeys: [...s.resourceKeys], witness: surfaceWitness(state, plan, s.owner, witnesses), ...binding(state, plan, s.owner),
-    blocker: s.owner.kind === 'file' && draftBusy(state, plan.tabId, s.owner.regionId) ? 'draft-busy' : (s.owner.kind === 'agent' || s.owner.kind === 'terminal') && s.owner.phase === 'attached' && s.owner.runId === null && plan.closesView && (s.owner.kind === 'terminal' || !input.keepAgentSessions) ? 'session-unconfirmed' : null })),
+  return { ...plan, surfaces: plan.surfaces.map(({ owner, resourceKeys, sessionRetainedElsewhere }) => {
+    const requiresRun = plan.closesView && !sessionRetainedElsewhere &&
+      (owner.kind === 'terminal' || owner.kind === 'agent' && !input.keepAgentSessions)
+    return { owner: { ...owner }, resourceKeys: [...resourceKeys], witness: surfaceWitness(state, plan, owner, witnesses), ...binding(state, plan, owner),
+      blocker: owner.kind === 'file' && draftBusy(state, plan.tabId, owner.regionId) ? 'draft-busy'
+        : requiresRun && owner.phase === 'attached' && owner.runId === null ? 'session-unconfirmed' : null }
+  }),
     resources: structuredClone([...plan.resources]), reservedSessionIds: [...plan.reservedSessionIds], drafts, otherOccurrences: Object.entries(state.layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.flatMap(g => g.tabOrder.includes(plan.tabId) && (displayWorkspaceId !== plan.workspaceId || g.id !== plan.tabGroupId) ? [{ displayWorkspaceId, groupId: g.id }] : [])) }
 }
 function plannerProjection(record: SpaceCloseReceipt): WorkbenchViewClosePlan {
@@ -160,6 +165,9 @@ export function reconcileWorkbenchClose(state: State, record: SpaceCloseReceipt)
   const eligible = approved.surfaces.filter(s => {
     const frozen = record.plan.projection.surfaces.find(p => p.owner.regionId === s.owner.regionId)!, now = current?.surfaces.find(p => p.owner.regionId === s.owner.regionId)
     if (!now || frozen.blocker === 'draft-busy' || frozen.blocker === 'session-unconfirmed' && frozen.bindingAvailability !== 'unconfirmed' || now.owner.kind === 'file' && draftBusy(state, approved.tabId, now.owner.regionId)) return false
+    // Another View can close after reservation, making this the last View.
+    // Its newly necessary resource effect still needs its own review.
+    if (now.resourceKeys.some(key => !frozen.resourceKeys.includes(key))) return false
     if (surfaceWitness(state, approved, now.owner, witnesses) === frozen.witness) return true
     // An exact original ACK can retire the Session projection before the View
     // consumes it. Absence alone proves nothing, and a present successor never
