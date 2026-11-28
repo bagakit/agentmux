@@ -11,6 +11,8 @@ import { readMoteQuickDefaults, saveMoteQuickDefaults } from '../src/renderer/sr
 import { documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { confirmedMoteReference } from '../src/renderer/src/lib/mote-materials-actions'
 import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 let app:MoteAppFixture|undefined;const closes:Array<()=>Promise<unknown>>=[]
 afterEach(async()=>{await app?.dispose();app=undefined;for(const close of closes.splice(0).reverse())await close();vi.restoreAllMocks()})
 async function fixture(){
@@ -24,6 +26,65 @@ async function fixture(){
  const resume=vi.spyOn(api.schedule,'resume'),onClose=vi.fn(),onOpenPath=vi.fn()
  return{f,scope,save,resume,onClose,onOpenPath}
 }
+it.runIf(process.env.MOTE_SETTINGS_NATIVE === '1')('native Launcher read resumes Quick Mode Save through the original Files CAS', async () => {
+  const x = await fixture()
+  const user = new WorkbenchUserStateStore(join(x.f.root, 'desktop-user.json'))
+  const draftKey = 'mote-quick:' + JSON.stringify(x.f.target)
+  const source = await readMoteQuickDefaults(x.scope, false)
+  const original = {
+    kind: 'quick' as const, target: x.f.target, operationId: 'earlier-quick-save',
+    baseline: { resource: source.source!.resource!, document: source.document, defaults: source.defaults },
+    values: { ...x.f.defaults, presence: { enabled: true, intervalMs: 61 * 60_000 } }
+  }
+  const retained = { draft: original.values, minutes: '61', rolloverKind: 'keep-current', rolloverMinutes: '', pending: { input: original } }
+  await user.write(JSON.stringify({ state: {}, version: 1, desktopFragments: {
+    launcher: JSON.stringify({ state: { drafts: { [draftKey]: { moteQuick: retained } } }, version: 0 })
+  } }))
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const readUser = vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(async () => { await held; return user.read() })
+  vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(raw => user.write(raw))
+  vi.spyOn(api.ui, 'requestStorageFlush').mockResolvedValue(undefined)
+  const dispatch = x.save.getMockImplementation()!
+  x.save.mockImplementation(async request => {
+    const document = JSON.parse((await user.read())!)
+    const launcher = JSON.parse(document.desktopFragments.launcher)
+    expect(launcher.state.drafts[draftKey].moteQuick.pending.input).toEqual(request)
+    return dispatch(request)
+  })
+  closes.push(async () => { release() })
+  await app!.mount(createElement(MoteQuickModeDialog, { scope: x.scope, reference: null, onOpenPath: x.onOpenPath, onClose: x.onClose, returnFocus: () => null }))
+  const input = await vi.waitFor(() => {
+    const node = document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]')
+    expect(node?.value).toBe('30'); return node!
+  })
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '73')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const save = () => [...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node => node.textContent?.trim() === 'Save')!
+  await vi.waitFor(() => expect(save()?.disabled).toBe(false))
+  await moteClick(save())
+  expect(x.save).not.toHaveBeenCalled()
+  expect(readUser).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('.mote-quick-mode-dialog')?.textContent).not.toContain('Your original settings input could not be retained.')
+  await act(async () => release())
+  await vi.waitFor(() => expect(x.save.mock.calls[0]?.[0], document.body.textContent ?? '').toMatchObject({
+    operationId: original.operationId, values: { presence: { intervalMs: 61 * 60_000 } }
+  }))
+  await vi.waitFor(async () => {
+    expect((await x.f.read()).defaults?.presence?.intervalMs).toBe(61 * 60_000)
+    expect(save()?.disabled).toBe(false)
+  })
+  expect(input.value).toBe('73')
+  expect(x.onClose).not.toHaveBeenCalled()
+  await moteClick(save())
+  await vi.waitFor(() => expect(x.onClose).toHaveBeenCalledTimes(1))
+  expect(x.save).toHaveBeenCalledTimes(2)
+  expect((await x.f.read()).defaults?.presence?.intervalMs).toBe(73 * 60_000)
+  expect(x.f.writes).toEqual([])
+})
+
 it('actual Automatic care Save reaches original public Host CAS with reference:null and retains Main, paused unknown input and existing work',async()=>{
  const x=await fixture();expect(confirmedMoteReference(useAppStore.getState(),x.scope,{reference:null})).toBeNull()
  await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,view:'care'}))
