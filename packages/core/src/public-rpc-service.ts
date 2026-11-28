@@ -1,3 +1,4 @@
+import { safeId } from './agent-identifiers.js'
 import { parseRecoveryActivityQuery, parseRecoveryActivitySnapshot } from './agent-session-recovery/activity.js'
 import { agentCreationParent } from './agent-child-relation.js'
 import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult } from './mote/group-member-origin.js'
@@ -439,7 +440,7 @@ export type AgentMuxRpcCallContext = {
   /** In-process-only authority for one already verified creator intake's original Main setup. */
   creatorMainSetup?: { target: MotePreferencesTarget; operationId: string };
   /** Internal logical admission, derived by the original Main owner. */
-  moteThread?: { target: MotePreferencesTarget; queryOperationId: string; creationOperationId: string; digest: string };
+  moteThread?: { target: MotePreferencesTarget; queryOperationId: string; creationOperationId: string; digest: string; retryRecovery?: true };
   /** A validated in-process Handson intake may place its own background Agent in an exact Project Group. */
   handsonPlacement?: MoteHandsonPlacement;
   /** Local Main setup's dispatch admission, consumed only by the original quick settings writer. */
@@ -5638,6 +5639,19 @@ export class AgentMuxRpcService {
     return createHash('sha256').update(JSON.stringify(value)).digest('hex')
   }
 
+  private threadRecoveryIds(identity: MoteDialogueIdentity, operationId: string) {
+    const digest = this.threadQueryDigest([identity.hostId, identity.moteId, operationId])
+    return { id: 'mote-thread-resume-' + digest, rejected: 'mote-thread-resume:' + digest }
+  }
+
+  /** Only the exact old producer signature proves safeId rejected this route before Start.
+   * Keep the immutable journal entry and derive the same dispatch identity on every read. */
+  private correctedThreadRecovery(route: import('./mote/dialogue.js').MoteDialogueInputRoute) {
+    if (!route.recoveryOperationId?.startsWith('mote-thread-resume:')) return undefined
+    const { id, rejected } = this.threadRecoveryIds(route.identity, route.operationId)
+    return route.recoveryOperationId === rejected ? id : undefined
+  }
+
   /** The current role can change, but a logical question has one original claim. */
   private async moteThreadInput(request: MoteThreadInputSubmit | MoteDialogueInputRead, context: AgentMuxRpcCallContext): Promise<MoteDialogueInputInspection> {
     const owner = this.ports.moteDialogue?.mainInput
@@ -5656,7 +5670,7 @@ export class AgentMuxRpcService {
     this.mainThreadIntakes.set(key, next)
     try {
       await prior
-      return await this.resolveMoteThreadInput(original.identity, request.target, request.thread.operationId, context, request.thread, request.originalTerminal)
+      return await this.resolveMoteThreadInput(original.identity, request.target, request.thread.operationId, context, request.thread, request.originalTerminal, request.retryRecovery)
     } finally {
       release()
       if (this.mainThreadIntakes.get(key) === next) this.mainThreadIntakes.delete(key)
@@ -5665,23 +5679,25 @@ export class AgentMuxRpcService {
 
   private async resolveMoteThreadInput(identity: MoteDialogueIdentity, target: MotePreferencesTarget,
     operationId: string, context: AgentMuxRpcCallContext, query?: MoteThreadQuery,
-    originalTerminal?: MoteThreadInputSubmit['originalTerminal']): Promise<MoteDialogueInputInspection> {
+    originalTerminal?: MoteThreadInputSubmit['originalTerminal'], retryRecovery?: true): Promise<MoteDialogueInputInspection> {
     const owner = this.ports.moteDialogue!.mainInput!
     await this.inputCallContext(context).assertCurrent?.()
     context.signal?.throwIfAborted()
     const creationOperationId = this.threadCreationId(identity, operationId)
     const creation = { target, creation: { hostId: 'local', operationId: creationOperationId } }
-    const observed = { target, operationId }
+    const observed = { target, operationId, ...(!query ? { thread: true as const } : {}) }
     const journal = await this.messageRouteJournal()
     const route = await journal.readMoteMainInputRoute(identity, operationId)
     const digest = query && this.threadQueryDigest(['main-thread-query', query.operationId, query.prompt, query.focusTask ?? null, query.sourceChannel ?? null])
-    const threadContext = digest ? { ...context, moteThread: { target, queryOperationId: operationId, creationOperationId, digest } } : context
+    const threadContext = digest ? { ...context, moteThread: { target, queryOperationId: operationId, creationOperationId, digest, ...(retryRecovery ? { retryRecovery } : {}) } } : context
     const { record: original, occupied } = await this.spatial.readMoteMainSetup(creationOperationId)
     const settledSetup = async (advance: boolean): Promise<MoteDialogueInputInspection> => {
       const setup = await this.moteMainSetup(advance ? 'space.mote.dialogue.setup.advance' : 'space.mote.dialogue.setup.inspect', creation, threadContext)
       return { ...(setup.deferredInput ?? { route: null, record: null, input: null }),
         setup: { operationId: setup.operationId, queryOperationId: operationId, target, identity, reference: setup.reference, creation: setup.creation, binding: setup.binding, issue: setup.issue } }
     }
+    if (retryRecovery && (occupied || !route)) throw new AgentMuxError(
+      'The original rejected recovery route is unavailable. Keep this original question.', 'MOTE_MAIN_CHANGED')
     if (occupied) {
       if (!original?.moteMain || !sameMotePreferencesTarget(target, original.moteMain.target) ||
           original.moteMain.deferredInput?.operationId !== operationId || query && !isDeepStrictEqual(query, original.moteMain.deferredInput))
@@ -5691,9 +5707,16 @@ export class AgentMuxRpcService {
     if (route) {
       if (query && route.intentDigest !== digest)
         throw new AgentMuxError('This Main operation already belongs to another input or an exact original Session. Inspect that request.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+      const corrected = retryRecovery && this.correctedThreadRecovery(route)
+      if (corrected && query) return this.moteMainInput('space.mote.dialogue.input.submit', {
+        target, expectedRoleRevision: route.roleRevision, recovery: { operationId: corrected },
+        input: { ...query, agentSessionId: route.key.agentSessionId, expectedRun: route.key.expectedRun,
+          admissionIntent: { kind: 'manual-actor' }, execution: 'immediate' }
+      }, threadContext)
       return await this.moteMainInput('space.mote.dialogue.input.inspect', observed, context)
     }
     if (!query) return { route: null, record: null, input: null }
+    safeId(operationId, 'Original Thread input id')
     const main = await owner.readCurrentMoteMain(target, context.signal)
     if (main.status !== 'ready' || !main.identity || main.identity.hostId !== identity.hostId ||
         main.identity.moteId !== identity.moteId || !main.roleRevision)
@@ -5711,7 +5734,7 @@ export class AgentMuxRpcService {
       if (status && status.run.runId !== session.run.runId)
         throw new AgentMuxError('The current Main Run changed during input preparation. Keep the original Thread message.', 'MOTE_MAIN_CHANGED')
       const recovery = status?.run.state === 'exited' || status?.run.state === 'interrupted'
-        ? { operationId: 'mote-thread-resume:' + this.threadQueryDigest([identity.hostId, identity.moteId, operationId]) } : undefined
+        ? { operationId: this.threadRecoveryIds(identity, operationId).id } : undefined
       const retainsTerminal = status?.run.state === 'running' && !session.pendingInteraction && originalTerminal &&
         originalTerminal.hostId === hostId && originalTerminal.agentSessionId === sessionId &&
         originalTerminal.expectedRoleRevision === main.roleRevision && originalTerminal.expectedRun.runId === session.run.runId
@@ -5770,9 +5793,13 @@ export class AgentMuxRpcService {
         ? thread.digest : createHash('sha256').update(JSON.stringify(canonical({input:stableIntent,...(recovery ? {recovery:{operationId:recovery.operationId}} : {})}))).digest('hex')
       const key = {kind:'prompt' as const,agentSessionId:submit.agentSessionId,expectedRun:submit.expectedRun,submissionId:submit.operationId}
       const expectedRoleRevision = (input as import('./mote/dialogue.js').MoteDialogueInputSubmit).expectedRoleRevision
+      if (thread?.retryRecovery && (!route || !recovery || this.correctedThreadRecovery(route) !== recovery.operationId))
+        throw new AgentMuxError('The original rejected Thread route changed. Keep the question.', 'MOTE_MAIN_CHANGED')
       if (route) {
         if (route.intentDigest !== digest || route.roleRevision !== expectedRoleRevision || !isDeepStrictEqual(route.key,key)) throw new AgentMuxError('This logical main input already names another original role, target or content. Keep its original input key.', 'AGENT_PROMPT_OPERATION_CONFLICT')
       } else {
+        safeId(operationId, 'Original main input id')
+        if (recovery) safeId(recovery.operationId, 'Agent continuity operation id')
         if (main.status !== 'ready' || !main.current || !main.roleRevision || main.roleRevision !== expectedRoleRevision || main.current.sessionId !== submit.agentSessionId)
           throw new AgentMuxError('The main Agent changed before accepting this logical input. The original draft was retained; no later Agent received it.', 'MOTE_MAIN_CHANGED')
         const owners = (await this.clients()).filter(scope => scope.hostId === main.current!.hostId)
@@ -5811,15 +5838,36 @@ export class AgentMuxRpcService {
     if (!scope || this.endpointUnverified(scope.client) || route.runtimeId !== null && scope.client.runtimeOwnerIdentity?.()?.runtimeId !== route.runtimeId)
       throw new AgentMuxError('The original logical input Host is unavailable or changed. Its role and input key remain frozen; no replacement Agent received input.', 'CONTROL_UNAVAILABLE')
     if (route.recoveryOperationId) {
+      const corrected = this.correctedThreadRecovery(route)
+      const recoveryId = corrected ?? route.recoveryOperationId
+      if (corrected) {
+        route = { ...route, recoveryOperationId: corrected }
+        const session = await scope.client.readAgentSession(route.key.agentSessionId)
+        const retry = context.moteThread?.retryRecovery
+        if (!session?.continuityOperations?.[corrected] && (retry || 'thread' in input && input.thread)) {
+          const current = main.status === 'ready' && main.roleRevision === route.roleRevision &&
+            isDeepStrictEqual(main.current, route.reference) && session?.run.runId === route.key.expectedRun.runId
+          if (current) {
+            const prior = await this.inspectMainInputAt(scope, route.key, context)
+            if (!prior.input && !prior.record) {
+              if (!retry) return { route, record: null, input: null, recovery: null, retryRecovery: true }
+              await mainOwner.assertCurrent(main, context.signal)
+              firstIntake = true
+            }
+          }
+          if (retry && !firstIntake) throw new AgentMuxError(
+            'The original Main, Run or input changed. Keep the original question and inspect its receipt.', 'MOTE_MAIN_CHANGED')
+        }
+      }
       if (submit && (firstIntake || recovery?.reconcile === true)) {
         const device = this.ports.operationSource?.(context)
         // The logical route already matched the original role, input digest and recovery operation.
         const originalLaunch = !firstIntake && submit.focusTask
-          ? (await scope.client.readAgentSession(route.key.agentSessionId))?.continuityOperations?.[route.recoveryOperationId]?.launchInput
+          ? (await scope.client.readAgentSession(route.key.agentSessionId))?.continuityOperations?.[recoveryId]?.launchInput
           : undefined
         const agentMuxNote = submit.capturedContext ? submit.capturedContext.agentMuxNote
           : originalLaunch ? originalLaunch.input.agentMuxNote : agentInputGuidance(submit)
-        await scope.client.ensureAgentContinuity({agentSessionId:route.key.agentSessionId,expectedRun:route.key.expectedRun,operationId:route.recoveryOperationId,trigger:'input',
+        await scope.client.ensureAgentContinuity({agentSessionId:route.key.agentSessionId,expectedRun:route.key.expectedRun,operationId:recoveryId,trigger:'input',
           input:{submissionId:route.operationId,prompt:submit.prompt,authorHuman:true,sourceChannel:submit.sourceChannel ?? (context.transport === 'unix' ? 'cli' : 'api'),
             ...(device ? {sourceDevice:normalizeOperationDevice(device)} : {}),
             ...(submit.capturedContext ? {inputContextCapture:submit.capturedContext.reference} : {}),
@@ -5827,7 +5875,7 @@ export class AgentMuxRpcService {
             ...(submit.inputContext ? {inputContext:submit.inputContext} : {})}},
           {...this.inputCallContext(context),...(this.ports.inputContextCaptures ? {captureReader:this.ports.inputContextCaptures} : {})})
       }
-      const retained = (await scope.client.readAgentSession(route.key.agentSessionId))?.continuityOperations?.[route.recoveryOperationId] ?? null
+      const retained = (await scope.client.readAgentSession(route.key.agentSessionId))?.continuityOperations?.[recoveryId] ?? null
       const key = retained?.launchInput?.key
       const original = key ? await this.inspectMainInputAt(scope,key,context) : {record:null,input:null}
       return {...(route.rollover?{rollover:route.rollover}:{}),route,record:original.record,input:original.input ?? null,recovery:retained}
@@ -5958,10 +6006,11 @@ export class AgentMuxRpcService {
               let inputKey=latest.key
               if(latest.recoveryOperationId) {
                 const source=await scope.client.readAgentSession(latest.key.agentSessionId)
-                const recovery=source?.continuityOperations?.[latest.recoveryOperationId],launch=recovery?.launchInput,recoveredKey=launch?.key
+                const recoveryId=this.correctedThreadRecovery(latest) ?? latest.recoveryOperationId
+                const recovery=source?.continuityOperations?.[recoveryId],launch=recovery?.launchInput,recoveredKey=launch?.key
                 // The route keeps its pre-recovery Run. Only its original continuity
                 // receipt can bind that same human Query to the resumed Run.
-                if(!recovery||recovery.operationId!==latest.recoveryOperationId||recovery.agentSessionId!==latest.key.agentSessionId||
+                if(!recovery||recovery.operationId!==recoveryId||recovery.agentSessionId!==latest.key.agentSessionId||
                   recovery.trigger!=='input'||recovery.kind!=='resumed'||recovery.previousRun.runId!==latest.key.expectedRun.runId||
                   !recoveredKey||recoveredKey.agentSessionId!==latest.key.agentSessionId||recoveredKey.submissionId!==latest.operationId||
                   launch?.input.submissionId!==latest.operationId||launch.input.authorHuman!==true||

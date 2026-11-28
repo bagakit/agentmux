@@ -8,6 +8,8 @@ import { parseAgentInputSubmit, type AgentInputSubmit } from '../agent-input-sub
 import { validateAgentPromptInputKey, type AgentPromptInputKey } from '../agent-prompt-condition.js'
 import { parseAgentInputSubmissionReceipt } from '../agent-input-receipt-codec.js'
 import { parsePromptSubmissionRecord } from '../prompt-submission-record.js'
+import { safeId } from '../agent-identifiers.js'
+import { agentPromptSubmissionOutcome } from '../agent-input-wait.js'
 import type { AgentInputSubmissionReceipt } from '../agent-input-wait.js'
 import type { AgentPromptSubmissionRecord } from '../types.js'
 import { AgentMuxError } from '../errors.js'
@@ -55,6 +57,8 @@ export type MoteDialogueInputSubmit = { target: MotePreferencesTarget; expectedR
 export type MoteThreadQuery = Pick<AgentInputSubmit, 'operationId' | 'prompt' | 'focusTask' | 'sourceChannel'>
 /** A new human question sent to the persistent Main, before choosing any execution recipient. */
 export type MoteThreadInputSubmit = { target: MotePreferencesTarget; thread: MoteThreadQuery
+  /** Explicitly continue a previously rejected Thread recovery on the exact original route. */
+  retryRecovery?: true
   /** An explicit current-terminal producer may retain its original authority while that exact Run remains current. */
   originalTerminal?: { expectedRoleRevision: string; hostId: string; agentSessionId: string; expectedRun: AgentMuxRunRef } }
 export type MoteDialogueInputRead = { target: MotePreferencesTarget; operationId: string; thread?: true }
@@ -64,6 +68,8 @@ export type MoteDialogueRecoveryRequest = MoteMainEntrySource & { expectedRun: A
  * A completed attachment under another key cannot establish current liveness. */
 export type MoteDialogueRecoveryInspection = { operation: AgentMuxContinuityOperation | null }
 export type MoteDialogueInputInspection = { route: MoteDialogueInputRoute | null; record: AgentPromptSubmissionRecord | null; input: AgentInputSubmissionReceipt | null;
+  /** Only returned by a Thread inspection when Core can prove recovery never started. */
+  retryRecovery?: true
   /** The exact original retained operation, not a reconstructed recovery result or acceptance. */
   recovery?: AgentMuxContinuityOperation | null; rollover?: MoteMainRolloverReading; disposition?: 'rollover-required'
   /** Creation and role binding have their own original receipt, separate from input. */
@@ -181,11 +187,12 @@ export function parseMoteDialogueParams<M extends MoteDialogueMethod>(method:M,v
     return p as MoteDialogueParamsMap[M]
   }
   if (method === 'space.mote.dialogue.input.submit' || method === 'space.mote.dialogue.input.inspect') {
-    const p = rpcRecord(value, method === 'space.mote.dialogue.input.submit' ? ['target','expectedRoleRevision','input','recovery','thread','originalTerminal'] : ['target','operationId','thread'])
+    const p = rpcRecord(value, method === 'space.mote.dialogue.input.submit' ? ['target','expectedRoleRevision','input','recovery','thread','originalTerminal','retryRecovery'] : ['target','operationId','thread'])
     const { target } = parseMotePreferencesReadInput({kind:'quick',target:p.target})
     if (method === 'space.mote.dialogue.input.submit') {
       if (Object.hasOwn(p, 'thread')) {
-        rpcRecord(p, ['target', 'thread', 'originalTerminal'])
+        rpcRecord(p, ['target', 'thread', 'originalTerminal', 'retryRecovery'])
+        if (p.retryRecovery !== undefined && p.retryRecovery !== true) return fail('INVALID_CONTROL_REQUEST')
         let originalTerminal: MoteThreadInputSubmit['originalTerminal']
         if (p.originalTerminal !== undefined) {
           const code = 'INVALID_CONTROL_REQUEST'
@@ -199,13 +206,13 @@ export function parseMoteDialogueParams<M extends MoteDialogueMethod>(method:M,v
           ...query, agentSessionId: 'unassigned-main', expectedRun: { runId: 'unassigned-main' },
           admissionIntent: { kind: 'manual-actor' }, execution: 'immediate'
         })
-        return { target, ...(originalTerminal ? { originalTerminal } : {}), thread: { operationId, prompt, ...(focusTask ? { focusTask } : {}), ...(sourceChannel ? { sourceChannel } : {}) } } as MoteDialogueParamsMap[M]
+        return { target, ...(p.retryRecovery ? { retryRecovery: true } : {}), ...(originalTerminal ? { originalTerminal } : {}), thread: { operationId, prompt, ...(focusTask ? { focusTask } : {}), ...(sourceChannel ? { sourceChannel } : {}) } } as MoteDialogueParamsMap[M]
       }
-      if (p.originalTerminal !== undefined) return fail('INVALID_CONTROL_REQUEST')
+      if (p.originalTerminal !== undefined || p.retryRecovery !== undefined) return fail('INVALID_CONTROL_REQUEST')
       text(p.expectedRoleRevision,'INVALID_CONTROL_REQUEST'); const input = parseAgentInputSubmit(p.input)
       if (p.recovery !== undefined) {
         const recovery = rpcRecord(p.recovery,['operationId','reconcile'])
-        text(recovery.operationId,'INVALID_CONTROL_REQUEST')
+        safeId(text(recovery.operationId,'INVALID_CONTROL_REQUEST'), 'Agent continuity operation id')
         if (recovery.reconcile !== undefined && recovery.reconcile !== true) return fail('INVALID_CONTROL_REQUEST')
         if (input.admissionIntent?.kind !== 'manual-actor' || input.execution !== 'immediate') throw new AgentMuxError(
           'Native recovery accepts an explicit new manual input only. The original native source, turn or exact condition cannot be replaced by a resumed actor; keep that original request.', 'MOTE_MAIN_RECOVERY_INTENT_MISMATCH')
@@ -289,10 +296,13 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
   }
   if (method === 'space.mote.dialogue.input.submit' || method === 'space.mote.dialogue.input.inspect') {
     const code = 'CONTROL_PROTOCOL_ERROR'
-    const p = rpcRecord(value, ['route','record','input','recovery','rollover','disposition','setup'], code)
+    const p = rpcRecord(value, ['route','record','input','recovery','rollover','disposition','setup','retryRecovery'], code)
     const query = input as MoteDialogueInputSubmit | MoteThreadInputSubmit | MoteDialogueInputRead
     const logical = 'thread' in query && query.thread !== undefined
     const operationId = 'input' in query ? query.input.operationId : 'operationId' in query ? query.operationId : query.thread.operationId
+    if (p.retryRecovery !== undefined && (p.retryRecovery !== true || method !== 'space.mote.dialogue.input.inspect' ||
+        !logical || !p.route || !(p.route as MoteDialogueInputRoute).recoveryOperationId || p.recovery !== null ||
+        p.record !== null || p.input !== null || p.setup !== undefined || p.disposition !== undefined)) return fail(code)
     if (p.setup !== undefined) {
       if (!logical || p.disposition !== undefined || p.recovery !== undefined) return fail(code)
       const setup = rpcRecord(p.setup, ['operationId','queryOperationId','target','identity','creation','binding','reference','issue'], code)
@@ -352,6 +362,23 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
     if(p.next!==null){const c=rpcRecord(p.next,['identity','incarnation','selection','throughSequence','beforeSequence'],code);if(!links.length||!identity||!sameMoteDialogue(parseMoteDialogueIdentity(c.identity,code),identity)||c.incarnation!==p.incarnation||c.selection!==moteDialogueSelection(query)||c.throughSequence!==p.throughSequence||c.beforeSequence!==links.at(-1)!.sequence)return fail(code)}
   }
   return p as MoteDialogueResultMap[M]
+}
+
+/** Runtime launch can carry a question without creating a waiting-input receipt. */
+export function moteThreadLaunchReceipt(result: MoteDialogueInputInspection, operationId: string, prompt: string) {
+  const { route, recovery, record } = result
+  const launch = recovery?.launchInput
+  if (!route || route.operationId !== operationId || !recovery || recovery.kind !== 'resumed' || recovery.trigger !== 'input' ||
+      recovery.operationId !== route.recoveryOperationId || recovery.agentSessionId !== route.key.agentSessionId ||
+      recovery.previousRun.runId !== route.key.expectedRun.runId || !launch?.key || launch.key.submissionId !== operationId ||
+      launch.key.agentSessionId !== route.key.agentSessionId || launch.key.expectedRun.runId !== recovery.newRun?.runId ||
+      launch.input.prompt !== prompt || !launch.input.authorHuman || !record ||
+      !dequal(record.run, launch.key.expectedRun) || record.agentSessionId !== launch.key.agentSessionId) return undefined
+  const outcome = agentPromptSubmissionOutcome(record)
+  if (launch.state === 'launch-carried' && outcome === 'launch-carried' && dequal(record.launch, launch)) return launch
+  if (record.admission?.submissionId === operationId && (launch.state === 'terminal-confirmed' && outcome === 'terminal-confirmed' ||
+      launch.state === 'native-admitted' && outcome === 'admitted')) return launch
+  return undefined
 }
 
 export function parseMoteDialogueInputRoute(value: unknown): MoteDialogueInputRoute {
