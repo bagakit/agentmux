@@ -56,6 +56,22 @@ function remainingReadLimit(snapshot: ConversationWindowSnapshot | null): number
   return Math.min(100, Math.floor((CONVERSATION_MAX_WINDOW_RECORDS - count) / Math.max(1, sources)))
 }
 
+function needsNativeTimeCoverage(snapshot: ConversationWindowSnapshot | null, records: readonly { startedAt?: number }[], duration: number): boolean {
+  let earliest = Infinity, latest = -Infinity
+  const include = (time: number | undefined) => {
+    if (time === undefined) return
+    earliest = Math.min(earliest, time)
+    latest = Math.max(latest, time)
+  }
+  for (const record of records) include(record.startedAt)
+  for (const row of snapshot?.outline ?? []) {
+    if (row.kind !== 'group' || row.group.sources.length !== 1 || row.group.sources[0] !== 'native') continue
+    // A group end can be a step's much later completion, rather than another original start.
+    include(row.group.startedAt)
+  }
+  return earliest !== Infinity && latest - earliest < duration
+}
+
 /** DOM reading state over complete frames from the one public backend Reader. */
 export function useSessionConversationWindow(reading: ConversationReading | undefined,
   beforeCommit: (frame: ReturnType<typeof projectConversationWindow>, intent: ConversationReadingIntent, beforeRecordId?: string) => boolean,
@@ -172,9 +188,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
         const current = view.inspect()
         if (coverageDocument.visibilityState === 'hidden' || !coverageDemand.current.remaining ||
           current.snapshot !== view.snapshot || current.inFlight || current.dirty) return
-        const times = nativeMetadata.flatMap(item => item.startedAt === undefined ? [] : [item.startedAt])
         const limit = remainingReadLimit(current.snapshot)
-        if (limit <= 0 || (coverageDuration !== Infinity && (!times.length || Math.max(...times) - Math.min(...times) >= coverageDuration))) {
+        if (limit <= 0 || (coverageDuration !== Infinity && !needsNativeTimeCoverage(current.snapshot, nativeMetadata, coverageDuration))) {
           coverageDemand.current.remaining = 0; return
         }
         coverageDemand.current.remaining--
