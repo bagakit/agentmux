@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path')
 const {app,BrowserWindow}=require('electron')
 const [html,privateRoot,evidence,mode]=process.argv.slice(2)
-if (process.platform === 'darwin' && (mode?.startsWith('--agent-pins') || mode === '--agent-mentions')) app.setActivationPolicy('prohibited')
+if (process.platform === 'darwin' && (mode?.startsWith('--agent-pins') || mode === '--agent-mentions' || mode === '--card-relations')) app.setActivationPolicy('prohibited')
 const takeoverFeedback=mode==='--takeover-feedback'||mode==='--takeover-feedback-restore',sourceRecovery=mode==='--source-recovery',primaryOnly=mode==='--primary-only',memberState=mode==='--member-state',unconfirmed=mode==='--unconfirmed'
 app.setPath('userData',path.join(privateRoot,'user-data'));app.setPath('sessionData',path.join(privateRoot,'session-data'))
 const result={schema:'agentmux.focus-source-unification-actual.v1',passed:false,pid:process.pid,frames:[],scenes:[],rendererConsole:[],boundary:'Actual App/GlobalFocusSurface/unified source adapter/normal lane/card/Reader/filter/menu. Original source and Native IO are controlled typed preview leaves. No user Run, Runtime, restart or installation claim.'}
@@ -23,6 +23,9 @@ app.whenReady().then(async()=>{try{
  }
  if(mode==='--creation-relations'||mode==='--creation-relations-restore'){
   await require('./creation-relations.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--creation-relations-restore'});return
+ }
+ if(mode==='--card-relations'){
+  await require('./card-relations.cjs')({win,read,until,settle,click,capture:captureMember,result});return
  }
  if(mode==='--card-recency'||mode==='--card-recency-restore'){
   await require('./card-recency.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--card-recency-restore'});return

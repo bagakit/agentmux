@@ -15,6 +15,7 @@ import '../../../src/renderer/src/styles/index.css'
 import { prepareTakeoverFeedback } from './feedback.mjs'
 import { prepareSourceConnection } from './connection.mjs'
 import { prepareInlineRename } from './inline-rename.mjs'
+import { prepareCardRelations } from './card-relations.mjs'
 
 // Original authority/Native process IO are controlled preview leaves. The App,
 // source adapter, normal Context/lane/card/Reader/filter/menu remain production.
@@ -344,6 +345,7 @@ if(localTaskScene || agentPinsScene || window.__agentMentionsScene){
   useAppStore.setState(state => ({ config: { ...state.config, hosts: [...state.config.hosts] } }))
  }
 }
+if (window.__focusCardRelationsScene) prepareCardRelations({ api, useAppStore, now, runtimeId: reference.runtimeId })
 if (agentPinsScene) {
  const readingIndex = sessions.findIndex(session => session.id === 'reading')
  const savedReading = sessions[readingIndex]

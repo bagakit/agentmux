@@ -16,6 +16,8 @@ const mutations = {
   goalIncremental: ['apps/desktop/src/renderer/src/lib/focus-goal-links.ts', 'if (old?.goal === goal) continue', 'if (false) continue'],
   goalFeedback: ['apps/desktop/src/renderer/src/lib/use-goal-navigation.ts', "result.operation !== 'focus' || result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed'", "result.operation !== 'focus'"],
   goalPartial: ['apps/desktop/src/renderer/src/lib/use-goal-navigation.ts', "result.operation !== 'focus' || result.navigation.state === 'rejected'", "result.operation !== 'focus' || result.partial || result.navigation.state === 'rejected'"],
+  ticketAttempt: ['apps/desktop/src/renderer/src/lib/focus-goal-links.ts', 'const executor = attempt?.planNodeId === node.id\n      ? { hostId: delegationWorkerHostId(attempt), agentSessionId: attempt.workerAgentSessionId }\n      : node.executor', 'const executor = node.executor'],
+  messageScope: ['apps/desktop/src/renderer/src/lib/use-collaboration-reading.ts', 'subject.agentSessionId === event.senderSessionId || subject.agentSessionId === event.recipientSessionId', 'event.senderSessionId || event.recipientSessionId'],
   residency: ['apps/desktop/src/renderer/src/App.tsx', "mainSurface === 'agents' || focusVisited ? <GlobalFocusSurface", "mainSurface === 'agents' ? <GlobalFocusSurface"],
   dormantProjection: ['apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx', 'contextSelector(state, visible)', 'contextSelector(state, true)'],
   resourceConsumer: ['apps/desktop/src/renderer/src/components/FocusHistorySearch.tsx', '<ConversationMessage active={active}', '<ConversationMessage active={true}'],
@@ -52,5 +54,5 @@ export default defineConfig({ ...shared, cacheDir: resolve(root, '.tmp/focus-goa
       sourceSha256: createHash('sha256').update(code).digest('hex'), servedSha256: createHash('sha256').update(served).digest('hex'), mutated: served !== code }) + '\n')
     return served !== code ? { code: served, map: null } : undefined
   } }],
-  test: { ...shared.test, include: ['apps/desktop/test/desktop-focus-navigation.test.tsx', 'apps/desktop/test/focus-surface-residency.test.tsx', 'packages/client-ui/test/conversation-reading-activity.test.tsx', 'apps/desktop/test/focus-goal-relations.test.tsx'], passWithNoTests: false }
+  test: { ...shared.test, include: ['apps/desktop/test/desktop-focus-navigation.test.tsx', 'apps/desktop/test/focus-surface-residency.test.tsx', 'packages/client-ui/test/conversation-reading-activity.test.tsx', 'apps/desktop/test/focus-goal-relations.test.tsx', 'apps/desktop/test/focus-card-message-connections.test.tsx'], passWithNoTests: false }
 })
