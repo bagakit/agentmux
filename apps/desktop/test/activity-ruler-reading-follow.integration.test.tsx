@@ -223,6 +223,22 @@ it('consumes actual shell visibility while retaining original body DOM, Range an
  expect(spanText()).toBe(expectedSpan(records))
  expect(original.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('Reply')
 })
+it('keeps a timed original in view when the entire latest interval is offscreen at the tail', async () => {
+ await render(view()); await positionReadingViewport('tail')
+ const old = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
+ const latest = container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!
+ await render(view())
+ const records = admittedParentRulerRecords()
+ const latestSpan = expectedSpan(records)
+ await act(async () => observer().show([old])); await flush()
+ expect(spanText()).not.toBe(latestSpan)
+ expect(spanText()).toBe(expectedSpan(records, new Set([records.find(r => r.record.id === 'ruler-5')!.id])))
+ expect(container.querySelector('.activity-ruler__band')).not.toBeNull()
+ expect(container.querySelector('.activity-ruler__in-view')).not.toBeNull()
+ await act(async () => observer().show([latest])); await flush()
+ expect(spanText()).toBe(latestSpan)
+ expect(old.isConnected && latest.isConnected).toBe(true)
+})
 it('shows the current time range at the loaded tail even when an older message fits onscreen', async () => {
  await render(view()); await positionReadingViewport('tail')
  const old = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
