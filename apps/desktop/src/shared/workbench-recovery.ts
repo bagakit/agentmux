@@ -7,6 +7,7 @@ export type WorkbenchRecoveryDocument = {
   state: 'admitted' | 'empty' | 'unconfirmed'
   fileName?: 'workbench-user-state.sqlite' | 'workbench-user-state.json'
   canRestore: boolean
+  canRebuild?: true
   issue: string | null
   checkedAt: number
 }
@@ -21,7 +22,7 @@ export type WorkbenchRecoveryCandidate = typeof WORKBENCH_RECOVERY_SELECTOR & {
 
 export type WorkbenchRecoveryDiagnostic = {
   document: WorkbenchRecoveryDocument
-  inventory: { state: 'available'; owner: AgentMuxRuntimeFence; candidates: WorkbenchRecoveryCandidate[] }
+  inventory: { state: 'available'; owner: AgentMuxRuntimeFence; candidates: WorkbenchRecoveryCandidate[]; complete: boolean }
     | { state: 'unavailable'; issue: string }
 }
 
@@ -46,4 +47,8 @@ export type DesktopWorkbenchRecoveryApi = {
   prepare(input: WorkbenchRecoveryRequest): Promise<WorkbenchRecoveryResult>
   apply(input: WorkbenchRecoveryRequest): Promise<WorkbenchRecoveryResult>
   check(input: WorkbenchRecoveryRequest): Promise<WorkbenchRecoveryResult>
+  rebuild(owner: AgentMuxRuntimeFence): Promise<WorkbenchRebuildResult>
 }
+
+export type WorkbenchRebuildResult = { state: 'created'; checkedAt: number }
+  | { state: 'unavailable' | 'unconfirmed'; issue: string }

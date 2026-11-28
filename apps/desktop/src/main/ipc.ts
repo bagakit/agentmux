@@ -1850,6 +1850,8 @@ export async function registerIpc(args: {
   handleWithEvent('workbenchRecovery:apply', (event, input: Parameters<typeof recovery.apply>[0]) => ipcResult(() =>
     recovery.apply(input, () => assertAppDocumentSender(event, contents, args.appDocumentSources()))))
   handleWithEvent('workbenchRecovery:check', (_event, input: Parameters<typeof recovery.check>[0]) => ipcResult(() => recovery.check(input)))
+  handleWithEvent('workbenchRecovery:rebuild', (event, owner: Parameters<typeof recovery.rebuild>[0]) => ipcResult(() =>
+    recovery.rebuild(owner, () => assertAppDocumentSender(event, contents, args.appDocumentSources()))))
   handleWithEvent('browser:historyPersistence', async (_event, retry?: true) => {
     if (retry === true) await browserOperationJournal.retryPersistence()
     return browserOperationJournal.persistenceStatus()

@@ -94,11 +94,13 @@ export class WorkbenchUserStateStore {
       const fileName = basename(target)
       const availability = await documentFilePresent(target) ? 'present' : 'missing'
       const canRestore = availability === 'missing' && !this.rootOpened
+      const strandedJournal = canRestore && this.recoveryGaps.has('document') && await this.database.hasJournalFiles()
       const failure = this.observation.availability === 'unconfirmed' ? this.observation.lastFailure : null
       const code = failure?.code ?? (availability === 'missing' ? this.recoveryGaps.get('document') : undefined)
       const observation: Omit<WorkbenchRecoveryDocument, 'checkedAt'> = { availability, state: this.rootAdmission, canRestore,
+        ...(canRestore && this.recoveryGaps.has('document') && !strandedJournal ? { canRebuild: true } : {}),
         ...(fileName === 'workbench-user-state.sqlite' || fileName === 'workbench-user-state.json' ? { fileName } : {}),
-        issue: code ? workbenchRecoveryIssue(code, 'DESKTOP_WORKBENCH_STATE_UNCONFIRMED')
+        issue: strandedJournal ? 'DESKTOP_REBUILD_JOURNAL_RETAINED' : code ? workbenchRecoveryIssue(code, 'DESKTOP_WORKBENCH_STATE_UNCONFIRMED')
           : availability === 'missing' && this.rootOpened ? 'DESKTOP_DOCUMENT_ALREADY_OPEN' : null }
       if (availability === 'present' && target === this.databasePath && observation.state === 'admitted') {
         try {
@@ -121,6 +123,34 @@ export class WorkbenchUserStateStore {
     return this.queue(async () => {
       if (await this.readCurrent() === null || this.observation.availability !== 'present') {
         throw recoveryUnavailable('DESKTOP_RECOVERY_READBACK_UNCONFIRMED')
+      }
+    })
+  }
+
+  rebuildMissingDocument(checkSources: () => Promise<void>, assertCurrent: () => void): Promise<number> {
+    return this.queue(async () => {
+      const requireMissing = async () => {
+        const document = await this.inspectRecoveryDocument()
+        if (!document.canRebuild) throw recoveryUnavailable(document.availability === 'present'
+          ? 'DESKTOP_RECOVERY_TARGET_PRESENT' : 'DESKTOP_REBUILD_TARGET_UNCONFIRMED')
+      }
+      await requireMissing()
+      const value = JSON.stringify({ state: {}, version: 1 })
+      const created = await this.database.create(value, decodeWorkbenchUserState(value), { rebuild: async () => {
+        await checkSources()
+        await requireMissing()
+        assertCurrent()
+      } })
+      try {
+        const original = this.database.fileStamp()
+        const { metadata } = await this.database.read()
+        if (metadata.contentDigest !== created.contentDigest || original !== this.database.fileStamp()) {
+          throw recoveryUnavailable('DESKTOP_RECOVERY_READBACK_UNCONFIRMED')
+        }
+        this.rootOpened = true
+        return (await this.confirmReceipt(metadata)).confirmedAt
+      } catch (error) {
+        throw new DurableWriteError(this.databasePath, 'after-replace', error)
       }
     })
   }
@@ -466,7 +496,7 @@ export class WorkbenchUserStateStore {
       }
       const document = decodeWorkbenchUserState(value)
       if (document.inputQueueDelta !== undefined) throw recoveryUnavailable('WORKBENCH_USER_STATE_INVALID')
-      await this.database.create(value, document, value)
+      await this.database.create(value, document, { legacy: value })
       return true
     }
     if (this.recoveryGaps.has('document')) throw recoveryUnavailable('DESKTOP_RECOVERY_SOURCE_UNCONFIRMED')

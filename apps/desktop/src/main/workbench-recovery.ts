@@ -1,23 +1,28 @@
-import { AgentMuxError, type AgentMuxRpcResult } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxRpcResult, type AgentMuxRuntimeFence } from '@agentmux/core'
 import { WORKBENCH_RECOVERY_SELECTOR, type DesktopWorkbenchRecoveryApi, type WorkbenchRecoveryDiagnostic,
-  type WorkbenchRecoveryRequest, type WorkbenchRecoveryResult } from '../shared/workbench-recovery.js'
+  type WorkbenchRecoveryRequest, type WorkbenchRecoveryResult, type WorkbenchRebuildResult } from '../shared/workbench-recovery.js'
 import type { RuntimeController } from './runtime-controller.js'
 import type { WorkbenchUserStateStore } from './workbench-user-state.js'
-import { workbenchRecoveryIssue } from './workbench-recovery-restore.js'
+import { recoveryUnavailable, workbenchRecoveryIssue } from './workbench-recovery-restore.js'
 
 type Observation = AgentMuxRpcResult<'storage.restore.inspect'>['operation']
-type Store = Pick<WorkbenchUserStateStore, 'inspectRecoveryDocument' | 'confirmRecoveredDocument'>
+type Store = Pick<WorkbenchUserStateStore, 'inspectRecoveryDocument' | 'confirmRecoveredDocument' | 'rebuildMissingDocument'>
 const selection = WORKBENCH_RECOVERY_SELECTOR
 const exactMember = (member: { sourceId: string; memberId: string }) =>
   member.sourceId === selection.sourceId && member.memberId === selection.memberId
 const issueFrom = (error: unknown, fallback: string) => workbenchRecoveryIssue((error as NodeJS.ErrnoException)?.code, fallback)
 
+function isOwner(value: unknown): value is AgentMuxRuntimeFence {
+  const owner = value as Partial<AgentMuxRuntimeFence> | null
+  return Boolean(owner && typeof owner === 'object' && Object.keys(owner).every(key => key === 'runtimeId' || key === 'ownerInstanceId') &&
+    typeof owner.runtimeId === 'string' && owner.runtimeId.trim() && typeof owner.ownerInstanceId === 'string' && owner.ownerInstanceId.trim())
+}
+
 function parseRequest(value: unknown): WorkbenchRecoveryRequest {
   const request = value as Partial<WorkbenchRecoveryRequest> | null
   const owner = request?.owner
   if (!request || typeof request !== 'object' || Object.keys(request).some(key => !['owner', 'operationId', 'generationId', 'manifestHash'].includes(key)) ||
-      !owner || typeof owner !== 'object' || Object.keys(owner).some(key => key !== 'runtimeId' && key !== 'ownerInstanceId') ||
-      typeof owner.runtimeId !== 'string' || !owner.runtimeId.trim() || typeof owner.ownerInstanceId !== 'string' || !owner.ownerInstanceId.trim() ||
+      !isOwner(owner) ||
       typeof request.operationId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(request.operationId) ||
       typeof request.generationId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/u.test(request.generationId) ||
       typeof request.manifestHash !== 'string' || !/^[a-f0-9]{64}$/u.test(request.manifestHash)) {
@@ -54,10 +59,10 @@ export function createWorkbenchRecoveryApi(runtime: Pick<RuntimeController, 'cal
     return result
   }
 
-  const inventory = async (): Promise<WorkbenchRecoveryDiagnostic['inventory']> => {
+  const inventory = async (expected?: AgentMuxRuntimeFence): Promise<WorkbenchRecoveryDiagnostic['inventory']> => {
     try {
-      const { owner, result } = await runtime.callOriginalLocalStorage('storage.backup.list', {})
-      return { state: 'available', owner, candidates: result.generations.flatMap(generation => {
+      const { owner, result } = await runtime.callOriginalLocalStorage('storage.backup.list', expected ? { requireIdle: true } : {}, expected)
+      return { state: 'available', owner, complete: result.complete, candidates: result.generations.flatMap(generation => {
         if (!generation.coverage?.some(member => exactMember(member) && member.kind === 'file')) return []
         return [{ ...selection, kind: 'file', generationId: generation.generationId, manifestHash: generation.manifestHash,
           createdAt: generation.createdAt, verification: generation.verification ?? 'unconfirmed' }]
@@ -74,6 +79,21 @@ export function createWorkbenchRecoveryApi(runtime: Pick<RuntimeController, 'cal
     async inspect() {
       const [document, points] = await Promise.all([store.inspectRecoveryDocument(), inventory()])
       return { document, inventory: points }
+    },
+    async rebuild(owner: AgentMuxRuntimeFence, assertCurrent?: () => void): Promise<WorkbenchRebuildResult> {
+      if (!isOwner(owner) || !assertCurrent) throw new AgentMuxError('Confirm the original local workbench before creating it.', 'INVALID_CONTROL_REQUEST')
+      try {
+        const checkedAt = await store.rebuildMissingDocument(async () => {
+          const points = await inventory(owner)
+          if (points.state === 'unavailable') throw recoveryUnavailable(points.issue)
+          if (points.candidates.length) throw recoveryUnavailable('DESKTOP_REBUILD_RECOVERY_POINT_AVAILABLE')
+          if (!points.complete) throw recoveryUnavailable('DESKTOP_RECOVERY_INVENTORY_UNCONFIRMED')
+        }, assertCurrent)
+        return { state: 'created', checkedAt }
+      } catch (error) {
+        const issue = issueFrom(error, 'DESKTOP_REBUILD_RESULT_UNCONFIRMED')
+        return { state: (error as { phase?: string })?.phase === 'after-replace' ? 'unconfirmed' : 'unavailable', issue }
+      }
     },
     async prepare(value: WorkbenchRecoveryRequest) {
       const input = parseRequest(value)

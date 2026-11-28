@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs'
+import { closeSync, constants, fstatSync, openSync, readSync, unlinkSync } from 'node:fs'
 import { link, lstat, mkdir, mkdtemp, open, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
@@ -290,8 +290,16 @@ export class WorkbenchUserDatabase {
     return 'missing'
   }
 
-  fileStamp(): string {
-    const file = openSync(this.path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  async hasJournalFiles(): Promise<boolean> {
+    for (const suffix of ['-journal', '-wal', '-shm']) {
+      try { await lstat(this.path + suffix); return true }
+      catch (error) { if (!missing(error)) throw error }
+    }
+    return false
+  }
+
+  fileStamp(path = this.path): string {
+    const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const stat = fstatSync(file, { bigint: true })
       if (!stat.isFile()) throw unavailable()
@@ -304,12 +312,14 @@ export class WorkbenchUserDatabase {
   }
 
   async acknowledged(): Promise<string | undefined> {
-    if (this.incarnation !== undefined) return this.incarnation
+    return this.incarnation ??= await this.readWitness()
+  }
+
+  private async readWitness(): Promise<string | undefined> {
     let value: string
     try { value = (await readFile(this.witness, 'utf8')).trim() }
     catch (error) { if (missing(error)) return undefined; throw error }
     if (!/^[a-f0-9-]{36}$/.test(value)) throw unavailable()
-    this.incarnation = value
     return value
   }
 
@@ -444,8 +454,12 @@ export class WorkbenchUserDatabase {
     return result
   }
 
-  async create(value: string, document: Document, original?: string): Promise<Metadata> {
+  async create(value: string, document: Document, source?: { legacy: string } | { rebuild: () => Promise<void> }): Promise<Metadata> {
+    const original = source && 'legacy' in source ? source.legacy : undefined
+    const rebuild = source && 'rebuild' in source ? source.rebuild : undefined
+    const incarnation = rebuild ? await this.readWitness() : undefined
     const candidate = this.path + '.' + randomUUID() + '.candidate'
+    const witnessCandidate = rebuild && incarnation === undefined ? candidate + '.identity' : undefined
     let published = false
     try {
       await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
@@ -458,22 +472,55 @@ export class WorkbenchUserDatabase {
       try {
         database.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = EXTRA; PRAGMA trusted_schema = OFF')
         result = transaction(database, () => {
-          createSchema(database, randomUUID())
+          createSchema(database, incarnation ?? randomUUID())
           return writeDocument(database, value, document)
         })
       } finally { database.close() }
       await syncFile(candidate)
       if (original !== undefined && await readFile(this.legacyPath, 'utf8') !== original) throw unavailable()
+      if (witnessCandidate) {
+        await writeFile(witnessCandidate, result.incarnation + '\n', { flag: 'wx', mode: 0o600 })
+        await syncFile(witnessCandidate)
+      }
+      if (rebuild) {
+        await rebuild()
+        if (await this.readWitness() !== incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
+      }
+      const candidateStamp = rebuild ? this.fileStamp(candidate) : undefined
       // The candidate is complete before publication, and a competing
       // database can never be displaced by another first import.
       await link(candidate, this.path)
       published = true
-      await this.confirm(result.incarnation)
+      if (rebuild) {
+        await this.syncDirectory(dirname(this.path))
+        try {
+          // An original witness that arrives this late still wins the name.
+          if (witnessCandidate) {
+            await link(witnessCandidate, this.witness).catch(error => {
+              if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
+              throw error
+            })
+            await this.syncDirectory(dirname(this.path))
+          }
+          if (await this.readWitness() !== result.incarnation) throw recoveryUnavailable('DESKTOP_REBUILD_IDENTITY_CHANGED')
+        } catch (error) {
+          // The caller still holds the original writer queue. Withdraw only
+          // our unchanged blank inode so the returned witness can recover.
+          if ((error as NodeJS.ErrnoException).code === 'DESKTOP_REBUILD_IDENTITY_CHANGED' && this.fileStamp() === candidateStamp) {
+            unlinkSync(this.path)
+            await this.syncDirectory(dirname(this.path))
+            published = false
+          }
+          throw error
+        }
+        this.incarnation = result.incarnation
+      } else await this.confirm(result.incarnation)
       return result
     } catch (error) {
       throw new DurableWriteError(this.path, published ? 'after-replace' : 'before-replace', error)
     } finally {
       await unlink(candidate).catch(error => { if (!missing(error)) throw error })
+      if (witnessCandidate) await unlink(witnessCandidate).catch(error => { if (!missing(error)) throw error })
     }
   }
 
