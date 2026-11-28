@@ -8,7 +8,8 @@
     "conversation-fluency-gate": "apps/desktop/scripts/verify-conversation-continuity-costs.mjs",
     "mote-group-refusal-source": "apps/desktop/scripts/fixtures/mote-memory-profile/capture.mjs",
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
-    "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs"
+    "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
+    "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -19,7 +20,8 @@
       "conversation-frames",
       "terminal-input-response",
       "conversation-fluency-gate",
-      "focus-card-order"
+      "focus-card-order",
+      "mote-quick-settings"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -28,5 +30,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "9d39163915f5f924b4189923625579476d9459dfe5c29c7e591b211cd86cb15e"
+  "revision": "1fa12c991792aabbeb0dddda5c0f915966550d02c81aa6b73f87293fd3466940"
 }
