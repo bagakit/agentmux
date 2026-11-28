@@ -3,6 +3,10 @@ import { fixtureIso } from '../../../../../test/fixture-values.mjs'
 export const surfacePending = '这条本地意图尚未发送，须由用户明确继续。'
 export const draft = '保留这份尚未发送的阅读反馈。'
 export const integrityCode = 'integrity deferred original'
+export const integrityNativeId = 'integrity-native-tool'
+export const integrityNativePayload = 'integrity native original payload'
+export const integrityNativeTime = fixtureIso(98_000)
+export const integrityTailTime = fixtureIso(104_000)
 export const sceneNames = ['dense', 'longbody', 'surfaces', 'integrity']
 export const tierScenes = ['tier-small', 'tier-large']
 export const tierGapScene = 'tier-gap'
@@ -35,16 +39,24 @@ export function sceneRows(scene) {
   for (let turn = 1; turn <= 96; turn++) {
     rows.push({ type: 'turn_context', ordinal: 1000 + turn * 2, payload: { turn_id: `reading-turn-${turn}` } })
     rows.push(message(`${scene}-question-${turn}`, turn, 'user', `阅读问题 ${turn}：核对原记录、阅读锚点与未发送草稿。`))
-    for (let step = 0; step < (scene === 'dense' ? 16 : 2); step++) rows.push(record(`${scene}-step-${turn}-${step}`, turn, {
-      type: 'reasoning', summary: [{ type: 'summary_text', text: `过程 ${turn}.${step}：读取准确原记录并保留来源。` }] }))
+    const integrityTargetTurn = scene === 'integrity' && turn === 96
+    for (let step = 0; step < (scene === 'dense' ? 16 : 2); step++) {
+      if (integrityTargetTurn && step === 1) rows.push({ ...record(integrityNativeId, turn, {
+        type: 'function_call', call_id: integrityNativeId, name: 'integrity_read_tool',
+        arguments: JSON.stringify({ text: integrityNativePayload }) }), timestamp: integrityNativeTime })
+      else rows.push(record(`${scene}-step-${turn}-${step}`, turn, {
+        type: 'reasoning', summary: [{ type: 'summary_text', text: `过程 ${turn}.${step}：读取准确原记录并保留来源。` }] }))
+    }
     const text = scene === 'dense' ? `阅读结论 ${turn}：原记录保持完整，过程可展开。`
       : longText(turn) + (scene === 'integrity' ? '\n\n```text\n' + integrityCode + '\n```' : '')
-    rows.push(message(`${scene}-answer-${turn}`, turn, 'assistant', text))
+    const answer = message(`${scene}-answer-${turn}`, turn, 'assistant', text)
+    rows.push(integrityTargetTurn ? { ...answer, timestamp: fixtureIso(100_000) } : answer)
     rows.push({ type: 'event_msg', ordinal: 1001 + turn * 2, payload: { type: 'task_complete', turn_id: `reading-turn-${turn}` } })
   }
   return rows
 }
 
 export function appendRow(scene, suffix = 'desktop') {
-  return message(`${scene}-${suffix}-appended-answer`, 97, 'assistant', scene === 'longbody' ? longText(97) : '追加结论：当前阅读锚点和原选区保持；原 Session 与未发送草稿没有改变。')
+  const row = message(`${scene}-${suffix}-appended-answer`, 97, 'assistant', scene === 'longbody' ? longText(97) : '追加结论：当前阅读锚点和原选区保持；原 Session 与未发送草稿没有改变。')
+  return scene === 'integrity' ? { ...row, timestamp: integrityTailTime } : row
 }

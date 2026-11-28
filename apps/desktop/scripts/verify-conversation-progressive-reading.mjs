@@ -21,6 +21,7 @@ const continuity = args.includes('--continuity-sample')
 const directionInput = args.includes('--direction-input')
 const terminalNeighbor = args.includes('--terminal-neighbor')
 const terminalScopeMutation = args.includes('--terminal-scope-mutation')
+const rulerLocateMutation = args.includes('--ruler-locate-mutation')
 assert.ok(!terminalScopeMutation || terminalNeighbor)
 const patternAttempts = Number(args.find(value => value.startsWith('--pattern-attempts='))?.slice('--pattern-attempts='.length) ?? 1)
 assert.ok(Number.isInteger(patternAttempts) && patternAttempts >= 1 && patternAttempts <= 5, 'Use one to five independent reading pattern attempts')
@@ -30,6 +31,10 @@ const preparation = args.includes('--prepare') || compileOnly || anchorAttempts 
 const sceneOption = args.find(value => value.startsWith('--scene='))?.slice('--scene='.length)
 const mobileFixture = args.find(value => value.startsWith('--mobile-fixture='))?.slice('--mobile-fixture='.length) ?? path.join(root, 'apps/mobile/scripts/fixtures/conversation-progressive-reading')
 const scenes = sceneOption ? [sceneOption] : tiered ? tierScenes : terminalNeighbor ? ['dense'] : costPairs || continuity || directionInput ? ['dense', 'longbody'] : sceneNames
+if (rulerLocateMutation) {
+  assert.deepEqual(scenes, ['integrity'], 'The ruler location mutation must exercise the original Desktop integrity scene')
+  assert.ok(!compileOnly && !terminalNeighbor && !costPairs && !anchorAttempts && !tiered && !readingPattern && !continuity && !directionInput)
+}
 assert.ok(scenes.length && scenes.every(scene => (tiered ? [...tierScenes, tierGapScene] : sceneNames).includes(scene)), 'Select a known nonempty scene')
 if (tiered) assert.ok(!anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern && !continuity && !directionInput, 'Tiered reading runs the original inputs or one declared tiered scene')
 if (anchorAttempts) assert.deepEqual(scenes, ['dense'], 'Anchor attempts exercise only the dense counterexample')
@@ -99,6 +104,12 @@ const plugin = (browser, variant = 'scheduled') => ({ name: 'exact-conversation-
       assert.equal(code.split(route).length, 2, 'A real cross-Run mutation must reach the exact original dispatch')
       returned = code.replace(route, '[...(hosts.get(event.hostId)?.values() ?? [])].flatMap(readers => [...readers])')
       mutation = 'cross-run-terminal-delivery'
+    }
+    if (browser && rulerLocateMutation && key === 'apps/desktop/src/renderer/src/components/ActivityView.tsx') {
+      const reveal = 'if (!page.reveal(target.position, target.reference)) return'
+      assert.equal(code.split(reveal).length, 2, 'The mutation must remove only the exact outline step reveal')
+      returned = code.replace(reveal, 'void page')
+      mutation = 'skip-outline-step-reveal'
     }
     loaded.push({ path: key, query, kind, browser, variant, fileSHA256, originalSHA256,
       loadedSHA256: hash(returned), mutation })
@@ -214,7 +225,7 @@ try {
     // become part of the private Runtime socket address.
     const sceneRoot = path.join(privateRoot, `s${index}`); await fs.mkdir(path.join(sceneRoot, 'workspace'), { recursive: true })
     await fs.copyFile(path.join(root, 'packages/core/test/fixtures/fake-codex-cli.mjs'), path.join(sceneRoot, 'fake-codex-cli.mjs'))
-    for (const phase of anchorAttempts || costPairs || readingPattern || continuity || terminalNeighbor ? ['seed'] : ['seed', 'restore']) {
+    for (const phase of anchorAttempts || costPairs || readingPattern || continuity || terminalNeighbor || rulerLocateMutation ? ['seed'] : ['seed', 'restore']) {
       const processRoot = path.join(sceneRoot, 'process-' + phase); await fs.mkdir(processRoot)
       const env = privatePackageSmokeEnvironment(process.env, { userData: path.join(sceneRoot, 'user-data'), runtimeRoot: path.join(sceneRoot, 'runtime') })
       delete env.AGENTMUX_DESKTOP_READY_FILE; delete env.AGENTMUX_DESKTOP_EXIT_AFTER_READY
@@ -232,6 +243,17 @@ try {
       const actual = JSON.parse(await fs.readFile(resultFile, 'utf8').catch(error => { throw new Error(`${scene}/${phase}: no result from this process (exit ${exit.exitCode}); ${log.join('\n')}`, { cause: error }) }))
       receipt.phases.push({ scene, phase, attempt, pair, variant, exit, actual })
       assert.equal(exit.timedOut, false)
+      if (rulerLocateMutation) {
+        const proof = actual.failure?.details
+        assert.ok(exit.exitConfirmed && exit.exitCode !== 0 && actual.passed === false, 'The real Desktop consumer must reject the mutation')
+        assert.equal(proof?.stage, 'ruler-captured-reveal', actual.failure?.message)
+        assert.equal(proof.expanded, 'false')
+        assert.equal(proof.selected.index, proof.afterTick.index - 1)
+        assert.ok(proof.keys.some(key => key.type === 'keydown' && key.trusted && key.ruler && key.key === 'ArrowLeft'))
+        assert.ok(loaded.some(input => input.mutation === 'skip-outline-step-reveal' && input.loadedSHA256 !== input.originalSHA256))
+        receipt.rulerMutation = { passed: true, proof }
+        continue
+      }
       if (!anchorAttempts) { assert.equal(exit.exitCode, 0, actual.failure?.message); assert.equal(actual.passed, true) }
       else assert.ok(actual.delayedPageSelection && actual.reads?.length, 'An anchor attempt must reach the original earlier-page commit')
       const seed = receipt.phases.find(item => item.scene === scene && item.phase === 'seed').actual
@@ -239,7 +261,7 @@ try {
       const images = scene === tierGapScene ? ['current', 'tier-original', 'mobile-current', 'mobile-tier-original']
         : tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
         : terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? [] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
-        : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'group-captured', 'group-reopened', 'find-captured', 'narrow']
+        : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'group-captured', 'group-reopened', 'find-captured', 'ruler-native', 'narrow']
           : ['current', 'earlier', 'selected', 'narrow']
       for (const name of images) receipt.visualPaths.push({ path: path.relative(root, path.join(runEvidence, `${scene}-${phase}-${name}.png`)), sha256: hash(await fs.readFile(path.join(runEvidence, `${scene}-${phase}-${name}.png`))) })
     }
@@ -254,7 +276,8 @@ try {
     }
     await client.dispose(); client = undefined
   }
-  assert.ok(receipt.phases.every(item => item.actual.passed), 'One or more original anchor attempts failed; all completed attempts are retained')
+  if (rulerLocateMutation) assert.equal(receipt.rulerMutation?.passed, true)
+  else assert.ok(receipt.phases.every(item => item.actual.passed), 'One or more original anchor attempts failed; all completed attempts are retained')
   if (tiered && !sceneOption) {
     for (const phase of ['seed', 'restore']) {
       const [small, large] = tierScenes.map(scene => receipt.phases.find(item => item.scene === scene && item.phase === phase).actual)

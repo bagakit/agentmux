@@ -160,7 +160,11 @@ for (const method of ['readAgentConversation', 'readConversationChanges'] as con
 for (const method of ['observeConversation', 'releaseConversationView'] as const) {
   api.conversation[method] = (async (...args: unknown[]) => {
     const pending = { method, input: args[0], started: performance.now() }; pendingCalls.add(pending)
-    try { return await Reflect.apply(reader[method], reader, args) }
+    try {
+      const result = await Reflect.apply(reader[method], reader, args)
+      if (setup.scene === 'integrity' && method === 'releaseConversationView') mark('view-released', { input: args[0], result })
+      return result
+    }
     finally { pendingCalls.delete(pending) }
   }) as any
 }

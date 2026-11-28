@@ -23,7 +23,7 @@ import { exerciseTieredReading, exerciseProcessGap } from './tiered-reading.mjs'
 import { beginAnchorSample } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
-import { integrityCaptured, exerciseIntegrity } from './integrity.mjs'
+import { integrityCaptured, updateIntegrityCaptured, exerciseIntegrity } from './integrity.mjs'
 import { directionEdge, exerciseDirectionalInput } from './directional-input.mjs'
 
 const [html, privateRoot, phase, preload, evidence, nodeExecutable, scene, mobileExercise, mobilePreload, proofMode] = process.argv.slice(2)
@@ -239,7 +239,7 @@ app.whenReady().then(async () => {
     await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
     await fs.writeFile(path.join(evidence, `${scene}-${phase}-${name}.png`), (await win.webContents.capturePage()).toPNG())
   }
-  const click = async (expression: string) => {
+  const click = async (expression: string, horizontalFraction = 0.5) => {
     const action: Record<string, any> = { expression }
     ;(result.clicks ??= []).push(action)
     try {
@@ -248,7 +248,7 @@ app.whenReady().then(async () => {
         const panel=node.closest('.composer-mailbox'), events=[];
         const describe=n=>n instanceof Element?{tag:n.tagName,id:n.id,role:n.getAttribute('role'),control:n.getAttribute('aria-controls')}:null;
         const facts=()=>{
-          const r=node.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2;
+          const r=node.getBoundingClientRect(), x=r.x+r.width*${JSON.stringify(horizontalFraction)}, y=r.y+r.height/2;
           const animations=(panel??node).getAnimations({subtree:true}).filter(a=>Number.isFinite(a.effect?.getComputedTiming().endTime)&&(a.pending||a.playState==='running'||a.playState==='paused'));
           const surface=panel?{open:panel.matches(':popover-open'),state:panel.dataset.state,inert:panel.inert,opacity:Number(getComputedStyle(panel).opacity),rect:panel.getBoundingClientRect().toJSON(),maxWidth:panel.style.maxWidth,maxHeight:panel.style.maxHeight}:null;
           const actionable=node.isConnected&&node.checkVisibility()&&!node.matches(':disabled')&&!node.closest('[inert]')&&r.width>0&&r.height>0&&!animations.length;
@@ -286,6 +286,7 @@ app.whenReady().then(async () => {
     assert.deepEqual(action.receipt.events.map((event: any) => event.type), ['pointerdown', 'pointerup', 'click'])
     assert.ok(action.receipt.events.every((event: any) => event.trusted && event.contains && event.pathIncludesTarget && event.button === 0),
       'One complete trusted native click reaches the exact original target')
+    return action.receipt
   }
   const selectOriginal = () => ready(`(() => {
       const feed=document.querySelector('.activity-feed'), bounds=feed.getBoundingClientRect();
@@ -488,6 +489,7 @@ app.whenReady().then(async () => {
     else if (scene === 'surfaces') result.surfaces = await exerciseSurfaces({ read, click, shot, until, copies,
       resize: async (width: number) => { win.setContentSize(width, win.getContentSize()[1]); await ready(`innerWidth === ${width}`) } })
     else if (scene === 'integrity') result.integrity = await exerciseIntegrity({ read, click, shot, until, append, appendRow, phase,
+      updateCaptured: () => updateIntegrityCaptured(store, result.ids.sessionId),
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })
     else {
     for (let n = 0; n < 8; n++) {
