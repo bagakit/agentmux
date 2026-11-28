@@ -988,7 +988,7 @@ function clearAgentInputIntakeRetry(sessionId: string, operationId: string): boo
 type SteerDeliveryAttempt = { seed: DeliveryAttemptSeed; stage: string; diagnostic?: { logId: string; notice: string } }
 // A click's diagnostic follows its one ordered consumer; it never grants input.
 const configurationAttempts = new Map<string, Promise<import('@agentmux/core').AgentConfigurationReceipt>>()
-const postureAttempts = new Map<string, { operationId: string; pending: Promise<void> | null }>()
+const postureInFlight = new Map<string, Promise<void>>()
 const preparationRetryCalls = new Map<string, AbortController>()
 const manualSteerAttempts = new Map<string, SteerDeliveryAttempt>()
 
@@ -1478,6 +1478,7 @@ export type AppState = GitReadingActions & {
   connectorRoomIntents: Record<string, ConnectorRoomIntent>
   connectorRoomDrafts: Record<string, ConnectorRoomDraft>
   continuityControlIntents: ContinuityControlIntents
+  postureOperationIds: Record<string, string>
   recallCardIntents: RecallCardIntents
   conversationLandmarkIntents: ConversationLandmarkIntents
   connectorServiceIntents: Record<string, ConnectorServiceIntent>
@@ -5083,6 +5084,7 @@ type PersistedAppState = {
   connectorRoomIntents?: Record<string, ConnectorRoomIntent>
   connectorRoomDrafts?: Record<string, ConnectorRoomDraft>
   continuityControlIntents?: ContinuityControlIntents
+  postureOperationIds?: Record<string, string>
   recallCardIntents?: RecallCardIntents
   conversationLandmarkIntents?: ConversationLandmarkIntents
   connectorServiceIntents?: Record<string, ConnectorServiceIntent>
@@ -5428,6 +5430,7 @@ function workbenchSaveSources(state: AppState) {
     connectorRoomIntents: state.connectorRoomIntents,
     connectorRoomDrafts: state.connectorRoomDrafts,
     continuityControlIntents: state.continuityControlIntents,
+    postureOperationIds: state.postureOperationIds,
     recallCardIntents: state.recallCardIntents,
     conversationLandmarkIntents: state.conversationLandmarkIntents,
     connectorServiceIntents: state.connectorServiceIntents,
@@ -7629,6 +7632,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   connectorRoomIntents: {},
   connectorRoomDrafts: {},
   continuityControlIntents: {},
+  postureOperationIds: {},
   recallCardIntents: {},
   conversationLandmarkIntents: {},
   connectorServiceIntents: {},
@@ -15698,36 +15702,53 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return result.operation
   },
   async setPosture(control, choice) {
-    const key = JSON.stringify([control, choice])
-    const prior = postureAttempts.get(key)
-    if (prior?.pending) return await prior.pending
-    const attempt = prior ?? { operationId: mintObjectId(), pending: null }
-    postureAttempts.set(key, attempt)
-    attempt.pending = (async () => {
+    const key = JSON.stringify([control.hostId, control.agentSessionId, control.run.runId,
+      choice.providerId, choice.controlId, choice.modeId, choice.expectedControlDigest])
+    const pending = postureInFlight.get(key)
+    if (pending) return await pending
+    const prior = get().postureOperationIds[key]
+    const operationId = prior ?? mintObjectId()
+    const forget = () => setAuthoredWorkbench(state => {
+      if (state.postureOperationIds[key] !== operationId) return state
+      const postureOperationIds = { ...state.postureOperationIds }
+      delete postureOperationIds[key]
+      return { postureOperationIds }
+    })
+    const attempt = Promise.resolve().then(async () => {
       try {
+        if (!prior) {
+          setAuthoredWorkbench(state => ({ postureOperationIds: { ...state.postureOperationIds, [key]: operationId } }))
+          try { await checkpointWorkbenchUserDocument() }
+          catch (error) {
+            forget()
+            reportUserDocumentSaveFailure(error)
+            throw new Error('The original posture selection could not be saved before dispatch. Retry after storage recovers.', { cause: error })
+          }
+        }
         const originalCatalog = get().providerCatalogsByHost[control.hostId]
-        const receipt = await api.sessions.setPosture(control, choice, attempt.operationId, prior ? 'inspect' : 'apply')
+        const receipt = await api.sessions.setPosture(control, choice, operationId, prior ? 'inspect' : 'apply')
         if (!receipt) throw new Error('The original mode receipt is still unconfirmed. Select this mode again to check its receipt.')
         if ('kind' in receipt) {
           const { catalog } = receipt
           if (catalog) set(state => state.providerCatalogsByHost[control.hostId] === originalCatalog
             ? { providerCatalogsByHost: { ...state.providerCatalogsByHost, [control.hostId]: catalog } } : state)
-          postureAttempts.delete(key)
+          forget()
           throw new Error(catalog ? 'The original Provider changed its permission modes. Choose from its current options.'
             : 'The original Provider changed its permission modes. Its current options are unavailable. Select a mode to check again.')
         }
-        if (!postureReceiptMatches(receipt, attempt.operationId, control.agentSessionId, control.run.runId, choice)) {
+        if (!postureReceiptMatches(receipt, operationId, control.agentSessionId, control.run.runId, choice)) {
           throw new Error('Received a different mode receipt. Select this mode again to check the original.')
         }
-        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') postureAttempts.delete(key)
+        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') forget()
         if (receipt.outcome !== 'applied' || receipt.diskDurability !== 'confirmed') throw new Error(
           `Mode request ${receipt.outcome}. Receipt storage ${receipt.diskDurability}. ${receipt.issue ?? ''}`)
       } catch (error) {
-        get().reportError(new Error(`Original posture operation ${attempt.operationId}: ${presentError(error)}`))
+        get().reportError(new Error(`Original posture operation ${operationId}: ${presentError(error)}`))
         throw error
-      } finally { attempt.pending = null }
-    })()
-    await attempt.pending
+      } finally { postureInFlight.delete(key) }
+    })
+    postureInFlight.set(key, attempt)
+    await attempt
   },
 
   async interrupt(sessionId, originalMember) {
