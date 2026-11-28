@@ -29,7 +29,7 @@ import type { AgentMuxClientEvent, AgentMuxClientEventListener, AgentMuxClientEv
 import { matchesHostedRun, AGENTMUX_HOSTED_METHODS, type AgentMuxRuntimeOwnerIdentity, type AgentMuxHostedClient, type AgentMuxHostedRpcPort,
   type AgentMuxHostedBootstrap, type AgentMuxHostedMethod, type AgentMuxHostedInvocation,
   type AgentMuxHostedSubscription, type AgentMuxRuntimeFence, type AgentMuxHostedForwardRpc, type AgentMuxHostedSubscribeRpc,
-  type AgentMuxHostedAttachmentTarget, type AgentMuxHostedStreamValue } from './hosted-client-contract.js'
+  type AgentMuxHostedAttachmentTarget, type AgentMuxHostedRelayRecheck, type AgentMuxHostedStreamValue } from './hosted-client-contract.js'
 import { decodeHostedValue, encodeHostedValue, AgentMuxHostedTransferReader, parseHostedBootstrap, parseHostedMessageQueuePath, parseHostedAgentSessionRead, parseHostedRuntimeOwnerIdentity, parseHostedNativeConnection, parseHostedMessageEvent } from './hosted-value.js'
 import { parseHostEnvironment, parseHostEnvironmentSelector, parseSelectedHostEnvironment, type AgentMuxHostEnvironmentSelector } from './host-environment.js'
 import { parseRemoteTransportObservation } from './remote-transport-observation.js'
@@ -53,6 +53,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   /** Skip the initial whole-Host observation. Exact Run/control calls connect only their original scope; explicit connect() still opens the general observation. */
   connectOnDemand?: boolean
   expectedRuntimeId?: string; forwardRpc?: AgentMuxHostedForwardRpc; subscribeRpc?: AgentMuxHostedSubscribeRpc
+  recheckRelayReader?: () => Promise<AgentMuxHostedRelayRecheck>
 }): Promise<AgentMuxHostedClient<P>> {
   const consumerId = options.consumerId ?? randomClientRequestId(), rpc = options.rpc
   const sessionProjection = options.sessions ?? 'full', selectedSessionIds = hostedSessionIds(options.agentSessionIds)
@@ -832,6 +833,33 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
   }
   const client: Record<string, unknown> = {
     connect,
+    ...(options.recheckRelayReader ? { recheckRelayReader: async () => {
+      const result = await options.recheckRelayReader!()
+      if (result !== 'moved' || disposed) return result
+      const retained = [...attached.entries()]
+      // The original consumer admits a fresh directory before refreshing exact
+      // output readers. A failed replacement leaves existing output readers alive.
+      await connect()
+      if (disposed || !stream) return
+      emit({ type: 'connection-state', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+        evidence: { source: 'agentmux', observedAt: Date.now() } })
+      for (const [key, reading] of retained) {
+        if (disposed || attached.get(key) !== reading || reading.recovering || openingReaders.has(key)) continue
+        try {
+          const afterByte = reading.afterByte
+          const observed = await watchAttachment(reading.target, afterByte, reading.view, false, undefined, key)
+          const observation = 'attachment' in observed ? observed.attachment : observed
+          emit({ type: 'terminal-snapshot', ...observation, afterByte,
+            ...('session' in observed ? { agentSessionId: observed.session.agentSessionId } : {}) })
+        } catch (error) {
+          if (disposed || attached.get(key) !== reading) continue
+          emit({ type: 'agent-error', code: 'RUNTIME_ATTACHMENT_UNAVAILABLE', ...(reading.target.kind === 'agent-session' ? { agentSessionId: reading.target.agentSessionId } : {}),
+            message: `Renewing the original output reader is unconfirmed. Its Run and retained output are available for retry. ${error instanceof Error ? error.message : String(error)}`,
+            evidence: { source: 'agentmux', observedAt: Date.now() } })
+        }
+      }
+      return result
+    } } : {}),
     sessionObservation,
     sessionObservationScope: () => bootstrap?.sessionScope ? structuredClone(bootstrap.sessionScope) : null,
     runtimeOwnerIdentity: () => controlOwner ? structuredClone(controlOwner) : null,

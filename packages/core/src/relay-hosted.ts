@@ -5,7 +5,6 @@ import type { AgentMuxHostedSessionProjection } from './hosted-session-summary.j
 import type { AgentMuxHostedClient } from './hosted-client-contract.js'
 import { AgentMuxError, AgentMuxRpcError, parseRpcRequest, parseRpcResponse, rpcRecord,
   rpcResponseError } from './public-rpc-http.js'
-import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient } from './public-rpc-relay.js'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRpcStreamMethod, AgentMuxRpcStreamParams, AgentMuxRpcStreamInitial, AgentMuxRpcStreamEvent } from './public-rpc.js'
 import type { AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from './public-rpc-client.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
@@ -29,18 +28,16 @@ const cancelled = () => new AgentMuxError('This device consumer request was canc
 export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   private readonly pending = new Set<() => void>()
   private closed = false
-  private readonly relay: AgentMuxRpcRelayClient
-  private readonly routes?: ReturnType<typeof createHostedRelayRoutes>
+  private readonly routes: ReturnType<typeof createHostedRelayRoutes>
   private readonly hostId: string
   constructor(options: HostedRelayRouteOptions, routes?: ReturnType<typeof createHostedRelayRoutes>) {
     const offer = parseConnectionOffer(options.offer)
     this.hostId = offer.serverId
-    if (routes) this.routes = routes
-    else if (offer.alternateRelays?.length || options.readSameOriginDescription) this.routes = createHostedRelayRoutes({ ...options, offer })
-    this.relay = this.routes ?? createAgentMuxRpcRelayClient(options)
+    this.routes = routes ?? createHostedRelayRoutes({ ...options, offer })
   }
-  pinRuntime(runtimeId: string): void { this.routes?.pinRuntime(runtimeId) }
-  refreshDescription(): void { this.routes?.refreshDescription() }
+  pinRuntime(runtimeId: string): void { this.routes.pinRuntime(runtimeId) }
+  refreshDescription(): void { this.routes.refreshDescription() }
+  recheckReader() { return this.routes.recheckReader() }
   async hello(name: string): Promise<void> {
     const { value } = await this.exchange('device.hello', { name })
     const result = parseAgentMuxRpcDeviceResult('device.hello', value, { name })
@@ -57,7 +54,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     const body = rpcRecord(params)
     if (Object.hasOwn(body, 'caller') || Object.hasOwn(body, 'runtimeFence')) return Promise.reject(new AgentMuxError('RPC caller and owner fence are transport metadata, not business input.', 'INVALID_CONTROL_REQUEST'))
     const id = randomClientRequestId(), controller = new AbortController()
-    const reportOpening = method === 'runtime.events' && this.routes !== undefined
+    const reportOpening = method === 'runtime.events'
     let openingReader: Promise<HostedRelayReader>, reader: HostedRelayReader | undefined
     let ended = false, admitted = false
     let subscriptionId: string | undefined, sequence = 0
@@ -125,7 +122,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
       }
       this.pending.add(abort); signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) { abort(); return }
-      openingReader = this.relay.open(
+      openingReader = this.routes.open(
       { jsonrpc: '2.0', id, method, params: { ...body, ...(runtimeFence ? { runtimeFence } : {}) } }, receive, finish, controller.signal, Boolean(handlers))
       void openingReader.then(value => { reader = value; if (ended) return value.dispose() })
         .catch(error => finish(error instanceof Error ? error : protocol()))
@@ -197,7 +194,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     for (const abort of [...this.pending]) {
       try { abort() } catch (error) { errors.push(error) }
     }
-    try { this.relay.dispose() } catch (error) { errors.push(error) }
+    try { this.routes.dispose() } catch (error) { errors.push(error) }
     if (errors.length === 1) throw errors[0]
     if (errors.length) throw new AggregateError(errors, 'Hosted Relay readers reported errors during release.')
   }
@@ -249,7 +246,8 @@ async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(
     if (opening && expectedRuntimeId !== undefined) rpc.pinRuntime(expectedRuntimeId)
     client = await connectHostedAgentMux({ rpc, ...(opening ? { connectOnDemand: true } : {}), ...(options.sessions === undefined ? {} : { sessions: options.sessions }), ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }),
       ...(expectedRuntimeId === undefined ? {} : { expectedRuntimeId }), forwardRpc: (method, params, context) => rpc.forward(method, params, context),
-      subscribeRpc: (method, params, handlers) => rpc.subscribePublic(method, params, handlers) })
+      subscribeRpc: (method, params, handlers) => rpc.subscribePublic(method, params, handlers),
+      recheckRelayReader: () => rpc.recheckReader() })
     const dispose = client.dispose.bind(client)
     client.dispose = async () => {
       const errors: unknown[] = []

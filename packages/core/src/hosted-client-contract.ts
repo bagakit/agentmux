@@ -213,6 +213,8 @@ type DelegatedMethods = { [M in AgentMuxHostedMethod]:
 export type AgentMuxHostedOutputObservation = Awaited<ReturnType<AgentMuxClient['observeAgentOutput']>>
 
 /** Metadata and Session values are read projections. No Provider implementation or Store lives here. */
+export type AgentMuxHostedRelayRecheck = 'retained' | 'moved' | 'unconfirmed' | undefined
+
 export type AgentMuxHostedClient<P extends AgentMuxHostedSessionProjection = 'full'> = DelegatedMethods & {
   readonly providers: { catalog(): AgentCatalogEntry[]; get(id: string): { catalog: AgentCatalogEntry } }
   connect(): Promise<void>
@@ -225,6 +227,8 @@ export type AgentMuxHostedClient<P extends AgentMuxHostedSessionProjection = 'fu
   /** Read-only whole-directory availability. No snapshot is not an empty directory. */
   sessionObservation(): import('./types.js').AgentMuxHostedSessionObservation
   runtimeOwnerIdentity(): AgentMuxRuntimeOwnerIdentity | null
+  /** Recheck the admitted Relay event reader without retrying an operation. */
+  recheckRelayReader?(): Promise<AgentMuxHostedRelayRecheck>
   /** Exact control-plane identity; no Native, Session bootstrap or event lease is required. */
   readRuntimeOwnerIdentity(options?: { signal?: AbortSignal }): Promise<AgentMuxRuntimeOwnerIdentity>
   remoteTransportObservation(): import('./remote-transport-observation.js').RemoteTransportObservation | null

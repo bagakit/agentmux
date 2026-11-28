@@ -2,18 +2,20 @@ import { createClientChannel, type EncryptedChannel, type Transport, type KeyPai
 import { buildRelayWebSocketUrl } from '@agentmux/relay/endpoint'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { AgentMuxError } from './errors.js'
-import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, parseRpcResponse, rpcEncode, type JSONRPCRequest } from './public-rpc-frame.js'
+import { randomClientRequestId } from './client-request-id.js'
+import { AGENTMUX_RPC_MAX_MESSAGE_BYTES, encodeRpcFrame, parseRpcResponse, rpcEncode, rpcResponseError, type JSONRPCRequest } from './public-rpc-frame.js'
 
 export type AgentMuxRpcRelayOptions = { offer: ConnectionOffer; keyPair?: KeyPair; createWebSocket?: (url: string) => WebSocket }
-export type AgentMuxRpcRelayReader = { dispose(): Promise<void> }
+export type AgentMuxRpcRelayReader = { dispose(): Promise<void>; readStreamingOwner?(runtimeId: string, signal: AbortSignal): Promise<unknown> }
 export type AgentMuxRpcRelayClient = {
   open(request: JSONRPCRequest, onFrame: (frame: unknown) => void, onEnd: (error?: Error) => void,
     signal: AbortSignal, stream: boolean): Promise<AgentMuxRpcRelayReader>
   dispose(): void
 }
 type Lease = {
-  request: JSONRPCRequest; encoded: string; onFrame(frame: unknown): void; onEnd(error?: Error): void
+  request: JSONRPCRequest; encoded: string | ArrayBuffer; onFrame(frame: unknown): void; onEnd(error?: Error): void
   signal: AbortSignal; abort(): void; stream: boolean; responseSeen: boolean; complete: boolean; sent: boolean; released: boolean
+  probe?: { prefix: string; sent: number; settle?(frame: unknown, error?: unknown): void }
 }
 type Carrier = {
   socket: WebSocket; channel?: EncryptedChannel; ready: boolean; closed: boolean; lease?: Lease
@@ -34,6 +36,7 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
     if (idle === carrier) idle = undefined
     const lease = carrier.lease
     delete carrier.lease
+    lease?.probe?.settle?.(undefined, error ?? cancelled())
     lease?.signal.removeEventListener('abort', lease.abort)
     carrier.channel?.close(1000, 'Reader released')
     carrier.socket.close()
@@ -97,6 +100,14 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
               lease.responseSeen = true
               lease.complete = !lease.stream
             }
+            const probe = lease.probe
+            if (probe && frame && typeof frame === 'object' && 'id' in frame && typeof frame.id === 'string' && frame.id.startsWith(probe.prefix)) {
+              const suffix = frame.id.slice(probe.prefix.length), sequence = Number(suffix)
+              if (Number.isSafeInteger(sequence) && String(sequence) === suffix && sequence > 0 && sequence <= probe.sent) {
+                if (sequence === probe.sent) probe.settle?.(frame)
+                return
+              }
+            }
             lease.onFrame(frame)
           } catch (error) { close(carrier, failure(error)) }
         },
@@ -113,7 +124,8 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
   return {
     async open(request, onFrame, onEnd, signal, stream) {
       if (disposed || signal.aborted) throw cancelled()
-      const encoded = rpcEncode(request)
+      const frame = encodeRpcFrame(request)
+      const encoded = request.method === 'file.upload' ? frame.bytes : frame.text
       const carrier = !stream && idle ? idle : createCarrier()
       if (idle === carrier) idle = undefined
       const lease: Lease = { request, encoded, onFrame, onEnd, signal, stream, responseSeen: false, complete: false, sent: false, released: false,
@@ -122,15 +134,45 @@ export function createAgentMuxRpcRelayClient(options: AgentMuxRpcRelayOptions): 
       signal.addEventListener('abort', lease.abort, { once: true })
       carrier.sendRequest()
       if (signal.aborted) lease.abort()
-      return { dispose: async () => {
-        if (lease.released) return
-        lease.released = true
-        signal.removeEventListener('abort', lease.abort)
-        if (carrier.lease !== lease) return
-        delete carrier.lease
-        if (!disposed && !stream && lease.complete && !carrier.closed && carrier.ready && carrier.socket.readyState === WebSocket.OPEN && !idle) idle = carrier
-        else close(carrier)
-      } }
+      return {
+        ...(stream && request.method === 'runtime.events' ? { readStreamingOwner: (runtimeId: string, signal: AbortSignal) => {
+          const channel = carrier.channel
+          if (signal.aborted || carrier.closed || carrier.lease !== lease || !lease.responseSeen || !channel) return Promise.reject(cancelled())
+          // There is one current observer. The prefix and sequence recognize all
+          // previously issued probe replies without keeping per-request state.
+          const probe = lease.probe ??= { prefix: randomClientRequestId() + ':', sent: 0 }
+          probe.settle?.(undefined, cancelled())
+          const id = probe.prefix + ++probe.sent
+          return new Promise<unknown>((resolve, reject) => {
+            const abort = () => settle(undefined, signal.reason ?? cancelled())
+            const settle = (frame: unknown, error?: unknown) => {
+              if (probe.settle !== settle) return
+              delete probe.settle
+              signal.removeEventListener('abort', abort)
+              if (error !== undefined) { reject(error); return }
+              try {
+                const response = parseRpcResponse(frame), failure = rpcResponseError(response)
+                if (failure) reject(failure)
+                else resolve(response.result)
+              } catch (error) { reject(error) }
+            }
+            probe.settle = settle
+            signal.addEventListener('abort', abort, { once: true })
+            void channel.send(rpcEncode({ jsonrpc: '2.0', id, method: 'runtime.owner.identity', params: { expectedRuntimeId: runtimeId } }))
+              .catch(error => settle(undefined, error))
+          })
+        } } : {}),
+        dispose: async () => {
+          if (lease.released) return
+          lease.released = true
+          signal.removeEventListener('abort', lease.abort)
+          if (carrier.lease !== lease) return
+          lease.probe?.settle?.(undefined, cancelled())
+          delete carrier.lease
+          if (!disposed && !stream && lease.complete && !carrier.closed && carrier.ready && carrier.socket.readyState === WebSocket.OPEN && !idle) idle = carrier
+          else close(carrier)
+        }
+      }
     },
     dispose() {
       if (disposed) return

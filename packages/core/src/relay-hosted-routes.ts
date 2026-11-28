@@ -6,7 +6,7 @@ import { parseHostedBootstrap, parseHostedRuntimeOwnerIdentity } from './hosted-
 import { observeRead } from './observation-read.js'
 import { parseRpcResponse, rpcRecord, rpcResponseError, type JSONRPCRequest } from './public-rpc-http.js'
 import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
-import type { AgentMuxRuntimeFence } from './hosted-client-contract.js'
+import type { AgentMuxHostedRelayRecheck, AgentMuxRuntimeFence } from './hosted-client-contract.js'
 import type { ConnectionFailure } from './remote-transport-observation.js'
 
 async function readRelay(relay: AgentMuxRpcRelayClient, method: string, params: object, signal: AbortSignal): Promise<unknown> {
@@ -69,7 +69,9 @@ const CONCURRENT_WORKFACE_CHECKS = 4
 type RelayAddress = ConnectionOffer['relay']
 const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
 const addressKey = (relay: RelayAddress) => JSON.stringify([relay.useTls, relay.endpoint])
-type WorkfaceReader = { signal: AbortSignal; fence: AgentMuxRuntimeFence; confirmed: boolean; phase: 'subscription' | 'initial-state' }
+type WorkfaceReader = { signal: AbortSignal; fence: AgentMuxRuntimeFence; confirmed: boolean; phase: 'subscription' | 'initial-state'
+  readOwner?: AgentMuxRpcRelayReader['readStreamingOwner']; end(error: Error): void
+  foreground?: { active: AbortController; result: Promise<AgentMuxHostedRelayRecheck> } }
 type Route = { address: RelayAddress; workfaceReader?: WorkfaceReader; takeover?: true }
 export type HostedRelayReader = AgentMuxRpcRelayReader & { noteWorkfaceProgress?(): void; confirmWorkface?(): void }
 
@@ -108,6 +110,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<HostedRelayReader>
     pinRuntime(runtimeId: string): void
     refreshDescription(): void
+    recheckReader(): Promise<AgentMuxHostedRelayRecheck>
     preflightWorkface(expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<string>
     advanceWorkfaceOpening(signal: AbortSignal): Promise<boolean>
     workfaceRelay(): RelayAddress | undefined
@@ -212,7 +215,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   const selectRoute = (id: string, signal: AbortSignal) =>
     observeRead(checking ??= select(id).finally(() => { checking = undefined }), signal)
 
-  const findWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, readWait: number, exclude?: RelayAddress) => {
+  const findWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, readWait: number, exclude?: RelayAddress,
+    concurrent = CONCURRENT_WORKFACE_CHECKS) => {
     const candidates = [offer.relay, ...alternates].filter(address => !(exclude && sameAddress(address, exclude)) &&
       !refusedWorkfaceReaders.has(addressKey(address)))
     if (candidates.length === 0) return null
@@ -221,10 +225,13 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const checking = new AbortController()
     const lifetime = AbortSignal.any([signal, checking.signal])
     try {
-      return await firstWorkfaceRelay(eligible, CONCURRENT_WORKFACE_CHECKS, lifetime, async (address, probeSignal) => {
+      return await firstWorkfaceRelay(eligible, concurrent, lifetime, async (address, probeSignal) => {
         const readSignal = AbortSignal.any([probeSignal, AbortSignal.timeout(readWait)])
         // A scoped read on the original device and exact Runtime fence never opens a second directory.
-        try { await readWorkface(relayFor(address), fence, readSignal) }
+        try {
+          const owner = await readWorkface(relayFor(address), fence, readSignal)
+          if (owner.availability !== 'connected') throw unavailable()
+        }
         catch (error) {
           if (!lifetime.aborted) recordReadFailure(address, 'workface-access', readSignal.aborted ? readSignal.reason : error)
           throw error
@@ -281,6 +288,44 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   }
 
   return {
+    async recheckReader() {
+      const route = current, reader = route.workfaceReader
+      if (!reader?.confirmed || !reader.readOwner || reader.signal.aborted || closing.signal.aborted) return
+      if (reader.foreground) return await reader.foreground.result
+      const active = new AbortController()
+      const signal = AbortSignal.any([active.signal, reader.signal, closing.signal])
+      const ownsReader = () => current === route && route.workfaceReader === reader && !reader.signal.aborted && !closing.signal.aborted
+      void reader.readOwner(reader.fence.runtimeId, signal).then(result => {
+        const owner = parseHostedRuntimeOwnerIdentity(rpcRecord(result, ['owner'], 'CONTROL_PROTOCOL_ERROR').owner)
+        if (owner.runtimeId === reader.fence.runtimeId && owner.ownerInstanceId === reader.fence.ownerInstanceId &&
+          owner.availability === 'connected' && ownsReader()) active.abort()
+      }).catch(() => { /* An unconfirmed observation leaves the original reader in place. */ })
+      const result = (async (): Promise<AgentMuxHostedRelayRecheck> => {
+        try {
+          await waitForCarrierCheck(WORKFACE_PROGRESS_WAIT_MS, signal)
+          let address = await findWorkfaceStandby(reader.fence, signal, CARRIER_CHECK_MS, route.address, 1)
+          if (address === null) {
+            // With one known address a fresh reader can still outlive a stale socket.
+            const owner = await readWorkface(relayFor(route.address), reader.fence, AbortSignal.any([signal, AbortSignal.timeout(CARRIER_CHECK_MS)]))
+            if (owner.availability === 'connected') address = route.address
+          }
+          if (!ownsReader()) return
+          if (active.signal.aborted) return 'retained'
+          if (!address) return 'unconfirmed'
+          current = { address }
+          interrupted = false
+          reader.end(new AgentMuxError('The original event reader stopped responding. The same Runtime is available on a verified Relay reader.', 'CONTROL_UNAVAILABLE'))
+          return 'moved'
+        } catch {
+          if (ownsReader()) return active.signal.aborted ? 'retained' : 'unconfirmed'
+        } finally {
+          active.abort()
+          delete reader.foreground
+        }
+      })()
+      reader.foreground = { active, result }
+      return await result
+    },
     async advanceWorkfaceOpening(signal) {
       signal.throwIfAborted()
       if (current.takeover) return true
@@ -409,18 +454,19 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
       const workface = qualifyCarrier === admitWorkface
-      const fence = workface && request.method === 'runtime.events' ? (request.params as { fence?: AgentMuxRuntimeFence }).fence : undefined
-      const workfaceReader: WorkfaceReader | undefined = fence ? { signal, fence, confirmed: false, phase: 'subscription' } : undefined
+      const fence = request.method === 'runtime.events' ? (request.params as { fence?: AgentMuxRuntimeFence }).fence : undefined
+      const workfaceReader: WorkfaceReader | undefined = fence ? { signal, fence, confirmed: false, phase: 'subscription', end: onEnd } : undefined
       if (workfaceReader) {
         delete route.takeover
         route.workfaceReader = workfaceReader
       }
-      const watchdog = workfaceReader && alternates.length ? watchWorkfaceProgress(route, workfaceReader, onEnd) : undefined
+      const watchdog = workface && workfaceReader && alternates.length ? watchWorkfaceProgress(route, workfaceReader, onEnd) : undefined
       watchdog?.progress()
       const reader = await relayFor(route.address).open(request, frame => {
         const failure = onFrame(frame)
         if (current !== route) return
-        if (!workface) interrupted = false
+        if (!failure) workfaceReader?.foreground?.active.abort()
+        if (!workface && (!route.workfaceReader?.confirmed || route.workfaceReader === workfaceReader)) interrupted = false
         if (workfaceReader && route.workfaceReader === workfaceReader && !workfaceReader.confirmed && failure) {
           if (failure instanceof AgentMuxError && failure.code === 'CONTROL_PERMISSION_DENIED') {
             recordFailure(route.address, 'workface-access', 'failed')
@@ -444,6 +490,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
         onEnd(error)
       }, signal, stream)
       if (!workfaceReader) return reader
+      if (reader.readStreamingOwner) workfaceReader.readOwner = reader.readStreamingOwner
       return { ...reader,
         noteWorkfaceProgress() {
           workfaceReader.phase = 'initial-state'

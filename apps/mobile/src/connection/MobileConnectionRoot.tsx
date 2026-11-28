@@ -19,6 +19,10 @@ import { openDesktopDeviceWorkface, type DesktopDeviceOpening, type ReadCurrentD
 import './startup.css'
 
 const OFFER_KEY = 'agentmux.connection-offer.v2'
+function sameDeviceKey(left: KeyPair, right: KeyPair): boolean {
+  const equal = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, index) => byte === b[index])
+  return equal(left.publicKey, right.publicKey) && equal(left.secretKey, right.secretKey)
+}
 function reloadRecordIdentity(hostId: string): string | null {
   const { record, issue } = getDeviceWorkface().snapshot()
   if (issue || record.host?.origin !== location.origin || record.host.hostId !== hostId) throw new Error('这台设备的工作面记录暂时无法完整读取。')
@@ -56,8 +60,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     const original = binding.current
     if (!original) throw new Error('Original connection unavailable')
     const key = await existingDeviceRelayIdentity()
-    const equal = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index])
-    if (!key || !equal(key.publicKey, original.key.publicKey) || !equal(key.secretKey, original.key.secretKey)) throw new Error('Original device identity unavailable')
+    if (!key || !sameDeviceKey(key, original.key)) throw new Error('Original device identity unavailable')
     const check = () => {
       try {
         const saved = localStorage.getItem(OFFER_KEY), host = getDeviceWorkface().snapshotIdentity().host
@@ -86,9 +89,9 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     const controller = new AbortController()
     const metadata = new AbortController()
     let owned: AgentMuxHostedClient | undefined, release: (() => void) | undefined, timer: ReturnType<typeof setTimeout> | undefined
-    let checkBoundWorkface: (() => void) | undefined
+    let checkBoundWorkface: (() => void) | undefined, recheckBoundReader: (() => void) | undefined
     let pinKey: KeyPair | undefined
-    let attempt = 0, working = false, pinAwaitingRetry = false, bindingNotice = '', offerNotice = ''
+    let attempt = 0, working = false, pinAwaitingRetry = false, bindingNotice = '', offerNotice = '', relayNotice = ''
     // Saving the verified link only lets this device reconnect later without opening it again.
     // A failed save is reported beside the connection; it never stops the connection itself.
     const keepOffer = (value: ConnectionOffer) => {
@@ -224,6 +227,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
             release?.()
             if (binding.current?.client === value) binding.current = null
             checkBoundWorkface = undefined
+            recheckBoundReader = undefined
             owned = undefined
             setClient(null)
           }
@@ -235,7 +239,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           try { currentKey = await existingDeviceRelayIdentity() }
           catch { bindingNotice = '暂时无法重新读取本机设备密钥，当前认证连接仍可使用。' }
           if (controller.signal.aborted) { await value.dispose(); return }
-          if (currentKey !== undefined && (!currentKey || exportPublicKey(currentKey.publicKey) !== devicePublicKeyB64)) {
+          if (currentKey !== undefined && (!currentKey || !sameDeviceKey(currentKey, keyPair))) {
             retireChangedWorkface()
             return
           }
@@ -270,7 +274,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         const publish = () => {
           if (controller.signal.aborted || binding.current?.client !== value) return
           binding.current.state = observation.state
-          const issue = [observation.issue, bindingNotice, offerNotice].filter(Boolean).join('\n')
+          const issue = [observation.issue, bindingNotice, offerNotice, relayNotice].filter(Boolean).join('\n')
           setConnection({ ...observation, paired: true, ...(issue ? { issue } : {}) })
         }
         release = value.onEvent(event => {
@@ -284,13 +288,30 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
             return
           }
           if (event.type !== 'connection-state' || event.observationOrigin?.boundary !== 'consumer-core') return
+          if (event.state === 'restored') relayNotice = ''
           observation = event.state === 'restored' ? { state: 'connected', message: '已连接 Mac' }
             : event.state === 'unrecoverable' ? { state: 'unavailable', message: '连接需要处理，自动重连已暂停。',
               ...(event.diagnostic ? { issue: `${event.diagnostic.code}: ${event.diagnostic.message}` } : {}) }
               : { state: 'disconnected', message: '连接中断，正在自动重连。' }
           publish()
         })
-        if (!deviceAccess) checkBoundWorkface = () => { if (owned === value && !matchesWorkface()) retireChangedWorkface() }
+        if (!deviceAccess) {
+          checkBoundWorkface = () => { if (owned === value && !matchesWorkface()) retireChangedWorkface() }
+          recheckBoundReader = () => {
+            checkBoundWorkface?.()
+            if (owned !== value) return
+            void (async () => {
+              try {
+                const result = await value.recheckRelayReader?.()
+                if (result === undefined) { await value.connect(); return }
+                relayNotice = result === 'unconfirmed' ? '原 Mac 的事件连接暂未确认，原工作面与草稿保留。回到前台或网络恢复时会重新检查。' : ''
+              } catch {
+                relayNotice = '原 Mac 的事件连接暂未恢复，原工作面与草稿保留。回到前台或网络恢复时会重新检查。'
+              }
+              publish()
+            })()
+          }
+        }
         try {
           await workface.confirmHost({ origin: pinOrigin, hostId: selected!.serverId,
             ...(runtimeId ? { runtimeId, devicePublicKeyB64 } : {}) }, !deviceAccess ? pinRecord : undefined, controller.signal)
@@ -321,7 +342,12 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         if (!controller.signal.aborted && cancelMetadata.current === cancelObservation) { cancelMetadata.current = null; setMetadataPending(false) }
       }
     }
-    const resume = () => { if (document.visibilityState !== 'hidden') { clearTimeout(timer); void connect() } }
+    const resume = () => {
+      if (document.visibilityState === 'hidden') return
+      clearTimeout(timer)
+      if (recheckBoundReader && binding.current?.state !== 'unavailable') recheckBoundReader()
+      else void connect()
+    }
     const releaseWorkface = workface.subscribeRecordReplacement(() => checkBoundWorkface?.())
     const workfaceChanged = (event: StorageEvent) => { if (event.key === DEVICE_WORKFACE_KEY || event.key === null) checkBoundWorkface?.() }
     window.addEventListener('online', resume); document.addEventListener('visibilitychange', resume)
