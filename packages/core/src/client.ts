@@ -8818,7 +8818,7 @@ export class AgentMuxClient {
       author = { authorExternal: externalConversationAuthor(message.envelope.sender), ...(message.sourceChannel ? { sourceChannel: message.sourceChannel } : {}) }
     } else return
     const write = async () => {
-      const receipt = await this.inspectAgentInput({ key })
+      const receipt = observation ?? await this.inspectAgentInput({ key })
       if (!receipt) throw new AgentMuxError('The original saved input observation is unavailable.', 'AGENT_INPUT_READ_UNCONFIRMED')
       const original = (await this.readCurrentCapturedRecord(key.agentSessionId, recordId))?.item
       if (original && (original.content !== body ||
