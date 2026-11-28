@@ -20,6 +20,7 @@
 .goals-proposal.goal-review__summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-block: 0 var(--sp-2); white-space: normal; }
 .goal-review--report:has(> .goal-review__disclosure[open]) .goal-review__summary { display: block; overflow: visible; white-space: pre-wrap; }
 .goal-review__counts { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin: 0 0 var(--sp-2); color: var(--text-2); font-size: var(--fs-meta); }
+.goal-review__reported-gaps { margin-block: var(--sp-3); padding-inline: var(--sp-4); border: 1px solid var(--line-soft); border-radius: var(--radius-md); }
 .goal-review__counts > span { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .goal-review--report > .goals-inline-actions { margin-block: var(--sp-3); }
 .goal-review--report > .goals-inline-actions:empty { display: none; }

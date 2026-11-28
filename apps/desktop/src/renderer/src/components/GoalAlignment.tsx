@@ -158,12 +158,15 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {goalRequestButton}{goalRequestNote}
   </div>
   const resultChecks = alignment && currentReport ? alignment.criteria.map(criterion => ({ ...criterion, check: checks.get(criterion.id) })) : []
-  const reportCounts = resultChecks.reduce((counts, { check }) => {
-    if (check?.outcome === 'met') counts.met++
-    else if (check?.outcome === 'gap') counts.gaps++
-    else counts.unchecked++
-    return counts
-  }, { met: 0, gaps: 0, unchecked: 0 })
+  const { reportedGaps, otherChecks, met, unchecked } = resultChecks.reduce((report, criterion) => {
+    if (criterion.check?.outcome === 'gap') report.reportedGaps.push(criterion)
+    else {
+      report.otherChecks.push(criterion)
+      if (criterion.check?.outcome === 'met') report.met++
+      else report.unchecked++
+    }
+    return report
+  }, { reportedGaps: [] as typeof resultChecks, otherChecks: [] as typeof resultChecks, met: 0, unchecked: 0 })
   const report = grounding ? <section ref={resultSection} className="goals-grounding goal-review goal-review--report" aria-label="Goal result" tabIndex={-1}
     data-goal-id={demand.id} data-goal-alignment-revision={currentReport ? alignment!.revision : undefined}
     data-goal-confirmation-state={currentReport ? alignment!.confirmedAt ? 'confirmed' : 'unconfirmed' : undefined}
@@ -172,17 +175,20 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {stale ? <p className="goals-condition">This report checked goal v{grounding.alignmentRevision}. The previous acceptance does not apply to goal v{alignment!.revision}.</p>
       : <p className="goals-proposal goal-review__summary" data-goal-result-summary>{grounding.summary}</p>}
     {currentReport && resultChecks.length ? <p className="goal-review__counts">
-      {reportCounts.met ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{reportCounts.met} reported met</span> : null}
-      {reportCounts.gaps ? <span><ThemeStatusGapIcon size={13} aria-hidden="true" />{reportCounts.gaps} reported {reportCounts.gaps === 1 ? 'gap' : 'gaps'}</span> : null}
-      {reportCounts.unchecked ? <span><ThemeStatusUnknownIcon size={13} aria-hidden="true" />{reportCounts.unchecked} {unknownDecision || canCloseWithUnknown ? 'unverified' : 'need checking'}</span> : null}
+      {met ? <span><ThemeStatusCompletedIcon size={13} aria-hidden="true" />{met} reported met</span> : null}
+      {reportedGaps.length ? <span><ThemeStatusGapIcon size={13} aria-hidden="true" />{reportedGaps.length} reported {reportedGaps.length === 1 ? 'gap' : 'gaps'}</span> : null}
+      {unchecked ? <span><ThemeStatusUnknownIcon size={13} aria-hidden="true" />{unchecked} {unknownDecision || canCloseWithUnknown ? 'unverified' : 'need checking'}</span> : null}
     </p> : null}
+    {reportedGaps.length ? <section className="goal-review__reported-gaps" aria-label="Gaps in the current result">
+      {reportedGaps.map(criterion => <GoalResultCheck key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion />)}
+    </section> : null}
     {demand.status === 'in_review' ? reportActions : null}
     <details className={`goal-review__disclosure${stale ? ' goals-previous-report' : ''}`}>
       <summary>{stale ? `Previous report · v${grounding.alignmentRevision}` : currentReport && !alignment!.confirmedAt ? 'Review success criteria' : 'Criteria and evidence'}</summary>
       <div className="goal-review__body">
         {currentReport ? <p className="goals-proposal" data-goal-summary>{alignment!.summary}</p> : stale ? <p className="goals-proposal">{grounding.summary}</p> : null}
         {currentReport ? <>
-          <div className="goals-result-checks">{resultChecks.map(criterion => <GoalResultCheck key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion closingReason={closingReasons.get(criterion.id)} />)}</div>
+          <div className="goals-result-checks">{otherChecks.map(criterion => <GoalResultCheck key={criterion.id} criterionId={criterion.id} criterion={criterion.text} check={criterion.check} stale={false} currentCriterion closingReason={closingReasons.get(criterion.id)} />)}</div>
           {extraChecks.length ? <div className="goal-review__extra-checks"><h3>Additional reported checks</h3>{extraChecks.map(check => <GoalResultCheck key={check.criterionId} criterionId={check.criterionId} criterion={`Reported criterion: ${check.criterionId}`} check={check} stale={false} />)}</div> : null}
           {alignment!.openQuestions.length ? <div className="goals-open-questions"><h3>Decisions needed</h3><ul>{alignment!.openQuestions.map((question, i) => <li key={i}>{question}</li>)}</ul></div> : null}
           {definitionActions}
