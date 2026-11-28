@@ -296,5 +296,6 @@ if (process.argv[2] === '--actor') {
     await mkdir(state)
     result = await proof(oldPath, nextPath, state)
   } finally { await rm(root, { recursive: true, force: true }) }
-  console.log(JSON.stringify({ previous, candidate, node: process.version, ...result, privateProfileRemoved: true }, null, 2))
+  console.log(JSON.stringify({ previousCommit: previous, candidateCommit: candidate, node: process.version,
+    ...result, privateProfileRemoved: true }, null, 2))
 }

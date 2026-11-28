@@ -34,8 +34,19 @@ it.each([false, true])('reuses overflow pages on a committed large replacement (
   finally { db.close() }
  }
  const pagesBefore = pageCount()
+ const cap = pagesBefore + 2
+ let transactionsUnderCap = 0
+ const exec = DatabaseSync.prototype.exec
+ vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
+  if (sql === 'BEGIN IMMEDIATE') {
+   expect(this.prepare(`PRAGMA max_page_count = ${cap}`).get()!.max_page_count).toBe(cap)
+   transactionsUnderCap++
+  }
+  return exec.call(this, sql)
+ })
  const replacement = 'changed result 中🙂\n' + 'b'.repeat(64 * 1024)
  const latest = await write(replacement, 2)
+ expect(transactionsUnderCap).toBeGreaterThan(0)
  // An index or table leaf can split. A second set of overflow pages cannot fit
  // in this allowance if the original body is retired after the INSERT.
  expect(pageCount() - pagesBefore, 'captured-overflow-pages-reused').toBeLessThanOrEqual(2)

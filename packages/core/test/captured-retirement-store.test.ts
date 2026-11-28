@@ -146,7 +146,7 @@ it('a replacement INSERT failure restores the already retired body within the or
   db.exec(`CREATE TRIGGER reject_reused_body BEFORE INSERT ON captured_record_versions
     WHEN NEW.record_id='a' AND EXISTS (
       SELECT 1 FROM captured_record_versions
-      WHERE session_id=NEW.session_id AND epoch=NEW.epoch AND sequence=NEW.sequence-1 AND typeof(item_json)='blob'
+      WHERE session_id=NEW.session_id AND epoch=NEW.epoch AND sequence=NEW.sequence-1 AND item_json='null'
     )
     BEGIN SELECT RAISE(ABORT,'controlled failure after in-transaction page release'); END`)
  } finally { db.close() }
@@ -169,7 +169,7 @@ it('File cancellation after actual retirement SQL restores the exact original bo
  const prepare=DatabaseSync.prototype.prepare
  vi.spyOn(DatabaseSync.prototype,'prepare').mockImplementation(function(this:DatabaseSync,sql:string){
   const statement=prepare.call(this,sql)
-  if(sql.startsWith('UPDATE captured_record_versions SET item_json=?')){
+  if(sql.startsWith("UPDATE captured_record_versions SET item_json='null'")){
    const run=statement.run.bind(statement)
    statement.run=(...args)=>{const result=Reflect.apply(run,statement,args) as ReturnType<typeof run>;controller.abort(reason);return result}
   }
@@ -197,12 +197,12 @@ it('File policy cut is scoped to the exact original epoch rather than another re
  const original=await f.all();await f.write('new original epoch body')
  expect(f.cut()).toBe(2);expect((await f.all()).records.slice(0,2)).toEqual(original.records)
 })
-it('legacy current and pre-G exact reads remain readable while a retired post-cut range is unavailable to its old decoder',async()=>{
+it('the decoder from before body retirement still reads current and protected original versions',async()=>{
  const f=await owner(),opening=await f.all();await f.write('eligible future');await f.write('latest future')
  expect((await f.before.loadTimeline(f.session.agentSessionId)).items.find(item=>item.id==='a')?.content).toBe('latest future')
  const protectedVersion=opening.records[0]!
  expect((await f.before.readCapturedHistory(f.session.agentSessionId,{throughSequence:2,recordId:'a',recordRevision:protectedVersion.revision})).records[0]?.item).toEqual(protectedVersion.item)
- await expect(f.before.readCapturedHistory(f.session.agentSessionId,{afterSequence:2})).rejects.toMatchObject({code:'AGENT_SESSION_STORE_UNAVAILABLE',cause:expect.any(SyntaxError)})
+ await expect(f.before.readCapturedHistory(f.session.agentSessionId,{afterSequence:2})).rejects.toMatchObject({code:'INVALID_AGENT_TIMELINE'})
  expect(await f.before.readMetadata(f.session.agentSessionId)).toEqual(f.session)
 })
 
