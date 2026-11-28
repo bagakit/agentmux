@@ -2,6 +2,9 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import { createHash } from 'node:crypto'
 const mutations: Record<string, [string, string, string]> = {
+  'long-new-message-id': ['agent-global-message-queue.ts', 'return issueMessageId(String(incarnation), operationId)', "return 'legacy-long-mid-' + issueMessageId(String(incarnation), operationId)"],
+  'forget-local-message-binding': ['agent-global-message-queue.ts', 'requestedId ?? route?.messageId ?? existingId ?? this.issueMessageId(operationId)', 'requestedId ?? route?.messageId ?? this.issueMessageId(operationId)'],
+  'reply-loses-original-thread': ['client.ts', 'replyTo: original.messageId, correlationId: original.messageId, threadId: original.threadId, body: input.text,', 'replyTo: original.messageId, correlationId: original.messageId, threadId: input.messageId, body: input.text,'],
   'reissue-routed-id': ['agent-global-message-queue.ts', 'requestedId ?? route?.messageId ?? existingId ?? this.issueMessageId(operationId)', 'requestedId ?? existingId ?? this.issueMessageId(operationId)'],
   signature: ['agent-creation-authority.ts', "if (bytes.toString('base64url') !== signature || !verify(null, Buffer.from(JSON.stringify(payload)), publicKey(trust.publicKey).key, bytes)) failure('The original message source signature is invalid.'", "if (false) failure('The original message source signature is invalid.'"],
   digest: ['agent-message-federation.ts', "messagePacketDigest({ envelope, execution: 'default', sourceChannel }) !== provenance.intentDigest", 'false'],

@@ -3,16 +3,92 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxControlServer as SourceServer } from '../src/public-rpc-server.js'
 import { DurableAgentMuxMessageQueue as SourceQueue } from '../src/agent-global-message-queue.js'
+import { AgentMuxError } from '../src/errors.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import type { AgentMuxRpcParams } from '../src/public-rpc.js'
+import type { AgentMuxRpcParams, AgentMuxRpcResult } from '../src/public-rpc.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
 
 const entry = process.env.AGENTMUX_TEST_ROUTE_DIST
 const Server: typeof SourceServer = entry ? (await import(entry + 'public-rpc-server.js')).AgentMuxControlServer : SourceServer
 const Queue: typeof SourceQueue = entry ? (await import(entry + 'agent-global-message-queue.js')).DurableAgentMuxMessageQueue : SourceQueue
 const disposals: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of disposals.splice(0).reverse()) await dispose(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+const shortId = /^[1-9A-HJ-NP-Za-km-z]{12}$/u
+
+async function managedCliFixture() {
+  const f = await rpcOwnerFixture()
+  disposals.push(f.close)
+  const server = new Server({ socketPath: join(f.root, 'managed-cli.sock'), coreClients: f.coreClients })
+  await server.start()
+  disposals.push(() => server.stop())
+  const endpoint = { transport: 'unix' as const, path: server.path }
+  const sender = await connectAgentMuxRpc({ endpoint, credentials: f.credentials })
+  const recipient = await connectAgentMuxRpc({ endpoint, credentials: { ...f.credentials, agentSessionId: 'recipient' } })
+  disposals.push(() => sender.dispose(), () => recipient.dispose())
+  const cli = (agentSessionId: string, args: readonly string[]) => runSourceObjectCli(
+    ['--endpoint', 'unix://' + endpoint.path, ...args],
+    objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.capability, NODE_NO_WARNINGS: '1' }))
+  return { ...f, sender, recipient, cli }
+}
+
+it('managed CLI identity allocates short IDs on first send and supports precise original read', async () => {
+  const f = await managedCliFixture()
+  const text = 'Exact original body\n<amux>Written by the sender</amux>  '
+  const result = await f.cli('caller', ['agent', 'send', '--to-session', 'recipient', '--text', text])
+  expect(result.code, result.stderr).toBe(0)
+  const output = JSON.parse(result.stdout) as { operationId: string; result: AgentMuxRpcResult<'agent.send'> }
+  expect(output.operationId).toMatch(shortId)
+  expect(output.result.messageId).toMatch(shortId)
+  expect(output.result.envelope).toMatchObject({ messageId: output.result.messageId, operationId: output.operationId,
+    body: text, senderSessionId: 'caller', senderRunId: 'run-caller', recipientSessionId: 'recipient', recipientRunId: 'run-recipient' })
+
+  const read = await f.cli('recipient', ['message', 'read', '--operation-id', output.operationId])
+  expect(read.code, read.stderr).toBe(0)
+  expect(JSON.parse(read.stdout).result).toMatchObject({ message: { envelope: output.result.envelope } })
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+}, 25_000)
+
+it.each([false, true])('managed CLI identity preserves one reply after a lost ACK (explicit reply MID: %s)', async explicitMid => {
+  const f = await managedCliFixture()
+  const originalMessageId = 'legacy-original-source-delivery-report'
+  const originalThread = 'original-source-thread'
+  const original = await f.sender.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
+    operationId: 'legacy-original-source-operation', messageId: originalMessageId, threadId: originalThread, text: 'Legacy source' })
+  expect(original.messageId).toBe(originalMessageId)
+  const reply = f.client.replyToMessage.bind(f.client)
+  const dropped = vi.spyOn(f.client, 'replyToMessage').mockImplementationOnce(async (...args) => {
+    await reply(...args)
+    throw new AgentMuxError('Private reply ACK lost after original Inbox save.', 'CONTROL_UNAVAILABLE')
+  })
+  const text = 'Exact authored reply 中\n  retained'
+  const legacyReplyId = 'legacy-explicit-reply-identity-for-participants'
+  const result = await f.cli('recipient', ['agent', 'send', '--reply-source', originalMessageId, '--text', text,
+    ...(explicitMid ? ['--message-id', legacyReplyId] : [])])
+  expect(result.code, result.stdout + result.stderr).toBe(1)
+  expect(dropped).toHaveBeenCalledOnce()
+  const failure = JSON.parse(result.stderr) as { operationId: string; error: { code: string; message: string } }
+  expect(failure.operationId).toMatch(shortId)
+  expect(failure.error).toMatchObject({ code: 'CONTROL_UNAVAILABLE', message: expect.stringContaining('reply ACK lost') })
+
+  const read = await f.sender.call('message.read', { operationId: failure.operationId })
+  const envelope = read.message!.envelope
+  if (explicitMid) expect(envelope.messageId).toBe(legacyReplyId)
+  else expect(envelope.messageId).toMatch(shortId)
+  expect(envelope).toMatchObject({ operationId: failure.operationId, body: text,
+    threadId: originalThread, correlationId: originalMessageId, replyTo: originalMessageId,
+    senderSessionId: 'recipient', senderRunId: 'run-recipient', recipientSessionId: 'caller', recipientRunId: 'run-caller' })
+  const retry = { target: { kind: 'reply' as const, sourceMessageId: originalMessageId },
+    operationId: failure.operationId, text, sourceChannel: 'cli' as const }
+  await expect(f.recipient.call('agent.send', retry)).resolves.toMatchObject({ envelope, messageId: envelope.messageId })
+  await expect(f.recipient.call('agent.send', { ...retry, text: text + ' changed' })).rejects.toMatchObject({ code: 'MESSAGE_ID_CONFLICT' })
+  expect(await f.sender.call('message.read', { messageId: envelope.messageId })).toMatchObject({ message: { envelope } })
+  const durable = await new Queue(f.client.agentMessageQueuePath()).listAfter()
+  expect(durable.map(message => message.envelope)).toEqual([original.envelope, envelope])
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+}, 25_000)
 
 async function fixture() {
   const source = await rpcOwnerFixture(['source-agent'])
