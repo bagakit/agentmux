@@ -54,6 +54,10 @@ export async function nativeHistoryFixture(
   vi.spyOn(store, 'load').mockImplementation(() => trackIo(read()))
   const createClient = <T extends AgentMuxClient>(construct: () => T): T => {
     const client = withFixtureMessageQueue(root, construct)
+    // A cancelled RPC stops delivering before Core finishes checking the original
+    // record. Keep the entire read, including that final Store check, in the drain.
+    const readRecord = client['withSessionRecordRead'].bind(client)
+    client['withSessionRecordRead'] = (agentSessionId, read) => trackIo(readRecord(agentSessionId, read))
     // The queue's promise includes work already enqueued for its SQLite mutex.
     const queue = client['messageQueue']
     const withLock = queue['withLock'].bind(queue)
