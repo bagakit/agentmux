@@ -34,7 +34,12 @@
     "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts",
     "cli-imports": "packages/core/test/cli-module-graph.test.ts",
     "cold-cli-history": "packages/core/test/cli-native-history-import-boundary.test.ts",
-    "conversation-background-admission": "packages/core/test/conversation-background-reading.test.ts"
+    "conversation-background-admission": "packages/core/test/conversation-background-reading.test.ts",
+    "a2a-idle-retry": "packages/core/test/a2a-initial-idle.test.ts",
+    "a2a-pending-receipt": "packages/core/test/a2a-resumed-inbox.test.ts",
+    "a2a-managed-identity": "packages/core/test/a2a-route-identity.test.ts",
+    "a2a-cli-guidance": "packages/core/test/a2a-collaboration-cli.test.ts",
+    "a2a-native-reference": "packages/core/test/a2a-reference-native.test.ts"
   },
   "coverage": {
     "performance": [
@@ -56,7 +61,9 @@
       "backup-integrity-and-incremental-cost",
       "pending-interaction-metadata",
       "cli-imports",
-      "conversation-background-admission"
+      "conversation-background-admission",
+      "a2a-idle-retry",
+      "a2a-pending-receipt"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -72,7 +79,8 @@
       "backup-integrity-and-incremental-cost",
       "permission-owner",
       "cold-cli-history",
-      "conversation-background-admission"
+      "conversation-background-admission",
+      "a2a-native-reference"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -84,7 +92,9 @@
       "native-owner-restart",
       "backup-integrity-and-incremental-cost",
       "pending-interaction-metadata",
-      "cold-cli-history"
+      "cold-cli-history",
+      "a2a-idle-retry",
+      "a2a-pending-receipt"
     ],
     "memory": [
       "foreground-human-input-receipts",
@@ -94,5 +104,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "9788412223491cec7c65a4faf622a403e4cb9fec67925f3daddec6c34901cccd"
+  "revision": "7375d3dcfab4210148b2b2c1b0948f83b4ac34315bde6d36d20910c00fa7e8ff"
 }

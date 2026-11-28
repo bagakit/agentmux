@@ -4,11 +4,14 @@
     "native-adapter-contract": "packages/core/test/providers/claude.test.ts",
     "codex-async-messages": "packages/core/test/codex-saved-question-request.test.ts",
     "complete-cold-turn-observation": "packages/core/test/native-turn-activity.test.ts",
-    "native-permission-description": "packages/core/test/permission-hook-core.test.ts"
+    "native-permission-description": "packages/core/test/permission-hook-core.test.ts",
+    "native-queue-source": "packages/core/test/codex-durable-queue.test.ts",
+    "a2a-idle-retry": "packages/core/test/a2a-initial-idle.test.ts"
   },
   "coverage": {
     "performance": [
-      "native-history-cost"
+      "native-history-cost",
+      "a2a-idle-retry"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -20,5 +23,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "9fd61b672d9574f8826a3ed5003173ba54face460a1a855b1d8963406672ac32"
+  "revision": "50eb1f01c78527939263c6e2fa97c623b870c1314b9f35ca4f684587b545fb65"
 }
