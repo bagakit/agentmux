@@ -19,8 +19,11 @@ const candidate = { generationId: 'original-generation', manifestHash: 'a'.repea
   sourceId: 'desktop.workbench', memberId: 'desktop.user-state/document', kind: 'file', verification: 'manifest-only' } as const
 const original: WorkbenchRecoveryDiagnostic = {
   document: { availability: 'missing', state: 'unconfirmed', issue: 'DESKTOP_RECOVERY_SOURCE_UNCONFIRMED', checkedAt: 86_400_000, canRestore: true },
-  inventory: { state: 'available', owner, candidates: [candidate] },
+  inventory: { state: 'available', owner, candidates: [candidate], complete: true },
 }
+const uncovered = {
+  document: { ...original.document, canRebuild: true }, inventory: { state: 'available', owner, candidates: [], complete: true },
+} as const satisfies WorkbenchRecoveryDiagnostic
 
 const observed = (state: WorkbenchRecoveryResult['state'], item: NonNullable<WorkbenchRecoveryResult['item']>['state']): WorkbenchRecoveryResult => ({
   generationId: candidate.generationId, manifestHash: candidate.manifestHash, operationId: 'placeholder', state,
@@ -43,6 +46,7 @@ beforeEach(() => {
   vi.spyOn(api.workbenchRecovery, 'prepare').mockImplementation(async request => ({ ...observed('prepared', 'missing'), operationId: request.operationId }))
   vi.spyOn(api.workbenchRecovery, 'apply').mockImplementation(async request => ({ ...observed('complete', 'restored'), operationId: request.operationId }))
   vi.spyOn(api.workbenchRecovery, 'check').mockImplementation(async request => ({ ...observed('complete', 'restored'), operationId: request.operationId }))
+  vi.spyOn(api.workbenchRecovery, 'rebuild').mockResolvedValue({ state: 'created', checkedAt: original.document.checkedAt })
 })
 
 it('previews only on demand, confirms the same operation and adopts the read-back document', async () => {
@@ -104,7 +108,7 @@ it('reads a fresh owner before checking a point after the original owner restart
   await button('Check original result')
   expect(dom.container.textContent).toContain('The local backup service restarted.')
   expect(dom.container.textContent).not.toContain('Review restore')
-  vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce({ ...original, inventory: { state: 'available', owner: restarted, candidates: [candidate] } })
+  vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce({ ...original, inventory: { state: 'available', owner: restarted, candidates: [candidate], complete: true } })
   await button('Choose another point')
   await button('Check recovery point')
   expect(vi.mocked(api.workbenchRecovery.prepare).mock.calls.at(-1)?.[0].owner).toEqual(restarted)
@@ -119,7 +123,35 @@ it('leaves backup inventory work off the normal General page', async () => {
   expect(api.workbenchRecovery.prepare).not.toHaveBeenCalled()
 })
 
-it('opens diagnostics from a fenced Mesh save and returns to the retained gateway edit', async () => {
+it('requires confirmation and returns a newly available point to the original recovery path', async () => {
+  vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce(uncovered)
+  await dom.render(<SettingsPanel initialSection="diagnostics-recovery" onClose={vi.fn()} />)
+  await button('Rebuild this Mac’s workbench')
+  expect(document.body.textContent).toContain('Saved workbench preferences, Launcher input and Agent bookmarks start fresh.')
+  expect(api.workbenchRecovery.rebuild).not.toHaveBeenCalled()
+  await button('Cancel')
+  expect(api.workbenchRecovery.rebuild).not.toHaveBeenCalled()
+  await button('Rebuild this Mac’s workbench')
+  vi.mocked(api.workbenchRecovery.rebuild).mockResolvedValueOnce({ state: 'unavailable', issue: 'DESKTOP_REBUILD_RECOVERY_POINT_AVAILABLE' })
+  await button('Create new workbench')
+  expect(api.workbenchRecovery.rebuild).toHaveBeenCalledExactlyOnceWith(owner)
+  expect(dom.container.textContent).toContain('A recovery point became available')
+  expect(dom.container.textContent).not.toContain('Rebuild this Mac’s workbench')
+  expect(adopt).not.toHaveBeenCalled()
+  await button('Check recovery point')
+  expect(api.workbenchRecovery.prepare).toHaveBeenCalledOnce()
+})
+
+it('keeps creation unavailable when some recovery points could not be read', async () => {
+  vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce({ ...uncovered, inventory: { ...uncovered.inventory, complete: false } })
+  await dom.render(<SettingsPanel initialSection="diagnostics-recovery" onClose={vi.fn()} />)
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Some recovery points could not be checked.'))
+  expect(dom.container.textContent).not.toContain('Rebuild this Mac’s workbench')
+  expect(api.workbenchRecovery.rebuild).not.toHaveBeenCalled()
+})
+
+it.each(['restore', 'rebuild'] as const)('opens diagnostics from a fenced Mesh save and returns to the retained gateway edit after %s', async action => {
+  if (action === 'rebuild') vi.mocked(api.workbenchRecovery.inspect).mockResolvedValueOnce(uncovered)
   const saved: MeshNetworkSettings = { owner, identity: null, revision: 'original-mesh-revision', operation: null,
     configuration: { role: 'participant', networkId: 'bagakit-farm', members: [], peers: [], publishers: [], advertisedIngress: [], endpointAccess: { allowedClientKeys: [] } } }
   const snapshot: MeshNetworkInspection = { owner, identity: null, source: 'managed', activeRevision: saved.revision, desiredRevision: saved.revision,
@@ -135,8 +167,9 @@ it('opens diagnostics from a fenced Mesh save and returns to the retained gatewa
   expect(mesh.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
   await button('Open Diagnostics & recovery')
   expect(dom.container.querySelector('[data-settings-page="diagnostics-recovery"]')).not.toBeNull()
-  await button('Check recovery point')
-  await button('Restore original workbench')
+  await button(action === 'rebuild' ? 'Rebuild this Mac’s workbench' : 'Check recovery point')
+  await button(action === 'rebuild' ? 'Create new workbench' : 'Restore original workbench')
+  if (action === 'rebuild') expect(dom.container.textContent).toContain('New workbench is ready')
   await button('Return to your work')
   expect(dom.container.querySelector('[data-settings-page="network-node"]')).not.toBeNull()
   expect(dom.container.querySelector('[data-cluster-node-panel="mesh-configuration"]')).toHaveProperty('hidden', false)

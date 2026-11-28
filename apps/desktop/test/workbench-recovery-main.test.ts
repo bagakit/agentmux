@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, connectAgentMuxRpc, type AgentMuxRpcMethod,
@@ -58,16 +58,19 @@ async function fixture(storage: 'native' | 'legacy') {
   await unlink(windows)
   main.workbenchUserState.retainRecoveryGaps(['document'], 'RECOVERY_SOURCE_UNAVAILABLE')
   const failAfterApply = vi.fn<() => void>()
+  const afterList = vi.fn<() => Promise<void>>()
   const forward = vi.fn(async <M extends AgentMuxRpcMethod>(method: M, input: AgentMuxRpcParams<M>, _context: unknown, expected?: AgentMuxRuntimeFence) => {
     const result = await rpc.call(method, input, expected ? { runtimeFence: expected } : {})
     if (method === 'storage.restore.apply') failAfterApply()
+    if (method === 'storage.backup.list') await afterList()
     return result
   })
   Object.assign(main.client, { forwardRpc: forward })
   const recovery = unwrapIpcResultMethods<DesktopWorkbenchRecoveryApi, keyof DesktopWorkbenchRecoveryApi>(
-    bridge.api!.workbenchRecovery, ['inspect', 'prepare', 'apply', 'check'])
+    bridge.api!.workbenchRecovery, ['inspect', 'prepare', 'apply', 'check', 'rebuild'])
   const request = { owner, generationId: generation.generationId, manifestHash: generation.manifestHash, operationId: 'confirmed-workbench-operation' }
-  return { ...main, recovery, request, generation, failAfterApply, windows, target, forward,
+  const manifest = join(root, 'recovery', 'generations', generation.generationId + '.json')
+  return { ...main, recovery, request, generation, failAfterApply, afterList, windows, target, forward, manifest,
     methods: () => forward.mock.calls.map(([method]) => method),
     async restartOwner() {
       await rpc.dispose()
@@ -87,7 +90,7 @@ it.each(['native', 'legacy'] as const)('recovers a missing %s root after the fir
   const diagnostic = await f.recovery.inspect()
   expect(diagnostic.document).toMatchObject({ availability: 'missing', state: 'unconfirmed', canRestore: true,
     fileName: storage === 'native' ? 'workbench-user-state.sqlite' : 'workbench-user-state.json' })
-  expect(diagnostic.inventory).toEqual({ state: 'available', owner: f.request.owner, candidates: [
+  expect(diagnostic.inventory).toEqual({ state: 'available', owner: f.request.owner, complete: true, candidates: [
     { ...WORKBENCH_RECOVERY_SELECTOR, kind: 'file', verification: 'manifest-only', generationId: f.request.generationId,
       manifestHash: f.request.manifestHash, createdAt: f.generation.createdAt }
   ] })
@@ -118,6 +121,90 @@ it.each(['native', 'legacy'] as const)('recovers a missing %s root after the fir
       availability: 'present', state: 'unconfirmed', canRestore: false, issue: 'WORKBENCH_USER_DATABASE_UNAVAILABLE'
     })
   }
+}, 40_000)
+
+it.each(['native', 'legacy'] as const)('rebuilds a missing %s document once, preserves the original owner and reads it on reopen', async storage => {
+  const f = await fixture(storage)
+  await rename(f.manifest, f.manifest + '.hidden')
+  const witness = f.workbenchUserState.databasePath + '.identity'
+  const originalIdentity = storage === 'native' ? await readFile(witness, 'utf8') : undefined
+  await expect(bridge.api!.ui.readWorkbenchState()).rejects.toThrow()
+  expect(await f.recovery.inspect()).toMatchObject({ document: { canRebuild: true }, inventory: { complete: true, candidates: [] } })
+  const [created, repeated] = await Promise.all([f.recovery.rebuild(f.request.owner), f.recovery.rebuild(f.request.owner)])
+  expect(created).toMatchObject({ state: 'created', checkedAt: expect.any(Number) })
+  expect(repeated).toMatchObject({ state: 'unavailable', issue: 'DESKTOP_RECOVERY_TARGET_PRESENT' })
+  if (originalIdentity) expect(await readFile(witness, 'utf8')).toBe(originalIdentity)
+  expect(JSON.parse((await new WorkbenchUserStateStore(f.workbenchUserState.path).read())!)).toEqual({ state: {}, version: 1 })
+  expect(await f.recovery.inspect()).toMatchObject({ document: { availability: 'present', state: 'admitted' }, inventory: { owner: f.request.owner } })
+  expect(f.methods()).not.toContain('storage.restore.apply')
+  await expect(readFile(f.windows)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(readFile(f.manifest + '.hidden')).resolves.toBeInstanceOf(Buffer)
+}, 40_000)
+
+it('rejects rebuilding while a matching point exists or a retained manifest is unreadable', async () => {
+  const f = await fixture('legacy')
+  await expect(f.recovery.rebuild(f.request.owner)).resolves.toMatchObject({ state: 'unavailable', issue: 'DESKTOP_REBUILD_RECOVERY_POINT_AVAILABLE' })
+  await writeFile(f.manifest, 'unreadable manifest')
+  expect(await f.recovery.inspect()).toMatchObject({ inventory: { state: 'available', complete: false, candidates: [] } })
+  await expect(f.recovery.rebuild(f.request.owner)).resolves.toMatchObject({ state: 'unavailable', issue: 'DESKTOP_RECOVERY_INVENTORY_UNCONFIRMED' })
+  await expect(readFile(f.workbenchUserState.databasePath)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 40_000)
+
+it('rechecks the document after scanning backups and never shadows a returned original', async () => {
+  const f = await fixture('legacy')
+  await rename(f.manifest, f.manifest + '.hidden')
+  f.afterList.mockImplementationOnce(async () => { await writeFile(f.target, original, { mode: 0o600 }) })
+  await expect(f.recovery.rebuild(f.request.owner)).resolves.toMatchObject({ state: 'unavailable', issue: 'DESKTOP_RECOVERY_TARGET_PRESENT' })
+  expect(await readFile(f.target, 'utf8')).toBe(original)
+  await expect(readFile(f.workbenchUserState.databasePath)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 40_000)
+
+it.each(['native', 'legacy'] as const)('retains the original witness if it changes during rebuilding %s state', async storage => {
+  const f = await fixture(storage)
+  await rename(f.manifest, f.manifest + '.hidden')
+  const witness = f.workbenchUserState.databasePath + '.identity'
+  const bytes = '34a28dd3-53ce-4e55-8655-71ebc6a66438\n'
+  f.afterList.mockImplementationOnce(async () => { await writeFile(witness, bytes, { mode: 0o600 }) })
+  await expect(f.recovery.rebuild(f.request.owner)).resolves.toMatchObject({ state: 'unavailable', issue: 'DESKTOP_REBUILD_IDENTITY_CHANGED' })
+  expect(await readFile(witness, 'utf8')).toBe(bytes)
+  await expect(readFile(f.workbenchUserState.databasePath)).rejects.toMatchObject({ code: 'ENOENT' })
+}, 40_000)
+
+it('withdraws only the blank candidate when the original witness wins the final publication race', async () => {
+  const f = await fixture('native')
+  const witness = f.target + '.identity', bytes = await readFile(witness, 'utf8')
+  await unlink(witness)
+  await rename(f.manifest, f.manifest + '.hidden')
+  const syncDirectory = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+  syncDirectory.mockImplementationOnce(async () => { await writeFile(witness, bytes, { mode: 0o600 }) })
+  const storage = new WorkbenchUserStateStore(f.workbenchUserState.path, { syncDirectory })
+  storage.retainRecoveryGaps(['document'], 'RECOVERY_SOURCE_UNAVAILABLE')
+  await expect(storage.rebuildMissingDocument(async () => {}, () => {})).rejects.toMatchObject({
+    code: 'DESKTOP_REBUILD_IDENTITY_CHANGED', phase: 'before-replace',
+  })
+  expect(await readFile(witness, 'utf8')).toBe(bytes)
+  await expect(readFile(f.target)).rejects.toMatchObject({ code: 'ENOENT' })
+  await rename(f.manifest + '.hidden', f.manifest)
+  await expect(f.recovery.prepare(f.request)).resolves.toMatchObject({ state: 'prepared', item: { state: 'missing' } })
+  await expect(f.recovery.apply(f.request)).resolves.toMatchObject({ state: 'complete', readback: { state: 'confirmed' } })
+  expect(JSON.parse((await new WorkbenchUserStateStore(f.workbenchUserState.path).read())!).state.agentComposerDrafts.original).toBe('Original unsent input')
+}, 40_000)
+
+it('retains an original journal and refuses stale backup authority', async () => {
+  const f = await fixture('native')
+  await rename(f.manifest, f.manifest + '.hidden')
+  const journal = f.target + '-journal'
+  await writeFile(journal, 'original journal', { mode: 0o600 })
+  const diagnostic = await f.recovery.inspect()
+  expect(diagnostic.document.canRebuild).toBeUndefined()
+  expect(diagnostic.document.issue).toBe('DESKTOP_REBUILD_JOURNAL_RETAINED')
+  await expect(f.recovery.rebuild(f.request.owner)).resolves.toMatchObject({ state: 'unavailable' })
+  expect(await readFile(journal, 'utf8')).toBe('original journal')
+  await unlink(journal)
+  const restarted = await f.restartOwner()
+  expect(restarted.ownerInstanceId).not.toBe(f.request.owner.ownerInstanceId)
+  await expect(f.recovery.rebuild(f.request.owner)).resolves.toMatchObject({ state: 'unavailable', issue: 'RUNTIME_OWNER_CHANGED' })
+  await expect(readFile(f.target)).rejects.toMatchObject({ code: 'ENOENT' })
 }, 40_000)
 
 it('checks the original operation after a lost confirmation and restart, and keeps Main readback distinct from the Core receipt', async () => {

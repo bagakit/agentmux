@@ -10,6 +10,7 @@ export function installWorkbenchRecoveryScenario(scenario: string) {
     kind: 'file' as const, createdAt: Date.now() - 24 * 60 * 60 * 1000, verification: 'manifest-only' as const
   }
   const missing = scenario !== 'workbench-recovery-unknown'
+  const uncovered = scenario === 'workbench-recovery-uncovered'
   let restored = false
   let prepared: WorkbenchRecoveryRequest | undefined
   let release: (() => void) | undefined
@@ -23,8 +24,9 @@ export function installWorkbenchRecoveryScenario(scenario: string) {
       return {
         document: { availability: restored ? 'present' : missing ? 'missing' : 'unconfirmed',
           state: restored ? 'admitted' : 'unconfirmed', canRestore: missing && !restored,
+          ...(uncovered && !restored ? { canRebuild: true } : {}),
           issue: restored ? null : 'DESKTOP_RECOVERY_SOURCE_UNCONFIRMED', checkedAt: Date.now() },
-        inventory: missing ? { state: 'available', owner, candidates: scenario === 'workbench-recovery-uncovered' ? [] : [candidate] }
+        inventory: missing ? { state: 'available', owner, complete: true, candidates: uncovered ? [] : [candidate] }
           : { state: 'unavailable', issue: 'RUNTIME_OWNER_UNAVAILABLE' }
       }
     },
@@ -43,6 +45,11 @@ export function installWorkbenchRecoveryScenario(scenario: string) {
     async check(request) {
       if (!prepared || prepared.operationId !== request.operationId) throw Error('Different recovery request')
       return result(request)
+    },
+    async rebuild(expected) {
+      if (!uncovered || expected.runtimeId !== owner.runtimeId || expected.ownerInstanceId !== owner.ownerInstanceId) throw Error('Different original owner')
+      restored = true
+      return { state: 'created', checkedAt: Date.now() }
     }
   }
   api.workbenchRecovery = recovery

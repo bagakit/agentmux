@@ -24,6 +24,7 @@ module.exports = async function captureWorkbenchRecovery({ window, url, evaluate
     await evaluate(value + '.click()')
   }
   const visibleText = 'document.querySelector(' + JSON.stringify(pane) + ')?.innerText'
+  const dialog = '[role="dialog"], [role="alertdialog"]'
   const take = async (name, width, height) => {
     window.setContentSize(width, height)
     await evaluate('meshFixture.theme(' + JSON.stringify(width > 600 ? 'dark' : 'light') + ')')
@@ -50,9 +51,19 @@ module.exports = async function captureWorkbenchRecovery({ window, url, evaluate
       await wait(visibleText + '?.includes("RUNTIME_OWNER_UNAVAILABLE")')
       await take('workbench-unknown-details-narrow-light', 430, 800)
     }
+    if (scenario === 'uncovered') {
+      await clickButton('Rebuild this Mac’s workbench')
+      await take('workbench-rebuild-confirmation-narrow-light', 430, 800)
+      await take('workbench-rebuild-confirmation-wide-dark', 1280, 900)
+      await clickButton('Cancel', ':is(' + dialog + ')')
+      await clickButton('Rebuild this Mac’s workbench')
+      await clickButton('Create new workbench', ':is(' + dialog + ')')
+      await wait(visibleText + '?.includes("New workbench is ready")')
+      await take('workbench-rebuilt-wide-dark', 1280, 900)
+      await take('workbench-rebuilt-narrow-light', 430, 800)
+    }
     if (scenario === 'candidate' || scenario === 'interrupted') {
       await clickButton('Check recovery point')
-      const dialog = '[role="dialog"], [role="alertdialog"]'
       await wait('document.querySelector(' + JSON.stringify(dialog) + ')?.checkVisibility()')
       if (scenario === 'candidate') {
         await take('workbench-restore-confirmation-narrow-light', 430, 800)

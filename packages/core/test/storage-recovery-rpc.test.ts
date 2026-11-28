@@ -48,7 +48,7 @@ const input = (method: StorageRecoveryMethod) => method === 'storage.backup.insp
 function exportPort() { return { inspect: vi.fn(async () => ({ revision: 'original-revision' })), capture: vi.fn(async (captureId: string) => ({ captureId, leaseId, revision: 'original-revision',
   members: [{ id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1 }], gaps: [] })), release: vi.fn(async () => ({ released: true })), prepare: vi.fn(async (captureId: string, members: typeof originalMember[]) => ({ captureId, leaseId, result: { state: 'prepared' as const, members } })), restore: vi.fn(async () => 'restored' as const) } }
 const operation = { operationId: 'original-operation', generationId: sample.generationId, manifestHash: sample.manifestHash, state: 'prepared' as const, items: [] }
-function port() { return { restorePreflight: vi.fn(async () => operation), restoreApply: vi.fn(async () => operation), restoreInspect: vi.fn(async () => operation), importSessionBackup: vi.fn(async () => sample), capture: vi.fn(async () => sample), list: vi.fn(async () => [sample]), inspect: vi.fn(async () => sample),
+function port() { return { restorePreflight: vi.fn(async () => operation), restoreApply: vi.fn(async () => operation), restoreInspect: vi.fn(async () => operation), importSessionBackup: vi.fn(async () => sample), capture: vi.fn(async () => sample), inventory: vi.fn(async () => ({ complete: true, generations: [{ ...sample, coverage: [{ sourceId: 'an-owner', memberId: 'original-file', kind: 'file' as const }] }] })), inspect: vi.fn(async () => sample),
   retentionInspect: vi.fn(async () => retentionPolicy), retentionPreview: vi.fn(async () => retentionPlan), retentionApply: vi.fn(async () => retentionReceipt),
   status: vi.fn(() => ({ state: 'idle' as const, lastGeneration: sample, pending: false, issue: null })) } }
 
@@ -230,9 +230,12 @@ it('captures real admitted files through Unix RPC and the source CLI with explic
   for (const name of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(name) && !name.startsWith('AGENTMUX_TEST_')) vi.stubEnv(name, undefined)
   vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(root, 'state')); vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', root)
   const body = 'synthetic original body; never a public backup payload'
+  const captured = Promise.withResolvers<void>(), releaseCapture = Promise.withResolvers<void>()
+  let pauseCapture = false
   await writeFile(source, body, { mode: 0o600 })
   const owner = new AgentMuxStorageRecovery(join(root, 'backups'), 'original-namespace', [{ id: 'original-owner',
     async capture(output) { const file = join(output, 'snapshot'); await snapshotRecoveryFile(source, file)
+      if (pauseCapture) { captured.resolve(); await releaseCapture.promise }
       return { revision: 'original-revision', members: [{ id: 'original-private', file, target: source, kind: 'file', capturedAt: Date.now() }],
         gaps: [{ sourceId: 'original-owner', memberId: 'explicit-unavailable-member', code: 'RECOVERY_SOURCE_UNAVAILABLE' }] } }
   }])
@@ -244,13 +247,24 @@ it('captures real admitted files through Unix RPC and the source CLI with explic
     expect(created.code, created.stderr + created.stdout).toBe(0)
     const generation = JSON.parse(created.stdout).result.generation as RecoveryGeneration
     expect(generation).toMatchObject({ memberCount: 1, gaps: [{ sourceId: 'original-owner', code: 'RECOVERY_SOURCE_UNAVAILABLE' }] })
-    expect((await client.call('storage.backup.list', {})).generations).toEqual([{ ...await owner.inspect(generation.generationId), verification: 'manifest-only' }])
+    expect(await client.call('storage.backup.list', {})).toEqual({ complete: true,
+      generations: [{ ...await owner.inspect(generation.generationId), verification: 'manifest-only' }] })
     const inspect = await runStorageSourceCli(root, socket, ['storage', 'backup', 'inspect', '--generation', generation.generationId])
     expect(inspect.code, inspect.stderr + inspect.stdout).toBe(0)
     expect(JSON.parse(inspect.stdout).result.generation).toEqual(await owner.inspect(generation.generationId))
     expect((await client.call('storage.recovery.status', {})).status).toMatchObject({ state: 'unavailable', lastGeneration: generation, issue: 'RECOVERY_COVERAGE_INCOMPLETE' })
     for (const output of [created.stdout, inspect.stdout]) { expect(output).not.toContain(body); expect(output).not.toContain(source); expect(output).not.toContain('privateKey') }
     expect(await readFile(source, 'utf8')).toBe(body)
+    pauseCapture = true
+    const capturing = client.call('storage.backup.create', {})
+    try {
+      await captured.promise
+      expect((await client.call('storage.backup.list', {})).generations).toHaveLength(1)
+      await expect(client.call('storage.backup.list', { requireIdle: true })).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_BUSY' })
+    } finally { releaseCapture.resolve(); await capturing }
+    const listed = await runStorageSourceCli(root, socket, ['storage', 'backup', 'list', '--require-idle'])
+    expect(listed.code, listed.stderr + listed.stdout).toBe(0)
+    expect(JSON.parse(listed.stdout).result).toMatchObject({ complete: true, generations: [expect.any(Object), expect.any(Object)] })
   } finally { await client?.dispose(); await server.stop(); await owner.dispose(); await rm(root, { recursive: true, force: true }) }
 }, 40_000)
 

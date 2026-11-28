@@ -17,7 +17,7 @@ const changes: Record<string, { file: string; edits: [string, string][] }> = {
   'operation-without-lock': { file: 'storage-recovery.ts', edits: [["return await this.withOwnerLock('write', () => this.restoreOperations.preflight(request))", 'return await this.restoreOperations.preflight(request)']] },
   'backup-default-five': { file: 'storage-recovery.ts', edits: [['const defaultOrdinaryGenerations = 2', 'const defaultOrdinaryGenerations = 5']] },
   'backup-settings-reads-history': { file: 'storage-recovery.ts', edits: [[
-    "(await this.generationNames(true)).some(name => name.endsWith('.json'))",
+    "(await this.generationInventoryNames()).names.some(name => name.endsWith('.json'))",
     '(await this.listGenerations(true)).length > 0'
   ]] },
   'backup-expire-restore-pin': { file: 'storage-recovery.ts', edits: [['      retained.add(generationId)', '      /* Drop the original pin. */']] },

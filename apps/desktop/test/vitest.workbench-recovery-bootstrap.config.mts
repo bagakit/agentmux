@@ -13,7 +13,10 @@ const edits: Record<string, [string, string, string]> = {
   'skip-missing-originals': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', "if (!absent.length && !discoveryIssue) return { state: 'unchanged' }", "if (true) return { state: 'unchanged' }"],
   'use-previous-host-build': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', 'await options.confirmInstalledForRecovery?.(options.storePath, options.socketPath)', 'void options.confirmInstalledForRecovery'],
   'unknown-default-write': ['apps/desktop/src/main/workbench-recovery-bootstrap.ts', 'options.user.retainRecoveryGaps(', 'options.user.observe('],
-  'disconnect-host-source': ['apps/host/src/host.ts', "recoverySources: [createDesktopStorageRecoverySource(() => desktopClient({ transport: 'unix' }))],", 'recoverySources: [],']
+  'disconnect-host-source': ['apps/host/src/host.ts', "recoverySources: [createDesktopStorageRecoverySource(() => desktopClient({ transport: 'unix' }))],", 'recoverySources: [],'],
+  'accept-partial-inventory': ['apps/desktop/src/main/workbench-recovery.ts', 'if (!points.complete)', 'if (false)'],
+  'shadow-returned-workbench': ['apps/desktop/src/main/workbench-user-state.ts', 'await checkSources()\n        await requireMissing()', 'await checkSources()'],
+  'retain-raced-blank-workbench': ['apps/desktop/src/main/workbench-user-database.ts', "&& this.fileStamp() === candidateStamp", '&& false']
 }
 if (mutation && !edits[mutation]) throw Error('Unknown bootstrap mutation')
 export default defineConfig({ ...base, cacheDir: resolve(root, '.tmp/workbench-recovery-bootstrap'),

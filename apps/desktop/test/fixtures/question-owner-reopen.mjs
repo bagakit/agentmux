@@ -7,6 +7,8 @@ import { bundlePrivateNodeSource } from '../../../../packages/core/test/helpers/
 const root = process.cwd(), [path, privateRoot] = process.argv.slice(2), file = resolve(privateRoot, 'original-user-reader.mjs')
 const sourceExport = specifier => {
   if (!specifier.startsWith('@agentmux/')) return null
+  // The headless entry is shipped alongside its generated CommonJS resource.
+  if (specifier === '@agentmux/terminal-semantics/headless') return null
   const [scope, name, ...tail] = specifier.split('/'), directory = resolve(root, name === 'host' ? 'apps' : 'packages', name)
   const manifest = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8')), key = tail.length ? './' + tail.join('/') : '.'
   const value = manifest.exports[key] ?? manifest.exports['./*']
