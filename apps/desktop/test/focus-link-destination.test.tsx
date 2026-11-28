@@ -184,7 +184,7 @@ describe('Focus original File and link destinations', () => {
   it('the reply Files footer preserves Alt and system gestures instead of hiding an independent file entry', async () => {
     function Footer() {
       const links = useSessionLinkOpening(origin)
-      return <><ConversationFiles files={[{ name: 'review.md', kind: 'document', reference: { path: 'review.md', line: 8, index: 0, length: 9 } }]} openFile={links.activateFile} />
+      return <><ConversationFiles active files={[{ name: 'review.md', source: 'markdown', kind: 'document', reference: { path: 'review.md', line: 8, index: 0, length: 9 } }]} openFile={links.activateFile} />
         {links.request ? <span>Destination requested</span> : null}</>
     }
     await act(async () => root.render(<Footer />))

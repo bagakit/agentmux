@@ -94,7 +94,7 @@ it('distinguishes files with the same name and copies only the exact path withou
     const { container, open } = await mount({ content: '[a](one/notes.CSV) [b](two/notes.CSV) `src/main.ts:7:3` [archive](one/build.tar.gz)' })
     const files = [...container.querySelectorAll('.conversation-files__item')]
     expect(files.map(row => row.querySelector('.conversation-file__path')?.textContent)).toEqual(['one/', 'two/', 'src/', 'one/'])
-    expect(files.map(row => row.querySelector('.conversation-file-badge svg')?.getAttribute('data-semantic-icon')))
+    expect(files.map(row => row.querySelector('.conversation-file-visual svg')?.getAttribute('data-semantic-icon')))
       .toEqual(['file.spreadsheet', 'file.spreadsheet', 'file.code', 'file.archive'])
     const copy = files[1]!.querySelector<HTMLButtonElement>('button[aria-label="Copy path two/notes.CSV"]')!
     await act(async () => copy.click())
@@ -120,7 +120,7 @@ it('takes attachment names from the original label only and never fetches to cla
         { kind: 'resource', resourceType: 'file', reference: 'opaque/other.csv' }
       ] })
     const files = [...container.querySelectorAll('.conversation-resource-file')]
-    expect(files.map(row => row.querySelector('.conversation-file-badge svg')?.getAttribute('data-semantic-icon')))
+    expect(files.map(row => row.querySelector('.conversation-file-visual svg')?.getAttribute('data-semantic-icon')))
       .toEqual(['file.presentation', 'file.generic'])
     expect(files[0]!.querySelector('.conversation-resource-file__name')?.textContent).toBe('Slides.PPTX')
     expect(files[1]!.textContent).toContain('Original name unavailable')
@@ -131,4 +131,38 @@ it('takes attachment names from the original label only and never fetches to cla
     expect(open).not.toHaveBeenCalled()
     expect(read).not.toHaveBeenCalled()
   } finally { clipboard.mockRestore() }
+})
+
+it('only mounts a visible Markdown bitmap and keeps the original click when decoding fails', async () => {
+  const observers = new Map<Element, (isIntersecting: boolean) => void>()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private notify: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) { observers.set(target, isIntersecting => this.notify([{ target, isIntersecting }])) }
+    disconnect() {}
+  })
+  try {
+    const renderThumbnail = vi.fn((_path: string, image: (src: string) => React.ReactNode) => image('blob:fixture'))
+    const open = Object.assign(vi.fn(), { renderThumbnail })
+    const { container } = await mount({ openWorkspaceFile: open, content: [
+      { kind: 'text', text: '[logo](out/logo.PNG) [installer](app.DMG) [vector](out/drawing.svg) [remote](https://example.test/photo.png) ' +
+        Array.from({ length: 100 }, (_, i) => '[note](out/notes-' + i + '.md)').join(' ') },
+      { kind: 'resource', resourceType: 'file', reference: 'opaque/image.png', label: 'image.png' }
+    ] })
+    const rows = [...container.querySelectorAll('.conversation-files__item')]
+    expect(rows).toHaveLength(104)
+    expect(rows[1]!.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.disk')
+    expect([...observers.keys()].filter(n => n.matches('.conversation-file-visual'))).toHaveLength(1)
+    const show = observers.get(rows[0]!.querySelector('.conversation-file-visual')!)!
+    expect(renderThumbnail).not.toHaveBeenCalled()
+    await act(async () => show(true))
+    expect(renderThumbnail).toHaveBeenCalledExactlyOnceWith('out/logo.PNG', expect.any(Function))
+    const image = rows[0]!.querySelector('img')!
+    await act(async () => image.dispatchEvent(new Event('error')))
+    expect(image.getAttribute('data-loaded')).toBe('false')
+    expect(rows[0]!.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('file.image')
+    await act(async () => rows[0]!.querySelector<HTMLButtonElement>('.conversation-file')!.click())
+    expect(open).toHaveBeenCalledExactlyOnceWith('out/logo.PNG', undefined, expect.anything())
+    await act(async () => show(false))
+    expect(rows[0]!.querySelector('img')).toBeNull()
+  } finally { vi.unstubAllGlobals() }
 })

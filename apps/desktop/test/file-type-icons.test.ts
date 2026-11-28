@@ -26,6 +26,9 @@ describe('file type icons', () => {
     expect(getFileTypeIcon('certs/server.pem')).toBe(semanticIconComponent('file.key'))
     expect(getFileTypeIcon('slides/status.pptx')).toBe(semanticIconComponent('file.presentation'))
     expect(getFileTypeIcon('sound/theme.mp3')).toBe(semanticIconComponent('file.audio'))
+    expect(getFileTypeIcon('App.DMG')).toBe(semanticIconComponent('object.disk'))
+    expect(getFileTypeIcon('system.iso')).toBe(semanticIconComponent('object.disk'))
+    expect(getFileTypeIcon('installer.pkg')).toBe(semanticIconComponent('file.package'))
     expect(getFileTypeIcon('demo.mov')).toBe(semanticIconComponent('file.video'))
   })
 
