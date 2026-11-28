@@ -492,7 +492,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
         pinPmoTeamsTopicFloating()
         setOrganizationIntent({ kind: 'create' })
       }}><ThemeInboxFolderIcon size={15} /></button>
-      <button type="button" className="mote-chooser__archive" aria-label="Show archived Clubs" data-mote-action-tip={showArchived ? '隐藏已归档的 Mote' : '显示已归档的 Mote'} aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} /><span>{topics.filter(topic => topic.moteArchive?.state === 'archived').length}</span></button>
+      <button type="button" className="mote-chooser__archive" aria-label="Show archived Motes" data-mote-action-tip={showArchived ? '隐藏已归档的 Mote' : '显示已归档的 Mote'} aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} /><span>{topics.filter(topic => topic.moteArchive?.state === 'archived').length}</span></button>
       <button type="button" aria-label="Show Mote avatars only" data-mote-action-tip={railMode === 'cards' ? '仅显示头像' : '显示会话列表'} aria-pressed={railMode === 'avatars'} onClick={onToggleMode}>
         {railMode === 'cards' ? <ThemeLayoutCloseLeftIcon size={14} /> : <ThemeLayoutOpenLeftIcon size={14} />}
       </button>

@@ -285,7 +285,7 @@ function MoteContent({ scope, reference, profile, section, onShowIdeas, onShowCa
         {onCreateNote ? <Button type="button" onClick={onCreateNote}><ThemeActionCreateNoteIcon size={14} /> New note</Button> : null}</header>
       <label className="mote-ideas__search"><ThemeSearchIcon size={14} /><TextInput type="search" aria-label="Find a note" placeholder="Find a note…" value={filter} onChange={event => setFilter(event.target.value)} /></label>
       {notesIssue}
-      {emptyIdeas ? <div className="mote-ideas__empty"><ThemeIdeaIcon size={20} /><strong>No notes yet</strong><p>Create a note to keep an idea in this Club.</p></div> : null}
+      {emptyIdeas ? <div className="mote-ideas__empty"><ThemeIdeaIcon size={20} /><strong>No notes yet</strong><p>Save an idea here for future work with {scope.topic.title}.</p></div> : null}
       {notes.length > 0 && !filteredNotes.length ? <div className="mote-ideas__empty"><p>{directory.status === 'complete' ? 'No notes match this search.' : 'No match in the current list.'}</p><Button type="button" aria-label="Clear note filter" onClick={() => setFilter('')}>Clear search</Button></div> : null}
       <div ref={noteList} className="mote-details__notes">{filteredNotes.map(entry => <button type="button" key={entry.path} aria-pressed={selected === entry.path}
         className="mote-details__note" onClick={() => selectNote(entry.path)}><ThemeFileTextIcon size={15} /><span>{entry.name.replace(/\.(md|txt)$/i, '')}<small>{typeof entry.mtimeMs === 'number' && Number.isFinite(entry.mtimeMs) ? new Date(entry.mtimeMs).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'Saved note'}</small></span><ThemeNavigationForwardIcon size={12} /></button>)}</div>
