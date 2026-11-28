@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import type { AgentSessionUserMessage } from '@agentmux/core'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import type { AgentSessionControl, SessionHistoryReference } from '../../../shared/contracts'
 import type { ConversationReadApi } from '../../../shared/conversation-read'
@@ -33,10 +34,15 @@ export function useSessionUserMessages(control?: AgentSessionControlInput, optio
     return view.earlier()
   }, [demand, view.earlier])
   // Exact-source history seeds retain record IDs; they are not entity list rows.
-  const sourceMessages = useMemo(() => view.reading?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? [], [view.reading])
+  const readSourceMessages = useMemo(() => {
+    const reading = view.reading
+    let sourceMessages: AgentSessionUserMessage[] | undefined
+    return () => sourceMessages ??= reading?.originalRecords.flatMap(record => record.input ? [record.input] : []) ?? []
+  }, [view.reading])
   const sourceChanged = ['AGENT_SESSION_HISTORY_SOURCE_CHANGED', 'native-source-changed'].includes((view.error as (Error & { code?: string }) | null)?.code ?? '')
   const windowFull = (view.error as (Error & { code?: string }) | null)?.code === 'AGENT_CONVERSATION_WINDOW_FULL'
-  return { messages, sourceMessages, conversation: view, nativeHistoryPage: page, nativeContextItems: page?.items ?? [], nextCursor: view.snapshot?.window.navigation.older ?? null,
+  return { messages, get sourceMessages() { return readSourceMessages() },
+    conversation: view, nativeHistoryPage: page, nativeContextItems: page?.items ?? [], nextCursor: view.snapshot?.window.navigation.older ?? null,
     hasMore: view.hasMore, loading: view.loading || initialLoading, error: windowFull ? view.sourceError : view.error, observationError: view.observationError, windowFrozen: view.historical,
     windowIncomplete: Boolean(view.snapshot?.window.outside.older || target > 0 && view.hasMore), sourceChanged, loadEarlier, refresh: view.refresh }
 }

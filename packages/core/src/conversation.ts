@@ -125,7 +125,11 @@ export function projectConversationWindow(snapshot: import('./conversation-chang
       author: unit.event.author, role: unit.event.role, event: unit.event, records: [], original: primary.original,
       deferred: { records: deferred, frontier: snapshot.window.checkpoint } }
   })
-  return { ...complete, records: projected, historyPage, captured, ...(snapshot.outline ? { outline: snapshot.outline } : {}) }
+  return {
+    timeline, records: projected,
+    get originalRecords() { return complete.originalRecords },
+    inputs: complete.inputs, historyPage, captured, ...(snapshot.outline ? { outline: snapshot.outline } : {})
+  }
 
 }
 
@@ -190,11 +194,6 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
 function adaptConversationTimeline<Event extends ConversationEventFacts>(input: ConversationProjectionInput & { routeHostId?: string },
   timeline: Omit<ConversationTimeline, 'events'> & { events: readonly Event[] }) {
   const { adapt, parts, adaptEvent } = createConversationRecordAdapter(input, timeline, 'reading')
-  const sourceSlots = new Map<string, ConversationEvent['content'][number][]>()
-  for (const event of timeline.events) for (const slot of event.content) {
-    const list = sourceSlots.get(slot.recordId) ?? []; list.push(slot); sourceSlots.set(slot.recordId, list)
-  }
-  const originalRecords = timeline.records.map(record => adapt(record, record.original.kind === 'native' ? record.original.item.contentParts : parts(sourceSlots.get(record.id) ?? [])))
   const projected = timeline.events.map(adaptEvent)
   const inputEntities: AdaptedConversationInput<Event>[] = projected.flatMap(record => {
     const primary = record.input, event = record.event
@@ -204,7 +203,23 @@ function adaptConversationTimeline<Event extends ConversationEventFacts>(input: 
       ...(record.executionHostId ? { hostId: record.executionHostId } : {}), sourceHostId: record.sourceHostId ?? null,
       event, records: record.records! }]
   })
-  return { timeline, records: projected, originalRecords, inputs: inputEntities }
+  let originalRecords: AdaptedConversationRecord<Event>[] | undefined
+  return {
+    timeline, records: projected,
+    get originalRecords() {
+      if (originalRecords) return originalRecords
+      const sourceSlots = new Map<string, ConversationEvent['content'][number][]>()
+      for (const event of timeline.events) for (const slot of event.content) {
+        const slots = sourceSlots.get(slot.recordId)
+        if (slots) slots.push(slot)
+        else sourceSlots.set(slot.recordId, [slot])
+      }
+      originalRecords = timeline.records.map(record => adapt(record,
+        record.original.kind === 'native' ? record.original.item.contentParts : parts(sourceSlots.get(record.id) ?? [])))
+      return originalRecords
+    },
+    inputs: inputEntities
+  }
 }
 
 export function projectConversationRecords(input: ConversationProjectionInput & { routeHostId?: string }): AgentConversationRecord[] {
