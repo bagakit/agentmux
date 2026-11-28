@@ -28,8 +28,8 @@ beforeEach(async () => {
   vi.spyOn(api.demands, 'delegation').mockRejectedValue(new Error('An ordinary Goal needs no responsibility read.'))
   vi.spyOn(api.goals, 'execute').mockImplementation(async request => {
     if (request.operation !== 'demand.show') throw new Error('Only the exact original Goal read is expected.')
-    const goal = await owner.get(request.demandId)
-    return { operation: 'demand.show', demand: goal ? projectHostGoal(goal) : null, goalContinuations: [] }
+    const goal = await owner.get(request.demandId, { activity: request.activity })
+    return { operation: 'demand.show', demand: goal ? projectHostGoal(goal, undefined, false, request.activity) : null, goalContinuations: [] }
   })
 })
 afterEach(async () => { release?.(); release = undefined; vi.restoreAllMocks(); useAppStore.setState(initial, true); await rm(root, { recursive: true, force: true }) })
@@ -46,6 +46,38 @@ it('ordinary durable Goal creation, edits and deletion reach the live Board by e
   await owner.remove('ordinary-goal')
   await vi.waitFor(() => expect(useAppStore.getState().demands['ordinary-goal']).toBeUndefined())
   await expect(useAppStore.getState().refreshDemand('ordinary-goal')).rejects.toMatchObject({ code: 'GOAL_OWNER_NOT_FOUND' })
+})
+
+it('reads full activity only for the visible Goal while retaining the original history at its owner', async () => {
+  const former = 'former-goal'
+  const visible = 'visible-goal'
+  for (const id of [former, visible]) {
+    await seedStoredDemand(owner, { id, title: id })
+    await owner.addActivity(id, { kind: 'comment', message: 'Original note', actorId: null })
+  }
+  release = initializeGoalResponsibilityObservation()
+  await useAppStore.getState().refreshDemand(former)
+  expect(useAppStore.getState().demands[former]?.activityScope).toBeUndefined()
+
+  useAppStore.setState({ mainSurface: 'board', selectedDemandId: visible })
+  await owner.addActivity(former, { kind: 'comment', message: 'Unselected update', actorId: null })
+  await owner.addActivity(visible, { kind: 'comment', message: 'Visible update', actorId: null })
+  await vi.waitFor(() => {
+    const { demands } = useAppStore.getState()
+    expect(demands[former]?.activities.map(activity => activity.message)).toEqual(['Unselected update'])
+    expect(demands[visible]?.activities.slice(-2).map(activity => activity.message)).toEqual(['Original note', 'Visible update'])
+  })
+
+  useAppStore.setState({ mainSurface: 'agents' })
+  await owner.addActivity(visible, { kind: 'comment', message: 'Background update', actorId: null })
+  await vi.waitFor(() => {
+    expect(useAppStore.getState().demands[visible]?.activities.map(activity => activity.message)).toEqual(['Background update'])
+  })
+  expect(useAppStore.getState().selectedDemandId).toBe(visible)
+
+  await useAppStore.getState().refreshDemand(visible)
+  expect(useAppStore.getState().demands[visible]?.activities.slice(-3).map(activity => activity.message))
+    .toEqual(['Original note', 'Visible update', 'Background update'])
 })
 
 it('a complete reconnect membership removes a Goal deleted while offline and retains a failed exact observation', async () => {
