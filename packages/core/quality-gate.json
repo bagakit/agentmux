@@ -42,7 +42,8 @@
     "a2a-native-reference": "packages/core/test/a2a-reference-native.test.ts",
     "manual-signalled-frontend-reconnect": "packages/core/test/frontend-supervision-service.test.ts",
     "hosted-frontend-reconnect": "packages/core/test/frontend-startup-recovery.integration.test.ts",
-    "cli-help-navigation": "packages/core/test/cli-help-navigation.test.ts"
+    "cli-help-navigation": "packages/core/test/cli-help-navigation.test.ts",
+    "workflow-collection-cli": "apps/host/test/goal-workflow-review.test.ts"
   },
   "coverage": {
     "performance": [
@@ -110,5 +111,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "dfed09c456edfea69bd5e54d327e2c821a3c705d4b3fa844da9a35f228653e4b"
+  "revision": "e1c302beb5aad99c1a527d05908028961dc1e2014052b800215a2b850181696c"
 }

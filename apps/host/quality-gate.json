@@ -7,7 +7,9 @@
     "bounded-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx",
     "derived-creation-and-inspection": "apps/host/test/spatial-creation-inspection.test.ts",
     "revision-explanation-owner": "apps/host/test/goal-plan-revision-product.test.ts",
-    "ordinary-file-worker-availability": "apps/host/test/ordinary-file-worker-availability.test.ts"
+    "ordinary-file-worker-availability": "apps/host/test/ordinary-file-worker-availability.test.ts",
+    "workflow-review-recovery": "apps/host/test/goal-workflow-review.test.ts",
+    "workflow-admission": "apps/host/test/goal-workflow-budget.test.ts"
   },
   "coverage": {
     "performance": [
@@ -24,5 +26,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "10fe259a9f6b599944fe81e7e4b59cf5bd6a603da64d7bf36bfb7c419453ec03"
+  "revision": "cd79981981d385987b4edcac5ed2dabe9e600b3d6d447e3cf7d9fa213839d2ab"
 }
