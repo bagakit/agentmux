@@ -2,7 +2,7 @@
 import { act, useEffect, useLayoutEffect } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
-import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi, type MockInstance } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { App } from '../src/renderer/src/App'
 import { installNativePopover } from './fixtures/mote-workface'
@@ -10,7 +10,9 @@ import { absoluteFocusFixtureInputs } from './fixtures/focus-workbench'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { openAgentHistory } from './helpers/agent-history-menu'
+import { openAgentHistory, openAgentSessionDetails } from './helpers/agent-history-menu'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 
 // Only PTY/xterm paint is isolated. Actual Store, SessionPane, Header, History,
 // Activity, Composer, Global, Workbench and shared menus load the complete pinned candidate.
@@ -281,14 +283,22 @@ it('original cold inline and pending Session return remain nonempty and readonly
 })
 
 it('Space original Header preserves observation refresh and its precise History outlet', async () => {
+  const session = useAppStore.getState().sessions.find(s => s.id === ids[0])
+  if (session?.kind !== 'agent') throw Error('The Space fixture must hold its original Agent')
+  const source = { providerId: 'codex', nativeSessionId: 'typed-intake-native-source' } as const
+  const fixture = await conversationPagePortFixture(session.control, source, async id => ({ agentSessionId: id, source, nextCursor: null,
+    items: [{ id: 'actual-history-content', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Actual native History content' }] }] }))
+  onTestFinished(fixture.close)
   useAppStore.getState().setMainSurface('workbench'); await mount()
   const ownHeader = region().querySelector('.agent-region-header'); expect(ownHeader).not.toBeNull()
-  const trigger = ownHeader!.querySelector<HTMLButtonElement>('.agent-region-header__more')!
-  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await act(async () => vi.waitFor(() => expect(document.querySelectorAll('.agent-region-menu [role="menuitem"]').length).toBeGreaterThan(0)))
-  const refresh = [...document.querySelectorAll<HTMLElement>('.agent-region-menu [role="menuitem"]')].find(node => node.textContent?.trim() === 'Refresh observation')
+  const details = await openAgentSessionDetails(ownHeader!)
+  const refresh = [...details.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Refresh observation')
   expect(refresh).toBeDefined(); await act(async () => refresh!.click())
   expect(paint.refresh).toHaveBeenCalledTimes(1)
+  expect(fixture.nativeRead).not.toHaveBeenCalled()
   await openAgentHistory(ownHeader!)
-  expect(visibleReader().textContent).toContain('Actual native History content')
+  await waitForAgentCardReading(() => expect(region().querySelector('.activity-feed [data-native-record-id="actual-history-content"]')?.textContent).toContain('Actual native History content'))
+  expect(region().querySelector('[aria-label="Return to Terminal"]')).not.toBeNull()
+  expect(fixture.nativeRead).toHaveBeenCalledOnce()
+  expect(fixture.nativeRead.mock.calls[0]?.[0]).toBe(session.control.agentSessionId)
 })

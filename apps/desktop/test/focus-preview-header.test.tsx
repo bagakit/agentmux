@@ -2,7 +2,7 @@
 import { act, useEffect, useLayoutEffect } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
@@ -11,7 +11,9 @@ import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/
 import { documentKey } from '../src/renderer/src/lib/workbench-tabs'
 import { formatRegionAddress } from '../src/renderer/src/lib/agent-address'
 import { workbenchSessionStageHostId, type WorkbenchViewTarget } from '../src/renderer/src/lib/workbench-presentation'
-import { openAgentHistory } from './helpers/agent-history-menu'
+import { openAgentHistory, openAgentMoreMenu, openAgentSessionDetails } from './helpers/agent-history-menu'
+import { waitForAgentCardReading } from './helpers/agent-card-conversation-fixture'
+import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 
 const paint = vi.hoisted(() => ({ mounts: {} as Record<string, number>, refresh: vi.fn(async () => {}) }))
 const panels = vi.hoisted(() => ({ handles: [] as Array<{ getLayout(): number[] }> }))
@@ -75,14 +77,8 @@ function localHeaderName(scope: ParentNode = region()) {
   expect(text, 'original local Header identity is nonempty').not.toBeNull()
   return text!.textContent
 }
-async function regionMenu(scope: ParentNode) {
-  const trigger = scope.querySelector<HTMLButtonElement>('.agent-region-header__more'); expect(trigger).not.toBeNull()
-  await act(async () => { trigger!.focus(); trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await act(async () => vi.waitFor(() => expect(document.querySelector('.agent-region-menu [role="menuitem"]')).not.toBeNull()))
-  const menu = document.querySelector<HTMLElement>('.agent-region-menu')!; expect(menu.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0); return menu
-}
 function item(menu: HTMLElement, text: string) {
-  const found = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(x => x.textContent?.trim() === text)
+  const found = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(x => (x.getAttribute('aria-label') ?? x.textContent?.trim()) === text)
   expect(found, `actual ${text}`).toBeDefined(); return found!
 }
 
@@ -99,20 +95,29 @@ it('keeps the original single-Agent name and controls in its Region just like a 
 
 it('runs History/return and observation refresh through the same SessionPane, preserving its paint and exact Region address', async () => {
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
-  const history = vi.spyOn(api.sessions, 'historyPage')
+  const control = useAppStore.getState().sessions[0]!.control
+  expect(control.kind).toBe('agent')
+  if (control.kind !== 'agent') throw Error('The Region fixture must hold an Agent control')
+  const source = { providerId: 'codex', nativeSessionId: 'original-header-native-source' } as const
+  const fixture = await conversationPagePortFixture(control, source, async id => ({ agentSessionId: id, source, nextCursor: null,
+    items: [{ id: 'original-header-record', kind: 'assistant-message', contentParts: [{ kind: 'text', text: 'Original Region conversation' }] }] }))
+  onTestFinished(fixture.close)
+  const history = vi.mocked(api.conversation.readAgentConversation)
+  const regionReads = () => history.mock.calls.map(([request]) => request).filter(request => request.processDetails === 'outline')
   await mount(); const originalPaint = region().querySelector('[data-terminal-paint]')
-  expect(history.mock.calls).toEqual([[useAppStore.getState().sessions[0]!.control, { limit: 30 }]])
-  const initialReads = history.mock.calls.length
+  expect(originalPaint).not.toBeNull()
+  expect(regionReads()).toEqual([])
   await openAgentHistory(region())
+  await waitForAgentCardReading(() => expect(region().querySelector('.activity-feed [data-native-record-id="original-header-record"]')?.textContent).toContain('Original Region conversation'))
   expect(region().querySelector('[aria-label="Return to Terminal"]')).not.toBeNull()
-  expect(history.mock.calls.slice(initialReads)).toEqual([[useAppStore.getState().sessions[0]!.control, { limit: 100 }]])
+  expect(regionReads()).toEqual([expect.objectContaining({ hostId: control.hostId, agentSessionId: control.agentSessionId, limit: 100 })])
   const back = region().querySelector<HTMLButtonElement>('[aria-label="Return to Terminal"]'); expect(back?.textContent?.trim()).toBe('Return')
   await act(async () => back!.click())
   expect(region().querySelector('[aria-label="Return to Terminal"]')).toBeNull()
   expect(region().querySelector('[data-terminal-paint]')).toBe(originalPaint)
-  const menu = await regionMenu(region())
-  await act(async () => item(menu, 'Refresh observation').click()); expect(paint.refresh).toHaveBeenCalledTimes(1)
-  const again = await regionMenu(region())
+  const details = await openAgentSessionDetails(region())
+  await act(async () => item(details, 'Refresh observation').click()); expect(paint.refresh).toHaveBeenCalledTimes(1)
+  const again = await openAgentMoreMenu(region())
   expect(again.dataset.ownerRegionId).toBe(regionId); expect(again.dataset.agentSessionId).toBe(sessionIds[0])
   await act(async () => item(again, 'Copy Region Link').click())
   expect(copy).toHaveBeenCalledExactlyOnceWith(formatRegionAddress(regionId))
@@ -131,7 +136,9 @@ it('keeps multi-Agent headers/real Panels and the exact original Region menu whi
   const target = container.querySelector('.focused-tab-workspace')!; expect(target.querySelectorAll('[data-panel]')).toHaveLength(2)
   expect(panels.handles).toHaveLength(1); expect(panels.handles[0]!.getLayout()).toEqual([50, 50])
   expect(target.querySelectorAll('.agent-region-header')).toHaveLength(2)
-  const menu = await regionMenu(region())
+  const menu = await openAgentMoreMenu(region())
+  expect(menu.dataset.ownerRegionId).toBe(regionId)
+  expect(menu.dataset.agentSessionId).toBe(sessionIds[0])
   await act(async () => useAppStore.getState().focusRegion(workspaceId, tabId, 'split-neighbor', 'pointer'))
   await act(async () => item(menu, 'Copy Region Link').click())
   expect(copy).toHaveBeenCalledExactlyOnceWith(formatRegionAddress(regionId))

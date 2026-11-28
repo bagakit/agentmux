@@ -17,7 +17,7 @@ import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
 import { api } from '../src/renderer/src/lib/api'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { useAppStore } from '../src/renderer/src/store'
-import { agentHistoryMenuEntry, openAgentHistory } from './helpers/agent-history-menu'
+import { openAgentHistory, openAgentSessionDetails } from './helpers/agent-history-menu'
 import { activityReadingProps, ReadingRulerResizeObserver } from './helpers/activity-reading-props'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -146,9 +146,7 @@ async function mountedReading() {
   return () => view
 }
 async function headerObservationAction(scope: ParentNode, label: string) {
-  await agentHistoryMenuEntry(scope)
-  const more = scope.querySelector<HTMLButtonElement>('.agent-region-header__more')!
-  const menu = document.getElementById(more.getAttribute('aria-controls')!)!
+  const menu = await openAgentSessionDetails(scope)
   let item: HTMLElement | undefined
   await wait(() => {
     item = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
@@ -377,6 +375,9 @@ describe('Conversation reading state through current Core and presentation owner
       await act(async () => render(false))
       expect(portal.querySelectorAll('.agent-region-header')).toHaveLength(1)
       expect(host.querySelectorAll('.agent-region-header')).toHaveLength(0)
+      // Keep the attached Terminal's observation callback, and exercise the
+      // real SessionPane notice rendered alongside Activity.
+      await act(async () => useAppStore.getState().setViewMode(controlA.agentSessionId, 'activity'))
       const headerRefresh = await headerObservationAction(portal, 'Refresh observation')
       await act(async () => headerRefresh.click())
       // Radix returns focus on the next browser task after selection. Finish that task
@@ -385,7 +386,7 @@ describe('Conversation reading state through current Core and presentation owner
         await new Promise<void>((done) => setTimeout(done, 0))
       })
       expect(observation.refresh).toHaveBeenCalledTimes(1)
-      const lifecycleButtons = [...host.querySelectorAll<HTMLButtonElement>('.agent-launch-notice button')].filter(
+      const lifecycleButtons = [...host.querySelectorAll<HTMLButtonElement>('.agent-resume-notice button')].filter(
         (button) => button.textContent === 'Refresh observation' || button.textContent === 'Retry Resume',
       )
       expect(lifecycleButtons.map((button) => button.textContent)).toEqual(['Refresh observation', 'Retry Resume'])
@@ -397,7 +398,7 @@ describe('Conversation reading state through current Core and presentation owner
       await act(async () => render(true))
       expect(portal.querySelectorAll('.agent-region-header')).toHaveLength(0)
       expect(host.querySelectorAll('.agent-region-header')).toHaveLength(1)
-      const lifecycleRefresh = [...host.querySelectorAll<HTMLButtonElement>('.agent-launch-notice button')].find(
+      const lifecycleRefresh = [...host.querySelectorAll<HTMLButtonElement>('.agent-resume-notice button')].find(
         (button) => button.textContent === 'Refresh observation',
       )
       expect(lifecycleRefresh).toBeDefined()
