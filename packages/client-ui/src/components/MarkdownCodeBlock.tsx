@@ -50,7 +50,7 @@ export function MarkdownCodeBlock({ code, language, visible = true, readOnly = f
   const reading = useHorizontalReading<HTMLPreElement>(inView, html ?? code)
   return <div ref={ref} className="md-code-container" data-reading-find-boundary={diagram && renderDiagram && visible && !readOnly ? true : undefined}>
     {!diagram && !readOnly && copyText ? <div className="md-code-toolbar">
-      <span className="md-code-toolbar__language" title={language?.trim() || 'Text'}>{language?.trim() || 'Text'}</span>
+      {language?.trim() ? <span className="md-code-toolbar__language" title={language.trim()}>{language.trim()}</span> : null}
       <ContentCopyButton text={code} identity={language} label="Copy code" className="md-code-toolbar__copy" />
     </div> : null}
     {inView && diagram && renderDiagram ? renderDiagram({ code, language: diagram, visible: inView }) :
