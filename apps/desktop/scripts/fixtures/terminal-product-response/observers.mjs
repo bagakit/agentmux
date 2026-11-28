@@ -30,19 +30,33 @@ export function readTerminalView(terminal) {
   }
 }
 
-export function installParseProbe(terminal) {
+export function installTerminalProbe(terminal) {
   const parsed = new Map()
-  const subscription = terminal.onWriteParsed(() => {
+  const rendered = new Map()
+  const observe = (times, range) => {
     const buffer = terminal.buffer.active
-    const record = buffer.getLine(buffer.baseY + buffer.cursorY - 1)?.translateToString(true).trim()
+    const row = buffer.cursorY - 1
+    if (range && (row < range.start || row > range.end)) return
+    const record = buffer.getLine(buffer.baseY + row)?.translateToString(true).trim()
     const key = /^KEY_(.)$/.exec(record ?? '')?.[1]
-    if (key && !parsed.has(key)) parsed.set(key, performance.now())
-  })
-  return { read: keys => [...keys].map(key => parsed.get(key) ?? null), dispose: () => subscription.dispose() }
+    if (key && !times.has(key)) times.set(key, performance.now())
+  }
+  const parseSubscription = terminal.onWriteParsed(() => observe(parsed))
+  const renderSubscription = terminal.onRender(range => observe(rendered, range))
+  return {
+    read: keys => [...keys].map(key => ({
+      parsedAtRendererMs: parsed.get(key) ?? null,
+      renderedAtRendererMs: rendered.get(key) ?? null
+    })),
+    dispose() {
+      parseSubscription.dispose()
+      renderSubscription.dispose()
+    }
+  }
 }
 
-// This function runs in the private Main inspector. All three timestamps use
-// the same performance clock. The SDK attachment separately witnesses output.
+// The passive pixel callback uses the private Main clock, as does the original
+// PTY echo observed by the SDK. It has no OS presentation timestamp.
 export async function installFrameProbe({ payload, sdkPath, socketPath, runId }) {
   const originalRequire = process.getBuiltinModule('module').createRequire(payload + '/package.json')
   const electron = originalRequire('electron')
@@ -95,10 +109,10 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
   }
   contents.beginFrameSubscription(false, frame => {
     const received = performance.now()
-    if (!active || active.result.frameMs !== null || frame.isEmpty()) return
+    if (!active || active.result.matchingFrameCallbackMs !== null || frame.isEmpty()) return
     active.result.framesObserved++
     if (matches(frame, active)) {
-      active.result.frameMs = received - active.started
+      active.result.matchingFrameCallbackMs = received - active.started
       active.complete()
     }
   })
@@ -116,7 +130,7 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
       if (error) throw error
       if (active) throw new Error('Previous key still pending')
       const dispatchAtMainMs = performance.now()
-      const result = { dispatchAtMainMs, rawMs: null, frameMs: null, throughByte: null, framesObserved: 0 }
+      const result = { dispatchAtMainMs, rawMs: null, matchingFrameCallbackMs: null, throughByte: null, framesObserved: 0 }
       return await new Promise((resolve, reject) => {
         const finish = () => {
           clearTimeout(timer)
@@ -126,7 +140,7 @@ export async function installFrameProbe({ payload, sdkPath, socketPath, runId })
         }
         active = { expected: Buffer.from(expected), raw: Buffer.alloc(0), bits, box, result,
           started: dispatchAtMainMs,
-          complete() { if (error || result.rawMs !== null && result.frameMs !== null) finish() } }
+          complete() { if (error || result.rawMs !== null && result.matchingFrameCallbackMs !== null) finish() } }
         const timer = setTimeout(finish, 700)
         contents.sendInputEvent({ type: 'char', keyCode: key })
       })

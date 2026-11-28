@@ -13,7 +13,7 @@ import { markerBits, markerRecord } from './fixtures/terminal-product-response/m
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
-import { findVisibleTerminal, installFrameProbe, installParseProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
+import { findVisibleTerminal, installFrameProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
 
 const [application, output, codexExecutable = process.env.AGENTMUX_REAL_CODEX_COMMAND] = process.argv.slice(2)
 assert.ok(application && output, 'Usage: node verify-terminal-product-response.mjs APP_BUNDLE RECEIPT_JSON [CODEX_EXECUTABLE]')
@@ -49,10 +49,10 @@ async function unregisterPrivateHost() {
   }
 }
 const receipt = {
-  schema: 'agentmux.desktop-terminal-product-response.v1',
+  schema: 'agentmux.desktop-terminal-product-response.v2',
   runs: [],
-  clocks: { latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and passive compositor callback',
-    parser: 'Renderer monotonic clock; lower and upper Main offsets observed around its sample window',
+  clocks: { latency: 'Electron Main monotonic clock; Chromium dispatch, SDK attachment and matching pixel capture callback',
+    terminal: 'Renderer monotonic clock; xterm parsing and changed-row draw callbacks, with Main offsets observed around the sample window',
     unmeasured: ['Desktop Raw/Renderer receipt for individual output records', 'OS presentation timestamp'] },
   passed: false,
 }
@@ -165,18 +165,27 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   }
   const busyAfter = await readBusy()
   measurement.renderer = await renderer.evaluate('productResponseWindow.stop()')
-  const parsed = await renderer.evaluate(`productParseProbe.read(${JSON.stringify(keys)})`)
-  measurement.samples.forEach((sample, index) => { sample.parsedAtRendererMs = parsed[index] })
-  measurement.parsedCount = parsed.filter(Number.isFinite).length
+  const terminalTimings = await renderer.evaluate(`productTerminalProbe.read(${JSON.stringify(keys)})`)
+  measurement.samples.forEach((sample, index) => Object.assign(sample, terminalTimings[index]))
+  measurement.parsedCount = terminalTimings.filter(row => Number.isFinite(row.parsedAtRendererMs)).length
+  measurement.renderedCount = terminalTimings.filter(row => Number.isFinite(row.renderedAtRendererMs)).length
   const clockAfter = await main.evaluate('probe.clockBracket()')
   if (clockBefore.origin === clockAfter.origin && clockBefore.lower <= clockAfter.upper && clockAfter.lower <= clockBefore.upper) {
     const lower = Math.min(clockBefore.lower, clockAfter.lower)
     const upper = Math.max(clockBefore.upper, clockAfter.upper)
     measurement.rendererClock = { before: clockBefore, after: clockAfter }
     for (const sample of measurement.samples) {
-      if (Number.isFinite(sample.parsedAtRendererMs) && Number.isFinite(sample.dispatchAtMainMs)) {
-        const parsedSinceDispatch = sample.parsedAtRendererMs - sample.dispatchAtMainMs
-        sample.parseMsBound = [parsedSinceDispatch + lower, parsedSinceDispatch + upper]
+      if (!Number.isFinite(sample.dispatchAtMainMs)) continue
+      const sinceDispatch = timestamp => [lower, upper].map(offset => timestamp - sample.dispatchAtMainMs + offset)
+      if (Number.isFinite(sample.parsedAtRendererMs)) sample.parseMsBound = sinceDispatch(sample.parsedAtRendererMs)
+      if (Number.isFinite(sample.renderedAtRendererMs)) {
+        sample.renderMsBound = sinceDispatch(sample.renderedAtRendererMs)
+        if (Number.isFinite(sample.matchingFrameCallbackMs)) {
+          sample.renderToFrameCallbackMsBound = [
+            sample.matchingFrameCallbackMs - sample.renderMsBound[1],
+            sample.matchingFrameCallbackMs - sample.renderMsBound[0]
+          ]
+        }
       }
     }
   }
@@ -185,7 +194,7 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   assert.deepEqual([after.id, after.pid, after.state.type], [before.id, before.pid, 'running'])
   measurement.appliedInputBytes = after.applied_input_bytes - before.applied_input_bytes
   measurement.ptyMs = stats(measurement.samples.map(row => row.rawMs))
-  measurement.compositorMs = stats(measurement.samples.map(row => row.frameMs))
+  measurement.matchingFrameCallbackMs = stats(measurement.samples.map(row => row.matchingFrameCallbackMs))
   measurement.requested = keys.length
   if (backgroundBefore) {
     const current = await sdk.status(background.runId)
@@ -195,7 +204,7 @@ async function runCase(label, keys, foreground, sdk, background, reader) {
   }
   assert.equal(measurement.appliedInputBytes, keys.length)
   assert.equal(measurement.ptyMs.count, keys.length, label + ' must witness every original PTY echo')
-  assert.equal(measurement.compositorMs.count, keys.length, label + ' must witness every first matching compositor frame')
+  assert.equal(measurement.matchingFrameCallbackMs.count, keys.length, label + ' must capture matching pixels for every key')
   if (reader) {
     assert.ok(measurement.historyResponsesDuringInput.every(count => count > 0), 'Every reader must make progress during keyboard input')
   }
@@ -322,7 +331,7 @@ try {
       }
     }
   })()`)
-  await renderer.evaluate(`globalThis.productParseProbe = (${installParseProbe})((${findVisibleTerminal})(${JSON.stringify(foreground.regionId)}))`)
+  await renderer.evaluate(`globalThis.productTerminalProbe = (${installTerminalProbe})((${findVisibleTerminal})(${JSON.stringify(foreground.regionId)}))`)
   await main.evaluate(`(async () => { globalThis.probe = await (${installFrameProbe})(${JSON.stringify({
     payload, sdkPath, socketPath, runId: foreground.runId,
   })}); return true })()`)
@@ -364,7 +373,7 @@ try {
     receipt.historyFailure = error.stack
   } finally { await Promise.all(history.map(connection => connection.dispose())) }
 
-  await renderer.evaluate('productParseProbe.dispose()')
+  await renderer.evaluate('productTerminalProbe.dispose()')
   phase = 'scroll-and-return'
   await withBackgroundOutput(background, sdk, async started => {
     const originalRun = await sdk.status(foreground.runId)
