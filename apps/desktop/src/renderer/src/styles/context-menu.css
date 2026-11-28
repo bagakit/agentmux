@@ -60,7 +60,7 @@
   line-height: 1.4;
 }
 .browser-page-menu__submenu [role="menuitem"] { overflow-wrap: anywhere; }
-.browser-page-menu .tab-context-menu__item:focus-visible {
+:is(.browser-page-menu, .agent-region-menu, .focus-context-menu) .tab-context-menu__item:focus-visible {
   color: var(--text);
   background: var(--wash-2);
   outline: 1px solid var(--focus-line);
