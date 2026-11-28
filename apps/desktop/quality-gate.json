@@ -125,7 +125,9 @@
     "completion-lookup": "apps/desktop/test/renderer-session-subscription-performance.test.tsx",
     "spatial-directory-subscription": "apps/desktop/test/workbench-chrome-cost.test.tsx",
     "keyboard-load-overlap": "apps/desktop/scripts/verify-terminal-product-response.node-test.mjs",
-    "runtime-version-reads": "apps/desktop/test/startup-native-alignment.test.ts"
+    "runtime-version-reads": "apps/desktop/test/startup-native-alignment.test.ts",
+    "browser-tools-panel": "apps/desktop/test/browser-tools-density.test.tsx",
+    "browser-profile-recovery": "apps/desktop/test/browser-profiles-settings.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -294,5 +296,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "0416cb2207f846323a4f6e30065df2b7dc41e2a53de2a4cbdf225693b60a96a5"
+  "revision": "d219bd8878a27747f91a00ce24f9e42b07f2e7e0626f10a4fe148ee1d3032058"
 }
