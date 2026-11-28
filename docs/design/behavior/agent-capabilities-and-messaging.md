@@ -261,6 +261,12 @@ Derive 把一个或多个准确原 Agent 的资料交给一个明确的 Agent �
 - **位置。** 有唯一已确认 Region 时，动作在该 Region 中央就地展开；Focus 卡片先导航到该 Region，交接携带原 Host、canonical Session 与 Run；Region 展示前核对这三项，变化时保留原工作面并说明。无位置或多位置时不猜位置，就地在 Focus 工作区一侧展开并显式选择目的地，不使用独立 Dialog 或全局遮罩。
 - **公共能力。** 定义经 `settings derived-actions ls|inspect|create|update|delete` 发现与编辑，官方动作的定义只读，可变字段为显隐与该动作可用的交接默认项。支持单来源的用户动作经 `agent open --derive ACTION --from-session SID [--executor ID]` 在显式已有目的地执行；多来源任务通过 [Focus 原选区](focus-context.md#项目组讨论与建议) 交付，接收方沿 `focus read` 读取。Core 在受理前读取同一定义与准确原 Session，展开为普通新 Agent 或原生 Fork 内容。托管 Agent 只能从自己的 Session 派生，官方动作沿各自原命令。未知结果沿原 operation id 查询，不另铸新身份重发。
 
+### 从对话选区发起侧问
+
+在支持原生 Fork 的可写对话中，读者可从选中的一段原文开始侧问，写下问题后明确提交。侧问沿现有单来源 Derive 的 Fork 路径，将原消息引用和问题作为新会话的第一条输入。分叉点是提交时核对的当前原生会话；选区标出要讨论的段落。来源 Session、Run 或原生身份发生变化时保留原问题，用户可重新核对。侧问在来源旁阅读，沿用该 Provider 的既有权限和原创建回执。
+
+在已确认父会话的 Fork 中，读者可以选中回答，把原文作为可编辑的引文追加到父会话的原回复草稿。回填前核对原执行 Host、父会话、草稿接收者与回答来源，由用户决定是否发送。普通复制和批注继续按各自原入口使用。
+
 ## Agents、队列与 Message Tools
 
 - Agents 二级菜单优先呈现对象、当前动作和下一步，不堆叠 provider、配置名、路径和重复状态；详细信息在展开或 hover 中补充。
