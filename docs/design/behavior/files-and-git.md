@@ -123,7 +123,7 @@ Space 的 Git 工具与 Files + Zones／Agents 平级，在原侧栏内提供 Ch
 
 **Changes 的对象是准确 worktree，而不是选中的引用。** 默认消费所选 Zone 明确绑定的资源 Workspace／Host／目录，显示实际目录和当前 checkout 分支；Zone 的展示 Workspace 不能冒充执行资源。无明确 Zone 时使用该 Folder 原已确认的工作目录；已明确 Zone 但其资源未知时持续说明未知与恢复动作，不暗用项目主目录或其他 worktree 执行写入。文件树旁可显示同一资源的轻量改动摘要并直达 Git Changes，完整 Staged／Changes、stage／unstage／discard／commit／PR 动作只由原组件和事务 owner 执行。摘要未知不冒充零改动，也不关闭原文件与 Agent 工作面。
 
-Changes 的丢弃确认只适用于当前仓库、路径、原路径、文件状态与操作后果。首次选择后就地明示还原改动或删除未跟踪文件，允许取消。离开面板或目标变化后原确认失效，回来须重新选择。
+Changes 的丢弃确认只适用于原 Host、仓库、路径、原路径、文件状态与操作后果。首次选择时只核对选中项，就地明示还原改动或删除未跟踪文件，允许取消。执行前由 Git 操作方在原工作树重新核对条目身份与版本，包括同名替换、原地改写和还原来源变化。离开面板或目标变化后原确认失效；核对失败时保留文件，说明原因并允许刷新后重新选择。列表展示和刷新不为此读取每个文件的内容。
 
 History 与 Branches 的引用选择只表达原仓库内的查询／比较范围，不自动改变当前 Zone、Changes 目标、checkout、索引、执行 cwd 或 Agent 生命周期。Zone 显式切换后，Changes 与文件根转到该 Zone 的准确资源；旧资源的迟到结果不覆盖新目标，正在输入的提交说明按资源隔离保留，不跨 worktree 复用或丢弃。功能组切换与 Explorer 折叠保留同一资源的草稿和历史阅读范围；隐藏的 Git 面停止不相关读取，不为全部 Zone 轮询 Git，也不因无关 Session 输出重新建目录或读取历史。Git 不可用或普通非 Git 目录的说明留在 Git 工具中，不成为 Zone 导航前置。
 
