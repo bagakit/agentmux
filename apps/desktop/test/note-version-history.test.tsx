@@ -483,3 +483,43 @@ it('marks matching saved bytes only on committed rows and keeps proposals in the
   expect(pairs[0]!.original.getValue()).toBe(content('Before 1'))
   await click('Back to activities')
 })
+
+it('follows loaded event order across activities, clears confirmations and returns to the last row', async () => {
+  const rows = records()
+  rows[0]!.sequence = 8
+  rows[1]!.batchId = 'earlier-activity'
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, rows))
+  await opened()
+  await dom.click('[aria-label="Preview version 8"]')
+  await vi.waitFor(() => expect(pairs).toHaveLength(1))
+  await click('Compare with saved copy')
+  await click('Restore this entire version…')
+  await click('Older')
+  const panel = dom.container.querySelector('[aria-label="Version preview"]')!
+  await vi.waitFor(() => expect(panel.textContent).toContain('Saved copy at last refresh → Version 1'))
+  expect(panel.querySelector('[aria-label="Confirm history change"]')).toBeNull()
+  expect(api.files.historyPublic).toHaveBeenLastCalledWith({ ...target(), eventId: 'original-event-1', includeContent: true, limit: 50 })
+  expect(api.files.historyPublic).toHaveBeenCalledTimes(3)
+  expect(pairs.at(-1)!.modified.getValue()).toBe(content('After 1'))
+  await click('Back to activities')
+  const current = dom.container.querySelector('[aria-label="Preview version 1"]')!
+  expect(current.closest('details')!.open).toBe(true)
+  expect(document.activeElement).toBe(current)
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+})
+
+it('loads the next history window without reading a body until the reader moves', async () => {
+  vi.mocked(api.files.historyPublic).mockImplementation(async params => history(params, records(), true))
+  await opened(); await dom.click('[aria-label="Preview version 2"]')
+  await vi.waitFor(() => expect(pairs).toHaveLength(1))
+  await click('Load older')
+  expect(api.files.historyPublic).toHaveBeenCalledTimes(3)
+  expect(api.files.historyPublic).toHaveBeenLastCalledWith({ ...target(), before: 2, limit: 50 })
+  await click('Older')
+  await vi.waitFor(() => expect(pairs.at(-1)!.modified.getValue()).toBe(content('After 1')))
+  await click('Newer')
+  await vi.waitFor(() => expect(pairs.at(-1)!.modified.getValue()).toBe(content('After 2')))
+  expect(api.files.historyPublic).toHaveBeenCalledTimes(5)
+  await click('Back to activities')
+  expect(useAppStore.getState().applyNoteHistory).not.toHaveBeenCalled()
+})
