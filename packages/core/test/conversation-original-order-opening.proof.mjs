@@ -1597,6 +1597,89 @@ async function journalEntry(store, id, index, clock) {
   } })
 }
 
+async function proveManyJournalLanes() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    await capture(store, 'original-opening', 1)
+    const total = 1150
+    db.exec('BEGIN IMMEDIATE')
+    for (let index = 0; index < total; index++) {
+      const id = `journal-${index}`
+      commitCapturedMutation(db, { type: 'append', agentSessionId, item: {
+        id, agentSessionId, kind: 'user_message', source: 'user', status: 'recorded',
+        title: id, content: id, createdAt: index + 2, updatedAt: index + 2, authorHuman: true, publicContent: 'confirmed',
+        inputRef: promptKey(index), inputOrigin: { queueId: 'original-input-queue', incarnation: `incarnation-${String(index).padStart(24, '0')}`, sequence: 1 },
+        inputSubmission: { status: 'admitted', observation: 'closed' }
+      } })
+    }
+    db.exec('COMMIT')
+    prepare(db)
+    const read = input => readRoutedConversation(input, inner => client.readAgentConversation(inner),
+      view => client.releaseConversationView({ ...reference, view }))
+    for (const maxBytes of [64 * 1024, 4 * 1024 * 1024]) {
+      const options = { ...reference, hostId: 'routed-history', inputProjection: 'committed', limit: 100, maxBytes, retainLatest: true }
+      const unitIds = page => page.units.map(unit => unit.event.reference.source.recordId)
+      const assemble = async (cursor, base) => {
+        let pending
+        do {
+          const page = await read({ ...options, ...(cursor ? { cursor } : {}) })
+          assert(Buffer.byteLength(JSON.stringify(page)) <= maxBytes)
+          const result = consumeConversationWindowPage(page, pending, base)
+          if (result.kind === 'complete') return result.snapshot
+          pending = result.pending
+          cursor = page.nextCursor
+          assert(cursor)
+        } while (true)
+      }
+      let page = await assemble()
+      const original = unitIds(page), cut = lastSource(page)
+      assert.equal(original[0], `journal-${total - 1}`)
+      assert.equal(cut.sequence, total + 1)
+      const seen = new Set(original), cursors = new Set()
+      while (page.window.navigation.older) {
+        const cursor = page.window.navigation.older
+        assert(!cursors.has(cursor), 'Each continuation must read a different original page')
+        cursors.add(cursor)
+        page = await assemble(cursor, page)
+        unitIds(page).forEach(id => seen.add(id))
+        assert.deepEqual(lastSource(page), cut)
+      }
+      assert.equal(seen.size, total + 1)
+      assert(seen.has('original-opening'))
+      const restored = page.window.navigation.latest ? await assemble(page.window.navigation.latest, page) : page
+      assert.deepEqual(unitIds(restored).slice(0, original.length), original, 'The original current page remains readable')
+      const maxCursorBytes = Math.max(...[...cursors].map(cursor => Buffer.byteLength(cursor)))
+      assert(maxCursorBytes < 2048, 'The wire cursor must stay bounded as original lanes accumulate')
+      console.log(JSON.stringify({ proof: 'many-journal-lanes', maxBytes, accepted: seen.size, pages: cursors.size + 1,
+        maxCursorBytes }))
+    }
+  })
+}
+
+async function proveNativeEarlierCannotEstablishOpeningCut() {
+  await withIsolatedStore(async ({ client, root }) => {
+    await writeNative(root, [['earlier-native-original', 1], ['first-native-original', 2]])
+    let earlierCursor
+    interceptNativeHistory(client, async (input, readOriginal) => {
+      const page = await readOriginal(input)
+      if (!input.cursor) return { ...page, changesCursor: undefined }
+      earlierCursor = input.cursor
+      assert(page.changesCursor)
+      return page
+    })
+    const options = { ...reference, inputProjection: 'committed', limit: 1 }
+    const first = await settledOrder(client, options)
+    assert.deepEqual(ids(first), ['first-native-original'])
+    assert(!first.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native'))
+    const cursor = first.window.navigation.older
+    assert(cursor)
+    const earlier = await settledOrder(client, { ...options, cursor })
+    assert(earlierCursor)
+    assert(ids(earlier).includes('earlier-native-original'))
+    assert(!earlier.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native'),
+      'A noninitial physical native page cannot grant the missing first-page cut')
+  }, true)
+}
+
 async function frozenPrefixes(processDetails) {
   for (const [hasObservation, clocks, expected] of [
     [false, [20, 9e15, 10], ['C', 'B', 'A']],
@@ -2081,6 +2164,8 @@ const scenarios = new Map([
   ['unprepared-retirement-owner', proveUnpreparedRetirementOwner],
   ['writer-owner', proveWriterOwner],
   ['retirement-witness', proveRetirementWitness],
+  ['many-journal-lanes', proveManyJournalLanes],
+  ['native-earlier-cut', proveNativeEarlierCannotEstablishOpeningCut],
   ['historical-coverage', proveHistoricalReturn],
   ['legacy-unknown-order', proveUncoveredLegacyOrder],
   ['root-integrity', proveUnconfirmedRoots],
