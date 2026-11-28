@@ -2126,7 +2126,7 @@ export type AppState = GitReadingActions & {
   stopSession(sessionId: string): Promise<SessionStopOutcome>
   canonicalizeAgentLaunch(result: AgentLaunchResult): Promise<AgentLaunchResult | null>
   observeTimeline(sessionId: string, source: TimelineResync['source']): () => void
-  resyncTimeline(sessionId: string, options?: { observationOnly?: boolean }): Promise<void>
+  resyncTimeline(sessionId: string, options?: { observationOnly?: boolean; currentDemandOnly?: boolean }): Promise<void>
   applyEvent(event: RuntimeEvent): void
   /**
    * 把所有已陈旧的 `working` Agent 降为中性态（见 lib/agent-status-decay）。传 `now` 而非内部读
@@ -2525,10 +2525,14 @@ let startupAvailabilityEpoch = 0
 const hostExecutorRequests = new Map<string, symbol>()
 const pendingHostExecutorDiscoveries = new Map<string, { input: HostConfig; promise: Promise<void> }>()
 const hostCheckRequestIds = new Map<string, number>()
+type TimelineRead = {
+  requiresDemand: boolean
+  reconcile: boolean
+}
 type TimelineResync = {
   source: Pick<AgentSessionControl, 'hostId' | 'agentSessionId'>
-  readingOnly: boolean
-  reconcileRequested: boolean
+  current: TimelineRead
+  next: TimelineRead | undefined
   promise: Promise<void>
 }
 const timelineResyncs = new Map<string, TimelineResync>()
@@ -4404,8 +4408,13 @@ function requestTimelineRepair(sessionId: string): void {
   const state = useAppStore.getState(), session = uniqueSessionPresentation(state.sessions, sessionId)
   if (session?.kind !== 'agent') return
   sessionTimelineDemand.invalidateSource(session.control)
-  if (sessionTimelineDemand.hasReaders(sessionId, session.control) || needsCapturedTimelineReceipt(state, sessionId)) {
-    void state.resyncTimeline(sessionId)
+  readDemandedTimeline(state, session)
+}
+
+function readDemandedTimeline(state: AppState, session: MembershipAgent): void {
+  const reconcile = needsCapturedTimelineReceipt(state, session.id)
+  if (reconcile || sessionTimelineDemand.hasReaders(session.id, session.control)) {
+    void state.resyncTimeline(session.id, { observationOnly: !reconcile, currentDemandOnly: true })
   }
 }
 
@@ -4536,7 +4545,7 @@ function readMembershipTimelines(entry: SessionMembershipResync, snapshot: Runti
       if (timelineGaps.has(session.id)) return false
       if (!pendingTimelineResync(session.id, session.control)) return true
       // An older read cannot absorb a newer reconnect or an input receipt check.
-      void state.resyncTimeline(session.id)
+      readDemandedTimeline(state, session)
       return false
     })
     if (sessions.length) void readMembershipHostTimelines(sessions, entry.generation)
@@ -16341,18 +16350,24 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       set(state => releaseTimelineReading(state, sessionId, source))
     }
   },
-  async resyncTimeline(sessionId, { observationOnly = false } = {}) {
+  async resyncTimeline(sessionId, { observationOnly = false, currentDemandOnly = false } = {}) {
     const session = uniqueSessionPresentation(get().sessions, sessionId)
     if (session?.kind !== 'agent') return
+    const requested: TimelineRead = { reconcile: !observationOnly,
+      requiresDemand: currentDemandOnly || observationOnly && sessionTimelineDemand.hasReaders(sessionId, session.control) }
     const existing = pendingTimelineResync(sessionId, session.control)
     if (existing) {
-      existing.reconcileRequested ||= !observationOnly
-      existing.readingOnly &&= observationOnly && sessionTimelineDemand.hasReaders(sessionId, session.control)
+      // The existing read began before this demand's gap or reconnect cut.
+      if (currentDemandOnly || requested.reconcile) {
+        const next = existing.next
+        existing.next = next ? { reconcile: next.reconcile || requested.reconcile,
+          requiresDemand: next.requiresDemand && requested.requiresDemand } : requested
+      }
+      existing.current.requiresDemand &&= requested.requiresDemand
       await existing.promise
       return
     }
-    const entry: TimelineResync = { source: session.control, reconcileRequested: !observationOnly,
-      readingOnly: observationOnly && sessionTimelineDemand.hasReaders(sessionId, session.control), promise: Promise.resolve() }
+    const entry: TimelineResync = { source: session.control, current: requested, next: undefined, promise: Promise.resolve() }
     timelineResyncs.set(sessionId, entry)
     const currentSession = () => {
       const current = uniqueSessionPresentation(get().sessions, sessionId)
@@ -16360,11 +16375,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     entry.promise = (async () => {
       try {
-        do {
+        for (let pending: TimelineRead | undefined = requested; pending; pending = entry.next) {
+          const read = pending
+          entry.current = read
+          entry.next = undefined
           const target = currentSession()
           if (!target) return
-          const reconcile = entry.reconcileRequested
-          entry.reconcileRequested = false
+          if (read.requiresDemand && !shouldObserveTimelineBody(get(), target)) return
+          const { reconcile } = read
           const receipt = sessionTimelineDemand.beginRead(sessionId, target.control)
           try {
             const batch = membershipTimelineReads.get(sessionId)
@@ -16373,11 +16391,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const active = currentSession()
             if (!active) return
             if (snapshot.agentSessionId !== target.control.agentSessionId) throw new Error('Work history returned a different Session. The original work surface is retained.')
-            receipt.accept()
-            if (batch && membershipTimelineReads.get(sessionId) === batch) batch.refreshed.add(sessionId)
             let changedQueue: ReconciledTimelineQueue | undefined
             publishRuntimeObservation(state => {
-              if (entry.readingOnly && !sessionTimelineDemand.hasReaders(sessionId, target.control) && !needsCapturedTimelineReceipt(state, sessionId)) return state
+              if (read.requiresDemand && !shouldObserveTimelineBody(state, target)) return state
+              receipt.accept()
+              if (batch && membershipTimelineReads.get(sessionId) === batch) batch.refreshed.add(sessionId)
               const projected = reduceTimelineSnapshot(runtimeEventProjection(state), snapshot, sessionId, target.control)
               keepTimelineReading(state, sessionId, projected.timelines[sessionId], target.control)
               if (!reconcile || active.control.run.runId !== target.control.run.runId) return projected
@@ -16390,7 +16408,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           } catch (error) {
             const active = currentSession()
             if (active?.control.run.runId !== target.control.run.runId) continue
-            if (entry.readingOnly && !sessionTimelineDemand.hasReaders(sessionId, target.control)) continue
+            if (read.requiresDemand && !shouldObserveTimelineBody(get(), active)) continue
             const issue = { run: active.control.run, code: 'TIMELINE_OBSERVATION_FAILED', message: presentError(error) }
             publishRuntimeObservation(state => ({ sessions: replaceSessionPresentation(state.sessions, active, { ...active, timelineObservation: issue }) }))
             get().reportError(error, !reconcile ? { kind: 'indeterminate', subject: target.control,
@@ -16398,7 +16416,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           } finally {
             receipt.close()
           }
-        } while (entry.reconcileRequested)
+        }
       } finally {
         if (timelineResyncs.get(sessionId) === entry) timelineResyncs.delete(sessionId)
       }
