@@ -467,7 +467,7 @@ export class AgentMuxStorageRecovery {
     return await this.withOwnerLock('read', async () => {
       const saved = await this.readRetentionPolicy()
       // Any retained candidate keeps the earlier window until an explicit preview verifies the archive.
-      return saved ?? this.unsavedRetentionPolicy((await this.generationNames(true)).some(name => name.endsWith('.json')))
+      return saved ?? this.unsavedRetentionPolicy((await this.generationInventoryNames()).names.some(name => name.endsWith('.json')))
     })
   }
 
@@ -739,27 +739,42 @@ export class AgentMuxStorageRecovery {
     return { generationId, namespace: manifest.namespace, createdAt: manifest.createdAt, memberCount: manifest.sources.reduce((sum, source) => sum + source.members.length, 0), gaps: manifest.gaps, manifestHash: hash,
       verification, ...(force || verification === 'manifest-only' ? { coverage: manifest.sources.flatMap(source => source.members.map(member => ({ sourceId: source.id, memberId: member.id, kind: member.kind }))) } : {}) }
   }
-  async list(): Promise<RecoveryGeneration[]> { return await this.listGenerations(false) }
-  private async generationNames(strict: boolean): Promise<string[]> {
+  async list(): Promise<RecoveryGeneration[]> { return (await this.inventory()).generations }
+  async inventory(options?: { requireIdle?: true }): Promise<{ generations: RecoveryGeneration[]; complete: boolean }> {
+    const read = () => this.scanGenerations(false)
+    return await (options?.requireIdle ? this.withOwnerLock('read', read) : read())
+  }
+  private async generationDirectoryStamp(path: string): Promise<string | null> {
+    const directory = await lstat(path, { bigint: true }).catch(error => { if (absent(error)) return null; throw error })
+    if (!directory) return null
+    if (!directory.isDirectory() || (directory.mode & 0o077n) !== 0n) invalid('The recovery generation directory is not protected.')
+    return stamp(directory)
+  }
+  private async generationInventoryNames() {
     const path = join(this.directory, 'generations')
-    if (strict) {
-      const directory = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
-      if (!directory) return []
-      if (!directory.isDirectory() || (directory.mode & 0o077) !== 0) invalid('The recovery generation directory is not protected.')
-    }
-    return await readdir(path).catch(error => { if (!strict && absent(error)) return []; throw error })
+    const revision = await this.generationDirectoryStamp(path)
+    return { path, revision, names: revision === null ? [] : await readdir(path) }
   }
   private async listGenerations(strict: boolean): Promise<RecoveryGeneration[]> {
-    const names = await this.generationNames(strict)
-    const results: RecoveryGeneration[] = []
+    return (await this.scanGenerations(strict)).generations
+  }
+  private async scanGenerations(strict: boolean): Promise<{ generations: RecoveryGeneration[]; complete: boolean }> {
+    const { path, revision, names } = await this.generationInventoryNames()
+    const generations: RecoveryGeneration[] = []
+    let complete = true
     for (const name of names.filter(name => name.endsWith('.json'))) {
-      try { results.push(await this.describe(basename(name, '.json'), false, 'manifest-only')) }
+      try { generations.push(await this.describe(basename(name, '.json'), false, 'manifest-only')) }
       catch (cause) {
+        complete = false
         this.maintenanceIssue = 'RECOVERY_RETAINED_GENERATION_UNAVAILABLE'; this.failure = this.maintenanceIssue
         if (strict) throw Object.assign(new AgentMuxError('A retained generation is unconfirmed. Verified generations remain readable; original evidence was retained.', this.maintenanceIssue), { cause })
       }
     }
-    return results.sort((a, b) => b.createdAt - a.createdAt || b.generationId.localeCompare(a.generationId))
+    if (revision !== await this.generationDirectoryStamp(path)) {
+      if (strict) throw new AgentMuxError('The retained recovery inventory changed during inspection.', 'RECOVERY_INVENTORY_CHANGED')
+      complete = false
+    }
+    return { generations: generations.sort((a, b) => b.createdAt - a.createdAt || b.generationId.localeCompare(a.generationId)), complete }
   }
   private async reclaimUnpublishedObjects(importSource?: string): Promise<void> {
     const generations = join(this.directory, 'generations')

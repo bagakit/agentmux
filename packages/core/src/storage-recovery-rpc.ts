@@ -17,7 +17,7 @@ export const STORAGE_RECOVERY_METHODS = {
 export type StorageRecoveryMethod = keyof typeof STORAGE_RECOVERY_METHODS
 export type StorageRecoveryParamsMap = {
   'storage.backup.create': Record<string, never>
-  'storage.backup.list': Record<string, never>
+  'storage.backup.list': { requireIdle?: true }
   'storage.backup.inspect': { generationId: string }
   'storage.recovery.status': Record<string, never>
   'storage.retention.inspect': Record<string, never>
@@ -35,7 +35,7 @@ export type StorageRecoveryParamsMap = {
 }
 export type StorageRecoveryResultMap = {
   'storage.backup.create': { generation: RecoveryGeneration }
-  'storage.backup.list': { generations: RecoveryGeneration[] }
+  'storage.backup.list': Awaited<ReturnType<AgentMuxStorageRecovery['inventory']>>
   'storage.backup.inspect': { generation: RecoveryGeneration }
   'storage.recovery.status': { status: RecoveryStatus }
   'storage.retention.inspect': { policy: RecoveryRetentionPolicy }
@@ -52,7 +52,7 @@ export type StorageRecoveryResultMap = {
   'storage.backup.import': { generation: RecoveryGeneration }
 }
 /** Borrow the original owner; no public path, source, manifest or signing material is accepted. */
-export type StorageRecoveryPort = Pick<AgentMuxStorageRecovery, 'capture' | 'list' | 'inspect' | 'status' | 'restorePreflight' | 'restoreApply' | 'restoreInspect' | 'importSessionBackup' |
+export type StorageRecoveryPort = Pick<AgentMuxStorageRecovery, 'capture' | 'inventory' | 'inspect' | 'status' | 'restorePreflight' | 'restoreApply' | 'restoreInspect' | 'importSessionBackup' |
   'retentionInspect' | 'retentionPreview' | 'retentionApply'>
 /** Private local source bridge only; these paths never enter public backup metadata. */
 export type StorageRecoveryLease = { captureId: string; leaseId: string }
@@ -85,6 +85,11 @@ function retentionHash(value: unknown, code = 'CONTROL_PROTOCOL_ERROR'): string 
   return value
 }
 export function parseStorageRecoveryParams<M extends StorageRecoveryMethod>(method: M, value: unknown): StorageRecoveryParamsMap[M] {
+  if (method === 'storage.backup.list') {
+    const p = rpcRecord(value, ['requireIdle'])
+    if (p.requireIdle !== undefined && p.requireIdle !== true) throw new AgentMuxError('Require an idle recovery owner using true.', 'INVALID_CONTROL_REQUEST')
+    return (p.requireIdle ? { requireIdle: true } : {}) as StorageRecoveryParamsMap[M]
+  }
   if (method === 'storage.retention.preview' || method === 'storage.retention.apply') {
     const p = rpcRecord(value, method === 'storage.retention.apply' ? ['ordinaryGenerations', 'planHash'] : ['ordinaryGenerations'])
     const input = { ordinaryGenerations: retentionCount(p.ordinaryGenerations, 'INVALID_CONTROL_REQUEST') }
@@ -276,13 +281,15 @@ export function parseStorageRecoveryResult<M extends StorageRecoveryMethod>(meth
     if (typeof p.released !== 'boolean') return invalid()
     return { released: p.released } as StorageRecoveryResultMap[M]
   }
-  const p = rpcRecord(value, [method === 'storage.backup.list' ? 'generations' : method === 'storage.recovery.status' ? 'status' : 'generation'], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(value, method === 'storage.backup.list' ? ['generations', 'complete'] :
+    [method === 'storage.recovery.status' ? 'status' : 'generation'], 'CONTROL_PROTOCOL_ERROR')
   if (method === 'storage.recovery.status') return { status: status(p.status) } as StorageRecoveryResultMap[M]
   if (method === 'storage.backup.list') {
-    if (!Array.isArray(p.generations)) return invalid()
+    if (!Array.isArray(p.generations) || typeof p.complete !== 'boolean') return invalid()
     const generations = p.generations.map(generation)
-    if (new Set(generations.map(value => value.generationId)).size !== generations.length) return invalid()
-    return { generations } as StorageRecoveryResultMap[M]
+    if (new Set(generations.map(value => value.generationId)).size !== generations.length ||
+        generations.some(value => value.coverage?.length !== value.memberCount)) return invalid()
+    return { generations, complete: p.complete } as StorageRecoveryResultMap[M]
   }
   const result = generation(p.generation)
   if (method === 'storage.backup.inspect' && result.generationId !== (params as StorageRecoveryParamsMap['storage.backup.inspect']).generationId) return invalid()

@@ -1482,7 +1482,7 @@ export class AgentMuxRpcService {
       if (!owner) throw new AgentMuxError('The original storage recovery owner is unavailable. Existing Sessions and recovery sources remain retained.', 'CONTROL_UNAVAILABLE')
       const result = method === 'storage.backup.create' ? { generation: await owner.capture() }
         : method === 'storage.backup.import' ? { generation: await owner.importSessionBackup(input as { sourcePath: string; sha256: string }) }
-        : method === 'storage.backup.list' ? { generations: await owner.list() }
+        : method === 'storage.backup.list' ? await owner.inventory(input as StorageRecoveryParamsMap['storage.backup.list'])
         : method === 'storage.backup.inspect' ? { generation: await owner.inspect((input as { generationId: string }).generationId) }
         : method === 'storage.retention.inspect' ? { policy: await owner.retentionInspect() }
         : method === 'storage.retention.preview' ? { plan: await owner.retentionPreview(input as StorageRecoveryParamsMap['storage.retention.preview']) }
