@@ -119,7 +119,8 @@ describe('Saved Prompt → explicit lookup → exact reply card → original use
    const wire = publicFlow.writes[0]!
    const frozen = receipt?.admission?.admission?.intent
    expect(frozen?.messageId).toEqual(expect.any(String))
-   expect(parseAgentMuxMessagePrefix(wire)).toMatchObject({kind:'content',declaredHumanMessageId:frozen!.messageId})
+   expect(wire).toBe(frozen!.prompt + '\r')
+   expect(parseAgentMuxMessagePrefix(frozen!.prompt)).toMatchObject({kind:'content',declaredHumanMessageId:frozen!.messageId})
    expect(wire).toContain(definition.body)
    expect(wire).toContain('reply-original')
    expect(useAppStore.getState().agentSteerQueues['agent-1']).toMatchObject([{archived:true,inputReceipt:{status:'terminal-confirmed'}}])
