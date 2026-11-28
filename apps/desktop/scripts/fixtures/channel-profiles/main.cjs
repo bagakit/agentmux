@@ -13,7 +13,7 @@ let win, avatarServer
 app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ width: 1000, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
-    if (mailboxReading) {
+    {
       // The producer's example URL is retained in the real img. Only its private
       // visual transport is redirected to a bounded, deterministic avatar asset.
       const avatar = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="48" fill="#355e58"/><circle cx="48" cy="35" r="16" fill="#d2eee3"/><path d="M18 86a30 30 0 0 1 60 0" fill="#d2eee3"/></svg>'
@@ -33,12 +33,28 @@ app.whenReady().then(async () => {
     await win.loadFile(html, mailboxReading ? { query: { 'mailbox-reading': '1' } } : undefined)
     const { read, until, settle, click } = nativeRendererInput(win, result.interactions, '')
     await until('window.channelProfilesProof?.ready && document.querySelector(".log-turn__sender")?.textContent === "Original native person"')
+    await until('document.querySelector(".conversation-person img")?.naturalWidth > 0')
+    const cardFaces = await read(`[...document.querySelectorAll("[aria-label='Original conversation messages'] .log-turn")].map(card => ({
+      source: card.querySelector(".conversation-channel-origin")?.textContent,
+      sender: card.querySelector(".conversation-person .log-turn__who")?.textContent,
+      avatar: card.querySelector(".conversation-person img")?.getAttribute("src") ?? null,
+      protocolInBody: !!card.querySelector(".log-turn__declared-context")
+    }))`)
+    assert.deepEqual(cardFaces, [
+      { source: 'Feishu', sender: 'Original native person', avatar: 'https://cdn.example/person.png', protocolInBody: false },
+      { source: 'Feishu来源未核对', sender: 'Original native person', avatar: null, protocolInBody: false }
+    ])
+    result.connectorSpeech = cardFaces
     await read('window.__connectionsTrustedEvents=[];for(const type of ["click","keydown","input"])document.addEventListener(type,event=>window.__connectionsTrustedEvents.push({type,trusted:event.isTrusted,key:event.key}),true)')
     win.showInactive(); win.focus(); win.webContents.focus(); await until('document.hasFocus()')
     async function capture(name) { await settle(); const file = name + '.png'; fs.writeFileSync(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); result.frames.push(file) }
     await click('.channel-metadata summary'); await until('document.querySelector(".channel-metadata__identity strong")')
     await capture('profiles-wide')
-    await read('window.channelProfilesProof.rename()'); await until('document.querySelector(".agent-region-header__connector")?.textContent.includes("Renamed original group")')
+    win.setContentSize(332, 900); await until('innerWidth===332')
+    await read('window.channelProfilesProof.theme("light")')
+    await capture('connector-speech-light-narrow')
+    await read('window.channelProfilesProof.theme("dark")')
+    await read('window.channelProfilesProof.rename()'); await until('document.querySelector(".agent-region-header__connector")?.getAttribute("aria-label")?.includes("Renamed original group")')
     win.setContentSize(360, 900); await until('innerWidth===360'); await capture('profiles-renamed-narrow')
     await read('window.channelProfilesProof.failNext=true')
     await click('.channel-metadata__actions button'); await until('document.querySelector(".channel-metadata__status")')

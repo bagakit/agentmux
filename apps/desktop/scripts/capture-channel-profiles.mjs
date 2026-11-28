@@ -70,7 +70,7 @@ try {
   await writeFile(resolve(visual, 'capture.log'), lines.join('\n'))
   const render = JSON.parse(await readFile(resolve(visual, 'render.json'), 'utf8'))
   assert.equal(execution.exitCode, 0, JSON.stringify(render.failure)); assert.equal(render.passed, true)
-  assert.equal(render.frames.length, mailboxReading ? 8 : 5)
+  assert.equal(render.frames.length, mailboxReading ? 9 : 6)
   if (producer) {
     for (const original of [...producer.sources, { path: producer.path, sha256: producer.sha256 }, producer.report, ...producer.outputs]) {
       assert.equal(sha(await readFile(resolve(root, original.path))), original.sha256, 'An original visual/consumer input changed: ' + original.path)

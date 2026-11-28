@@ -2,16 +2,20 @@ import { createRoot } from 'react-dom/client'
 import { useMemo, useState } from 'react'
 import type { AgentSessionUserMessage, AgentTimelineSnapshot } from '@agentmux/core'
 import type { AgentInputMailboxPage } from '@agentmux/core/agent-input-mailbox'
-import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import { parseAgentMuxMessagePrefix, renderAgentMuxMessageEnvelope } from '@agentmux/core/agent-message-render'
+import { composeOutboundMessage } from '@agentmux/core/agent-outbound-message'
 import { inputMailboxItemKey } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { useAgentInputHistory } from '@agentmux/client-ui/use-agent-input-history'
 import { inputMailboxPresentation } from '@agentmux/client-ui/components/InputMailboxRecords'
-import { type ChannelMetadataChange, type ChannelMetadataResult, type ConnectionRecord, type RoomBinding } from '@agentmux/core/connections'
+import { type ChannelActorProfileObservation, type ChannelMetadataChange, type ChannelMetadataResult, type ConnectionRecord, type RoomBinding } from '@agentmux/core/connections'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
 import { createSpeakerResolver, speakerOfUserMessage } from '@agentmux/client-ui/conversation-speaker'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { ChannelMetadataPanel } from '../../../src/renderer/src/components/settings/ChannelMetadataPanel'
 import { ConnectorHeaderLinks } from '../../../src/renderer/src/components/ConnectorHeaderLinks'
+import { SettingsNavigation } from '../../../src/renderer/src/components/SettingsNavigation'
+import { createSettingsCatalog } from '../../../src/renderer/src/components/settings/settings-catalog'
+import { larkSettingsModule } from '../../../src/renderer/src/components/settings/modules/lark'
 import { SessionMailbox } from '../../../src/renderer/src/components/SessionMailbox'
 import type { AgentSessionControl } from '../../../src/shared/contracts'
 import { useServiceNotices } from '../../../src/renderer/src/lib/use-service-notices'
@@ -19,7 +23,7 @@ import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox
 import { channelProfileKey, useChannelActorProfiles } from '../../../src/renderer/src/lib/use-channel-actor-profiles'
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
-import { mountThemeRuntime } from '@agentmux/client-ui/theme'
+import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import '../../../src/renderer/src/styles/index.css'
 import './preview.css'
 
@@ -133,11 +137,23 @@ function Profiles() {
   return <DesktopClientUiProvider><main className="channel-profiles-preview">
     <header><div><small>Conversation Channels</small><h1>Original conversation</h1></div>
       <ConnectorHeaderLinks bindings={[data.binding]} issue="" checking={false} retainedSetup={false} syncEnabled nameVersion={0} visible onOpen={() => {}} onConnect={() => {}} onMenuOpen={() => {}} /></header>
-    <section aria-label="Original conversation messages">{data.messages.map(message => <ConversationMessage key={message.id} messageId={message.id} content={message.content}
-      speaker={speakerOfUserMessage(message)} inputSource={message.source} describeSpeaker={describeSpeaker} publicContent={message.publicContent} recordedIdentity />)}</section>
+    <section aria-label="Original conversation messages"><SettingsNavigation.Provider value={settingsNavigation}>
+      {data.messages.map(message => <ConversationMessage key={message.id} messageId={message.id} content={message.content}
+        speaker={speakerOfUserMessage(message)} inputSource={message.source} describeSpeaker={describeSpeaker} publicContent={message.publicContent} recordedIdentity />)}
+      <ConversationMessage messageId="connector-declaration" speaker={{ role: 'unknown', id: 'unknown' }} content={declaredWire} />
+    </SettingsNavigation.Provider></section>
     <section className="channel-profiles-preview__settings"><h2>{data.connection.config.label}</h2><p>Channel profile cache</p><ChannelMetadataPanel connection={data.connection} active /></section>
   </main></DesktopClientUiProvider>
 }
+const { channelEntries, channelPresentation } = createSettingsCatalog([larkSettingsModule])
+const settingsNavigation = { channelEntries, channelPresentation, open() {}, openToolkit() {}, openHost() {}, openChannel() {}, openMoteConnection() {}, chooseAgent() {} }
+const externalInput = data.messages.find(message => message.author.kind === 'external')!
+const declaredWire = externalInput.author.kind === 'external' ? composeOutboundMessage({
+  amux: 'Read the original group context when needed.',
+  user: renderAgentMuxMessageEnvelope({ messageId: 'connector-declaration', sender: externalInput.author, senderSessionId: null,
+    body: '@同事 先帮我确认这条。', channelProfile: data.actor.entry.observation as ChannelActorProfileObservation })
+}) : ''
+Object.assign(proof, { theme: (appAppearance: 'light' | 'dark') => updateThemeSelection({ ...config.appearance, appAppearance }) })
 function Fixture() {
   const [mailbox, setMailbox] = useState(false)
   presentMailbox = () => setMailbox(true)
