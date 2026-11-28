@@ -107,6 +107,60 @@ it.each(['region', 'tab'] as const)('actual CLI + remote RPC retain original %s 
     p.expectedRun?.runId === original.envelope.recipientRunId)).toBe(true)
 }, 25_000)
 
+it.each([false, true])('issues or reuses one MID before remote delivery (original supplied: %s)', async supplied => {
+  const f = await fixture()
+  const { messageId: savedId, ...request } = f.params
+  await expect(f.rpc().call('agent.send', { ...request, ...(supplied ? { messageId: savedId } : {}) }))
+    .rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  const [original] = await f.queues.a.listAfter()
+  const mid = original!.envelope.messageId
+  if (supplied) expect(mid).toBe(savedId)
+  else expect(mid).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+
+  f.setOccupant('recipient-b')
+  await f.reopen()
+  expect(await f.rpc().call('agent.send', request)).toMatchObject({ messageId: mid, envelope: original!.envelope })
+  expect(await f.queues.a.listAfter()).toHaveLength(1)
+  expect(await f.queues.b.listAfter()).toHaveLength(0)
+  expect(await f.rpc().call('message.read', { messageId: mid, hostId: 'local' }))
+    .toMatchObject({ message: { envelope: original!.envelope } })
+  await expect(f.rpc().call('agent.send', { ...request, text: request.text + ' changed' }))
+    .rejects.toMatchObject({ code: 'MESSAGE_ID_CONFLICT' })
+
+  f.setOccupant('recipient-a')
+  const separate = await f.rpc().call('agent.send', { ...request, operationId: 'independent-identical-send' })
+  expect(separate.messageId).not.toBe(mid)
+  expect((await f.queues.a.listAfter()).map(message => message.envelope.body)).toEqual([request.text, request.text])
+}, 25_000)
+
+it('uses one short identity through managed Inbox, reply and concurrent retries', async () => {
+  const f = await rpcOwnerFixture()
+  disposals.push(f.close)
+  const server = new Server({ socketPath: join(f.root, 'identity.sock'), coreClients: f.coreClients })
+  await server.start(); disposals.push(() => server.stop())
+  const endpoint = { transport: 'unix' as const, path: server.path }
+  const sender = await connectAgentMuxRpc({ endpoint, credentials: f.credentials })
+  const recipient = await connectAgentMuxRpc({ endpoint, credentials: { ...f.credentials, agentSessionId: 'recipient' } })
+  disposals.push(() => sender.dispose(), () => recipient.dispose())
+  const request = { target: { kind: 'agent-session' as const, agentSessionId: 'recipient' },
+    operationId: 'original-inbox-operation', text: 'Same authored body' }
+  const [first, retry] = await Promise.all([sender.call('agent.send', request), sender.call('agent.send', request)])
+  expect(first.messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+  expect(retry).toMatchObject({ messageId: first.messageId, sequence: first.sequence })
+  const response = { target: { kind: 'reply' as const, sourceMessageId: first.messageId },
+    operationId: 'original-reply-operation', text: 'Original reply' }
+  const reply = await recipient.call('agent.send', response)
+  expect(reply.messageId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/u)
+  expect(await recipient.call('agent.send', response)).toMatchObject({ messageId: reply.messageId, sequence: reply.sequence })
+  expect(reply.envelope.replyTo).toBe(first.messageId)
+  const queue = new Queue(f.client.agentMessageQueuePath())
+  const other = new Queue(join(f.root, 'independent.ndjson'))
+  expect((await other.resolveOutboundMessage(request.operationId, undefined, true)).messageId).not.toBe(first.messageId)
+  const originals = await queue.listAfter()
+  expect(originals.map(message => message.envelope.messageId)).toEqual([first.messageId, reply.messageId])
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+}, 20_000)
+
 it('rejects same-MID content, author, execution and explicit target conflicts before another remote call', async () => {
   const f = await fixture()
   await expect(f.rpc().call('agent.send', f.params)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })

@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import { createHash } from 'node:crypto'
 const mutations: Record<string, [string, string, string]> = {
+  'reissue-routed-id': ['agent-global-message-queue.ts', 'requestedId ?? route?.messageId ?? existingId ?? this.issueMessageId(operationId)', 'requestedId ?? existingId ?? this.issueMessageId(operationId)'],
   signature: ['agent-creation-authority.ts', "if (bytes.toString('base64url') !== signature || !verify(null, Buffer.from(JSON.stringify(payload)), publicKey(trust.publicKey).key, bytes)) failure('The original message source signature is invalid.'", "if (false) failure('The original message source signature is invalid.'"],
   digest: ['agent-message-federation.ts', "messagePacketDigest({ envelope, execution: 'default', sourceChannel }) !== provenance.intentDigest", 'false'],
   'single-approved-packet': ['agent-message-federation.ts', 'if (input.packetDigest !== candidate.packetDigest) throw new AgentMuxError(', 'if (false) throw new AgentMuxError('],

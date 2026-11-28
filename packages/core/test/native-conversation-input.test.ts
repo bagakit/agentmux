@@ -1,6 +1,5 @@
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createHash } from 'node:crypto'
 import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import type { AgentProvider, AgentProviderPreparedNativeInput } from '../src/agent-provider.js'
@@ -550,7 +549,9 @@ it.each(['source', 'actor', 'predecessor'] as const)('rechecks the original defa
   const request = { operationId: 'changed-' + changed, target: { kind: 'agent-session' as const, agentSessionId: 'recipient' }, text: 'Original default message' }
   await expect(rpc.call('agent.send', request, { principal: { kind: 'user', id: 'local' } })).rejects.toBeDefined()
   expect(h.prepare).toHaveBeenCalledTimes(1); expect(h.send).not.toHaveBeenCalled(); expect(h.inner.kernel.input).not.toHaveBeenCalled()
-  expect(await h.client.inspectAgentPromptSubmission({ kind: 'message', agentSessionId: 'recipient', expectedRun: before.run, messageId: 'message-' + createHash('sha256').update(request.operationId).digest('hex') })).toBeNull()
+  const retained = await rpc.call('message.read', { operationId: request.operationId, hostId: 'local' }, { principal: { kind: 'user', id: 'local' } })
+  expect(retained.message?.envelope).toMatchObject({ operationId: request.operationId, body: request.text })
+  expect(await h.client.inspectAgentPromptSubmission({ kind: 'message', agentSessionId: 'recipient', expectedRun: before.run, messageId: retained.message!.envelope.messageId })).toBeNull()
 })
 
 
