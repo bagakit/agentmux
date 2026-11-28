@@ -33,7 +33,7 @@ export function ConversationReadingRuler({ feedEl, sessionId, readingEnabled, ru
 }) {
   const [visible, setVisible] = useState<Set<string>>(new Set())
   const keyframes = useConversationKeyframes(feedEl, sessionId, readingEnabled, rulerRecords)
-  const ruler = useMemo(() => conversationRulerWindow(rulerRecords, rulerWindow, atCurrentTail ? undefined : visible), [rulerRecords, rulerWindow, visible, atCurrentTail])
+  const ruler = useMemo(() => conversationRulerWindow(rulerRecords, rulerWindow, visible, atCurrentTail), [rulerRecords, rulerWindow, visible, atCurrentTail])
   const rulerSelectedIndex = ruler.items.findIndex(record => record.id === selectedRecordId)
   const scale = ruler.scale
   const visibleRange = useMemo(() => {

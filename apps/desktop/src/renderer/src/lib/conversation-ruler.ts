@@ -91,14 +91,23 @@ export function withAcceptedProcessSteps(records: readonly RulerRecord[], presen
   return ordered
 }
 
-export function conversationRulerWindow(records: readonly RulerRecord[], window: RulerWindow, visible?: ReadonlySet<string>) {
+export function conversationRulerWindow(records: readonly RulerRecord[], window: RulerWindow, visible?: ReadonlySet<string>, atCurrentTail = false) {
   const known = records.filter(r => r.recordedAt !== undefined && Number.isFinite(r.recordedAt))
   const untimed = records.filter(r => r.recordedAt === undefined || !Number.isFinite(r.recordedAt))
-  const latest = known.reduce((last, r) => Math.max(last, r.recordedAt!), -Infinity)
-  const firstVisible = known.reduce((first, record) => visible?.has(record.id) ? Math.min(first, record.recordedAt!) : first, Infinity)
-  const end = Number.isFinite(firstVisible) ? Math.min(latest, firstVisible + RULER_WINDOWS[window]) : latest
+  let latest = -Infinity, firstVisible = Infinity, lastVisible = -Infinity
+  for (const record of known) {
+    const time = record.recordedAt!
+    latest = Math.max(latest, time)
+    if (visible?.has(record.id)) {
+      firstVisible = Math.min(firstVisible, time)
+      lastVisible = Math.max(lastVisible, time)
+    }
+  }
+  // A late capture can be newer than every timed original on screen.
+  const span = RULER_WINDOWS[window]
+  const end = atCurrentTail && lastVisible >= latest - span ? latest : Math.min(latest, firstVisible + span)
   // All-unknown records remain navigable in source order, without a fabricated time domain.
-  const items = known.length === 0 ? [...records] : known.filter(r => r.recordedAt! >= end - RULER_WINDOWS[window] && r.recordedAt! <= end)
+  const items = known.length === 0 ? [...records] : known.filter(r => r.recordedAt! >= end - span && r.recordedAt! <= end)
   const scale = createRulerScale(items.map(r => r.recordedAt), 1)
   const recentStart = latest - 3_600_000
   return { items, untimed: known.length ? untimed : [], scale,
