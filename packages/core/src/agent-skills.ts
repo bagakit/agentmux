@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { parse } from 'yaml'
 import type { AgentCatalogEntry } from './types.js'
+import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { parseAdoptedHostRoute, type AdoptedHostRoute } from './host-route.js'
 
@@ -24,13 +25,17 @@ export type AgentSkillPreview = Omit<AgentSkillPreviewInput, 'expectedRuntimeId'
 
 export function parseAgentSkillPreviewInput(value: unknown): AgentSkillPreviewInput {
   const input = rpcRecord(value, ['hostId', 'executorId', 'workspacePath', 'executorRevision', 'expectedRuntimeId', 'adoptedRoute'])
+  const workspacePath = input.workspacePath === null ? null : rpcString(input.workspacePath, 'Selected execution directory')
+  const adoptedRoute = input.adoptedRoute === undefined ? undefined : parseAdoptedHostRoute(input.adoptedRoute)
+  if (adoptedRoute && workspacePath !== null) throw new AgentMuxError(
+    'The adopted launch route allocates its execution directory at launch. Use a managed Skills preview.', 'INVALID_CONTROL_REQUEST')
   return {
     hostId: rpcString(input.hostId, 'Original execution Host'),
     executorId: rpcString(input.executorId, 'Selected Executor'),
-    workspacePath: input.workspacePath === null ? null : rpcString(input.workspacePath, 'Selected execution directory'),
+    workspacePath,
     ...(input.executorRevision === undefined ? {} : { executorRevision: rpcString(input.executorRevision, 'Selected Executor revision') }),
     ...(input.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: rpcString(input.expectedRuntimeId, 'Original execution Runtime') }),
-    ...(input.adoptedRoute === undefined ? {} : { adoptedRoute: parseAdoptedHostRoute(input.adoptedRoute) })
+    ...(adoptedRoute === undefined ? {} : { adoptedRoute })
   }
 }
 
