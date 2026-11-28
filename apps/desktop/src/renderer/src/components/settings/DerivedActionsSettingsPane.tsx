@@ -89,8 +89,8 @@ function DerivedExecutorSettings({ action, config, update }: {
       </label>)}
     </div> : null}
     <div className="derived-actions__agent">
-      <span aria-hidden="true">Default Agent</span>
-      <AgentExecutorPicker presentation="field" label="Default Agent" unsetLabel="Ask each time"
+      <span aria-hidden="true">Default Executor</span>
+      <AgentExecutorPicker presentation="field" label="Default Executor" unsetLabel="Ask each time"
         executors={eligible} selected={action.executorId ?? null} onSelect={id => update({ executorId: id || undefined })} />
     </div>
     {defaultEligible || action.skipDerivePage ? <label className="derived-actions__toggle"><Switch checked={action.skipDerivePage ?? false}
