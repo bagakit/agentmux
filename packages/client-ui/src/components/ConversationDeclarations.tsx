@@ -23,7 +23,7 @@ export function ConversationDeclarations({ contexts, inline = false }: { context
   </ConversationProtocolButton>
 }
 
-export function ConversationProtocolButton({ identity, inline = false, label = inline ? '附带说明' : '查看 AMUX 协议', title = 'AMUX 协议', attachToEvent, children }: { identity: object; inline?: boolean; label?: string; title?: string; attachToEvent?: boolean; children: ReactNode }) {
+export function ConversationProtocolButton({ identity, inline = false, label = inline ? '附带说明' : '查看 AMUX 协议', title = 'AMUX 协议', attachToEvent = false, children }: { identity: object; inline?: boolean; label?: string; title?: string; attachToEvent?: boolean; children: ReactNode }) {
   const id = useId()
   const [opened, setOpened] = useState<{ identity: object; button: HTMLButtonElement } | null>(null)
   const anchor = opened?.identity === identity ? opened.button : null
