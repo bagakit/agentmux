@@ -392,13 +392,30 @@ app.whenReady().then(async () => {
         assert.equal(restored.drafts[pending.launcher.regionId], pending.prompt)
         assert.equal(restored.tabs[pending.launcher.tabId].regions[pending.launcher.regionId].sessionId, pending.agentSessionId)
         await chooseGroup('Beta', false, group)
+        assert.ok(await evalJs('!!' + query(editor)), 'A retained creation must leave the new Agent form available')
         await click(panel + ' button[aria-label="Open saved launch"]')
         await wait(async () => (await facts()).selected?.tabId === pending.launcher.tabId, 'original pending workface is reopened')
         assert.equal((await facts()).selected.groupId, groupId)
       }
       assert.equal(launches.length, 0)
+      await open('Beta')
+      await enter('Independent new task')
+      receipt.visual = [
+        await capture('focus-independent-launch-wide-dark.png', 1440, 'dark'),
+        await capture('focus-independent-launch-narrow-light.png', 980, 'light')
+      ]
+      await click(panel + launchButton)
+      await wait(() => launches.length === 1, 'independent creation reaches Main')
+      const fresh = launches[0]!
+      assert.notEqual(fresh.createOperationId, initial.createOperationId)
+      assert.notDeepEqual(fresh.launcher, initial.launcher)
+      assert.equal(fresh.prompt, 'Independent new task')
+      await wait(async () => (await coreRuns()).some(run => run.id === fresh.agentSessionId), 'independent creation starts a real Run', 25_000)
+      assert.deepEqual((await facts()).pending[initial.agentSessionId], initial)
+      assert.deepEqual((await facts()).pending[retry.agentSessionId], retry)
       receipt.pending = initial
       receipt.retryPending = retry
+      receipt.independentCreation = fresh
     }
     if (phase !== 'restore') await evalJs('focusLauncherProof.flush()')
     receipt.runs = await coreRuns()

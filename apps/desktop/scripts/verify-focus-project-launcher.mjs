@@ -20,6 +20,7 @@ const coreFlag = process.argv.indexOf('--core-package')
 const corePackage = resolve(coreFlag < 0 ? join(root, 'packages/core') : process.argv[coreFlag + 1])
 const xtermModule = process.env.AGENTMUX_PROOF_XTERM_MODULE
 const scenario = process.argv.includes('--mutation-only') ? 'mutation' : process.argv.includes('--baseline-only') ? 'baseline' : 'both'
+const retainedLaunchMutant = process.argv.includes('--retained-launch-mutant')
 const temporary = await mkdtemp(join(tmpdir(), 'amux-focus-launch-'))
 const host = join(root, 'apps/host')
 const hostPackage = JSON.parse(await readFile(join(host, 'package.json'), 'utf8'))
@@ -54,10 +55,11 @@ try {
     build: { ssr: join(fixture, 'main.ts'), target: 'node22', outDir: join(temporary, 'main'), emptyOutDir: true,
       rollupOptions: { external: ['electron'], output: { format: 'es', entryFileNames: 'main.mjs' } } } })
   const mutations = ['mutation', 'duplicate-location', 'wrong-pane-preview', 'duplicate-draft-label', 'repeated-location-resolution']
-  const variants = scenario === 'both' ? ['baseline', ...mutations] : scenario === 'mutation' ? mutations : ['baseline']
-  for (const variant of variants) {
+  const variants = retainedLaunchMutant ? ['retained-launch'] : scenario === 'both' ? ['baseline', ...mutations] : scenario === 'mutation' ? mutations : ['baseline']
+  for (const [index, variant] of variants.entries()) {
     stage = 'build-' + variant
-    const variantRoot = join(temporary, variant)
+    // Keep private Unix sockets within the platform path budget for every variant.
+    const variantRoot = join(temporary, 'case-' + index)
     for (const workspace of ['alpha', 'beta', 'beta-feature']) {
       await mkdir(join(variantRoot, workspace), { recursive: true })
       await writeFile(join(variantRoot, workspace, 'README.md'), 'Original workface fixture\n')
@@ -85,6 +87,13 @@ try {
             return { code, map: null }
           }
           if (id !== product) return
+          if (variant === 'retained-launch') {
+            const anchor = '{target ? <div className="focus-project-launcher__body">'
+            assert.equal(source.split(anchor).length, 2)
+            const code = source.replace(anchor, '{target && !opened.retained ? <div className="focus-project-launcher__body">')
+            receipt.loadedRetainedLaunchMutation = { original: hash(source), changed: hash(code) }
+            return { code, map: null }
+          }
           if (variant === 'duplicate-draft-label' || variant === 'repeated-location-resolution') {
             const anchor = variant === 'duplicate-draft-label'
               ? "savedPane.count > 1 ? `Saved setup ${++savedPane.seen}` : 'Saved setup'"
@@ -141,7 +150,8 @@ try {
       AGENTMUX_AGENT_SESSION_STORE: join(variantRoot, 'agent-sessions.json'), AGENTMUX_HOST_CONFIGURATION_PATH: join(variantRoot, 'config.json'),
       AGENTMUX_MOTE_CONFIGURATION_PATH: join(variantRoot, 'config.json'), AGENTMUX_CONNECTOR_DIRECTORY: join(variantRoot, 'connectors'),
       AGENTMUX_MESSAGE_QUEUE_PATH: join(variantRoot, 'messages.ndjson'), CODEX_HOME: join(variantRoot, 'codex') }
-    for (const phase of variant === 'baseline' ? ['seed', 'restore', 'pending'] : [variant]) {
+    if (variant === 'retained-launch') assert.ok(receipt.loadedRetainedLaunchMutation, 'The project Launcher must load the old blocking behavior')
+    for (const phase of variant === 'baseline' || variant === 'retained-launch' ? ['seed', 'restore', 'pending'] : [variant]) {
       stage = phase
       const lines = [], phaseRoot = join(variantRoot, 'phase-' + phase)
       await mkdir(phaseRoot)
@@ -179,6 +189,10 @@ try {
       } else if (phase === 'restore') {
         assert.equal(actual.passed, true, actual.failure?.message)
         assert.equal(exit.exitSignal, 'SIGKILL', 'The original Desktop must exit before the pending receipt')
+      } else if (phase === 'pending' && variant === 'retained-launch') {
+        assert.equal(exit.exitCode, 1)
+        assert.match(actual.failure?.message ?? '', /A retained creation must leave the new Agent form available/)
+        receipt.retainedLaunchMutationRejected = true
       } else assert.equal(exit.exitCode, 0, actual.failure?.message)
     }
     await new Promise((accept, reject) => server.close(error => error ? reject(error) : accept()))
