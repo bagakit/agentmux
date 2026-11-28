@@ -18,7 +18,7 @@ type Scope = {
   events: string[]; signals: [number, string][]; cutover: boolean
   beforeQuit?: () => Promise<void>
   quitCheckpointFails?: boolean
-  quitAppKitBirthOffset?: number
+  appLaunchOffsets?: (number | null)[]
   afterGuiQuit?: () => void
   beforeSemanticStop?: () => void
   completeActivation?: boolean
@@ -108,10 +108,11 @@ vi.mock('node:child_process', async importOriginal => {
           const applicationUrl = (path: string) => ({ isNil: () => false, URLByResolvingSymlinksInPath: { path } })
           const lookup = (pid: number) => {
             expect(pid).toBe(gui.pid)
+            const offset = f.appLaunchOffsets?.shift()
             return {
               isNil: () => false, terminated: false, processIdentifier: gui.pid, bundleIdentifier: 'dev.agentmux.desktop',
               bundleURL: applicationUrl(f.app), executableURL: applicationUrl(gui.command),
-              launchDate: { isNil: () => false, timeIntervalSince1970: Date.parse(gui.birth) / 1000 + (f.quitAppKitBirthOffset ?? 0) },
+              launchDate: { isNil: () => offset === null, timeIntervalSince1970: Date.parse(gui.birth) / 1000 + (offset ?? 0) },
               get terminate() {
                 f.events.push('normal-gui-quit')
                 if (f.quitCheckpointFails) return true
@@ -126,8 +127,8 @@ vi.mock('node:child_process', async importOriginal => {
           const evaluate = new Function('$', 'ObjC', 'argv', args[3] + '\nreturn run(argv)')
           output = evaluate({ NSRunningApplication: { runningApplicationWithProcessIdentifier: lookup } },
             { import: () => {}, unwrap: (value: string) => value }, [args[4]])
-        } else if (command === 'open' && f.completeActivation) {
-          expect(args).toEqual(['-a', f.app])
+        } else if (command === '/usr/bin/open' && f.completeActivation) {
+          expect(args).toEqual(['-a', f.app, '--args', '--agentmux-install-activation'])
           const executable = join(f.app, 'Contents/MacOS/AgentMux'), uid = process.getuid!(), birth = _hygiene_fixturePsBirth(24024800000)
           f.gui = { uid, pid: 301, ppid: 1, birth, command: executable }
           f.host = { uid, pid: 311, ppid: 301, birth, command: `${executable} ${f.app}/Contents/Resources/app/out/main/agentmux-host.js --store ${f.store}` }
@@ -154,10 +155,15 @@ vi.mock('node:fs/promises', async importOriginal => {
   } }
 })
 
+// Load the actual service and control modules once outside the timed installer calls.
+const platformService = await vi.importActual<typeof import('../../host/dist/macos-service.js')>('../../host/dist/macos-service.js')
+const runtimeUpgrade = await vi.importActual<typeof import('../scripts/package-runtime-upgrade.mjs')>('../scripts/package-runtime-upgrade.mjs')
+const { stopSemanticHostForInstall, semanticHostProcessIds } = await import('../scripts/package-semantic-host.mjs')
+
 // The outgoing Host is foreground; a successfully activated candidate has its
 // original platform service. Only that external service observation is controlled.
-vi.mock('../../host/dist/macos-service.js', async importOriginal => ({
-  ...await importOriginal<typeof import('../../host/dist/macos-service.js')>(),
+vi.mock('../../host/dist/macos-service.js', () => ({
+  ...platformService,
   macosHostServiceRegistration: async () => boundary.scope?.host?.pid === 311 ? { pid: 311 } : null,
   macosHostServicePid: async () => {
     expect(boundary.scope?.host?.pid).toBe(311)
@@ -173,14 +179,13 @@ vi.mock('../../host/dist/macos-service.js', async importOriginal => ({
   }
 }))
 
-vi.mock('../scripts/package-runtime-upgrade.mjs', async importOriginal => {
-  const actual = await importOriginal<typeof import('../scripts/package-runtime-upgrade.mjs')>()
-  return { ...actual,
+vi.mock('../scripts/package-runtime-upgrade.mjs', () => {
+  return { ...runtimeUpgrade,
     observeUiClient: async () => {
       const f = boundary.scope!
       return { main: { pid: f.gui?.pid, package: JSON.parse(await readFile(join(f.app, 'Contents/Resources/app/package-identity.json'), 'utf8')),
         renderer: { identity: { shell: 'original-shell', ctxmux: 'original-native' } } }, workbench: { loading: false, tabs: [],
-          survey: { collectedZoneIds: ['original-survey-zone'], organization: { ungrouped: ['original-survey-zone'], groups: [] }, selection: null } } }
+          survey: { pageReferences: [], collectedZoneIds: ['original-survey-zone'], organization: { ungrouped: ['original-survey-zone'], groups: [] }, selection: null } } }
     },
     requireOutgoingWorkbenchStorage: () => {},
     inspectInstalledRuntimeImage: async () => ({ status: 'current' }),
@@ -313,9 +318,27 @@ it('keeps the original GUI and Core when the quit request was accepted but the s
   expect(f.cutover).toBe(false)
 })
 
+it('quits the original GUI when AppKit and the process table use different launch times', async () => {
+  const f = await fixture()
+  f.appLaunchOffsets = [-0.625, -0.625]
+  const outcome = await install(f)
+  expect(outcome.error).toBe('OWNED_CUTOVER_BOUNDARY')
+  expect(f.events.filter(event => event !== 'public-owner')).toEqual(['normal-gui-quit', 'semantic-host-shutdown', 'cutover'])
+})
+
+it('keeps the original GUI when its initial AppKit identity is unavailable', async () => {
+  const f = await fixture()
+  f.appLaunchOffsets = [null, 0]
+  const outcome = await install(f)
+  expect(outcome.transaction).toMatchObject({ ui: { failedStage: 'application-quit', quitRequest: { status: 'identity-unconfirmed' } } })
+  expect(f.events).not.toContain('normal-gui-quit')
+  expect(f.signals).toEqual([])
+  expect(f.cutover).toBe(false)
+})
+
 it('never directs a quit to a different birth at the original GUI PID', async () => {
   const f = await fixture()
-  f.quitAppKitBirthOffset = 100
+  f.appLaunchOffsets = [0.125, 0.25]
   const outcome = await install(f)
   expect(outcome.transaction).toMatchObject({ ui: { failedStage: 'application-quit', quitRequest: { pid: 201, status: 'identity-mismatch' } } })
   expect(f.events).not.toContain('normal-gui-quit')
@@ -545,7 +568,6 @@ it('unknown mode on a Host child retains that original worker and blocks cutover
 it('the semantic shutdown waits for original children without signalling a lingering child', async () => {
   const f = await fixture({ worker: true }); f.worker!.ppid = 211; f.retainNamespaceWorker = true
   f.gui = null; f.host!.ppid = 1
-  const { stopSemanticHostForInstall } = await import('../scripts/package-semantic-host.mjs')
   const plan = { currentApp: f.app, originalSource: 'a'.repeat(40), owner: { ...f.host! },
     identity: { hostProcessId: 211, storePath: f.store,
       owner: { runtimeId: 'original-runtime', ownerInstanceId: 'original-owner' } } }
@@ -566,7 +588,6 @@ it('the semantic shutdown waits for original children without signalling a linge
 
 it.each(['healthy', 'UID', 'birth', 'parent', 'executable', 'mode', 'cycle'])(
   'semantic family requires a complete bound Node chain (%s)', async change => {
-    const { semanticHostProcessIds } = await import('../scripts/package-semantic-host.mjs')
     const app = _reshape_fixturePath("Applications/AgentMux.app"), uid = process.getuid!(), executable = `${app}/Contents/MacOS/AgentMux`
     const owner = { uid, pid: 211, ppid: 1, birth: 'owner' }
     const middle = { uid, pid: 212, ppid: 211, birth: 'middle' }, child = { uid, pid: 213, ppid: 212, birth: 'child' }
