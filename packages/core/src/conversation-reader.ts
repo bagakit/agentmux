@@ -1910,7 +1910,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         // the read extent alone leaves its own cut, coverage and order intact.
         const reuseGroups = !!previous?.outline && previous.checkpoint.inputProjection === frontier.inputProjection &&
           same(previous.checkpoint.scope, frontier.scope) && same(previous.order, snapshot.order) &&
-          retainsLiveCoverage(previous.coverage, snapshot.coverage)
+          (retainsLiveCoverage(previous.coverage, snapshot.coverage) ||
+            // An adjacent page reports its own partial extent. At the same accepted
+            // cut, a gap-free page still fits the former complete live coverage.
+            mode === 'inspect' && state.pageIndex !== undefined && frontier === previous.checkpoint &&
+            retainsLiveCoverage(snapshot.coverage, previous.coverage))
         // A new span may have different coverage at the very same frontier.
         // Qualify its signed cut by the issuing frame so both remain addressable.
         let groupCut: string | undefined
