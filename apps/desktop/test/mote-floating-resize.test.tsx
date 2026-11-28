@@ -3,7 +3,7 @@ import { act, createElement } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { requestPmoTeamsTopicFloatingClose, requestPmoTeamsTopicFloatingOpen,
+import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingClose, requestPmoTeamsTopicFloatingOpen,
   resolvePmoTeamsTopicFloatingSize, usePmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating.js'
 import { createMoteApp, settleMoteApp } from './fixtures/mote-app'
 import { moteTopics } from './fixtures/mote-workface'
@@ -159,18 +159,21 @@ it.each(['pointercancel', 'blur', 'Escape'])('the real Panel keeps one gesture o
   } finally { await app.dispose(); document.body.style.cursor = ''; document.body.style.userSelect = '' }
 })
 
+const customSize = { width: 810, height: 650 }
 it.each([
-  [0, 0, { width: 810, height: 650 }],
-  [-20, 0, { width: 380, height: 650 }],
-  [0, 20, { width: 810, height: 430 }],
-  [-20, 20, { width: 380, height: 430 }]
-])('real Panel commits only explicitly changed axes for delta %s/%s', async (dx, dy, expected) => {
+  [0, 0, customSize, customSize],
+  [-20, 0, customSize, { width: 380, height: 650 }],
+  [0, 20, customSize, { width: 810, height: 430 }],
+  [-20, 20, customSize, { width: 380, height: 430 }],
+  [-20, 0, undefined, { width: 380, height: 520 }],
+  [0, 20, undefined, { width: 720, height: 430 }]
+])('real Panel commits only explicitly changed axes for delta %s/%s from %j', async (dx, dy, initial, expected) => {
   await act(async () => root.unmount()); root = createRoot(container)
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 420 })
   const app = createMoteApp()
   try {
     await app.mount(); await app.hover(); await act(async () => requestPmoTeamsTopicFloatingOpen())
-    await act(async () => update({ size: { width: 810, height: 650 } }))
+    if (initial) await act(async () => update({ size: initial }))
     const panel = app.panel(), handle = panel.querySelector<HTMLElement>('[aria-label="Resize Mote window"]')!
     expect(handle).not.toBeNull()
     vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({ x:8, y:8, width:400, height:450, top:8, left:8, right:408, bottom:458, toJSON() {} })
@@ -181,6 +184,22 @@ it.each([
       await act(async () => handle.dispatchEvent(new PointerEvent(type, { bubbles:true, cancelable:true, pointerId:7, pointerType:'mouse', button:0, clientX:x, clientY:y })))
     expect(JSON.parse(localStorage.getItem(key)!).size).toEqual(expected)
     expect(captured.size).toBe(0)
+  } finally { await app.dispose() }
+})
+
+it('a keyboard width edit never saves a transient height limit as the default', async () => {
+  await act(async () => root.unmount()); root = createRoot(container)
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 420 })
+  const app = createMoteApp()
+  try {
+    await app.mount(); await app.hover(); await act(async () => requestPmoTeamsTopicFloatingOpen())
+    const panel = app.panel(), handle = panel.querySelector<HTMLElement>('[aria-label="Resize Mote window"]')!
+    vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 8, 400, 350))
+    await act(async () => { handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })) })
+    expect(JSON.parse(localStorage.getItem(key)!).size).toEqual({ width: 390, height: 520 })
+    await act(async () => requestPmoTeamsTopicFloatingClose())
+    await act(async () => requestPmoTeamsTopicFloatingOpen())
+    expect(readPmoTeamsTopicFloatingState()?.size).toEqual({ width: 390, height: 520 })
   } finally { await app.dispose() }
 })
 
