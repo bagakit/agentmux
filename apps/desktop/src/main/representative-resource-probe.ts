@@ -12,14 +12,27 @@ import {
   REPRESENTATIVE_SAMPLE_INTERVAL_MS,
   REPRESENTATIVE_WARM_MS,
   type RepresentativeRendererSample,
-  type RepresentativeResourceEvidence
+  type RepresentativeResourceEvidence,
+  type RunCheck,
+  type RunWatermark
 } from './representative-resource-budget.js'
 
-type Terminal = { runId: string; pid: number; seededOutputBytes: number; workspaceId: string; regionId: string }
+type RunIdentity = { runId: string; pid: number }
+type Terminal = RunIdentity & { seededOutputBytes: number; workspaceId: string; regionId: string }
 type Fixture = {
   revision: number
   tabs: Array<{ id: string; workspaceId: string; groupId: string; regionId: string }>
   runs: Terminal[]
+}
+
+function originalTerminals(workbench: DesktopClientObservation['workbench'], runs: Terminal[]) {
+  const targets = new Map(workbench.tabs.flatMap(tab => tab.regions.map(region => [region.regionId, region] as const)))
+  return runs.every(({ workspaceId, regionId, runId }) => {
+    const region = targets.get(regionId)
+    return region?.kind === 'terminal' && region.workspaceId === workspaceId && region.sessionId === runId &&
+      region.control?.kind === 'terminal' && region.control.hostId === 'local' &&
+      region.control.runId === runId && region.control.run.runId === runId
+  })
 }
 
 async function waitFor<T>(description: string, read: () => Promise<T | undefined>, timeoutMs = 12_000): Promise<T> {
@@ -32,37 +45,51 @@ async function waitFor<T>(description: string, read: () => Promise<T | undefined
   throw new Error(`Representative workload did not confirm ${description}.`)
 }
 
-function rendererWorkingSetKiB(documentPid: number): number | null {
+function rendererMetric(documentPid: number) {
   let renderer: Electron.ProcessMetric | undefined
   for (const candidate of app.getAppMetrics()) {
     if (candidate.pid !== documentPid) continue
     if (renderer) return null
     renderer = candidate
   }
-  return renderer && /^(?:Tab|Renderer)$/i.test(renderer.type) ? renderer.memory.workingSetSize : null
+  return renderer && /^(?:Tab|Renderer)$/i.test(renderer.type) ? renderer : null
 }
 
 /** Keep the exact working set for this document. The App process table is transient. */
-async function sampleWindow(window: BrowserWindow, destination: RepresentativeRendererSample[], durationMs: number, documentGeneration: () => number) {
-  const start = performance.now()
+async function sampleWindow(window: BrowserWindow, destination: RepresentativeRendererSample[], durationMs: number,
+  documentGeneration: () => number, readProgress?: () => void) {
+  const start = Math.floor(performance.now())
+  let sampledAtMs = start
+  let progressChecks = 0
   do {
-    const elapsedMs = destination.length ? Math.round(performance.now() - start) : 0
+    const elapsedMs = sampledAtMs - start
     const documentPid = window.webContents.getOSProcessId()
+    const metric = rendererMetric(documentPid)
     destination.push({
-      elapsedMs,
-      documentPid,
+      sampledAtMs, elapsedMs, collectionMs: Math.floor(performance.now()) - sampledAtMs,
+      documentPid, creationTime: metric?.creationTime ?? null,
       documentGeneration: documentGeneration(),
-      workingSetKiB: rendererWorkingSetKiB(documentPid)
+      workingSetKiB: metric?.memory.workingSetSize ?? null
     })
     if (elapsedMs >= durationMs) break
-    await delay(REPRESENTATIVE_SAMPLE_INTERVAL_MS)
+    if (elapsedMs >= progressChecks * durationMs / 2) {
+      progressChecks++
+      readProgress?.()
+    }
+    // Anchor deadlines to the start. An early timer waits again; a late timer never backfills a missed interval.
+    const due = sampledAtMs + REPRESENTATIVE_SAMPLE_INTERVAL_MS - elapsedMs % REPRESENTATIVE_SAMPLE_INTERVAL_MS
+    sampledAtMs = Math.floor(performance.now())
+    while (sampledAtMs < due) {
+      await delay(due - sampledAtMs)
+      sampledAtMs = Math.floor(performance.now())
+    }
   } while (true)
 }
 
 export async function measureRepresentativeWorkface(window: BrowserWindow, runtime: RuntimeController, fixturePath: string,
   inspectTerminal: ResourceProbeTerminalReader) {
   const evidence: RepresentativeResourceEvidence = {
-    hostMemoryBytes: totalmem(), rendererPid: 0, documentGenerationChanges: 0, fixtureRevision: 0,
+    hostMemoryBytes: totalmem(), rendererPid: 0, rendererCreationTime: null, documentGenerationChanges: 0, fixtureRevision: 0,
     restoredTabs: 0, restoredRegions: 0, restoredWorkspaces: 0, restoredRuns: [],
     visibleRunId: '', alternateRunId: '', warmInputEcho: false, burstOutputBytes: 0,
     activityFinishedMs: null, alternateInputEcho: false, returnedInputEcho: false, warm: [], activity: []
@@ -101,8 +128,13 @@ export async function measureRepresentativeWorkface(window: BrowserWindow, runti
       const inspected = parseDesktopClientObservation(observation)
       if (inspected.main.pid !== process.pid) throw new Error('Workbench observation belongs to a different Desktop Main process.')
       const state = inspected.workbench
-      lastRestoreObservation = { loading: state.loading, revision: state.persistence?.spatial.revision ?? null, tabCount: state.tabs.length }
+      const progress = { loading: state.loading, revision: state.persistence?.spatial.revision ?? null, tabCount: state.tabs.length }
+      lastRestoreObservation = progress
       if (state.loading || (state.persistence?.spatial.revision ?? 0) < fixture.revision) return undefined
+      if (!originalTerminals(state, fixture.runs)) {
+        lastRestoreObservation = { ...progress, issue: 'Original Terminal controls not confirmed for their fixture Regions.' }
+        return undefined
+      }
       loadedIdentity = inspected.main
       return state
     }, 40_000)
@@ -117,10 +149,11 @@ export async function measureRepresentativeWorkface(window: BrowserWindow, runti
     evidence.restoredRegions = projected.reduce((sum, tab) => sum + (tabs.get(tab.id)?.regions.length ?? 0), 0)
     evidence.restoredWorkspaces = new Set(projected.map(tab => tab.workspaceId)).size
     evidence.rendererPid = window.webContents.getOSProcessId()
+    evidence.rendererCreationTime = rendererMetric(evidence.rendererPid)?.creationTime ?? null
     const client = runtime.rpcClients().find(item => item.hostId === 'local')?.client
     if (!client) throw new Error('Original local Core consumer unavailable.')
 
-    const runFacts = async (terminal: Terminal) => {
+    const runFacts = async (terminal: RunIdentity) => {
       const { run } = await client.runtimeSubject({ kind: 'terminal-run', runId: terminal.runId })
       if (!run || run.runId !== terminal.runId || run.pid !== terminal.pid || run.state !== 'running') {
         throw new Error(`Original fixture Run ${terminal.runId} is unavailable or changed identity.`)
@@ -166,12 +199,36 @@ export async function measureRepresentativeWorkface(window: BrowserWindow, runti
     evidence.visibleRunId = visible.runId
     evidence.alternateRunId = alternate.runId
     evidence.warmInputEcho = await echo(visible, 'w') > 0
-    const warmStart = await Promise.all(fixture.runs.map(runFacts))
-    await sampleWindow(window, warm, REPRESENTATIVE_WARM_MS, documentGeneration)
-    const warmEnd = await Promise.all(fixture.runs.map(runFacts))
+    const runs: RepresentativeResourceEvidence['restoredRuns'] = fixture.runs.map(run => ({ ...run, warm: [], activity: [], final: null }))
+    evidence.restoredRuns = runs
+    const observe = async (run: RunIdentity, check: RunCheck | RunWatermark, closed: AbortSignal) => {
+      try {
+        const fact = await runFacts(run)
+        if (closed.aborted) return
+        if ('outputBytes' in check) check.outputBytes = fact.latestOutputBytes
+      } catch (error) {
+        if (closed.aborted) return
+        check.issue = error instanceof Error ? error.message : String(error)
+      }
+      check.returnedAtMs = performance.now()
+    }
+    const measurePhase = async (phase: 'warm' | 'activity', duration: number) => {
+      // Never hold the window open for an observation. Unanswered reads stay unknown.
+      const phaseEnd = new AbortController()
+      const readProgress = () => {
+        for (const run of runs) {
+          const read: RunWatermark = { requestedAtMs: performance.now(), returnedAtMs: null, outputBytes: null }
+          run[phase].push(read)
+          void observe(run, read, phaseEnd.signal)
+        }
+      }
+      try { await sampleWindow(window, phase === 'warm' ? warm : activity, duration, documentGeneration, readProgress) }
+      finally { phaseEnd.abort() }
+    }
+    await measurePhase('warm', REPRESENTATIVE_WARM_MS)
 
     const activityStart = performance.now()
-    const sampling = sampleWindow(window, activity, REPRESENTATIVE_ACTIVITY_MS, documentGeneration)
+    const sampling = measurePhase('activity', REPRESENTATIVE_ACTIVITY_MS)
     try {
       evidence.burstOutputBytes = await echo(visible, 'p')
       await selectTerminal(alternate)
@@ -182,11 +239,15 @@ export async function measureRepresentativeWorkface(window: BrowserWindow, runti
     } finally {
       await sampling
     }
-    const final = await Promise.all(fixture.runs.map(runFacts))
-    evidence.restoredRuns = fixture.runs.map((run, index) => ({
-      ...run, warmStartOutputBytes: warmStart[index]!.latestOutputBytes,
-      warmOutputBytes: warmEnd[index]!.latestOutputBytes, finalOutputBytes: final[index]!.latestOutputBytes
-    }))
+    // One deadline for the full batch. This checks liveness only, outside both scoring windows.
+    const deadline = AbortSignal.timeout(4_000)
+    const finalChecks = runs.map(run => {
+      run.final = { requestedAtMs: performance.now(), returnedAtMs: null }
+      return observe(run, run.final, deadline)
+    })
+    await Promise.race([Promise.all(finalChecks), new Promise<void>(resolve => {
+      deadline.addEventListener('abort', () => resolve(), { once: true })
+    })])
   } catch (error) {
     issue = error instanceof Error ? error.message : String(error)
     if (lastTarget && !window.isDestroyed()) {
