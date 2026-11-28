@@ -85,7 +85,7 @@ AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/READ
 
 产品目标身份与执行凭据分属两条关系。Core 负责确认一个持久 Agent 与其当前接收 Session 的归属；Host 的安排保存 Agent 目标和授权，并在准备本轮时读取这段关系。Core 的派发与历史回执继续使用准确的 Session、Run 和输入键。具体约束见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
 
-**当前实现差距。** 普通安排的 `ContinuousProgressTarget` 仍携带 `hostId`、`agentSessionId`、`providerId` 和 `workspacePath`。Host 以 Host 与 Session 索引普通安排，内部 Thread 由安排 ID 和发生项定位，再从保存的 Thread generation 选择 Session。现有续接可以让尚未派发的输入沿同一原生 Session 的后继 Run 继续。Core 的独立 Agent 身份及跨 Session 的当前归属尚未接入此路径。`agent.open` 的 Takeover 跟进已支持关闭准确原 Run，派生 Agent 的 Automation 转移尚未实现。 [目标类型](../../packages/core/src/continuous-progress-scheduler.ts) · [Host 目标索引](../../apps/host/src/continuous-progress-loop-manager.ts) · [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) · [Takeover 跟进](../../packages/core/src/public-rpc-service.ts)
+运行在本地的普通 Progress 与普通 Schedule 的 Thread 路径保存 `targetAgentId`。Core 的 Session store 持有当前 Session 及历史绑定，并只在看到原创建回执时更新当前 Session；Host 解析下一未派发轮次的接收者，已持久化的投递仍沿原操作键检查。需要原子转移时，Host 在同一 SQLite 事务内改写安排归属并保存交接回执，安排 ID 与历史保持连续。仍使用旧直接 Session 输入且支持迁移的 Schedule 须先沿现有入口转到 Thread。直接 Check-in 仍保留自己的原会话衔接。跨 Host 或执行目录的 Automation 转移暂不支持。 [Agent 归属](../../packages/core/src/agent-session-store.ts) · [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) · [Host 安排管理](../../apps/host/src/continuous-progress-loop-manager.ts)
 
 实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
 

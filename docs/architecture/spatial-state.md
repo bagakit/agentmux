@@ -12,6 +12,9 @@ Core 持有 Space、Zone、Tab、Group、Region 的稳定身份、拓扑、顺�
 
 Mote 的公开定位关系由同一 [`AgentMuxSpatialStateStore`](../../packages/core/src/spatial-state.ts) 在原图的 `owned:space-object-links` 元数据中持久保存；原空间锁与耐久写入同时保护定位符、完整目标 tuple 和发行 operation，不另建对象库。`space.link.ensure` 是该元数据的唯一发行入口，普通 graph commit 保留原 owned 元数据且拒绝伪造或重映射；`space.link.resolve` 只读原关系。原 `spaceId`、Zone、布局与执行资源键不因发行地址而变动。公共读取、URI 与旧输入保全规则见[对象地址、分享与方向](../design/behavior/public-control.md#对象地址分享与方向)和[对象链接 wire](../specs/amux-protocol.md#对象链接)。
 
+### Derive 的交接步骤
+
+Core 的 Derive 目录声明哪些动作支持哪些交接项，Settings owner 保存该动作默认选中的项。Desktop 在打开明确来源时读取默认项；发起时把这次的选择编译进 `agent.open` 原请求，其中每个交接项有自己的操作 ID。老请求仍以已有字段读取。Core 在接收者创建、交接输入和空间保存确认后推进原请求。各步骤由已有业务 owner 校验和提交，`space.inspect` 只读原回执。Take over 中 Automation 归 Host，关闭原 Run 归 Core Stop；两项同时选择时，Stop 等待 Automation 回执。未来 Derive 动作只有在声明可用项、确认条件与业务 owner 后，才将其加入自己的执行入口。 [Derive 目录](../../packages/core/src/agent-derived-actions.ts) · [接手执行与检查](../../packages/core/src/public-rpc-service.ts)
 
 ## 持久化与跨进程观察
 
