@@ -1771,7 +1771,9 @@ function TerminalViewOwner({
         let composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
         if (droppedPendingThrough > cursor || composed.gap) {
           const beforeRecovery = cursor
-          await backfillRetainedOutput(Math.max(droppedPendingThrough, taken.batch.at(-1)!.endByte))
+          // A replay can include the queued query itself. Only parse the missing prefix
+          // as history so the original live bytes keep their parser side effects.
+          await backfillRetainedOutput(Math.max(droppedPendingThrough, taken.batch[0]!.startByte))
           if (cursor !== beforeRecovery) composed = composeTerminalLiveOutputWrite(taken.batch, cursor)
         }
         if (composed.gap) {
@@ -1782,6 +1784,9 @@ function TerminalViewOwner({
           // outside the PTY screen; a repaint can repair only the current screen.
           // The service window owns the notice; a healthy Run gets one current-screen repaint below.
           liveGapRedrawPending = true
+          // VT CAN cancels a pending control sequence. A fragment before a missing
+          // interval must not combine with later live bytes to manufacture a reply.
+          await writeHistoricalOutput(Uint8Array.of(0x18))
         }
         if (composed.dataBytes.byteLength === 0) {
           // 整批都已在屏上。cursor 仍要跟上（它只增不减），否则同一批会被反复认成新字节。
@@ -1843,8 +1848,11 @@ function TerminalViewOwner({
     const resumeLiveOutputDrain = (): void => {
       if (liveOutputQueue.length > 0 || (liveGapRedrawPending && canControlRunRef.current)) scheduleLiveOutputDrain()
     }
-    const drainAcceptedLiveOutput = async (): Promise<void> => {
-      if (!liveDrain) return
+    const drainAcceptedLiveOutput = async (merge?: { throughByte: number; resizeRevision: number }): Promise<void> => {
+      if (!liveDrain) {
+        if (merge) liveDrainBoundary = 'refresh-merge'
+        return
+      }
       // Capture only work already admitted to this Region. The current drain also owns any
       // batch it has taken out of the queue whose parser callback has yet to confirm it.
       const boundary = { throughByte: Math.max(cursor, droppedPendingThrough), resizeRevision }
@@ -1859,12 +1867,17 @@ function TerminalViewOwner({
           boundary.throughByte = Math.max(boundary.throughByte, item.endByte)
         }
       }
-      liveDrainBoundary = boundary
+      // During refresh the stream can already contain events beyond the reply. Consume
+      // the admitted overlap as live (including parser replies), never wait for the tail.
+      liveDrainBoundary = merge ? {
+        throughByte: Math.min(boundary.throughByte, merge.throughByte),
+        resizeRevision: Math.min(boundary.resizeRevision, merge.resizeRevision)
+      } : boundary
       try {
         await observeRead(liveDrain, observationLifetime.signal)
       } finally {
-        liveDrainBoundary = null
-        resumeLiveOutputDrain()
+        liveDrainBoundary = merge ? 'refresh-merge' : null
+        if (!merge) resumeLiveOutputDrain()
       }
     }
     const accept = (event: RuntimeEvent): void => {
@@ -2155,8 +2168,7 @@ function TerminalViewOwner({
         if (preserve) {
           // Only the merge owns the parser. The original stream keeps running
           // throughout the request, including protocol replies to live bytes.
-          liveDrainBoundary = 'refresh-merge'
-          if (liveDrain) await observeRead(liveDrain, observationLifetime.signal)
+          await drainAcceptedLiveOutput({ throughByte: result.session.latestOutputBytes, resizeRevision: result.resizeRevision })
           if (disposed) return
           const bytes = result.session.latestOutputBytes
           const behind = bytes < cursor || result.resizeRevision < resizeRevision

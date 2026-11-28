@@ -189,6 +189,9 @@ export class TerminalLiveOutputQueue implements Iterable<TerminalLiveItem> {
       const remaining = limit - bytes
       if (remaining <= 0) break
       const item = node.item as TerminalLiveOutputChunk
+      // The next batch must recover its own missing prefix. Joining across a hole
+      // would let the parser combine control-sequence fragments from either side.
+      if (batch.length && item.startByte > batch[batch.length - 1]!.endByte) break
       if (node.bytes > remaining) {
         // Keep the suffix in this same queue node. Views preserve exact bytes (including split
         // UTF8/ANSI) and a later snapshot/admission still sees its real remaining byte range.
