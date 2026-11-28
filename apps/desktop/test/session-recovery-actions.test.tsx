@@ -370,6 +370,21 @@ describe('actual unobserved SessionPane original reference', () => {
     noLifecycle()
   })
 
+  it('rechecks Native eligibility with the original observation after startup is unconfirmed', async () => {
+    const original = await unobservedOriginal('local')
+    useAppStore.setState({ recoveryCandidates: [candidate(original)] })
+    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValueOnce(null)
+      .mockResolvedValue({ state: 'available', sourceSchema: 6 })
+    const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair')
+    await mount()
+    expect(dom.container.textContent).not.toContain('Repair local Runtime…')
+    await button('Check original')
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(dom.container.textContent).toContain('Repair local Runtime…')
+    expect(request).not.toHaveBeenCalled()
+    noLifecycle()
+  })
+
   it.each<{ kind: 'prepared-agent-creation' | 'closed-agent-creation'; healthy: boolean }>([
     { kind: 'prepared-agent-creation', healthy: false }, { kind: 'closed-agent-creation', healthy: false },
     { kind: 'prepared-agent-creation', healthy: true }, { kind: 'closed-agent-creation', healthy: true }
