@@ -47,6 +47,7 @@ async function fixture(options: { creation?: boolean; native?: boolean } = {}) {
       spawns.push(request.operationId)
       frontend = { ...frontend, frontendId: 'frontend-' + spawns.length, state: 'attached', observedAt: Date.now() }
       delete frontend.exitCode
+      delete frontend.exitSignal
       inner.terminalFrontendWatches.get(sid).frontend = frontend
       const { run: _run, ...observed } = frontend
       results.set(request.operationId, observed)
@@ -61,8 +62,9 @@ async function fixture(options: { creation?: boolean; native?: boolean } = {}) {
       creation: { createOperationId: 'original-create', initialPrompt: 'not-requested', createdRun: run } }) }))
   const stored = () => h.store.readMetadata(sid)
   const observe = async (retry = true) => { const session = await stored(); inner.recovery.observe(session, retry); inner.recovery.wake(sid) }
-  const updateFrontend = async (change: Partial<AgentTerminalFrontend>) => {
-    frontend = { ...frontend, ...change }; inner.terminalFrontendWatches.get(sid).frontend = frontend; await observe()
+  const updateFrontend = async (change: Partial<AgentTerminalFrontend>, wakeSupervisor = true) => {
+    frontend = { ...frontend, ...change }; inner.terminalFrontendWatches.get(sid).frontend = frontend
+    if (wakeSupervisor) await observe()
   }
   const root = async () => { const session = (await stored())!; const pointer = session.continuity!;
     return session.continuityOperations![pointer.intentOperationId ?? pointer.operationId]! }
@@ -163,6 +165,85 @@ it('joins repeated manual recovery to the existing creation root instead of star
   await f.manual('manual-a')
   expect(f.spawns).toHaveLength(1)
   expect((await f.root()).supervision?.phase).toBe('settled')
+})
+
+it.each(['before', 'after', 'paused'] as const)('reconnects a signalled frontend on manual Resume from %s observation', async ordering => {
+  const f = await fixture(); await f.observe()
+  await waitFor(async () => expect((await f.root()).supervision?.reason).toBe('frontend-attached'))
+  const original = await f.root()
+  await f.updateFrontend({ state: 'detached', exitSignal: 'SIGTERM' }, ordering === 'after')
+  if (ordering === 'after') await waitFor(async () => expect((await f.root()).supervision?.reason).toBe('provider-unverified'))
+  if (ordering === 'before') vi.spyOn(f.inner, 'ensureTerminalFrontendObservation').mockImplementationOnce(async () => {
+    await f.observe(); return true
+  })
+  if (ordering === 'paused') await f.inner.registry.update('recipient', f.run, (session: AgentMuxStoredAgentSession) => {
+    const root = { ...original, supervision: { ...original.supervision!, phase: 'paused' as const, reason: 'provider-unverified' } }
+    return { ...session, continuity: root, continuityOperations: { ...session.continuityOperations, [root.operationId]: root } }
+  })
+  expect(f.spawns).toHaveLength(0)
+  const [result] = await Promise.all([f.manual('resume-signal'), f.manual('resume-signal')])
+  expect(result).toMatchObject({ kind: 'reattachable', session: { run: f.run, terminalFrontend: { state: 'attached', frontendId: 'frontend-1' } },
+    continuity: { operationId: 'resume-signal', intentOperationId: original.operationId, reason: 'frontend-reconnected',
+      frontendReconnect: { previousFrontendId: 'first-frontend', frontendId: 'frontend-1' } } })
+  expect(f.requests[0]).toMatchObject({ operationId: 'resume-signal', expectedFrontendId: 'first-frontend',
+    target: { kind: 'native-session', nativeSessionId: 'original-native' } })
+  await waitFor(async () => expect((await f.root()).supervision).toMatchObject({ attemptCount: 2, attemptLimit: 4, reason: 'frontend-attached' }))
+  expect((await f.root()).operationId).toBe(original.operationId)
+  expect(f.spawns).toEqual(['resume-signal'])
+  expect(f.inner.kernel.start).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('keeps the original operation bound to its last confirmed frontend generation', async () => {
+  const f = await fixture(); await f.observe()
+  await waitFor(async () => expect((await f.root()).supervision?.reason).toBe('frontend-attached'))
+  await f.updateFrontend({ state: 'detached', exitSignal: 'SIGTERM' }, false)
+  await f.manual('recover-first-generation')
+  const observed = await f.root(), requests = f.requests.length
+  expect(f.spawns).toEqual(['recover-first-generation'])
+  await f.updateFrontend({ frontendId: 'another-generation', state: 'detached', exitSignal: 'SIGTERM' }, false)
+  await f.manual('manual-next-generation')
+  expect(f.requests).toHaveLength(requests)
+  expect((await f.root()).supervision).toMatchObject({ activeAttemptOperationId: 'recover-first-generation', attemptCount: observed.supervision?.attemptCount })
+  await f.updateFrontend({ frontendId: 'frontend-1', state: 'detached', exitSignal: 'SIGTERM' }, false)
+  await f.manual('manual-next-generation')
+  expect(f.spawns).toEqual(['recover-first-generation', 'manual-next-generation'])
+  expect(f.requests.at(-1)).toMatchObject({ operationId: 'manual-next-generation', expectedFrontendId: 'frontend-1' })
+})
+
+it.each(['unknown-backend', 'exhausted-budget', 'stop'] as const)('preserves the original authority boundary for a signalled frontend with %s', async condition => {
+  const f = await fixture({ creation: condition !== 'exhausted-budget' })
+  if (condition === 'exhausted-budget') {
+    await f.updateFrontend({ state: 'detached', exitCode: 23 })
+    await f.manual('finite-original', { retryMaxAttempts: 0 })
+  } else await f.observe()
+  await waitFor(async () => expect((await f.root()).supervision?.reason).toBe('frontend-attached'))
+  const original = await f.root(), spawns = [...f.spawns]
+  if (condition === 'stop') await f.inner.prepareAgentStop('recipient', f.run)
+  await f.updateFrontend({ state: 'detached', exitSignal: 'SIGTERM',
+    ...(condition === 'unknown-backend' ? { backendState: 'unknown' } : {}) }, false)
+  await f.manual('manual-signal-observation')
+  expect(f.spawns).toEqual(spawns)
+  expect((await f.root()).supervision?.attemptCount).toBe(original.supervision?.attemptCount)
+  expect(f.inner.kernel.start).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('retains the manual frontend operation without replacing its backend if the Run ends after admission', async () => {
+  const f = await fixture(); await f.observe()
+  await waitFor(async () => expect((await f.root()).supervision?.reason).toBe('frontend-attached'))
+  await f.updateFrontend({ state: 'detached', exitSignal: 'SIGTERM' }, false)
+  const update = f.inner.updateExactAgentSession.bind(f.inner)
+  let ended = false
+  vi.spyOn(f.inner, 'updateExactAgentSession').mockImplementation(async (...args: unknown[]) => {
+    const saved = await update(...args)
+    if (!ended && saved.continuityOperations?.['manual-before-backend-exit']?.frontendReconnect) { ended = true; f.exitBackend() }
+    return saved
+  })
+  const result = await f.manual('manual-before-backend-exit')
+  expect(ended).toBe(true)
+  expect(result).toMatchObject({ kind: 'pending', previousRun: f.run, reason: 'operation-unconfirmed',
+    continuity: { operationId: 'manual-before-backend-exit', frontendReconnect: { previousFrontendId: 'first-frontend' } } })
+  expect(f.requests).toHaveLength(0)
+  expect(f.inner.kernel.start).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
 it('supervises a manual reconnect and rejoins its lost original receipt without a second spawn', async () => {

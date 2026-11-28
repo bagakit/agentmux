@@ -4,6 +4,7 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 const mutation = process.env.AGENTMUX_FRONTEND_SUPERVISION_MUTATION
 const mutations: Record<string, [string, string, string]> = {
+  'drop-manual-signal-reconnect': ['continuity-attempt.ts', 'await supervisor.admitManualFrontendReconnect(current, retained, input.operationId, run.latestOutputBytes)', 'false'],
   'drop-creation-observer': ['service.ts', 'const operationId = creationFrontendIntent(session)', 'const operationId: string | undefined = undefined'],
   'borrow-another-created-run': ['service.ts', 'if (!createdRun || !sameRun(createdRun, session.run)) return', 'if (!createdRun) return'],
   'split-manual-budget': ['supervisor.ts', "const manualFrontend = input.trigger === 'manual' && session.nativeActor?.frontendControl", 'const manualFrontend = false'],
