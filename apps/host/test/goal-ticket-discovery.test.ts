@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { connectAgentMuxRpc, connectHostedAgentMux, connectSshAgentMux } from '@agentmux/core'
+import { sshRouteFixture } from '../../../packages/core/test/helpers/ssh-route-fixture.js'
 import type { GoalPlanDiscovery } from '@agentmux/core/goal-delegation'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
 
@@ -12,6 +14,17 @@ afterEach(async () => {
 
 const workers = ['worker', 'contender']
 const asAgent = (host: Host, agentSessionId: string) => ({ credentials: { agentSessionId, capability: host.original.capability } })
+
+async function alias(host: Host, hostId: string) {
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: host.socketPath } })
+  cleanup.push(() => rpc.dispose())
+  const client = await connectHostedAgentMux({ rpc, expectedRuntimeId: host.identity.runtimeId,
+    forwardRpc: (method, params, context) => rpc.call(method, params, {
+      ...(context?.signal ? { signal: context.signal } : {}), ...(context?.runtimeFence ? { runtimeFence: context.runtimeFence } : {}),
+    }) })
+  cleanup.push(() => client.dispose())
+  return { hostId, client }
+}
 
 async function openTicket(host: Host, supervisor: string) {
   const { goal } = await host.rpc.call('goal.create', {
@@ -46,7 +59,8 @@ function source(discovery: GoalPlanDiscovery, hostId: string) {
 it('discovers authorized Tickets independently and reconciles a racing claim at the original Host', async () => {
   const a = await crossHostOwner(cleanup, 'worker-a', ['supervisor-a', ...workers, 'observer'])
   const b = await crossHostOwner(cleanup, 'owner-b', ['supervisor-b'])
-  const connect = () => b.routes([{ hostId: 'work-device', client: a.reader }])
+  const original = { hostId: 'work-device', client: a.reader }
+  const connect = () => b.routes([original])
   const primary = { hostId: 'B', client: b.reader }
   a.routes([primary])
   connect()
@@ -92,10 +106,43 @@ it('discovers authorized Tickets independently and reconciles a racing claim at 
   a.routes([primary, ...Array.from({ length: 256 }, (_, index) => ({ ...primary, hostId: 'alias-' + index }))])
   expect(await discover()).toEqual(found)
   expect(signedReads() - before).toBe(1)
-  // Two independently obtained connections can also resolve to the same store.
-  a.routes([primary, { hostId: 'B-alias', client: new Proxy(b.reader, {}) }])
+  const forwardAlias = await alias(b, 'B-alias')
+  const reverseAlias = await alias(a, 'work-alias')
+  const sign = vi.spyOn(a.client(), 'attestGoalPlanCall')
+  const readAlias = vi.spyOn(forwardAlias.client as Required<Pick<Host['reader'], 'forwardRpc'>>, 'forwardRpc')
+  const checkAlias = vi.spyOn(reverseAlias.client, 'agentCreationAuthority')
+  const retainedSession = vi.spyOn(reverseAlias.client, 'agentSession')
+  a.routes([primary, forwardAlias])
+  b.routes([original, reverseAlias, ...Array.from({ length: 256 }, (_, i) => ({ ...reverseAlias, hostId: 'return-' + i }))])
   expect(await discover()).toEqual(found)
+  expect(sign).toHaveBeenCalledTimes(1)
+  expect(checkAlias).toHaveBeenCalledTimes(1)
+  expect(retainedSession).toHaveBeenCalledTimes(1)
+  expect(readAlias).not.toHaveBeenCalled()
+  expect(signedReads() - before).toBe(2)
+  // An unavailable read carrier is reported, while the healthy equivalent
+  // carrier uses the same request proof and supplies the original result.
+  const noReply = vi.spyOn(b.reader as Required<Pick<Host['reader'], 'forwardRpc'>>, 'forwardRpc')
+    .mockRejectedValueOnce(Error('missing active read receipt'))
+  try {
+    const alternate = await discover()
+    expect(source(alternate, 'B-alias')).toEqual(source(found, 'B'))
+    expect(alternate.sources).toContainEqual({ hostId: 'B', issue: { code: 'CONTROL_UNAVAILABLE', message: 'missing active read receipt' } })
+    expect(sign).toHaveBeenCalledTimes(2)
+  } finally { noReply.mockRestore() }
+  // A distinct instance cannot inherit the original return binding.
+  const other = vi.spyOn(reverseAlias.client, 'runtimeOwnerIdentity').mockReturnValue({ ...a.identity, ownerInstanceId: 'other-instance' })
+  try {
+    expect((await discover()).sources).toContainEqual({ hostId: 'B', issue: { code: 'CONTROL_UNAVAILABLE', message: expect.any(String) } })
+  } finally { other.mockRestore() }
+  // Even when an equivalent route is readable, the selected write cannot move.
+  readAlias.mockClear()
+  a.routes([forwardAlias])
+  await expect(a.rpc.call('goal.plan.claim', { ...remote, hostId: 'B', expectedOwner: source(found, 'B').owner,
+    operationId: 'absent-primary' }, worker)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  expect(readAlias).not.toHaveBeenCalled()
   a.routes([primary])
+  connect()
   expect(source(found, 'local')).toEqual(localActive)
   const { owner, goals } = source(found, 'B')
   expect(owner.runtimeId).toBe(b.identity.runtimeId)
@@ -128,6 +175,7 @@ it('discovers authorized Tickets independently and reconciles a racing claim at 
 
   // Both authenticated claimants see the same token. Only one signed assignment may win.
   expect(source(await discover(asAgent(a, 'contender')), 'B').goals).toEqual(goals)
+  b.routes([original, reverseAlias])
   const results = await Promise.allSettled(workers.map(id => a.rpc.call('goal.plan.claim',
     { ...claim, operationId: 'claim-' + id }, asAgent(a, id))))
   expect(results.map(item => item.status).sort()).toEqual(['fulfilled', 'rejected'])
@@ -143,9 +191,18 @@ it('discovers authorized Tickets independently and reconciles a racing claim at 
   const loser = workers.find(id => id !== winner)!
   await expect(a.rpc.call('goal.plan.claim', { ...claim, operationId }, asAgent(a, loser)))
     .rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  b.routes([reverseAlias, original])
   const replay = await a.call(winner, ['goal', 'plan', 'claim', ...flags, '--node', remote.nodeId,
     '--claim-token', remote.claimToken, '--operation-id', operationId])
   expect(replay.plan).toEqual(saved)
+  // The saved alias must independently match the signed origin. A second
+  // connection with a good key cannot vouch for the original alias.
+  const mismatch = vi.spyOn(a.reader, 'agentCreationAuthority')
+    .mockResolvedValueOnce({ ...await b.reader.agentCreationAuthority(), runtimeId: a.identity.runtimeId })
+  try {
+    await expect(a.rpc.call('goal.plan.claim', { ...claim, operationId }, asAgent(a, winner)))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' })
+  } finally { mismatch.mockRestore() }
   expect((await b.rpc.call('goal.plan', { goalId: remote.goalId })).plan).toEqual(saved)
   const after = await discover()
   expect(source(after, 'B').goals).toEqual([])
@@ -158,6 +215,94 @@ it('discovers authorized Tickets independently and reconciles a racing claim at 
   ]))
   for (const [, , options] of peers) expect(options?.credentials).toBeUndefined()
   expect(JSON.stringify(incoming.mock.calls)).not.toContain(a.original.capability)
+  expect(a.native.stop).not.toHaveBeenCalled()
+  expect(b.native.stop).not.toHaveBeenCalled()
+})
+
+it('enumerates cold handles without requiring them for local work and isolates stalled source observations', async () => {
+  const ready = vi.fn(async () => {})
+  const a = await crossHostOwner(cleanup, 'discover-a', ['supervisor-a', ...workers, 'observer'], ready)
+  const b = await crossHostOwner(cleanup, 'connected-b', ['supervisor-b'])
+  const c = await crossHostOwner(cleanup, 'stalled-c', ['supervisor-c'])
+  b.routes([{ hostId: 'work-device', client: a.reader }])
+  const remote = await openTicket(b, 'supervisor-b')
+  const local = await openTicket(a, 'supervisor-a')
+  const worker = asAgent(a, 'worker')
+  const before = ready.mock.calls.length
+  const localOnly = await a.rpc.call('goal.plan.active', { view: 'claimable' }, worker)
+  expect(localOnly.goals.map(goal => goal.goalId)).toEqual([local.goalId])
+  expect(ready.mock.calls).toHaveLength(before)
+  ready.mockImplementationOnce(async () => {
+    a.routes([{ hostId: 'stalled', client: c.reader }, { hostId: 'owner', client: b.reader }])
+  })
+  let pending: AbortSignal | undefined
+  const blocked = vi.spyOn(c.reader as Required<Pick<Host['reader'], 'forwardRpc'>>, 'forwardRpc').mockImplementationOnce(async (_method, _params, context) => {
+    pending = context?.signal
+    return new Promise<never>(() => {})
+  })
+  const result: GoalPlanDiscovery = await a.call('worker', ['goal', 'plan', 'discover'])
+  expect(source(result, 'local')).toEqual(localOnly)
+  expect(source(result, 'owner').goals.map(goal => goal.goalId)).toEqual([remote.goalId])
+  expect(result.sources).toContainEqual({ hostId: 'stalled', issue: { code: 'CONTROL_TIMEOUT', message: expect.any(String) } })
+  expect(pending?.aborted).toBe(true)
+  expect(blocked).toHaveBeenCalledTimes(1)
+  blocked.mockRestore()
+  const cancelled = new AbortController()
+  let signerRead: AbortSignal | undefined
+  const signer = vi.spyOn(c.reader, 'agentCreationAuthority').mockImplementationOnce(async read => {
+    signerRead = read?.signal
+    return new Promise<never>(() => {})
+  })
+  const read = a.rpc.call('goal.plan.discover', { view: 'claimable' }, { ...worker, signal: cancelled.signal })
+  await vi.waitFor(() => expect(signerRead).toBeDefined())
+  cancelled.abort()
+  await expect(read).rejects.toMatchObject({ code: 'CONTROL_CANCELLED' })
+  await vi.waitFor(() => expect(signerRead?.aborted).toBe(true))
+  signer.mockRestore()
+  c.routes([{ hostId: 'work-device', client: a.reader }])
+  const recovered = await openTicket(c, 'supervisor-c')
+  ready.mockRejectedValueOnce(Error('unreadable configuration'))
+  const partial: GoalPlanDiscovery = await a.call('worker', ['goal', 'plan', 'discover'])
+  expect(partial.configurationIssue).toEqual({ code: 'CONTROL_UNAVAILABLE', message: 'unreadable configuration' })
+  expect(source(partial, 'local')).toEqual(localOnly)
+  expect(source(partial, 'stalled').owner.runtimeId).toBe(c.identity.runtimeId)
+  expect(source(partial, 'stalled').goals.map(goal => goal.goalId)).toEqual([recovered.goalId])
+  expect(source(partial, 'owner').goals).toEqual(source(result, 'owner').goals)
+  expect((await a.rpc.call('goal.plan.discover', { view: 'claimable' }, worker)).configurationIssue).toBeUndefined()
+  for (const host of [a, b, c]) expect(host.native.stop).not.toHaveBeenCalled()
+})
+
+it.skipIf(process.env.AGENTMUX_REAL_SSH_ROUTE_E2E !== '1')('discovers and claims over private bidirectional loopback SSH', async () => {
+  const a = await crossHostOwner(cleanup, 'ssh-a', ['supervisor-a', ...workers, 'observer'])
+  const b = await crossHostOwner(cleanup, 'ssh-b', ['supervisor-b'])
+  const ssh = await sshRouteFixture()
+  cleanup.push(ssh.cleanup)
+  vi.stubEnv('PATH', ssh.root + ':' + process.env.PATH)
+  const route = async (host: Host, hostId: string) => {
+    const target = { ...await ssh.route(), hostId, remoteSocketPath: host.socketPath }
+    const client = await connectSshAgentMux({ expectedRuntimeId: host.identity.runtimeId, target })
+    cleanup.push(() => client.dispose())
+    return { hostId, client }
+  }
+  const forward = await route(b, 'owner'), back = await route(a, 'worker-host')
+  const second = await route(b, 'owner-alias'), returnAlias = await route(a, 'worker-alias')
+  a.routes([forward, second])
+  b.routes([back])
+  const remote = await openTicket(b, 'supervisor-b')
+  b.routes([back, returnAlias])
+  const sign = vi.spyOn(a.client(), 'attestGoalPlanCall')
+  const found = await a.call('worker', ['goal', 'plan', 'discover'])
+  const { owner, goals } = source(found, 'owner')
+  expect(goals).toMatchObject([{ goalId: remote.goalId, nodes: [{ nodeId: remote.nodeId, claimToken: remote.claimToken }] }])
+  expect(sign).toHaveBeenCalledTimes(1)
+  expect(found.sources).toHaveLength(2)
+  const args = ['goal', 'plan', 'claim', '--host', 'owner', '--runtime', owner.runtimeId, '--namespace', owner.namespace,
+    '--goal', remote.goalId, '--node', remote.nodeId, '--claim-token', remote.claimToken, '--operation-id', 'claim-over-ssh']
+  const first = await a.call('worker', args)
+  expect(first.plan.nodes[0].executor).toEqual({ agentSessionId: 'worker', hostId: 'worker-host' })
+  b.routes([returnAlias, back])
+  expect((await a.call('worker', args)).plan).toEqual(first.plan)
+  expect((await ssh.channelPids()).length).toBeGreaterThanOrEqual(4)
   expect(a.native.stop).not.toHaveBeenCalled()
   expect(b.native.stop).not.toHaveBeenCalled()
 })

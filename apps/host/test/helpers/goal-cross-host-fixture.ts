@@ -32,7 +32,7 @@ class GoalFixtureStore extends core.AgentMuxFileAgentSessionStore {
 }
 
 /** Two genuine semantic owners; only the Native byte transport is deterministic. */
-export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, ids: string[]) {
+export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, ids: string[], ready?: () => Promise<void>) {
   const original = await rpcOwnerFixture(ids, { AgentMuxClient: core.AgentMuxClient, AgentMuxFileAgentSessionStore: GoalFixtureStore }, () => ({ providerId: 'claude', executorId: 'claude' }))
   cleanup.push(async () => {
     const activated = existsSync(join(original.root, 'ctxmux.sock'))
@@ -64,7 +64,7 @@ export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, id
   const start = async () => {
     for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/u.test(key) && !key.startsWith('AGENTMUX_TEST_')) vi.stubEnv(key, undefined)
     for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value)
-    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockImplementationOnce(async function () {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockImplementationOnce(async function (this: core.AgentMuxClient) {
       const inner = this as unknown as typeof original.inner
       await inner.registry.load('local'); inner.connected = true
       for (const key of ['connect', 'isConnected', 'status', 'identity', 'input', 'openInput', 'observeOutput', 'attach', 'detach', 'prepareStop', 'stop']) inner.kernel[key] = native[key]
@@ -73,7 +73,7 @@ export async function crossHostOwner(cleanup: CrossHostCleanup, name: string, id
     try {
       host = await startAgentMuxHost({ store: original.store, socketPath, configurationPath,
         desktopSocketPath: join(original.root, 'absent-desktop.sock'), mobileBuildDirectory: join(original.root, 'absent-mobile'),
-        connections: { directory }, executionHosts: { clients: () => clients } })
+        connections: { directory }, executionHosts: { clients: () => clients, ...(ready ? { ready } : {}) } })
       await vi.waitFor(() => expect((host!.client as unknown as typeof original.inner).connected).toBe(true))
     } finally { connect.mockRestore() }
     rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
