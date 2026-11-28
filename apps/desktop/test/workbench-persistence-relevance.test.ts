@@ -7,6 +7,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AppConfig, BrowserSnapshot, RuntimeEvent, RuntimeSnapshot, SessionSnapshot } from '../src/shared/contracts.js'
+import { RUNTIME_BINDING_SAVE_STEP } from '../src/shared/contracts.js'
+import { originalSessionNameMetadata } from '../src/renderer/src/lib/session-name-metadata.js'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
@@ -70,7 +72,7 @@ beforeEach(async () => {
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.providers, 'list').mockImplementation(providerCatalogReader())
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
-  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], timelines: {}, recoveryCandidates: [] })
+  vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [session], recoveryCandidates: [] })
   // Positions belong to the real Core owner. Local storage retains UI preferences
   // and drafts; it intentionally stops duplicating the workface after Core ACK.
   spatialRead = vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
@@ -310,7 +312,8 @@ describe('actual Store persistence relevance', () => {
     for (let index = 0; index < 200; index += 1) status(index + 2)
     expect(store.getState().sessions[0]?.status.observedAt).toBe(201)
     expect(store.getState().sessions.slice(1)).toEqual(unrelated)
-    expect({ prepare: prepare.mock.calls.length, enqueue: enqueue.mock.calls.length }).toEqual({ prepare: 0, enqueue: 0 })
+    expect(prepare).not.toHaveBeenCalled()
+    expect(enqueue).not.toHaveBeenCalled()
     // Other callers keep their ordinary persistence path and still reuse the projection.
     for (let index = 0; index < 200; index += 1) store.setState({ startupProgress: { step: 'runtime' } })
     expect(projection).not.toHaveBeenCalled()
@@ -324,6 +327,12 @@ describe('actual Store persistence relevance', () => {
 
   it('keeps ordered observations across a membership read and saves the effect of a canonical Timeline read', async () => {
     await initialize()
+    const name = { agentSessionId: sessionId, hostId: 'local', providerId: 'codex' as const, executorId: session.executorId,
+      workspacePath: session.workspacePath, label: 'Newly observed', state: 'active' as const }
+    const warning = { scope: 'observation' as const, hostId: 'local', step: RUNTIME_BINDING_SAVE_STEP,
+      code: 'BINDING_NOT_CONFIRMED', message: 'Binding update failed', recovery: 'Retry the original binding' }
+    const names = vi.spyOn(api.sessions, 'nameMetadata').mockResolvedValueOnce({ sessionNameMetadata: [name] })
+    const bindings = vi.spyOn(api.sessions, 'syncRuntimeBindings').mockResolvedValueOnce([warning])
     const beforeTimeline = { agentSessionId: sessionId, revision: 1, items: [] }
     store.setState({ timelines: { [sessionId]: beforeTimeline } })
     vi.advanceTimersByTime(400)
@@ -342,8 +351,12 @@ describe('actual Store persistence relevance', () => {
     status(3)
     status(2)
     expect(store.getState().sessions[0]?.status.observedAt).toBe(1)
-    resolveSnapshot({ sessions: [session], timelines: { [sessionId]: beforeTimeline }, recoveryCandidates: [] })
+    resolveSnapshot({ sessions: [session], recoveryCandidates: [] })
     await vi.waitFor(() => expect(store.getState().sessions[0]?.status.observedAt).toBe(3))
+    await vi.waitFor(() => expect(store.getState().runtimeEndpointWarnings).toContainEqual(warning))
+    expect(names).toHaveBeenCalledWith('local')
+    expect(bindings).toHaveBeenCalledWith('local')
+    expect(originalSessionNameMetadata(store.getState().sessionNameMetadata, name)).toEqual(name)
     expect(prepare).not.toHaveBeenCalled()
     expect(enqueue).not.toHaveBeenCalled()
 
@@ -360,6 +373,8 @@ describe('actual Store persistence relevance', () => {
     const submit = vi.spyOn(api.sessions, 'submitPrompt')
     receiveRuntimeEvent({ type: 'core', hostId: 'local', event: {
       type: 'agent-timeline', agentSessionId: sessionId, revision: 3,
+      sourceHostId: session.hostId, stream: { epoch: 'local-epoch', sequence: 3, revision: 3, origin: 'beginning', gaps: [] },
+      position: { id: item.id, firstSequence: 3, sequence: 3, revision: 'a'.repeat(64) },
       mutation: { type: 'append', agentSessionId: sessionId, item },
       evidence: { source: 'user', observedAt: 4, run: { runId } }
     } })
@@ -369,6 +384,66 @@ describe('actual Store persistence relevance', () => {
     vi.advanceTimersByTime(400)
     expect(saved().state.agentSteerQueues?.[sessionId]).toBeUndefined()
     expect(writes).toHaveLength(1)
+  })
+
+  it.each([false, true])('keeps ordered observations visible after binding rejection and saves only a changed read receipt (eviction: %s)', async evict => {
+    await initialize()
+    const { ACTIVITY_RETENTION_LIMIT } = await import('../src/renderer/src/store.js')
+    const receipts = { e0: 'read', e1: 'read' }
+    store.setState({
+      notificationEvents: Array.from({ length: evict ? ACTIVITY_RETENTION_LIMIT : 2 }, (_, i) =>
+        ({ id: `e${i}`, message: `Earlier notice ${i}`, context: null, firstObservedAt: i })),
+      noticeReadReceipts: { 'global:events': receipts }
+    })
+    vi.advanceTimersByTime(400)
+    expect(saved().state.noticeReadReceipts?.['global:events']).toEqual(receipts)
+    writes.length = 0
+    const options = store.persist.getOptions()
+    const prepare = vi.spyOn(options, 'partialize')
+    const enqueue = vi.spyOn(options.storage!, 'setItem')
+    const binding = vi.spyOn(api.sessions, 'syncRuntimeBindings').mockRejectedValueOnce(new Error('Runtime binding unavailable'))
+    receiveRuntimeEvent({ type: 'core', hostId: 'local', event: {
+      type: 'agent-status', agentSessionId: 'another-agent', state: 'working',
+      evidence: { source: 'native-hook', observedAt: 2, run: { runId: 'another-run' } }
+    } })
+    await vi.waitFor(() => expect(store.getState().error).toContain('Runtime binding unavailable'))
+    expect(binding).toHaveBeenCalledWith('local')
+    const current = store.getState()
+    expect(current.notificationEvents.at(-1)?.message).toContain('Runtime binding unavailable')
+    expect(current.sessions[0]?.control).toEqual(session.control)
+    const retained = evict ? { e1: 'read' } : receipts
+    expect(current.noticeReadReceipts['global:events']).toEqual(retained)
+    expect(prepare).toHaveBeenCalledTimes(evict ? 1 : 0)
+    expect(enqueue).toHaveBeenCalledTimes(evict ? 1 : 0)
+    vi.advanceTimersByTime(400)
+    expect(writes).toHaveLength(evict ? 1 : 0)
+    expect(saved().state.noticeReadReceipts?.['global:events']).toEqual(retained)
+  })
+
+  it('keeps ordered observations visible on a failed name read while a subscriber saves a real draft', async () => {
+    await initialize()
+    vi.advanceTimersByTime(400)
+    writes.length = 0
+    const prior = store.getState()
+    vi.spyOn(api.sessions, 'nameMetadata').mockRejectedValueOnce(new Error('Private name read failed'))
+    const bindings = vi.spyOn(api.sessions, 'syncRuntimeBindings').mockResolvedValueOnce([])
+    const off = store.subscribe((state, previous) => {
+      if (state.sessionNameMetadataWarning !== previous.sessionNameMetadataWarning && state.sessionNameMetadataWarning)
+        state.setAgentComposerDraft(sessionId, 'Draft during name observation')
+    })
+    try {
+      receiveRuntimeEvent({ type: 'core', hostId: 'local', event: {
+        type: 'agent-status', agentSessionId: 'another-agent', state: 'working',
+        evidence: { source: 'native-hook', observedAt: 2, run: { runId: 'another-run' } }
+      } })
+      await vi.waitFor(() => expect(bindings).toHaveBeenCalledWith('local'))
+      expect(store.getState().sessionNameMetadataWarning?.message).toContain('Private name read failed')
+      expect(store.getState().sessionNameMetadata).toBe(prior.sessionNameMetadata)
+      expect(store.getState().sessions[0]?.control).toEqual(session.control)
+      vi.advanceTimersByTime(400)
+      expect(writes).toHaveLength(1)
+      expect(saved().state.agentComposerDrafts?.[sessionId]).toBe('Draft during name observation')
+    } finally { off() }
   })
 
   it('persists explicit Session modes through the existing writer and real rehydrate without changing Runtime or diff ownership', async () => {
