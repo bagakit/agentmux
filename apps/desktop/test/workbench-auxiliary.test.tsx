@@ -149,6 +149,30 @@ it('opens the original workbench while the original patrol reader waits for dema
   }
 })
 
+it('reports original Timeline demand after startup, retaining captured input reconciliation after a reader closes', async () => {
+  const { api } = await import('../src/renderer/src/lib/api')
+  const generation = 9
+  const report = vi.spyOn(api.sessions, 'timelineBodyDemand').mockResolvedValue(generation)
+  const f = await fixture()
+  await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ generation, sources: [] }))
+  await vi.waitFor(() => expect(f.store.getState().sessions[0]?.control).toEqual(f.session.control))
+  const source = { hostId: f.session.hostId, agentSessionId: f.session.control.agentSessionId }
+  const release = f.store.getState().observeTimeline(f.session.id, source)
+  try {
+    await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ generation, sources: [source] }))
+    f.store.setState({ agentSteerQueues: { [f.session.id]: [{ operationId: 'original-kept-input', text: 'Original captured input',
+      status: 'deferred', awaitingExplicitSend: true, promptCondition: { expectedRun: f.session.control.run, afterSubmissionId: null } }] } })
+    const callsBeforeRelease = report.mock.calls.length
+    release()
+    await Promise.resolve()
+    expect(report).toHaveBeenCalledTimes(callsBeforeRelease)
+    expect(report).toHaveBeenLastCalledWith({ generation, sources: [source] })
+    f.store.setState({ agentSteerQueues: {} })
+    await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ generation, sources: [] }))
+    expect(f.store.getState().sessions[0]?.control).toEqual(f.session.control)
+  } finally { release() }
+})
+
 it('opens the workbench while the original avatar request waits for its editor', async () => {
   const entered = barrier(), release = barrier(), values = auxiliaryUserValues()
   values.fragments.moteAvatarSaveDrafts['unrelated-corrupt-slot'] = 'Keep these opaque bytes'

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import { agentTimelineAppendPreview } from '@agentmux/core/timeline'
 import { fixture, NOW } from './fixtures/focus-history-public'
 import { composerSession } from './helpers/composer-dom-fixture'
 import { LauncherResumePicker } from '../src/renderer/src/components/LauncherResumePicker'
@@ -235,6 +236,38 @@ it('keeps the original history gap readable on reopen without retaining its late
   } finally {
     pending.resolve(saved)
   }
+})
+
+it('keeps the original open Review while a preview crosses its full history read', async () => {
+  const h = await coldHistory(), { id, control } = h.original
+  await act(async () => h.root.render(<SessionResultReview sessionId={id}
+    origin={{ workspaceId: h.workspace.id, tabGroupId: 'original-review-group' }} surfaceAnchor="--crossing" visible />))
+  await h.button('Review')
+  await h.wait(() => expect(h.element.querySelector(`[title="${URL}"]`)).not.toBeNull())
+  const older = await h.store.loadTimeline(id)
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.sessions.timeline>>>()
+  h.calls.timeline.mockReturnValueOnce(pending.promise)
+  const reading = useAppStore.getState().resyncTimeline(id, { observationOnly: true })
+  try {
+    const nextUrl = 'https://crossing-original-preview.example.test/'
+    const message = `Read this new answer ${nextUrl} ${'a'.repeat(4096)}`
+    const commit = await h.store.applyTimelineMutation({ type: 'append', agentSessionId: id, item: {
+      id: 'preview-crossing', agentSessionId: id, kind: 'assistant_message', status: 'complete', source: 'native-hook',
+      title: 'Current original answer', content: message,
+      createdAt: NOW + 2, updatedAt: NOW + 2
+    } })
+    const preview = agentTimelineAppendPreview({ ...commit, type: 'agent-timeline', sourceHostId: control.hostId,
+      evidence: { source: 'native-hook', run: control.run, observedAt: NOW + 2 } })!
+    expect(preview.item.displayExcerpt).toHaveLength(800)
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: control.hostId, event: preview }))
+    expect(useAppStore.getState().timelines[id]?.items.find(item => item.id === 'saved-result')?.content).toContain(URL)
+    expect(useAppStore.getState().timelines[id]?.items.some(item => item.id === 'preview-crossing')).toBe(false)
+    await act(async () => { pending.resolve(older); await reading })
+    await h.wait(() => expect(h.element.querySelector(`[title="${nextUrl}"]`)).not.toBeNull())
+    expect(h.calls.timeline.mock.calls).toEqual([[control], [control], [control]])
+    expect(useAppStore.getState().timelines[id]?.items.find(item => item.id === 'preview-crossing')?.content).toBe(message)
+    expect(useAppStore.getState().agentComposerDrafts[id]).toBe(DRAFT)
+  } finally { pending.resolve(older); await reading }
 })
 
 it('a visible original restore stage reads one bounded captured recap when its native excerpt is unavailable', async () => {

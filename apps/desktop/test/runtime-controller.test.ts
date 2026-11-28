@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxClient as ActualCoreClient } from '../../../packages/core/src/client.js';
 import type { AgentMuxAgentPromptInput } from "@agentmux/core";
 import { AgentMuxMemoryAgentSessionStore as ActualCoreMemoryStore } from '../../../packages/core/src/agent-session-store.js'
+import { AgentMuxClientEventPublisher } from '../../../packages/core/src/client-event-publisher.js'
 import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider.js'
 import type { AgentMuxAgentSessionRegistry } from '../../../packages/core/src/agent-session-registry.js'
 import type { CtxmuxAdapterRun } from '../../../packages/core/src/ctxmux-run-adapter.js'
@@ -422,6 +423,100 @@ function agentStatusFixture() {
     }
   }
 }
+
+it('projects committed large assistant appends by each original Desktop window demand', async () => {
+  const controller = await configuredController(), client = runtimeFixture.FakeClient.instances.at(-1)!
+  const status = agentStatusFixture(), session = status.session
+  const retained = new ActualCoreMemoryStore(), publisher = new AgentMuxClientEventPublisher()
+  const releaseEvents = publisher.onEvent(event => { client.eventListener?.(event) })
+  const first = webContentsFixture(71), second = webContentsFixture(72)
+  const releaseFirst = controller.attach(first), releaseSecond = controller.attach(second)
+  try {
+    await retained.compareAndSwap(null, { ...session, hookBindingId: 'isolated-preview-binding', hookToken: 'isolated-preview-token' })
+    const generation = controller.timelineBodyDemand(first, null)!, otherGeneration = controller.timelineBodyDemand(second, null)!
+    const source = { hostId: 'local', agentSessionId: session.agentSessionId }
+    const wrongHost = { ...source, hostId: 'another-host' }
+    expect(controller.timelineBodyDemand(first, { generation, sources: [source] })).toBe(generation)
+    expect(controller.timelineBodyDemand(second, { generation: otherGeneration, sources: [wrongHost] })).toBe(otherGeneration)
+    client.runtimeProjection.mockResolvedValue({ hostId: 'local', subjects: [{ subjectId: 'preview-original', kind: 'agent', hostId: 'local',
+      workspacePath: session.workspacePath, providerId: session.providerId, executorId: session.executorId,
+      agentSession: session, run: { ...status.run, state: 'running' } }] })
+    const snapshot = await controller.snapshot(localConfig)
+    let projected: Parameters<typeof projectRuntimeEvent>[0] = { sessions: snapshot.sessions, timelines: {},
+      pendingAgentLaunches: {}, tabs: {}, layouts: {}, viewModes: {} }
+    let readerBytes = 0, previewBytes = 0
+    const body = 'p'.repeat(64 * 1024)
+    const publishAppend = async (index: number) => {
+      const commit = await retained.applyTimelineMutation({ type: 'append', agentSessionId: session.agentSessionId, item: {
+        id: `preview-${index}`, agentSessionId: session.agentSessionId, kind: 'assistant_message', status: 'complete',
+        source: 'native-hook', title: 'Original assistant reply', content: body,
+        createdAt: index + 1, updatedAt: index + 1
+      } })
+      publisher.publishTimeline(commit, { source: 'native-hook', observedAt: index + 1, run: session.run }, 'local')
+      return commit
+    }
+    for (let index = 0; index < 16; index++) {
+      const commit = await publishAppend(index)
+      const [, raw] = first.send.mock.calls.at(-1)!, [, preview] = second.send.mock.calls.at(-1)!
+      expect(raw.event.mutation.item.content).toBe(body)
+      readerBytes += Buffer.byteLength(JSON.stringify(raw))
+      previewBytes += Buffer.byteLength(JSON.stringify(preview))
+      projected = projectRuntimeEvent(projected, preview, () => false).state
+      expect(preview.event.position).toEqual(commit.position)
+    }
+    expect(readerBytes).toBeGreaterThan(1024 * 1024)
+    expect(previewBytes, 'unobserved window must not receive the 1 MiB of original assistant append bodies').toBeLessThan(32 * 1024)
+    const timeline = projected.timelines[session.agentSessionId]
+    expect(timeline).toMatchObject({ bodyAvailable: false, revision: 16 })
+    expect(timeline?.items.every(item => item.content === undefined && Buffer.byteLength(item.displayExcerpt ?? '') <= 802)).toBe(true)
+    expect(client.sessionTimeline).not.toHaveBeenCalled()
+
+    first.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    const newGeneration = controller.timelineBodyDemand(first, null)!
+    expect(newGeneration).toBe(generation + 1)
+    await publishAppend(16)
+    expect(first.send.mock.calls.at(-1)?.[1].event.mutation.item.content).toBe(body)
+    projected = projectRuntimeEvent(projected, second.send.mock.calls.at(-1)![1], () => false).state
+    expect(projected.timelines[session.agentSessionId]?.revision).toBe(17)
+    expect(controller.timelineBodyDemand(first, { generation: newGeneration, sources: [] })).toBe(newGeneration)
+    expect(controller.timelineBodyDemand(first, { generation, sources: [source] })).toBeNull()
+    expect(controller.timelineBodyDemand(second, { generation: otherGeneration, sources: [source] })).toBe(otherGeneration)
+    const append = await publishAppend(17)
+    const originalPreview = first.send.mock.calls.at(-1)?.[1]
+    expect(originalPreview.event.type).toBe('agent-timeline-append-preview')
+    expect(second.send.mock.calls.at(-1)?.[1].event.mutation.item.content).toBe(body)
+    if (append.mutation.type !== 'append') throw new Error('The private fixture did not commit an append')
+    publisher.publishTimeline({ ...append, mutation: { ...append.mutation,
+      item: { ...append.mutation.item, content: 'Different content under the same committed position' } } },
+    { source: 'native-hook', observedAt: 18, run: session.run }, 'local')
+    const mismatched = first.send.mock.calls.at(-1)![1]
+    expect(mismatched.event.type, 'a preview must preserve the original content witness check').toBe('agent-timeline')
+    const observed = projectRuntimeEvent(projected, mismatched, () => false)
+    expect(observed.timelineGapSessionId).toBe(session.agentSessionId)
+    expect(observed.state.timelines[session.agentSessionId]?.revision).toBe(17)
+    expect(projectRuntimeEvent(projected, originalPreview, () => false).state.timelines[session.agentSessionId]?.revision).toBe(18)
+    client.eventListener?.({ ...append, type: 'agent-timeline', sourceHostId: 'local', position: undefined,
+      evidence: { source: 'native-hook', observedAt: 18, run: session.run } })
+    expect(first.send.mock.calls.at(-1)?.[1].event.mutation).toEqual(append.mutation)
+    const update = await retained.applyTimelineMutation({ type: 'update', agentSessionId: session.agentSessionId,
+      itemId: 'preview-17', updatedAt: 19, content: 'Original complete update' })
+    publisher.publishTimeline(update, { source: 'native-hook', observedAt: 19, run: session.run }, 'local')
+    expect(first.send.mock.calls.at(-1)?.[1].event.mutation).toEqual(update.mutation)
+    const notification = await retained.applyTimelineMutation({ type: 'append', agentSessionId: session.agentSessionId, item: {
+      kind: 'system_message', source: 'agentmux', status: 'complete', title: 'Original A2A notification', content: body,
+      a2aNotificationId: 'retained-a2a', id: 'notification', agentSessionId: session.agentSessionId, createdAt: 20, updatedAt: 20,
+      inputRef: { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: 'retained-a2a' }
+    } })
+    publisher.publishTimeline(notification, { source: 'agentmux', observedAt: 20, run: session.run }, 'local')
+    expect(first.send.mock.calls.at(-1)?.[1].event.mutation).toEqual(notification.mutation)
+    const upsert = await retained.applyTimelineMutation({ type: 'upsert', agentSessionId: session.agentSessionId, item: {
+      id: 'preview-17', agentSessionId: session.agentSessionId, kind: 'assistant_message', status: 'complete',
+      source: 'native-hook', title: 'Updated original assistant reply', content: body, createdAt: 21, updatedAt: 21
+    } })
+    publisher.publishTimeline(upsert, { source: 'native-hook', observedAt: 21, run: session.run }, 'local')
+    expect(first.send.mock.calls.at(-1)?.[1].event.mutation).toEqual(upsert.mutation)
+  } finally { releaseEvents(); releaseFirst(); releaseSecond(); await controller.dispose() }
+})
 
 async function attachRunningAgentForStop(controller: RuntimeController, client: InstanceType<typeof runtimeFixture.FakeClient>,
   config: AppConfig, hostId = 'local') {
