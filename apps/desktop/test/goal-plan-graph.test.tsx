@@ -441,14 +441,54 @@ describe('Goal plan graph', () => {
     }))
     await dom.render(<GlobalBoardSurface />)
     const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
-    const ticks = [...timeline.querySelectorAll<HTMLElement>('.goal-execution-time__ticks > time')]
+    const ticks = [...timeline.querySelectorAll<HTMLElement>('.goal-execution-time__tick')]
     expect(ticks).toHaveLength(4)
-    expect(ticks[0]!.dataset.goalTickEdge).toBe('start')
-    expect(ticks[3]!.dataset.goalTickEdge).toBe('end')
-    const interiorPositions = ticks.slice(1, -1).map(el => el.style.left)
-    const rowGuides = [...timeline.querySelectorAll<HTMLElement>('[data-goal-time-row="d-api"] .goal-execution-time__guide')].map(el => el.style.left)
-    expect(interiorPositions).toHaveLength(2)
-    expect(rowGuides).toEqual(interiorPositions)
+    expect(ticks[0]!.dataset.tickEdge).toBe('start')
+    expect(ticks[3]!.dataset.tickEdge).toBe('end')
+    const interiorPositions = ticks.slice(1, -1).map(el => parseFloat(el.style.left))
+    expect(timeline.querySelector('.goal-execution-time__grid path')?.getAttribute('d')).toBe(
+      interiorPositions.map(position => `M${position} 0V1`).join('')
+    )
+  })
+
+  it('zooms the time scale, increases tick detail, and fits the same original records again', async () => {
+    const preparedAt = 60_000
+    seed(goal({ alignment: { ...alignment, confirmedAt: preparedAt }, plan: plan(nodes),
+      delegations: [attempt('api', { preparedAt, linkedAt: preparedAt + 180_000 })] }))
+    await dom.render(<GlobalBoardSurface />)
+    const timeline = graph()!.querySelector<HTMLElement>('[data-goal-execution-time]')!
+    const plot = timeline.querySelector<HTMLElement>('.goal-execution-time__rows')!
+    const point = timeline.querySelector('[data-goal-time-row="d-api"] [data-goal-time-event="Original dispatch linked"]')
+    const inButton = timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!
+    const outButton = timeline.querySelector<HTMLButtonElement>('[aria-label="Zoom out timeline"]')!
+    expect(outButton.disabled).toBe(true)
+    await act(async () => inButton.click())
+    expect(plot.style.getPropertyValue('--goal-time-zoom')).toBe('2')
+    await act(async () => inButton.click())
+    expect(plot.style.getPropertyValue('--goal-time-zoom')).toBe('4')
+    expect(timeline.querySelectorAll('.goal-execution-time__tick').length).toBeGreaterThan(4)
+    expect(point?.isConnected).toBe(true)
+    await act(async () => timeline.querySelector<HTMLButtonElement>('[aria-label="Fit timeline to window"]')!.click())
+    expect(plot.style.getPropertyValue('--goal-time-zoom')).toBe('1')
+    expect(outButton.disabled).toBe(true)
+  })
+
+  it('opens a window-sized timeline with the same zoom and returns to its original control', async () => {
+    const preparedAt = 60_000
+    seed(goal({ alignment: { ...alignment, confirmedAt: preparedAt }, plan: plan(nodes),
+      delegations: [attempt('api', { preparedAt, linkedAt: preparedAt + 180_000 })] }))
+    await dom.render(<GlobalBoardSurface />)
+    const open = '[aria-label="Open timeline full screen"]'
+    await act(async () => graph()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in timeline"]')!.click())
+    await act(async () => graph()!.querySelector<HTMLButtonElement>(open)!.click())
+    const dialog = document.querySelector<HTMLElement>('.goal-timeline-fullscreen')!
+    expect(dialog).not.toBeNull()
+    expect(dialog.querySelector('.goal-execution-time__rows')?.getAttribute('style')).toContain('--goal-time-zoom: 2')
+    expect(dialog.querySelector('[data-goal-time-row="d-api"]')).not.toBeNull()
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Exit full screen"]')!.click())
+    await vi.waitFor(() => expect(document.activeElement).toBe(graph()!.querySelector(open)))
+    expect(document.querySelector('.goal-timeline-fullscreen')).toBeNull()
+    expect(graph()!.querySelector('.goal-execution-time__rows')?.getAttribute('style')).toContain('--goal-time-zoom: 2')
   })
 
   it('takes the reader to the original Supervisor rail with keyboard focus and keeps one original discussion action', async () => {

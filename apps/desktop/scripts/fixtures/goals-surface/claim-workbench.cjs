@@ -4,6 +4,70 @@ const assert = require('node:assert/strict')
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, keyEscape, debuggerSession }) => {
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`
   const timelineOnly = process.env.AGENTMUX_GOAL_EXECUTION_TIMELINE_CAPTURE === '1'
+  if (process.env.AGENTMUX_GOAL_TIMELINE_VIEWPORT_CAPTURE === '1') {
+    const timeline = '[data-goal-execution-time]'
+    const viewport = '.goal-execution-time__scroll'
+    const open = '[aria-label="Open timeline full screen"]'
+    const close = '[aria-label="Exit full screen"]'
+    const zoom = '[aria-label="Zoom in timeline"]'
+    const fit = '[aria-label="Fit timeline to window"]'
+    const full = '.goal-timeline-fullscreen'
+    const point = '[data-goal-time-row="attempt:drafts"] [data-goal-time-event="Report recorded"]'
+    const details = '.goal-execution-time__detail'
+    const original = '.goal-plan__reading'
+    const center = `(() => {
+      const view = ${query(viewport)}
+      const gutter = view.querySelector('.goal-execution-time__axis-label').offsetWidth
+      return (view.scrollLeft + (view.clientWidth - gutter) / 2) / (view.scrollWidth - gutter)
+    })()`
+    for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) {
+      await size(width)
+      await evaluate(`goalsPlan.seed(false, true, false, undefined, 85000, true, false, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
+      await waitFor(`Boolean(${query(open)}) && document.querySelectorAll('[data-goal-time-row]').length > 14`)
+      await evaluate(`${query(timeline)}.scrollIntoView({block:'center'})`)
+      await paint()
+      await capture(`${width}-${theme}-timeline-inline`, width)
+      const before = await evaluate('goalsSpace.facts()')
+      const widthAtFit = await evaluate(`${query(viewport)}.scrollWidth`)
+      await hitControl(zoom)
+      await waitFor(`${query(viewport)}.scrollWidth > ${widthAtFit}`)
+      const centerBeforeOpen = await evaluate(center)
+      await hitControl(open)
+      await waitFor(`document.activeElement === ${query(close)}`)
+      assert.equal(await evaluate(`${query(full)}.getBoundingClientRect().height === window.innerHeight`), true)
+      assert.ok(Math.abs(await evaluate(center) - centerBeforeOpen) < .025, 'The full-screen chart keeps the viewed time centered')
+      await paint()
+      await capture(`${width}-${theme}-timeline-fullscreen-zoom`, width)
+      await hitControl(fit)
+      await waitFor(`${query(viewport)}.scrollLeft === 0`)
+      await hitControl(point)
+      await waitFor(`Boolean(${query(full + ' ' + details)})`)
+      await paint()
+      assert.equal(await evaluate(`(() => {
+        const point = ${query(point)}.getBoundingClientRect(), view = ${query(viewport)}
+        return point.bottom <= view.getBoundingClientRect().top + view.clientHeight + 1 &&
+          ${query(details)}.scrollHeight <= ${query(details)}.clientHeight + 1
+      })()`), true, 'The selected marker and complete event detail are visible together')
+      assert.equal(await evaluate(`(() => {
+        const label = ${query('.goal-execution-time__axis-label')}, rect = label.getBoundingClientRect()
+        return label.contains(document.elementFromPoint(rect.x + 20, rect.y + rect.height / 2))
+      })()`), true, 'The original ruler header paints above rows after scrolling')
+      await capture(`${width}-${theme}-timeline-fullscreen-event`, width)
+      await keyEscape()
+      await waitFor(`document.activeElement === ${query(point)}`)
+      await keyEscape()
+      await waitFor(`document.activeElement === ${query(open)} && !${query(full)}`)
+      await hitControl(open)
+      await hitControl(point)
+      await hitControl(details + ' > button')
+      await waitFor(`Boolean(${query(original)}) && !${query(full)} && ${query(original)}.contains(document.activeElement)`)
+      await hitControl(original + ' .goal-plan__reading-header button')
+      await waitFor(`document.activeElement === ${query(point)}`)
+      assert.deepEqual(await evaluate('goalsSpace.facts()'), before)
+      result.observations.push({ scene: 'timeline-viewport', width, theme, zoomed: true, fit: true, fullscreen: true, returnedFocus: true })
+    }
+    return
+  }
   if (process.env.AGENTMUX_GOAL_APPROVAL_CAPTURE === '1') {
     const point = '[data-goal-time-event="Linked permission response"]'
     const detail = '.goal-execution-time__detail'

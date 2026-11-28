@@ -18,7 +18,7 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
   const originalInteraction = api.sessions.inspectInteraction
   return {
     /** `withoutDerivation` previews a Host that returns the plan without node states, as an older version does. */
-    seed(withoutDerivation = false, openGuide = false, awaitingConfirmation = false, workflowState?: 'prepared' | 'confirmed', timelineDurationMs?: number, participation = false, approval = false) {
+    seed(withoutDerivation = false, openGuide = false, awaitingConfirmation = false, workflowState?: 'prepared' | 'confirmed', timelineDurationMs?: number, participation = false, approval = false, denseTimeline = false) {
       seed('confirmed')
       const state = useAppStore.getState(), goal = state.demands[state.selectedDemandId!]!
       const agents = state.sessions.filter(session => session.kind === 'agent')
@@ -67,6 +67,12 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
           grounding: { alignmentRevision: goal.alignment!.revision, summary: nodeId === 'history' ? 'The draft survives; the reading anchor still moves during live output.' : 'The original identities and saved content match the recovery log.',
             checks: [{ criterionId: criterion.id, outcome: 'met' as const, evidence: [`artifacts/recovery/${nodeId}.log`], note: '' }] } } } : {})
       })
+      const previousAttempts = denseTimeline ? ['workspace', 'drafts', 'history', 'reconnect'].flatMap((nodeId, index) =>
+        Array.from({ length: 3 }, (_, number) => {
+          const id = `previous:${nodeId}:${number}`, start = at(0) + (index * 3 + number + 1) * 4_000
+          return { ...attempt(nodeId, false), operationId: id, sourceMessageId: `request:${id}`, threadId: `thread:${id}`,
+            preparedAt: start, linkedAt: start + 9_000 }
+        })) : []
       const review = (nodeId: string, verdict: 'pass' | 'changes'): GoalPlan['reviews'][number] => ({
         operationId: `review:${nodeId}`, nodeId, delegationOperationId: `attempt:${nodeId}`, verdict,
         check: { command: `pnpm test -- ${nodeId}`, result: '12 checks passed', evidence: [`artifacts/recovery/${nodeId}-review.log`] },
@@ -146,7 +152,7 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
         decisions: [{ id: 'original-decision', question: 'Which work should the next check use?', decision: 'Continue from the same original workspace.',
           rationale: 'The existing Sessions, reading anchors and unsent drafts belong to this work.', actorId: owner.control.agentSessionId, createdAt: goal.createdAt + 9 * 60000 }],
         supervisorSessionId: owner.control.agentSessionId, sessionIds: [...new Set([...goal.sessionIds, executor.agentSessionId, previousWorker.control.agentSessionId])], assigneeSessionIds: [owner.control.agentSessionId, executor.agentSessionId],
-        delegations: awaitingConfirmation ? [] : parseDemandDelegations([outline, attempt('workspace', false), attempt('drafts', true), attempt('history', true), attempt('reconnect', false, false), ...(openGuide ? [] : [previousGuide])]) }
+        delegations: awaitingConfirmation ? [] : parseDemandDelegations([...previousAttempts, outline, attempt('workspace', false), attempt('drafts', true), attempt('history', true), attempt('reconnect', false, false), ...(openGuide ? [] : [previousGuide])]) }
       const references = demandExecutionReferences(next)
       // The private Electron probe validates these DTOs with the production parser outside the browser.
       const responsibility: GoalResponsibilityObservation = { scope: demandResponsibilityScope(next), observedAt: next.updatedAt,
