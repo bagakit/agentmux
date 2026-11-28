@@ -29,7 +29,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Check module quality gates
         run: |
-          node --test scripts/verify-quality-gates.node-test.mjs
+          node --test scripts/verify-quality-gates.node-test.mjs apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs
           pnpm verify:quality-gates
       - name: Survey opening boundaries
         run: pnpm verify:survey-opening --checks=baseline
