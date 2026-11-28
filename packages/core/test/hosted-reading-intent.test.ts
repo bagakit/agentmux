@@ -90,6 +90,39 @@ function fixture() {
 }
 
 describe('Hosted desired reading intent', () => {
+  it('preserves Native cancellation of the last original byte across a clipped live chunk', async () => {
+    const f = fixture()
+    const client = await connectHostedAgentMux({ rpc: f.port })
+    const events: AgentMuxClientEvent[] = []
+    client.onEvent(event => events.push(event))
+    const run = { runId: 'retained-run' }
+    try {
+      const original = await client.attachTerminal(run.runId, 0, 'terminal')
+      const cursor = original.run.latestOutputBytes
+      const data = '\x1b[5nA\x1b[6n'
+      const dataBytes = new TextEncoder().encode(data)
+      const event: AgentMuxClientEvent = {
+        type: 'terminal-output', run, data, dataBytes,
+        terminalReplies: { profile: 'xterm_sixel_identity', queryEndBytes: [cursor, dataBytes.length] },
+        evidence: { source: 'terminal-output', observedAt: reshapeFixtureEpoch(0, 0, 2), run,
+          outputByteRange: { startByte: 0, endByte: dataBytes.length } }
+      }
+      const reader = f.subscriptions.find(value => value.method === 'runtime.attachment-watch')!
+      for (const frame of hostedTransfer({ kind: 'event', event }, 'overlap-with-terminal-replies')) {
+        reader.handlers.onEvent({ type: 'snapshot', data: frame })
+      }
+      expect(events.filter(output => output.type === 'terminal-output')).toEqual([
+        expect.objectContaining({
+          data: data.slice(cursor), dataBytes: dataBytes.subarray(cursor),
+          terminalReplies: { profile: 'xterm_sixel_identity', queryEndBytes: [dataBytes.length] },
+          evidence: expect.objectContaining({ outputByteRange: { startByte: cursor, endByte: dataBytes.length } })
+        })
+      ])
+    } finally {
+      await client.dispose()
+    }
+  })
+
   it('settles the exact reader notice after owner restart even when its reader closes before the endpoint observation', async () => {
     const f = fixture(), client = await connectHostedAgentMux({ rpc: f.port })
     const events: AgentMuxClientEvent[] = []
