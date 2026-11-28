@@ -11,6 +11,16 @@ export function sameConversationReadingScope(original: ConversationWindowSnapsho
       allowUnboundCaptured && source.kind === 'captured' && source.epoch === undefined && next.kind === 'captured'))
 }
 
+// A readable native head may still need its original captured epoch verified.
+export function reopenedEpochCursor(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): string | undefined {
+  if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return
+  const originalNative = prior.scope.sources.find(source => source.kind === 'native')
+  if (!originalNative || !next.scope.sources.some(source => conversationSourceKey(source) === conversationSourceKey(originalNative)) ||
+      !prior.scope.sources.some(source => source.kind === 'captured' && source.epoch)) return
+  const saved = next.coverage.find(row => row.source.kind === 'captured' && row.source.epoch === undefined && row.current === 'partial')
+  return saved?.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
+}
+
 // An exact native anchor can leave captured history unopened. Its separate
 // latest view may open that source, but cannot replace any confirmed epoch.
 const preparedScope = (original: ConversationWindowSnapshot, candidate: ConversationWindowSnapshot) =>
@@ -63,7 +73,7 @@ export function prepareConversationLatest({ client, reference, limit, processDet
     }
     const readLatest = async () => {
       const frame = await readConversationFrame(readPage, { base: base ?? null })
-      const cursor = !base ? firstContentCursor(frame.snapshot) : undefined
+      const cursor = !base ? reopenedEpochCursor(original, frame.snapshot) ?? firstContentCursor(frame.snapshot) : undefined
       return cursor ? readConversationFrame(readPage, { cursor }) : frame
     }
     void readLatest().then(({ page, snapshot }) => {

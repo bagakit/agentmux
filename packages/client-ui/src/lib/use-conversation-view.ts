@@ -2,7 +2,7 @@ import { conversationGroupReader, type OpenConversationGroup } from './read-conv
 import { firstContentCursor, readConversationFrame } from './read-conversation-frame.js'
 import { conversationDirectionCursor } from './use-conversation-read-ahead.js'
 import { createConversationViewCustody } from './conversation-view-custody.js'
-import { prepareConversationLatest, sameConversationReadingScope } from './conversation-latest-preparation.js'
+import { prepareConversationLatest, reopenedEpochCursor, sameConversationReadingScope } from './conversation-latest-preparation.js'
 import { readConversationProcessDetail, type ConversationProcessDetailReader } from './read-conversation-process-detail.js'
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -98,15 +98,6 @@ function continuesOriginalScope(prior: ConversationWindowSnapshot, next: Convers
   if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return false
   return sameConversationReadingScope(prior, next) || allowOpening && prior.scope.sources.length === next.scope.sources.length &&
     next.window.revision > prior.window.revision && conversationOpeningRefinesScope(prior.window.checkpoint.frontier, next.window.checkpoint.frontier)
-}
-
-function reopenedEpochCursor(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): string | undefined {
-  if (prior.hostId !== next.hostId || prior.sourceHostId !== next.sourceHostId || prior.agentSessionId !== next.agentSessionId) return
-  const originalNative = prior.scope.sources.find(source => source.kind === 'native')
-  if (!originalNative || !next.scope.sources.some(source => conversationSourceKey(source) === conversationSourceKey(originalNative)) ||
-      !prior.scope.sources.some(source => source.kind === 'captured' && source.epoch)) return
-  const saved = next.coverage.find(row => row.source.kind === 'captured' && row.source.epoch === undefined && row.current === 'partial')
-  return saved?.gaps.find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')?.continuation
 }
 
 function observedNativeSource(opening: ConversationObservationHandle | undefined, ref: ConversationRef & { sourceHostId: string }) {
