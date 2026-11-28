@@ -8,6 +8,12 @@ export default {
       name: 'startup-observation-cost-counterfactual',
       enforce: 'pre' as const,
       transform(code: string, id: string) {
+        if (process.env.AGENTMUX_METADATA_AMPLIFICATION_MUTANT === 'split-history-cut' && id.endsWith('/src/agent-session-store.ts')) {
+          const anchor = 'return session && options?.includeArchivedStartupObservations ? this.withStartupObservationHistory(db, session) : session'
+          if (!code.includes(anchor)) throw new Error('Missing Session snapshot mutation anchor')
+          process.stdout.write('MUTATION_APPLIED=split-history-cut\n')
+          return code.replace(anchor, "if (options?.includeArchivedStartupObservations) db.exec('COMMIT; BEGIN')\n      " + anchor)
+        }
         if (process.env.AGENTMUX_METADATA_AMPLIFICATION_MUTANT !== 'retain-inline' ||
             !id.endsWith('/src/agent-session-recovery/startup-observation-history.ts')) return
         const anchor = 'if (!operations) return session'

@@ -107,7 +107,8 @@ it('keeps original startup observations out of ordinary reads and writes after a
       expect(live.continuity).toEqual(initial.continuity)
       const oldId = `original-observation-${count - 1}`
       expect((await reopened.readMetadataForContinuity(sessionId, oldId)).archivedObservation).toEqual(oldOperations[oldId])
-      expect(await reopened.readStartupObservationHistory(sessionId)).toEqual(oldOperations)
+      expect((await reopened.readMetadata(sessionId, { includeArchivedStartupObservations: true }))?.continuityOperations)
+        .toMatchObject(oldOperations)
       expect((await reopened.load())[0]).toMatchObject({ continuityOperations: { [oldId]: oldOperations[oldId] },
         continuityExecutors: { [oldId]: executor } })
       await reopened.compareAndSwapMetadata(live, { ...live, continuityOperations: { ...live.continuityOperations, [oldId]: oldOperations[oldId]! },
@@ -143,7 +144,8 @@ it('keeps an acknowledged original write and the legacy receipts when the archiv
     const committed = (await reopened.readMetadata(sessionId))!
     expect(committed).toMatchObject({ run, updatedAt: now + 1, continuityOperations: oldOperations })
     await reopened.compareAndSwapMetadata(committed, { ...committed, updatedAt: now + 2 })
-    expect(await reopened.readStartupObservationHistory(sessionId)).toEqual(oldOperations)
+    expect((await reopened.readMetadata(sessionId, { includeArchivedStartupObservations: true }))?.continuityOperations)
+      .toMatchObject(oldOperations)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -167,5 +169,53 @@ it('publishes the exact committed hot Session to a long-lived Registry across co
     await independent.compareAndSwapMetadata(second, { ...second, updatedAt: now + 3 })
     await expect(registry.update(sessionId, run, current => ({ ...current, updatedAt: now + 4 })))
       .rejects.toMatchObject({ code: 'STALE_AGENT_SESSION' })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('reads one durable Session snapshot while a peer moves a receipt from history back into active metadata', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-startup-history-snapshot-')), path = join(root, 'sessions.json')
+  try {
+    const store = new AgentMuxFileAgentSessionStore(path), initial = seed(root)
+    await store.compareAndSwap(null, initial)
+    const { oldOperations } = oldDatabase(path, initial, 1)
+    const [operationId, archived] = Object.entries(oldOperations)[0]!
+    const owner = new AgentMuxFileAgentSessionStore(path), before = (await owner.readMetadata(sessionId))!
+    await owner.compareAndSwapMetadata(before, { ...before, updatedAt: now + 1 })
+    const active = (await owner.readMetadata(sessionId))!
+    expect(active.continuityOperations?.[operationId]).toBeUndefined()
+    const promoted = { ...archived, supervision: { ...archived.supervision!, phase: 'cancelled', reason: 'explicit-user-cancelled',
+      observedAt: now + 2 } }
+    const peer = new DatabaseSync(path)
+    // Allow a real peer to commit while this reader still holds its SQLite snapshot.
+    peer.exec('PRAGMA journal_mode=WAL')
+    const promote = peer.prepare('UPDATE sessions SET json=? WHERE id=?')
+    const removeCold = peer.prepare('DELETE FROM startup_observation_history WHERE session_id=? AND operation_id=?')
+    const originalPrepare = DatabaseSync.prototype.prepare
+    let committed = false
+    const spy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
+      const stmt = originalPrepare.call(this, query)
+      if (query === 'SELECT json FROM sessions WHERE id=?') {
+        const get = stmt.get.bind(stmt)
+        stmt.get = (...args: Parameters<typeof get>) => {
+          const row = get(...args)
+          if (!committed && args[0] === sessionId) {
+            peer.exec('BEGIN IMMEDIATE')
+            promote.run(JSON.stringify({ ...active, updatedAt: now + 2,
+              continuityOperations: { ...active.continuityOperations, [operationId]: promoted } }), sessionId)
+            removeCold.run(sessionId, operationId)
+            peer.exec('COMMIT')
+            committed = true
+          }
+          return row
+        }
+      }
+      return stmt
+    })
+    try {
+      const snapshot = await new AgentMuxFileAgentSessionStore(path).readMetadata(sessionId, { includeArchivedStartupObservations: true })
+      expect(committed).toBe(true)
+      expect(snapshot?.continuityOperations?.[operationId]).toEqual(archived)
+    } finally { spy.mockRestore(); peer.close() }
+    expect((await owner.readMetadata(sessionId, { includeArchivedStartupObservations: true }))?.continuityOperations?.[operationId]).toEqual(promoted)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
