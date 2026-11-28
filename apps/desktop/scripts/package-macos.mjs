@@ -1120,19 +1120,26 @@ export async function installApplication(appPath, { intent = installIntent, home
       }
       const coldPlan = runtimeUpgrade?.kind === 'cold-conversion' ? runtimeUpgrade : null
       let previousInstall
+      if (previouslyInstalled) {
+        let stage = 'prepare-original-app-retention'
+        try {
+          await mkdir(trashRoot, { recursive: true })
+          const trashName = `${PRODUCT_NAME}-${new Date().toISOString().replaceAll(':', '-')}-${process.pid}.app`
+          previousInstall = join(trashRoot, trashName)
+          if (coldPlan) process.stdout.write(`cold_runtime_cutover=${JSON.stringify({
+            application: destination, candidate: next, previous: previousInstall,
+            stateDirectory: coldPlan.source, alternateStateDirectory: coldPlan.staged,
+            runtimeId: coldPlan.review.conversion.runtime_id
+          })}\n`)
+          stage = 'retain-original-app'
+          cutoverStarted = true
+          await rename(destination, previousInstall)
+        } catch (error) {
+          throw await preCutoverFailure(error, stage)
+        }
+      }
       // From this point the candidate may become active or be retained by rollback.
       cutoverStarted = true
-      if (previouslyInstalled) {
-        await mkdir(trashRoot, { recursive: true })
-        const trashName = `${PRODUCT_NAME}-${new Date().toISOString().replaceAll(':', '-')}-${process.pid}.app`
-        previousInstall = join(trashRoot, trashName)
-        if (coldPlan) process.stdout.write(`cold_runtime_cutover=${JSON.stringify({
-          application: destination, candidate: next, previous: previousInstall,
-          stateDirectory: coldPlan.source, alternateStateDirectory: coldPlan.staged,
-          runtimeId: coldPlan.review.conversion.runtime_id
-        })}\n`)
-        await rename(destination, previousInstall)
-      }
       try {
         await rename(next, destination)
       } catch (error) {
