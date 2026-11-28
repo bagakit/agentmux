@@ -35,6 +35,7 @@ const changes: Record<string, [string, string]> = {
   'inline-linked-original': ['const showInline = !page && (!compact || readingInline)', "const showInline = page === 'original' || !page && (!compact || readingInline)"],
   'discard-dialog-passages': [`!body.contains(node.closest('[role="dialog"]'))`, `!node.closest('[role="dialog"]')`],
   'ignore-linked-location': ['if (!reveal) return', 'if (true) return'],
+  'repeat-terminal-label': ["label: inputStatus['terminal-confirmed'], unconfirmed: true", "label: inputStatus['terminal-confirmed'], brief: '已送入终端', unconfirmed: true"],
   'separate-primary-input': ["item.inputRef?.kind === 'prompt' && speaker?.role === 'human'", 'false'],
   'ignore-document-visibility': ["animation={visible ? 'orbit' : 'none'}", 'animation="orbit"']
 }
@@ -49,7 +50,7 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
       : ['inline-linked-original', 'ignore-linked-location', 'disable-identical-inspection', 'mount-original-with-record'].includes(mutation ?? '') ? linked
       : mutation === 'collapse-partial-native' ? native : mutation === 'remove-original-actions' ? message
       : mutation === 'drop-human-display-name' ? speaker
-      : ['ignore-native-admission-mark', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original', 'keep-motion-after-admission'].includes(mutation ?? '') ? component : policy
+      : ['ignore-native-admission-mark', 'repeat-adopted-preview', 'drop-accepted-tail', 'mislabel-failed-send', 'collapse-different-original', 'keep-motion-after-admission', 'repeat-terminal-label'].includes(mutation ?? '') ? component : policy
     const replacement = mutation && path === target ? changes[mutation]! : undefined
     if (replacement && source.split(replacement[0]).length !== 2) throw new Error('Send receipt mutation anchor is not unique: ' + mutation)
     const code = replacement ? source.replace(...replacement) : source
@@ -58,4 +59,5 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-send-recei
     return replacement ? { code, map: null } : undefined
   }
 }], test: { ...base.test, include: ['apps/desktop/test/conversation-send-receipts.test.tsx',
-  'apps/desktop/test/conversation-submission-presentation.test.tsx', 'apps/desktop/test/conversation-submission-reader.test.tsx'], passWithNoTests: false } })
+  'apps/desktop/test/conversation-submission-presentation.test.tsx', 'apps/desktop/test/conversation-submission-reader.test.tsx',
+  'apps/desktop/test/conversation-receipt-gallery.test.tsx'], passWithNoTests: false } })

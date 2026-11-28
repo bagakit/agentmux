@@ -7,6 +7,7 @@ import type { AgentSessionHistoryPage, AgentTimelineItem } from '@agentmux/core'
 import { ClientUiProvider, type ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { StaticConversationView as ConversationView, StaticActivityView as ActivityView } from './helpers/conversation-static-fixture'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import { iconShapes } from '@agentmux/client-ui/icons'
 import { previewVisibility } from './helpers/preview-visibility'
 
 const sid = 'receipt-session', hostId = 'receipt-host', nativeSource = { providerId: 'codex', nativeSessionId: 'receipt-native' }
@@ -312,6 +313,27 @@ it.each(['terminal-confirmed', 'launch-carried'] as const)('uses a static unconf
   expect(mark.querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]')).not.toBeNull()
   expect(mark.querySelector('[data-icon-animation]')).toBeNull()
   expect(mark.getAttribute('aria-label')).toContain('Agent 接收未确认')
+})
+
+it.each([false, true])('keeps the terminal receipt icon-only with the original phase on demand (desktop=%s)', async desktop => {
+  await draw(submission('terminal-confirmed'), {}, { desktop })
+  const mark = linkedMark(), card = message()
+  const label = '已送入终端 · Agent 接收未确认'
+  expect(mark.querySelector(':scope > span')).toBeNull()
+  const icon = mark.querySelector<SVGElement>('[data-semantic-icon="conversation.delivery-unconfirmed"]')
+  expect(icon).not.toBeNull()
+  expect(iconShapes('conversation.delivery-unconfirmed')).toEqual([
+    ['path', expect.objectContaining({ fill: 'currentColor', stroke: 'none' })],
+    ['circle', expect.objectContaining({ fill: 'currentColor', stroke: 'none' })]
+  ])
+  expect(mark.getAttribute('aria-label')).toContain(label)
+  expect(mark.title).toBe(mark.getAttribute('aria-label'))
+  expect(card.textContent).not.toContain('已送入终端')
+  await act(async () => mark.click())
+  expect(receipt().querySelector('[role="dialog"][aria-label="投递状态"]')?.textContent).toContain(label)
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(document.activeElement).toBe(mark)
+  expect(message()).toBe(card)
 })
 
 it('keeps an unconfirmed captured message readable when only the saved record is complete', async () => {

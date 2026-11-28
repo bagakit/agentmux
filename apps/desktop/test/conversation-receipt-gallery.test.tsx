@@ -10,7 +10,8 @@ const copies: string[] = []
 const platform: ClientUiPlatform = { copyText: async text => { copies.push(text); return true }, overlayContainer: () => document.body,
   bindComposerFocus: () => () => {}, renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
 const receipt = () => host.querySelector<HTMLElement>('.conversation-send-receipt')!
-const disclosure = () => receipt().querySelector<HTMLDetailsElement>('.message-disclosure')!
+const mark = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-mark')!
+const body = () => host.querySelector<HTMLElement>('.log-turn__body')!
 async function phase(value: string) { await act(async () => host.querySelector<HTMLButtonElement>(`[data-surface-mode="${value}"]`)!.click()) }
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); copies.length = 0
@@ -20,30 +21,33 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove() })
 
 it('the real Gallery stage selector updates one original input without inventing native acceptance', async () => {
-  const original = receipt(), key = original.dataset.messageSourceKey
-  expect(original.dataset.receiptConfirmed).toBe('false'); expect(disclosure().open).toBe(true)
-  expect(host.querySelector('[data-input-status="waiting"]')).not.toBeNull()
+  const original = receipt(), originalBody = body()
+  expect(original.dataset.receiptConfirmed).toBe('false')
+  expect(mark().getAttribute('aria-label')).toContain('等待 Agent 接收')
   await phase('terminal-confirmed')
-  expect(receipt()).toBe(original); expect(receipt().dataset.messageSourceKey).toBe(key)
-  expect(receipt().dataset.receiptConfirmed).toBe('false'); expect(receipt().dataset.receiptMode).toBe('compact'); expect(disclosure().open).toBe(false)
-  expect(receipt().textContent).toContain('Agent 接收待核实')
+  expect(receipt()).toBe(original); expect(body()).toBe(originalBody)
+  expect(receipt().dataset.receiptConfirmed).toBe('false')
+  expect(mark().querySelector(':scope > span')).toBeNull()
+  expect(mark().querySelector('[data-semantic-icon="conversation.delivery-unconfirmed"]')).not.toBeNull()
+  await act(async () => mark().click())
+  expect(receipt().querySelector('[role="dialog"][aria-label="投递状态"]')?.textContent).toContain('已送入终端 · Agent 接收未确认')
+  await act(async () => mark().click())
   await phase('admitted')
-  expect(receipt()).toBe(original); expect(receipt().dataset.receiptConfirmed).toBe('true'); expect(disclosure().open).toBe(false)
-  expect(receipt().textContent).toContain('Agent 已接收')
+  expect(body()).toBe(originalBody); expect(receipt().dataset.receiptConfirmed).toBe('true')
+  expect(mark().getAttribute('aria-label')).toContain('Agent 已接收')
   expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(0)
 })
 
 it('Gallery preferences keep explicit original reading and exact Copy through stage changes', async () => {
   await phase('terminal-confirmed')
-  await act(async () => { disclosure().open = true; disclosure().dispatchEvent(new Event('toggle')) })
-  const body = receipt().querySelector('.log-turn__body')!
-  expect(body.textContent).toBe('请检查这次改动，并保留原输入与真实回执。')
+  const originalBody = body()
+  expect(originalBody.textContent).toBe('请检查这次改动，并保留原输入与真实回执。')
   await phase('admitted')
   const select = host.querySelector<HTMLSelectElement>('[aria-label="确认后回执呈现"]')!
   await act(async () => { select.value = 'hide'; select.dispatchEvent(new Event('change', { bubbles: true })) })
-  expect(disclosure().open).toBe(true); expect(receipt().querySelector('.log-turn__body')).toBe(body)
+  expect(body()).toBe(originalBody)
   await act(async () => host.querySelector<HTMLInputElement>('.receipt-gallery__preferences input')!.click())
-  expect(select.disabled).toBe(true); expect(body.isConnected).toBe(true); expect(disclosure().hidden).toBe(false)
-  await act(async () => receipt().querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!.click())
+  expect(select.disabled).toBe(true); expect(originalBody.isConnected).toBe(true)
+  await act(async () => originalBody.closest('.log-turn')!.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!.click())
   expect(copies).toEqual(['请检查这次改动，并保留原输入与真实回执。'])
 })

@@ -122,8 +122,8 @@ it('reads a completed Grok question answer without treating an equal terminal wr
   await draw(<ConversationView sessionId={sid} executionHostId="local" records={value.records}
     originalRecords={value.originalRecords} page={value.historyPage ?? null} timeline={value.captured} />)
   const mark = host.querySelector<HTMLElement>('.conversation-receipt-mark')!
-  expect(mark.textContent).toContain('已送入终端')
-  expect(mark.getAttribute('aria-label')).toContain('Agent 接收未确认')
+  expect(mark.querySelector(':scope > span')).toBeNull()
+  expect(mark.getAttribute('aria-label')).toContain('已送入终端 · Agent 接收未确认')
   expect(host.querySelector('[data-recorded-question-reply]')?.textContent).toContain(body)
   expect(host.querySelector('[data-recorded-question-reply]')?.textContent).toContain(question)
   expect(f.controls.flatMap(control => control.mock.calls)).toEqual([])
