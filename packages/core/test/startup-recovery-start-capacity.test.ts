@@ -208,6 +208,82 @@ it('rechecks the original idle window when a ready recovery reaches Start', asyn
   expect(startedIds()).toEqual(['first'])
 })
 
+it.each(['temporarily unavailable', 'expired', 'automatic recheck disabled'] as const)(
+  'requalifies a retained native predecessor at Start (%s)', async scenario => {
+    const held = Promise.withResolvers<void>()
+    const { core, fixture, hosted, request, holdFirst, oldRun, startedIds } = await capacityFixture(['first', 'late', 'other'],
+      async id => { if (id === 'first') await held.promise })
+    const observedAt = Date.now()
+    await core.registry.update('late', oldRun('late'), session => {
+      const previousRun = { runId: 'late-original-predecessor' }
+      const nativeTarget = session.nativeHandle
+      if (nativeTarget?.kind !== 'provider') throw new Error('The fixture has no native predecessor target')
+      const predecessor: AgentMuxContinuityOperation = {
+        operationId: 'late-original-resume', agentSessionId: 'late', trigger: 'startup',
+        policy: normalizeAgentContinuityPolicy({}), kind: 'resumed', reason: 'confirmed-idle',
+        admittedAt: observedAt, observedAt, rechecks: 0, previousRun, newRun: session.run, nativeTarget,
+        evidence: { kind: 'run-ended', state: 'interrupted', observedAt },
+        interruption: { support: 'provider', state: 'not-interrupted', source: 'native-protocol', previousRun,
+          nativeTarget, observedAt, nativeObservedAt: observedAt, nativeTurnId: 'original-turn', reason: 'completed' },
+        resumedInputBoundary: { initialInputByte: 0 }
+      }
+      return { ...session, updatedAt: observedAt, semanticStatus: undefined, nativeTurnEnds: undefined,
+        nativeBinding: { source: 'semantic-resume-target', run: session.run, observedAt },
+        retiredRuns: [previousRun], continuityOperations: { [predecessor.operationId]: predecessor } }
+    })
+    let readable = true
+    const provider = fixture.client.providers.get('codex')
+    const reads = vi.spyOn(provider, 'readPromptExecutionEvidence').mockImplementation(async context => {
+      if (context.nativeHandle?.sessionId !== 'native-late' || !readable) return null
+      return { id: 'confirmed-completion', sourceId: 'original-source', state: 'ended',
+        nativeTurnId: 'original-turn', endReason: 'completed', observedAt }
+    })
+    const predecessorReads = () => reads.mock.calls.filter(([context]) =>
+      context.requireCompleteNativeSnapshot && context.nativeHandle?.sessionId === 'native-late').length
+    const first = holdFirst(held.resolve)
+    await vi.waitFor(() => expect(startedIds()).toEqual(['first']), { timeout: 5000 })
+    const original = { ...request('late'), policy: { confirmedIdleWindowMs: 30_000, recheckMaxAttempts: scenario === 'automatic recheck disabled' ? 0 : 1 } }
+    await expect(hosted.sdk.ensureAgentContinuity(original)).resolves.toMatchObject({ kind: 'pending', reason: 'start-capacity' })
+    await vi.waitFor(() => expect(core.recovery.continuitySupervisor.readyStartupStarts.has('late')).toBe(true))
+
+    readable = false
+    const readsBeforeStart = predecessorReads()
+    if (scenario === 'expired') {
+      const now = Date.now.bind(Date)
+      vi.spyOn(Date, 'now').mockImplementation(() => now() + 60_000)
+    }
+    held.resolve()
+    await expect(first).resolves.toMatchObject({ kind: 'resumed' })
+    const reason = scenario === 'expired' ? 'idle-window-expired' : 'provider-unverified'
+    await vi.waitFor(async () => expect(await fixture.store.readMetadata('late')).toMatchObject({
+      run: oldRun('late'), continuity: { operationId: original.operationId, kind: 'pending', reason,
+        supervision: { phase: 'paused', attemptCount: 0 } }
+    }), { timeout: 6000 })
+    const parked = (await fixture.store.readMetadata('late'))!
+    expect(parked.continuity?.nextActionAt).toBeUndefined()
+    expect(parked.continuity?.recoveryInputs).toBeUndefined()
+    if (scenario === 'expired') {
+      expect(predecessorReads()).toBe(readsBeforeStart)
+      expect(startupBackgroundReceipt(parked)).toBeUndefined()
+      return
+    }
+    if (scenario === 'automatic recheck disabled') {
+      expect(startupBackgroundReceipt(parked)).toBeUndefined()
+      return
+    }
+    expect(startupBackgroundReceipt(parked)?.operationId).toBe(original.operationId)
+    await hosted.sdk.ensureAgentContinuity(request('other'))
+    await vi.waitFor(() => expect(startedIds()).toEqual(['first', 'other']), { timeout: 6000 })
+    await vi.waitFor(() => expect(predecessorReads()).toBeGreaterThanOrEqual(readsBeforeStart + 3), { timeout: 14000 })
+    expect((await fixture.store.readMetadata('late'))?.continuity).toEqual(parked.continuity)
+    readable = true
+    await vi.waitFor(async () => expect(await fixture.store.readMetadata('late')).toMatchObject({ continuity: {
+      operationId: original.operationId, kind: 'resumed', supervision: { attemptCount: 1 }
+    } }), { timeout: 9000 })
+    expect(startedIds()).toEqual(['first', 'other', 'late'])
+  }, 40000
+)
+
 it('retains an unstarted supervised retry through an outage and charges it only at Start', async () => {
   const probeEntered = Promise.withResolvers<void>(), releaseProbe = Promise.withResolvers<void>()
   let refused = false, providerUnavailable = true

@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { readFile, stat } from 'node:fs/promises'
+import { appendFile, readFile, stat, writeFile } from 'node:fs/promises'
 import { codexNativeSourceId, codexTurnRecordEvidence } from '@agentmux/providers/codex/turn-evidence'
 import { frontendRecoveryFixture } from './helpers/frontend-recovery-fixture.js'
 import { until } from './helpers/headless-runtime-fixture.js'
@@ -13,7 +13,10 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) { try { await close() } catch (error) { errors.push(error) } }
   if (errors.length) throw new AggregateError(errors, 'Private reboot cleanup failed')
 })
-it.runIf(process.platform === 'darwin').each(['fresh activity', 'untouched completed turn', 'new raw input before reboot'] as const)('restores the original native Session and workface across two actual Runtime/Core restarts without replaying its prompt (%s)', async scenario => {
+it.runIf(process.platform === 'darwin').each([
+  'fresh activity', 'untouched completed turn', 'new raw input before reboot',
+  'temporarily incomplete native snapshot', 'confirmed newer native turn'
+] as const)('preserves the original native Session and workface across two actual Runtime/Core restarts without replaying its prompt (%s)', async scenario => {
   const f = await frontendRecoveryFixture(cleanup, 'code', false)
   let sdk = f.sdk
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.scope.socketPath } }); cleanup.push(() => rpc.dispose())
@@ -73,19 +76,39 @@ it.runIf(process.platform === 'darwin').each(['fresh activity', 'untouched compl
         ...saved.nativePromptPredecessor!, sourceId: bootSource, evidenceId: oldCompletion.id
       }, continuity: operation, continuityOperations: { ...saved.continuityOperations, [operation.operationId]: operation } })
     }
-    await f.scope.restartNativeDaemon(); await f.scope.restart(); sdk = await f.scope.client()
+    await f.scope.restartNativeDaemon()
+    const incomplete = boot === 2 && scenario === 'temporarily incomplete native snapshot'
+    const newer = boot === 2 && scenario === 'confirmed newer native turn'
+    const originalSnapshot = incomplete ? await readFile(f.record, 'utf8') : undefined
+    if (incomplete) await appendFile(f.record, '{"type":')
+    if (newer) await appendFile(f.record, JSON.stringify({ type: 'event_msg', timestamp: new Date().toISOString(),
+      payload: { type: 'task_started', turn_id: 'newer-than-original' } }) + '\n')
+    await f.scope.restart(); sdk = await f.scope.client()
     expect(f.scope.owner.ownerInstanceId).not.toBe(ownerId); expect(f.scope.nativeProcessId).not.toBe(daemonPid)
     const ended = await sdk.statusAgent(f.original.agentSessionId)
     expect(ended.run).toMatchObject({ runId: previous.run.runId, state: 'interrupted' })
     const operationId = 'startup-boot-' + boot
     const result = await sdk.ensureAgentContinuity({ agentSessionId: f.original.agentSessionId, expectedRun: previous.session.run,
-      operationId, trigger: 'startup', commandOverride: f.command, policy: { retryMaxAttempts: 0 } })
-    if (boot === 2 && scenario === 'new raw input before reboot') {
+      operationId, trigger: 'startup', commandOverride: f.command, policy: { retryMaxAttempts: 0, recheckMaxAttempts: 1, recheckIntervalMs: 30 } })
+    if (newer || boot === 2 && scenario === 'new raw input before reboot') {
       expect(result).toMatchObject({ kind: 'pending', reason: 'idle-unknown', continuity: { supervision: { attemptCount: 0 } } })
       expect((await sdk.statusAgent(f.original.agentSessionId)).session.run).toEqual(previous.session.run)
       break
     }
-    expect(result.kind, JSON.stringify(result)).toBe('resumed')
+    if (incomplete) {
+      expect(result).toMatchObject({ kind: 'pending', reason: 'provider-unverified',
+        continuity: { operationId, previousRun: previous.session.run, supervision: { attemptCount: 0 } } })
+      await until(() => f.store.readMetadata(f.original.agentSessionId),
+        value => value?.continuity?.operationId === operationId && value.continuity.supervision?.phase === 'paused',
+        'original startup observation entered its background queue')
+      const starts = await f.starts()
+      const suspended = await sdk.statusAgent(f.original.agentSessionId)
+      expect(suspended.session.run).toEqual(previous.session.run)
+      expect(suspended.session.continuity?.nextActionAt).toBeUndefined()
+      await writeFile(f.record, originalSnapshot!)
+      await until(() => f.starts(), next => next.length > starts.length, 'original startup resumed without another request')
+      expect(await f.starts()).toHaveLength(starts.length + 1)
+    } else expect(result.kind, JSON.stringify(result)).toBe('resumed')
     const after = await until(() => sdk.statusAgent(f.original.agentSessionId), value => value.session.terminalFrontend?.state === 'attached', 'new original native frontend')
     expect(after.session.agentSessionId).toBe(f.original.agentSessionId)
     expect(after.session.nativeHandle).toEqual(original.session.nativeHandle)
