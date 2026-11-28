@@ -6,6 +6,8 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const configurationInverses = {
+  'direct-local-receipts': ['lib/use-service-notices.ts', "const receipts = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE,", 'const receipts = useAppStore('],
+  'direct-shared-receipts': ['lib/use-service-notices.ts', "const shared = useObservedAppStore('noticeReceipts', true, RECEIPT_SCOPE,", 'const shared = useAppStore('],
   'direct-reveal': ['components/SessionPane.tsx', "const incomingReveal = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const incomingReveal = useAppStore('],
   'direct-derived': ['components/SessionPane.tsx', "const derivedRequest = useObservedAppStore('sessionPane', observationVisible, consumerScope,", 'const derivedRequest = useAppStore('],
   'lose-previous-reveal': ['lib/use-observed-app-store.ts', '[previous.conversationRevealIntent, current.conversationRevealIntent]', '[current.conversationRevealIntent]'],
@@ -41,6 +43,14 @@ export default defineConfig({ ...base, cacheDir: '.tmp/retained-consumer-notific
         assert.equal(code.split(anchor).length - 1, 1)
         code = code.replace(anchor, inverse)
         process.stderr.write(`MUTATION_APPLIED=${configurationInverse}\n`)
+      }
+    }
+    if (path === 'apps/desktop/src/renderer/src/lib/use-service-notices.ts') {
+      // Count selector calls even if there are no notices and no array entries to read.
+      for (const [kind, object, field] of [['local', 'state', 'noticeReadReceipts[scope]'], ['shared', 'notices', 'map(item => item.readKey']] as const) {
+        const anchor = `state => ${object}.${field}`
+        assert.equal(code.split(anchor).length - 1, 1)
+        code = code.replace(anchor, `state => ((globalThis as any).__agentmuxReceiptSelection?.('${kind}'), ${object}).${field}`)
       }
     }
     const zoneInverse = process.env.AGENTMUX_ZONE_CONTEXT_INVERSE

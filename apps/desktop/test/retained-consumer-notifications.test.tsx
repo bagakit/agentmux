@@ -20,6 +20,8 @@ import { workbenchNavigationTabs } from '../src/renderer/src/lib/workbench-navig
 import { useWorkbenchObjectLayout } from '../src/renderer/src/hooks/useWorkbenchObjectLayout'
 import { api } from '../src/renderer/src/lib/api'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { sessionServiceNotices } from '../src/renderer/src/lib/session-service-notices'
+import { serviceNoticeFingerprint } from '../src/renderer/src/lib/use-service-notices'
 import * as topics from '../src/renderer/src/lib/scratch-topic-snapshots'
 import * as spatial from '../src/renderer/src/lib/space-agent-control'
 import * as workbenchTabs from '../src/renderer/src/lib/workbench-tabs'
@@ -1003,6 +1005,78 @@ it('a visited hidden Composer still refreshes its service and shared configurati
   expect(dom.container.querySelector(("button[aria-label=\"Reference " + _hygiene_fixturePath("repo/related.ts") + "\"]"))).toBeNull()
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(editor?.getAttribute('contenteditable')).toBe('true')
+})
+
+async function retainedNoticeScene(count: number) {
+  const mounted = Array.from({ length: count }, (_, index) => composerSession(`notice-${index}`))
+  const target = mounted[0]!, first = composerSession('first'), second = composerSession('second')
+  target.timelineObservation = { run: target.control.run, code: 'HISTORY_READ_FAILED', message: 'Original observation failed' }
+  const sessions = [...mounted, first, second]
+  const origin = (id: string) => ({ workspaceId: 'workspace', tabGroupId: 'group', tabId: `tab-${id}`, regionId: `region-${id}` })
+  const tabs = sessions.map(({ id }) => createWorkbenchTab(origin(id).tabId, { kind: 'agent', phase: 'attached',
+    regionId: origin(id).regionId, workspaceId: 'workspace', sessionId: id }))
+  useAppStore.setState({ sessions, tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    layouts: { workspace: createWorkspaceLayout('group', tabs.map(tab => tab.id)) },
+    mainSurface: 'agents', activeWorkspaceId: 'workspace', workbenchSpaceSelection: null,
+    viewModes: Object.fromEntries(mounted.map(({ id }) => [id, 'terminal' as const])),
+    agentComposerDrafts: { [target.id]: 'Original draft' }, noticeReadReceipts: {}, runtimeEndpointWarnings: [] })
+  expect(useAppStore.getState().focusExecutionSession(first.id)).toBe(true)
+  const show = (visible: boolean) => dom.render(<>{mounted.map(({ id }) => <SessionPane key={id} sessionId={id} surfaceKind="agent"
+    interactiveResize={false} visible={visible} linkOrigin={origin(id)} />)}</>)
+  await show(true)
+  await show(false)
+  const editors = [...dom.container.querySelectorAll('.ProseMirror')]
+  expect(editors).toHaveLength(count)
+  const checkOriginal = () => {
+    expect([...dom.container.querySelectorAll('.ProseMirror')]).toEqual(editors)
+    expect(editors[0]!.textContent).toBe('Original draft')
+    expect(useAppStore.getState().sessions[0]!.control).toBe(target.control)
+  }
+  return { target, first, second, show, checkOriginal }
+}
+
+it.each([1, 29])('retained receipt selectors ignore unrelated input, status and focus with %i mounted pairs', async count => {
+  const reads = { local: 0, shared: 0 }
+  vi.stubGlobal('__agentmuxReceiptSelection', (kind: keyof typeof reads) => { reads[kind]++ })
+  try {
+    const { target, first, second, checkOriginal, show } = await retainedNoticeScene(count)
+    expect(reads.local).toBeGreaterThanOrEqual(count)
+    expect(reads.shared).toBeGreaterThanOrEqual(count)
+    const before = checks(), receipts = useAppStore.getState().noticeReadReceipts
+    reads.local = reads.shared = 0
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: first.hostId, event: {
+      type: 'agent-status', agentSessionId: first.id, state: 'working',
+      evidence: { source: 'native-hook', observedAt: Date.now(), run: first.control.run }
+    } }))
+    expect(useAppStore.getState().sessions.at(-2)?.status.state).toBe('working')
+    await act(async () => useAppStore.getState().setAgentComposerDraft(first.id, 'Other draft'))
+    expect(dom.draft(first.id)).toBe('Other draft')
+    await act(async () => { expect(useAppStore.getState().focusExecutionSession(second.id)).toBe(true) })
+    expect(useAppStore.getState().workbenchSpaceSelection?.tabId).toBe(`tab-${second.id}`)
+    expect(useAppStore.getState().noticeReadReceipts).toBe(receipts)
+    console.log('RECEIPT_SELECTIONS ' + JSON.stringify({ count, ...reads, commits: checks().commits - before.commits }))
+    expect(reads).toEqual({ local: 0, shared: 0 })
+    expect(checks()).toEqual(before)
+    const notice = sessionServiceNotices(target).find(item => item.id === 'timeline-observation')!
+    expect(notice.readKey).toBeTruthy()
+    const mailbox = () => dom.container.querySelector('button[aria-label^="Mailbox:"]')?.getAttribute('aria-label')
+    const unread = mailbox()
+    expect(unread).toContain('Notices 2 need attention')
+    await act(async () => useAppStore.setState({ noticeReadReceipts: {
+      'global:sessions': { [notice.readKey!]: serviceNoticeFingerprint(notice) }
+    } }))
+    expect(mailbox()).toContain('Notices 1 need attention')
+    expect(reads.local).toBeGreaterThan(0)
+    expect(reads.shared).toBeGreaterThan(0)
+    await act(async () => useAppStore.setState({ noticeReadReceipts: {} }))
+    expect(mailbox()).toBe(unread)
+    await show(true)
+    checkOriginal()
+    await dom.render(null)
+    reads.local = reads.shared = 0
+    await act(async () => useAppStore.setState({ noticeReadReceipts: { [target.id]: { local: 'read' } } }))
+    expect(reads).toEqual({ local: 0, shared: 0 })
+  } finally { Reflect.deleteProperty(globalThis, '__agentmuxReceiptSelection') }
 })
 
 it.each([1, 29])('retained Pane intents ignore unrelated publications with %i mounted pairs', async count => {
