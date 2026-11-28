@@ -37,7 +37,9 @@ if (args.includes('app-server')) {
         throw new Error('Unknown private diagnostic failure')
       }
       const thread = { id: nativeId, sessionId: 'private-native-session', canAcceptDirectInput: true, status: { type: 'idle' } }
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: message.method === 'thread/read' ? { thread } : {} }))
+      const result = message.method === 'account/read' ? { account: null, requiresOpenaiAuth: false }
+        : message.method === 'thread/read' ? { thread } : {}
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }))
     })
   })
 } else {
