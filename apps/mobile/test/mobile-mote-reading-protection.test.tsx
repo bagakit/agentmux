@@ -282,7 +282,12 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     let openingView = full.window.view
     const requests: Array<Parameters<typeof read>[0]> = []
     const preparations: Parameters<typeof read>[0][] = [], continuations: string[] = []
-    const failures: unknown[] = []
+    const failures = new Map<Parameters<typeof read>[0], unknown>()
+    const waitForFullWindow = (index: number) => wait(() => {
+      const request = requests[index]!
+      expect(request).toMatchObject({ agentSessionId: sid, preserveCurrent: true, cursor: expect.any(String) })
+      expect(failures.get(request)).toMatchObject({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })
+    })
     let completedReads = 0
     const mountedRead: typeof read = async (input, options) => {
       const view = openingView
@@ -290,6 +295,13 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
       if (input.background && input.retainLatest) preparations.push(input)
       else requests.push(input)
       try {
+        // Keep the first background preparation in flight until the foreground
+        // reaches the current page. Its cancellation must not count as a full window.
+        if (input === preparations[0]) {
+          const signal = options!.signal!
+          if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+          signal.throwIfAborted()
+        }
         const packet = await read({ ...input, ...(view ? { view } : {}) }, options)
         if (packet.window.complete && !input.background) completedReads++
         if (input.background && !options?.signal?.aborted) {
@@ -300,7 +312,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
         }
         return packet
       }
-      catch (error) { failures.push(error); throw error }
+      catch (error) { failures.set(input, error); throw error }
     }
     Object.assign(f.client, { readAgentConversation: mountedRead,
       readConversationChanges: native.client.readConversationChanges.bind(native.client),
@@ -328,8 +340,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
 
     const before = requests.length
     await swipe(130)
-    await wait(() => expect(requests[before]).toMatchObject({ preserveCurrent: true }))
-    await wait(() => expect(failures).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })))
+    await waitForFullWindow(before)
     expect(view.element.querySelector('[data-native-record-id="native-step-1399"]')).toBe(latest)
     expect(view.element.textContent).not.toContain('读取失败')
     expect(view.element.textContent).not.toContain(olderText)
@@ -350,11 +361,7 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     expect(preparations[0]).toMatchObject({ agentSessionId: sid, nativeSource: { providerId: 'claude', nativeSessionId: 'native-main' } })
     const returnStart = requests.length
     await swipe(5500, 1)
-    await wait(() => {
-      expect(requests[returnStart]?.preserveCurrent).toBe(true)
-      expect(failures).toHaveLength(2)
-      expect(failures[1]).toMatchObject({ code: 'AGENT_CONVERSATION_WINDOW_FULL' })
-    })
+    await waitForFullWindow(returnStart)
     expect(view.element.querySelector('[data-native-record-id="native-step-130"]')).toBe(older)
     expect(view.element.textContent).not.toContain('读取失败')
     await wait(() => expect(view.element.querySelector('[aria-busy="true"]')).toBeNull())
@@ -366,8 +373,10 @@ it('mobile bidirectional prefetch keeps a full window until an actual edge gestu
     expect(requests[returnStart + 1]?.preserveCurrent).toBeUndefined()
     expect(completedReads).toBe(completed + 1)
     expect(requests.slice(returnStart + 1).some(input => input.preserveCurrent)).toBe(false)
+    await wait(() => expect(failures.get(preparations[0]!)).toMatchObject({ name: 'AbortError' }))
+    const backStart = requests.length
     await swipe(130)
-    await wait(() => expect(failures).toHaveLength(3))
+    await waitForFullWindow(backStart)
     await swipe(0)
     await wait(() => expect(view.element.textContent).toContain(olderText))
     const source = native.client as unknown as { readSessionHistoryPage: typeof native.client.sessionHistoryPage }
