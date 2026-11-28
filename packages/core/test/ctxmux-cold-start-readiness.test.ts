@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
@@ -30,7 +30,7 @@ vi.mock('node:fs/promises', async original => {
   }
 })
 import { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
-import { CTXMUX_MANIFEST_SHA256, ctxmuxOwnerReceiptPath } from '../src/runtime-paths.js'
+import { CTXMUX_MANIFEST_SHA256, ctxmuxOwnerReceiptPath, defaultCtxmuxStateDirectory } from '../src/runtime-paths.js'
 import { AgentMuxClient } from '../src/client.js'
 
 const cleanup: (() => Promise<void>)[] = []
@@ -87,6 +87,29 @@ exec "$@"
 }
 
 describe('SDK owns the original durable activation', () => {
+  it('reports the original daemon diagnostic through public Core when the child exits before readiness', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'amx-exit-'))
+    cleanup.push(() => rm(directory, { recursive: true, force: true }))
+    vi.stubEnv('AGENTMUX_RUNTIME_DIRECTORY', directory)
+    vi.stubEnv('AGENTMUX_STATE_DIRECTORY', join(directory, 'state'))
+    vi.stubEnv('AGENTMUX_AGENT_SESSION_STORE', join(directory, 'sessions.sqlite'))
+    vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', join(directory, 'messages.sqlite'))
+    await mkdir(defaultCtxmuxStateDirectory(), { recursive: true, mode: 0o700 })
+    const database = join(defaultCtxmuxStateDirectory(), 'state.sqlite3')
+    const contents = Buffer.from('not a SQLite database')
+    await writeFile(database, contents, { mode: 0o600 })
+
+    const actual = await vi.importActual<typeof import('node:child_process')>('node:child_process')
+    boundary.spawn.mockImplementation(actual.spawn)
+    const client = new AgentMuxClient({ providers: [] })
+    cleanup.push(() => client.dispose())
+    const error = await client.connect().catch(error => error)
+    expect(error).toMatchObject({ code: 'CTXMUX_UNAVAILABLE' })
+    expect(error.message).toContain('exited before publishing readiness')
+    expect(error.message).toContain('file is not a database')
+    expect(await readFile(database)).toEqual(contents)
+  })
+
   it('keeps one child after bounded waits and disconnect, then proves late ownership without activation artifacts', async () => {
     const h = await fixture(), other = new CtxmuxRunAdapter()
     cleanup.push(async () => other.disconnect())
