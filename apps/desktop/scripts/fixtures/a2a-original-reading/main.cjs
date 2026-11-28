@@ -2,6 +2,7 @@ const { app, BrowserWindow } = require('electron')
 const assert = require('node:assert/strict'), fs = require('node:fs/promises'), path = require('node:path'), crypto = require('node:crypto')
 const [html, privateRoot, evidence] = process.argv.slice(2)
 const protocolCards = process.argv.includes('--protocol-cards')
+const continuation = process.argv.includes('--continuation')
 app.setPath('userData', path.join(privateRoot, 'user-data'))
 app.setPath('sessionData', path.join(privateRoot, 'session-data'))
 let win
@@ -78,6 +79,32 @@ async function protocolScenario(width, theme, generation) {
   await frame('captured-public-'+theme)
   receipt.scenarios.push({width,theme,bodies:source.bodies,positions})
 }
+async function continuationScenario(width, theme, generation) {
+  await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
+  await evaluate(`a2aOriginalReading.seed(${JSON.stringify(theme)},${generation},'continuation')`)
+  const record = `document.querySelector('[data-conversation-event-kind="continuation"]')`
+  const button = `${record}.querySelector('[aria-label="查看 AMUX 协议"]')`
+  const panel = `${record}.querySelector('.conversation-detail-popover')`
+  const previous = `document.querySelector('[data-message-id="previous-agent-result"] .log-turn__body')`
+  await waitFor(record)
+  assert.equal(await evaluate(`${record}.querySelector('.log-turn__event-reading,.log-turn__who')`), null)
+  assert.ok((await evaluate(`${record}.innerText`)).includes('恢复后继续'))
+  assert.ok((await evaluate(`document.querySelector('[data-message-id="human-continue-example"] .log-turn__body').innerText`)).includes('<amux:continue />'))
+  const bounds = await bounded(record, 'Continuation title and controls', 0)
+  const priorBounds = await bounded(previous, 'Previous Agent reply', 0)
+  await frame(`continuation-${theme}-${width}`)
+  await click(button)
+  assert.equal(await evaluate(`${panel}.querySelector('pre').innerText`), '<amux:continue />')
+  const visible = await bounded(panel, 'Continuation protocol', 0)
+  assert.ok(width > 400 ? visible.x >= bounds.x + bounds.width + 4 : visible.y >= bounds.y + bounds.height + 4,
+    'The popup uses the right of a wide event and below a narrow event: ' + JSON.stringify({ bounds, visible }))
+  assert.deepEqual(await bounded(record, 'Continuation with protocol open', 0), bounds)
+  assert.deepEqual(await bounded(previous, 'Previous reply while the protocol is open', 0), priorBounds)
+  await frame(`continuation-${theme}-${width}-protocol`)
+  await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  await waitFor(`!${panel} && document.activeElement === ${button}`)
+  receipt.scenarios.push({ width, theme, bounds })
+}
 async function scenario(width, theme, generation) {
   const height = width < 400 ? 1050 : 760
   receipt.stage = { width, theme, action: 'seed' }
@@ -137,11 +164,13 @@ app.whenReady().then(async () => {
     win = new BrowserWindow({ show: false, width: 960, height: 1050, webPreferences: { backgroundThrottling: false, sandbox: false } })
     win.webContents.on('console-message', details => { if (details.level === 'error') receipt.consoleErrors.push(details.message) })
     win.webContents.debugger.attach('1.3')
-    await win.loadFile(html,{query:protocolCards?{protocolCards:'1'}:{}})
+    await win.loadFile(html,{query:protocolCards || continuation ? {protocolCards:'1'} : {}})
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
     await waitFor('window.a2aOriginalReading?.ready && document.querySelector("[data-generation]")')
     let generation = 0
-    if(protocolCards) {
+    if(continuation) {
+      for (const theme of ['dark', 'light']) for (const width of [960, 332]) await continuationScenario(width, theme, ++generation)
+    } else if(protocolCards) {
       await protocolScenario(960,'dark',1)
       await protocolScenario(360,'light',4)
     } else for (const theme of ['dark', 'light']) for (const width of [960, 332]) await scenario(width, theme, ++generation)

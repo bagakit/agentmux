@@ -50,6 +50,7 @@ mountThemeRuntime(window, { appAppearance: 'dark' })
 let reset: (generation: number) => void
 let showDeclarations = protocolCards
 let showCaptured = false
+let showContinuation = false
 function Scene() {
   const [generation, setGeneration] = useState(0)
   reset = setGeneration
@@ -57,7 +58,13 @@ function Scene() {
     <main className="original-reading-probe" data-generation={generation}>
       <header className="original-reading-probe__header"><strong>Conversation</strong><span>A2A original reading</span></header>
       <section className="original-reading-probe__messages" aria-label="Conversation records" key={generation}>
-        {generation === 0 ? null : showCaptured ? (['heartbeat','calendar','automation'] as const).map(kind=><CapturedConversationMessage key={kind}
+        {generation === 0 ? null : showContinuation ? <>
+          <ConversationMessage messageId="previous-agent-result" content="检查已完成，剩余一项等待继续。" speaker={{ role: 'agent', id: recipientSessionId }} createdAt={0} />
+          <CapturedConversationMessage item={{ id: 'recovery-continuation', agentSessionId: recipientSessionId, source: 'user', kind: 'user_message', title: 'Prompt',
+            status: 'complete', createdAt: 1000, updatedAt: 1000, content: '<amux:continue />', publicContent: 'confirmed', declaredTrigger: 'continuation' }}
+            recordedIdentity speaker={{ role: 'unknown' }} conversationSessionId={recipientSessionId} executionHostId={hostId} />
+          <ConversationMessage messageId="human-continue-example" content="<amux:continue />" contentBoundary="body" speaker={{ role: 'human' }} createdAt={2000} />
+        </> : showCaptured ? (['heartbeat','calendar','automation'] as const).map(kind=><CapturedConversationMessage key={kind}
           item={{id:'captured-'+kind,agentSessionId:recipientSessionId,source:'user',kind:'user_message',title:'Prompt',status:'complete',createdAt:0,updatedAt:0,content:bodies[kind],publicContent:'confirmed',declaredTrigger:kind}}
           recordedIdentity speaker={{role:'unknown'}} conversationSessionId={recipientSessionId} executionHostId={hostId} />)
         : showDeclarations ? Object.entries(declared).map(([kind, content])=><ConversationMessage key={kind} messageId={'declared-'+kind}
@@ -73,11 +80,12 @@ function Scene() {
 }
 Object.assign(window, { a2aOriginalReading: {
   ready: true,
-  seed(theme: 'dark' | 'light', generation: number, face?: 'declarations' | 'original' | 'captured') {
+  seed(theme: 'dark' | 'light', generation: number, face?: 'declarations' | 'original' | 'captured' | 'continuation') {
     if (pending.length) throw new Error('Do not discard an unsettled private original read')
     calls.length = 0
     showDeclarations = protocolCards && face === 'declarations'
     showCaptured = protocolCards && face === 'captured'
+    showContinuation = face === 'continuation'
     updateThemeSelection({ appAppearance: theme })
     flushSync(() => reset(generation))
     const field = document.querySelector<HTMLTextAreaElement>('[aria-label="Unsent draft"]')!
