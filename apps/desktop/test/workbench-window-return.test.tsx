@@ -5,7 +5,7 @@ import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 import { createClientUiRoot } from './helpers/client-ui-render'
-import { placeWorkbenchWindow, registerWorkbenchDocument, workbenchWindowPlacement } from '../src/renderer/src/lib/workbench-window-registry'
+import { observeWorkbenchNativeVisibility, placeWorkbenchWindow, registerWorkbenchDocument, workbenchWindowPlacement } from '../src/renderer/src/lib/workbench-window-registry'
 
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
@@ -27,6 +27,7 @@ it('shows the original window in both Space and the selected Focus slot', async 
   destination.id = 'notice-window-root'
   document.body.append(container, destination)
   const root = createClientUiRoot(container)
+  const releaseDocument = registerWorkbenchDocument(destination.ownerDocument, identity)
   const call = vi.spyOn(api.ui.workbenchWindows, 'call').mockImplementation(async method => {
     if (method === 'app.window.return') await placeWorkbenchWindow(target, null)
     return { windows: [], recordedOperation: null }
@@ -42,7 +43,7 @@ it('shows the original window in both Space and the selected Focus slot', async 
     const input = container.querySelector<HTMLInputElement>('#notice-focus input')!
     expect(input).not.toBeNull()
     let moving!: Promise<void>
-    await act(() => { moving = placeWorkbenchWindow(target, { destination, window: identity }) })
+    await act(() => { moving = placeWorkbenchWindow(target, { destination, window: identity, returnContext: { surface: 'space', reference, view: 'tab' } }) })
     await act(async () => moving)
     expect(destination.querySelector('input')).toBe(input)
     const button = (slot: string, name: string) => Array.from(container.querySelectorAll<HTMLButtonElement>(`#notice-${slot} button`))
@@ -52,13 +53,47 @@ it('shows the original window in both Space and the selected Focus slot', async 
     expect(button('space', 'Show window')).toBeDefined()
     await act(async () => { show!.click() })
     expect(call).toHaveBeenCalledWith('app.window.focus', expect.objectContaining(identity))
-    await act(async () => { button('focus', 'Bring back')!.click() })
+    expect(button('focus', 'Return to Space')).toBeDefined()
+    await act(async () => { button('focus', 'Return to Space')!.click() })
     expect(call).toHaveBeenCalledWith('app.window.return', expect.objectContaining(identity))
     expect(container.querySelector('#notice-focus input')).toBe(input)
     expect(input.value).toBe('Original draft')
     expect(button('space', 'Show window')).toBeUndefined()
     expect(button('focus', 'Show window')).toBeUndefined()
+
+    await act(() => { moving = placeWorkbenchWindow(target, { destination, window: identity }) })
+    await act(async () => moving)
+    const descriptor = { ...identity, target, presentation: 'unknown' as const, bounds: null, focused: null }
+    await act(() => {
+      releaseDocument()
+      observeWorkbenchNativeVisibility([{ ...descriptor, documentGeneration: null }])
+    })
+    expect(container.querySelector('#notice-focus [role="status"]')?.textContent).toContain('unconfirmed')
+    expect(button('focus', 'Show window')?.classList.contains('primary-button')).toBe(true)
+    expect(button('focus', 'Return to original view')).toBeDefined()
+    expect(button('focus', 'Recover original window')).toBeDefined()
+
+    await act(() => {
+      observeWorkbenchNativeVisibility([descriptor])
+      observeWorkbenchNativeVisibility([])
+      observeWorkbenchNativeVisibility([{ ...descriptor, windowId: 'other', documentGeneration: null }])
+      observeWorkbenchNativeVisibility([{ ...descriptor, target: { ...target, tabId: 'other' }, documentGeneration: null }])
+    })
+    expect(button('focus', 'Show window')?.classList.contains('primary-button')).toBe(true)
+    await act(() => { observeWorkbenchNativeVisibility([{ ...descriptor, documentGeneration: null }]) })
+    expect(container.querySelector('#notice-focus [role="status"]')?.textContent).toContain('document ended')
+    expect(button('focus', 'Show window')).toBeUndefined()
+    expect(button('focus', 'Return to original view')).toBeUndefined()
+    const recover = button('focus', 'Recover original window')!
+    expect(recover.classList.contains('primary-button')).toBe(true)
+    await act(async () => { recover.click() })
+    expect(call).toHaveBeenCalledWith('app.window.open', expect.objectContaining({ target }))
+    expect(destination.querySelector('input')).toBe(input)
+    expect(input.value).toBe('Original draft')
+    await act(() => { moving = placeWorkbenchWindow(target, null) })
+    await act(async () => moving)
   } finally {
+    releaseDocument()
     call.mockRestore()
     await act(async () => root.unmount())
     container.remove()
@@ -160,7 +195,7 @@ it.each(['tab', 'region', 'cross-display-tab', 'cross-display-region'] as const)
       try {
         const buttons = [...focus.querySelectorAll('button')]
         await act(async () => { buttons.find(button => button.textContent === 'Show window')!.click() })
-        await act(async () => { buttons.find(button => button.textContent === 'Bring back')!.click() })
+        await act(async () => { buttons.find(button => button.textContent === 'Return to original view')!.click() })
         expect(call).toHaveBeenCalledWith('app.window.focus', expect.objectContaining(childScope))
         expect(call).toHaveBeenCalledWith('app.window.return', expect.objectContaining(childScope))
       } finally { call.mockRestore() }

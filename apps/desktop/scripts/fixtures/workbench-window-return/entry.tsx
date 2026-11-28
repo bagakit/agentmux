@@ -44,7 +44,7 @@ function Proof() {
         assert(geometry.theme === (file.endsWith('-light.png') ? 'light' : 'dark'), 'The capture must use the requested original theme')
         assert(geometry.title === 'This Tab is in a separate window.', 'Actual placeholder explains the original Tab')
         assert(geometry.buttons.some((button: any) => button.label === 'Show window' && button.hit) &&
-          geometry.buttons.some((button: any) => button.label === 'Bring back' && button.hit), 'The original actions are visible and hittable')
+          geometry.buttons.some((button: any) => button.label === 'Return to Space' && button.hit), 'The original actions are visible and hittable')
         frames.push({ file, geometry })
         return geometry
       }
@@ -86,7 +86,7 @@ function Proof() {
           show.input.documentGeneration === child.documentGeneration, 'Show window focuses the exact existing native window')
         await bridge.click('#focus-home .detached-workface__actions button:nth-child(2)')
         const recall = await wait(() => actions.find(action => action.method === 'app.window.return'))
-        assert(recall.input.windowId === child.windowId && recall.input.documentGeneration === child.documentGeneration, 'Bring back addresses the exact original window')
+        assert(recall.input.windowId === child.windowId && recall.input.documentGeneration === child.documentGeneration, 'Return to Space addresses the exact original window')
         returned = recall.page
         assert(document.getElementById('focus-home')!.contains(original), 'Recall preserves the currently selected Focus occurrence')
         setShowFocus(false)
