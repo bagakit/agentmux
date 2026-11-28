@@ -120,6 +120,10 @@ Main 新建 Agent 经 `launchAdmittedAgent` → Hosted `createAgentWithDelivery`
 
 Desktop 的 `RuntimeController.resumeSession` 与 `performRecovery` 在上述两条链路上选择 Runtime 连接。Main 的事件缓存缺项时，Core 的 continuity 回执可经 `sessionByTarget` 交付真实的 Session 投影，并核对 Core 确认的 Run；缓存缺口不会重新要求完整的 `connect()`。批量打开时的辅助观察按 Session 分别保留失败，物理状态读取不等待该 Session 的语义观察完成，当前上下文未知时如实呈现。managed Hook 配置 helper 的无 Session 事件诊断有范围限制：listener／binding 的 `hookIngressObservation` 不能当成配置修复的回执。
 
+启动与重连的 Core 对账按原 Session 绑定、此前观察过的进程及在途 Stop／Hook 读取准确 Native `Status`。Desktop 的 `sessions:snapshot` 从 Core 空间索引读取各 Host 的保存 Terminal Run ID，再经 `RuntimeController.snapshot` 请求该 Host 的成员投影。索引读取失败沿独立观察告示报告，当前 Session 与活跃 Run 继续观察，既有投影与布局继续保留。Hosted 自动重观察使用同一投影范围，并带上它仍持有的 Terminal 读者。ctxmux 宣告 `native.list_live` 时，通过该接口发现活跃 Run；较早的同代 Runtime 每次只保留一页 `List` 摘要，筛出活跃 ID。完整状态只读取活 Run、当前 Session 绑定和准确保存的 Terminal。Terminal 历史仍可通过零参数 SDK 目录、公开分页目录及原 Run 读取。Hosted 临时命令在停止后用准确的 `runtimeSubject` 核实自身 Run 已结束；只有同一 Run 返回终局状态才可移除。
+
+Hook interpreter 的旧引用若只剩不可反查的摘要，就保留原文件，直到准确 Runtime 与 launch operation 有可核对的终局。启动不为推测这类引用去扫描完整历史。没观察到结束不能授权回收。
+
 ### 1.2 输入顺序与等待成本
 
 输入顺序与等待成本的行为要求（包括哪些手段不能用来降低输入成本）见[连续阅读与输入响应](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)；本节说明当前实现怎样保证字节、目标、授权与写入顺序。
