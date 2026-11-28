@@ -186,15 +186,17 @@ app.whenReady().then(async()=>{
     assert.equal(await evaluate(`${item('Copy')}.hasAttribute('data-disabled')`),false,'The actual original selection remains copyable')
     await frame('320-dark-selection');await click(item('Copy'));await waitFor(`!${menu}`)
     assert.equal(await evaluate('terminalMenu.facts().clipboard.at(-1)'),'src/original.txt')
-    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1})
     for(const chord of [{key:'ContextMenu',code:'ContextMenu',vk:93,modifiers:0},{key:'F10',code:'F10',vk:121,modifiers:8}]){
+      if(chord.key==='F10')await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:1,y:1})
       await evaluate(`${textarea}.focus();terminalMenu.clearInputs()`);await key(chord.key,chord.code,chord.vk,chord.modifiers);await opened()
       const facts=await evaluate('terminalMenu.facts()')
       assert.equal(facts.inputs.length,0,'A real context-menu chord never reaches PTY input')
       assert.ok(facts.gestures.some(event=>event.type==='keydown'&&event.trusted&&event.key===chord.key),'The original menu key was trusted browser input')
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),true)
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[title*="src/original.txt"]'))`),false,'A keyboard request does not reuse the prior pointer path')
-      if(chord.key==='ContextMenu')await frame('320-dark-keyboard')
+      assert.equal(await evaluate(`${menu}.contains(document.activeElement) && getComputedStyle(document.activeElement).outlineStyle !== 'none'`),true,
+        'Keyboard focus stays distinct from a stationary pointer')
+      await frame(chord.key==='ContextMenu'?'320-dark-keyboard-pointer':'320-dark-keyboard')
       result.scenarios.push({kind:'keyboard',chord,inputs:facts.inputs,gestures:facts.gestures});await close()
     }
     await evaluate(`(() => {
