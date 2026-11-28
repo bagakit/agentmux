@@ -14,6 +14,7 @@ import { createPortal } from 'react-dom'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { RegionCopyLinkRow, regionCopyLinkActions, RegionMenuEntryView, useRegionMenuEntries, useRegionMenuObservation, type RegionContextContribution } from './RegionContextMenu'
 import { AgentMenuContent } from './AgentMenuContent'
+import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
 import { AgentMenuIdentityActions } from './AgentMenuIdentityActions'
 import { useSessionStop } from './SessionStop'
 import { useWorkbenchPresentationActive, WorkbenchPresentationContext } from '../lib/workbench-presentation'
@@ -56,8 +57,8 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
   portalTargetId?: string | null
   resultReview?: ReactNode
   recordDetails?: ReactNode
-  currentConversationActions?: ReactNode
-  forkAction?: ((action: AgentDerivedAction) => ReactNode) | undefined
+  currentConversationActions?: CurrentForkMenuAction | null | undefined
+  forkAction?: ((action: AgentDerivedAction) => CurrentForkMenuAction | null) | undefined
   nativeSession?: AgentNativeSourceReference | undefined
 }) {
   const settings = useContext(SettingsNavigation)

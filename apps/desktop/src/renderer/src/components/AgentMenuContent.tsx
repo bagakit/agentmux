@@ -1,4 +1,4 @@
-import { useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -8,7 +8,8 @@ import { sameAgentControl } from '../lib/agent-menu-target'
 import { parseAgentDerivedActionFields, resolveAgentDerivedActions, supportsAgentDerivedActionSources, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { useAppStore } from '../store'
 import type { RegionExecutionHost } from '../lib/region-execution-host'
-import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveHeading, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
+import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel, type DerivePanelEntry } from './DerivePanel'
+import type { CurrentForkMenuAction } from './AgentCurrentForkControls'
 import { WorkbenchMenuScope } from './WorkbenchMenuScope'
 import { WorkbenchMenuSubmenu } from './WorkbenchMenuSubmenu'
 
@@ -31,9 +32,9 @@ export type AgentMenuExtensions = {
   details?: ReactNode
   identityActions?: ReactNode
   /** The Fork entry and its review; placed in the derived group's official order. */
-  controls?: ReactNode
+  controls?: CurrentForkMenuAction | null | undefined
   /** Renders a user's fork-based action through the same Fork controller and receipt. */
-  forkAction?: ((action: AgentDerivedAction) => ReactNode) | undefined
+  forkAction?: ((action: AgentDerivedAction) => CurrentForkMenuAction | null) | undefined
   workspace?: ReactNode
   connections?: ReactNode
   maintenance?: ReactNode
@@ -47,31 +48,22 @@ type DeriveControls = {
   onCustomize?: (() => void) | undefined
 }
 
-type DeriveEntry = {
-  id: string; label: string; description: string; action?: AgentDerivedAction; control: ReactNode
-}
-
 function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDerived, onCustomize, controls, forkAction }: DeriveControls & {
-  canControl: boolean; controls: ReactNode; forkAction: AgentMenuExtensions['forkAction']
+  canControl: boolean; controls: AgentMenuExtensions['controls']; forkAction: AgentMenuExtensions['forkAction']
 }) {
   const Menu = useContext(WorkbenchMenuScope)
-  // The invoking menu unmounts on close. Its review keeps the action definition
-  // it opened with while the callers continue to qualify the current source.
+  // Keep the opened definition and source while the caller qualifies current control.
   const [reviewedControl] = useState(deriveControl)
   const sourceChanged = Boolean(reviewedControl && deriveControl && !sameAgentControl(reviewedControl, deriveControl))
   const [catalogue] = useState(() => resolveAgentDerivedActions(useAppStore.getState().config?.agentDerivedActions)
     .map(item => item.kind === 'custom' ? { ...item, action: { ...item.action } } : item))
-  const [previewId, setPreviewId] = useState<string | null>(null)
   const [edits, setEdits] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [editor, setEditor] = useState<{ id: string; text: string; issue?: string } | null>(null)
-  const sourceAction = useRef<HTMLElement>(null)
-  const previewRegionId = useId()
-  const preview = useRef<HTMLElement>(null)
   const reading = useRef<HTMLDivElement>(null)
   const editorInput = useRef<HTMLTextAreaElement>(null)
   const editorId = editor?.id
   useLayoutEffect(() => {
-    const area = preview.current
+    const area = editorInput.current?.closest('.derive-panel__preview')
     const win = area?.ownerDocument.defaultView
     if (!editorId || !area || !win) return
     editorInput.current?.focus()
@@ -86,30 +78,7 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
     return () => win.removeEventListener('keydown', escapeEdit, true)
   }, [editorId])
 
-  const entries = catalogue.flatMap<DeriveEntry>(item => {
-    if (item.kind === 'custom') {
-      if (!canControl || !supportsAgentDerivedActionSources(item.action, 1)) return []
-      const edited = edits.get(item.action.id)
-      const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
-      const control = action.base === 'fork' ? forkAction?.(action) : onDerived
-        ? <Menu.Item className="tab-context-menu__item" data-derived-action={action.id} onSelect={() => reviewedControl ? onDerived(action, reviewedControl) : onDerived(action)}>
-          <DeriveActionLabel icon="action.derived-action">{action.label}…</DeriveActionLabel>
-        </Menu.Item> : null
-      return control ? [{ id: action.id, label: action.label, description: action.instruction, action, control }] : []
-    }
-    const control = item.id === 'fork' ? controls : item.id === 'take-over' && canControl && onTakeOver
-      ? <Menu.Item className="tab-context-menu__item" onSelect={onTakeOver}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item>
-      : item.id === 'pass-on-experience' && canControl && onLearn
-        ? <Menu.Item className="tab-context-menu__item" onSelect={onLearn}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item> : null
-    return control ? [{ ...item, control }] : []
-  })
-  const active = entries.find(entry => entry.id === previewId) ?? entries[0]
-  if (!active) return null
-  const activeAction = active.action
-  const editing = editor?.id === active.id ? editor : null
-
   function closeEditor() {
-    // Restore the reading region before handing keyboard focus back to it.
     flushSync(() => setEditor(null))
     reading.current?.focus()
   }
@@ -124,73 +93,64 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
       editorInput.current?.focus()
     }
   }
-  function previewKey(event: ReactKeyboardEvent<HTMLElement>) {
-    if (event.key === 'Escape') return
-    event.stopPropagation()
-    if (event.key === 'ArrowLeft' && event.target === reading.current) {
-      event.preventDefault()
-      sourceAction.current?.focus()
-    }
-    if (event.key === 'Tab') {
-      event.preventDefault()
-      const targets = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[data-derive-preview-focus]'))
-      const index = targets.indexOf(event.target as HTMLElement)
-      const next = targets[index + (event.shiftKey ? -1 : 1)] ?? sourceAction.current
-      next?.focus()
-    }
+
+  function describe(description: string) {
+    return <DeriveInstruction data-derive-preview-focus="" ref={reading} tabIndex={-1}
+      aria-label="Action description" role="region">{description}</DeriveInstruction>
   }
+
+  function previewAction(action: AgentDerivedAction, reason?: string | null) {
+    if (editor?.id === action.id) return <>
+      <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editor.text} readOnly={sourceChanged}
+        aria-invalid={editor.issue ? true : undefined} onChange={event => setEditor({ id: editor.id, text: event.currentTarget.value })} />
+      {editor.issue ? <p role="alert">{editor.issue}</p> : null}
+      {reason ? <p role="status">{reason}</p> : null}
+      <div className="derive-panel__editor-actions">
+        <Button data-derive-preview-focus="" onClick={closeEditor}>Cancel</Button>
+        <Button data-derive-preview-focus="" disabled={sourceChanged} onClick={() => applyEdit(action, editor.text)}>Use edits</Button>
+      </div>
+    </>
+    return <>
+      <DeriveInstruction data-derive-preview-focus="" ref={reading} tabIndex={-1}
+        aria-label="Full instruction" role="region">{action.instruction}</DeriveInstruction>
+      {reason ? <p role="status">{reason}</p> : null}
+      {!sourceChanged ? <>
+        {edits.has(action.id) ? <p>Edited for this run</p> : null}
+        <div className="derive-panel__editor-actions">
+          <Button data-derive-preview-focus="" onClick={() => setEditor({ id: action.id, text: action.instruction })}><Edit aria-hidden="true" size={13} />Edit instruction</Button>
+        </div>
+      </> : null}
+    </>
+  }
+
+  const entries = catalogue.flatMap<DerivePanelEntry>(item => {
+    if (item.kind === 'custom') {
+      if (!canControl || !supportsAgentDerivedActionSources(item.action, 1)) return []
+      const edited = edits.get(item.action.id)
+      const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
+      const fork = action.base === 'fork' ? forkAction?.(action) : null
+      const control = action.base === 'fork' ? fork?.control : onDerived
+        ? <Menu.Item className="tab-context-menu__item" {...deriveTriggerProps} data-derived-action={action.id} onSelect={() => reviewedControl ? onDerived(action, reviewedControl) : onDerived(action)}>
+          <DeriveActionLabel icon="action.derived-action">{action.label}…</DeriveActionLabel>
+        </Menu.Item> : null
+      return control ? [{ id: action.id, label: action.label, control, preview: () => previewAction(action, fork?.reason) }] : []
+    }
+    const onSelect = item.id === 'take-over' ? onTakeOver : onLearn
+    const control = item.id === 'fork' ? controls?.control : canControl && onSelect
+      ? <Menu.Item className="tab-context-menu__item" {...deriveTriggerProps} onSelect={onSelect}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item> : null
+    return control ? [{ ...item, control, preview: () => describe((item.id === 'fork' ? controls?.reason : null) ?? item.description) }] : []
+  })
+  if (!entries.length) return null
 
   return <>
     <Menu.Separator className="tab-context-menu__separator" />
     <Menu.Group aria-label="Derived actions" className="agent-menu-derive">
       <DeriveHeading />
-      <DerivePanel actions={<>
-        {sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p>
-          : entries.map(entry => <div key={entry.id} className="derive-panel__action-row"
-          onPointerEnter={event => { if (event.pointerType === 'mouse' && !editing) setPreviewId(entry.id) }}
-          onFocus={event => {
-            if (event.target.matches('[role="menuitem"]')) {
-              sourceAction.current = event.target
-              if (!editing) setPreviewId(entry.id)
-            }
-          }} onKeyDown={event => {
-            if (event.key === 'ArrowRight' && (event.target as HTMLElement).matches('[role="menuitem"]')) {
-              event.preventDefault()
-              event.stopPropagation()
-              sourceAction.current = event.target as HTMLElement
-              const target = editorInput.current ?? reading.current
-              target?.focus()
-            }
-          }}>
-          <div data-derive-previewing={entry.id === active.id || undefined}>{entry.control}</div>
-          <DerivePreviewButton label={entry.label} previewId={previewRegionId} expanded={entry.id === active.id}
-            tabIndex={-1} disabled={Boolean(editing)} onClick={event => {
-              sourceAction.current = event.currentTarget
-              flushSync(() => setPreviewId(entry.id))
-              reading.current?.focus()
-            }} />
-        </div>)}
-        {canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
+      <DerivePanel entries={entries} lockedPreviewId={editorId}
+        notice={sourceChanged ? <p role="status">The original Agent or Run changed. Reopen the menu to derive from its current source.</p> : undefined}
+        footer={canControl && onCustomize ? <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" data-derived-customize="" onSelect={onCustomize}>
           <Customize size={14} /><span>Customize…</span>
-        </Menu.Item> : null}
-      </>} preview={<DeriveReading ref={preview} id={previewRegionId} title={active.label} aria-label="Action preview" onKeyDown={previewKey}>
-        {!editing && <DeriveInstruction data-derive-preview-focus="" ref={reading} tabIndex={-1}
-          aria-label={activeAction ? 'Full instruction' : 'Action description'} role="region" key={active.id}>{active.description}</DeriveInstruction>}
-        {editing && activeAction ? <>
-          <Textarea aria-label="Instruction for this run" data-derive-preview-focus="" ref={editorInput} value={editing.text} readOnly={sourceChanged}
-            aria-invalid={editing.issue ? true : undefined} onChange={event => setEditor({ id: editing.id, text: event.currentTarget.value })} />
-          {editing.issue ? <p role="alert">{editing.issue}</p> : null}
-          <div className="agent-menu-derive__editor-actions">
-            <Button data-derive-preview-focus="" onClick={closeEditor}>Cancel</Button>
-            <Button data-derive-preview-focus="" disabled={sourceChanged} onClick={() => applyEdit(activeAction, editing.text)}>Use edits</Button>
-          </div>
-        </> : activeAction && !sourceChanged ? <>
-          {edits.has(active.id) ? <p>Edited for this run</p> : null}
-          <div className="agent-menu-derive__editor-actions">
-            <Button data-derive-preview-focus="" onClick={() => setEditor({ id: active.id, text: active.description })}><Edit aria-hidden="true" size={13} />Edit instruction</Button>
-          </div>
-        </> : null}
-      </DeriveReading>} />
+        </Menu.Item> : null} />
     </Menu.Group>
   </>
 }

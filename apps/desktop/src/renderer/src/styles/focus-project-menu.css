@@ -14,12 +14,9 @@
 .focus-project-menu-action[aria-expanded] { margin-block-start: var(--sp-1); border-top: 1px solid var(--line-soft); }
 .focus-project-menu-action[aria-expanded] > span { flex: 1; min-width: 0; }
 .focus-project-menu-action[aria-expanded='true'] > svg:last-child { transform: rotate(90deg); }
+.mote-task-prompt, .mote-task-prompt__editor { display: grid; gap: var(--sp-2); min-inline-size: 0; }
 .mote-task-prompt__caption { justify-self: start; }
-.mote-task-prompt__editor { display: grid; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
-.mote-task-prompt__editor label { font-weight: 550; color: var(--text); }
-.mote-task-prompt__editor textarea { inline-size: 100%; min-inline-size: 0; block-size: min(230px, 39vh); resize: none; font: inherit; line-height: 1.55; }
 .mote-task-prompt__editor p { margin: 0; color: var(--amber); }
-.mote-task-prompt__actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 @media (prefers-reduced-motion: reduce) {
   .focus-project-preferences.tab-context-menu { transition: none; }
 }

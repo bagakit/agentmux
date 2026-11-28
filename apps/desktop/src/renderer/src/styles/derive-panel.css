@@ -4,10 +4,13 @@
 }
 
 .derive-panel__columns {
+  min-inline-size: 0;
+}
+
+.derive-panel[data-derive-sample] .derive-panel__columns {
   display: grid;
   grid-template-columns: minmax(10rem, .9fr) minmax(0, 1.1fr);
   align-items: start;
-  gap: var(--sp-2);
 }
 
 .derive-panel__actions,
@@ -43,8 +46,33 @@
 }
 
 .derive-panel__preview {
+  border-block-start: 1px solid var(--line-soft);
+  margin: var(--sp-2) var(--sp-4) 0;
+  padding-block: var(--sp-3);
+}
+
+.derive-panel[data-derive-sample] .derive-panel__preview {
+  border-block-start: 0;
   border-inline-start: 1px solid var(--line-soft);
+  margin: 0 0 0 var(--sp-2);
   padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4);
+}
+
+.derive-panel__preview[popover] {
+  box-sizing: border-box;
+  position: fixed;
+  inset: var(--derive-preview-top, 8px) auto auto var(--derive-preview-left);
+  margin: 0;
+  inline-size: var(--derive-preview-width);
+  max-block-size: calc(100dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  box-shadow: var(--elev-2);
+  pointer-events: auto;
 }
 
 .derive-panel__title {
@@ -82,8 +110,8 @@
   .derive-panel__touch-preview[aria-expanded='true'] { color: var(--text); background: var(--wash-2); }
   .derive-panel__touch-preview:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
   .derive-panel__touch-preview:disabled { opacity: .45; }
-  .agent-menu-derive .derive-panel__action-row > :first-child > .tab-context-menu__item { min-block-size: 44px; box-sizing: border-box; }
-  .agent-menu-derive .derive-panel__touch-preview { align-self: start; }
+  .derive-panel__action-control > .tab-context-menu__item { min-block-size: 44px; box-sizing: border-box; }
+  .derive-panel__touch-preview { align-self: start; }
 }
 @media (hover: none) {
   .derive-panel__action-row :is(.tab-context-menu__item, .tab-context-menu__item > svg) { transition: none; }
@@ -92,7 +120,7 @@
 :is(.agent-region-menu, .focus-context-menu):has(> .agent-menu-derive),
 :is(.focus-project-preferences, .focus-derive-menu).tab-context-menu[data-focus-has-derive] {
   box-sizing: border-box;
-  inline-size: min(660px, var(--radix-context-menu-content-available-width, var(--radix-dropdown-menu-content-available-width, 100vw)));
+  inline-size: min(304px, var(--radix-context-menu-content-available-width, var(--radix-dropdown-menu-content-available-width, 100vw)));
   max-inline-size: calc(100vw - 2 * var(--sp-4));
 }
 
@@ -115,15 +143,18 @@
   outline-offset: -1px;
 }
 
-.derive-panel button.tab-context-menu__item:disabled { opacity: .5; cursor: default; }
+.derive-panel .tab-context-menu__item:is(:disabled, [aria-disabled='true']) { color: var(--text-3); cursor: default; }
 
-.derive-panel [data-derive-previewing] > .tab-context-menu__item:not(:disabled, [data-disabled]) {
+.derive-panel [data-derive-previewing] > .tab-context-menu__item {
   background: var(--wash-2);
+}
+.derive-panel [data-derive-previewing] > .tab-context-menu__item:not(:disabled, [aria-disabled='true']) {
   color: var(--text);
 }
-.derive-panel [data-derive-previewing] > .tab-context-menu__item:not(:disabled, [data-disabled]) > svg { color: var(--green); }
+.derive-panel [data-derive-previewing] > .tab-context-menu__item:not(:disabled, [aria-disabled='true']) > svg { color: var(--green); }
+.derive-panel .tab-context-menu__item[aria-disabled='true'] > svg { color: inherit; }
 
-.agent-menu-derive .derive-panel__reading textarea {
+.derive-panel__reading textarea {
   width: 100%;
   height: min(12rem, 30dvh);
   min-height: min(6rem, 30dvh);
@@ -131,17 +162,18 @@
   resize: vertical;
 }
 
-.agent-menu-derive .derive-panel__reading p {
+.derive-panel__reading p {
   margin: 0;
 }
 
-.agent-menu-derive__editor-actions {
+.derive-panel__editor-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-2);
 }
 
-.agent-menu-derive__editor-actions .agent-button {
+.derive-panel__editor-actions .agent-button,
+.mote-task-prompt__caption.agent-button {
   min-height: 26px;
   padding: var(--sp-1) var(--sp-3);
 }
@@ -156,14 +188,14 @@
 }
 
 @container derive-panel (width < 27rem) {
-  .derive-panel__columns {
+  .derive-panel[data-derive-sample] .derive-panel__columns {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .derive-panel__preview {
+  .derive-panel[data-derive-sample] .derive-panel__preview {
     border-inline-start: 0;
     border-block-start: 1px solid var(--line-soft);
-    margin-inline: var(--sp-4);
+    margin: var(--sp-2) var(--sp-4) 0;
     padding: var(--sp-3) 0;
   }
 }

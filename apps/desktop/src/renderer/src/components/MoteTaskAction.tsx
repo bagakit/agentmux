@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { focusReferenceReadCommand } from '@agentmux/core/focus-task-guidance'
 import { createPortal } from 'react-dom'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
@@ -12,7 +12,7 @@ import { useAppStore } from '../store'
 import { handoffMoteTask, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
 import { requestAgentConversationFloatingOpen, requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { MoteActionChooser } from './MoteActionChooser'
-import { DeriveActionLabel, DeriveHeading, DeriveInstruction, DerivePanel, DerivePreviewButton, DeriveReading } from './DerivePanel'
+import { DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from './DerivePanel'
 import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../lib/mote-task-packet'
 
 export type MoteTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
@@ -70,9 +70,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const actions: readonly MoteTaskActionItem[] = input.actions ?? [{ id: 'task', label: 'Ask Mote to handle setup', createTask: input.createTask! }]
   const resultKey = (action: MoteTaskActionItem) => JSON.stringify([ownerKey, action.id])
-  const previewId = useId(), editorField = useRef<HTMLTextAreaElement>(null)
-  const [preview, setPreview] = useState<string | null>(null)
-  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const editorField = useRef<HTMLTextAreaElement>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [draftIssue, setDraftIssue] = useState(false)
   const editorAction = editing ? actions.find(action => resultKey(action) === editing && !hasRetainedTask(ownedResults?.[action.id])) : undefined
@@ -80,18 +78,10 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   const savedPrompt = useLauncherState(state => editorKey ? state.drafts[`focus-task-prompt:${editorKey}`]?.prompt : undefined)
   const editValue = savedPrompt ?? editorAction?.previewPrompt?.(recipient) ?? ''
   useLayoutEffect(() => { if (active && editorKey) editorField.current?.focus({ preventScroll: true }) }, [active, editorKey, portalContainer])
-  useEffect(() => {
-    if (!active) { setPreview(null); setEditing(null) }
-    return () => clearTimeout(previewTimer.current)
-  }, [active])
-  function changePreview(id: string | null, delay = 0) {
-    clearTimeout(previewTimer.current)
-    if (delay) previewTimer.current = setTimeout(() => setPreview(id), delay)
-    else setPreview(id)
-  }
+  useEffect(() => { if (!active) setEditing(null) }, [active])
   function editPrompt(key: string) {
     setDraftIssue(Boolean(useLauncherState.getState().persistenceIssue))
-    changePreview(null); setEditing(key)
+    setEditing(key)
   }
   const open = (target: MoteTaskRecipient, task?: TaskResult) => {
     if (target.kind === 'mote') {
@@ -104,7 +94,6 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   async function handoff(action: MoteTaskActionItem, invoker: HTMLElement, editedPrompt?: string) {
     if (!recipientReady || inFlight.current) return
     const capturedRecipient = recipient, original = ownedResults?.[action.id]
-    if (orientation === 'vertical') changePreview(action.id)
     if (original && hasRetainedTask(original)) { open(capturedRecipient, original); return }
     const generation = lifetime.current.generation
     const current = () => live.current && lifetime.current.permitted && lifetime.current.key === ownerKey && lifetime.current.generation === generation
@@ -161,26 +150,16 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   const chooser = <MoteActionChooser active={active} motes={motes} topicId={topicId} pending={busy} {...(portalContainer ? { menuContainer: portalContainer } : {})}
     onSelect={id => { setAgentChoice(null); selectMote(id) }} newAgent={newAgent ? { kind: 'new-agent', key: newAgent.key,
       ...(newAgent.label !== undefined ? { label: newAgent.label } : {}), selected: recipient.kind === 'new-agent', onSelect: () => setAgentChoice(agentKey) } : undefined} />
-  const previewAction = actions.find(action => action.id === preview) ?? actions[0]
   function actionButton(action: MoteTaskActionItem) {
     const key = resultKey(action), original = ownedResults?.[action.id]
     const retainedAgent = recipient.kind === 'new-agent' && hasRetainedTask(original)
     const label = legacy ? busy ? 'Preparing task…' : original?.state === 'queued' ? 'Open queued task'
       : original?.state === 'unconfirmed' || original?.state === 'retained' ? 'Check original task' : original?.draftSaved ? 'Open task draft' : action.label : action.label
     const hasPreview = orientation === 'vertical' && action.previewPrompt !== undefined
-    const expanded = hasPreview && previewAction?.id === action.id && !editorKey
-    const canEdit = !hasRetainedTask(original)
-    const draft = hasPreview && canEdit ? useLauncherState.getState().drafts[`focus-task-prompt:${key}`]?.prompt : undefined
-    const button = <button type="button" key={action.id} className={orientation === 'vertical' ? 'tab-context-menu__item mote-task-action__button' : 'launcher-mote__create'} title={hasPreview ? undefined : action.description} aria-description={action.description} data-mote-task-action-id={action.id}
-      aria-controls={hasPreview ? previewId : undefined} aria-expanded={hasPreview ? expanded : undefined}
-      aria-keyshortcuts={hasPreview ? 'ArrowRight' : undefined}
-      onFocus={hasPreview ? event => { if (event.currentTarget.matches(':focus-visible')) changePreview(action.id) } : undefined}
-      onKeyDown={hasPreview ? event => {
-        if (event.key !== 'ArrowRight') return
-        event.preventDefault()
-        changePreview(action.id)
-        focusPreview()
-      } : undefined}
+    const draft = hasPreview && !hasRetainedTask(original) ? useLauncherState.getState().drafts[`focus-task-prompt:${key}`]?.prompt : undefined
+    return <button type="button" key={action.id} className={orientation === 'vertical' ? 'tab-context-menu__item mote-task-action__button' : 'launcher-mote__create'}
+      title={hasPreview ? undefined : action.description} aria-description={action.description} data-mote-task-action-id={action.id}
+      {...(hasPreview ? deriveTriggerProps : {})}
       disabled={!recipientReady || busy || (retainedAgent && !original?.openPrepared)} onClick={event => {
         if (draft !== undefined) editPrompt(key)
         else void handoff(action, event.currentTarget)
@@ -188,49 +167,42 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
       {orientation === 'vertical' && action.icon ? <DeriveActionLabel icon={action.icon}>{label}</DeriveActionLabel> : <span>{label}</span>}
       {orientation !== 'vertical' && action.description ? <small>{action.description}</small> : null}
     </button>
-    return hasPreview ? <div key={action.id} className="derive-panel__action-row" data-derive-previewing={expanded || undefined} onPointerEnter={event => {
-      if (event.pointerType === 'mouse') changePreview(action.id, expanded ? 0 : 110)
-    }}>{button}<DerivePreviewButton label={action.label} previewId={previewId} expanded={expanded} onClick={() => { changePreview(action.id); focusPreview() }} /></div> : button
   }
-  function focusPreview() {
-    root.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
-      root.current?.querySelector<HTMLElement>('[data-derive-preview-focus]')?.focus()
-    })
+
+  function previewAction(action: MoteTaskActionItem) {
+    if (editorAction === action && editorKey) return <div className="mote-task-prompt__editor" data-prompt-editor={action.id}>
+      <Textarea ref={editorField} data-derive-preview-focus="" aria-label={`Task prompt · ${action.label}`} value={editValue} readOnly={busy}
+        onChange={event => setDraftIssue(!useLauncherState.getState().setDraft(`focus-task-prompt:${editorKey}`, 'prompt', event.currentTarget.value))} />
+      {draftIssue ? <p role="status">Could not confirm saving this draft. Your text is still available here.</p> : null}
+      <div className="derive-panel__editor-actions">
+        <Button type="button" data-derive-preview-focus="" disabled={busy} onClick={() => {
+          setEditing(null)
+          Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-mote-task-action-id]') ?? [])
+            .find(button => button.dataset.moteTaskActionId === action.id)?.focus({ preventScroll: true })
+        }}>Back</Button>
+        <Button type="button" data-derive-preview-focus="" disabled={!recipientReady || busy || !editValue.trim()} onClick={event => void handoff(action, event.currentTarget, editValue)}>
+          {recipient.kind === 'new-agent' ? 'Prepare task' : 'Send task'}
+        </Button>
+      </div>
+    </div>
+
+    const key = resultKey(action)
+    const original = ownedResults?.[action.id]
+    const editable = !hasRetainedTask(original)
+    const prompt = editable ? useLauncherState.getState().drafts[`focus-task-prompt:${key}`]?.prompt : original?.prompt
+    return <div className="mote-task-prompt" data-prompt-preview={action.id}>
+      <DeriveInstruction tabIndex={-1} role="region" aria-label={`Instruction · ${action.label}`} className="mote-task-prompt__body" data-derive-preview-focus="">{prompt ?? action.previewPrompt?.(recipient) ?? action.description}</DeriveInstruction>
+      {editable && action.previewPrompt ? <Button type="button" data-derive-preview-focus="" className="mote-task-prompt__caption" aria-label={`Edit prompt · ${action.label}`} onClick={() => editPrompt(key)}>
+        <SemanticIcon name="action.edit" size={12} />Edit prompt
+      </Button> : null}
+    </div>
   }
-  const previewKey = previewAction ? resultKey(previewAction) : null
-  const previewResult = previewAction ? ownedResults?.[previewAction.id] : undefined
-  const previewEditable = Boolean(previewKey) && !hasRetainedTask(previewResult)
-  const originalPrompt = previewAction?.previewPrompt?.(recipient)
-  const previewPrompt = previewEditable && previewKey
-    ? useLauncherState.getState().drafts[`focus-task-prompt:${previewKey}`]?.prompt ?? originalPrompt
-    : previewResult?.prompt ?? originalPrompt
-  const previewContent = previewAction && previewPrompt !== undefined ? <DeriveReading id={previewId} data-prompt-preview={previewAction.id} title={previewAction.label}>
-    <DeriveInstruction tabIndex={0} role="region" aria-label={`Instruction · ${previewAction.label}`} className="mote-task-prompt__body" data-derive-preview-focus>{previewPrompt}</DeriveInstruction>
-    {previewEditable && previewKey ? <Button type="button" className="mote-task-prompt__caption" aria-label={`Edit prompt · ${previewAction.label}`} onClick={() => editPrompt(previewKey)}>
-      <SemanticIcon name="action.edit" size={12} />Edit prompt
-    </Button> : null}
-  </DeriveReading> : null
   const content = <div ref={root} className={`mote-task-action mote-task-action--${orientation}`} data-mote-task-action aria-busy={busy || undefined}>
     {orientation === 'vertical' ? <><DeriveHeading><div className="mote-task-action__recipient">
       <span>{sourceCount === 1 ? '1 Agent' : `${sourceCount ?? 0} Agents`}</span><span aria-hidden="true">→</span>{chooser}</div></DeriveHeading>
       {recipient.kind === 'new-agent' ? newAgent?.details : null}
-      {editorAction && editorKey ? <div className="mote-task-prompt__editor" data-prompt-editor={editorAction.id}>
-        <label htmlFor={`${previewId}-editor`}>{editorAction.label}</label>
-        <Textarea ref={editorField} id={`${previewId}-editor`} aria-label={`Task prompt · ${editorAction.label}`} value={editValue} readOnly={busy}
-          onChange={event => setDraftIssue(!useLauncherState.getState().setDraft(`focus-task-prompt:${editorKey}`, 'prompt', event.currentTarget.value))} />
-        {draftIssue ? <p role="status">Could not confirm saving this draft. Your text is still available here.</p> : null}
-        <div className="mote-task-prompt__actions">
-          <Button type="button" disabled={busy} onClick={() => {
-            setEditing(null)
-            root.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
-              Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-mote-task-action-id]') ?? []).find(button => button.dataset.moteTaskActionId === editorAction.id)?.focus({ preventScroll: true })
-            })
-          }}>Back</Button>
-          <Button type="button" disabled={!recipientReady || busy || !editValue.trim()} onClick={event => void handoff(editorAction, event.currentTarget, editValue)}>
-            {recipient.kind === 'new-agent' ? 'Prepare task' : 'Send task'}
-          </Button>
-        </div>
-      </div> : actions.length ? <DerivePanel actions={actions.map(actionButton)} preview={previewContent} />
+      {actions.length ? <DerivePanel lockedPreviewId={editorAction?.id}
+        entries={actions.map(action => ({ id: action.id, label: action.label, control: actionButton(action), preview: () => previewAction(action) }))} />
         : <p role="status">{sourceChanged ? 'The original selection changed. Reopen Derive to choose the sources.' : 'No selected Agents in this group.'}</p>}</>
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
     {!recipientReady ? <p role="status">{inputIssue ?? 'Reading saved Mote choice…'} {inputIssue ? <Button type="button" onClick={() => void initializeLauncherState().catch(() => {})}>Retry saved input</Button> : null}</p> : null}

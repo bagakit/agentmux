@@ -11,7 +11,7 @@ import { configValuesEqual } from '../../../../shared/config-edit'
 import { configuredExecutors } from '../../lib/executors'
 import { FOCUS_GROUP_TASKS, focusGroupTaskPrompt } from '../../lib/focus-group-task'
 import { AgentExecutorPicker } from '../AgentExecutorPicker'
-import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, DeriveHeading, DeriveInstruction, DerivePanel, DeriveReading } from '../DerivePanel'
+import { DERIVE_OFFICIAL_ICONS, DeriveActionLabel, deriveTriggerProps, DeriveHeading, DeriveInstruction, DerivePanel } from '../DerivePanel'
 import { LiquidSelectionSurface } from '../LiquidSelectionSurface'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useResourceDrafts } from './use-resource-drafts'
@@ -60,8 +60,6 @@ const nameOf = (action: Pick<Draft, 'label'>) => action.label.trim() || 'Untitle
 type PreviewEntry = { id: string; label: string; menuLabel?: string; body: string; icon: SemanticIconId }
 
 function SettingsDeriveMenuPreview({ current, count, config }: { current: string; count: 1 | 2; config: AgentDerivedActionsConfig }) {
-  const [previewId, setPreviewId] = useState(current)
-  const readingId = useId()
   const entries: PreviewEntry[] = count === 1 ? [] : FOCUS_GROUP_TASKS.map(task => ({
     ...task, body: focusGroupTaskPrompt(task.id, 'new-agent')
   }))
@@ -74,22 +72,18 @@ function SettingsDeriveMenuPreview({ current, count, config }: { current: string
     return [{ id: `custom:${action.id}`, label, menuLabel: count === 1 ? `${label}…` : label,
       body: action.instruction, icon: 'action.derived-action' }]
   }))
-  const shown = entries.find(entry => entry.id === previewId) ?? entries[0]
-  if (!shown) return <p className="derived-actions__preview-empty">No actions are shown in this menu.</p>
+  if (!entries.length) return <p className="derived-actions__preview-empty">No actions are shown in this menu.</p>
   return <div className="derived-actions__menu-preview">
     <DeriveHeading />
-    <DerivePanel label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'}
-      actions={entries.map(entry => <div key={entry.id} data-derive-previewing={entry.id === shown?.id || undefined} onPointerEnter={event => {
-        if (event.pointerType === 'mouse') setPreviewId(entry.id)
-      }}>
-        <button type="button" className="tab-context-menu__item" aria-pressed={shown?.id === entry.id} aria-controls={readingId}
-          onFocus={() => setPreviewId(entry.id)} onClick={() => setPreviewId(entry.id)}>
+    <DerivePanel label={count === 1 ? 'Single Agent menu preview' : 'Focus selection menu preview'} sampleId={current}
+      entries={entries.map(entry => ({
+        ...entry,
+        control: <button type="button" className="tab-context-menu__item" {...deriveTriggerProps}>
           <DeriveActionLabel icon={entry.icon}>{entry.menuLabel ?? entry.label}</DeriveActionLabel>
-        </button>
-      </div>)}
-      preview={<DeriveReading id={readingId} title={shown.label}>
-        <DeriveInstruction tabIndex={0} role="region" aria-label={`Instruction · ${shown.label}`} key={shown.id}>{shown.body}</DeriveInstruction>
-      </DeriveReading>} />
+        </button>,
+        preview: () => <DeriveInstruction tabIndex={-1} role="region" data-derive-preview-focus=""
+          aria-label={`Instruction · ${entry.label}`}>{entry.body}</DeriveInstruction>
+      }))} />
   </div>
 }
 function newId(label: string, taken: Set<string>) {
