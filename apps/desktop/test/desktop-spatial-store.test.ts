@@ -5,31 +5,61 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state';
-import { createWorkspaceLayout } from '@agentmux/layout';
+import { createWorkspaceLayout, setWorkbenchRegionSplitRatio } from '@agentmux/layout';
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs';
 import { desktopSpatialGraph, SAVE_STALL_AFTER_MS } from '../src/renderer/src/lib/desktop-spatial-state';
 import { api } from '../src/renderer/src/lib/api';
 import { useAppStore } from '../src/renderer/src/store';
 import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder';
 import type { AppConfig, SessionSnapshot, RuntimeSnapshot, AgentTimelineSnapshot } from '../src/shared/contracts';
+import { directoryIdentity, workspaceZoneId } from '../src/shared/space-addresses';
+import { editTabLabel } from './helpers/spatial-label-edit';
 import { agent } from './helpers/workface-control-fixture';
 const config: AppConfig = { version: 9, hosts: [{ id: 'host', kind: 'local', label: 'Local' }], executors: {}, workspaces: [{ id: 'resource', name: 'Project', hostId: 'host', path: _hygiene_fixturePath("project"), kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } };
 const original = useAppStore.getState(), directories: string[] = [], disposers: (() => void)[] = [];
 function workbench(name: string) { const tab = createWorkbenchTab('file', { regionId: 'file-region', kind: 'file', workspaceId: 'resource', path: 'research.md' }, name); return { config, sessions: [], tabs: { file: tab }, layouts: { resource: createWorkspaceLayout('group', ['file']) }, spaceZoneBindings: {}, spatialRequests: {} }; }
-afterEach(async () => { for (const dispose of disposers.splice(0))
-  dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals(); useAppStore.setState(original, true); for (const path of directories.splice(0))
-  await rm(path, { recursive: true, force: true }); });
+let observedNameCommit = false;
+afterEach(async () => {
+  try {
+    // A name receipt can queue layout writes. Join that writer after the assertions,
+    // while the original subscription and filesystem owner are still connected.
+    if (observedNameCommit) await useAppStore.getState().refreshSpatialState();
+  } finally {
+    observedNameCommit = false;
+    for (const dispose of disposers.splice(0)) dispose();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    useAppStore.setState(original, true);
+    for (const path of directories.splice(0)) await rm(path, { recursive: true, force: true });
+  }
+});
 async function fixture(sessions: SessionSnapshot[] = [], recoveryCandidates: RuntimeSnapshot['recoveryCandidates'] = []) {
   const dir = await mkdtemp(join(tmpdir(), 'amux-spatial-client-'));
   directories.push(dir);
   const store = new AgentMuxSpatialStateStore(join(dir, 'state.json'));
-  vi.spyOn(api.spatial, 'read').mockImplementation(() => store.read());
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => store.readForLayout());
+  vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => store.retainDisplayLabels(values));
+  vi.spyOn(api.spatial, 'renameLabel').mockImplementation(input => store.mutateDisplayLabel(input, {
+    actor: { kind: 'device', id: 'original-device', verified: true }, source: 'desktop-ui',
+    entryPoint: 'spatial:renameLabel', transport: 'electron-ipc', location: { windowId: 'original-window' }
+  }));
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => store.commit(input));
-  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => store.subscribe(listener));
+  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => store.subscribe(state => {
+    if (state.nameCommit) observedNameCommit = true;
+    listener(state);
+  }));
   vi.spyOn(api.config, 'get').mockResolvedValue(config);
   const snapshot = await api.sessions.snapshot();
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ ...snapshot, sessions, recoveryCandidates });
   return store;
+}
+function splitWorkbench() {
+  const work = workbench('Original');
+  const file = addWorkbenchRegion(work.tabs.file, 'file-region', 'right',
+    { regionId: 'notes-region', kind: 'file', workspaceId: 'resource', path: 'notes.md' });
+  const spaceId = directoryIdentity('host', config.workspaces[0]!.path);
+  file.space = { spaceId, zoneId: workspaceZoneId(spaceId, 'resource') };
+  return { ...work, tabs: { file }, projectGroups: [] };
 }
 function aliasSession() {
   const session = agent('original-pane-alias');
@@ -130,7 +160,11 @@ describe('actual Desktop Store spatial cutover', () => {
     const primary = key === 'canonical' ? canonical : source;
     const store = await fixture([primary, other]), snapshot = await api.sessions.snapshot();
     vi.spyOn(api.config, 'get').mockResolvedValue({ ...config, hosts: [...config.hosts, { id: 'other-host', kind: 'ssh', label: 'Other Host', hostname: 'private.example' }] });
-    vi.mocked(api.sessions.snapshot).mockResolvedValue({ ...snapshot, timelines: { [primary.id]: incoming } });
+    // A stale transport may include history keyed by presentation alone. Membership cannot admit it.
+    const legacyCut = { ...snapshot, timelines: { [primary.id]: incoming } };
+    vi.mocked(api.sessions.snapshot).mockResolvedValue(legacyCut);
+    const history = vi.spyOn(api.sessions, 'timeline').mockRejectedValueOnce(new Error('Original Host history unavailable'));
+    const batch = vi.spyOn(api.sessions, 'timelineObservations');
     useAppStore.setState({ timelines: { [source.id]: retained } });
     const replaced: unknown[] = [], off = useAppStore.subscribe(state => {
       if (state.timelines[source.id] !== retained) replaced.push(state.timelines[source.id]);
@@ -140,9 +174,28 @@ describe('actual Desktop Store spatial cutover', () => {
     expect(useAppStore.getState().sessions.find(session => session.id === other.id)).toMatchObject({ control: other.control, processState: 'running' });
     expect(useAppStore.getState().timelines[source.id]).toBe(retained); expect(replaced).toEqual([]);
     expect(useAppStore.getState().timelines[canonical.id]).toBeUndefined();
-    expect(useAppStore.getState().sessions.find(session => session.id === source.id)).toMatchObject({
-      processState: 'running', timelineObservation: { code: 'TIMELINE_HOST_UNCONFIRMED', run: source.control.run }
-    });
+    expect(history).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+    const originalSession = () => useAppStore.getState().sessions.find(session => session.id === source.id);
+    expect(originalSession()).toMatchObject({ control: source.control, processState: 'running' });
+    expect(originalSession()).not.toHaveProperty('timelineObservation');
+    disposers.push(useAppStore.getState().observeTimeline(source.id, source.control));
+    await useAppStore.getState().resyncTimeline(source.id, { observationOnly: true });
+    expect(history.mock.calls).toEqual([[source.control]]);
+    expect(originalSession()).toMatchObject({ control: source.control, processState: 'running',
+      timelineObservation: { code: 'TIMELINE_OBSERVATION_FAILED', run: source.control.run } });
+    expect(useAppStore.getState().timelines[source.id]).toBe(retained);
+    expect(replaced).toEqual([]);
+    off();
+    const refreshed = { ...retained, revision: 3, items: [...retained.items, { ...retained.items[0]!, id: 'later-original-history' }] };
+    history.mockResolvedValueOnce(refreshed);
+    await useAppStore.getState().resyncTimeline(source.id, { observationOnly: true });
+    expect(history.mock.calls).toEqual([[source.control], [source.control]]);
+    expect(useAppStore.getState().timelines[source.id]).toEqual(refreshed);
+    expect(useAppStore.getState().timelines[other.id]).toBeUndefined();
+    expect(originalSession()).not.toHaveProperty('timelineObservation');
+    expect(originalSession()).toMatchObject({ control: source.control, processState: 'running' });
+    expect(useAppStore.getState().sessions.find(session => session.id === other.id)).toMatchObject({ control: other.control, processState: 'running' });
     expect(useAppStore.getState().tabs['agent-tab-0']!.regions['agent-region-0']).toHaveProperty('sessionId', source.id);
   });
   it('projects a canonical recovery candidate into the original alias while keeping its semantic Core recovery target', async () => {
@@ -200,9 +253,9 @@ describe('actual Desktop Store spatial cutover', () => {
     expect(persisted).not.toHaveProperty('spaceZoneBindings');
     const surface = useAppStore.getState().tabs.file!.regions['file-region'], draft = { content: 'unsaved thought', dirty: true };
     useAppStore.setState({ documents: { ...useAppStore.getState().documents, ['resource\0research.md']: draft as never } });
-    const changed = structuredClone(graph);
-    changed.tabs[0]!.name = 'CLI title';
-    await store.commit({ expectedRevision: 1, graph: changed });
+    const changed = await editTabLabel(store, 'file', 'CLI title');
+    expect(changed).toMatchObject({ applied: true, diskDurability: 'confirmed',
+      record: { status: 'applied', target: { kind: 'tab', id: 'file' }, before: 'Canonical', actual: 'CLI title' } });
     await vi.waitFor(() => expect(useAppStore.getState().tabs.file?.name).toBe('CLI title'));
     expect(useAppStore.getState().tabs.file!.regions['file-region']).toBe(surface);
     expect(useAppStore.getState().documents['resource\0research.md']).toBe(draft);
@@ -212,8 +265,14 @@ describe('actual Desktop Store spatial cutover', () => {
     useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } });
     disposers.push(await useAppStore.getState().initialize());
     expect((await store.read())!.graph.tabs[0]!.name).toBe('Original');
-    useAppStore.getState().renameTab('file', 'Saved edit');
-    await vi.waitFor(async () => expect((await store.read())!.graph.tabs[0]!.name).toBe('Saved edit'));
+    await expect(useAppStore.getState().renameTab('file', 'Saved edit')).resolves.toBe(true);
+    expect(api.spatial.renameLabel).toHaveBeenCalledOnce();
+    const [edit] = vi.mocked(api.spatial.renameLabel).mock.calls[0]!;
+    expect(edit).toMatchObject({ target: { kind: 'tab', id: 'file' }, value: 'Saved edit', source: 'manual', expectedNameRevision: 1 });
+    expect(await store.readDisplayLabel(edit.target, edit.operationId)).toMatchObject({
+      label: { nameRevision: 2, value: 'Saved edit' }, record: { status: 'applied', before: 'Original', actual: 'Saved edit' }
+    });
+    expect((await store.read())!.graph.tabs[0]!.name).toBe('Saved edit');
     expect((await store.read())!.graph.tabLayouts.file!.root).toEqual(work.tabs.file.layout.root);
   });
   it('retries a failed cold read through the actual Store, preserves edits and consumes remote facts without replacing live content', async () => {
@@ -228,55 +287,64 @@ describe('actual Desktop Store spatial cutover', () => {
     const draft = {content: 'thought retained during read failure', dirty: true};
     useAppStore.setState({documents: {'resource\0research.md': draft as never}});
     // New entities are a disjoint local edit; the unchanged stale title must not overwrite Core.
-    const note = createWorkbenchTab('local-note', {regionId: 'local-note-region', kind: 'file', workspaceId: 'resource', path: 'new-note.md'});
-    useAppStore.setState(state => ({tabs: {...state.tabs, [note.id]: note}}));
+    useAppStore.getState().openLauncher({ workspaceId: 'resource', tabGroupId: 'group', reveal: false });
+    const [note] = Object.values(useAppStore.getState().tabs).filter(tab => tab.id !== 'file');
+    expect(note!.regions[note!.layout.activeRegionId]).toMatchObject({ kind: 'launcher', workspaceId: 'resource' });
     await useAppStore.getState().retryWorkbenchSave();
     expect(useAppStore.getState().workbenchSaveWarning).not.toBeNull();
     expect((await store.read())!.revision).toBe(1);
-    read.mockImplementation(() => store.read());
+    read.mockImplementation(() => store.readForLayout());
     await useAppStore.getState().retryWorkbenchSave();
     const saved = (await store.read())!;
     expect(saved.graph.tabs.find(tab => tab.tabId === 'file')!.name).toBe('Core title');
-    expect(saved.graph.tabs.map(tab => tab.tabId)).toContain('local-note');
+    expect(saved.graph.tabs.find(tab => tab.tabId === note!.id)?.regionIds).toEqual([note!.layout.activeRegionId]);
+    expect(saved.graph.layouts.resource!.groups[0]!.tabOrder).toEqual(['file', note!.id]);
     expect(useAppStore.getState().tabs.file!.regions['file-region']).toBe(live);
     expect(useAppStore.getState().documents['resource\0research.md']).toBe(draft);
     expect(useAppStore.getState().workbenchSaveWarning).toBeNull();
     expect(useAppStore.persist.getOptions().partialize!(useAppStore.getState())).not.toHaveProperty('restoredWorkbench');
-    const remote = structuredClone(saved.graph);
-    remote.tabs.find(tab => tab.tabId === 'file')!.name = 'Later CLI title';
-    await store.commit({expectedRevision: saved.revision, graph: remote});
+    expect(await editTabLabel(store, 'file', 'Later CLI title')).toMatchObject({
+      applied: true, diskDurability: 'confirmed', record: { before: 'Core title', actual: 'Later CLI title' }
+    });
     await vi.waitFor(() => expect(useAppStore.getState().tabs.file!.name).toBe('Later CLI title'));
   });
-  it('keeps conflicting local work and the durable graph when a cold-read retry cannot rebase', async () => {
-    const store = await fixture(), graph = desktopSpatialGraph(workbench('Core title'), []);
-    await store.commit({expectedRevision: 0, graph});
+  it('isolates a conflicting split during cold-read retry, preserves the durable winner and accepts the next edit', async () => {
+    const store = await fixture(), work = splitWorkbench(), graph = desktopSpatialGraph(work, []);
+    graph.tabLayouts.file = setWorkbenchRegionSplitRatio(graph.tabLayouts.file!, '', 0.8);
+    await store.commit({ expectedRevision: 0, graph });
     const read = vi.spyOn(api.spatial, 'read').mockRejectedValue(new Error('Storage offline'));
-    const work = workbench('Stale UI');
-    useAppStore.setState({...work, restoredWorkbench: {tabs: work.tabs, layouts: work.layouts}});
+    useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } });
     disposers.push(await useAppStore.getState().initialize());
-    useAppStore.getState().renameTab('file', 'Unsaved local title');
-    read.mockImplementation(() => store.read());
-    await useAppStore.getState().retryWorkbenchSave();
-    expect(useAppStore.getState().workbenchSaveWarning).toContain('edited elsewhere');
-    expect(useAppStore.getState().tabs.file!.name).toBe('Unsaved local title');
+    useAppStore.getState().updateRegionSplitRatio('resource', 'file', '', 0.3);
+    expect(useAppStore.getState().tabs.file!.layout.root).toHaveProperty('ratio', 0.3);
     expect((await store.read())!.graph).toEqual(graph);
-    // The user can resolve the edit in place and retry; no reload or Run operation is needed.
-    useAppStore.getState().renameTab('file', 'Core title');
+    read.mockImplementation(() => store.readForLayout());
     await useAppStore.getState().retryWorkbenchSave();
+    expect(useAppStore.getState().notificationEvents.map(event => event.context?.event)).toContainEqual(
+      expect.objectContaining({ source: 'workface-save-conflict', key: 'tabLayout:file:tree' }));
+    expect(useAppStore.getState().tabs.file!.layout).toEqual(graph.tabLayouts.file);
+    expect((await store.read())!.graph).toEqual(graph);
+    expect(useAppStore.getState().workbenchSaveWarning).toBeNull();
+    useAppStore.getState().updateRegionSplitRatio('resource', 'file', '', 0.62);
+    await useAppStore.getState().retryWorkbenchSave();
+    expect((await store.read())!.graph.tabLayouts.file!.root).toHaveProperty('ratio', 0.62);
     expect(useAppStore.getState().workbenchSaveWarning).toBeNull();
   });
   it('retries a failed first document write and saves the edits made while storage was unavailable', async () => {
-    const store = await fixture(), work = workbench('Original');
+    const store = await fixture(), work = splitWorkbench();
     const commit = vi.spyOn(api.spatial, 'commit').mockRejectedValue(new Error('Disk write unavailable'));
     useAppStore.setState({...work, restoredWorkbench: {tabs: work.tabs, layouts: work.layouts}});
     disposers.push(await useAppStore.getState().initialize());
     expect(useAppStore.getState().workbenchSaveWarning).not.toBeNull();
-    useAppStore.getState().renameTab('file', 'Edited while offline');
+    useAppStore.getState().updateRegionSplitRatio('resource', 'file', '', 0.67);
+    expect(useAppStore.getState().tabs.file!.layout.root).toHaveProperty('ratio', 0.67);
     await useAppStore.getState().retryWorkbenchSave();
     expect(await store.read()).toBeNull();
     commit.mockImplementation(input => store.commit(input));
     await useAppStore.getState().retryWorkbenchSave();
-    expect((await store.read())!.graph.tabs[0]!.name).toBe('Edited while offline');
+    const saved = (await store.read())!.graph;
+    expect(saved.tabs[0]!).toMatchObject({ tabId: 'file', name: 'Original', regionIds: ['file-region', 'notes-region'] });
+    expect(saved.tabLayouts.file).toEqual(setWorkbenchRegionSplitRatio(work.tabs.file.layout, '', 0.67));
     expect(useAppStore.getState().workbenchSaveWarning).toBeNull();
   });
   it('still saves drafts and asks Main to flush when the spatial checkpoint is refused', async () => {
@@ -306,7 +374,6 @@ describe('actual Desktop Store spatial cutover', () => {
 describe('a conflict on one workface item never stalls the actual Store', () => {
   it('reports the conflicting item, keeps saving new Tabs and leaves Quit unblocked', async () => {
     const store = await fixture()
-    vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => store.retainDisplayLabels(values))
     const tab = addWorkbenchRegion(createWorkbenchTab('file', { regionId: 'file-region', kind: 'file', workspaceId: 'resource', path: 'research.md' }), 'file-region', 'right',
       { regionId: 'notes-region', kind: 'file', workspaceId: 'resource', path: 'notes.md' })
     const work = { ...workbench('unused'), tabs: { file: tab } }
@@ -349,7 +416,6 @@ describe('a stalled workface save in the actual Store', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
       const store = await fixture()
-      vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => store.retainDisplayLabels(values))
       const work = workbench('Original')
       await store.commit({ expectedRevision: 0, graph: desktopSpatialGraph(work, []) })
       useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } })
@@ -379,7 +445,6 @@ describe('a stalled workface save in the actual Store', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     try {
       const store = await fixture()
-      vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => store.retainDisplayLabels(values))
       const work = workbench('Original')
       await store.commit({ expectedRevision: 0, graph: desktopSpatialGraph(work, []) })
       useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } })

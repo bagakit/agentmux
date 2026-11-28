@@ -1,6 +1,6 @@
 import { browserSourceBuild } from '../../../packages/browser/scripts/source-build.mjs'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { describe, expect, it, afterEach, beforeAll, vi } from 'vitest';
+import { describe, expect, it, afterEach, afterAll, beforeAll, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,13 +9,14 @@ import { createRequire } from 'node:module';
 const { build } = browserSourceBuild(createRequire(resolve('packages/core/package.json'))('esbuild')) as typeof import('esbuild');
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state';
 import { admitSpatialAgentOpen } from '../../../packages/core/src/spatial-agent-open';
-import { createWorkspaceLayout, addTabOccurrence, moveTabToNewGroup } from '@agentmux/layout';
+import { createWorkspaceLayout, addTabOccurrence, moveTabToNewGroup, setWorkbenchRegionSplitRatio } from '@agentmux/layout';
 import { createWorkbenchTab, addWorkbenchRegion } from '../src/renderer/src/lib/workbench-tabs';
 import { projectPersistedWorkbench, restorePersistedWorkbench } from '../src/renderer/src/lib/workbench-persistence';
 import { desktopSpatialGraph, desktopWorkbenchFromSpatial, desktopBindingsFromSpatial, DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state';
 import { reconcileSpatialGraphs } from '../src/renderer/src/lib/spatial-merge';
-import { spaceZoneMembership } from '../src/shared/space-addresses';
+import { directoryIdentity, spaceZoneMembership, workspaceZoneId } from '../src/shared/space-addresses';
 import type { AppConfig } from '../src/shared/contracts';
+import { editTabLabel } from './helpers/spatial-label-edit';
 import { agent } from './helpers/workface-control-fixture';
 const config: AppConfig = { version: 9, hosts: [{ id: 'host', kind: 'local', label: 'Local' }], executors: {}, workspaces: [{ id: 'resource', name: 'Project', hostId: 'host', path: _hygiene_fixturePath("project"), kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } };
 function workbench() {
@@ -23,10 +24,41 @@ function workbench() {
   const mixed = addWorkbenchRegion(tab, 'agent', 'right', { regionId: 'file', kind: 'file', workspaceId: 'resource', path: 'research.md' });
   return { config, sessions: [], tabs: { tab: mixed }, layouts: { resource: createWorkspaceLayout('group', ['tab']) }, spaceZoneBindings: {}, spatialRequests: {} };
 }
-let worker: string;
+function originalProjection(original: ReturnType<typeof workbench>) {
+  const expected = projectPersistedWorkbench(original);
+  const workspace = original.config.workspaces[0]!, spaceId = directoryIdentity(workspace.hostId, workspace.path);
+  expected.tabs.tab!.space = { spaceId, zoneId: workspaceZoneId(spaceId, workspace.id) };
+  return expected;
+}
+function resizeTab(graph: ReturnType<typeof desktopSpatialGraph>, ratio: number) {
+  const edited = structuredClone(graph);
+  edited.tabLayouts.tab = setWorkbenchRegionSplitRatio(graph.tabLayouts.tab!, '', ratio);
+  return edited;
+}
+const worker = resolve(`.tmp/durable-spatial-index/desktop-restore-${process.pid}-${crypto.randomUUID()}.mjs`);
+afterAll(() => rm(worker, { force: true }));
 beforeAll(async () => {
-  worker = resolve('.tmp/durable-spatial-index/desktop-restore-worker.mjs');
-  await build({ stdin: { contents: `import {AgentMuxSpatialStateStore} from './packages/core/src/spatial-state.ts'; import {DesktopSpatialPersistence,desktopWorkbenchFromSpatial} from './apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts'; import {restorePersistedWorkbench} from './apps/desktop/src/renderer/src/lib/workbench-persistence.ts'; const owner=new AgentMuxSpatialStateStore(process.argv[2]);const client=new DesktopSpatialPersistence({read:()=>owner.read(),commit:i=>owner.commit(i),onChange:f=>owner.subscribe(f)},e=>{throw e});const state=await client.read(); if(process.argv[3]==='edit'){state.graph.tabs[0].name='CLI process edit';console.log(JSON.stringify(await owner.commit({expectedRevision:state.revision,graph:state.graph})));}else{const config=JSON.parse(process.argv[3]);const restored=restorePersistedWorkbench({config,sessions:[],persisted:desktopWorkbenchFromSpatial(state.graph),createTabGroupId:()=> 'unused',preserveEntityIds:new Set(state.graph.tabs.map(t=>t.tabId))});console.log(JSON.stringify(restored));}`, resolveDir: process.cwd() }, outfile: worker, bundle: true, platform: 'node', format: 'esm', external: ['fs-native-extensions'], banner: { js: "import { createRequire as __workerRequire } from 'node:module'; const require = __workerRequire(import.meta.url);" }, alias: { '@agentmux/core/agent-session-id': resolve('packages/core/src/agent-session-id.ts'), '@agentmux/core/spatial-graph': resolve('packages/core/src/spatial-graph.ts'), '@agentmux/core/space-control': resolve('packages/core/src/space-control.ts'), '@agentmux/core/public-rpc': resolve('packages/core/src/public-rpc.ts'), '@agentmux/core/errors': resolve('packages/core/src/errors.ts'), '@agentmux/layout': resolve('packages/core/src/spatial-layout.ts'), '@agentmux/client-ui/ime-keyboard-event': resolve('packages/client-ui/src/lib/ime-keyboard-event.ts') }, logLevel: 'silent' });
+  await build({ stdin: { contents: `
+    import { AgentMuxSpatialStateStore } from './packages/core/src/spatial-state.ts';
+    import { DesktopSpatialPersistence, desktopWorkbenchFromSpatial } from './apps/desktop/src/renderer/src/lib/desktop-spatial-state.ts';
+    import { restorePersistedWorkbench } from './apps/desktop/src/renderer/src/lib/workbench-persistence.ts';
+    import { editTabLabel } from './apps/desktop/test/helpers/spatial-label-edit.ts';
+    const owner = new AgentMuxSpatialStateStore(process.argv[2]);
+    const client = new DesktopSpatialPersistence({
+      read: () => owner.readForLayout(), commit: input => owner.commit(input), onChange: listener => owner.subscribe(listener)
+    }, error => { throw error });
+    const state = await client.read();
+    if (process.argv[3] === 'edit') {
+      console.log(JSON.stringify(await editTabLabel(owner, 'tab', 'CLI process edit')));
+    } else {
+      const config = JSON.parse(process.argv[3]);
+      const restored = restorePersistedWorkbench({
+        config, sessions: [], persisted: desktopWorkbenchFromSpatial(state.graph), createTabGroupId: () => 'unused',
+        preserveEntityIds: new Set(state.graph.tabs.map(tab => tab.tabId))
+      });
+      console.log(JSON.stringify(restored));
+    }
+  `, resolveDir: process.cwd() }, outfile: worker, bundle: true, platform: 'node', format: 'esm', external: ['fs-native-extensions'], banner: { js: "import { createRequire as __workerRequire } from 'node:module'; const require = __workerRequire(import.meta.url);" }, alias: { '@agentmux/core/agent-session-id': resolve('packages/core/src/agent-session-id.ts'), '@agentmux/core/spatial-graph': resolve('packages/core/src/spatial-graph.ts'), '@agentmux/core/space-control': resolve('packages/core/src/space-control.ts'), '@agentmux/core/public-rpc': resolve('packages/core/src/public-rpc.ts'), '@agentmux/core/errors': resolve('packages/core/src/errors.ts'), '@agentmux/layout': resolve('packages/core/src/spatial-layout.ts'), '@agentmux/client-ui/ime-keyboard-event': resolve('packages/client-ui/src/lib/ime-keyboard-event.ts') }, logLevel: 'silent' });
 });
 function processWorker(args: string[]): Promise<any> { return new Promise((yes, no) => { const child = spawn(process.execPath, [worker, ...args], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', err = ''; child.stdout.on('data', value => out += value); child.stderr.on('data', value => err += value); child.once('error', no); child.once('close', code => { try {
   if (code !== 0)
@@ -96,7 +128,7 @@ describe('Desktop consumes the Core spatial owner', () => {
     const original = workbench(), graph = desktopSpatialGraph(original, []);
     expect(Object.keys(projectPersistedWorkbench(original).tabs)).toEqual(['tab']);
     expect(graph.tabs[0]!.regionIds).toEqual(['agent', 'file']);
-    expect(desktopWorkbenchFromSpatial(graph)).toEqual(projectPersistedWorkbench(original));
+    expect(desktopWorkbenchFromSpatial(graph)).toEqual(originalProjection(original));
     expect(graph.resources['tab:tab']).not.toHaveProperty('layout');
     expect(graph.resources['region:agent']).not.toHaveProperty('sessionId');
     expect(graph.regions.find(r => r.regionId === 'agent')!.agentSessionId).toBe('original-session');
@@ -158,21 +190,25 @@ describe('Desktop consumes the Core spatial owner', () => {
     expect(merged.conflicts.map(conflict => conflict.key)).toEqual(['resources:region:file']);
   });
   it('imports only an absent Core document, receives CLI-owner updates and persists local changes', async () => {
-    const store = await owner(), warnings: unknown[] = [], client = new DesktopSpatialPersistence({ read: () => store.read(), commit: i => store.commit(i), onChange: f => store.subscribe(f) }, e => warnings.push(e));
+    const store = await owner(), warnings: unknown[] = [], client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: i => store.commit(i), onChange: f => store.subscribe(f) }, e => warnings.push(e));
     expect(await client.read()).toBeNull();
     const graph = desktopSpatialGraph(workbench(), []);
     await client.bootstrap(graph);
     const applied: unknown[] = [], dispose = client.connect(state => applied.push(state));
-    const native = structuredClone(graph);
-    native.tabs[0]!.name = 'From CLI';
-    await store.commit({ expectedRevision: 1, graph: native });
+    const native = await editTabLabel(store, 'tab', 'From CLI');
+    expect(native).toMatchObject({ applied: true, diskDurability: 'confirmed',
+      record: { target: { kind: 'tab', id: 'tab' }, status: 'applied', actual: 'From CLI' } });
     expect(applied).toHaveLength(1);
     expect(client.current!.graph.tabs[0]!.name).toBe('From CLI');
     const edited = structuredClone(client.current!.graph);
-    edited.tabLayouts.tab!.activeRegionId = 'file';
+    expect(edited.tabLayouts.tab!.activeRegionId).toBe('file');
+    edited.tabLayouts.tab!.activeRegionId = 'agent';
     client.stage(edited);
     await client.flush();
-    expect((await store.read())!.graph.tabLayouts.tab!.activeRegionId).toBe('file');
+    const saved = (await store.read())!;
+    expect(saved.revision).toBe(native.state.revision + 1);
+    expect(saved.graph.tabLayouts.tab!.activeRegionId).toBe('agent');
+    expect((await store.readDisplayLabel(native.record.target, native.record.id)).record).toEqual(native.record);
     await client.bootstrap(graph);
     expect((await store.read())!.graph.tabs[0]!.name).toBe('From CLI');
     expect(warnings).toEqual([]);
@@ -181,10 +217,9 @@ describe('Desktop consumes the Core spatial owner', () => {
   it('preserves local pending work and the durable original on a failed write', async () => {
     const store = await owner(), graph = desktopSpatialGraph(workbench(), []);
     await store.commit({ expectedRevision: 0, graph });
-    const client = new DesktopSpatialPersistence({ read: () => store.read(), commit: async () => { throw new Error('Disk unavailable'); }, onChange: f => store.subscribe(f) }, () => { });
+    const client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: async () => { throw new Error('Disk unavailable'); }, onChange: f => store.subscribe(f) }, () => { });
     await client.read();
-    const local = structuredClone(graph);
-    local.tabs[0]!.name = 'Unsaved change';
+    const local = resizeTab(graph, 0.61);
     client.stage(local);
     await expect(client.flush()).rejects.toThrow('Disk unavailable');
     expect((await store.read())!.graph).toEqual(graph);
@@ -229,7 +264,7 @@ describe('Desktop consumes the Core spatial owner', () => {
     let release!: () => void, entered!: () => void;
     const waiting = new Promise<void>(yes => { release = yes; }), started = new Promise<void>(yes => { entered = yes; });
     let first = true;
-    const client = new DesktopSpatialPersistence({ read: () => store.read(), commit: async (input) => { if (first) {
+    const client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: async (input) => { if (first) {
         first = false;
         entered();
         await waiting;
@@ -238,27 +273,29 @@ describe('Desktop consumes the Core spatial owner', () => {
     const remote = structuredClone(graph);
     remote.resources.separate = { text: 'from remote' };
     await store.commit({ expectedRevision: 1, graph: remote });
-    const a = structuredClone(graph);
-    a.tabs[0]!.name = 'First';
+    const a = resizeTab(graph, 0.61);
     client.stage(a);
     const saving = client.flush();
     await started;
-    const b = structuredClone(a);
-    b.tabs[0]!.name = 'Latest';
+    const b = resizeTab(a, 0.73);
     client.stage(b);
     release();
     await saving;
-    expect((await store.read())!.graph.tabs[0]!.name).toBe('Latest');
+    expect((await store.read())!.graph.tabLayouts.tab).toEqual(b.tabLayouts.tab);
+    expect((await store.read())!.graph.regions).toEqual(graph.regions);
     expect((await store.read())!.graph.resources.separate).toEqual({ text: 'from remote' });
   });
   it('observes a different filesystem owner without an App or shared in-memory listeners', async () => {
     const store = await owner(), graph = desktopSpatialGraph(workbench(), []);
     await store.commit({ expectedRevision: 0, graph });
-    const client = new DesktopSpatialPersistence({ read: () => store.read(), commit: i => store.commit(i), onChange: f => store.subscribe(f) }, () => { });
+    const client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: i => store.commit(i), onChange: f => store.subscribe(f) }, () => { });
     await client.read();
     const applied: string[] = [], dispose = client.connect(state => applied.push(state.graph.tabs[0]!.name!));
     try {
-      await processWorker([store.path, 'edit']);
+      const receipt = await processWorker([store.path, 'edit']);
+      expect(receipt).toMatchObject({ applied: true, diskDurability: 'confirmed',
+        record: { target: { kind: 'tab', id: 'tab' }, status: 'applied', actual: 'CLI process edit' } });
+      expect((await store.readDisplayLabel(receipt.record.target, receipt.record.id)).record).toEqual(receipt.record);
       await vi.waitFor(() => expect(applied).toContain('CLI process edit'));
     }
     finally {
@@ -285,30 +322,37 @@ describe('Desktop consumes the Core spatial owner', () => {
     launcher.regions.launcher = { regionId: 'launcher', kind: 'launcher', workspaceId: 'remote-project', executorId: 'review' };
     const remoteConfig: AppConfig = { ...config, hosts: [...config.hosts, { id: 'remote-host', kind: 'ssh', label: 'Server', hostname: 'server.example' }],
       workspaces: [...config.workspaces, { id: 'remote-project', hostId: 'remote-host', name: 'Remote project', path: _hygiene_fixturePath("srv/project"), kind: 'folder' }] };
-    const source = { ...original, config: remoteConfig, tabs: { tab: launcher }, layouts: {
+    const session = agent('original-session');
+    const source = { ...original, config: remoteConfig, sessions: [{ ...session, hostId: 'host', workspacePath: config.workspaces[0]!.path,
+      control: { ...session.control, hostId: 'host', agentSessionId: 'canonical-session' } }], tabs: { tab: launcher }, layouts: {
       resource: createWorkspaceLayout('original'), foreign: createWorkspaceLayout('visible', ['tab'])
     } };
     const graph = desktopSpatialGraph(source, []), store = await owner();
-    const client = new DesktopSpatialPersistence({ read: () => store.read(), commit: input => store.commit(input), onChange: listener => store.subscribe(listener) }, error => { throw error });
+    const client = new DesktopSpatialPersistence({ read: () => store.readForLayout(), commit: input => store.commit(input), onChange: listener => store.subscribe(listener) }, error => { throw error });
     await client.read(); await client.bootstrap(graph);
     const applied: ReturnType<typeof desktopWorkbenchFromSpatial>[] = [];
     const dispose = client.connect(state => applied.push(desktopWorkbenchFromSpatial(state.graph)));
     try {
-      const edited = structuredClone(graph); edited.tabs[0]!.name = 'Saved title';
+      const edited = resizeTab(graph, 0.65);
       client.stage(edited); await client.flush();
       expect(applied).toHaveLength(1);
+      expect(applied[0]!.tabs.tab!.layout.root).toHaveProperty('ratio', 0.65);
       expect(applied[0]!.tabs.tab!.workspaceId).toBe('resource');
       expect(applied[0]!.tabs.tab!.regions.launcher).toEqual(source.tabs.tab.regions.launcher);
-      expect((await store.read())!.graph.resources['region:launcher']).toEqual({ workspaceId: 'remote-project', executorId: 'review' });
+      const saved = (await store.read())!.graph;
+      expect(saved.resources['region:launcher']).toEqual({ workspaceId: 'remote-project', executorId: 'review' });
+      expect(saved.regions.find(region => region.regionId === 'agent')).toMatchObject({
+        tabId: 'tab', agentSessionId: 'canonical-session', runId: session.control.run.runId,
+        execution: { hostId: 'host', cwd: config.workspaces[0]!.path }
+      });
       for (let restart = 0; restart < 2; restart++) {
         const restored = await processWorker([store.path, JSON.stringify(remoteConfig)]);
         expect(restored.tabs.tab.workspaceId).toBe('resource');
         expect(restored.tabs.tab.regions.launcher).toEqual(source.tabs.tab.regions.launcher);
         expect(restored.tabs.tab.regions.agent.sessionId).toBe('original-session');
-        expect(restored.tabs.tab.layout).toEqual(source.tabs.tab.layout);
-        expect(restored.layouts.resource).toEqual(source.layouts.resource);
-        expect(restored.layouts.foreign).toEqual(source.layouts.foreign);
-        expect(restored.layouts['remote-project'].groups.every((group: { tabOrder: string[] }) => group.tabOrder.length === 0)).toBe(true);
+        expect(restored.tabs.tab.layout).toEqual(edited.tabLayouts.tab);
+        // Only the saved display Groups return. A remote execution resource grants no new placement.
+        expect(restored.layouts).toEqual(source.layouts);
       }
     } finally { dispose(); }
   });
@@ -317,7 +361,7 @@ describe('Desktop consumes the Core spatial owner', () => {
     for (const data of Object.values(graph.resources)) {
       if (data && typeof data === 'object' && !Array.isArray(data)) delete data.workspaceId;
     }
-    expect(desktopWorkbenchFromSpatial(graph)).toEqual(projectPersistedWorkbench(original));
+    expect(desktopWorkbenchFromSpatial(graph)).toEqual(originalProjection(original));
   });
   it('gives a Tab that Core opened in a Topic Zone that Topic, and keeps a recorded one', () => {
     const zoneId = 'mote-home', spaceId = 'mote-space', cwd = _hygiene_fixturePath('mote');
@@ -340,22 +384,22 @@ describe('Desktop consumes the Core spatial owner', () => {
     const store = await owner(), graph = desktopSpatialGraph(workbench(), []);
     let release!: () => void, entered!: () => void;
     const gate = new Promise<void>(resolve => {release = resolve}), started = new Promise<void>(resolve => {entered = resolve});
-    const client = new DesktopSpatialPersistence({read: async () => {entered(); await gate; return store.read()}, commit: input => store.commit(input), onChange: listener => store.subscribe(listener)}, () => {});
+    const client = new DesktopSpatialPersistence({read: async () => {entered(); await gate; return store.readForLayout()}, commit: input => store.commit(input), onChange: listener => store.subscribe(listener)}, () => {});
     await expect(client.bootstrap(graph)).rejects.toThrow('has not been read');
     const saving = client.flush();
     await started;
-    const edit = structuredClone(graph); edit.tabs[0]!.name = 'During read'; client.stage(edit);
+    const edit = resizeTab(graph, 0.62); client.stage(edit);
     release(); await saving;
-    expect((await store.read())!.graph.tabs[0]!.name).toBe('During read');
+    expect((await store.read())!.graph).toEqual(edit);
     // A different cold client sees an absent document, and then edits while its write is in flight.
     const other = await owner();
     const writeGate = new Promise<void>(resolve => {release = resolve}), writing = new Promise<void>(resolve => {entered = resolve});
-    const second = new DesktopSpatialPersistence({read: () => other.read(), commit: async input => {entered(); await writeGate; return other.commit(input)}, onChange: listener => other.subscribe(listener)}, () => {});
+    const second = new DesktopSpatialPersistence({read: () => other.readForLayout(), commit: async input => {entered(); await writeGate; return other.commit(input)}, onChange: listener => other.subscribe(listener)}, () => {});
     await second.read();
     const bootstrap = second.bootstrap(graph); await writing;
-    const latest = structuredClone(graph); latest.tabs[0]!.name = 'During write'; second.stage(latest);
+    const latest = resizeTab(graph, 0.76); second.stage(latest);
     release(); await bootstrap; await second.flush();
-    expect((await other.read())!.graph.tabs[0]!.name).toBe('During write');
+    expect((await other.read())!.graph).toEqual(latest);
   });
 
 });
