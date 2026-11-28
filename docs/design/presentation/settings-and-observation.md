@@ -205,6 +205,10 @@ Executor 详情以具名入口回到对应 Provider 的 Hook 配置范围，检�
 
 旧配置的 Executor 身份不能丢。头像设置迁移到 Executor 后，旧 `Appearance` 中按 Executor ID 保存的 tint／badge 仍先显示在对应模板及所有头像簇和 Tab 标记中；只有用户明确点击 Reset 才写入一个空的 Executor 覆盖，不能静默删除旧记录，也不能把它误认作默认 Provider。
 
+### Documentation 中的命令参考
+
+沿[公共控制的命令目录](../behavior/public-control.md#命令按业务对象归域)提供搜索。宽窗中结果与所选命令的用法并排，窄窗以单列阅读并保留返回结果的位置。区分分组与动作，当前项、键盘焦点和复制反馈清晰可辨。路径与参数使用等宽字体，长参数可换行、选择和复制。完整说明按需展开，保留原协议参考和退出入口。
+
 ## 紧凑状态与输入工具行
 
 - 全窗 running／error 摘要沿[Focus 唯一入口](focus-context.md#中断恢复与导航)使用紧凑状态图形与计数，状态栏不再重复 Agent 汇总；局部 Activity 与非 Agent 的资源、系统通知保持各自入口。
