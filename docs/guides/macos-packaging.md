@@ -135,4 +135,6 @@ node node_modules/vitest/vitest.mjs run --no-cache --maxWorkers=1 apps/desktop/t
 
 安装调用方须完整保留返回或异常中的 `transaction`，包括 `ui.continuity.before/after`，沿原诊断规则写入本机回执；只摘录 status／error 会丢失正式保存与恢复的比较依据。包装器较早的 inspect 不能代替安装器实际退出前的观察。正式原件缺失时，该次连续性保持 `unknown`；当前已装版本的独立重启验证是新操作，不能追认旧次成功，也不能据跨越正常操作的两次快照差异直接重写用户布局。
 
+切换 Native 状态前触发原 App 恢复时，原安装回执的 `ui.failure` 记录触发恢复的阶段与原因。恢复应用目录、重开原 App 或核对原工作面失败时，`ui.recoveryFailure` 记录第二个阶段与原因，界面结果为 `unknown`。原 Native 未切换时仍为 `unchanged`。原 Region 的修复详情与随包 Worker 的 `inspect` 沿同一操作读取该回执。
+
 每次打包的原始时间线、具体提交、PID、临时脚本与重试证据只留本机过程目录；后续可复用做法保留在本页，不能从文档更新推断打包工具已获得新的实现能力。
