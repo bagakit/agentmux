@@ -69,7 +69,8 @@
     "source-member-rebind": "apps/desktop/test/ordinary-space-readers.test.tsx",
     "toolkit-reconnect": "apps/desktop/test/toolkit-tui-owner.test.ts",
     "toolkit-original-run": "apps/desktop/test/toolkit-tui-runtime.test.ts",
-    "window-ipc-lifetime": "apps/desktop/test/ipc-sender-trust.test.ts"
+    "window-ipc-lifetime": "apps/desktop/test/ipc-sender-trust.test.ts",
+    "borrowed-region-focus": "apps/desktop/test/desktop-focus-navigation.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -166,5 +167,5 @@
       "window-ipc-lifetime"
     ]
   },
-  "revision": "bf7bf193d306e2838b4e1c1d326f2451077027bec1f70d6a236f8e7985e83edf"
+  "revision": "f2fe7c3b728cdb77582d5d5e63066e507fb82ea6bf84db2c978c266155ebee06"
 }

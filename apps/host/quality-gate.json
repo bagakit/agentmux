@@ -5,7 +5,8 @@
     "portable-peers": "apps/host/test/portable-host-peers.node-test.mjs",
     "bounded-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx",
     "derived-creation-and-inspection": "apps/host/test/spatial-creation-inspection.test.ts",
-    "revision-explanation-owner": "apps/host/test/goal-plan-revision-product.test.ts"
+    "revision-explanation-owner": "apps/host/test/goal-plan-revision-product.test.ts",
+    "ordinary-file-worker-availability": "apps/host/test/ordinary-file-worker-availability.test.ts"
   },
   "coverage": {
     "performance": [
@@ -21,5 +22,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "5d83e56102785308a4af61dfa373be8b87c283f7498ea63a1bc7ec7ad0cbc715"
+  "revision": "56535a160e4a4287cf57ae8ddb74c0e7658e8e9e45cbddd8273e9c2a57270ac6"
 }
