@@ -3,12 +3,21 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { isAbsolute, relative, resolve } from 'node:path'
 import base from './vitest.conversation-native-source-integrity.config.mts'
-import { candidateModule } from '../../../apps/desktop/scripts/candidate-package-resolve.mjs'
+import { candidateModule, candidateResolve } from '../../../apps/desktop/scripts/candidate-package-resolve.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { owner: string; from: string; to: string }> = {
   'refuse-queued-history-continuation': { owner: 'packages/core/src/client.ts',
-    from: "const continuation = purpose === 'conversation' && options.cursor !== undefined", to: 'const continuation = false' },
+    from: "if (providerBusy && purpose !== 'conversation') {", to: 'if (providerBusy) {' },
+  'serialize-interactive-with-ordinary': { owner: 'packages/core/src/client.ts',
+    from: "return this.ordinaryProviderReadCount() < PROVIDER_READ_MAX_CONCURRENT ||\n      (priority === 'interactive' && !this.interactiveProviderRead)",
+    to: 'return this.ordinaryProviderReadCount() < PROVIDER_READ_MAX_CONCURRENT' },
+  'admit-interactive-to-ordinary-first': { owner: 'packages/core/src/client.ts',
+    from: "if (priority === 'interactive' && !this.interactiveProviderRead) this.interactiveProviderRead = controller",
+    to: 'if (this.ordinaryProviderReadCount() >= PROVIDER_READ_MAX_CONCURRENT) this.interactiveProviderRead = controller' },
+  'release-aborted-provider-permit': { owner: 'packages/core/src/client.ts',
+    from: 'if (currentRead) void currentRead.then(release, release)',
+    to: 'if (currentRead && !controller.signal.aborted) void currentRead.then(release, release)' },
   'reuse-carrier-cancellation-for-inspect': { owner: 'packages/core/src/public-rpc-service.ts',
     from: "method === 'agent.conversation.inspect' ? context.openingSignal ?? context.signal : context.signal", to: 'context.signal' },
   'join-all-opening-sources': { owner: 'packages/core/src/conversation-reader.ts',
@@ -35,7 +44,11 @@ if (selected && !Object.hasOwn(mutations, selected)) throw new Error('Unknown tr
 
 const conditions = ['module', 'node', 'import', 'default']
 export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/conversation-transient-reading-' + (selected || 'positive')),
-  resolve: { ...base.resolve, conditions }, ssr: { ...base.ssr, resolve: { ...base.ssr?.resolve, conditions } },
+  resolve: { ...base.resolve, conditions, alias: [
+    // The packaged headless dependency loads a generated sibling next to its export.
+    { find: '@agentmux/terminal-semantics/headless', replacement: candidateResolve(root, '@agentmux/terminal-semantics/headless') },
+    ...(Array.isArray(base.resolve?.alias) ? base.resolve.alias : [])
+  ] }, ssr: { ...base.ssr, resolve: { ...base.ssr?.resolve, conditions } },
   plugins: [...base.plugins ?? [], { name: 'original-transient-reading-inputs', enforce: 'pre', transform(source, id) {
     const file = id.split('?')[0]!
     if (!isAbsolute(file)) return
@@ -58,6 +71,6 @@ export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/con
     return applied ? loaded : undefined
   } }],
   test: { ...base.test, pool: 'threads', include: ['packages/core/test/conversation-native-source-integrity.test.ts',
-    'packages/core/test/conversation-transient-public-reading.test.ts', 'packages/core/test/conversation-independent-opening.test.ts',
+    'packages/core/test/conversation-transient-public-reading.test.ts', 'packages/core/test/conversation-independent-opening.test.ts', 'packages/core/test/session-history.test.ts',
     'apps/desktop/test/transient-history-source-recovery.integration.test.tsx', 'apps/desktop/test/focus-source-recap-release.test.ts'],
     fileParallelism: false, maxWorkers: 1, passWithNoTests: false } })

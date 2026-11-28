@@ -1,4 +1,5 @@
 import { holdSourceOpening, settledConversationOpening } from './helpers/settled-conversation-opening.js'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { AgentProvider } from '../src/agent-provider.js'
@@ -16,6 +17,17 @@ function bodies(page: AgentConversationReadPage | ConversationWindowSnapshot) {
     if (original.kind === 'native') return original.item.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : [])
     return original.kind === 'captured' ? [original.item.content] : []
   }))
+}
+
+async function seedUnrelatedHistory(f: Awaited<ReturnType<typeof nativeHistoryFixture>>) {
+  const transcriptPath = join(f.root, 'unrelated.jsonl'), agentSessionId = 'unrelated-original-session'
+  const sessionId = 'unrelated-native-source'
+  await writeFile(transcriptPath, jsonl([{ type: 'user', uuid: 'unrelated-original', sessionId,
+    message: { role: 'user', content: 'Unrelated original history' } }]))
+  await f.store.compareAndSwap(null, { ...f.session, agentSessionId, run: { runId: 'unrelated-original-run' },
+    hookBindingId: 'unrelated-binding', hookToken: 'unrelated-token',
+    nativeHandle: { kind: 'provider', providerId: 'claude', sessionId, transcriptPath } })
+  return agentSessionId
 }
 
 it.each([
@@ -230,30 +242,39 @@ it('reuses the accepted native body when an independently opened captured stream
   } finally { resume.resolve(); await server.stop(); await f.close() }
 })
 
-it('joins the native first page after a read slot opens on the original Unix view', async () => {
+it.each([false, true])('joins the native first page on its original Unix view while four unrelated readers are held (captured=%s)', async (captured) => {
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'user', uuid: 'native-first', sessionId: 'native-main',
     message: { role: 'user', content: 'Native first page' } }]))
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: ref.hostId, client: f.client }] })
   const blockers = Array.from({ length: 4 }, holdSourceOpening)
-  const background: Promise<unknown>[] = []
+  const resumeFirstPage = holdSourceOpening()
+  const background: ReturnType<typeof f.client.sessionHistoryPage>[] = []
+  let restoreProviderRead: (() => void) | undefined
   try {
-    await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
+    const unrelated = await seedUnrelatedHistory(f)
+    if (captured) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: {
       id: 'captured-first', agentSessionId: ref.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
       title: 'Captured first page', content: 'Captured first page', createdAt: fixtureEpoch(0, 0, 1), updatedAt: fixtureEpoch(0, 0, 1) } })
     const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
-    let occupied = 0
-    const providerReads = vi.spyOn(provider, 'readSessionHistoryPage')
-    for (const blocker of blockers) {
-      providerReads.mockImplementationOnce(async request => {
-        occupied++
-        await blocker.promise
-        return original(request)
-      })
-      background.push(f.client.sessionHistoryPage(ref.agentSessionId, { limit: 1 }))
+    let occupied = 0, completed = 0
+    const providerReads = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async request => {
+      await (request.agentSessionId === unrelated ? blockers[occupied++]!.promise : resumeFirstPage.promise)
+      const page = await original(request)
+      if (request.agentSessionId === unrelated) completed++
+      return page
+    })
+    restoreProviderRead = () => providerReads.mockRestore()
+    const openingReads = () => providerReads.mock.calls.filter(([request]) => request.agentSessionId === ref.agentSessionId)
+    const startBackground = async () => {
+      for (const _ of blockers) {
+        const read = f.client.sessionHistoryPage(unrelated, { limit: 1 })
+        void read.catch(() => {})
+        background.push(read)
+      }
+      await vi.waitFor(() => expect(occupied).toBe(4))
     }
-    await vi.waitFor(() => expect(occupied).toBe(4))
-    await expect(f.client.sessionHistoryPage(ref.agentSessionId)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUSY' })
+    if (captured) await startBackground()
 
     await server.start()
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
@@ -264,11 +285,14 @@ it('joins the native first page after a read slot opens on the original Unix vie
       expect(first.coverage.find(source => source.source.kind === 'native')).toMatchObject({
         current: 'partial', gaps: [{ code: 'AGENT_CONVERSATION_SOURCE_OPENING', continuation: expect.any(String) }]
       })
-      expect(bodies(first)).toEqual(['Captured first page'])
+      expect(bodies(first)).toEqual(captured ? ['Captured first page'] : [])
       const events = vi.fn()
       watch = await rpc.subscribe('agent.conversation.watch', { ...ref, view }, { onInitial() {}, onEvent: events })
-      expect(providerReads).toHaveBeenCalledTimes(4)
-      blockers[0]!.resolve()
+      await vi.waitFor(() => expect(openingReads()).toHaveLength(1))
+      if (!captured) await startBackground()
+      expect(providerReads).toHaveBeenCalledTimes(5)
+      await expect(f.client.sessionHistoryPage(unrelated)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUSY' })
+      resumeFirstPage.resolve()
       await vi.waitFor(() => expect(events).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
         kind: 'invalidated', code: 'AGENT_CONVERSATION_SOURCE_OPENING_READY', source: expect.objectContaining({ kind: 'native' })
       }) })))
@@ -276,23 +300,32 @@ it('joins the native first page after a read slot opens on the original Unix vie
       const joined = await rpc.call('agent.conversation.changes', { ...ref, view, checkpoint: first.window.checkpoint })
       view = joined.window.view!
       expect(joined.window.id).toBe(first.window.id)
-      expect(bodies(joined).sort()).toEqual(['Captured first page', 'Native first page'])
+      expect(bodies(joined).sort()).toEqual(captured ? ['Captured first page', 'Native first page'] : ['Native first page'])
       expect(joined.window.checkpoint.frontier.cuts).toEqual(expect.arrayContaining([...first.window.checkpoint.frontier.cuts]))
       expect(joined.coverage.find(source => source.source.kind === 'native')?.gaps).toEqual([])
-      expect(providerReads.mock.calls.slice(4).map(([request]) => request.cursor)).toEqual([undefined])
+      expect(openingReads().map(([request]) => request.cursor)).toEqual([undefined])
+      expect(completed).toBe(0)
+      expect(f.controls.length).toBeGreaterThan(0)
+      for (const control of f.controls) expect(control).not.toHaveBeenCalled()
+      for (const blocker of blockers) blocker.resolve()
+      expect(await Promise.all(background)).toEqual(blockers.map(() => expect.objectContaining({
+        agentSessionId: unrelated, items: [expect.objectContaining({ id: 'unrelated-original' })]
+      })))
     } finally {
       try { await watch?.dispose(); if (view) await rpc.call('agent.conversation.release', { ...ref, view }) }
       finally { await rpc.dispose() }
     }
   } finally {
+    resumeFirstPage.resolve()
     for (const blocker of blockers) blocker.resolve()
     await Promise.allSettled(background)
+    restoreProviderRead?.()
     await server.stop()
     await f.close()
   }
 })
 
-it('Earlier waits for a native read slot without losing its original Unix cursor', async () => {
+it('Earlier progresses on the original Unix cursor and only releases the extra permit after cancelled I/O settles', async () => {
   const rows = Array.from({ length: 6 }, (_, index) => ({
     type: 'user', uuid: 'original-' + index, sessionId: 'native-main',
     message: { role: 'user', content: 'Original history ' + index }
@@ -301,8 +334,11 @@ it('Earlier waits for a native read slot without losing its original Unix cursor
   const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: ref.hostId, client: f.client }] })
   const blockers = Array.from({ length: 4 }, holdSourceOpening)
+  const finishCancelledRead = holdSourceOpening()
   const background: Promise<unknown>[] = []
+  let restoreProviderRead: (() => void) | undefined
   try {
+    const unrelated = await seedUnrelatedHistory(f)
     await server.start()
     const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
     try {
@@ -314,28 +350,40 @@ it('Earlier waits for a native read slot without losing its original Unix cursor
       const accepted = consumeConversationWindowPage(first)
       if (accepted.kind !== 'complete') throw Error('The original opening must be complete.')
       const provider = f.client.providers.get('claude'), original = provider.readSessionHistoryPage!.bind(provider)
-      let occupied = 0
+      let occupied = 0, interactiveReads = 0, completed = 0, inFlight = 0, peak = 0
       const providerReads = vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async request => {
-        if (request.cursor === undefined) await blockers[occupied++]!.promise
-        return await original(request)
+        peak = Math.max(peak, ++inFlight)
+        try {
+          if (request.agentSessionId === unrelated) await blockers[occupied++]!.promise
+          else if (interactiveReads++ === 0) await finishCancelledRead.promise
+          request.signal.throwIfAborted()
+          const page = await original(request)
+          if (request.agentSessionId === unrelated) completed++
+          return page
+        } finally { inFlight-- }
       })
-      for (const _ of blockers) background.push(f.client.sessionHistoryPage(ref.agentSessionId, { limit: 1 }))
+      restoreProviderRead = () => providerReads.mockRestore()
+      for (const _ of blockers) background.push(f.client.sessionHistoryPage(unrelated, { limit: 1 }))
       await vi.waitFor(() => expect(occupied).toBe(4))
-      await expect(f.client.sessionHistoryPage(ref.agentSessionId)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_BUSY' })
-      const deliveries = vi.spyOn(f.client, 'readAgentConversation')
+      const inspect = vi.spyOn(f.client, 'readAgentConversation')
       const cancelled = new AbortController()
       const cancelledRead = rpc.call('agent.conversation.inspect', { ...input, cursor }, { signal: cancelled.signal })
         .then(() => false, () => true)
-      await vi.waitFor(() => expect(deliveries).toHaveBeenCalledTimes(1))
-      const active = rpc.call('agent.conversation.inspect', { ...input, cursor })
-      const premature = await Promise.race([active.then(page => ({ busy: page.coverage.flatMap(row => row.gaps.map(gap => gap.code)) })), new Promise(resolve => setTimeout(() => resolve(null), 120))])
-      expect(premature).toBeNull()
+      await vi.waitFor(() => expect(interactiveReads).toBe(1))
       cancelled.abort()
       expect(await cancelledRead).toBe(true)
-      await vi.waitFor(() => expect(deliveries.mock.calls[0]?.[1]?.signal?.aborted).toBe(true))
-      expect(providerReads).toHaveBeenCalledTimes(4)
-      blockers[0]!.resolve()
+      await vi.waitFor(() => expect(providerReads.mock.calls[4]?.[0]?.signal.aborted).toBe(true))
+      const active = rpc.call('agent.conversation.inspect', { ...input, cursor })
+      let settled = false
+      void active.then(() => { settled = true }, () => { settled = true })
+      await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(2))
+      expect(inspect.mock.calls[1]![0].cursor).toEqual(inspect.mock.calls[0]![0].cursor)
+      inspect.mockRestore()
+      expect(settled).toBe(false)
+      expect(providerReads).toHaveBeenCalledTimes(5)
+      finishCancelledRead.resolve()
       let earlier = await active
+      expect(peak).toBe(5)
       expect(earlier.window.id).toBe(first.window.id)
       expect(earlier.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native'))
         .toEqual(first.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native'))
@@ -346,12 +394,17 @@ it('Earlier waits for a native read slot without losing its original Unix cursor
       }
       if (frame.kind !== 'complete') throw Error('The original Earlier window must complete after the slot is released.')
       expect(bodies(frame.snapshot)).toEqual(['Original history 5', 'Original history 4', 'Original history 3', 'Original history 2'])
-      expect(providerReads.mock.calls.slice(4).map(([request]) => request.cursor)).toEqual([expect.any(String)])
+      expect(providerReads.mock.calls.slice(4).map(([request]) => [request.agentSessionId, request.cursor])).toEqual([
+        [ref.agentSessionId, expect.any(String)], [ref.agentSessionId, providerReads.mock.calls[4]![0].cursor]
+      ])
+      expect(completed).toBe(0)
       await rpc.call('agent.conversation.release', { ...ref, view: earlier.window.view! })
     } finally { await rpc.dispose() }
   } finally {
+    finishCancelledRead.resolve()
     for (const blocker of blockers) blocker.resolve()
     await Promise.allSettled(background)
+    restoreProviderRead?.()
     await server.stop()
     await f.close()
   }
