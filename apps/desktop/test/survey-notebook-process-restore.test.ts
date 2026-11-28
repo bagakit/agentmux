@@ -236,7 +236,7 @@ beforeAll(async () => {
     const notePath = realMove ? join(resourceRoot,Object.values((await notebooks.read()).pages)[0].resource.path) : join(directory,'note.json');
     const pageAfter = Object.values((await notebooks.read()).pages)[0];
     const sourceEvidence = realMove ? {sourceIdentity,calls:sourceCalls,moves:sourceMoves,reads:sourceReads,pending:state.sourceFilesInputs.pending,before:beforeMoveMetadata,history:await originalHistory(pageAfter)} : undefined;
-    console.log(JSON.stringify({error:state.error,documentIssues:state.documentIssues,sourceEvidence,pid:process.pid, writes, recoveries:state.notebookRecoveries, note:readNoteDocument(readFileSync(notePath,'utf8')).note, document:Object.values(state.documents).find(doc=>doc.path.includes('note')), saved, library:await notebooks.read(), selectedNotebook:state.recallNotebookId, selectedNote:state.recallNoteId, collected:state.surveyCollectedZones, selected:state.recallZoneSelection, warning:state.workbenchSaveWarning,
+    console.log(JSON.stringify({error:state.error,documentIssues:state.documentIssues,sourceEvidence,pid:process.pid, writes, recoveries:state.notebookRecoveries, note:readNoteDocument(readFileSync(notePath,'utf8')).note, document:pageAfter && state.documents[documentKey(pageAfter.resource.workspaceId, pageAfter.resource.path)], saved, library:await notebooks.read(), selectedNotebook:state.recallNotebookId, selectedNote:state.recallNoteId, collected:state.surveyCollectedZones, selected:state.recallZoneSelection, warning:state.workbenchSaveWarning,
       items:surveyZoneItems(spatialCatalog(state,[]),state.surveyCollectedZones), tab:state.tabs['original-tab'], graph:(await owner.read()).graph}));
     } finally { for (const close of cleanupSource.reverse()) await close(); }
     process.exit(0);
@@ -250,7 +250,7 @@ beforeAll(async () => {
       // This separate-process proof exercises file, catalog, spatial and persistence owners.
       // Speculative GUI-module warming has no data authority and is covered by mounted App tests.
       build.onResolve({ filter: /file-surface-loading(?:\.ts)?$/ }, () => ({ path: 'gui-module-warming', namespace: 'node-presentation' }))
-      build.onLoad({ filter: /^gui-module-warming$/, namespace: 'node-presentation' }, () => ({ contents: 'export function prepareFileSurface() {}', loader: 'js' }))
+      build.onLoad({ filter: /^gui-module-warming$/, namespace: 'node-presentation' }, () => ({ contents: 'export function prepareFileSurface() {} export function fileSourceEditorWasRequested() { return false }', loader: 'js' }))
     } }, { name: 'current-client-ui-source', setup(build) {
       build.onResolve({ filter: /^@agentmux\/client-ui\// }, args => {
         const manifest = JSON.parse(readFileSync(resolve('packages/client-ui/package.json'), 'utf8'))
@@ -343,7 +343,8 @@ it.skipIf(process.platform !== 'darwin').each([false,true])('preserves the same 
   expect(page.resource.path).toBe('Moved research.recall.md'); expect(page.sources[0].url).toBe('https://example.test/research')
   expect(second.library.trail.filter((event:any)=>event.action==='relocated')).toHaveLength(1)
   expect(second.library.trail.at(-1).before.resource.path).not.toBe('Moved research.recall.md')
-  // Source owns the original move. A cold read cannot reconstruct its lost fsync ACK.
+  // The original Host re-verifies and syncs the saved terminal receipt on inspect.
+  // The current file alone cannot confirm the original operation.
   expect(first.recoveries).toEqual([]); expect(second.recoveries).toEqual([])
   expect(first.sourceEvidence.moves).toHaveLength(1)
   expect(first.sourceEvidence.moves[0].result).toMatchObject({filesystem:'moved',noteMetadata:{status:'recorded'}})
@@ -353,9 +354,12 @@ it.skipIf(process.platform !== 'darwin').each([false,true])('preserves the same 
   if (lost) {
     expect(second.sourceEvidence.calls.filter((call:any) => call.method === 'file.mutation.inspect')).toHaveLength(1)
     expect(second.sourceEvidence.reads).toHaveLength(1)
-    expect(second.sourceEvidence.reads[0].result).toMatchObject({action:'move',filesystem:'moved',durability:'unconfirmed'})
-    expect(Object.values(second.sourceEvidence.pending)).toHaveLength(1)
-    expect(Object.values(second.sourceEvidence.pending)[0]).toEqual(pending[0])
+    const original = first.sourceEvidence.moves[0]
+    expect(original.result.durability).toBe('confirmed')
+    expect(second.sourceEvidence.reads[0]).toMatchObject({
+      operationId: original.operationId, resource: original.resource, result: original.result
+    })
+    expect(second.sourceEvidence.pending).toEqual({})
   } else expect(second.sourceEvidence.pending).toEqual({})
   expect(first.sourceEvidence.before.page.resource).toMatchObject({hostId:'local',workspaceId:'resource',workspacePath:page.resource.workspacePath})
   expect(page).toMatchObject({notebookId:first.sourceEvidence.before.page.notebookId,parentNoteId:first.sourceEvidence.before.page.parentNoteId,
