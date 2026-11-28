@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -19,7 +19,8 @@ const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const versions = [process.env.AGENTMUX_TEST_COLD_OLD_ARTIFACT, process.env.AGENTMUX_TEST_COLD_NEW_ARTIFACT]
 const gui = vi.hoisted(() => ({ pid: 0, failureAfterExchange: '', failAfterLaunch: false, failHostStop: false,
   failAppInstallAt: '', failAppRetirementAt: '', failTrashDirectoryAt: '', workspace: 'original-workspace',
-  beforeDiscardRename: undefined as undefined | (() => Promise<void>) }))
+  beforeDiscardRename: undefined as undefined | (() => Promise<void>),
+  eligibilityIo: undefined as undefined | string[] }))
 const hostStopFailure = 'Private Semantic Host shutdown failed.'
 const appInstallFailure = 'Private candidate App directory installation failed.'
 const appRetirementFailure = 'Private original App could not be retained.'
@@ -65,6 +66,18 @@ vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    readFile: async (...args: Parameters<typeof actual.readFile>) => {
+      gui.eligibilityIo?.push(`read ${String(args[0])}`)
+      return actual.readFile(...args)
+    },
+    readdir: async (...args: Parameters<typeof actual.readdir>) => {
+      gui.eligibilityIo?.push(`list ${String(args[0])}`)
+      return actual.readdir(...args)
+    },
+    copyFile: async (...args: Parameters<typeof actual.copyFile>) => {
+      gui.eligibilityIo?.push(`copy ${String(args[0])}`)
+      return actual.copyFile(...args)
+    },
     mkdir: async (...args: Parameters<typeof actual.mkdir>) => {
       if (String(args[0]) === gui.failTrashDirectoryAt) throw new Error(trashDirectoryFailure)
       return actual.mkdir(...args)
@@ -118,6 +131,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     gui.failAppRetirementAt = ''
     gui.failTrashDirectoryAt = ''
     gui.beforeDiscardRename = undefined
+    gui.eligibilityIo = undefined
     gui.workspace = 'original-workspace'
     vi.restoreAllMocks()
     for (const child of processes) await stop(child)
@@ -170,7 +184,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await exec('/usr/bin/tar', ['-xzf', join(artifact, 'ctxmux-sdk-0.0.0.tgz'), '-C', root])
     return import(pathToFileURL(join(root, 'package/dist/index.js')).href)
   }
-  async function fixture({ candidateAlreadyInstalled = false } = {}) {
+  async function fixture({ candidateAlreadyInstalled = false, exitCode = 0 } = {}) {
     const root = await mkdtemp(join(sandbox, 'case-')), home = join(root, 'home')
     const oldApp = join(home, 'Applications/AgentMux.app'), newApp = join(root, 'Candidate.app')
     const sourceApp = candidateAlreadyInstalled ? join(root, 'Original.app') : oldApp
@@ -185,7 +199,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     const oldNative = await daemon(sourceApp, socket, state)
     const oldClient = new old.CtxmuxClient({ socketPath: socket })
     await expect(sealColdRuntimeDirectory(state)).rejects.toThrow('still has a Native writer')
-    const run = await oldClient.start(old.defineRun('/bin/sh', { args: ['-c', 'printf original'], cwd: root, env: {}, initialSize: { rows: 16, cols: 80 } }))
+    const run = await oldClient.start(old.defineRun('/bin/sh', {
+      args: ['-c', `printf original; exit ${exitCode}`], cwd: root, env: {}, initialSize: { rows: 16, cols: 80 }
+    }))
     await vi.waitFor(async () => {
       const status = await oldClient.status(run.id)
       expect(status.state.type).toBe('exited')
@@ -241,6 +257,15 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       expect(receipt.ok).toBe(true)
       return receipt.result
     }
+    async function retireRepair(operationId: string, reviewDigest?: string) {
+      const { stdout } = await exec(process.execPath, [
+        fileURLToPath(new URL('../scripts/repair-installed-runtime.mjs', import.meta.url)),
+        'retire-unstarted', operationId, reviewPath, oldApp, ...(reviewDigest ? [reviewDigest] : [])
+      ], { env: { ...process.env, HOME: home } })
+      const receipt = JSON.parse(stdout)
+      expect(receipt.ok).toBe(true)
+      return receipt.result
+    }
     async function expectNoCutover() {
       expect((await readPackageIdentity(oldApp)).sourceCommit).toBe(installedSource.repeat(40))
       expect(launch).not.toHaveBeenCalled()
@@ -250,8 +275,8 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
       expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
     }
-    return { home, oldApp, sourceApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review,
-      install, repair, readRepair, expectNoCutover, originalIsKept, launch }
+    return { home, oldApp, sourceApp, newApp, old, next, original, verified, run, socket, state, converted, sourceSeal, review,
+      install, repair, readRepair, retireRepair, expectNoCutover, originalIsKept, launch }
   }
 
   async function expectReplay(client: any, runId: string) {
@@ -262,7 +287,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
   }
 
   it('cold-starts the exact installed candidate over the converted original Runtime', async () => {
-    const f = await fixture()
+    const f = await fixture({ exitCode: 7 })
     const result = await f.install()
     expect(result.native).toMatchObject({ status: 'committed', coldConversion: {
       runtimeId: f.original.runtimeId, originalRuns: 1, previousStateDirectory: f.converted
@@ -312,6 +337,36 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     const original = new f.old.CtxmuxClient({ socketPath: f.socket })
     expect((await original.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
     await expectReplay(original, f.run.id)
+  }, 30_000)
+
+  it('rejects a cold review inventory with different retained replay at the same offsets before quitting', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const replay = join(f.converted, 'replay')
+    const files = await readdir(replay)
+    expect(files).toHaveLength(1)
+    const file = join(replay, files[0]!)
+    const bytes = await readFile(file)
+    const offset = bytes.indexOf('original')
+    expect(offset).toBeGreaterThanOrEqual(0)
+    bytes.write('modified', offset, 8)
+    await writeFile(file, bytes)
+    const changedSeal = await sealColdRuntimeDirectory(f.converted)
+    f.review.coldConversion.target.stateSha256 = changedSeal
+    gui.pid = 4101
+    const quit = vi.fn(async () => {
+      gui.pid = 0
+      return { wasRunning: true, pids: [4101], admissions: [] }
+    })
+    await expect(f.install({ quit })).rejects.toMatchObject({
+      message: expect.stringContaining('retained replay differs'),
+      transaction: { native: { status: 'unchanged' }, ui: { status: 'not-started' } }
+    })
+    expect(quit).not.toHaveBeenCalled()
+    await f.expectNoCutover()
+    expect(await sealColdRuntimeDirectory(f.state)).toBe(f.sourceSeal)
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(changedSeal)
+    await daemon(f.sourceApp, f.socket, f.state)
+    await expectReplay(new f.old.CtxmuxClient({ socketPath: f.socket }), f.run.id)
   }, 30_000)
 
   it('keeps a cancelled conversion locked against installation until its copy is detached', async () => {
@@ -421,6 +476,9 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     const f = await fixture({ candidateAlreadyInstalled: true })
     const result = await f.repair('original-repair', async () => {
       await expect(f.readRepair('original-repair')).resolves.toMatchObject({ operationId: 'original-repair', status: 'unknown' })
+      await expect(f.retireRepair('original-repair')).rejects.toMatchObject({
+        stdout: expect.stringContaining('repair operation already exists')
+      })
       await expect(f.repair('original-repair')).rejects.toThrow('Runtime repair operation already exists')
       await f.originalIsKept()
     })
@@ -432,6 +490,48 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
     expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.sourceSeal)
   }, 30_000)
+
+  it.each([false, true])('reconciles an unclaimed repair without applying it or blocking a later confirmed review (container exists: %s)', async containerExists => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const originalOperation = containerExists ? 'original-unpublished-claim' : 'original-unclaimed-repair'
+    const reviewBytes = JSON.stringify(f.review)
+    const reviewDigest = sha(Buffer.from(reviewBytes))
+    await writeFile(reviewPath, reviewBytes)
+    if (containerExists) {
+      const unfinished = join(dirname(reviewPath), '.agentmux-runtime-repairs', originalOperation, '.receipt-unpublished')
+      await mkdir(unfinished, { recursive: true, mode: 0o700 })
+      await writeFile(join(unfinished, 'entry'), '{"schema":', { mode: 0o600 })
+    }
+    await expect(f.readRepair(originalOperation)).resolves.toBeNull()
+    await expect(f.retireRepair(originalOperation, reviewDigest)).resolves.toMatchObject({
+      operationId: originalOperation, reviewDigest, status: 'settled', publication: 'confirmed',
+      native: { status: 'unchanged' }, ui: { status: 'not-started' }
+    })
+    await expect(f.repair(originalOperation)).rejects.toThrow('repair operation already exists')
+    await f.originalIsKept()
+    await expect(f.repair('retry-' + originalOperation)).resolves.toMatchObject({ native: { status: 'committed' } })
+    await expect(f.readRepair(originalOperation)).resolves.toMatchObject({
+      operationId: originalOperation, reviewDigest, native: { status: 'unchanged' }, ui: { status: 'not-started' }
+    })
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+  }, 30_000)
+
+  it('reconciles an unclaimed repair using the same exclusive claim as the detached installer', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const operationId = 'original-racing-repair'
+    const install = vi.fn(async () => ({ native: { status: 'committed' }, ui: { status: 'committed' } }))
+    await writeFile(reviewPath, JSON.stringify(f.review))
+    const results = await Promise.allSettled([
+      repairInstalledRuntime(reviewPath, operationId, { homeDirectory: f.home, install }),
+      repairInstalledRuntime(reviewPath, operationId, { homeDirectory: f.home, retireUnstarted: true, install })
+    ])
+    const accepted = results.find(result => result.status === 'fulfilled')
+    const rejected = results.find(result => result.status === 'rejected')
+    expect(accepted).toBeDefined()
+    expect(rejected?.reason).toEqual(expect.objectContaining({ message: expect.stringContaining('repair operation already exists') }))
+    expect(install).toHaveBeenCalledTimes(accepted?.value.native.status === 'committed' ? 1 : 0)
+    await expect(f.readRepair(operationId)).resolves.toMatchObject({ native: accepted?.value.native })
+  }, 15_000)
 
   it('keeps a confirmed no-change receipt when the review changes after confirmation', async () => {
     const f = await fixture({ candidateAlreadyInstalled: true })
@@ -445,24 +545,58 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     await f.originalIsKept()
   }, 30_000)
 
+  it('reads cold eligibility without touching irrelevant receipts, prior Apps or checkpointed database copies', async () => {
+    const f = await fixture({ candidateAlreadyInstalled: true })
+    const { inspectColdRuntimeRepair } = await import('../scripts/package-runtime-upgrade.mjs')
+    async function observe() {
+      gui.eligibilityIo = []
+      try {
+        await expect(inspectColdRuntimeRepair(f.oldApp, process.env)).resolves.toMatchObject({ state: 'available', sourceSchema: 6 })
+        return gui.eligibilityIo.slice()
+      } finally { gui.eligibilityIo = undefined }
+    }
+    const baseline = await observe()
+    const trash = join(f.home, '.Trash')
+    await mkdir(trash)
+    for (let index = 1; index <= 24; index++) {
+      await writeFile(join(dirname(f.socket), `owner-${index.toString(16).padStart(64, '0')}.json`), '{}')
+      await mkdir(join(trash, `AgentMux-other-${index}.app`))
+    }
+    const withHistory = await observe()
+    expect(withHistory).toEqual(baseline)
+    expect(withHistory).toEqual([])
+    await f.originalIsKept()
+  }, 30_000)
+
   it('prepares the normal repair from the original Native receipt and retained App', async () => {
     const f = await fixture({ candidateAlreadyInstalled: true })
     const { inspectColdRuntimeRepair, prepareColdRuntimeRepair } = await import('../scripts/package-runtime-upgrade.mjs')
-    await expect(inspectColdRuntimeRepair(f.oldApp, f.home, process.env)).resolves.toMatchObject({
-      state: 'unavailable', sourceSchema: 6, detail: expect.stringContaining('receipt is missing')
+    await expect(inspectColdRuntimeRepair(f.oldApp, process.env)).resolves.toMatchObject({
+      state: 'available', sourceSchema: 6
     })
+    await expect(prepareColdRuntimeRepair(f.oldApp, f.home, process.env, 'missing-native-owner'))
+      .rejects.toThrow('receipt is missing')
     const outgoing = join(f.sourceApp, vendor)
     const bytes = await readFile(join(outgoing, 'manifest.json'))
     const manifest = JSON.parse(bytes), manifestSha256 = sha(bytes)
     const savedRoot = join(f.home, '.Trash'), savedApp = join(savedRoot, 'AgentMux-retained-1.app')
     await mkdir(savedRoot)
     await rename(f.sourceApp, savedApp)
-    await writeFile(ctxmuxOwnerReceiptPath(f.socket, f.original, manifestSha256), JSON.stringify({
+    const originalReceipt = {
       schema: 'agentmux.ctxmux-owner.v1', manifestSha256,
       sourceCommit: manifest.source.commit, sourceTree: manifest.source.tree, daemonPath: join(outgoing, 'bin/ctxmuxd'),
       daemonSha256: manifest.binaries.find(({ name }: { name: string }) => name === 'ctxmuxd').sha256,
       runtimeId: f.original.runtimeId, daemonInstanceId: f.original.daemonInstanceId,
       socketPath: f.socket, stateDirectory: f.state
+    }
+    await writeFile(ctxmuxOwnerReceiptPath(f.socket, f.original, manifestSha256), JSON.stringify(originalReceipt), { mode: 0o600 })
+    const candidateRoot = join(f.oldApp, vendor)
+    const candidateBytes = await readFile(join(candidateRoot, 'manifest.json'))
+    const candidate = JSON.parse(candidateBytes), candidateSha256 = sha(candidateBytes)
+    await writeFile(ctxmuxOwnerReceiptPath(f.socket, f.verified, candidateSha256), JSON.stringify({
+      ...originalReceipt, manifestSha256: candidateSha256, daemonInstanceId: f.verified.daemonInstanceId,
+      sourceCommit: candidate.source.commit, sourceTree: candidate.source.tree, daemonPath: join(candidateRoot, 'bin/ctxmuxd'),
+      daemonSha256: candidate.binaries.find(({ name }: { name: string }) => name === 'ctxmuxd').sha256
     }), { mode: 0o600 })
     const preparation = await prepareColdRuntimeRepair(f.oldApp, f.home, process.env, 'automatic-repair')
     expect(preparation).toMatchObject({ sourceSchema: 6, targetSchema: 12, runtimeId: f.original.runtimeId, originalRuns: 1 })

@@ -323,15 +323,18 @@ describe('actual unobserved SessionPane original reference', () => {
     useAppStore.setState({ recoveryCandidates: [candidate(original)] })
     const target = { tabId: identity.tabId, regionId: identity.regionId, agentSessionId: identity.agentSessionId }
     const pending = { state: 'operation', operationId: 'original-native-repair', native: 'unknown', ui: 'unknown' } as const
-    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValueOnce({ state: 'available', sourceSchema: 6 })
+    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValueOnce({
+      state: 'available', sourceSchema: 6, previousOperationId: 'earlier-completed-repair'
+    })
       .mockResolvedValue({ ...pending, native: 'committed', ui: 'committed' })
     const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair').mockResolvedValue(pending)
     await mount()
     expect(dom.container.textContent).toContain('Check original')
     expect(dom.container.textContent).toContain('Runtime state schema 6')
+    expect(dom.container.textContent).toContain('Previous repair earlier-completed-repair')
     expect(read).toHaveBeenCalledWith(target)
 
-    await button('Repair local Runtime…')
+    await button('Review local Runtime repair…')
     expect(request).toHaveBeenCalledExactlyOnceWith(target)
     expect(dom.container.textContent).toContain(pending.operationId)
     expect(dom.container.textContent).toContain('Runtime repair result is unconfirmed.')
@@ -345,13 +348,36 @@ describe('actual unobserved SessionPane original reference', () => {
     noLifecycle()
   })
 
+  it('ends an unclaimed repair only through its explicit action', async () => {
+    const original = await unobservedOriginal('local')
+    useAppStore.setState({ recoveryCandidates: [candidate(original)] })
+    const target = { tabId: identity.tabId, regionId: identity.regionId, agentSessionId: identity.agentSessionId }
+    const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue({
+      state: 'operation', operationId: 'unclaimed-runtime-repair', native: 'unknown', ui: 'unknown', canRetireUnstarted: true
+    })
+    const retire = vi.spyOn(api.ui, 'retireUnstartedNativeRuntimeRepair').mockResolvedValue({
+      state: 'operation', operationId: 'unclaimed-runtime-repair', native: 'unchanged', ui: 'not-started'
+    })
+    const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair')
+    await mount()
+    await button('Check Runtime repair')
+    expect(read).toHaveBeenLastCalledWith(target)
+    expect(retire).not.toHaveBeenCalled()
+    await button('End unclaimed repair')
+    expect(retire).toHaveBeenCalledExactlyOnceWith(target)
+    expect(request).not.toHaveBeenCalled()
+    expect(dom.container.textContent).toContain('Review local Runtime repair…')
+    expect(dom.container.textContent).toContain('unclaimed-runtime-repair')
+    noLifecycle()
+  })
+
   it('keeps a remote original outside the local repair surface', async () => {
     const original = await unobservedOriginal()
     useAppStore.setState({ recoveryCandidates: [candidate(original)] })
     const read = vi.spyOn(api.ui, 'readNativeRuntimeRepair').mockResolvedValue({ state: 'available', sourceSchema: 6 })
     await mount()
     expect(dom.container.textContent).toContain('Check original')
-    expect(dom.container.textContent).not.toContain('Repair local Runtime')
+    expect(dom.container.textContent).not.toContain('Review local Runtime repair')
     expect(read).not.toHaveBeenCalled()
   })
 
@@ -364,7 +390,7 @@ describe('actual unobserved SessionPane original reference', () => {
     await mount()
     expect(dom.container.textContent).toContain(missing)
     expect(dom.container.textContent).toContain('Check original')
-    expect(dom.container.textContent).not.toContain('Repair local Runtime…')
+    expect(dom.container.textContent).not.toContain('Review local Runtime repair…')
     await button('Select migration review…')
     expect(request).toHaveBeenCalledExactlyOnceWith({ tabId: identity.tabId, regionId: identity.regionId, agentSessionId: identity.agentSessionId })
     noLifecycle()
@@ -377,10 +403,10 @@ describe('actual unobserved SessionPane original reference', () => {
       .mockResolvedValue({ state: 'available', sourceSchema: 6 })
     const request = vi.spyOn(api.ui, 'requestNativeRuntimeRepair')
     await mount()
-    expect(dom.container.textContent).not.toContain('Repair local Runtime…')
+    expect(dom.container.textContent).not.toContain('Review local Runtime repair…')
     await button('Check original')
     expect(read).toHaveBeenCalledTimes(2)
-    expect(dom.container.textContent).toContain('Repair local Runtime…')
+    expect(dom.container.textContent).toContain('Review local Runtime repair…')
     expect(request).not.toHaveBeenCalled()
     noLifecycle()
   })
