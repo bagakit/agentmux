@@ -84,6 +84,8 @@ A 的三种触发共用选区这一个数据源，所以它们同时失效时，
 
 **当前缺口**：解码文本直接写剪贴板，不经过正文粘贴的 ESC 净化（`sanitizeBracketedPasteText`）。正文粘贴的净化测试不覆盖这条反向路径。
 
+已接管 Run 的实时剪贴板动作由 Native 交给唯一领取者，Core 保留原范围与回执，系统写入由获准的宿主执行。接管前仍由现有 Renderer 处理实时 OSC 52。领取、结算与重连行为归[当前网格与终端协议回复](../design/behavior/terminal-reading.md#当前网格与终端协议回复)。
+
 **守卫**：[terminal-osc-clipboard.test.ts](../../apps/desktop/test/terminal-osc-clipboard.test.ts)：`只接系统剪贴板与默认选区，不接 X11 primary`、`空载荷不算写`、`纯空白载荷同样不算写`、`坏 base64 给 null`、`体积上限就是 128KiB 整帧`、`恰好落在上限上的整帧要过`、`重放留存输出时不写剪贴板`（含抬闸后同帧会写的对照）、`52 永远不回送任何字节给 PTY`。
 
 ---
