@@ -15,11 +15,11 @@ import { useWorkbenchBrowserPresentation, type WorkbenchPresentation } from '../
 import { subscribeTerminalInput } from '@agentmux/client-ui/terminal/input'
 import { activateTerminalImages } from '@agentmux/client-ui/terminal/images'
 import type { AgentMuxTerminalViewObservation, RendererTabSwitchTerminal, RendererTerminalCleanupContext, RendererTerminalWriteContext } from '@agentmux/core/control'
-import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/core'
+import type { AgentMuxRunAttachment, AgentMuxTerminalReplyProfile, AgentMuxTerminalResize } from '@agentmux/core'
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
-import { attachTerminalReading, loadTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
+import { attachTerminalReading, captureTerminalReading, followTerminalReadingCut, loadTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -97,6 +97,7 @@ import {
   terminalPresentationBytes,
   type TerminalLiveItem
 } from '@agentmux/client-ui/terminal/live-output'
+import { planTerminalRepair, terminalRepairCut } from '../lib/terminal-repair'
 import { terminalStartupPhase } from '../lib/terminal-startup'
 import { isVanishedAgentRunError } from '../lib/terminal-attach-recovery'
 import { TerminalInitialObservationRecovery } from '../lib/terminal-initial-observation-recovery'
@@ -1219,7 +1220,29 @@ function TerminalViewOwner({
     inputGeometryRef.current = inputGeometry
     let cursor = 0
     let parserAppliedBytes: number | undefined
-    let unconfirmedLiveWriteThrough: number | null = null
+    let historyMarker: IMarker | undefined
+    let pendingLiveRepair: {
+      through: number
+      beforeLine: number | undefined
+      reading?: NonNullable<ReturnType<typeof captureTerminalReading>> & { markerLine: number | undefined; release: () => void }
+    } | null = null
+    const finishLiveRepair = () => {
+      pendingLiveRepair?.reading?.release()
+      pendingLiveRepair = null
+    }
+    // The first repair can itself fail after resetting xterm. Its temporary
+    // canvas must never supersede the reading that belonged to this write.
+    const retainRepairReading = (pending: NonNullable<typeof pendingLiveRepair>) => {
+      if (pending.reading) return pending.reading
+      const reading = captureTerminalReading(terminal)
+      if (!reading) return
+      const release = observeTerminalReadingIntent(root, () => {
+        release()
+        delete pending.reading
+      })
+      pending.reading = { ...reading, markerLine: historyMarker?.isDisposed ? undefined : historyMarker?.line, release }
+      return pending.reading
+    }
     let readingCutKnown = false
     // null is a confirmed empty preference. An unreadable preference must still
     // allow a later explicit return to the live tail to clear the old line.
@@ -1256,6 +1279,7 @@ function TerminalViewOwner({
     let recordedContinuationAbsence: TerminalContinuationAbsence | null = null
     let historyPolicyPending = false
     const liveOutputQueue = new TerminalLiveOutputQueue()
+    let repairEffects: Array<() => void> | undefined
     let liveDrain: Promise<void> | null = null
     let liveDrainBoundary: { throughByte: number; resizeRevision: number } | 'refresh-merge' | null = null
     const pending: RuntimeEvent[] = []
@@ -1512,6 +1536,13 @@ function TerminalViewOwner({
       await writeTerminal(data, cause)
       if (!disposed) refreshHistoryBoundary(terminal)
     }
+    const guardLiveReplies = (profile: AgentMuxTerminalReplyProfile | undefined, through: number) => {
+      if (profile && !reportedUnclassifiedReplies) {
+        reportedUnclassifiedReplies = true
+        setUnclassifiedReplyThrough(through)
+      }
+      return profile ? guardUnclassifiedTerminalReplies(terminal, profile) : undefined
+    }
     const writeHistoricalOutput = async (data: Uint8Array): Promise<void> => {
       historicalOutputDepth++
       try {
@@ -1606,7 +1637,30 @@ function TerminalViewOwner({
       // not copied payload; an invalid tail or revision cannot leave a partially restored seed.
       const steps = [...batchTerminalReplay(terminalContinuationSteps(snapshot))]
       const historyPolicy = snapshot.terminal.type === 'basic-vt' ? terminalCheckpointHistoryPolicy(snapshot.terminal.checkpoint) : null
+      // A rejected xterm write may already have changed both the grid and the VT
+      // parser. Only a validated seed and continuous original tail can undo it.
+      const pending = preserve ? pendingLiveRepair : null
       if (historyPolicy?.status === 'unavailable') setHistoryPolicyFailure(historyPolicy.message)
+      const cut = pending && terminalRepairCut(snapshot.terminal, historyPolicy?.status === 'observed',
+        snapshot.run.latestOutputBytes, pending.through, cursor, resizeRevision)
+      if (cut === 'wait') {
+        if (snapshot.terminal.type === 'unknown' || snapshot.terminal.type === 'unavailable') setContinuationAbsence(snapshot.terminal)
+        return false
+      }
+      if (cut === 'gap') {
+        // Cancel a partial escape before resuming live output across a real loss.
+        await writeHistoricalOutput(Uint8Array.of(0x18))
+        if (disposed) return false
+        acceptUncontinuedSnapshot(snapshot, snapshot.terminal.type === 'unavailable' ? snapshot.terminal :
+          { type: 'unavailable', reason: 'source_gap' })
+        finishLiveRepair()
+        return false
+      }
+      const repair = pending && { pending, before: cursor, resizeRevision, parserAppliedBytes, readingSeedId,
+        spans: planTerminalRepair(liveOutputQueue, pending.through, snapshot.run.latestOutputBytes),
+        effects: [] as Array<() => void>,
+        reading: retainRepairReading(pending) }
+      if (repair) preserve = false
       if ((!preserve || !continuationKnown) && historyPolicy?.status === 'unavailable') {
         // This is a consumer observation failure, not a source Gap or loss of the healthy Run.
         historyPolicyPending = true
@@ -1627,10 +1681,11 @@ function TerminalViewOwner({
       replayingContinuation = true
       if (!preserve) readingCutKnown = false
       let gridMatches = true
+      let stopRepairReading: (() => void) | undefined
       let historicalSelection: ReturnType<typeof trackTerminalReadingSelection>
       const inspectHistoricalSelection = () => {
         if (!historicalSelection) return
-        if (!newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
+        if (repair ? repair.reading === repair.pending.reading : !newReadingIntent && revealedCaretNonceRef.current === caretAtMount) {
           if (gridMatches && historicalSelection.isRetained()) return
           terminal.clearSelection()
           rememberedSelectionRef.current = ''
@@ -1677,7 +1732,49 @@ function TerminalViewOwner({
             }
           } else {
             geometrySteps = 0
-            if (preserve) {
+            if (repair && cursor <= repair.before && step.chunks.at(-1)!.endByte > repair.before) {
+              // Restore at the old byte and geometry cut. Subsequent scroll, trim
+              // and screen switches then act on the original xterm selection.
+              if (cursor < repair.before) {
+                const prior = composeTerminalLiveOutputWrite(step.chunks, cursor, repair.before)
+                await hydrateTerminalReplay([{ dataBytes: prior.dataBytes, endByte: prior.cursor }], data => writeOutput(data, 'history'))
+                if (disposed) return false
+                parserAppliedBytes = cursor = prior.cursor
+              }
+              if (repair.reading && repair.resizeRevision === resizeRevision && gridMatches && unicodeMatches) {
+                stopRepairReading = followTerminalReadingCut(terminal, repair.reading, repair.pending.beforeLine, repair.reading.markerLine, reading => {
+                  if (repair.reading !== repair.pending.reading || disposed) return
+                  releaseViewportMemoryMarker()
+                  viewportMemoryRef.current = reading.viewport
+                  restoreRememberedViewport(terminal)
+                  rememberViewport(terminal)
+                  if (reading.selection) {
+                    terminal.restoreSelection(reading.selection)
+                    const range = terminal.getSelectionPosition()
+                    if (range && range.end.y < terminal.buffer.active.baseY) historicalSelection = trackTerminalReadingSelection(terminal)
+                  }
+                })
+              }
+            }
+            if (repair) {
+              for (const span of repair.spans(step.chunks, cursor)) {
+                const endByte = span.parts.at(-1)!.endByte
+                const guard = guardLiveReplies(span.live?.unclassifiedNativeReplies, endByte)
+                repairEffects = span.live ? repair.effects : undefined
+                try {
+                  await hydrateTerminalReplay(span.parts, data => writeOutput(data, span.live ? 'live' : 'history'))
+                } finally {
+                  repairEffects = undefined
+                  guard?.dispose()
+                }
+                if (disposed) return false
+                parserAppliedBytes = cursor = endByte
+                if (cursor >= repair.pending.through) {
+                  stopRepairReading?.()
+                  stopRepairReading = undefined
+                }
+              }
+            } else if (preserve) {
               const composed = composeTerminalLiveOutputWrite(step.chunks, cursor)
               if (composed.gap) throw new Error('Refresh does not cover this Region’s displayed byte cursor.')
               if (composed.dataBytes.byteLength) {
@@ -1703,8 +1800,25 @@ function TerminalViewOwner({
           setContinuationAbsence(null)
         }
       } finally {
+        if (repair && !continuationKnown) {
+          // A second partial write has no settled effects. Keep the original
+          // attachment cut and require a fresh seed before draining anything.
+          cursor = repair.before
+          parserAppliedBytes = repair.parserAppliedBytes
+          resizeRevision = repair.resizeRevision
+          readingSeedId = repair.readingSeedId
+        }
+        stopRepairReading?.()
         historicalSelection?.dispose()
         replayingContinuation = !readyForLiveOutput
+      }
+      if (repair && continuationKnown) {
+        // Retire the live ranges before dispatch. A failed or unknown external
+        // receipt must never cause a replay to send the same action again.
+        finishLiveRepair()
+        for (const dispatch of repair.effects) {
+          try { dispatch() } catch (error) { reportError(error) }
+        }
       }
       incidents?.mark('replay-applied')
       return continuationKnown
@@ -1735,11 +1849,10 @@ function TerminalViewOwner({
     }
 
     const liveOutputCanDrain = (): boolean => {
-      if (unconfirmedLiveWriteThrough === null) return true
-      // A confirmed checkpoint is queued ahead of bytes after its original cut.
+      if (pendingLiveRepair === null) return true
+      // Only a fresh observation can resolve an unsettled parser cut.
       const first = liveOutputQueue[Symbol.iterator]().next().value
-      return first !== undefined && 'snapshot' in first && first.snapshot.terminal.type === 'basic-vt' &&
-        first.snapshot.run.latestOutputBytes >= unconfirmedLiveWriteThrough
+      return first !== undefined && 'snapshot' in first
     }
 
     const liveDrainAtBoundary = (): boolean => liveDrainBoundary === 'refresh-merge' ||
@@ -1754,14 +1867,18 @@ function TerminalViewOwner({
         const taken = liveOutputQueue.take()
         if (taken.snapshot) {
           const { snapshot } = taken.snapshot
+          // A delayed snapshot may have become obsolete while an earlier merge ran.
+          if (snapshot.run.latestOutputBytes < cursor || snapshot.resizeRevision < resizeRevision) continue
           incidents?.begin('attach-received')
-          if (snapshot.terminal.type === 'basic-vt') {
+          const recoveringWrite = pendingLiveRepair !== null
+          if (snapshot.terminal.type === 'basic-vt' || recoveringWrite) {
             const previousCursor = cursor
             viewport.beginReplay()
             try {
               const continued = await applyContinuation(snapshot, true)
               if (disposed) return
               if (!continued) continue
+              if (recoveringWrite) setAttachmentFailure(null)
               recordedContinuationAbsence = null
               incidents?.capture('terminal-recovered', 'observation-restored', undefined, null)
               setReplaySizeUnknown(false)
@@ -1770,15 +1887,14 @@ function TerminalViewOwner({
               refreshHistoryBoundary(terminal)
             } catch (error) {
               if (!disposed) incidents?.capture('terminal-replay-failed', 'replay-failed', error)
-              cursor = previousCursor
-              acceptUncontinuedSnapshot(snapshot, { type: 'unavailable', reason: 'invalid_checkpoint' })
+              if (recoveringWrite) setContinuationAbsence({ type: 'unavailable', reason: 'invalid_checkpoint' })
+              else {
+                cursor = previousCursor
+                acceptUncontinuedSnapshot(snapshot, { type: 'unavailable', reason: 'invalid_checkpoint' })
+              }
               console.warn('[terminal] reconnect state could not be continued', error)
             } finally {
               viewport.endReplay(true)
-              if (!disposed && unconfirmedLiveWriteThrough !== null && cursor >= unconfirmedLiveWriteThrough) {
-                unconfirmedLiveWriteThrough = null
-                setAttachmentFailure(null)
-              }
             }
           } else if (snapshot.terminal.type === 'unknown' || snapshot.terminal.type === 'unavailable') {
             // A raw suffix cannot prove the missing historical geometry. Preserve the canvas
@@ -1843,17 +1959,21 @@ function TerminalViewOwner({
         geometrySteps = 0
         const data = composed.dataBytes
         const nextCursor = composed.cursor
-        const profile = taken.unclassifiedNativeReplies
-        if (profile && !reportedUnclassifiedReplies) {
-          reportedUnclassifiedReplies = true
-          setUnclassifiedReplyThrough(nextCursor)
+        const guard = guardLiveReplies(taken.unclassifiedNativeReplies, nextCursor)
+        // At capacity baseY stays fixed while the oldest lines are trimmed. One
+        // marker follows those shifts across writes, without sampling line text.
+        const buffer = terminal.buffer.active
+        if (buffer.type === 'normal' && buffer.baseY > 0 &&
+            (!historyMarker || historyMarker.isDisposed || historyMarker.line < buffer.baseY / 2)) {
+          historyMarker?.dispose()
+          historyMarker = terminal.registerMarker(-buffer.cursorY)
         }
-        const guard = profile ? guardUnclassifiedTerminalReplies(terminal, profile) : undefined
+        const beforeLine = historyMarker?.line
         try {
           await writeOutput(data, 'live')
         } catch (error) {
           // xterm may have consumed part of this write. Raw backfill cannot prove which part.
-          unconfirmedLiveWriteThrough = nextCursor
+          pendingLiveRepair = { through: nextCursor, beforeLine }
           throw error
         } finally {
           guard?.dispose()
@@ -1864,7 +1984,7 @@ function TerminalViewOwner({
       }
       // The bounded startup queue can retain only geometry after dropping its byte prefix.
       // Leading owner sizes have now landed even when no live byte batch remains.
-      if (!disposed && !liveDrainAtBoundary() && unconfirmedLiveWriteThrough === null && droppedPendingThrough > cursor) await backfillRetainedOutput(droppedPendingThrough)
+      if (!disposed && !liveDrainAtBoundary() && pendingLiveRepair === null && droppedPendingThrough > cursor) await backfillRetainedOutput(droppedPendingThrough)
       if (liveGapRedrawPending && canControlRunRef.current && !disposed && !liveDrainAtBoundary()) {
         liveGapRedrawPending = false
         try {
@@ -1945,7 +2065,7 @@ function TerminalViewOwner({
           core.state === 'restored' ? 'observation-restored' : 'observation-unavailable',
           core.state === 'restored' ? undefined : { code: core.diagnostic.code })
         if (core.state === 'restored') {
-          if (unconfirmedLiveWriteThrough === null) setAttachmentFailure(null)
+          if (pendingLiveRepair === null) setAttachmentFailure(null)
         } else setAttachmentFailure({ step: 'Observing this Region’s output',
           message: `${core.diagnostic.code}: ${core.diagnostic.message} Last confirmed output byte: ${core.afterByte}.` })
         return
@@ -1988,7 +2108,8 @@ function TerminalViewOwner({
         return
       }
       if (snapshot) {
-        liveOutputQueue.admitSnapshot(snapshot)
+        // The in-flight parser can still reject after this snapshot arrives.
+        liveOutputQueue.admitSnapshot(snapshot, liveDrain || pendingLiveRepair !== null ? 'preserve-live' : 'replace-covered')
         scheduleLiveOutputDrain()
       } else if (resize) {
         if (resize.resizeRevision > resizeRevision) scheduleLiveOutputDrain(resize)
@@ -2020,9 +2141,9 @@ function TerminalViewOwner({
      * 源头处理（见 subscribeTerminalInput / encodeTerminalBinaryInput）：latin1 字节必须以
      * Uint8Array 身份透传，否则 SDK 的 UTF-8 编码会把 0x80 拆成 0xC2 0x80、坐标毁掉。
      */
-    const sendInput = terminalInputSender({
+    const sendDirect = terminalInputSender({
       accepts: acceptsCurrentInput,
-      replaying: () => replayingContinuation || historicalOutputDepth > 0,
+      replaying: () => replayingContinuation || pendingLiveRepair !== null || historicalOutputDepth > 0,
       write: (data, source) => {
         if (!readOnlyRef.current) {
           const startedAt = rendererPerformance.start()
@@ -2037,6 +2158,10 @@ function TerminalViewOwner({
         }
       }
     })
+    const sendInput: typeof sendDirect = (data, source) => {
+      if (repairEffects && source === 'terminal-protocol') repairEffects.push(() => sendDirect(data, source))
+      else sendDirect(data, source)
+    }
     const pasteInput = createTerminalPasteInput(terminal, (text, terminalData) => {
       terminalInputSender({
         accepts: acceptsCurrentInput,
@@ -2066,13 +2191,14 @@ function TerminalViewOwner({
     })
     const linkPreviewScroll = terminal.onScroll(clearLinkPreview)
     const oscHandlers = installTerminalOscHandlers(terminal, {
-      isReplaying: () => replayingContinuation || historicalOutputDepth > 0,
+      isReplaying: () => !repairEffects && (replayingContinuation || pendingLiveRepair !== null || historicalOutputDepth > 0),
       respondFromRenderer: session.kind === 'terminal',
       sendInput: (data) => sendInput(data, 'terminal-protocol'),
       // PTY 里的 TUI（nvim / fzf / lazygit）用 OSC 52 往剪贴板写。走的是和 Cmd+C 同一个出口，
       // 所以失败同样响亮报错，不会静默丢。
       writeClipboard: (text) => {
-        void copyTextToClipboard(text, reportError)
+        if (repairEffects) repairEffects.push(() => { void copyTextToClipboard(text, reportError) })
+        else void copyTextToClipboard(text, reportError)
       }
     })
     // 原生 Cmd+V 是 Electron 的 editMenu role，不经过应用的任何 JS，只能在 DOM 层截。装在
@@ -2254,10 +2380,11 @@ function TerminalViewOwner({
           gapIncidentActive = true
           setReplayGap(true)
           setRuntimeHistoryGap(true)
-          cursor = result.gap.firstAvailableByte
+          if (pendingLiveRepair === null) cursor = result.gap.firstAvailableByte
         }
         if (hasReplay) observeOutput()
         applyingReplay = true
+        const recoveringWrite = pendingLiveRepair !== null
         let readingRestored = false
         const restoreReading = () => {
           const regionId = readingRegion()
@@ -2277,9 +2404,13 @@ function TerminalViewOwner({
         }, preserve, requestedPosition ? restoreReading : undefined)
         applyingReplay = false
         if (disposed) return
-        if (unconfirmedLiveWriteThrough !== null && cursor >= unconfirmedLiveWriteThrough) unconfirmedLiveWriteThrough = null
+        if (recoveringWrite && !continued) {
+          incidents?.capture('terminal-replay-failed', 'refresh-failed', undefined, refreshOccurrence ?? null)
+          reveal()
+          return
+        }
         setAttachFailed(false)
-        if (unconfirmedLiveWriteThrough === null) setAttachmentFailure(null)
+        if (pendingLiveRepair === null) setAttachmentFailure(null)
         if (preserve) {
           // The live buffer already tracks scrolling and preserveResizeReading
           // follows its cells through reflow. A pre-request row can now be stale.
@@ -2474,6 +2605,8 @@ function TerminalViewOwner({
       })
       if (pasteTargetRef.current === pasteInput) pasteTargetRef.current = null
       cleanup(() => releaseViewportMemoryMarker(terminal))
+      cleanup(finishLiveRepair)
+      cleanup(() => historyMarker?.dispose())
       cleanup(() => observeDisposal('xterm-dispose', () => terminal.dispose()))
       cleanup(releasePerformance)
       cleanup(() => resourceOwners.release())

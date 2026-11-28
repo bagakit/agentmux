@@ -58,13 +58,8 @@ export async function attachTerminalReading<T>(request: TerminalReadingRequest |
     return await attach()
   }
 }
-export function rememberTerminalRegionReading(
-  regionId: string,
-  source: ReadingSource,
-  cursor: ReadingCursor,
-  terminal: Terminal
-): TerminalRegionReadingRecord | null {
-  checkpoints.delete(regionId)
+/** Keep an in-place parser repair local to this reader, outside the retired Region map. */
+export function captureTerminalReading(terminal: Terminal) {
   const buffer = terminal.buffer.active
   if (buffer.type !== 'normal') return null
   const viewport = rememberTerminalViewport(buffer.viewportY, buffer.baseY)
@@ -76,13 +71,57 @@ export function rememberTerminalRegionReading(
   }
   if (viewport.kind === 'latest' && !selection) return null
 
-  checkpoints.set(regionId, {
-    source, ...cursor, viewport, selection, cols: terminal.cols, rows: terminal.rows,
-    historyRows: buffer.baseY
-  })
+  return { viewport, selection, cols: terminal.cols, rows: terminal.rows, historyRows: buffer.baseY }
+}
+
+function readingFitsTerminal(reading: NonNullable<ReturnType<typeof captureTerminalReading>>, terminal: Terminal) {
+  const buffer = terminal.buffer.active
+  return reading.cols === terminal.cols && reading.rows === terminal.rows &&
+    buffer.type === 'normal' && reading.historyRows === buffer.baseY
+}
+
+/** A partial write may have scrolled before rejecting. Follow only its replay
+ * from the confirmed byte cut, so xterm itself applies all subsequent trims. */
+export function followTerminalReadingCut(terminal: Terminal, reading: NonNullable<ReturnType<typeof captureTerminalReading>>,
+  beforeLine: number | undefined, observedLine: number | undefined, restore: (reading: Reading) => void) {
+  const origin = terminal.buffer.active
+  const full = reading.historyRows === terminal.options.scrollback
+  const marker = full && beforeLine !== undefined && observedLine !== undefined &&
+    beforeLine >= observedLine && beforeLine < origin.length
+    ? terminal.registerMarker(beforeLine - origin.baseY - origin.cursorY) : undefined
+  let active = true
+  const visit = () => {
+    if (!active || origin !== terminal.buffer.active || !readingFitsTerminal(reading, terminal) ||
+        (full && (!marker || marker.isDisposed || marker.line !== observedLine))) return
+    dispose()
+    restore(reading)
+  }
+  const scroll = terminal.onScroll(visit)
+  const screen = terminal.buffer.onBufferChange(() => dispose())
+  function dispose() {
+    if (!active) return
+    active = false
+    scroll.dispose()
+    screen.dispose()
+    marker?.dispose()
+  }
+  visit()
+  return dispose
+}
+
+export function rememberTerminalRegionReading(
+  regionId: string,
+  source: ReadingSource,
+  cursor: ReadingCursor,
+  terminal: Terminal
+): TerminalRegionReadingRecord | null {
+  checkpoints.delete(regionId)
+  const reading = captureTerminalReading(terminal)
+  if (!reading) return null
+  const { viewport, cols, rows, historyRows } = reading
+  checkpoints.set(regionId, { source, ...cursor, ...reading })
   if (viewport.kind !== 'line' || !cursor.seedId) return null
-  return { source, ...cursor, seedId: cursor.seedId,
-    cols: terminal.cols, rows: terminal.rows, historyRows: buffer.baseY, line: viewport.line }
+  return { source, ...cursor, seedId: cursor.seedId, cols, rows, historyRows, line: viewport.line }
 }
 
 export function takeTerminalRegionReading(
@@ -93,12 +132,10 @@ export function takeTerminalRegionReading(
 ): Reading | undefined {
   const checkpoint = checkpoints.get(regionId)
   if (!checkpoint) return
-  const buffer = terminal.buffer.active
   // The same byte and resize cut can reproduce the original row coordinates. A later
   // seed may have reused every coordinate, including rows with identical text.
   if (!sameSource(checkpoint.source, source) || checkpoint.seedId !== cursor.seedId || checkpoint.throughByte !== cursor.throughByte ||
-    checkpoint.resizeRevision !== cursor.resizeRevision || checkpoint.cols !== terminal.cols ||
-    checkpoint.rows !== terminal.rows || buffer.type !== 'normal' || checkpoint.historyRows !== buffer.baseY) return
+    checkpoint.resizeRevision !== cursor.resizeRevision || !readingFitsTerminal(checkpoint, terminal)) return
 
   checkpoints.delete(regionId)
   return { viewport: checkpoint.viewport, selection: checkpoint.selection }
