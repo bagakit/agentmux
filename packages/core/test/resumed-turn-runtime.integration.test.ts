@@ -41,11 +41,9 @@ it.runIf(process.platform === 'darwin').each(['interrupted', 'completed', 'unkno
       const original = await client.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: scope.root,
         commandOverride: command, env, createOperationId: 'private-protocol-recovery-original', injectAgentMuxGuide: false })
       scope.trackRun(original.run.runId)
-      await until(() => client.agentSession(original.agentSessionId), value => Boolean(value.nativeHandle), 'original native source is bound', 30_000)
-      // This ordinary public observation starts the existing native status owner;
-      // the fixture has no synthetic Hook or injected semantic status.
-      await client.statusAgent(original.agentSessionId)
-      const saved = await until(() => client.agentSession(original.agentSessionId),
+      await until(() => client.agentSession(original.agentSessionId),
+        value => value.nativeHandle?.kind === 'provider' && Boolean(value.nativeHandle.transcriptPath), 'original native transcript is bound', 30_000)
+      const saved = await until(async () => (await client.statusAgent(original.agentSessionId)).session,
         value => value.semanticStatus?.state === 'working', 'original exact private native activity', 30_000)
       if (saved.nativeHandle?.kind !== 'provider' || !saved.nativeHandle.transcriptPath) throw new Error('Original native source was not bound')
       const before = await client.statusAgent(original.agentSessionId)
@@ -94,7 +92,8 @@ it.runIf(process.platform === 'darwin').each(['interrupted', 'completed', 'unkno
       expect(markerCount(received)).toBe(expected)
       expect(received.filter(value => value.kind === 'backend')).toHaveLength(2)
       expect(received.some(value => value.kind === 'frontend' && value.args.includes('--dangerously-bypass-hook-trust'))).toBe(true)
-      expect(received.find(value => value.kind === 'rpc' && value.method === 'thread/resume')?.params.config).toMatchObject({ bypass_hook_trust: true })
+      const resumeRpc = received.find(value => value.kind === 'rpc' && value.resumed === true && value.method === 'thread/resume')
+      expect(resumeRpc?.params).toMatchObject({ threadId: saved.nativeHandle.sessionId, config: { bypass_hook_trust: true } })
       expect((await readFile(saved.nativeHandle.transcriptPath, 'utf8'))).not.toContain('turn_aborted')
       console.log(JSON.stringify({ schema: 'agentmux.resumed-turn-native-runtime-proof.v1', outcome, agentSessionId: original.agentSessionId,
         oldRun: original.run, newRun: resumed.run, oldPid: before.run.pid, nativeSessionId: saved.nativeHandle.sessionId,

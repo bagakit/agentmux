@@ -41,7 +41,12 @@ export async function recoveryRuntimeFixture(options: { nativeUnsupported?: bool
       for (const run of runs) {
         privateRuns.add(run.runId)
         if (run.pid) privateRunPids.add(run.pid)
-        if (run.state === 'running') await attempt(() => latest.stopTerminal({ runId: run.runId }))
+        if (run.state === 'running') await attempt(async () => {
+          const ref = { runId: run.runId }
+          if (run.kind === 'terminal') await latest.stopTerminal(ref)
+          else if (run.agentSessionId) await latest.stopAgent(run.agentSessionId, ref)
+          else throw new Error(`Private Agent Run ${run.runId} has no Session owner`)
+        })
       }
     })
     for (const client of [...clients].reverse()) await attempt(() => client.dispose())
