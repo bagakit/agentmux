@@ -4,6 +4,10 @@
 
 [文档导航](../README.md) · [产品需求](../design/behavior/amux-protocols.md) · [模板与目录架构](../architecture/amux-protocols.md) · [A2A 业务行为](../design/behavior/a2a-collaboration.md) · [共同对话协议](conversation-protocol.md#readable-agentmux-envelopes) · [当前阅读机制](../architecture/conversation.md#可读信封与原输入)
 
+## 异步问题答复
+
+AgentMux 保存的异步问题答复使用 `<msg h2a id="MID" answer>`，每项以 `<qa id="QID"><q>原问题</q><a>原答案</a></qa>` 表示，保持顺序与内容。MID 沿原提交发号，QID 指对应的原问题。框架与普通消息区分，正文中的相似标签继续按原文读取。Core 用原提交与 Provider 的结构化答复事实构造这张卡。Provider 在自己的边界内编码和读取原生答复，通知、采纳和完成仍沿原操作回执。
+
 ## 格式与业务归属
 
 当前支持的形式、名称、用途和实际 formatter 生成的完整 wire 示例由 Core 的[协议模板源码](../../packages/core/protocols)与[编译后的协议管理模块](../../packages/core/src/amux-protocol.ts)持有；GUI 的[独立协议参考](../design/behavior/settings-and-observation.md#amux-协议参考目录)、文档内搜索与本地发现直接消费该目录，不维护第二份完整名单。下文分别定义格式不变量与业务归属。
