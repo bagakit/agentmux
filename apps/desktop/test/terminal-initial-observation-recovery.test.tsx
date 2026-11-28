@@ -22,7 +22,7 @@ import type { ToolkitScriptSnapshot } from '@agentmux/core/control'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
-import { SESSION_EVENT_CHANNEL, type AppConfig, type SessionControl, type SessionSnapshot } from '../src/shared/contracts'
+import { SESSION_EVENT_CHANNEL, type AppConfig, type RuntimeEvent, type SessionControl, type SessionSnapshot } from '../src/shared/contracts'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', false))
 const fixture = vi.hoisted(() => ({ terminals: [] as BrowserTerminal[], reports: [] as import('@agentmux/core').AgentMuxClientIncidentReport[] }))
@@ -399,6 +399,79 @@ it('holds the actual first request slot across manual refresh and a pending repl
   await pending
   await vi.waitFor(() => expect(owner.runtime.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 0, sessionAttachmentLeases: 0 }))
 }, 15000)
+
+it('refreshes the exact original after a settled live parser write fails', async () => {
+  const output = join(scope.root, 'refresh-after-parser-failure.txt')
+  const session = await create('terminal', output)
+  const terminal = await mount(session)
+  await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'initial live observation'))
+  const ready = 'private-input-owner-ready'
+  expect(text(terminal)).toContain(ready)
+  await act(async () => terminal.select(0, 0, ready.length))
+  const client = owner.client as Awaited<ReturnType<typeof scope.client>>
+  const cursor = (await client.readRunReplay(session.control.run)).run.latestOutputBytes
+  const refresh = vi.spyOn(owner.runtime, 'refreshSessionAttachment')
+  const write = terminal.write.bind(terminal)
+  const partial = 'PARTIAL-ORIGINAL-PARSER-OUTPUT'
+  const broken = 'ORIGINAL-LIVE-PARSER-FAULT'
+  const faultyWrite = vi.spyOn(terminal, 'write').mockImplementation((data, callback) => {
+    const decoded = typeof data === 'string' ? data : new TextDecoder().decode(data)
+    const failedAt = decoded.indexOf(broken)
+    if (failedAt >= 0) {
+      write(decoded.slice(0, failedAt))
+      throw Object.assign(new Error('Original live parser write failed'), { code: 'EIO' })
+    }
+    return write(data, callback)
+  })
+  await writeFile(output, partial + broken + '\r\n')
+  await act(async () => await until(() => fixture.reports.find(report => report.stage === 'observation-unavailable' && report.code === 'EIO'),
+    Boolean, 'original parser failure is reported'))
+  await act(async () => await until(() => text(terminal), value => value.includes(partial), 'the failed write applied only its prefix'))
+  expect(fixture.reports.find(report => report.stage === 'observation-unavailable' && report.code === 'EIO')).toMatchObject({
+    kind: 'terminal-continuation-unavailable', runId: session.control.run.runId, regionId: origin.regionId,
+    metadata: { cursorBytes: cursor, parserAppliedBytes: cursor }
+  })
+  expect(text(terminal)).not.toContain(broken)
+  expect(container.querySelector('.terminal-service-window')?.textContent).toContain('Original live parser write failed')
+  expect(observation(session)).toMatchObject({ liveReady: true, acceptsInput: true })
+  faultyWrite.mockRestore()
+
+  carrier.remaining = 1
+  await act(async () => { await refreshObservation!() })
+  expect(refresh, 'A settled parser error must not prevent the exact original refresh').toHaveBeenCalledOnce()
+  const attachmentId = refresh.mock.calls[0]?.[2]
+  expect(refresh.mock.calls[0]?.slice(0, 4)).toEqual([owner.sender.id, session.control, expect.any(String), cursor])
+  expect(carrier.corrupted).toBe(1)
+  expect(fixture.reports.find(report => report.stage === 'refresh-failed')).toMatchObject({
+    code: 'CONTROL_PROTOCOL_ERROR', metadata: { cursorBytes: cursor, parserAppliedBytes: cursor }
+  })
+  expect(observation(session)).toMatchObject({ liveReady: true, acceptsInput: true })
+  expect(terminal.getSelection()).toBe(ready)
+
+  const queued = 'QUEUED-ORIGINAL-WHILE-PARSER-CUT-UNCONFIRMED'
+  const resumedWrite = vi.spyOn(terminal, 'write')
+  await writeFile(output, queued + '\r\n')
+  await act(async () => await until(() => owner.sender.send.mock.calls.some(([channel, value]) => {
+    const event = (value as RuntimeEvent).event
+    return channel === SESSION_EVENT_CHANNEL && event.type === 'terminal-output' &&
+      event.run.runId === session.control.run.runId && new TextDecoder().decode(event.dataBytes).includes(queued)
+  }), Boolean, 'Main delivers the later live output while the parser cut is unconfirmed'))
+  await act(async () => await wait(50))
+  expect(resumedWrite, 'Queued output must not replay a partially applied write before a fresh Run observation').not.toHaveBeenCalled()
+
+  await act(async () => { await refreshObservation!() })
+  expect(refresh).toHaveBeenCalledTimes(2)
+  expect(refresh.mock.calls[1]?.slice(0, 4)).toEqual([owner.sender.id, session.control, attachmentId, cursor])
+  expect(fixture.terminals).toEqual([terminal])
+  expect(fixture.reports.filter(report => report.stage === 'refresh-completed')).toHaveLength(1)
+  expect(terminal.getSelection()).toBe(ready)
+  expect(text(terminal).split(partial)).toHaveLength(2)
+  expect(text(terminal)).not.toContain(broken)
+  const after = 'LIVE-FROM-ORIGINAL-AFTER-REFRESH'
+  await writeFile(output, after + '\r\n')
+  await act(async () => await until(() => text(terminal), value => value.includes(after), 'later original live output'))
+  await originalRunRemains(session)
+}, 30000)
 
 it('bounds one failure window and re-arms only after the failed consumer is shown again', async () => {
   const session = await create('terminal')
