@@ -386,7 +386,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
         {path.length > 1 ? <section className="mesh-explorer__path"><h5>{selected.kind === 'circuit' ? 'Adopted path' : 'Available path'} · {path.length - 1} network hops</h5><ol aria-label="Selected endpoint network path">{path.map((id, index) => {
           const previous = path[index - 1]
           const link = previous && model.edges.find(edge => edge.source === previous && edge.target === id || edge.source === id && edge.target === previous)
-          const transport = link ? link.transport : undefined
+          const transport = currentCircuit ? currentCircuit.edges?.[index - 1]?.transport : link ? link.transport : undefined
           return <li key={id}><span>{index + 1}</span><button type="button" onClick={() => showPeer(id)}><strong>{byId.get(id) ? meshPeerLabel(byId.get(id)!) : shortMeshIdentity(id)}</strong><code>{shortMeshIdentity(id)}</code></button>
             {transport ? <small>{transport.carrier === 'wss' ? 'WSS' : 'WS'} · dialed by {byId.get(transport.dialerPeerId) ? meshPeerLabel(byId.get(transport.dialerPeerId)!) : shortMeshIdentity(transport.dialerPeerId)}</small> : previous ? <small>Carrier unobserved</small> : null}</li>
         })}</ol><p>{selected.kind === 'circuit' ? 'The circuit keeps this adopted path. A newer available route may differ.' : 'This route is available for new circuits. It does not prove a completed Core operation.'}</p></section> : null}
@@ -427,7 +427,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
         <div className={geographic ? 'mesh-geography__layout' : undefined}>
         <div ref={canvas} className="mesh-explorer__canvas" data-mixed={mixed || undefined} data-saved={savedCount > 0 || undefined} data-narrow={narrow || undefined}
           data-geographic={geographic || undefined} aria-label="Network relationship canvas">
-          <ReactFlow<MapNode, MapEdge> nodes={geographic ? NO_NODES : nodes} edges={geographic ? NO_EDGES : edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={value => { instance.current = value; if (geographic) requestViewport() }}
+          <ReactFlow<MapNode, MapEdge> nodes={geographic ? NO_NODES : nodes} edges={geographic ? NO_EDGES : edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} onInit={value => { instance.current = value; if (geographic) currentFit.current() }}
           onNodesChange={changes => { if (changes.some(change => change.type === 'position' && change.dragging)) cancelLayout.current?.(); for (const change of changes) if (change.type === 'position' && change.position && !geographic) positions.set(change.id, change.position); onNodesChange(changes) }}
           onMoveStart={event => { if (event) viewportTouched.current = true }} fitView={!geographic} fitViewOptions={{ padding: fitPadding, maxZoom: 1 }} minZoom={MIN_ZOOM} maxZoom={MAX_ZOOM} nodesDraggable={!geographic} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} edgesReconnectable={false} elementsSelectable={false} deleteKeyCode={null} zoomOnScroll={false} preventScrolling={false} proOptions={{ hideAttribution: true }}>
           {geographicNodes ? <MeshGeography nodes={geographicNodes} onSelect={node => { node.select(); setRevealNode({ id: node.id }) }} /> : null}

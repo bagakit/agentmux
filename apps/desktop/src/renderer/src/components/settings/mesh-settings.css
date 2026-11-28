@@ -183,3 +183,12 @@
   .mesh-join-signal > b::after { animation: none !important; }
   .mesh-join-landing[data-mesh-phase='connected'] .mesh-join-signal > :is(b, i) { opacity: .74; }
 }
+
+.mesh-group-members h5 { margin: 0 0 6px; color: var(--text-2); font-size: var(--fs-meta); }
+.mesh-group-members ul { margin: 0; padding: 0; list-style: none; }
+.mesh-group-members li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 9px 0; }
+.mesh-group-members li + li { border-top: 1px solid var(--line-soft); }
+.mesh-group-fingerprint { min-width: 0; }
+.mesh-group-fingerprint summary { cursor: pointer; }
+.mesh-group-fingerprint code { display: block; overflow-wrap: anywhere; margin: 5px 0; }
+.mesh-group-member-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }

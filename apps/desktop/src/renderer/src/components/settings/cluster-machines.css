@@ -300,3 +300,7 @@
   .cluster-machine-details:not([hidden]) { animation: none; }
   .cluster-machine-chevron { transition: none; }
 }
+
+.cluster-discovered-device { display: grid; gap: 8px; }
+.cluster-discovered-device__identity { display: grid; gap: 3px; min-width: 0; }
+.cluster-discovered-device .cluster-machine-path-actions { gap: 8px; }

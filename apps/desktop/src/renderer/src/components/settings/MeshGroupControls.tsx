@@ -3,6 +3,7 @@ import { Textarea, TextInput } from '@agentmux/client-ui/input'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { MeshNetworkConfiguration, MeshNetworkResults, MeshNetworkSettings, MeshOwnerTarget } from '@agentmux/core/mesh-network'
 import { useRef, useState } from 'react'
+import { shortMeshIdentity } from './mesh-topology'
 import { api } from '../../lib/api'
 
 type Pending = NonNullable<MeshNetworkResults['mesh.group.inspect']['group']>['pending'][number]
@@ -82,27 +83,41 @@ export function MeshGroupControls({ settings, target, separateRuntimeId, configu
     setNotice('Invitation copied.')
   }
 
+  function applicants(title: string, members: Pending[], pending: boolean) {
+    return <section className="mesh-group-members" aria-label={title}>
+      <h5>{title}</h5>
+      {members.length ? <ul>{members.map(request => <li key={request.operationId}>
+        <details className="mesh-group-fingerprint"><summary>{shortMeshIdentity(request.peerId)}</summary>
+          <code>{request.peerId}</code>
+          <Button type="button" onClick={() => void run(() => api.ui.writeClipboardText(request.peerId))}>Copy fingerprint</Button>
+        </details>
+        <div className="mesh-group-member-actions">
+          {pending ? <Button type="button" disabled={busy} onClick={() => void run(() => decide('mesh.group.approve', request))}>Approve</Button> : null}
+          <Button type="button" disabled={busy} onClick={() => void run(() => decide('mesh.group.revoke', request))}>
+            {pending ? 'Withdraw' : 'Remove member'}
+          </Button>
+        </div>
+      </li>)}</ul> : <p>{pending ? 'No pending applications.' : 'No other approved members.'}</p>}
+    </section>
+  }
+
   return <details className="mesh-advanced" onToggle={event => { if (event.currentTarget.open) void run(read) }}>
     <summary>Mesh group</summary>
     {group ? <>
       <p>{group.directory.networkId} · {group.directory.members.length} members</p>
+      <p>Current directory expires <time dateTime={new Date(group.directory.validUntil).toISOString()}>{new Date(group.directory.validUntil).toLocaleString()}</time></p>
       {settings.configuration.role === 'gateway' ? <Button type="button" disabled={busy} onClick={() => void run(copy)}>Copy invitation</Button> : null}
-      {group.issuer && group.pending.length ? <ul>{group.pending.map(request => <li key={request.operationId}>
-        <code>{request.peerId}</code>
-        <Button type="button" disabled={busy} onClick={() => void run(() => decide('mesh.group.approve', request))}>Approve</Button>
-        <Button type="button" disabled={busy} onClick={() => void run(() => decide('mesh.group.revoke', request))}>Withdraw</Button>
-      </li>)}</ul> : null}
-      {group.issuer && group.approved.length ? <ul aria-label="Approved group members">{group.approved.map(request => <li key={request.operationId}>
-        <code>{request.peerId}</code>
-        <Button type="button" disabled={busy} onClick={() => void run(() => decide('mesh.group.revoke', request))}>Remove member</Button>
-      </li>)}</ul> : null}
+      {group.issuer ? <>
+        {applicants('Pending applications', group.pending, true)}
+        {applicants('Approved members', group.approved, false)}
+      </> : null}
     </> : settings.configuration.role === 'disabled' ? <>
       <label className="mesh-form-field"><span>Group invitation</span><Textarea value={invitation} onChange={event => setInvitation(event.target.value)} rows={3} /></label>
       {localJoin && <p role="status">{localJoin.networkId} · {localJoin.status === 'revoked' ? 'Withdrawn' : 'Application in progress'}</p>}
       <Button type="button" disabled={busy || !invitation.trim()} onClick={() => void run(join)}>{localJoin ? 'Check application at this entry' : 'Join group'}</Button>
     </> : null}
     {!joinOnly && (group?.issuer || !group && settings.configuration.role === 'disabled') ? <>
-      <label className="mesh-form-field"><span>Directory valid until</span><TextInput type="datetime-local" value={expires} onChange={event => setExpires(event.target.value)} /></label>
+      <label className="mesh-form-field"><span>{group ? 'New expiry' : 'Directory valid until'}</span><TextInput type="datetime-local" value={expires} onChange={event => setExpires(event.target.value)} /></label>
       <Button type="button" disabled={busy || !expires} onClick={() => void run(group ? async () => {
         setObservation(await api.mesh.call('mesh.group.renew', { ...selected, validUntil: new Date(expires).getTime() }, options))
         refresh()
