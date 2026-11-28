@@ -7,6 +7,9 @@ import owning from '../scripts/fixtures/toolkit-custom/vitest.config.mts'
 
 const owner = 'apps/desktop/src/main/toolkit-custom-owner.ts'
 const changes: Record<string, [string, string, string]> = {
+  'script-missing-run-is-failure': [owner, "original.startFailure?.disposition === 'not_applied'", 'true'],
+  'script-ignore-retained': [owner, "original?.observation.availability === 'retained' && original.observation.runtime && original.run", 'false'],
+  'script-ignore-original-operation': [owner, 'original.startFailure.operationId !== receipt.operationId', 'false'],
   'cache-receipt-read-error': ['apps/desktop/src/main/toolkit-receipt-store.ts', '      this.loaded = null\n      throw error', '      throw error'],
   'cache-custom-load-error': [owner, "        value.error = 'Tool receipt is unconfirmed: ' + message(error)\n        value.loading = null", "        value.error = 'Tool receipt is unconfirmed: ' + message(error)"],
   'cache-performance-load-error': ['apps/desktop/src/main/toolkit-owner.ts', '        this.loaded = null\n      }', '      }'],

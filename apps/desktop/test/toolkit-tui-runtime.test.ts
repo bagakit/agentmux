@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createOperationKey } from '../../../packages/core/node_modules/@ctxmux/sdk/dist/index.js'
-import { AgentMuxFileAgentSessionStore } from '@agentmux/core'
+import { AgentMuxError, AgentMuxFileAgentSessionStore } from '@agentmux/core'
 import type { CtxmuxRunAdapter } from '../../../packages/core/src/ctxmux-run-adapter.js'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service.js'
 import { ToolkitReceiptStore } from '../src/main/toolkit-receipt-store.js'
@@ -47,6 +47,69 @@ async function add(main: Awaited<ReturnType<typeof nativeMain>>, id = 'interacti
   if (waitForRun) await until(async () => expect(await inspect(id)).toMatchObject({ state: 'running', admission: { definition: { mode: 'tui' } } }))
   return definition
 }
+
+it.each(['not_applied', 'unknown'] as const)('recovers the exact %s script Start across Main restart without redispatching its original operation', async disposition => {
+  const main = await nativeMain()
+  const marker = join(main.directory, 'script-starts')
+  const fields = { name: 'Report', icon: 'terminal', enabled: true, statusBar: 'icon', workspacePath: join(main.directory, 'work'),
+    script: `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(marker)}, 'x'); console.log("restored")`, args: [] }
+  const input = join(main.directory, 'report.json')
+  await writeFile(input, JSON.stringify(fields))
+  const start = vi.spyOn(privateKernel(main), 'startPrepared').mockImplementationOnce(async (_, operationId) => {
+    throw new AgentMuxError('Same failure text for both outcomes', 'CTXMUX_run_capacity', undefined, undefined, undefined, { operationId, disposition })
+  })
+  await oneCli('toolkit', 'create', 'report', '--input', input)
+  expect(start).toHaveBeenCalledOnce()
+  const operationId = start.mock.calls[0]![1]
+  const target = { hostId: 'local', operationId }
+  expect(await main.core.inspectTerminalCreation(target)).toMatchObject({ known: true, admission: {
+    phase: 'dispatched', run: null, startFailure: { operationId, disposition } } })
+  await main.restart()
+  if (disposition === 'not_applied') {
+    await until(async () => expect(await readFile(marker, 'utf8')).toBe('x'))
+    await until(async () => expect(await inspect('report')).toMatchObject({ state: 'succeeded', admission: null }))
+    const latest = (await inspect('report')).latestConfirmed!
+    expect(latest.executionId).not.toBe(operationId)
+    expect(latest.expectedLatestExecutionId).toBe(operationId)
+    expect(await readFile(marker, 'utf8')).toBe('x')
+  } else {
+    const retained = (await inspect('report')).admission!
+    expect(retained).toMatchObject({ state: 'unknown', executionId: operationId, run: null })
+    const create = vi.spyOn(main.core, 'createTerminal')
+    await writeFile(input, JSON.stringify({ invocationId: retained.invocationId,
+      expectedRevision: retained.definition.revision, expectedLatestExecutionId: retained.expectedLatestExecutionId }))
+    expect((await oneCli('toolkit', 'run', 'report', '--input', input)).result.snapshot).toMatchObject({ state: 'unknown',
+      admission: { executionId: operationId, run: null }, latestConfirmed: null })
+    expect(create).not.toHaveBeenCalled()
+    await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' })
+  }
+  expect(await main.core.inspectTerminalCreation(target)).toMatchObject({ admission: {
+    phase: 'dispatched', run: null, startFailure: { operationId, disposition } } })
+})
+
+it('reads an exact retained script Run after a lost ACK without preparing another launch', async () => {
+  const main = await nativeMain()
+  const file = join(main.directory, 'script.json')
+  await writeFile(file, JSON.stringify({ name: 'Read retained', icon: 'terminal', enabled: true, autoStart: false,
+    statusBar: 'icon', workspacePath: join(main.directory, 'work'), script: 'console.log("original-script-output")', args: [] }))
+  await oneCli('toolkit', 'create', 'report', '--input', file)
+  const submit = main.core.createTerminal.bind(main.core)
+  let runId: string | undefined
+  vi.spyOn(main.core, 'createTerminal').mockImplementationOnce(async input => {
+    runId = (await submit(input)).runId
+    throw Error('Original script Start acknowledgement was lost')
+  })
+  const original = (await oneCli('toolkit', 'run', 'report')).result.snapshot.admission
+  expect(original).toMatchObject({ state: 'unknown', run: null })
+  expect(runId).toBeTruthy()
+  await main.restart()
+  const create = vi.spyOn(main.core, 'createTerminal')
+  const scan = vi.spyOn(main.core, 'listRuns')
+  await until(async () => expect(await inspect('report')).toMatchObject({ state: 'succeeded', admission: null,
+    latestConfirmed: { executionId: original.executionId, run: { runId }, text: expect.stringContaining('original-script-output') } }))
+  expect(create).not.toHaveBeenCalled()
+  expect(scan).not.toHaveBeenCalled()
+})
 
 it('uses the original Native receipt through the Desktop Toolkit CLI after a lost launch reply', async () => {
   const main = await nativeMain()

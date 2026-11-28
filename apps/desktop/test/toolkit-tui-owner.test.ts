@@ -8,7 +8,7 @@ import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { ConfigOwner } from '../src/main/config-owner.js'
 import { CustomToolkitOwner } from '../src/main/toolkit-custom-owner.js'
 import { prepareToolkitConfig } from '../src/main/toolkit-config.js'
-import type { ToolkitRunPort } from '../src/main/toolkit-run-port.js'
+import type { ToolkitCreationTarget, ToolkitRunPort } from '../src/main/toolkit-run-port.js'
 
 vi.mock('electron', () => ({ app: { getPath: () => process.cwd(), getAppPath: () => process.cwd() } }))
 vi.mock('@agentmux/core/toolkit-result-channel', () => ({ openToolkitResultChannel: vi.fn(() => { throw new Error('TUI must not open a machine result channel') }) }))
@@ -18,7 +18,7 @@ const definition: ToolkitInlineToolConfiguration = { id: 'interactive-tool', rev
   script: 'printf "%s\\n" "$1"; read answer; printf "%s\\n" "$answer"', args: ['ready'], actions: [] }
 const flush = async () => { for (let index = 0; index < 8; index++) await new Promise(resolve => setImmediate(resolve)) }
 const runtime = { runtimeId: 'fixture-runtime', instanceId: 'fixture-daemon', buildIdentity: 'fixture-build', protocolVersion: 1 }
-const launchReceipt = (prepared: AgentMuxPreparedTerminal, run: AgentMuxRun | null, phase: 'dispatched' | 'published' = 'published'): TerminalCreationInspection => ({
+const launchReceipt = (prepared: ToolkitCreationTarget, run: AgentMuxRun | null, phase: 'dispatched' | 'published' = 'published'): TerminalCreationInspection => ({
   hostId: 'local', operationId: prepared.createOperationId, known: !!run || phase === 'dispatched',
   admission: run || phase === 'dispatched' ? { phase, runtime, workspacePath: prepared.workspacePath, run,
     observation: { availability: run ? 'retained' : 'not-observed', runtime }, diskDurability: 'confirmed' } : null
@@ -72,9 +72,9 @@ function fixture(tools: ToolkitInlineToolConfiguration[] = [definition], env: Re
     prepare: (current, next) => prepareToolkitConfig(current, next, id => custom.guardDelete(id)),
     save: async next => structuredClone(next), publish: saved => { config = saved as typeof config; custom.configurationChanged() } })
   const openRunPort = vi.fn(async () => port)
-  const inspectTuiCreation = vi.fn(async (prepared: AgentMuxPreparedTerminal) => launchReceipt(prepared, null))
+  const inspectCreation = vi.fn(async (prepared: ToolkitCreationTarget) => launchReceipt(prepared, null))
   const retireTuiCreation = vi.fn(async (prepared: AgentMuxPreparedTerminal, _runtimeId: string): Promise<TerminalCreationInspection> => launchReceipt(prepared, null, 'dispatched'))
-  const makeOwner = () => new CustomToolkitOwner({ config: owner, receipts: storage, openRunPort, inspectTuiCreation, retireTuiCreation,
+  const makeOwner = () => new CustomToolkitOwner({ config: owner, receipts: storage, openRunPort, inspectCreation, retireTuiCreation,
     runner: process.execPath, env, bundled: { ids: bundled.map(tool => tool.id), get: (_current, id) => bundled.find(tool => tool.id === id) }, now: () => fixtureEpoch(0, 0, 2) })
   custom = makeOwner()
   async function snapshot(id = definition.id): Promise<ToolkitScriptSnapshot> {
@@ -87,7 +87,7 @@ function fixture(tools: ToolkitInlineToolConfiguration[] = [definition], env: Re
     return { invocationId: randomUUID(), expectedRevision: snapshot.definition.revision,
       expectedLatestExecutionId: snapshot.admission?.executionId ?? snapshot.latestConfirmed?.executionId ?? null }
   }
-  return { owner, storage, receipts, runs, listeners, port, openRunPort, inspectTuiCreation, retireTuiCreation, create, prepare, createPrepared, shell, snapshot, input, emit,
+  return { owner, storage, receipts, runs, listeners, port, openRunPort, inspectCreation, retireTuiCreation, create, prepare, createPrepared, shell, snapshot, input, emit,
     get custom() { return custom }, get config() { return config },
     reopen: async () => { await custom.dispose(); custom = makeOwner(); return custom },
     edit: async (change: Partial<ToolkitInlineToolConfiguration>) => {
@@ -189,7 +189,7 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
     expect(f.receipts.get(definition.id)).toMatchObject({ admission: { state: 'unknown', reason: 'Original start receipt was lost' } })
     const originalRun = [...f.runs.values()][0]!
     const snapshot = { state: 'running', admission: { executionId: original.executionId, invocationId: original.invocationId, run: { hostId: 'local', runId: originalRun.runId } } }
-    f.inspectTuiCreation.mockImplementation(async prepared => launchReceipt(prepared, originalRun))
+    f.inspectCreation.mockImplementation(async prepared => launchReceipt(prepared, originalRun))
     if (reader === 'owner restart') {
       await f.reopen()
       await f.custom.loadConfigured()
@@ -200,7 +200,7 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
       lease.dispose()
     }
     expect(await f.snapshot()).toMatchObject(snapshot)
-    expect(f.inspectTuiCreation).toHaveBeenLastCalledWith(prepared)
+    expect(f.inspectCreation).toHaveBeenLastCalledWith(prepared)
     expect(f.createPrepared).toHaveBeenCalledOnce()
     expect(f.port.stop).not.toHaveBeenCalled()
     await f.custom.dispose()
@@ -212,7 +212,7 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
     await f.custom.loadConfigured()
     const retained = await f.snapshot(), original = retained.admission!, run = [...f.runs.values()][0]!
     await f.reopen()
-    f.inspectTuiCreation.mockRejectedValueOnce(new Error('Storage currently unavailable'))
+    f.inspectCreation.mockRejectedValueOnce(new Error('Storage currently unavailable'))
       .mockImplementationOnce(async prepared => launchReceipt(prepared, { ...run, workspacePath: fixturePath('another-directory') }))
     const unavailable = await f.snapshot()
     expect(unavailable).toMatchObject({ state: 'unknown', reason: 'Original launch error Receipt check: Storage currently unavailable', admission: { executionId: original.executionId, run: null } })
@@ -232,7 +232,7 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
     const retained = (await f.snapshot()).admission!
     const run = [...f.runs.values()][0]!
     await f.reopen()
-    f.inspectTuiCreation.mockImplementation(async prepared => launchReceipt(prepared, { ...run, state: 'exited', exitCode: 0 }))
+    f.inspectCreation.mockImplementation(async prepared => launchReceipt(prepared, { ...run, state: 'exited', exitCode: 0 }))
     await f.custom.loadConfigured()
     expect(await f.snapshot()).toMatchObject({ state: 'succeeded', admission: null,
       latestConfirmed: { executionId: retained.executionId, invocationId: retained.invocationId, run: { runId: run.runId }, exitCode: 0 } })
@@ -244,7 +244,7 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
   it('keeps a confirmed cancelled launch manual after the enabled startup owner fully reloads', async () => {
     const f = fixture([{ ...definition, autoStart: true }])
     f.create.mockRejectedValueOnce(new Error('Original no-Run launch is unconfirmed'))
-    f.inspectTuiCreation.mockImplementation(async prepared => launchReceipt(prepared, null, 'dispatched'))
+    f.inspectCreation.mockImplementation(async prepared => launchReceipt(prepared, null, 'dispatched'))
     f.retireTuiCreation.mockImplementationOnce(async prepared => {
       const receipt = launchReceipt(prepared, null, 'dispatched')
       return { ...receipt, admission: { ...receipt.admission!, phase: 'retired', retirement: {
@@ -285,15 +285,15 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
     await f.custom.loadConfigured()
     const original = (await f.snapshot()).admission!, run = [...f.runs.values()][0]!
     let found!: (receipt: TerminalCreationInspection) => void
-    f.inspectTuiCreation.mockClear().mockReturnValueOnce(new Promise(resolve => { found = resolve }))
+    f.inspectCreation.mockClear().mockReturnValueOnce(new Promise(resolve => { found = resolve }))
     const check = f.snapshot()
-    await vi.waitFor(() => expect(f.inspectTuiCreation).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(f.inspectCreation).toHaveBeenCalledOnce())
     const publish = vi.fn(), reader = f.custom.subscribe(definition.id, publish, vi.fn(), new AbortController().signal)
     const continueOriginal = f.custom.run(definition.id, {
       invocationId: original.invocationId, expectedRevision: original.definition.revision, expectedLatestExecutionId: original.expectedLatestExecutionId
     }, new AbortController().signal)
     await flush()
-    expect(f.inspectTuiCreation).toHaveBeenCalledOnce()
+    expect(f.inspectCreation).toHaveBeenCalledOnce()
     expect(f.createPrepared).toHaveBeenCalledOnce()
     found(launchReceipt(f.createPrepared.mock.calls[0]![0], run))
     const [inspected, lease, continued] = await Promise.all([check, reader, continueOriginal])

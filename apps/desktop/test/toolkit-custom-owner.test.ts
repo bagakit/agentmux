@@ -10,7 +10,7 @@ import { DEFAULT_CONFIG } from '../src/main/config-store.js'
 import { CustomToolkitOwner } from '../src/main/toolkit-custom-owner.js'
 import { executeToolkitConfig, toolkitFields } from '../src/main/toolkit-config.js'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, parseToolkitSnapshot, type ToolkitAdmission, type ToolkitActionInput, type ToolkitToolDefinition } from '@agentmux/core/control'
-import type { AgentMuxRunAttachment } from '@agentmux/core'
+import type { AgentMuxRunAttachment, TerminalCreationInspection } from '@agentmux/core'
 import type { ToolkitRunPort } from '../src/main/toolkit-run-port.js'
 
 import { tool, fixture, flush, deferred } from './helpers/toolkit-custom-owner-fixture'
@@ -895,7 +895,8 @@ describe('saved Toolkit actions share captured admission and Raw execution', () 
   })
   it('rejects actions from stale configuration and same-config replaced results without changing admission', async () => {
     const f = fixture('main', 'exited', { ...tool, actions: [refresh] })
-    const first = await f.custom.run('quota', f.input(), new AbortController().signal)
+    await f.custom.loadConfigured()
+    const first = await f.custom.get('quota')
     const request = input(f.config.toolkit.tools[0]!, first.latestConfirmed!.executionId)
     await f.custom.run('quota', f.input(first.latestConfirmed!.executionId), new AbortController().signal)
     await expect(f.custom.action('quota', 'refresh', request, new AbortController().signal)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
@@ -935,6 +936,48 @@ describe('saved Toolkit actions share captured admission and Raw execution', () 
 
 
 describe('explicit original Toolkit creation continuation', () => {
+  it('settles only the original unapplied script Start after its failure is durable, with no dispatch from a read', async () => {
+    const f = fixture(), input = f.input()
+    vi.mocked(f.port.create).mockRejectedValueOnce(Error('Lost Start reply'))
+    const original = (await f.custom.run(tool.id, input, new AbortController().signal)).admission!
+    const operationId = original.executionId
+    const runtime = { runtimeId: 'persistent-runtime', instanceId: 'initial', buildIdentity: 'build', protocolVersion: 1 }
+    const admission: NonNullable<TerminalCreationInspection['admission']> = {
+      phase: 'dispatched', workspacePath: tool.workspacePath, runtime, run: null, diskDurability: 'unconfirmed',
+      observation: { availability: 'not-observed', runtime: { ...runtime, instanceId: 'reopened' } },
+      startFailure: { operationId, code: 'CTXMUX_run_capacity', disposition: 'not_applied', observedAt: original.startedAt }
+    }
+    const receipt: TerminalCreationInspection = { hostId: 'local', operationId, known: true, admission }
+    const inspectCreation = vi.fn(async () => receipt)
+    const restored = new CustomToolkitOwner({ config: f.owner, receipts: f.storage, inspectCreation,
+      openRunPort: async () => f.port, runner: process.execPath, env: {} })
+    f.storage.save.mockClear()
+    for (const foreign of [
+      { ...receipt, operationId: 'another-key' }, { ...receipt, hostId: 'another-host' },
+      { ...receipt, admission: { ...admission, workspacePath: _hygiene_fixturePath('other') } },
+      { ...receipt, admission: { ...admission, startFailure: { ...admission.startFailure!, operationId: 'another-operation' } } },
+      { ...receipt, admission: { ...admission, observation: { availability: 'not-observed', runtime: { ...runtime, runtimeId: 'another-runtime' } } } },
+      { ...receipt, admission: { ...admission, observation: { availability: 'unavailable', runtime: null } } },
+      { ...receipt, admission: { ...admission, startFailure: { ...admission.startFailure!, disposition: 'unknown' } } },
+      { ...receipt, admission: { ...admission, retirement: { native: null, request: { operationId, runtimeId: runtime.runtimeId, dispatchRuntime: runtime },
+        phase: 'dispatched', diskDurability: 'confirmed' } } }
+    ] satisfies TerminalCreationInspection[]) {
+      inspectCreation.mockResolvedValueOnce(foreign)
+      expect(await restored.get(tool.id)).toMatchObject({ state: 'unknown', admission: { executionId: operationId, run: null }, latestConfirmed: null })
+    }
+    expect(f.storage.save).not.toHaveBeenCalled()
+    f.storage.save.mockRejectedValueOnce(Error('result storage unavailable'))
+    expect(await restored.get(tool.id)).toMatchObject({ state: 'unknown', admission: { executionId: operationId }, latestConfirmed: null })
+    inspectCreation.mockClear()
+    const results = await Promise.all([restored.get(tool.id), restored.get(tool.id), restored.run(tool.id, input, new AbortController().signal)])
+    expect(inspectCreation).toHaveBeenCalledExactlyOnceWith({ createOperationId: operationId, workspacePath: tool.workspacePath })
+    for (const result of results) expect(result).toMatchObject({ state: 'failed', admission: null,
+      latestConfirmed: { executionId: operationId, run: null, exitCode: null, reason: expect.stringContaining('CTXMUX_run_capacity') } })
+    expect(f.receipts.get(tool.id)).not.toHaveProperty('createIntent')
+    expect(f.port.create).toHaveBeenCalledOnce()
+    expect(f.port.remove).not.toHaveBeenCalled()
+    await restored.dispose()
+  })
   it('keeps restored unbound entry reads passive and joins concurrent explicit continuation', async () => {
     const f = fixture('original_ACK'), input = f.input(), create = f.port.create
     f.port.create = vi.fn().mockRejectedValueOnce(new Error('lost-create-reply')).mockImplementation(create)
