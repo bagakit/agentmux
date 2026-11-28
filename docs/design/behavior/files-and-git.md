@@ -47,6 +47,8 @@ Git、配置与空间持久化结果分别成立。失败保原事实和可接�
 
 ### 准确路径发现与变更
 
+- 本机 Workspace 同一身份登记了新路径时，原项目根目录的 Files 选择可读新根目录。以同一 Workspace 的配置和当前 Core 文件地址确认新目录后更新目录树选择。已打开文件、显式选中的其他 Source 及原请求继续使用各自的地址。
+
 - 原 Host Files owner 统一持有路径变更；公共 API、CLI 与 GUI 消费同一边界。路径先经原 Zone／Host／Workspace 映射，展示 Tab、焦点与 Session cwd 不授予文件权限，也不被 mkdir 改动。普通配置变更不因此引入操作记录；这里的记录只承担真实文件系统效果与丢失回执的恢复。
 - client 保存的 Host 连接别名只选择 carrier，原 Source 的 Runtime／Space／Zone／Workspace／resource 保持原 namespace。目录发现只读原 Source 的目录观察、注册与空间快照；完整零注册才给显式注册候选，多候选须选择，未知不能自动注册、改用本机路径或捏造 Zone。注册是明确的 Source 配置动作，发送前由原工作面存储确认完整请求 custody；原 OP 查询只验证保存的 carrier／Runtime，不要求旧路径或 Zone 仍存在。
 - 默认 Source 探测只有确认准确 locator 后才成为当前选择；失败保留原 Workspace 的 Files 能力与服务说明，不把一次观察升级为显式选源或登记请求。用户明确的 Source、原 readSource 与未确认的文件／登记请求仍固定原 owner，不借观察失败改投 Main；重查失败保留此前已确认 locator，由原 Files owner 核对本次准确资源。
