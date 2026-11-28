@@ -26,8 +26,11 @@ async function mount(kind: 'agent' | 'launcher' = 'agent', prompt = sourcePrompt
   const source = createWorkbenchTab('source', { regionId: 'source-region', kind: 'launcher', workspaceId: 'workspace' })
   const target = { ...createWorkbenchTab('mote', kind === 'agent' ? { regionId: 'mote-region', kind, phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'selected-mote' } : { regionId: 'mote-region', kind, workspaceId: SCRATCH_WORKSPACE_ID }), topicId: PMO_TEAMS_TOPIC_ID }
   await act(async () => {
-    useAppStore.setState({ config: { ...composerConfig, workspaces: [...composerConfig.workspaces, scratch] }, activeWorkspaceId: 'workspace', tabs: { source, mote: target }, layouts: { workspace: createWorkspaceLayout('source-group', ['source']), [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', ['mote']) }, sessions: [composerSession('selected-mote')], agentSteerQueues: {}, agentComposerDrafts: { 'source-region': prompt, 'selected-mote': oldMoteDraft, 'mote-region': oldMoteDraft }, refreshScratchTopics: vi.fn().mockResolvedValue(undefined), openScratchTopic: vi.fn().mockResolvedValue(undefined), flushAgentSteerQueue: vi.fn().mockResolvedValue(undefined) })
-    vi.spyOn(api.scratch, 'ensureMote').mockResolvedValue({} as never)
+    useAppStore.setState({ scratchTopicSnapshots: {}, config: { ...composerConfig, workspaces: [...composerConfig.workspaces, scratch] }, activeWorkspaceId: 'workspace', tabs: { source, mote: target }, layouts: { workspace: createWorkspaceLayout('source-group', ['source']), [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', ['mote']) }, sessions: [composerSession('selected-mote')], agentSteerQueues: {}, agentComposerDrafts: { 'source-region': prompt, 'selected-mote': oldMoteDraft, 'mote-region': oldMoteDraft }, refreshScratchTopics: vi.fn().mockResolvedValue(undefined), openScratchTopic: vi.fn().mockResolvedValue(undefined), flushAgentSteerQueue: vi.fn().mockResolvedValue(undefined) })
+    vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_, id) => {
+      const known = useAppStore.getState().scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]?.topics?.find(item => item.id === id)
+      return known ?? (kind === 'agent' ? primaryMote : { ...designMote, id, directoryPath: primaryMote.directoryPath })
+    })
     vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   })
   await dom.render(<LauncherMoteAction workspace={composerConfig.workspaces[0]} prompt={prompt} sourceTabId="source" sourceRegionId="source-region" />)
@@ -35,7 +38,11 @@ async function mount(kind: 'agent' | 'launcher' = 'agent', prompt = sourcePrompt
 function createButton() { return dom.container.querySelector<HTMLButtonElement>('.launcher-mote__create')! }
 function expectDrafts() { expect(useAppStore.getState().agentComposerDrafts).toEqual({ 'source-region': sourcePrompt, 'selected-mote': oldMoteDraft, 'mote-region': oldMoteDraft }); expect(useAppStore.getState().activeWorkspaceId).toBe('workspace') }
 const designMote: ScratchTopicSnapshot = { id: 'launcher:design', directoryPath: 'topic--launcher--design', topicPath: 'topic--launcher--design/topic.md', title: 'Design partner with a long readable name', summary: '', collaborators: [], soul: { path: 'topic--launcher--design/SOUL.md', content: 'Design help', version: 'v1' }, moteArchive: { state: 'active', version: 'design-active' } }
-const primaryMote: ScratchTopicSnapshot = { ...designMote, id: PMO_TEAMS_TOPIC_ID, title: 'Mote', directoryPath: 'topic--launcher--leader', moteArchive: { state: 'active', version: 'primary' } }
+function mainRole(tabId: string, regionId: string, sessionId: string) {
+  const conversation = { hostId: 'local', sessionId, displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'mote-group', tabId, regionId }
+  return { status: 'saved' as const, version: 'original-file', defaults: { conversation } }
+}
+const primaryMote: ScratchTopicSnapshot = { ...designMote, quickMode: mainRole('mote', 'mote-region', 'selected-mote'), id: PMO_TEAMS_TOPIC_ID, title: 'Mote', directoryPath: 'topic--launcher--leader', moteArchive: { state: 'active', version: 'primary' } }
 async function catalog(topics: ScratchTopicSnapshot[] = [primaryMote, designMote]) {
   await act(async () => useAppStore.setState({ scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: JSON.stringify(['local', _hygiene_fixturePath("scratch")]), revision: 0, reading: false, error: null, topics } } }))
 }
@@ -47,7 +54,7 @@ async function choose(name: string) {
 
 describe('explicit selected Mote creation request', () => {
   it('queues one complete request through the actual send owner and preserves both independent drafts', async () => {
-    await mount(); expect(createButton().textContent).toBe('Discuss with'); expect(dom.container.querySelector('.launcher-mote__target')?.textContent).toBe('Mote')
+    await mount(); await catalog(); expect(createButton().textContent).toBe('Create Agent via'); expect(dom.container.querySelector('.launcher-mote__target')?.textContent).toBe('Mote')
     const originalButton=createButton(),themed=structuredClone(GRAPHITE_THEME);themed.id='custom.mote-accepted';themed.name='Accepted request icon';themed.icons={'status.accepted':{kind:'paths',paths:[{d:'M4 4H20V20H4Z'}]}};await act(async()=>{expect(previewTheme(themed).applied).toBe(true)});await act(async () => { createButton().click(); createButton().click() });expect(createButton()).toBe(originalButton);expect(createButton().querySelector('use')?.getAttribute('href')).toBe(semanticIconHref('status.accepted'));expect(document.getElementById(semanticIconHref('status.accepted').slice(1))?.querySelector('path')?.getAttribute('d')).toBe('M4 4H20V20H4Z')
     const queue = useAppStore.getState().agentSteerQueues['selected-mote']
     expect(queue).toHaveLength(1); expect(queue![0]!.text).toContain('Help me create an Agent'); expect(queue![0]!.text).toContain(("Project: Project\nHost: local\nWorking directory: " + _hygiene_fixturePath("repo") + "\n\n")+sourcePrompt)
@@ -68,7 +75,7 @@ describe('explicit selected Mote creation request', () => {
     expect(launch).toHaveBeenCalledTimes(1); expect(readPmoTeamsTopicFloatingState()?.open).toBe(false); expectDrafts()
   })
   it('creates the exact chosen input when that Mote has no Tab yet, without cancelling its own discovery', async () => {
-    await mount(); await catalog(); await choose(designMote.title)
+    await mount(); await catalog([primaryMote, { ...designMote, quickMode: mainRole('new-mote', 'new-mote-region', 'new-mote-agent') }]); await choose(designMote.title)
     const open = vi.fn().mockImplementation(async (topicId: string) => {
       const state = useAppStore.getState()
       const mote = { ...createWorkbenchTab('new-mote', { regionId: 'new-mote-region', kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'new-mote-agent' }), topicId }
@@ -78,7 +85,7 @@ describe('explicit selected Mote creation request', () => {
     })
     await act(async () => useAppStore.setState({ openScratchTopic: open }))
     await act(async () => { createButton().click(); await new Promise(resolve => setTimeout(resolve, 10)) })
-    expect(open).toHaveBeenCalledWith(designMote.id, SCRATCH_WORKSPACE_ID, { reveal: false })
+    expect(open).toHaveBeenCalledWith(designMote.id, SCRATCH_WORKSPACE_ID, { reveal: false, tabId: 'new-mote' })
     expect(useAppStore.getState().agentSteerQueues['new-mote-agent']).toHaveLength(1)
     expect(readPmoTeamsTopicFloatingState()).toMatchObject({ open: true, targetTopicId: designMote.id, targetTabId: 'new-mote' })
     expect(useAppStore.getState().agentComposerDrafts['source-region']).toBe(sourcePrompt)
@@ -93,13 +100,13 @@ describe('explicit selected Mote creation request', () => {
     expect(useAppStore.getState().agentSteerQueues).toEqual({}); expectDrafts(); expect(useAppStore.getState().openScratchTopic).not.toHaveBeenCalled()
   })
   it('preserves both drafts and gives a persistent, honest failure without claiming creation', async () => {
-    await mount(); await act(async () => useAppStore.setState({ sessions: [] })); await act(async () => createButton().click())
-    expect(dom.container.textContent).toContain('Creation handoff to Mote is unconfirmed'); expect(dom.container.textContent).toContain('could not queue'); expect(dom.container.textContent).not.toContain('Agent created'); expect(useAppStore.getState().agentSteerQueues).toEqual({}); expectDrafts()
+    await mount(); await catalog(); await act(async () => useAppStore.setState({ sessions: [] })); await act(async () => createButton().click())
+    expect(dom.container.textContent).toContain('Creation handoff to Mote is unconfirmed'); expect(dom.container.textContent).toMatch(/execution Host is unconfirmed|could not queue/); expect(dom.container.textContent).not.toContain('Agent created'); expect(useAppStore.getState().agentSteerQueues).toEqual({}); expectDrafts()
   })
   it('lets the user choose a real named Mote and queues only to that exact Agent', async () => {
     await mount()
     const other = { ...createWorkbenchTab('other-mote', { regionId: 'other-region', kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'other-agent' }), topicId: 'design-mote' }
-    const topic = { id: 'design-mote', directoryPath: 'design-mote', topicPath: 'design-mote/topic.md', title: 'Design partner', summary: '', collaborators: [], soul: { path: 'design-mote/SOUL.md', content: 'Design help', version: 'v1' } }
+    const topic = { quickMode: mainRole('other-mote', 'other-region', 'other-agent'), id: 'design-mote', directoryPath: 'design-mote', topicPath: 'design-mote/topic.md', title: 'Design partner', summary: '', collaborators: [], soul: { path: 'design-mote/SOUL.md', content: 'Design help', version: 'v1' } }
     await act(async () => useAppStore.setState({ tabs: { ...useAppStore.getState().tabs, 'other-mote': other }, sessions: [...useAppStore.getState().sessions, composerSession('other-agent')], layouts: { ...useAppStore.getState().layouts, [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('mote-group', ['mote', 'other-mote']) }, scratchTopicSnapshots: { [SCRATCH_WORKSPACE_ID]: { scope: JSON.stringify(['local', _hygiene_fixturePath("scratch")]), revision: 0, reading: false, error: null, topics: [topic] } } }))
     await act(async () => dom.container.querySelector('[aria-label="Choose Mote: Mote"]')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', buttons: 0 })))
     const choice = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Design partner'))
@@ -198,4 +205,63 @@ describe('explicit selected Mote creation request', () => {
     await act(async () => { useLauncherState.getState().setSection('workspace', 'browser', 'expanded'); useLauncherState.getState().setSection('workspace', 'note', 'hidden') })
     expect(dom.container.querySelector('[aria-label="Browser address or search"]')).not.toBeNull(); expect(dom.container.querySelector('[aria-label="Restore Note"]')).not.toBeNull(); expect(useAppStore.getState().agentComposerDrafts['source-region']).toBe(sourcePrompt)
   })
+})
+
+it('uses the saved main conversation while another member has keyboard focus', async () => {
+  await mount()
+  await catalog()
+  const state = useAppStore.getState()
+  const split = addWorkbenchRegion(state.tabs.mote!, 'mote-region', 'right', {
+    regionId: 'member-region', kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID, sessionId: 'foreground-member'
+  })
+  await act(async () => useAppStore.setState({
+    tabs: { ...state.tabs, mote: { ...split, layout: { ...split.layout, activeRegionId: 'member-region' } } },
+    sessions: ['selected-mote', 'foreground-member'].map(id => ({ ...composerSession(id), workspacePath: scratch.path }))
+  }))
+  await act(async () => createButton().click())
+  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: designMote.id }))
+  await act(async () => createButton().click())
+  expect(readPmoTeamsTopicFloatingState()).toMatchObject({ targetTopicId: PMO_TEAMS_TOPIC_ID,
+    reference: { tabId: 'mote', regionId: 'mote-region', groupId: 'mote-group' } })
+  expect(useAppStore.getState().agentSteerQueues['selected-mote']).toHaveLength(1)
+  await catalog([{ ...primaryMote, quickMode: mainRole('mote', 'member-region', 'foreground-member') }])
+  expect(createButton().textContent).toBe('Create Agent via')
+  expect(Object.keys(useAppStore.getState().agentSteerQueues)).toEqual(['selected-mote'])
+  expectDrafts()
+})
+
+it('leaves the visible member alone when no main conversation has been designated', async () => {
+  await mount()
+  await catalog([{ ...primaryMote, quickMode: { status: 'saved', version: 'empty-role', defaults: {} } }])
+  const launch = vi.spyOn(useAppStore.getState(), 'launchAgent')
+  await act(async () => createButton().click())
+  expect(dom.container.textContent).toContain('Choose the main Agent')
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+  expect(launch).not.toHaveBeenCalled()
+  expectDrafts()
+})
+
+it('keeps the request when the main role changes during preparation', async () => {
+  await mount()
+  await catalog()
+  vi.mocked(api.scratch.ensureMote).mockResolvedValue({ ...primaryMote, quickMode: mainRole('another', 'other', 'new-agent') })
+  await act(async () => createButton().click())
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+  expect(dom.container.textContent).toContain('main conversation or launch preference changed')
+  expectDrafts()
+})
+
+it.each([
+  { executorId: 'chosen' },
+  { executorId: 'unavailable', fallbackExecutorIds: ['chosen'] }
+])('uses the saved Mote executor order before any unrelated configuration, starting with $executorId', async defaults => {
+  await mount('launcher')
+  const launch = vi.fn().mockResolvedValue(undefined)
+  const config = useAppStore.getState().config!
+  await act(async () => useAppStore.setState({ launchAgent: launch, config: { ...config,
+    executors: { ...config.executors, chosen: { ...config.executors.codex!, label: 'Chosen' } } } }))
+  await catalog([{ ...primaryMote, quickMode: { status: 'saved', version: 'original-file', defaults } }])
+  await act(async () => createButton().click())
+  expect(launch).toHaveBeenCalledTimes(1)
+  expect(launch.mock.calls[0]![0]).toBe('chosen')
 })
