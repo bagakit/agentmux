@@ -4142,7 +4142,9 @@ function runtimeEndpointWarningsAfterObservation(
   const resolvedSource = resolvedSteps?.[0] === CONNECTION_OBSERVATION_SOURCE_STEP ? CONNECTION_OBSERVATION_SOURCE_STEP : undefined
   const retained = (warnings ?? []).filter(previous => previous.hostId !== hostId || (step !== undefined
     ? previous.scope !== 'observation' || previous.step !== step && previous.step !== resolvedSource : previous.scope === 'observation'))
-  return warning === null ? retained : [...retained, warning]
+  // An unobserved collection and a confirmed empty collection are distinct to the notice reader.
+  if (warning === null) return warnings?.length === retained.length ? warnings : retained
+  return [...retained, warning]
 }
 
 type SavedSessionExecution = { kind: SessionSnapshot['kind']; hostId: string; agentSessionId: string | null }

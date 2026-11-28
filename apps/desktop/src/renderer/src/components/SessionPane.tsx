@@ -402,8 +402,6 @@ export function SessionPane({
       : retainedHistory && (retainedHistory.state === 'retired' || retainedHistory.state === 'deleted') ? retainedHistory.hostId : recoveryCandidate?.hostId
   const configuredExecutionHost = useObservedAppStore('sessionPane', observationVisible, consumerScope,
     state => sessionPresentationSettings(state)?.hosts.find(host => host.id === executionHostId))
-  const runtimeHostUnavailable = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => (state.runtimeEndpointWarnings ?? []).some(
-    warning => warning.hostId === executionHostId && warning.availability !== 'connected'))
   const localNativeWarning = useObservedAppStore('sessionPane', observationVisible, consumerScope, state =>
     Boolean(unobservedIdentity && executionHostId === 'local' && (state.runtimeEndpointWarnings ?? []).some(
       warning => warning.hostId === 'local' && warning.observationOrigin?.boundary === 'core-ctxmux')))
