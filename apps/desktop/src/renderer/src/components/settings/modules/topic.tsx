@@ -8,7 +8,7 @@ const TopicIcon = semanticIconComponent('object.topic')
 const PromotionIcon = semanticIconComponent('object.promotion')
 
 export const topicSettingsModule = {
-  id: 'topic', archetype: 'preference', group: 'know', title: 'Topic', icon: TopicIcon,
+  id: 'topic', archetype: 'preference', group: 'work', title: 'Topic', icon: TopicIcon,
   description: 'Choose the initial directory view and manage Topics in their original workface.',
   keywords: 'topic topics category categories knowledge directory discussion 主题 分类 知识',
   searchTargets: [

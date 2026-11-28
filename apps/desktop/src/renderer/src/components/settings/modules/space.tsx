@@ -1,5 +1,4 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useAppStore } from '../../../store'
 import { SpaceSettingsPane, projectRailDensityLabel, type SpacePreferences } from '../SpaceSettingsPane'
 import type { SettingsModule } from '../settings-catalog'
 import { saveConfigSlice } from '../save-config-slice'
@@ -22,8 +21,6 @@ export const spaceSettingsModule = {
   ],
   savedSummary: config => `${projectRailDensityLabel(config.projectRailDensity)} project rail · Commit time ${config.gitHistoryShowTime !== false ? 'shown' : 'hidden'}`,
   Pane({ config, onClose, onNavigate }) {
-    return <SpaceSettingsPane density={config.projectRailDensity} showHistoryTime={config.gitHistoryShowTime} onSave={savePreferences}
-      onTopics={() => { onClose(); useAppStore.getState().setMainSurface('workbench') }}
-      onProjects={() => onNavigate('hosts')} />
+    return <SpaceSettingsPane config={config} onClose={onClose} onSave={savePreferences} onProjects={() => onNavigate('hosts')} />
   }
 } as const satisfies SettingsModule

@@ -4,9 +4,10 @@ import { PROJECT_RAIL_DENSITY_DEFAULT, PROJECT_RAIL_DENSITY_IDS, type ProjectRai
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraftRecord } from './use-setting-draft'
 import { SpaceIntroduction } from './SettingsConceptIntro'
+import { TopicDirectoryAction } from './TopicDirectoryAction'
+import type { SettingsPaneProps } from './settings-catalog'
 import '../../styles/settings-workflows.css'
 
-const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
 const ThemeObjectFolderOpenIcon = semanticIconComponent('object.folder-open')
 
 const DENSITY_LABELS = { default: 'Comfortable', compact: 'Compact', dense: 'Dense' } as const
@@ -14,22 +15,17 @@ export const projectRailDensityLabel = (value: ProjectRailDensity | undefined): 
 
 export type SpacePreferences = { projectRailDensity: ProjectRailDensity; gitHistoryShowTime: boolean }
 
-export function SpaceSettingsPane({ density, showHistoryTime, onSave, onTopics, onProjects }: {
-  density: ProjectRailDensity | undefined
-  showHistoryTime: boolean | undefined
+export function SpaceSettingsPane({ config, onClose, onSave, onProjects }: Pick<SettingsPaneProps, 'config' | 'onClose'> & {
   onSave(value: SpacePreferences, expected: SpacePreferences): Promise<void>
-  onTopics(): void; onProjects(): void
+  onProjects(): void
 }) {
+  const { projectRailDensity: density, gitHistoryShowTime: showHistoryTime } = config
   const saved = density ?? PROJECT_RAIL_DENSITY_DEFAULT
   const draft = useSettingDraftRecord({ projectRailDensity: saved, gitHistoryShowTime: showHistoryTime !== false }), saveState = useSettingsSave()
   async function save(): Promise<void> {
     const submitted = draft.beginSave()
     submitted.finish(await saveState.run(() => onSave(submitted.value, submitted.expected)))
   }
-  const destinations = [
-    { id: 'topics', label: 'Topics in Space', description: 'Open your workspace to manage topics and their content.', icon: ThemeObjectTopicIcon, open: onTopics },
-    { id: 'projects', label: 'Projects in Hosts', description: 'Manage registered folders and worktrees on each Host.', icon: ThemeObjectFolderOpenIcon, open: onProjects },
-  ]
   return <div className="settings-pane-stack settings-space">
     <SpaceIntroduction />
     <section className="settings-group" data-settings-field="project-rail">
@@ -54,10 +50,12 @@ export function SpaceSettingsPane({ density, showHistoryTime, onSave, onTopics, 
     </section>
     <section className="settings-group">
       <header><span>Manage your work</span><small>Object settings</small></header>
-      <div className="settings-workflows__destinations">{destinations.map(({ id, label, description, icon: Icon, open }) =>
-        <button key={id} type="button" data-workflows-manage={id} onClick={open}>
-          <Icon size={17} aria-hidden="true" /><span><strong>{label}</strong><small>{description}</small></span>
-        </button>)}</div>
+      <div className="settings-workflows__destinations">
+        <TopicDirectoryAction config={config} onClose={onClose} destination />
+        <button type="button" data-workflows-manage="projects" onClick={onProjects}>
+          <ThemeObjectFolderOpenIcon size={17} aria-hidden="true" /><span><strong>Projects in Hosts</strong><small>Manage registered folders and worktrees on each Host.</small></span>
+        </button>
+      </div>
     </section>
     <SettingsSaveBar save={saveState} dirty={draft.dirty} resolution={draft} onSave={() => void save()} />
   </div>

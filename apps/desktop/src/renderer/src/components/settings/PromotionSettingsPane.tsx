@@ -6,7 +6,7 @@ import type { SettingsPaneProps } from './settings-catalog'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraft } from './use-setting-draft'
 import { saveConfigSlice } from './save-config-slice'
-import { TopicDirectoryAction } from './TopicDirectorySettingsPane'
+import { TopicDirectoryAction } from './TopicDirectoryAction'
 import './settings-concept-intro.css'
 import './settings-promotion.css'
 
