@@ -11,8 +11,18 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-source-pag
     const path = relative(root, id.split('?')[0]!)
     if (!observed.includes(path)) return
     const mutation = process.env.AGENTMUX_SOURCE_PAGE_RETRY_MUTATION
-    if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
+    if (mutation && !['failure-as-eof', 'keep-unaccepted-native-page', 'ignore-missing-native-cut', 'retry-readable-only', 'overwrite-source-retry'].includes(mutation)) throw new Error('Unknown source-page retry mutation')
     let code = source
+    if (mutation === 'overwrite-source-retry' && path === view) {
+      const before = 'let retry: ReadIntent = { kind, selection, directional: readOptions.directional }'
+      if (code.split(before).length !== 2) throw new Error('Rejected operation Retry must match exactly once')
+      code = code.replace(before, before + '\n          sourceRetry.current = { client, key, ...retry }')
+    }
+    if (mutation === 'retry-readable-only' && path === view) {
+      const before = 'sourceRetry.current = { client, key, kind, selection }'
+      if (code.split(before).length !== 2) throw new Error('Source failure Retry must match exactly once')
+      code = code.replace(before, 'sourceRetry.current = { client, key, kind, selection, directional: readOptions.directional }')
+    }
     if (mutation === 'ignore-missing-native-cut' && path === view) {
       const before = `if (sameNative && (accepted.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native') ||
             accepted.coverage.some(entry => entry.source.kind === 'native' && entry.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')))) return`

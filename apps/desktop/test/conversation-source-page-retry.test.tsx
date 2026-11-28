@@ -1,8 +1,11 @@
 import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
+import { DatabaseSync } from 'node:sqlite'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { AgentMuxError, type AgentSessionHistoryPage } from '@agentmux/core'
+import { AgentMuxError, type AgentSessionHistoryPage, type AgentTimelineItem } from '@agentmux/core'
+import { commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
+import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { useSessionConversationWindow } from '../src/renderer/src/lib/session-conversation-window'
@@ -202,7 +205,28 @@ it('Desktop keeps an accepted source across same-target confirmation and require
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
 })
 
-it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captured', phase: 'primitive' }, { failedSource: 'native', phase: 'qualification' }] as const)(
+// History exists before either reader mounts. Seed its prefix in one transaction
+// on the private Store and publish the final record through the normal client.
+async function seedCaptured(f: Awaited<ReturnType<typeof conversationPagePortFixture>>, items: AgentTimelineItem[]) {
+  const last = items.at(-1)!
+  await f.store.readCapturedHistory(last.agentSessionId, { limit: 1 })
+  const db = new DatabaseSync(f.store.path)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    for (const item of items.slice(0, -1)) commitCapturedMutation(db, { type: 'append', agentSessionId: item.agentSessionId, item })
+    db.exec('COMMIT')
+    rebuildCapturedOrder(db, last.agentSessionId)
+  } finally { db.close() }
+  const stream = await f.publishCaptured([last])
+  expect(stream.sequence).toBe(items.length)
+}
+
+it.each([
+  { failedSource: 'native', phase: 'primitive' },
+  { failedSource: 'captured', phase: 'primitive' },
+  { failedSource: 'native', phase: 'qualification' },
+  { failedSource: 'native', phase: 'peer-rejected' }
+] as const)(
   'Desktop retries the original $failedSource source after $phase failure while the other source keeps its accepted EOF', async ({ failedSource, phase }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const reference = { hostId: 'local', agentSessionId: 'original-source-page-retry' }, source = { providerId: 'claude', nativeSessionId: 'original-native' }
@@ -211,13 +235,17 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
   const f = await conversationPagePortFixture(reference, source, async (_id, input = {}) => ({ agentSessionId: reference.agentSessionId, source,
     items: input.cursor ? nativeRows.slice(0, 100) : nativeRows.slice(100), nextCursor: input.cursor ? null : 'original-older-page' }))
   closes.push(f.close)
-  for (let index = 0; index < 200; index++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: reference.agentSessionId,
-    item: { id: `captured-${index}`, agentSessionId: reference.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
-      title: 'Original captured answer', content: `Original captured body ${index}`, createdAt: index + 1, updatedAt: index + 1 } })
+  const capturedTotal = phase === 'peer-rejected' ? 300 : 200
+  await seedCaptured(f, Array.from({ length: capturedTotal }, (_, index) => ({
+    id: `captured-${index}`, agentSessionId: reference.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+    title: 'Original captured answer', content: `Original captured body ${index}`, createdAt: index + 1, updatedAt: index + 1
+  })))
   const metadata = await f.store.readMetadata(reference.agentSessionId)
   const capturedHead = await f.store.readCapturedHistory(reference.agentSessionId, { limit: 100 })
-  expect(capturedHead.nextBeforeFirstSequence).toBe(101)
-  const native = f.nativeRead.getMockImplementation()!, captured = f.store.readCapturedHistory.bind(f.store)
+  expect(capturedHead.nextBeforeFirstSequence).toBe(capturedTotal - 99)
+  const native = f.nativeRead.getMockImplementation()!
+  const opening = vi.spyOn(f.store, readCapturedHistoryOpening)
+  const captured = f.store[readCapturedProcessHistory].bind(f.store)
   // This fixture owns a readable native source without a physical transcript.
   const watchNative = f.client['watchSessionHistory']
   f.client['watchSessionHistory'] = async (_sessionId, _notify, options) => {
@@ -225,7 +253,8 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
     return { source, dispose() {} }
   }
   closes.push(() => { f.client['watchSessionHistory'] = watchNative })
-  let nativeOlderAttempts = 0, capturedOlderAttempts = 0
+  let nativeOlderAttempts = 0
+  const capturedOlderPages: NonNullable<Parameters<typeof captured>[1]>[] = []
   f.nativeRead.mockImplementation(async (...args) => {
     if (args[1]?.cursor === 'original-older-page') nativeOlderAttempts++
     if (failedSource === 'native' && args[1]?.cursor === 'original-older-page' && nativeOlderAttempts === 1) {
@@ -234,12 +263,15 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
     }
     return native(...args)
   })
-  vi.spyOn(f.store, 'readCapturedHistory').mockImplementation((id, input) => {
-    if (input?.beforeFirstSequence === capturedHead.nextBeforeFirstSequence) {
-      capturedOlderAttempts++
-      if (failedSource === 'captured' && capturedOlderAttempts === 1) throw new AgentMuxError('Exact captured older page unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
+  // Desktop reads process projections at the opening page's logical order boundary.
+  // The separate sequence-only history probe does not deliver an Earlier page.
+  vi.spyOn(f.store, readCapturedProcessHistory).mockImplementation(async (...args) => {
+    const [, input] = args
+    if (input?.order?.before.length) {
+      capturedOlderPages.push(structuredClone(input))
+      if (failedSource === 'captured' && capturedOlderPages.length === 1) throw new AgentMuxError('Exact captured older page unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
     }
-    return captured(id, input)
+    return captured(...args)
   })
   const host = document.createElement('div'); document.body.append(host); const root = createClientUiRoot(host)
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
@@ -252,31 +284,78 @@ it.each([{ failedSource: 'native', phase: 'primitive' }, { failedSource: 'captur
   await wait(() => {
     expect(current.loading).toBe(false)
     expect(host.textContent).toContain('Original native body 199')
-    expect(host.textContent).toContain('Original captured body 199')
+    expect(host.textContent).toContain(`Original captured body ${capturedTotal - 1}`)
   })
-  expect(nativeOlderAttempts).toBe(0); expect(capturedOlderAttempts).toBe(0)
+  expect(opening).toHaveBeenCalledOnce()
+  const first = opening.mock.settledResults[0]
+  if (first?.type !== 'fulfilled' || !('page' in first.value)) throw new Error('Expected the original captured opening page')
+  const { nextOrderBefore, stream } = first.value.page
+  const windowId = current.snapshot!.window.id
+  expect(nextOrderBefore?.map(([, , sequence]) => sequence)).toEqual([capturedHead.nextBeforeFirstSequence])
+  expect(stream).toMatchObject({ epoch: capturedHead.stream.epoch, sequence: capturedTotal })
+  const olderPage = { epoch: stream.epoch, throughSequence: stream.sequence, order: { through: stream.sequence, before: nextOrderBefore }, limit: 100 }
+  expect(nativeOlderAttempts).toBe(0); expect(capturedOlderPages).toHaveLength(0)
   await act(async () => { expect(await current.prepareDirection('earlier')).toBeTruthy() })
   await wait(() => { expect(current.error).toContain(phase === 'qualification' ? 'changed its frozen changes boundary' : `Exact ${failedSource} older page unavailable`); expect(current.loading).toBe(false) })
   const failed = current.snapshot!, failure = failed.coverage.find(row => row.source.kind === failedSource)!
+  expect(failed.window.id).toBe(windowId)
+  expect(failed.window.navigation.older).toBeTruthy()
+  expect(current.retryLabel).toBe('Retry')
   expect(failed.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(300)
   expect(failed.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor).toBe('original-page-cut')
   expect(failure.current).toBe('unavailable'); expect(failure.gaps.some(gap => Boolean(gap.continuation))).toBe(true)
-  expect(nativeOlderAttempts).toBe(1); expect(capturedOlderAttempts).toBe(1)
+  expect(nativeOlderAttempts).toBe(1); expect(capturedOlderPages).toEqual([olderPage])
   const healthySource = failedSource === 'native' ? 'captured' : 'native'
-  const healthy = failed.units.flatMap(unit => unit.records).filter(record => record.original.kind === healthySource).map(record => record.id)
-  expect(healthy).toHaveLength(200)
+  if (phase === 'peer-rejected') {
+    // Earlier belongs to the still-readable peer. Its rejection must not
+    // erase the source error or turn a later Retry into an opening request.
+    expect(failed.window.navigation.available?.older).toBeTruthy()
+    const reads = vi.spyOn(f.client, 'readAgentConversation').mockRejectedValueOnce(new AgentMuxError('Peer page rejected', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
+    await act(async () => { await current.prepareDirection('earlier') })
+    await wait(() => expect(current.error).toContain('Peer page rejected'))
+    expect(current.snapshot).toBe(failed)
+    expect(reads.mock.calls[0]![0].cursor).toBeTruthy()
+    await act(async () => current.retry())
+    await wait(() => {
+      expect(current.loading).toBe(false)
+      expect(host.textContent).toContain('Original captured body 0')
+      expect(current.error).toContain('Exact native older page unavailable')
+    })
+    expect(reads.mock.calls[1]![0].cursor).toBe(reads.mock.calls[0]![0].cursor)
+    expect(current.snapshot!.window.id).toBe(windowId)
+    expect(nativeOlderAttempts).toBe(1)
+    expect(capturedOlderPages[1]?.order?.before.map(([, , sequence]) => sequence)).toEqual([101])
+  }
+  expect(current.snapshot!.window.navigation.older).toBeTruthy()
+  expect(current.snapshot!.window.navigation.available?.older).toBeNull()
+  const healthy = current.snapshot!.units.flatMap(unit => unit.records).filter(record => record.original.kind === healthySource).map(record => record.id)
+  expect(healthy).toHaveLength(capturedTotal)
   expect(host.textContent).toContain('Original native body 199'); expect(host.textContent).toContain('Original captured body 199')
+  const selected = [...host.querySelectorAll('p')].find(p => p.textContent === `Original ${healthySource} body 199`)!
+  const range = document.createRange(), selection = window.getSelection()!
+  range.selectNodeContents(selected)
+  selection.addRange(range)
+  closes.push(() => selection.removeAllRanges())
+  const acceptedPages = [...capturedOlderPages]
+  const settled = current.settledReads
   await act(async () => current.retry())
   await wait(() => {
-    expect(host.textContent).toContain(`Original ${failedSource} body 0`)
+    expect(current.settledReads).toBeGreaterThan(settled)
     expect(current.loading).toBe(false)
   })
-  expect(failedSource === 'native' ? nativeOlderAttempts : capturedOlderAttempts, 'Explicit source Retry must reach the original failed page rather than treating unavailable as EOF').toBe(2)
-  expect(failedSource === 'native' ? capturedOlderAttempts : nativeOlderAttempts, 'The other source already reached its accepted EOF').toBe(1)
+  expect(failedSource === 'native' ? nativeOlderAttempts : capturedOlderPages.length, 'Explicit source Retry must reach the original failed page rather than treating unavailable as EOF').toBe(2)
+  expect(failedSource === 'native' ? capturedOlderPages.length : nativeOlderAttempts, 'The other source already reached its accepted EOF').toBe(capturedTotal / 100 - 1)
+  expect(host.textContent).toContain(`Original ${failedSource} body 0`)
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(range.toString()).toBe(`Original ${healthySource} body 199`)
+  expect(host.contains(selected)).toBe(true)
+  expect(capturedOlderPages).toEqual(failedSource === 'captured' ? [olderPage, olderPage] : acceptedPages)
+  expect(opening).toHaveBeenCalledOnce()
+  expect(f.nativeRead.mock.calls.filter(([, input]) => !input?.cursor)).toHaveLength(1)
   expect(f.nativeRead.mock.calls.at(-1)![1]?.cursor).toBe('original-older-page')
   expect(current.snapshot!.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')?.checkpoint.cursor).toBe('original-page-cut')
   expect(current.error).toBeNull(); expect(current.snapshot!.window.id).toBe(failed.window.id)
-  expect(current.snapshot!.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(400)
+  expect(current.snapshot!.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(capturedTotal + 200)
   expect(current.snapshot!.units.flatMap(unit => unit.records).filter(record => record.original.kind === healthySource).map(record => record.id)).toEqual(healthy)
   expect(current.snapshot!.coverage.find(row => row.source.kind === failedSource)!.current).not.toBe('unavailable')
   expect(await f.store.readMetadata(reference.agentSessionId)).toEqual(metadata)
@@ -291,7 +370,7 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
     throw new AgentMuxError('Original native head unavailable', 'AGENT_SESSION_HISTORY_UNAVAILABLE')
   })
   closes.push(f.close)
-  await f.publishCaptured(Array.from({ length: 350 }, (_, index) => ({
+  await seedCaptured(f, Array.from({ length: 350 }, (_, index) => ({
     id: 'original-' + index, agentSessionId: reference.agentSessionId, kind: 'user_message', source: 'user',
     status: 'complete', title: 'Captured input', content: 'Original input ' + index, createdAt: index + 1, updatedAt: index + 1
   })))
@@ -299,8 +378,8 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
   const root = createClientUiRoot(host)
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
   let current!: ReturnType<typeof useSessionConversationWindow>
-  function Consumer() {
-    current = useSessionConversationWindow({ reference, identity: 'original-window', enabled: true }, () => true, 0)
+  function Consumer({ identity = 'original-window' }: { identity?: string }) {
+    current = useSessionConversationWindow({ reference, identity, enabled: true }, () => true, 0)
     return <div>{current.projection?.records.map(record => <p key={record.id}>{record.content}</p>)}</div>
   }
   await act(async () => root.render(<Consumer />))
@@ -316,4 +395,31 @@ it('Desktop reads adjacent captured pages without retrying a known unavailable n
     expect(f.nativeRead).toHaveBeenCalledTimes(failed)
     expect(current.error).toContain('Original native head unavailable')
   }
+
+  // A rejected read did not accept a partial frame. Retry the exact readable
+  // direction, without probing the known unavailable peer.
+  const displayed = current.snapshot
+  const previousRetry = current.retry
+  const read = vi.spyOn(f.client, 'readAgentConversation').mockRejectedValueOnce(new AgentMuxError('Earlier read rejected', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
+  await act(async () => { await current.prepareDirection('earlier') })
+  await wait(() => expect(current.error).toContain('Earlier read rejected'))
+  expect(current.snapshot).toBe(displayed)
+  expect(read.mock.calls[0]![0].cursor).toBeTruthy()
+  await act(async () => current.retry())
+  await wait(() => expect(host.textContent).toContain('Original input 0'))
+  expect(read.mock.calls[1]![0].cursor).toBe(read.mock.calls[0]![0].cursor)
+  expect(f.nativeRead).toHaveBeenCalledTimes(failed)
+  expect(current.error).toContain('Original native head unavailable')
+
+  await act(async () => root.render(<Consumer identity="replacement-window" />))
+  await wait(() => {
+    expect(current.loading).toBe(false)
+    expect(current.snapshot!.window.id).not.toBe(displayed!.window.id)
+    expect(current.error).toContain('Original native head unavailable')
+  })
+  const replacement = current.snapshot, acceptedReads = read.mock.calls.length
+  await act(async () => { previousRetry() })
+  expect(current.inspect().inFlight).toBe(false)
+  expect(read).toHaveBeenCalledTimes(acceptedReads)
+  expect(current.snapshot).toBe(replacement)
 })
