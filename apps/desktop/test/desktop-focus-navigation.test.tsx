@@ -17,6 +17,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { deriveBoundGoalId, formatGoalAddress } from '@agentmux/core/sharing'
 import { openDemandStore } from '@agentmux/demand'
 import { parseAgentMuxControlReceipt, parseAgentMuxControlRequest, type AgentMuxHeadlessRuntime } from '@agentmux/core'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '../../../packages/core/src/control-host'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import type { AgentMuxControlRequest, AgentMuxControlResult, AgentMuxDesktopFocusResult, AgentMuxDesktopFocusTarget } from '@agentmux/core/control'
@@ -24,6 +25,7 @@ import type { AppConfig, SessionSnapshot, AgentMuxPreloadApi, DesktopControlRequ
 import { api } from '../src/renderer/src/lib/api'
 import { SpatialLinkIngress } from '../src/main/spatial-link-ingress'
 import { DesktopControlIpcBridge } from '../src/main/control-ipc-bridge'
+import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { createRendererControlApi } from '../src/renderer/src/lib/control-api'
 import { callPublicGoalControl } from '@agentmux/core'
 import { publicGoalRecord } from '@agentmux/host/goal-projection'
@@ -41,6 +43,7 @@ import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { installNativePopover } from './fixtures/mote-workface'
 import { installCollaborationCanvasGeometry } from './helpers/collaboration-canvas-dom'
 import { installCollaborationLayoutLoopback } from './helpers/collaboration-layout-loopback'
+import { connectWorkbenchCloseApiOwner } from './helpers/workbench-close-api-owner'
 import { workbenchProjectionSlotId, workbenchRegionProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
 import { workbenchDisplayReferenceMatches } from '../src/renderer/src/lib/workbench-resource-display'
 import { moteWorkbenchProjection } from '../src/renderer/src/lib/mote-workbench-projection'
@@ -124,6 +127,13 @@ const targetTab = createWorkbenchTab('target-tab', { kind: 'agent', phase: 'atta
 const goal = (id: string, sessionIds: string[] = []) => ({ id, title: id, description: '', status: 'in_progress' as const,
   priority: 'normal' as const, projectId: null, projectName: null, sessionIds, source: 'default-topic' as const, createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 1) })
 let root: Root, container: HTMLDivElement, outside: HTMLTextAreaElement, dispose: (() => void) | undefined, restorePopover: (() => void) | undefined
+let fixtureDirectory: string | undefined
+const fixtureWrites = new Set<Promise<unknown>>()
+function trackFixtureWrite<T>(write: Promise<T>): Promise<T> {
+  fixtureWrites.add(write)
+  void write.then(() => fixtureWrites.delete(write), () => fixtureWrites.delete(write))
+  return write
+}
 async function settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) }) }
 async function control(target: AgentMuxDesktopFocusTarget, inputPolicy: 'preserve' | 'target' = 'preserve') {
   let pending!: Promise<unknown>
@@ -201,6 +211,18 @@ beforeEach(async () => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, top: 0, left: 0, right: 600, bottom: 400, width: 600, height: 400, toJSON: () => ({}) })
   window.localStorage.clear()
   useAppStore.setState({ ...initial, restoredWorkbench: null, config: null }, true)
+  fixtureDirectory = await mkdtemp(join(tmpdir(), 'amux-focus-'))
+  const spatial = new AgentMuxSpatialStateStore(join(fixtureDirectory, 'spatial.json'))
+  vi.spyOn(api.spatial, 'read').mockImplementation(() => spatial.readForLayout())
+  vi.spyOn(api.spatial, 'commit').mockImplementation(value => trackFixtureWrite(spatial.commit(value)))
+  vi.spyOn(api.spatial, 'retainLabels').mockImplementation(values => trackFixtureWrite(spatial.retainDisplayLabels(values)))
+  vi.spyOn(api.spatial, 'onChange').mockImplementation(listener => spatial.subscribe(listener))
+  if (!__AGENTMUX_WEB_PREVIEW__) {
+    const userState = new WorkbenchUserStateStore(join(fixtureDirectory, 'workbench.json'))
+    vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => userState.read())
+    vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => trackFixtureWrite(userState.importIfAbsent(value)))
+    vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => trackFixtureWrite(userState.write(value)))
+  }
   vi.spyOn(api.config, 'get').mockResolvedValue(config)
   vi.spyOn(api.demands, 'list').mockResolvedValue([])
   vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ sessions: [], recoveryCandidates: [] })
@@ -222,9 +244,14 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await act(async () => root.unmount()); dispose?.(); dispose = undefined
+  while (fixtureWrites.size) await Promise.allSettled([...fixtureWrites])
   restorePopover?.(); restorePopover = undefined
   container.remove(); outside.remove(); document.getElementById('agentmux-window-overlay-host')?.remove()
   useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear()
+  if (fixtureDirectory) {
+    await rm(fixtureDirectory, { recursive: true, force: true })
+    fixtureDirectory = undefined
+  }
 })
 
 describe('actual Desktop navigation and content-free observation owners', () => {
@@ -1206,8 +1233,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       layouts: { ...state.layouts, target: createWorkspaceLayout('target-group', [targetTab.id, sibling.id]) } })))
     await control({ kind: 'space', regionId: 'target-region' })
     const sessions = useAppStore.getState().sessions, stop = vi.spyOn(api.sessions, 'stop')
-    await act(async () => { expect(await useAppStore.getState().closeTab('target', 'target-group', 'target-tab', { keepAgentSessions: true })).toBe(true) })
-    await settle()
+    await closeSelectedTabKeepingSession(targetTab.id)
     expect(useAppStore.getState().tabs['target-tab']).toBeUndefined()
     expect(useAppStore.getState().layouts.target!.groups[0]!.activeTabId).toBe(sibling.id)
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: space, zoneId: zone,
@@ -1237,8 +1263,7 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     const originalPeer = useAppStore.getState().tabs[peerTab.id]!
     expect(originalPeer).toMatchObject(peerTab)
     const sessions = useAppStore.getState().sessions, stop = vi.spyOn(api.sessions, 'stop'), prewarm = vi.spyOn(useAppStore.getState(), 'prewarmTerminal')
-    await act(async () => { expect(await useAppStore.getState().closeTab(SCRATCH_WORKSPACE_ID, 'topics-group', chosenTab.id, { keepAgentSessions: true })).toBe(true) })
-    await settle()
+    await closeSelectedTabKeepingSession(chosenTab.id)
     const parent = { ...selected, tabId: null, groupId: null, regionId: null }
     expect(useAppStore.getState().workbenchSpaceSelection).toEqual(parent)
     expect(useAppStore.getState().layouts[SCRATCH_WORKSPACE_ID]!.groups[0]!.activeTabId).toBeNull()
@@ -1249,6 +1274,102 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(desktopWorkbenchObservationSchema.parse(result.observation).desktop.selection.space).toEqual(parent)
     expect(useAppStore.getState().sessions).toBe(sessions); expect(stop).not.toHaveBeenCalled(); expect(prewarm).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(outside)
+  })
+  it('keeps last-View approval on the original Run when other views do not own that Session', async () => {
+    const last = agent('last-close-agent', 'target')
+    const lastTab = createWorkbenchTab('last-close-tab', { kind: 'agent', phase: 'attached', workspaceId: 'target',
+      regionId: 'last-close-region', sessionId: last.id })
+    const otherHost = { ...agent('remote-target', 'target'), hostId: 'remote',
+      control: { kind: 'agent' as const, hostId: 'remote', agentSessionId: last.id, run: { runId: 'remote-run' } } }
+    const foreign = createWorkbenchTab('foreign-tab', { kind: 'agent', phase: 'attached', workspaceId: 'target',
+      regionId: 'foreign-region', sessionId: otherHost.id })
+    const sourcePreview = { ...createWorkbenchTab('preview-tab', { kind: 'agent', phase: 'attached', workspaceId: 'target',
+      regionId: 'preview-region', sessionId: last.id }), source: {
+      reference: { runtimeId: 'other-runtime', spaceId: 'foreign-space' },
+      zoneId: 'foreign-zone', workspaceId: 'foreign-workspace', tabId: 'foreign-original'
+    } }
+    await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, last, otherHost],
+      tabs: { ...state.tabs, [lastTab.id]: lastTab, [foreign.id]: foreign, [sourcePreview.id]: sourcePreview },
+      layouts: { ...state.layouts, target: createWorkspaceLayout('target-group', [lastTab.id, foreign.id]) },
+      viewModes: { ...state.viewModes, [last.id]: 'activity', [otherHost.id]: 'activity' }
+    })))
+    const owner = await connectWorkbenchCloseApiOwner()
+    try {
+      const stop = vi.spyOn(api.sessions, 'stop')
+      const originalTarget = { kind: 'tab-occurrence' as const, displayWorkspaceId: 'target', groupId: 'target-group', tabId: lastTab.id }
+      const current = useAppStore.getState()
+      expect(current.tabs[sourcePreview.id]?.source).toEqual(sourcePreview.source)
+      expect(current.tabs[foreign.id]?.regions['foreign-region']).toMatchObject({ sessionId: otherHost.id })
+      const prepare = useAppStore.getState().prepareWorkbenchClose
+      const stopping = await prepare({ target: originalTarget, keepAgentSessions: false })
+      const closeFacts = JSON.stringify(Object.values(useAppStore.getState().tabs).flatMap(tab => Object.values(tab.regions)
+        .filter(region => region.kind === 'agent' && region.sessionId === last.id)
+        .map(region => ({ tabId: tab.id, source: tab.source, region }))))
+      expect(stopping, closeFacts).toMatchObject({ phase: 'prepared', diskDurability: 'confirmed', plan: { projection: {
+        surfaces: [{ owner: { runId: last.control.run.runId }, blocker: null }],
+        resources: [{ kind: 'session', sessionId: last.id, control: last.control }]
+      } } })
+      const keeping = await prepare({ target: originalTarget, keepAgentSessions: true })
+      expect(keeping.plan.projection.resources).toEqual([])
+      expect(useAppStore.getState().tabs[lastTab.id]).toBeTruthy()
+      expect(stop).not.toHaveBeenCalled()
+    } finally {
+      await owner.dispose()
+    }
+  })
+  it('retains the newly last View when the other View closes after the original reservation', async () => {
+    const originalAgent = agent('racing-close-agent', 'target')
+    const originalTab = createWorkbenchTab('racing-original-tab', { kind: 'agent', phase: 'attached', workspaceId: 'target',
+      regionId: 'racing-original-region', sessionId: originalAgent.id })
+    const sibling = createWorkbenchTab('concurrent-close-tab', { kind: 'agent', phase: 'attached', workspaceId: 'target',
+      regionId: 'concurrent-close-region', sessionId: originalAgent.id })
+    await act(async () => useAppStore.setState(state => ({
+      sessions: [...state.sessions, originalAgent],
+      tabs: { ...state.tabs, [originalTab.id]: originalTab, [sibling.id]: sibling },
+      layouts: { ...state.layouts, target: createWorkspaceLayout('target-group', [originalTab.id, sibling.id]) },
+      viewModes: { ...state.viewModes, [originalAgent.id]: 'activity' }
+    })))
+    await control({ kind: 'space', regionId: 'racing-original-region' })
+    const owner = await connectWorkbenchCloseApiOwner()
+    try {
+      const state = useAppStore.getState(), localTab = state.tabs[originalTab.id]
+      const targetOf = (tabId: string) => ({ kind: 'tab-occurrence' as const, displayWorkspaceId: 'target', groupId: 'target-group', tabId })
+      const original = await state.prepareWorkbenchClose({ target: targetOf(originalTab.id), keepAgentSessions: false })
+      expect(original.plan.projection.resources).toEqual([])
+      const originalCommit = state.executeWorkbenchClose
+      const stop = vi.spyOn(api.sessions, 'stop')
+      const interposedCommit = vi.fn<typeof originalCommit>(async request => {
+        if (request.operation === 'workbench.close.commit' && request.record.operationId === original.operationId) {
+          expect(useAppStore.getState().closingWorkbenchViews[originalTab.id]?.operationId).toBe(original.operationId)
+          const siblingClose = await state.prepareWorkbenchClose({ target: targetOf(sibling.id), keepAgentSessions: true })
+          await state.applyWorkbenchClose(siblingClose)
+          expect(useAppStore.getState().tabs[sibling.id]).toBeUndefined()
+          expect(Object.values(useAppStore.getState().tabs).filter(tab => Object.values(tab.regions)
+            .some(region => region.kind === 'agent' && region.phase === 'attached' && region.sessionId === originalAgent.id))
+            .map(tab => tab.id)).toEqual([originalTab.id])
+        }
+        return originalCommit(request)
+      })
+      useAppStore.setState({ executeWorkbenchClose: interposedCommit })
+      let applied: boolean | undefined
+      try {
+        await act(async () => { applied = await state.applyWorkbenchClose(original) })
+        expect(interposedCommit).toHaveBeenCalledWith(expect.objectContaining({
+          operation: 'workbench.close.commit', record: expect.objectContaining({ operationId: original.operationId })
+        }))
+      } finally {
+        useAppStore.setState({ executeWorkbenchClose: originalCommit })
+      }
+      const result = await api.workbenchClose.call('space.close.inspect', { operationId: original.operationId })
+      expect(result, JSON.stringify(result)).toMatchObject({ operation: { phase: 'settled', outcome: 'partial', diskDurability: 'confirmed',
+        clientProjection: { applied: false, retainedRegions: ['racing-original-region'] } } })
+      expect(applied).toBe(false)
+      expect(useAppStore.getState().tabs[originalTab.id]).toEqual(localTab)
+      expect(useAppStore.getState().sessions).toBe(state.sessions)
+      expect(stop).not.toHaveBeenCalled()
+    } finally {
+      await owner.dispose()
+    }
   })
   it('keeps exact durable projection/choice through unknown snapshots and does not replace it with another Agent', async () => {
     const selected = (await control({ kind: 'space', regionId: 'target-region' })).navigation.selection.space!
@@ -1269,6 +1390,41 @@ describe('actual Desktop navigation and content-free observation owners', () => 
     expect(useAppStore.getState().sessions).toEqual([])
   })
 })
+
+async function closeSelectedTabKeepingSession(tabId: string) {
+  const owner = await connectWorkbenchCloseApiOwner()
+  try {
+    const apply = vi.spyOn(useAppStore.getState(), 'applyWorkbenchClose')
+    const close = document.querySelector<HTMLElement>(
+      `[data-desktop-surface="space"] button[data-workbench-tab-id="${tabId}"] .workbench-tab__close`)
+    expect(close).not.toBeNull()
+    await act(async () => { close!.click(); await owner.settle() })
+    const keep = [...document.querySelectorAll<HTMLButtonElement>('.confirmation-dialog button')]
+      .find(button => button.textContent === 'Keep Session & Close')
+    if (keep) await act(async () => { keep.click(); await owner.settle() })
+    expect(apply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ plan: expect.objectContaining({
+      target: expect.objectContaining({ kind: 'tab-occurrence', tabId })
+    }) }))
+    const operationId = apply.mock.calls[0]![0].operationId
+    await act(async () => { await apply.mock.results[0]!.value })
+    const receipt = await api.workbenchClose.call('space.close.inspect', { operationId })
+    expect(receipt, JSON.stringify(receipt)).toMatchObject({ operation: {
+      operationId, phase: 'settled', diskDurability: 'confirmed',
+      outcome: __AGENTMUX_WEB_PREVIEW__ ? 'unknown' : 'applied',
+      clientProjection: { applied: true, retainedRegions: [], save: {
+        layoutApplied: true, clientStateWritten: true, storageFlushRequested: true,
+        diskDurability: __AGENTMUX_WEB_PREVIEW__ ? 'unconfirmed' : 'confirmed'
+      } },
+      spatialContribution: { save: {
+        layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'confirmed'
+      } }
+    } })
+    expect(await apply.mock.results[0]!.value).toBe(!__AGENTMUX_WEB_PREVIEW__)
+    await settle()
+  } finally {
+    await owner.dispose()
+  }
+}
 
 it('keeps both original Mote regions after human Focus navigation cancels a pending input', async () => {
   const { mote, tab, floating, input: initialInput } = await arrangePrimaryInputMote(true)
