@@ -1,16 +1,20 @@
+import { execFile } from 'node:child_process'
+import { resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { AGENT_EXECUTION_GUIDE } from '../src/agent-execution-guide.js'
 import { AGENTMUX_BROWSER_PROGRAM_GUIDE, AGENTMUX_BROWSER_TARGET_GUIDE, AGENTMUX_BROWSER_TASK_GUIDE } from '../src/agentmux-cli-browser-guide.js'
 import { AGENTMUX_CLI_COMMANDS, agentMuxCliMatch } from '../src/agentmux-cli-commands.js'
 import { CLI_GROUP_SUMMARIES } from '../src/agentmux-cli-group-summaries.js'
-import { AGENTMUX_CLI_HELP, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { AGENTMUX_CLI_HELP, agentMuxCliHelpCatalog, agentMuxCliHelpDetails, agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
+import { agentMuxCliModuleCatalog } from '../src/agentmux-cli-module-skills.js'
 import { AGENTMUX_NOTE_GUIDE } from '../src/agentmux-cli-note-guide.js'
 import { AGENTMUX_SETTINGS_RESOURCE_GUIDE } from '../src/agentmux-cli-resource-guide.js'
 import { AGENT_OPEN_WORKFLOW } from '../src/agentmux-cli-shared-guides.js'
 import { guideActionsSystemEndpoint, guideSharedGoalExecutor, guideSharedGoalPlan } from '../src/generated/agentmux-guides.js'
 import { goalRoleGuidanceContract } from '../src/goal-role-guidance.js'
 import { guideText } from '../src/guide-text.js'
-import { ObjectCliProbe } from './helpers/object-cli-rpc.js'
+import { ObjectCliProbe, objectCliEnvironment } from './helpers/object-cli-rpc.js'
 
 const commands = new Map(AGENTMUX_CLI_COMMANDS.map(command => [command.method, command]))
 const children = new Map<string, Set<string>>()
@@ -52,6 +56,8 @@ describe('CLI help navigation', () => {
     }
     for (const [parent, paths] of children) {
       const help = agentMuxCommandHelp(parent)!
+      const full = agentMuxCommandHelp(parent, 'full')!
+      expect(help).toContain('amux --help --full ' + parent.replaceAll('.', ' '))
       const index = help.split('\n\nSubcommands:\n')[1]?.split('\n\n')[0]
       expect(index, parent).toBeTruthy()
       const rows = index!.split(/\n(?=  amux )/u)
@@ -59,9 +65,100 @@ describe('CLI help navigation', () => {
       for (const [i, path] of [...paths].entries()) {
         const row = rows[i]!
         const [usage, summary] = row.split('\n')
-        expect((usage + ' ').startsWith('  amux ' + path.replaceAll('.', ' ') + ' '), path).toBe(true)
+        expect(usage, path).toBe('  amux ' + path.replaceAll('.', ' '))
+        const args = commands.get(path)?.usage
+        expect(full, path).toContain(usage + (args ? ' ' + args : '') + '\n' + summary)
         expect(summary?.trim(), path).toBe(commands.get(path)?.summary ?? '[group] ' + CLI_GROUP_SUMMARIES[path])
         expect(row.split('\n'), path).toHaveLength(2)
+      }
+    }
+  })
+
+  it('derives one serializable directory for all modules, groups, commands and mixed paths', () => {
+    const catalog = agentMuxCliHelpCatalog()
+    const expected = new Set([...commands.keys(), ...children.keys()])
+    const modules = new Map(agentMuxCliModuleCatalog().map(entry => [entry.root, entry.summary]))
+    expect(catalog.length).toBeGreaterThan(commands.size)
+    expect(catalog).toHaveLength(expected.size)
+    expect(new Set(catalog.map(entry => entry.path))).toEqual(expected)
+    expect(JSON.parse(JSON.stringify(catalog))).toEqual(catalog)
+    expect(catalog.some(entry => entry.options?.length)).toBe(true)
+    expect(catalog.find(entry => entry.path === 'storage.restore.inspect')?.options).toBeUndefined()
+    expect(agentMuxCliHelpDetails('constructor')).toBeUndefined()
+    expect(agentMuxCliHelpDetails('agent.__proto__')).toBeUndefined()
+    expect(agentMuxCliHelpDetails('storage.restore')).toBeUndefined()
+    for (const entry of catalog) {
+      const { path } = entry
+      const command = commands.get(path)
+      const visible = command?.usage.split(/[^a-zA-Z0-9-]/u) ?? []
+      const options = Object.keys(command?.flags ?? {}).filter(name => !visible.includes(name))
+      const owner = /^space\.mote\.(group|direct)(\.|$)/u.test(path) ? 'mote' : path.split('.')[0]
+      expect(entry, path).toEqual({
+        path, kind: command ? 'command' : 'group', module: owner,
+        summary: command?.summary ?? modules.get(path) ?? CLI_GROUP_SUMMARIES[path],
+        ...(command?.usage ? { usage: command.usage } : {}),
+        ...(options.length ? { options } : {}),
+        children: [...children.get(path) ?? []]
+      })
+      const brief = agentMuxCommandHelp(path)!
+      expect(brief, path).toContain(entry.summary)
+      expect(brief, path).toContain('amux ' + entry.module + ' --skill')
+      const details = agentMuxCliHelpDetails(path)
+      if (command?.details) expect(details, path).toContain(command.details)
+      for (const option of options) expect(details, path).toContain(option)
+      if (details) {
+        expect(brief, path).toContain(details)
+        expect(details, path).not.toContain('Subcommands:\n')
+        expect(details, path).not.toContain('Usage: amux ' + path.replaceAll('.', ' '))
+      }
+    }
+  })
+
+  it('offers the same directory and both pages to a Node client via the shipped package export', async () => {
+    const probe = new ObjectCliProbe()
+    await probe.start()
+    try {
+      const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+        import { agentMuxCliHelpCatalog, agentMuxCliHelpDetails, agentMuxCommandHelp } from '@agentmux/core/cli-help'
+        const path = 'storage.restore.inspect'
+        console.log(JSON.stringify({ catalog: agentMuxCliHelpCatalog(), details: agentMuxCliHelpDetails(path),
+          brief: agentMuxCommandHelp(path), full: agentMuxCommandHelp(path, 'full') }))
+      `], { cwd: resolve(import.meta.dirname, '..'), maxBuffer: 4 * 1024 * 1024,
+        env: objectCliEnvironment(probe.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + probe.socketPath }) })
+      const result = JSON.parse(stdout)
+      expect(result.catalog).toEqual(agentMuxCliHelpCatalog())
+      expect(result.details).toBe(agentMuxCliHelpDetails('storage.restore.inspect'))
+      for (const mode of ['brief', 'full'] as const) {
+        const args = mode === 'full' ? ['--help', '--full'] : ['--help']
+        const cli = await probe.run(['--endpoint', 'unix:' + probe.socketPath, ...args, 'storage', 'restore', 'inspect'])
+        expect(cli.code, cli.stderr).toBe(0)
+        expect(cli.stdout.trimEnd()).toBe(result[mode])
+        expect(result[mode]).toContain('amux storage restore inspect --operation ID')
+        expect(result[mode]).not.toContain('--operation-id')
+      }
+      expect(probe.requests).toEqual([])
+    } finally { await probe.stop() }
+  }, 30_000)
+
+  it('keeps usage and all registered flags without repeating syntax or global guidance on brief pages', () => {
+    expect(AGENTMUX_CLI_HELP).toContain('RPC ids correlate transport')
+    for (const { method, usage, flags } of commands.values()) {
+      const brief = agentMuxCommandHelp(method)!
+      const full = agentMuxCommandHelp(method, 'full')!
+      expect(brief, method).not.toContain('RPC ids correlate transport')
+      if (usage) expect(brief, method).toContain(usage)
+      const registered = brief.split('\n').find(line => line.startsWith('Registered options:')) ?? ''
+      for (const flag of Object.keys(flags ?? {})) {
+        expect(brief, method).toContain(flag)
+        expect(full, method).toContain(flag)
+        if (usage.split(/[^a-zA-Z0-9-]/u).includes(flag)) expect(registered.split(' '), method).not.toContain(flag)
+      }
+    }
+    for (const mode of ['brief', 'full'] as const) {
+      for (const path of ['storage.restore.inspect', 'storage.restore.apply']) {
+        const help = agentMuxCommandHelp(path, mode)!
+        expect(help).toContain('--operation ID')
+        expect(help).not.toContain('--operation-id')
       }
     }
   })

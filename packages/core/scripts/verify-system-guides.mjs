@@ -76,11 +76,11 @@ async function transpileCore(destination, sourceCore = core) {
 
 async function capture(directory) {
   const load = file => import(pathToFileURL(join(directory, file + '.js')).href)
-  const [modules, help, commands, outbound, messaging, goal, patrol, pmo, shared, browser, resource, note] =
+  const [modules, help, commands, outbound, messaging, goal, patrol, pmo, shared, browser, resource, note, client] =
     await Promise.all(['agentmux-cli-module-skills', 'agentmux-cli-help', 'agentmux-cli-commands',
       'agent-outbound-message', 'agent-messaging-guidance', 'goal-role-guidance', 'goal-patrol',
       'agentmux-pmo-playbook', 'agentmux-cli-shared-guides', 'agentmux-cli-browser-guide',
-      'agentmux-cli-resource-guide', 'agentmux-cli-note-guide'].map(load))
+      'agentmux-cli-resource-guide', 'agentmux-cli-note-guide', 'cli-help'].map(load))
   const strings = module => Object.fromEntries(Object.entries(module).filter(([, value]) => typeof value === 'string'))
   const catalog = modules.agentMuxCliModuleCatalog()
   assert(catalog.length > 1, 'Module coverage cannot be empty')
@@ -99,6 +99,8 @@ async function capture(directory) {
       sourceMessageId: 'baseline-source-message', threadId: 'baseline-thread' } }
   return {
     catalog, base: modules.agentMuxBaseSkill(), cliHelp: help.AGENTMUX_CLI_HELP,
+    helpCatalog: client.agentMuxCliHelpCatalog(), manualPaths: Object.keys(help.CLI_MANUALS),
+    details: Object.fromEntries(paths.map(path => [path, client.agentMuxCliHelpDetails(path)])),
     modules: Object.fromEntries(catalog.map(x => [x.root, modules.agentMuxModuleSkill(x.root)])),
     commandMetadata: commands.AGENTMUX_CLI_COMMANDS.map(({ method, rpcMethod, usage, summary, details, fullDetails,
       flags, positionalData, stream, local, documentOutput }) => ({ method, rpcMethod, usage, summary,
@@ -283,8 +285,11 @@ async function packageProof(root, expected) {
     await read(['--skill'], expected.base)
     await read(['--help'], expected.cliHelp)
     for (const module of expected.catalog) await read([module.root, '--skill'], expected.modules[module.root])
-    const extended = Object.keys(expected.fullHelp).filter(path => expected.fullHelp[path] !== expected.commandHelp[path])
-    assert(extended.length > 0, 'Extended help coverage cannot be empty')
+    // capture() already compared every page with the installed package. Exercise
+    // every distinct manual and extended registration through the executable too.
+    assert(expected.manualPaths.length > 0, 'Extended help coverage cannot be empty')
+    const extended = new Set([...expected.manualPaths, 'storage.restore',
+      ...expected.commandMetadata.filter(command => command.fullDetails).map(command => command.method)])
     for (const path of new Set([...extended, 'agent.open', 'agent.native', 'browser.run', 'browser.task', 'browser.targets',
       'goal.create', 'system.endpoint', 'notebook', 'settings', 'toolkit', 'git', 'device'])) {
       assert(expected.commandHelp[path], `Missing command help for ${path}`)
@@ -561,7 +566,24 @@ async function mutationProof(root, original) {
         text.includes('typed Browser binding'),
         'An unspecified Browser request must be resolved from task context and structured identity') }
   ]
-  for (const item of [...startupCases, ...browserCases]) {
+  const navigationCases = [
+    { label: 'brief-directory-expands-arguments', file: 'src/agentmux-cli-help.ts',
+      before: "syntax(child, mode === 'full')", after: 'syntax(child, true)',
+      read: output => output.commandHelp['storage.restore'], cli: ['storage', 'restore', '--help'],
+      verify: text => assert.match(text, /^  amux storage restore inspect$/mu) },
+    { label: 'unrelated-operation-option', file: 'guides/shared/command-safety.md',
+      before: 'Keep the original business action ID separate from the RPC id.',
+      after: 'Use --operation-id to identify the original business action.',
+      read: output => output.fullHelp['storage.restore.inspect'], cli: ['--help', '--full', 'storage', 'restore', 'inspect'],
+      verify: text => assert(text.includes('inspect --operation ID') && !text.includes('--operation-id'),
+        'The recovery receipt selector is --operation, including in full help') },
+    { label: 'client-group-loses-first-child', file: 'src/agentmux-cli-help.ts',
+      before: 'children: Object.freeze(descendants)', after: 'children: Object.freeze(descendants.slice(1))',
+      read: output => JSON.stringify(output.helpCatalog.find(entry => entry.path === 'storage.restore').children),
+      verify: text => assert.deepEqual(JSON.parse(text), original.commandMetadata
+        .filter(command => command.method.startsWith('storage.restore.')).map(command => command.method)) }
+  ]
+  for (const item of [...startupCases, ...browserCases, ...navigationCases]) {
     item.verify(item.read(original))
     const destination = await fixture(item.label), path = join(destination, item.file)
     await writeFile(path, replaceOnce(await readFile(path, 'utf8'), item.before, item.after))
@@ -582,7 +604,7 @@ async function mutationProof(root, original) {
     cases.push({ label: item.label, killed: true, kind: 'source-semantic-output',
       cliExecuted: !!item.cli, sourceSha256: await sourceDigest(destination) })
   }
-  assert.equal(cases.length, guardCases.length + consumerCases.length + checkedCases.length + startupCases.length + browserCases.length + 1)
+  assert.equal(cases.length, guardCases.length + consumerCases.length + checkedCases.length + startupCases.length + browserCases.length + navigationCases.length + 1)
   return { passed: true, count: cases.length, cases }
 }
 
@@ -610,9 +632,11 @@ async function verifyToolkitHelp(directory, root) {
   const reads = [
     [['toolkit', '--help'], text => {
       assert.match(text, /amux --help toolkit ACTION/u)
-      assert.match(text, /amux toolkit watch <id>/u)
+      assert.match(text, /^  amux toolkit watch$/mu)
+      assert.match(text, /amux --help --full toolkit/u)
       assert.doesNotMatch(text, /cancelPendingLaunch|agentmux\.toolkit\.result\.v1|diagnostics\.captureEnabled/u)
     }],
+    [['--help', '--full', 'toolkit'], text => assert.match(text, /amux toolkit watch <id>/u)],
     [['toolkit', '--skill'], text => {
       for (const command of ['toolkit inspect performance', 'system metrics get', 'settings inspect toolkit.performance'])
         assert(text.includes(command), `Toolkit skill must route ${command}`)

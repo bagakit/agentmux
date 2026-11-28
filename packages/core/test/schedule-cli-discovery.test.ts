@@ -17,14 +17,17 @@ const commands = AGENTMUX_CLI_COMMANDS.filter(command => command.method.startsWi
 describe('compiled schedule discovery and invocation', () => {
   it('prints one usable syntax with parser-accurate inputs in every discovery surface', async () => {
     expect(commands).toHaveLength(14)
-    const [catalog, surface] = await Promise.all([run(['--help']), run(['schedule', '--help'])])
+    const [catalog, brief, surface] = await Promise.all([run(['--help']), run(['schedule', '--help']), run(['--help', '--full', 'schedule'])])
+    expect(brief.code, brief.stderr).toBe(0)
+    expect(brief.stdout).toContain('amux --help --full schedule')
+    expect(brief.stdout).toContain('amux schedule result')
     expect(catalog.code, catalog.stderr).toBe(0)
     expect(catalog.stdout.split('\n').map(line => line.trim())).toContain('amux schedule')
     expect(surface.code, surface.stderr).toBe(0)
     expect(surface.stdout.split('\n').map(line => line.trim())).toContain('amux schedule result')
-    const resultSurface = await run(['schedule', 'result', '--help'])
+    const resultSurface = await run(['--help', '--full', 'schedule', 'result'])
     expect(resultSurface.code, resultSurface.stderr).toBe(0)
-    const occurrence = await run(['schedule', 'occurrence', '--help'])
+    const occurrence = await run(['--help', '--full', 'schedule', 'occurrence'])
     expect(occurrence.code, occurrence.stderr).toBe(0)
     for (const command of commands) {
       let acceptsEmpty = false

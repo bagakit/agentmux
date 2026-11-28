@@ -148,8 +148,10 @@ it('compiled help, command help and skill share exact service-relative remote se
     expect(reply.stdout).not.toMatch(/\bfarm\b/i)
     return reply.stdout
   }
-  for (const args of [['--help'], ['--help', 'agent', 'context'], ['agent', '--help']]) {
-    expect(await read(...args)).toContain('amux system endpoint --help')
+  expect(await read('--help')).toContain('amux system endpoint --help')
+  for (const path of [['agent', 'context'], ['agent']]) {
+    expect(await read(...path, '--help')).toContain('amux --help --full ' + path.join(' '))
+    expect(await read('--help', '--full', ...path)).toContain('amux system endpoint --help')
   }
   const endpoint = await read('system', 'endpoint', '--help')
   expect(endpoint).toContain('Usage: amux system endpoint [--stdio | --inspect]')

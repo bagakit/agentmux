@@ -22,7 +22,10 @@ it('distinguishes actions in the live command index, including restore effects a
     expect(summaries.get(key), method).toBeUndefined()
     summaries.set(key, method)
   }
-  const restore = agentMuxCommandHelp('storage.restore')!.replace(/\s+/gu, ' ')
+  const brief = agentMuxCommandHelp('storage.restore')!.replace(/\s+/gu, ' ')
+  expect(brief).toMatch(/restore apply Apply the preflighted/iu)
+  expect(brief).toMatch(/restore inspect Read [^.]+without applying/iu)
+  const restore = agentMuxCommandHelp('storage.restore', 'full')!.replace(/\s+/gu, ' ')
   expect(restore).toMatch(/restore apply --operation ID Apply the preflighted/iu)
   expect(restore).toMatch(/restore inspect --operation ID Read [^.]+without applying/iu)
   expect(help('connection.application.access.inspect')).not.toContain('expectedConnectionRevision')
@@ -154,9 +157,13 @@ it('advertises update-only Profile flags only on the actions that can parse them
   for (const [asset, flag] of [['proxy', '--proxy'], ['view', '--view']] as const) {
     const create = 'browser.profile.' + asset + '.create'
     const update = 'browser.profile.' + asset + '.update'
-    expect(help(create)).not.toContain(flag + ' VALUE')
-    expect(help(update)).toContain(flag + ' VALUE')
-    expect(help(update)).not.toContain('--operation-id VALUE')
+    const syntax = (path: string) => help(path).split('\n').filter(line =>
+      line.startsWith('Usage:') || line.startsWith('Registered options:')).join(' ')
+    expect(syntax(create)).not.toContain(flag + ' ')
+    expect(syntax(update)).toContain(flag + ' ')
+    expect(agentMuxCommandHelp(create, 'full')).not.toContain(flag + ' VALUE')
+    expect(agentMuxCommandHelp(update, 'full')).toContain(flag + ' VALUE')
+    expect(agentMuxCommandHelp(update, 'full')).not.toContain('--operation-id VALUE')
     await expect(parseAgentMuxCliInvocation([...create.split('.'), flag, 'old'])).rejects.toThrow(/Unsupported option/)
   }
   expect(help('browser.profile.proxy.create')).not.toContain('--expected-revision')

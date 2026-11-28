@@ -133,7 +133,10 @@ describe('compiled object-first CLI help and discovery', () => {
   })
 
   it('keeps wire and business identities, partial writes, caret and manual boundaries explicit', async () => {
-    const result = await run(['--help', 'agent', 'send'])
+    const brief = await run(['--help', 'agent', 'send'])
+    expect(brief.stdout).toContain('amux --help --full agent send')
+    expect(brief.stdout).not.toContain('RPC ids correlate transport')
+    const result = await run(['--help', '--full', 'agent', 'send'])
     expect(result.stdout).toContain('RPC ids correlate transport')
     expect(result.stdout).toContain('original business action')
     expect(result.stdout).toContain('unknown results')
