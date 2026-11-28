@@ -21,6 +21,7 @@ export type CrashKind =
   | 'child-process-gone'
   | 'startup-failure'
   | 'workbench-startup-failure'
+  | 'quit-save-failure'
   | 'quit-disposal-failure'
 
 /**
@@ -58,6 +59,7 @@ export type CrashEventInput =
       pid: number
     }
   | { kind: 'quit-disposal-failure'; error: unknown; appVersion: string; pid: number }
+  | { kind: 'quit-save-failure'; phase: 'renderer-save' | 'window-save'; error: unknown; appVersion: string; pid: number }
   | { kind: 'workbench-startup-failure'; event: string; error: WorkbenchStartupError;
       phase: 'preload' | 'document' | 'renderer-bootstrap'; attemptId: string; startupAttemptId: string;
       appVersion: string; pid: number; rendererPid: number | null; packageIdentity: DesktopPackageIdentity | null }
@@ -176,6 +178,13 @@ export function crashRecordFrom(input: CrashEventInput, nowMs: number): CrashRec
       return {
         ...buildRecord(at, input.kind, `quit dispose-owners: ${messageOf(input.error)}`, stackOf(input.error)),
         phase: 'dispose-owners',
+        appVersion: input.appVersion,
+        pid: input.pid
+      }
+    case 'quit-save-failure':
+      return {
+        ...buildRecord(at, input.kind, `quit ${input.phase}: ${messageOf(input.error)}`),
+        phase: input.phase,
         appVersion: input.appVersion,
         pid: input.pid
       }

@@ -21,6 +21,7 @@
     "mesh-connection-graph": "apps/desktop/test/mesh-topology.test.tsx",
     "mesh-settings-recovery": "apps/desktop/test/mesh-settings-persistence.test.tsx",
     "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx",
+    "normal-install-quit": "apps/desktop/test/package-install-semantic-quit.test.ts",
     "workbench-reading-cost": "apps/desktop/scripts/verify-terminal-retained-cost.mjs",
     "conversation-tail-intent": "apps/desktop/test/conversation-read-failure-presentation.test.tsx",
     "conversation-opening-context": "apps/desktop/test/conversation-coverage-batch.test.tsx",
@@ -83,6 +84,7 @@
       "conversation-find-history"
     ],
     "fluency": [
+      "normal-install-quit",
       "conversation-frames",
       "attachment-receipt-gallery",
       "terminal-input-response",
@@ -131,5 +133,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "b8b629846d9cb6ee3c8d8e72668b7c945f78655fc0ce7e75e093d3c6dcf6d150"
+  "revision": "48913ef81d234946a99410d7f902d1057e8e000ca53752940deb0ba4d5f808ad"
 }

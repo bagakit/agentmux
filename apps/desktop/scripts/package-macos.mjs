@@ -649,23 +649,26 @@ async function verifyDmg(dmgPath, temporaryRoot, source, signedWorkspaceMoveHelp
   }
 }
 
-/**
- * 让已装路径上正在跑的实例退出，并回报它是否存在过。
- *
- * 先 `osascript … quit` 走 Cmd+Q 那条路：桌面端在退出时 flush 布局状态（见 registerUnloadFlush），
- * 直接 SIGKILL 会丢掉用户当前的 Tab/Region 布局。请求退出后等 GUI 进程真的消失；超时停止安装，
- * 不升级到信号。确证的 semantic Host 随后交给自己的 namespace shutdown，不冒充 GUI。
- *
- * `osascript` 失败**不是**错误：app 没在跑、没注册到 LaunchServices、AppleScript 被策略拦，都会让它
- * 非零退出，而这些情况下"让它退出"这个目标本来就已经达成或无从达成。判据是**进程还在不在**，不是
- * 那条命令的退出码。
- *
- * 只对**服务着这份包**的进程（主进程 + renderer/GPU/utility helper）设判据。脱钩的 crash-reporter
- * helper（app 退出后被 launchd 收养，PPID 1，不 flush 任何状态、也无法服务 UI）会被跳过——但会打印
- * 出来，因为一个残留的它曾经让每一次后续安装都卡住（prior observation 实测 pid 1033）。跳过而不是杀掉：安装
- * 路径不发信号是这里的既定承诺（见 package-install-restart.test.ts），交给 OS 回收更安全。
- */
-async function quitInstalledApplication(appPath, originalOwners = [], semanticHost = null) {
+// AppKit sends an ordinary Quit to this exact running application. Its Boolean
+// acknowledges the request; the Desktop save and OS exit still have to finish.
+const requestMacApplicationQuit = `
+ObjC.import('AppKit');
+function run(argv) {
+  var target = JSON.parse(argv[0]);
+  var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(target.pid);
+  if (app.isNil() || app.terminated) return 'not-running';
+  if (Number(app.processIdentifier) !== target.pid ||
+      ObjC.unwrap(app.bundleIdentifier) !== target.bundleId ||
+      app.bundleURL.isNil() || ObjC.unwrap(app.bundleURL.URLByResolvingSymlinksInPath.path) !== target.bundlePath ||
+      app.executableURL.isNil() || ObjC.unwrap(app.executableURL.URLByResolvingSymlinksInPath.path) !== target.executable ||
+      app.launchDate.isNil() || Math.floor(Number(app.launchDate.timeIntervalSince1970)) !== target.launchSecond)
+    return 'identity-mismatch';
+  return app.terminate ? 'requested' : 'declined';
+}
+`
+
+/** Keep the original process fence until the GUI and its serving helpers actually exit. */
+async function quitInstalledApplication(appPath, originalOwners, semanticHost, originalMainPid) {
   const { inspectSemanticHostForInstall } = await import('./package-semantic-host.mjs')
   if (semanticHost) assert(semanticHost.currentApp === appPath, 'The prepared Semantic Host belongs to another application; its processes are retained.')
   const semanticOwner = semanticHost ? (await inspectSemanticHostForInstall(semanticHost)).row : null
@@ -679,10 +682,24 @@ async function quitInstalledApplication(appPath, originalOwners = [], semanticHo
     process.stdout.write(`ignored_detached_crash_reporter=${crashReporter.join(',')} (orphaned Electron crash handler; serves no bundle, left for the OS to reap)\n`)
   }
   if (running.length === 0) return { wasRunning: false, pids: [], admissions: previousOwners }
-  const bundleId = await plistValue(join(appPath, 'Contents/Info.plist'), 'CFBundleIdentifier')
-  assert(/^[a-zA-Z0-9.-]+$/.test(bundleId), 'Application bundle identity is invalid; no quit was requested.')
-  await run('osascript', ['-e', `quit app id "${bundleId}"`], { capture: true, timeoutMs: 15_000 })
-    .catch(() => undefined)
+  const originalMain = originalOwners.find(owner => owner.pid === originalMainPid)
+  const currentMain = scope.ownershipObservation.admissions.get(originalMainPid)
+  const launchSecond = Math.floor(Date.parse(originalMain?.birth ?? '') / 1000)
+  const request = { pid: originalMainPid, status: 'identity-unconfirmed' }
+  if (originalMain && currentMain?.uid === process.getuid() && currentMain.uid === originalMain.uid &&
+      currentMain.birth === originalMain.birth && currentMain.confirmedGui?.source === 'bound-gui' &&
+      Number.isSafeInteger(launchSecond)) {
+    const bundlePath = await realpath(appPath)
+    const bundleId = await plistValue(join(bundlePath, 'Contents/Info.plist'), 'CFBundleIdentifier')
+    assert(/^[a-zA-Z0-9.-]+$/.test(bundleId), 'Application bundle identity is invalid; no quit was requested.')
+    try {
+      const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', requestMacApplicationQuit,
+        JSON.stringify({ pid: originalMainPid, bundleId, bundlePath, executable: scope.ownershipObservation.executable, launchSecond })],
+      { capture: true, timeoutMs: 5_000 })
+      const status = stdout.trim()
+      request.status = ['requested', 'declined', 'not-running', 'identity-mismatch'].includes(status) ? status : 'request-unconfirmed'
+    } catch { request.status = 'request-unconfirmed' }
+  }
   const remaining = await waitForProcessExit(async () => {
     const current = await scopedProcesses(appPath, previousOwners, independentOwners)
     lastScope = current
@@ -690,9 +707,9 @@ async function quitInstalledApplication(appPath, originalOwners = [], semanticHo
     return current.serving
   }, 20_000)
   if (remaining.length > 0) throw Object.assign(new Error(
-    `Application has not exited gracefully (pids ${remaining.join(', ')}). Installation stopped; no processes were force-killed. Finish or save current work before retrying.`),
-  { ownershipDiagnostic: applicationQuitOwnershipDiagnostic({ ...lastScope, serving: remaining }, originalOwners) })
-  return { wasRunning: true, pids: running, admissions: previousOwners }
+    `Application has not exited gracefully (pids ${remaining.join(', ')}). Quit request: ${request.status}. Installation stopped. Check the original workbench before retrying.`),
+  { applicationQuitRequest: request, ownershipDiagnostic: applicationQuitOwnershipDiagnostic({ ...lastScope, serving: remaining }, originalOwners) })
+  return { wasRunning: true, pids: running, admissions: previousOwners, request }
 }
 
 /**
@@ -1061,7 +1078,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       // 换目录之前先请旧实例退出。放在 ditto/codesign 之后，是为了让候选包先被证明可用——候选不合格时
       // 不该白关掉用户正在用的窗口。
       const quitOutcome = previouslyInstalled && running.length > 0
-        ? await quit(destination, previousScope.admissions, semanticHost)
+        ? await quit(destination, previousScope.admissions, semanticHost, before?.main.pid)
         : { wasRunning: false, pids: [], admissions: previousScope.admissions }
 
       async function preCutoverFailure(error, stage, restoreDirectory) {
@@ -1172,6 +1189,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       if (runtimeReviewPath) process.stdout.write(`runtime_review=${runtimeReviewPath}\n`)
       if (previousInstall) process.stdout.write(`previous_install_trashed=${previousInstall}\n`)
       process.stdout.write(`quit_previous_instance=${quitOutcome.wasRunning ? quitOutcome.pids.join(',') : 'not_running'}\n`)
+      if (quitOutcome.request) process.stdout.write(`quit_previous_request=${JSON.stringify(quitOutcome.request)}\n`)
       let relaunched, observed, terminalRebindings, workbenchContinuity, launchBaseline
       const coldReplacement = coldPlan || runtimeChanged && !runtimeUpgrade && !uiRuntime
       let coldStateMayAcceptWork = false
@@ -1256,6 +1274,10 @@ export async function installApplication(appPath, { intent = installIntent, home
         terminalRebindings, ...(workbenchContinuity ? { workbenchContinuity } : {}) }, native }
     } catch (error) {
       if (!error.transaction) error.transaction = { intent, ui: { status: 'unknown', error: error.message }, native }
+      if (error.applicationQuitRequest) {
+        error.transaction.ui.failedStage = 'application-quit'
+        error.transaction.ui.quitRequest = error.applicationQuitRequest
+      }
       if (error.ownershipDiagnostic) error.transaction.ui.ownership = error.ownershipDiagnostic
       if (error.uiContinuity) error.transaction.ui.continuity = error.uiContinuity
       throw error

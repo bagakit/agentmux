@@ -92,8 +92,14 @@ export async function prepareWindowWorkbench(window: BrowserWindow, intent: 'rel
   const rendererGone = new Promise<void>((resolve) => { onGone = resolve })
   contents.once('render-process-gone', onGone)
   try {
+    // Electron's executeJavaScript rejection can omit the original Renderer error.
+    // Return its message as a value; Main still treats it as a failed checkpoint.
+    const checkpoint = `Promise.resolve().then(() => window.agentmuxPrepareRendererUpdate(${JSON.stringify(intent)}))
+      .then(() => null, error => String(error?.message ?? error).slice(0, 2048))`
     await Promise.race([
-      contents.executeJavaScript(`window.agentmuxPrepareRendererUpdate(${JSON.stringify(intent)})`).catch((error: unknown) => {
+      contents.executeJavaScript(checkpoint).then((failure: string | null) => {
+        if (failure !== null) throw new Error(failure || 'The workbench save failed.')
+      }).catch((error: unknown) => {
         if (contents.isDestroyed() || contents.isCrashed()) return
         throw error
       }),

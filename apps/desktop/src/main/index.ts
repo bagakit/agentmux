@@ -30,6 +30,7 @@ import { desktopAgentSessionStorePath } from './agent-session-store-path.js'
 import { offerSessionDatabaseMigration } from './session-database-migration-prompt.js'
 import { CrashLog } from './crash-log.js'
 import { crashReporterOptions, registerCrashCapture } from './crash-capture-wiring.js'
+import { crashRecordFrom } from './crash-capture.js'
 import { registerWorkbenchStartupCapture } from './workbench-startup-capture.js'
 import { ConfigStore } from './config-store.js'
 import { registerIpc } from './ipc.js'
@@ -590,10 +591,19 @@ function startPrimaryInstance(): void {
 
   const prepareQuit = singleFlight(async () => {
     const window = workbenchWindow
+    let phase: 'renderer-save' | 'window-save' = 'renderer-save'
     try {
       if (window) await prepareWindowWorkbenchForQuit(window)
+      phase = 'window-save'
       await workbenchWindows?.prepareQuit()
-    } catch (error) { quitRequested = false; if (window) reportWorkbenchQuitFailure(window, error); return }
+    } catch (error) {
+      quitRequested = false
+      try {
+        crashLog.appendSync(crashRecordFrom({ kind: 'quit-save-failure', phase, error, appVersion: app.getVersion(), pid: process.pid }, Date.now()))
+      } catch { /* The live workbench still reports the original save failure. */ }
+      if (window) reportWorkbenchQuitFailure(window, error)
+      return
+    }
     try { await disposeOwners() }
     catch (error) {
       reportQuitDisposalFailure(error, {
