@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { runInNewContext } from 'node:vm'
-import { visiblePassage } from './directional-reading.mjs'
+import { continueReading, visiblePassage } from './directional-reading.mjs'
+import { directionImages } from './scene.mjs'
 import { adjacentOriginalReply, directionEdge, directionalPageReceipt, withDirectionWitness } from './directional-input.mjs'
 
 const expected = { hostId: 'local', agentSessionId: 'original-session', id: 'original-view', revision: 2, readIndex: 0,
@@ -98,6 +99,53 @@ test('the trusted wheel may reach the Renderer after CDP acknowledges the dispat
   assert.equal(gesture, event)
   assert.deepEqual(witness, { near: true, top: 7306 })
   assert.equal(listening, false)
+})
+
+test('the original tail and the retained next page both reach the upper edge through trusted wheels only', async () => {
+  const height = 782, events = []
+  let top = 4900, trusted = true
+  const feed = {
+    get scrollTop() { return top },
+    set scrollTop(value) { assert.fail('A gesture cannot position the viewport at ' + value) },
+    clientHeight: height,
+    getBoundingClientRect: () => ({ top: 30, left: 0, height, width: 800 }),
+    querySelector: selector => selector === '[data-conversation-reading-tail]'
+      ? { getBoundingClientRect: () => ({ top: 30 + 4900 + height - top }) } : null
+  }
+  const context = { document: { querySelector: () => feed }, performance: { now: () => events.length },
+    CSS: { escape: value => value }, readingProof: { nativeReadingWitness: () => null, events },
+    requestAnimationFrame: callback => callback() }
+  const read = code => runInNewContext(code, context)
+  const ready = code => {
+    const event = read(code)
+    assert.ok(event, 'Missing trusted wheel')
+    return event
+  }
+  const native = (method, { type, deltaY }) => {
+    assert.equal(method, 'Input.dispatchMouseEvent')
+    assert.equal(type, 'mouseWheel')
+    assert.ok(deltaY < 0 && -deltaY <= height)
+    events.push({ type: 'wheel', top, at: events.length, detail: { trusted, deltaY } })
+    top = Math.max(0, top + deltaY)
+  }
+  const approach = () => continueReading({ read, ready, native }, 'dense-answer-96', [], 'older', 'older-edge')
+  for (const distance of [4900, 3150]) {
+    top = distance
+    const result = await approach()
+    assert.equal(result.prepared.top, distance)
+    assert.ok(result.wheels.length > 2)
+    assert.equal(result.wheels.reduce((offset, wheel) => offset + wheel.deltaY, distance), result.top)
+    assert.ok(result.top > 127 && result.top <= 240)
+  }
+  top = 3000
+  trusted = false
+  await assert.rejects(approach, /Missing trusted wheel/)
+})
+
+test('every direction trial fingerprints both the physical return and the later append in the seed phase', () => {
+  assert.deepEqual(directionImages('seed'), ['current', 'original-readable', 'narrow',
+    'keyboard-earlier', 'touch-earlier', 'bounded-return', 'followed'])
+  assert.deepEqual(directionImages('restore'), ['current', 'original-readable', 'narrow'])
 })
 
 test('a prepared answer must expose an original text fragment inside the unobstructed reading viewport', () => {
