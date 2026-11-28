@@ -128,7 +128,9 @@
     "runtime-version-reads": "apps/desktop/test/startup-native-alignment.test.ts",
     "browser-tools-panel": "apps/desktop/test/browser-tools-density.test.tsx",
     "browser-profile-recovery": "apps/desktop/test/browser-profiles-settings.test.tsx",
-    "managed-session-recovery": "apps/desktop/scripts/verify-session-continuity-product.mjs"
+    "managed-session-recovery": "apps/desktop/scripts/verify-session-continuity-product.mjs",
+    "recall-version-history": "apps/desktop/test/note-version-history.test.tsx",
+    "recall-version-excerpts": "apps/desktop/test/note-version-summary.test.ts"
   },
   "coverage": {
     "performance": [
@@ -187,7 +189,9 @@
       "completion-lookup",
       "spatial-directory-subscription",
       "keyboard-load-overlap",
-      "runtime-version-reads"
+      "runtime-version-reads",
+      "recall-version-history",
+      "recall-version-excerpts"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -283,7 +287,8 @@
       "completion-lookup",
       "spatial-directory-subscription",
       "keyboard-load-overlap",
-      "managed-session-recovery"
+      "managed-session-recovery",
+      "recall-version-history"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -298,5 +303,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "3ef526bf498d38f16cce81ed7b6ce09ed0f6a30d3d78fb34dc75a9621c19c74c"
+  "revision": "4843479fb1dc6a2a69d5eabd5ebaec8140a6084f9ca52ce38f5c00c0f7ae7e05"
 }
