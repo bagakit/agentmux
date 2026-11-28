@@ -54,6 +54,15 @@ export function createRunServiceProjection() {
     }
   }
   return {
+    /** A proven single-row edit keeps membership only when the exact service target survives. */
+    observeReplacement(previous: RunServiceSession, session: RunServiceSession): boolean {
+      if (session.hostId !== session.control.hostId || previous.hostId !== session.hostId) return false
+      if (previous.control === session.control && previous.nativeService === session.nativeService) return true
+      const key = targetKey(session)
+      if (targetKey(previous) !== key) return false
+      update(key, session.nativeService ?? null)
+      return true
+    },
     observeSnapshot(session: RunServiceSession): void {
       if (session.hostId !== session.control.hostId) return
       const key = targetKey(session)

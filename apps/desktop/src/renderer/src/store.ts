@@ -208,7 +208,7 @@ import { observeAgentInputOccupation } from './lib/continuous-progress-input'
 import type { DesktopWorkbenchObservation } from '../../shared/client-observation'
 import type { MoteContextOperations } from '../../shared/mote-context-observation'
 import { observeMoteContextOperation } from './lib/mote-context-observation'
-import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex, replaceSessionPresentation } from './lib/session-presentation'
+import { sessionPresentationById, uniqueSessionPresentation, agentSessionPresentationIndex, replaceSessionPresentation, sessionPresentationReplacementPosition } from './lib/session-presentation'
 import { SessionTimelineGaps } from './lib/session-timeline-gaps'
 import { observeFocusHistoryIdentity } from './lib/focus-history-identity'
 import { clampFocusTimelineHeight, FOCUS_TIMELINE_HEIGHT_DEFAULT } from './lib/focus-timeline-height'
@@ -17151,13 +17151,23 @@ useAppStore.subscribe((state, previous) => {
 /** The same membership lifecycle is used by initialize and isolated real-consumer fixtures. */
 export function initializeRunServiceProjection(): () => void {
   runServiceProjection.reconcile(useAppStore.getState().sessions)
+  const replay = (pending: PendingAgentLaunch) => {
+    for (const event of pending.events) if (event.event.type === 'run-service') runServiceProjection.apply(event)
+  }
   const dispose = useAppStore.subscribe((state, previous) => {
     if (state.sessions === previous.sessions) return
-    runServiceProjection.reconcile(state.sessions)
-    // A launch receipt admits the exact Run before its existing pre-receipt events are read.
-    for (const pending of Object.values(previous.pendingAgentLaunches)) {
-      for (const event of pending.events) if (event.event.type === 'run-service') runServiceProjection.apply(event)
+    const position = sessionPresentationReplacementPosition(previous.sessions, state.sessions)
+    if (position !== undefined) {
+      const session = state.sessions[position]!
+      if (runServiceProjection.observeReplacement(previous.sessions[position]!, session)) {
+        if (session.kind === 'agent' && Object.hasOwn(previous.pendingAgentLaunches, session.control.agentSessionId))
+          replay(previous.pendingAgentLaunches[session.control.agentSessionId]!)
+        return
+      }
     }
+    // A launch receipt admits the exact Run before its existing pre-receipt events are read.
+    runServiceProjection.reconcile(state.sessions)
+    for (const pending of Object.values(previous.pendingAgentLaunches)) replay(pending)
   })
   return () => { dispose(); runServiceProjection.clear() }
 }

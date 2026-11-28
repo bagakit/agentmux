@@ -36,7 +36,7 @@ class SessionPresentationIndex {
   }
 }
 const sessionIndexes = new WeakMap<readonly SessionSnapshot[], SessionPresentationIndex>()
-const sessionReplacements = new WeakMap<readonly SessionSnapshot[], { before: WeakRef<readonly SessionSnapshot[]>; id: string }>()
+const sessionReplacements = new WeakMap<readonly SessionSnapshot[], { before: WeakRef<readonly SessionSnapshot[]>; position: number }>()
 type SessionPaths = {
   paths: ReadonlyMap<string, ReadonlyMap<string, readonly SessionSnapshot[]>>
   children: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>
@@ -159,22 +159,29 @@ export function retainAgentPresentationPositions(previous: readonly SessionSnaps
 }
 
 export function replaceSessionPresentation(sessions: SessionSnapshot[], current: SessionSnapshot, next: SessionSnapshot): SessionSnapshot[] {
+  const position = sessions.indexOf(current)
+  if (position < 0) return sessions
   const updated = sessions.slice()
-  updated[sessions.indexOf(current)] = next
+  updated[position] = next
   if (current.id !== next.id) return updated
   const positions = sessionIndexes.get(sessions)?.positions
   if (positions && isTakeoverPresentation(current) === isTakeoverPresentation(next)) {
     // Bind existing positions to the new array. Earlier readers keep their own snapshot.
     sessionIndexes.set(updated, new SessionPresentationIndex(updated, positions))
   }
-  sessionReplacements.set(updated, { before: new WeakRef(sessions), id: next.id })
+  sessionReplacements.set(updated, { before: new WeakRef(sessions), position })
   return presentedAgentId(current) === presentedAgentId(next) ? retainAgentPresentationPositions(sessions, updated) : updated
 }
 
-/** Only the exact preceding collection can use a single-row replacement. */
-export function sessionPresentationReplacementOwner(before: readonly SessionSnapshot[], next: readonly SessionSnapshot[]): string | undefined {
+/** Only the exact preceding collection proves which slot changed, even for duplicate presentation IDs. */
+export function sessionPresentationReplacementPosition(before: readonly SessionSnapshot[], next: readonly SessionSnapshot[]): number | undefined {
   const replacement = sessionReplacements.get(next)
-  return replacement?.before.deref() === before ? replacement.id : undefined
+  return replacement?.before.deref() === before ? replacement.position : undefined
+}
+
+export function sessionPresentationReplacementOwner(before: readonly SessionSnapshot[], next: readonly SessionSnapshot[]): string | undefined {
+  const position = sessionPresentationReplacementPosition(before, next)
+  return position === undefined ? undefined : next[position]!.id
 }
 
 /** Directory consumers lazily share one path projection per immutable Session snapshot. */
