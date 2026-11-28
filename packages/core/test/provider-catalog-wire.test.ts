@@ -23,6 +23,9 @@ it('keeps every registered Provider readable through the public CLI catalog', as
     const providers = new Map(catalog.map(entry => [entry.id, entry]))
     expect(providers.get('grok')).toMatchObject({ capabilities: { permission: 'observe' }, structuredSession: { transport: 'acp', permission: 'respond' } })
     expect(providers.get('dsh')).toMatchObject({ capabilities: { permission: 'none' }, structuredSession: { transport: 'acp', permission: 'respond' } })
+    expect(providers.get('mimo-code')).toMatchObject({ label: 'MiMo Code', executable: 'mimo',
+      structuredSession: { transport: 'acp', permission: 'respond' } })
+    expect(providers.get('minimax-code')).toMatchObject({ label: 'MiniMax Code', executable: 'code-acp' })
     expect(providers.get('fx')).toMatchObject({ label: 'Vercel fx', executable: 'fx', capabilities: { permission: 'none' },
       structuredSession: { transport: 'acp', permission: 'respond' } })
     expect(providers.get('pi')).toMatchObject({ capabilities: { permission: 'none' }, structuredSession: { transport: 'native-rpc', permission: 'none' } })

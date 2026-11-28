@@ -11,6 +11,9 @@ const invocation = JSON.stringify(process.argv.slice(2))
 if (process.env.ACP_RUN_INVOCATION) appendFileSync(process.env.ACP_RUN_INVOCATION, invocation + '\n')
 if (invocation !== JSON.stringify(expectedArgs) || !process.env.ACP_RUN_TRACE || !process.env.ACP_RUN_RELEASE) process.exit(2)
 if (process.env.AGENTMUX_ACP_ACTOR_TOKEN || process.env.AGENTMUX_HOOK_TOKEN) process.exit(3)
+for (const [key, value] of Object.entries(JSON.parse(process.env.ACP_RUN_EXPECTED_ENV ?? '{}'))) {
+  if (process.env[key] !== value) process.exit(4)
+}
 const sessionId = process.env.ACP_RUN_NATIVE_HISTORY_ID ?? 'fixture-original-acp-session'
 const background = process.env.ACP_RUN_BACKGROUND
 const form = process.env.ACP_RUN_REQUEST_FORM

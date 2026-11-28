@@ -229,6 +229,7 @@ describe('explicit managed Hook installation', () => {
         'muse': { kind: 'none' },
         'mistral-vibe': { kind: 'none' },
         'amp': { kind: 'none' },
+        'mimo-code': { kind: 'none' },
         'minimax-code': { kind: 'none' },
         'opencode2': { kind: 'none' }
       })

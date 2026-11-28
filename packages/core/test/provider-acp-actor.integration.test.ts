@@ -204,6 +204,7 @@ it.each([
   { providerId: 'muse', argv: ['acp'], selectedMode: false },
   { providerId: 'mistral-vibe', argv: [], selectedMode: false },
   { providerId: 'amp', argv: [], selectedMode: false },
+  { providerId: 'mimo-code', argv: ['acp', '--port', '0'], selectedMode: false },
   { providerId: 'minimax-code', argv: ['acp'], selectedMode: false },
   { providerId: 'opencode2', argv: ['acp'], selectedMode: false },
   { providerId: 'kiro', argv: ['acp'], selectedMode: true },
@@ -221,9 +222,14 @@ it.each([
     await writeFile(release, 'resume the original')
     const catalog = await core.catalog()
     expect(catalog.find(item => item.id === providerId)).toMatchObject({ acpStrategy: { kind: 'adapter' } })
+    const profile = providerId === 'mimo-code' ? {
+      MIMOCODE_HOME: join(scope.root, 'custom profile'), XDG_DATA_HOME: join(scope.root, 'private data'),
+      MIMOCODE_ENABLE_QUESTION_TOOL: 'true'
+    } : undefined
     await core.configureHostExecutor({ executorId: providerId, config: {
-      providerId, label: providerId, command: entry('./fixtures/acp-run-cli.mjs'), args: [],
-      env: { ACP_RUN_EXPECTED_ARGS: JSON.stringify(argv), ...(providerId === 'fx' ? { ACP_RUN_AGENT_NAME: providerId } : {}),
+      providerId, label: providerId, command: entry('./fixtures/acp-run-cli.mjs'), args: profile ? ['--port', '0'] : [],
+      env: { ...(profile ? { ...profile, ACP_RUN_EXPECTED_ENV: JSON.stringify(profile), ACP_RUN_AGENT_NAME: 'MiMoCode' } : {}),
+        ACP_RUN_EXPECTED_ARGS: JSON.stringify(argv), ...(providerId === 'fx' ? { ACP_RUN_AGENT_NAME: providerId } : {}),
         ACP_RUN_INVOCATION: invocation, ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release,
         ACP_RUN_RESUME_RELEASE: release }, injectAgentMuxGuide: false
     } })

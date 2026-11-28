@@ -134,7 +134,7 @@ describe('built-in agent providers', () => {
         ['auggie', 'auggie'], ['codebuddy', 'codebuddy'], ['devin', 'devin'],
         ['kilo', 'kilo'], ['qoder', 'qodercli'], ['autohand', 'autohand'],
         ['muse', 'muse'], ['mistral-vibe', 'vibe-acp'], ['amp', 'amp-acp'],
-        ['minimax-code', 'code-acp'], ['opencode2', 'opencode2']
+        ['mimo-code', 'mimo'], ['minimax-code', 'code-acp'], ['opencode2', 'opencode2']
       ].map(([id, executable]) => ({
         id, executable, expectedProcess: executable, promptDelivery: 'post-launch-only',
         readySignal: 'foreground-process', hook: 'none', permission: 'none',
