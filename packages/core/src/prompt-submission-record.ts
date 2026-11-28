@@ -621,7 +621,7 @@ export function normalizePromptInputIntent(value: unknown): NonNullable<NonNulla
   }
   const input = normalizePromptInputPlan(source.plan)
   const imageDelivery = source.imageDelivery
-  if (imageDelivery !== undefined && (imageDelivery !== 'file-references' || input.kind !== 'native-rpc')) {
+  if (imageDelivery !== undefined && (imageDelivery !== 'file-references' || input.kind === 'runtime-launch')) {
     throw new AgentMuxError('Frozen image delivery is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
   const textSource = source.textInputSource === undefined ? undefined : record(source.textInputSource, 'original text input source')

@@ -51,7 +51,8 @@ import { AgentExecutionHelperStore } from './agent-execution-helper-store.js'
 import { parseAgentToolExecutionBinding } from './agent-tool-execution.js'
 import { parsePreparedAuthorProfile, publicAuthorProfile } from './author-profile.js'
 import { parseAgentInputChangesRead, type AgentInputChangesRead, type AgentInputChangesPage } from './agent-input-changes.js'
-import { resolveAgentInputImages, readOriginalInputImage, parseAgentInputResourceRead, inputImageMatches, type AgentInputResourceOwner, type AgentInputResourceRead, type AgentInputResourceResult } from './agent-input-resource.js';
+import { normalizeSelectedInputImages, readOriginalInputImage, parseAgentInputResourceRead, inputImageMatches, type AgentInputResourceOwner, type AgentInputResourceRead, type AgentInputResourceResult } from './agent-input-resource.js';
+import { projectAgentInputSubmissionObservation } from './agent-input-conversation.js';
 import { originalMessageInputKey, parseMessageParticipantSelection, messageHasParticipant } from './agent-message-query.js'
 import { validateMessageFieldRead } from './agent-message-field.js'
 import { readMessageField } from './agent-message-field-reader.js'
@@ -8171,10 +8172,9 @@ export class AgentMuxClient {
       else if (input.authorProfile !== undefined) try { authorProfile = parsePreparedAuthorProfile(input.authorProfile) }
       catch { /* Optional prepared display data never gates the original human input. */ }
     }
-    const imageKey = { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
     const originalImages = input.inputImages === undefined ? undefined : (input.authorHuman === true ? originalProducer :
       await readOrSave(() => this.readCapturedPromptProducer(input.agentSessionId, input.expectedRun, input.operationId)))?.inputImages
-    const inputImages = input.inputImages === undefined ? undefined : originalImages ?? await resolveAgentInputImages(input.inputImages, imageKey, input.prompt, this.inputResources)
+    const inputImages = input.inputImages === undefined ? undefined : originalImages ?? normalizeSelectedInputImages(input.inputImages)
     if (originalImages && !isDeepStrictEqual(originalImages.map(({ observation: _observation, ...reference }) => reference), input.inputImages)) throw new AgentMuxError(
       'The selected images differ from the original input. Its existing input and resources were retained.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     if (input.admissionIntent !== undefined) {
@@ -8729,7 +8729,7 @@ export class AgentMuxClient {
       const item: AgentTimelineItem = { ...original, id: recordId, agentSessionId: key.agentSessionId, kind: 'user_message', source: 'user', status: 'recorded',
         createdAt: original?.createdAt ?? recordedAt, updatedAt: at, title: original?.title ?? (author.authorExternal ? 'External message' : 'User input'), content: body,
         publicContent: 'confirmed', ...author, inputRef: key, inputOrigin,
-        inputSubmission: { status: receipt.status, observation: receipt.observation },
+        inputSubmission: projectAgentInputSubmissionObservation(receipt),
         ...(source.kind === 'prompt' && source.authorProfile ? { authorProfile: publicAuthorProfile(source.authorProfile) } : {}),
         ...(source.kind === 'prompt' && source.inputImages !== undefined ? { inputImages: source.inputImages } : {}),
         ...(source.kind === 'prompt' && source.inputContext ? { inputContext: source.inputContext, inputContextSource: source.inputContextSource,
@@ -9876,7 +9876,7 @@ export class AgentMuxClient {
               inputKey,
               { ...(authority ? { authority } : {}), ...inputControl, ...(restoredFrom === undefined ? {} : { restoredFrom }),
                 ...(messageId === undefined ? {} : { messageId }),
-                ...(retainWire && frozen.plan.kind === 'native-rpc' && message.inputImages?.length
+                ...(retainWire && message.inputImages?.length
                   ? { frozenImageWire: { imageDelivery: frozen.imageDelivery } } : {}),
                 // Historical asynchronous answers are new native input, not a live
                 // callback or steer. The original thread owns idle queue dispatch.

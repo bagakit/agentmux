@@ -6,6 +6,7 @@ import { validateAgentPromptInputKey, type AgentPromptInputKey } from './agent-p
 import { parseAgentMuxMessageFrame, renderHumanMessage } from './agent-message-render.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import type { AgentProviderPromptImage } from './agent-provider.js'
+import type { ConversationNativeInputImage } from './conversation-stream.js'
 
 /** A selected original upload and its exact span in the public user body, never a path grant. */
 export type AgentInputImageReference = {
@@ -14,9 +15,9 @@ export type AgentInputImageReference = {
   bodyRevision: string
   upload: FileUploadIdentity
 }
-/** Frozen with the original Input. Availability is a resource observation, not an input gate. */
+/** The original selection. A persisted availability observation remains part of its historical record. */
 export type AgentInputImage = AgentInputImageReference & {
-  observation: 'confirmed' | 'unavailable'
+  observation?: 'confirmed' | 'unavailable'
 }
 export type AgentInputResourceRead = { purpose?: 'author-avatar'; key: AgentPromptInputKey; index: number; revision: string; maxBytes: number }
 export type AgentInputResourceResult = {
@@ -51,39 +52,45 @@ function renderPromptImageReferences(prompt: string, body: string, images: reado
 }
 
 /** Resolve original uploaded files without interpreting a path from the prompt. */
-async function readInputImageFileReferences(owner: AgentInputResourceOwner | undefined, images: readonly AgentInputImageReference[]): Promise<string[] | undefined> {
-  if (!owner) return undefined
+async function readInputImageFileReferences(owner: AgentInputResourceOwner | undefined, images: readonly AgentInputImageReference[],
+  signal?: AbortSignal): Promise<string[]> {
   const references: string[] = []
   for (const [index, image] of images.entries()) {
-    const receipt = await owner.inspect(image.upload).then(result => parseFileUploadResult(result, image.upload)).catch(() => undefined)
-    if (receipt?.status !== 'uploaded') return undefined
+    signal?.throwIfAborted()
+    const receipt = await owner?.inspect(image.upload).then(result => parseFileUploadResult(result, image.upload)).catch(() => undefined)
+    if (receipt?.status !== 'uploaded') throw unavailableImage(index + 1)
     references.push(`[Image ${index + 1}: ${JSON.stringify(receipt.path)}]`)
   }
   return references
 }
-type NativeInputImagePacket = { prompt: string; images?: AgentProviderPromptImage[]; imageDelivery?: 'file-references' }
 
-/** Prepare a single native representation before its durable input claim is written. */
-export async function prepareNativeInputImages(owner: AgentInputResourceOwner | undefined, input: {
+function unavailableImage(number?: number): AgentMuxError {
+  const subject = number === undefined ? 'The original selected images' : `Image ${number}`
+  return new AgentMuxError(`${subject} could not be read on this Run. The original input remains available.`,
+    'AGENT_PROMPT_IMAGE_UNAVAILABLE', number === undefined ? undefined : String(number), { disposition: 'not_applied', confirmedInputBytes: 0 })
+}
+type InputImagePacket = { prompt: string; images?: AgentProviderPromptImage[]; imageDelivery?: 'file-references' }
+
+/** Prepare one representation before the durable input claim. */
+export async function prepareInputImages(owner: AgentInputResourceOwner | undefined, input: {
   prompt: string; body: string | undefined; selected: readonly AgentInputImageReference[]; hostId: string; key: AgentPromptInputKey
   supportsImages: boolean; frozen: { imageDelivery: 'file-references' | undefined } | undefined; signal: AbortSignal | undefined
-}): Promise<NativeInputImagePacket> {
+}): Promise<InputImagePacket> {
   const { prompt, body, selected, key, hostId, supportsImages, frozen, signal } = input
   if (frozen?.imageDelivery) return { prompt, imageDelivery: frozen.imageDelivery }
-  const unavailable = new AgentMuxError('The original selected images could not be read on this Run. The original input remains available.',
-    'AGENT_PROMPT_IMAGE_UNAVAILABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-  if (body === undefined) throw unavailable
+  if (body === undefined) throw unavailableImage()
   const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
-  if (selected.some(image => image.upload.hostId !== hostId || !inputImageMatches(image, key, body, bodyRevision))) throw unavailable
+  const mismatched = selected.findIndex(image => image.upload.hostId !== hostId || !inputImageMatches(image, key, body, bodyRevision))
+  if (mismatched !== -1) throw unavailableImage(mismatched + 1)
 
-  const imageWire = frozen ? prompt : renderPromptImageReferences(prompt, body, selected, selected.map((_, index) => `[Image ${index + 1}]`))
-  if (imageWire === undefined) throw unavailable
   // The private actor encodes the input in one bounded JSON frame, including its envelope and per-image metadata.
-  const imageBytes = selected.reduce((bytes, image) => bytes + 4 * Math.ceil(image.upload.byteLength / 3) + 256, 0)
-  const fits = Buffer.byteLength(JSON.stringify(imageWire)) + imageBytes + 4096 <= AGENTMUX_RPC_MAX_MESSAGE_BYTES
-  if (supportsImages && fits) {
+  if (supportsImages) {
+    const imageWire = frozen ? prompt : renderPromptImageReferences(prompt, body, selected, selected.map((_, index) => `[Image ${index + 1}]`))
+    if (imageWire === undefined) throw unavailableImage()
+    const imageBytes = selected.reduce((bytes, image) => bytes + 4 * Math.ceil(image.upload.byteLength / 3) + 256, 0)
+    const fits = Buffer.byteLength(JSON.stringify(imageWire)) + imageBytes + 4096 <= AGENTMUX_RPC_MAX_MESSAGE_BYTES
     const images: AgentProviderPromptImage[] = []
-    for (const image of selected) {
+    for (const image of fits ? selected : []) {
       signal?.throwIfAborted()
       const resource = await readOriginalInputImage(owner, image.upload, FILE_UPLOAD_MAX_BYTES)
       if (resource.status !== 'available') break
@@ -92,11 +99,10 @@ export async function prepareNativeInputImages(owner: AgentInputResourceOwner | 
     if (images.length === selected.length) return { prompt: imageWire, images }
   }
 
-  if (frozen) throw unavailable
-  signal?.throwIfAborted()
-  const references = await readInputImageFileReferences(owner, selected)
-  const referenceWire = references && renderPromptImageReferences(prompt, body, selected, references)
-  if (!referenceWire) throw unavailable
+  if (frozen) throw unavailableImage()
+  const references = await readInputImageFileReferences(owner, selected, signal)
+  const referenceWire = renderPromptImageReferences(prompt, body, selected, references)
+  if (!referenceWire) throw unavailableImage()
   return { prompt: referenceWire, imageDelivery: 'file-references' }
 }
 
@@ -115,9 +121,9 @@ export function parseAgentInputImages(value: unknown): AgentInputImage[] {
   if (!Array.isArray(value)) invalid()
   return (value as unknown[]).map(item => {
     const p = rpcRecord(item, ['start', 'end', 'bodyRevision', 'upload', 'observation'], 'INVALID_AGENT_INPUT_RESOURCE')
-    if (p.observation !== 'confirmed' && p.observation !== 'unavailable') invalid()
+    if (p.observation !== undefined && p.observation !== 'confirmed' && p.observation !== 'unavailable') invalid()
     const { observation, ...reference } = p
-    return { ...parseAgentInputImageReference(reference), observation: observation as AgentInputImage['observation'] }
+    return { ...parseAgentInputImageReference(reference), ...(observation === 'confirmed' || observation === 'unavailable' ? { observation } : {}) }
   })
 }
 export function parseAgentInputResourceRead(value: unknown): AgentInputResourceRead {
@@ -134,24 +140,28 @@ export function inputImageMatches(image: AgentInputImageReference, key: AgentPro
   return key.kind === 'prompt' && image.upload.agentSessionId === key.agentSessionId && image.upload.expectedRun.runId === key.expectedRun.runId &&
     image.end <= body.length && image.bodyRevision === bodyRevision
 }
-export async function resolveAgentInputImages(value: readonly AgentInputImageReference[], key: AgentPromptInputKey, body: string,
-  owner: AgentInputResourceOwner | undefined): Promise<AgentInputImage[]> {
+/** An ordered native image observation can only represent this exact original selection. */
+export function inputImagesMatchNative(selected: readonly AgentInputImageReference[], actual: readonly ConversationNativeInputImage[],
+  key: AgentPromptInputKey, hostId: string, body: string | undefined): boolean {
+  if (selected.length !== actual.length) return false
+  if (!selected.length) return true
+  if (body === undefined) return false
+  const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
+  return selected.every((image, index) => {
+    const observed = actual[index]!, upload = image.upload
+    return inputImageMatches(image, key, body, bodyRevision) && upload.hostId === hostId &&
+      upload.revision === observed.revision && upload.byteLength === observed.byteLength && upload.mimeType === observed.mimeType
+  })
+}
+
+export function normalizeSelectedInputImages(value: readonly AgentInputImageReference[]): AgentInputImageReference[] {
   const images = value.map(parseAgentInputImageReference)
   let through = 0
   for (const image of images) {
     if (image.start < through) invalid('Selected image spans must not overlap.')
     through = image.end
   }
-  if (!images.length) return []
-  const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
-  return await Promise.all(images.map(async image => {
-    let observation: AgentInputImage['observation'] = 'unavailable'
-    try {
-      const receipt = inputImageMatches(image, key, body, bodyRevision) ? await owner?.inspect(image.upload) : undefined
-      if (receipt && parseFileUploadResult(receipt, image.upload).status === 'uploaded') observation = 'confirmed'
-    } catch { /* Optional image observation cannot prevent the original ordinary input. */ }
-    return { ...image, observation }
-  }))
+  return images
 }
 
 /** Verify bytes from the same immutable Host upload before reading or delivering an image. */

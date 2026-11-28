@@ -3,7 +3,7 @@ import type { AgentInputCarrier, AgentInputHandoff } from './agent-input-handoff
 import type { InputPerformanceHandle, InputPerformanceStage } from './performance-diagnostics.js'
 import { readAgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
 import { createHash } from 'node:crypto'
-import { prepareNativeInputImages, type AgentInputResourceOwner } from './agent-input-resource.js'
+import { prepareInputImages, type AgentInputResourceOwner } from './agent-input-resource.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
 import { agentTurnCompletionIdentity, agentTurnEndBoundary, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
@@ -254,6 +254,7 @@ export type AgentPostLaunchInputControl = Pick<AgentPromptInputAuthority, 'asser
 
 /** Private producer restrictions, never a public prompt option or reusable grant. */
 export type AgentPromptInputControl = {
+  sourceKey?: AgentPromptInputKey
   authority?: AgentPromptInputAuthority
   authorizeDispatch?: (lease: AgentInputClaimLease, carrier: AgentInputCarrier) => Promise<import('./agent-input-wait.js').AgentInputDispatchLink | null>
   assertTerminalStartup?: (session: AgentMuxAgentSession) => void
@@ -269,7 +270,7 @@ export type AgentPromptInputControl = {
   futureReminderNoticeId?: string
   /** The original producer wrapped this prompt with its AMUX message identity. */
   messageId?: string
-  /** A continuation keeps the original native representation and payload. */
+  /** A continuation keeps the original representation and payload. */
   frozenImageWire?: { imageDelivery: 'file-references' | undefined }
 }
 
@@ -949,8 +950,8 @@ export class AgentPromptSubmissionCoordinator {
           'The prepared native plan does not address the original source and input operation. No input was sent.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
         const capabilities = await observeInput(diagnostic, 'provider-verify', () => prepared.assertCurrent())
         const selectedImages = message.inputImages
-        const imagePacket = selectedImages?.length ? await observeInput(diagnostic, 'provider-prepare', () => prepareNativeInputImages(this.deps.inputResources, {
-          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: inputKey,
+        const imagePacket = selectedImages?.length ? await observeInput(diagnostic, 'provider-prepare', () => prepareInputImages(this.deps.inputResources, {
+          prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: control?.sourceKey ?? inputKey,
           supportsImages: Boolean(prepared.images || capabilities?.images), frozen: control?.frozenImageWire, signal
         })) : undefined
         // The exact Provider queue arbitrates idle dispatch atomically; a screen cannot renew a consumed boundary.
@@ -1037,9 +1038,6 @@ export class AgentPromptSubmissionCoordinator {
           Object.defineProperty(error, 'cause', { value: failure }); throw error
         }
         if (result.outcome === 'not-applied') throw new AgentMuxError('The original native actor rejected this delivery attempt. Its receipt is retained; a saved input can be continued through its original input owner.', 'AGENT_PROMPT_INPUT_NOT_APPLIED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-        if (imagePacket?.imageDelivery === 'file-references') this.deps.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId,
-          code: 'AGENT_PROMPT_IMAGES_SENT_AS_FILES', message: 'Native images were unavailable. The message was sent with references to the original files.',
-          evidence: { source: 'agentmux', observedAt: Date.now(), run: { ...session.run } } })
         return
       } finally {
         try { await observeInput(diagnostic, 'provider-cleanup', async () => { await prepared.dispose() }) }
@@ -1054,7 +1052,21 @@ export class AgentPromptSubmissionCoordinator {
     if (plan.kind === 'native-rpc' || carrier?.kind === 'launch') throw new AgentMuxError(
       'The original carrier is unavailable; its input cannot use another transport.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
     control?.assertTerminalStartup?.(session)
-    const intent = freezeIntent(plan)
+    const selectedImages = message?.inputImages
+    const terminalImages = selectedImages?.length && message && (!rejoiningFrozenPlan || control?.frozenImageWire?.imageDelivery)
+      ? await observeInput(diagnostic, 'provider-prepare', () => prepareInputImages(this.deps.inputResources, {
+        prompt, body: message.userContent, selected: selectedImages, hostId: session.hostId, key: control?.sourceKey ?? inputKey,
+        supportsImages: false, frozen: control?.frozenImageWire, signal: renderSignal ?? signal
+      })) : undefined
+    if (terminalImages && !rejoiningFrozenPlan) {
+      const preparedPlan = provider.planPromptInput(terminalImages.prompt, manual ? { currentTerminal: true } :
+        sessionConversation || execution === 'default' ? undefined : { execution })
+      if (carrier?.kind === 'pty' && !isDeepStrictEqual(carrier.plan, preparedPlan)) throw new AgentMuxError(
+        'The original terminal image payload changed. Inspect its original input receipt.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      plan = preparedPlan
+      selectedCarrier = { ...selectedCarrier, kind: 'pty', plan }
+    }
+    const intent = freezeIntent(plan, terminalImages?.prompt, terminalImages?.imageDelivery)
     const assertTurnBoundary = (current: AgentMuxAgentSession, hasPreviousPrompt: boolean): boolean => {
       // Native cancellation ends a turn without completing it successfully. Both input
       // plans consume that boundary in the same admission; composer observations do not prove it.
@@ -1393,7 +1405,7 @@ export class AgentPromptSubmissionCoordinator {
           'AGENT_PROMPT_IMMEDIATE_CONTEXT_UNCONFIRMED', promptFailureCauseDetail(error), error instanceof AgentMuxError ? error.controlFailure : undefined)
       }
     }
-    const promptDigest = createHash('sha256').update(prompt).digest('base64url')
+    const promptDigest = createHash('sha256').update(intent.prompt).digest('base64url')
     const payloadOperationId = terminalPromptPhaseOperationIdentity(
       session,
       submissionId,

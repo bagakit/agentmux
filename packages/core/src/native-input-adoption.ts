@@ -2,8 +2,7 @@ import type { AgentInputNativeAdoption } from './agent-input-wait.js'
 import type { AgentProvider } from './agent-provider.js'
 import type { AgentSessionHistoryDescriptor } from './types.js'
 import { isDeepStrictEqual } from 'node:util'
-import { inputImageMatches } from './agent-input-resource.js'
-import { fileUploadRevision } from './public-rpc-files.js'
+import { inputImagesMatchNative } from './agent-input-resource.js'
 import { nativeInputCorrelationKey, nativeInputSourceId } from './native-input-correlation.js'
 import { parseAgentMuxMessageFrame, parseAgentMuxMessagePrefix } from './agent-message-render.js'
 import { channelInputMessageId } from './agent-message-input.js'
@@ -13,19 +12,9 @@ import type { ConversationNativeInputImage } from './conversation-stream.js'
 import type { AgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentSessionHistoryItem, AgentSessionHistorySource, AgentPromptSubmissionRecord, AgentPromptMessageContent } from './types.js'
 
-function sameInputImages(message: AgentPromptMessageContent | undefined, actual: readonly ConversationNativeInputImage[], key: AgentPromptInputKey, hostId: string, imageDelivery?: 'file-references'): boolean {
-  const expected = imageDelivery === 'file-references' ? [] : message?.inputImages ?? []
-  if (expected.length !== actual.length) return false
-  if (!expected.length) return true
-  const body = message?.userContent
-  if (body === undefined) return false
-  const bodyRevision = fileUploadRevision(new TextEncoder().encode(body))
-  return expected.every((image, index) => {
-    const observed = actual[index]!, upload = image.upload
-    return inputImageMatches(image, key, body, bodyRevision) && upload.hostId === hostId &&
-      upload.revision === observed.revision && upload.byteLength === observed.byteLength && upload.mimeType === observed.mimeType
-  })
-}
+const sameInputImages = (message: AgentPromptMessageContent | undefined, actual: readonly ConversationNativeInputImage[],
+  key: AgentPromptInputKey, hostId: string, imageDelivery?: 'file-references') =>
+  inputImagesMatchNative(imageDelivery === 'file-references' ? [] : message?.inputImages ?? [], actual, key, hostId, message?.userContent)
 
 /** Original claim lookup only. Reading cannot settle, dispatch or rewrite an input. */
 type ReadTextMessageClaim = (messageId: string, wire: string) => Promise<AgentPromptSubmissionRecord | null>
@@ -64,7 +53,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     const recordedImages = native?.images ?? []
     if (adopted && item.contentParts.length === 1 + recordedImages.length &&
         item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
-        sameInputImages(message, recordedImages, key, ref.hostId, intent.imageDelivery)) {
+        sameInputImages(message, recordedImages, admission?.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)) {
       return { ...original, conversation: { ...conversation,
         nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
           ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key } } }
@@ -109,7 +98,7 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
     // An editable native queue entry adopts the frozen answer only while its
     // actual content still matches. A retained correlation alone is insufficient.
     const expectedImages = intent.message?.inputImages ?? [], recordedImages = native.images ?? []
-    const completeImages = sameInputImages(intent.message, recordedImages, key, ref.hostId, intent.imageDelivery)
+    const completeImages = sameInputImages(intent.message, recordedImages, claim.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)
     const frozenContent = completeImages && item.contentParts.length === (observation ? 1 : 1 + recordedImages.length) &&
       item.contentParts[0]?.kind === 'text' && item.contentParts[0].text === intent.prompt
     const nativeImage = item.kind === 'user-message' && item.contentParts.some(part => part.kind === 'resource' &&
