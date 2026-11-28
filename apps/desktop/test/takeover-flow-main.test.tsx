@@ -2,7 +2,8 @@
 import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
 import { act } from 'react'
 import { webcrypto } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, symlink, unlink, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdir, readFile, readdir, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxHostedForwardRpc } from '@agentmux/core/hosted'
@@ -30,20 +31,26 @@ import { ContinuousProgressLoopManager } from '../../host/src/continuous-progres
 import { ContinuousProgressLoopStore } from '../../host/src/continuous-progress-loop-store'
 import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads'
 import { createAutomationAgentOwner } from '../../host/src/automation-owner'
+import { createGoalRuntime } from '../../host/src/goal-runtime'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource, contents: ScratchTopics
 let main: Awaited<ReturnType<typeof owningBridge>>
 let automation: ContinuousProgressLoopManager
 let automationStore: ContinuousProgressLoopStore
+let automationPath: string
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client }) {
-    automationStore = new ContinuousProgressLoopStore(join(root, 'automation.sqlite'))
+    automationPath = join(root, 'automation.sqlite')
+    automationStore = new ContinuousProgressLoopStore(automationPath)
+    const execution = createGoalRuntime({ clients: () => [{ hostId: 'local', client }], checkIn: async () => {
+      throw Error('No quiet Check-in is due')
+    } })
     automation = new ContinuousProgressLoopManager(automationStore, async () => {
       throw Error('No Automation has reached its due time')
-    }, undefined, undefined, { saveFutureIntent: async () => { throw Error('The test schedule has a confirmed Thread') } })
+    }, undefined, execution.observeContinuousProgress, { saveFutureIntent: async () => { throw Error('The test schedule has a confirmed Thread') } })
     automation.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(root, 'threads.sqlite'), client: () => client,
       resource: async work => ({ path: (work.kind === 'workspace' ? work.space : work.mote).expectedResource.workspacePath, executors: () => [] }),
       launch: async () => { throw Error('No scheduled Thread launch was authorized during handoff') } }))
@@ -198,12 +205,16 @@ it('transfers the original automation through Derive and confirms the separate S
   expect(lostAcknowledgement).toHaveBeenCalledOnce()
 })
 
-it('releases Automation after a proven rollback and continues the same Derive request', async () => {
+it.each([false, true])('releases Automation after a proven rollback and continues the same Derive request (first observation lost: %s)', async loseObservation => {
   const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
   const { schedule } = await f.rpc.call('schedule.create', { operationId: 'source-schedule-before-rollback', target, everyMs: 10_800_000, prompt: 'Original schedule' })
   const save = automationStore.save.bind(automationStore)
+  const reads = vi.spyOn(automationStore, 'readAutomationTransfer')
   vi.spyOn(automationStore, 'save').mockImplementation(async (records, edits, transfer) => {
-    if (transfer) throw Error('The original transfer did not commit')
+    if (transfer) {
+      if (loseObservation) reads.mockRejectedValueOnce(Error('The original receipt read is unavailable'))
+      throw Error('The original transfer did not commit')
+    }
     await save(records, edits)
   })
   await chooseTargetAndAgent(true, true)
@@ -213,7 +224,7 @@ it('releases Automation after a proven rollback and continues the same Derive re
   expect(original.report?.sourceStop).toBeUndefined()
   const inspection = await f.rpc.call('space.inspect', { target: { operationId: original.operationId } })
   expect(inspection.request?.report?.automationTransfer).toBeUndefined()
-  expect(await f.client.readAgentSession(target.agentSessionId)).not.toBeNull()
+  await originalPreserved()
   const { schedule: paused } = await f.rpc.call('schedule.pause',
     { scheduleId: schedule.loopId, expectedRevision: schedule.revision!, operationId: 'pause-after-confirmed-rollback' })
   expect(paused).toMatchObject({ loopId: schedule.loopId, status: 'paused', agentSessionId: target.agentSessionId })
@@ -223,6 +234,78 @@ it('releases Automation after a proven rollback and continues the same Derive re
   expect(continued.sourceStop?.agentSessionId).toBe(target.agentSessionId)
   expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule)
     .toMatchObject({ loopId: schedule.loopId, status: 'paused', nextCheckAt: schedule.nextCheckAt, agentSessionId: continued.agent!.agentSessionId })
+})
+
+it.each([0, 64])('settles the original Automation transfer on inspection with %i unrelated arrangements', async unrelated => {
+  const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
+  const createProgress = { target, intervalMs: 10_800_000, prompt: 'Original progress', operationId: 'progress-before-uncertain-ack' }
+  const { schedule } = await f.rpc.call('schedule.create', { operationId: 'schedule-before-uncertain-ack', target, everyMs: 10_800_000, prompt: 'Original schedule' })
+  const { loop: progress } = await f.rpc.call('agent.progress.create', createProgress)
+  const unrelatedRecords = Array.from({ length: unrelated }, (_, index) => ({
+    ...progress, loopId: 'unrelated-progress-' + index, creationOperationId: 'unrelated-create-' + index,
+    agentSessionId: 'unrelated-session-' + index, targetAgentId: 'unrelated-agent-' + index,
+    prompt: 'Unrelated progress prompt '.repeat(200)
+  }))
+  await automationStore.save(unrelatedRecords)
+
+  const reads = vi.spyOn(automationStore, 'readAutomationTransfer')
+  const save = automationStore.save.bind(automationStore)
+  const writes = vi.spyOn(automationStore, 'save').mockImplementation(async (records, edits, transfer) => {
+    await save(records, edits, transfer)
+    if (!transfer) return
+    reads.mockRejectedValueOnce(Error('The first transfer receipt read is unavailable'))
+    throw Error('Transfer acknowledgement was lost after the original commit')
+  })
+  await chooseTargetAndAgent(true, true)
+  await vi.waitFor(() => expect(retained().phase).toBe('partial'))
+  const operation = retained()
+  const recipient = { ...target, agentSessionId: operation.report!.agent!.agentSessionId }
+  expect(operation.report?.automationTransfer).toBeUndefined()
+  expect(operation.report?.sourceStop).toBeUndefined()
+  expect(await f.client.readAgentSession(target.agentSessionId)).not.toBeNull()
+  expect(writes.mock.calls.filter(([, , transfer]) => transfer).map(([rows]) => rows.map(row => row.loopId).sort()))
+    .toEqual([[progress.loopId, schedule.loopId].sort()])
+
+  const spatialBefore = (await f.spatial.read())!.revision
+  const before = await stat(automationPath)
+  reads.mockClear()
+  writes.mockClear()
+  if (unrelated === 0) {
+    await expect(f.rpc.call('agent.progress.create', { ...createProgress, target: recipient,
+      operationId: 'competing-recipient-progress' })).rejects.toMatchObject({ code: 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED' })
+  }
+  const { loop: replay } = await f.rpc.call('agent.progress.create', createProgress)
+  expect(replay).toMatchObject({ loopId: progress.loopId, agentSessionId: recipient.agentSessionId })
+  const sql = [] as string[]
+  const prepare = DatabaseSync.prototype.prepare
+  const queries = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, query: string) {
+    if (/\b(automation_transfers|arrangements)\b/u.test(query)) sql.push(query)
+    return prepare.call(this, query)
+  })
+  const inspection = await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } }).finally(() => queries.mockRestore())
+  const receipt = inspection.request?.report?.automationTransfer
+  expect(receipt?.arrangementIds.slice().sort()).toEqual([progress.loopId, schedule.loopId].sort())
+  expect(inspection.request?.report?.sourceStop).toBeUndefined()
+  expect(reads.mock.calls).toEqual([[receipt!.operationId]])
+  expect(sql.filter(query => !query.includes('sqlite_schema'))).toEqual([expect.stringMatching(/\bFROM automation_transfers WHERE id\s*=\s*\?$/iu)])
+  expect(writes).not.toHaveBeenCalled()
+  expect((await f.spatial.read())!.revision).toBe(spatialBefore)
+  const after = await stat(automationPath)
+  expect([after.size, after.mtimeMs]).toEqual([before.size, before.mtimeMs])
+  expect((await f.rpc.call('schedule.list', { target: recipient })).schedules).toMatchObject([{ loopId: schedule.loopId, agentSessionId: recipient.agentSessionId }])
+  expect((await f.rpc.call('agent.progress.list', { target: recipient })).loops).toMatchObject([{ loopId: progress.loopId, agentSessionId: recipient.agentSessionId }])
+
+  const reopened = new ContinuousProgressLoopStore(automationPath)
+  expect(await reopened.readAutomationTransfer(receipt!.operationId)).toEqual(receipt)
+  expect(await reopened.load([schedule.loopId, progress.loopId])).toMatchObject([
+    { loopId: schedule.loopId, agentSessionId: recipient.agentSessionId },
+    { loopId: progress.loopId, agentSessionId: recipient.agentSessionId }
+  ])
+  expect(await reopened.load(unrelatedRecords.map(loop => loop.loopId))).toEqual(unrelatedRecords)
+  const { schedule: paused } = await f.rpc.call('schedule.pause',
+    { scheduleId: schedule.loopId, expectedRevision: schedule.revision! + 1, operationId: 'pause-after-inspection' })
+  expect(paused).toMatchObject({ status: 'paused', agentSessionId: recipient.agentSessionId })
+  await originalPreserved()
 })
 
 it('manages the original calendar arrangement from the successor Agent workface', async () => {

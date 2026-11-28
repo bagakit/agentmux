@@ -30,6 +30,19 @@ export default defineConfig({ ...source, define: { ...source.define, __AGENTMUX_
       assert.equal(original.split(stage).length, 2)
       loaded = original.replace(stage, 'report')
     }
+    if (path === 'apps/host/src/continuous-progress-loop-manager.ts') {
+      const changes = handoffMutation === 'observe-without-publishing'
+        ? ['if (!advance) return this.observeAutomationTransfer(input, !this.mutations.has(key))', 'if (!advance) return this.store.readAutomationTransfer(input.operationId)']
+        : handoffMutation === 'persist-older-creation'
+          ? ["if (this.unconfirmedArrangementWrites.get(original.loopId)?.kind === 'transfer')", 'if (false)']
+          : handoffMutation === 'allow-duplicate-progress'
+            ? ['if (binding && this.incomingAutomationTransfers.get(binding.agentId)?.candidates.some(loop => !isAgentSchedule(loop)))', 'if (false)']
+          : undefined
+      if (changes) {
+        assert.equal(original.split(changes[0]!).length, 2)
+        loaded = original.replace(changes[0]!, changes[1]!)
+      }
+    }
     if (indexMutation && path === 'apps/desktop/src/renderer/src/components/SessionTakeoverSurface.tsx') {
       const anchor = 'if (sessions === observed) return runId'
       assert.equal(original.split(anchor).length, 2, 'Original Takeover Run selector loaded once')
