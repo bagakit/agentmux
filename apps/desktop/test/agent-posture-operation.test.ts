@@ -1,16 +1,19 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, AgentProviderRegistry } from '@agentmux/core'
 import { postureChoice, type PostureReceipt, type PostureSet } from '@agentmux/core/agent-posture'
 import { RuntimeController } from '../src/main/runtime-controller'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { WORKBENCH_USER_STATE_KEY } from '../src/renderer/src/lib/workbench-user-storage'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerSession } from './helpers/composer-dom-fixture'
 
 const initial = useAppStore.getState()
+beforeEach(() => { localStorage.removeItem(WORKBENCH_USER_STATE_KEY) })
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   useAppStore.setState(initial, true)
 })
 
@@ -27,7 +30,7 @@ function mountHostRoute(hostId: string, forwardRpc: (method: string, params: unk
   return { bridge, decoy }
 }
 
-it('reads only the original Desktop posture operation after its apply receipt is lost', async () => {
+it('reads only the original Desktop posture operation after its apply receipt is lost and the workface is rehydrated', async () => {
   const session = composerSession('original-posture-session')
   const control = { ...session.control, hostId: 'original-host-route' }
   const target = {
@@ -82,6 +85,10 @@ it('reads only the original Desktop posture operation after its apply receipt is
   loseReply.resolve()
   await Promise.all([initialResult, alreadyPending])
   expect(useAppStore.getState().error).toContain(delivered.operationId)
+  const saved = JSON.parse(localStorage.getItem(WORKBENCH_USER_STATE_KEY)!).state
+  expect(saved).toMatchObject({ agentComposerDrafts: drafts, postureOperationIds: expect.any(Object) })
+  const rehydrated = useAppStore.persist.getOptions().merge!(structuredClone(saved), { ...initial, sessions, tabs: { [tab.id]: tab } })
+  useAppStore.setState(rehydrated, true)
   await expect(selectMode()).rejects.toThrow('receipt is still unconfirmed')
   await expect(selectMode()).rejects.toThrow('different mode receipt')
   await expect(selectMode()).resolves.toBeUndefined()
@@ -104,9 +111,25 @@ it('reads only the original Desktop posture operation after its apply receipt is
     ['agent.posture.inspect', exactInspection, transport, undefined]
   ])
   expect(decoy).not.toHaveBeenCalled()
-  expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(drafts)
   expect(useAppStore.getState().sessions).toBe(sessions)
   expect(useAppStore.getState().tabs[tab.id]).toBe(tab)
+})
+
+it('keeps the draft and original Run when its posture reference cannot be saved before dispatch', async () => {
+  const session = composerSession('unsaved-posture-session')
+  const draft = { [session.id]: 'Original unsent draft' }
+  useAppStore.setState({ sessions: [session], agentComposerDrafts: draft })
+  const getItem = localStorage.getItem.bind(localStorage)
+  vi.stubGlobal('localStorage', { getItem, setItem() { throw new Error('Workbench storage is unavailable') } })
+  const bridge = vi.spyOn(api.sessions, 'setPosture')
+  const choice = postureChoice(session.providerId, { id: 'example', label: 'Mode', modes: [{ id: 'ask', label: 'Ask' }] }, 'ask')
+
+  await expect(useAppStore.getState().setPosture(session.control, choice)).rejects.toThrow('could not be saved before dispatch')
+  expect(bridge).not.toHaveBeenCalled()
+  expect(useAppStore.getState().postureOperationIds).toEqual({})
+  expect(useAppStore.getState().agentComposerDrafts).toBe(draft)
+  expect(useAppStore.getState().sessions[0]).toBe(session)
 })
 
 it.each(['available', 'unavailable'] as const)('a stale-mode refusal reads the %s original Host catalog without applying again', async catalogStatus => {
