@@ -15702,22 +15702,27 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return result.operation
   },
   async setPosture(control, choice) {
-    const key = JSON.stringify([control.hostId, control.agentSessionId, control.run.runId,
-      choice.providerId, choice.controlId, choice.modeId, choice.expectedControlDigest])
+    const selection = [control.hostId, control.agentSessionId, control.run.runId, choice.providerId, choice.controlId, choice.modeId]
+    const key = JSON.stringify(selection)
     const pending = postureInFlight.get(key)
     if (pending) return await pending
-    const prior = get().postureOperationIds[key]
+    const operations = get().postureOperationIds
+    // Saved keys end with the digest captured at dispatch. Match the selection before that last field.
+    const prefix = `${key.slice(0, -1)},`
+    const originalKey = Object.keys(operations).find(saved => saved.startsWith(prefix))
+    const operationKey = originalKey ?? JSON.stringify([...selection, choice.expectedControlDigest])
+    const prior = operations[operationKey]
     const operationId = prior ?? mintObjectId()
     const forget = () => setAuthoredWorkbench(state => {
-      if (state.postureOperationIds[key] !== operationId) return state
+      if (state.postureOperationIds[operationKey] !== operationId) return state
       const postureOperationIds = { ...state.postureOperationIds }
-      delete postureOperationIds[key]
+      delete postureOperationIds[operationKey]
       return { postureOperationIds }
     })
     const attempt = Promise.resolve().then(async () => {
       try {
         if (!prior) {
-          setAuthoredWorkbench(state => ({ postureOperationIds: { ...state.postureOperationIds, [key]: operationId } }))
+          setAuthoredWorkbench(state => ({ postureOperationIds: { ...state.postureOperationIds, [operationKey]: operationId } }))
           try { await checkpointWorkbenchUserDocument() }
           catch (error) {
             forget()
