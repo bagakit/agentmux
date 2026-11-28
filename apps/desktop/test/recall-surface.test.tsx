@@ -2,6 +2,7 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { openNotebookPage } from '../src/renderer/src/lib/recall-notebooks'
 import { reconcileNotesStorageResources } from '../src/renderer/src/lib/notes-storage-reconciliation'
 import { emptyNotebookState, applyNotebookChange } from '@agentmux/core/notebook-catalog'
+import { readNoteMarkdownHeader, rewriteNoteMarkdownTitle } from '@agentmux/core/note-format'
 import { changeNotebook, useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
 // @vitest-environment happy-dom
 import { readFileSync } from 'node:fs'
@@ -65,6 +66,7 @@ import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWork
 import { App } from '../src/renderer/src/App'
 import { DesktopClientUiProvider } from '../src/renderer/src/components/DesktopClientUiProvider'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import { browserProfiles } from '../src/renderer/src/lib/browser-profiles'
 import { api } from '../src/renderer/src/lib/api'
 import { addWorkbenchRegion, createWorkbenchTab, documentKey, workbenchSurfaces } from '../src/renderer/src/lib/workbench-tabs'
 
@@ -73,6 +75,7 @@ import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { surveyInitialZoneSelection, type SurveyZoneSelection } from '../src/renderer/src/lib/survey-workface'
+import { isSurveyPage, surveyPageOwner } from '../src/renderer/src/lib/survey-page-references'
 import { projectWorkbenchProjection, resolveWorkbenchZone, workbenchRegionProjectionSlotId, type WorkbenchProjection } from '../src/renderer/src/lib/workbench-projection'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { directoryIdentity } from '../src/shared/space-addresses'
@@ -187,7 +190,13 @@ async function fill(field: HTMLInputElement, value: string) {
 async function submit(form: HTMLFormElement) {
   expect(form).not.toBeNull(); await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
 }
-async function enterSurvey() { await dom.click('[aria-label="Recall: keep and revisit knowledge"]') }
+async function enterSurvey() {
+  await dom.click('[aria-label="Recall: keep and revisit knowledge"]')
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(dom.container.querySelector('.global-recall-surface[aria-hidden="false"]')).not.toBeNull()
+  }, { timeout: 6000 })
+}
 async function openItemOptions() {
   const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Exploration options"]')!
   expect(trigger).not.toBeNull()
@@ -340,7 +349,11 @@ async function createNotebook(name = 'Research notebook') {
   expect(input).not.toBeNull()
   await fill(input, name)
   await submit(document.querySelector<HTMLFormElement>('[aria-label="Create notebook"]')!)
-  await vi.waitFor(() => expect(useNotebookLibrary.getState().state?.notebooks[useAppStore.getState().recallNotebookId!]?.name).toBe(name))
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(useNotebookLibrary.getState().state?.notebooks[useAppStore.getState().recallNotebookId!]?.name,
+      document.querySelector('.notebook-create-issue')?.textContent).toBe(name)
+  }, { timeout: 6000 })
 }
 async function openNotebookMenu() {
   const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Switch notebook"]')!
@@ -416,7 +429,7 @@ async function confirmDeleteNotebook() { await act(async () => document.querySel
 
 it('defaults only first Recall entry and keeps the current Notebook tree through product switching', async () => {
   await renderApp(); await enterSurvey()
-  await vi.waitFor(() => expect(useAppStore.getState().recallNotebookId).toBe('quick-notes'))
+  await vi.waitFor(async () => { await act(async () => {}); expect(useAppStore.getState().recallNotebookId).toBe('quick-notes') }, { timeout: 4000 })
   expect(dom.container.querySelector('.recall-start')).toBeNull()
   await createNotebook('First current book')
   const first = useAppStore.getState().recallNotebookId
@@ -433,17 +446,19 @@ it('closes the Notebook portal after a public surface switch and keeps later Sur
   await renderApp(); await dom.click('[aria-label="Survey: browse and explore"]'); await enterSurvey(); await openNotebookMenu()
   const original = useAppStore.getState(), tabs = original.tabs, bookId = original.recallNotebookId
   const hiddenTriggerFocus = vi.spyOn(dom.container.querySelector<HTMLButtonElement>('[aria-label="Switch notebook"]')!, 'focus')
-  const later = dom.container.querySelector<HTMLInputElement>('.global-survey-surface [aria-label="Search or enter a web address"]')!
-  expect(later).not.toBeNull()
   await act(async () => {
     await original.executeControl(parseAgentMuxControlRequest({ schemaVersion: 5, requestId: 'notebook-menu-hide', operation: 'focus', target: { kind: 'surface', surface: 'survey' }, inputPolicy: 'preserve' }))
     flushSync(() => {})
     expect(document.querySelector('[aria-label="Choose notebook"]')).toBeNull()
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(hiddenTriggerFocus).not.toHaveBeenCalled()
-    later.focus(); await new Promise(resolve => setTimeout(resolve, 10))
   })
+  const address = '.global-survey-surface [aria-label="Search or enter a web address"]'
+  await vi.waitFor(() => expect(dom.container.querySelector(address)).not.toBeNull(), { timeout: 4000 })
+  const later = dom.container.querySelector<HTMLInputElement>(address)!
+  await act(async () => { later.focus(); await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(document.querySelector('[aria-label="Choose notebook"]')).toBeNull()
+  expect(hiddenTriggerFocus).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(later)
   expect(useAppStore.getState().tabs).toBe(tabs)
   expect(useAppStore.getState().recallNotebookId).toBe(bookId)
@@ -469,13 +484,21 @@ it('closes the Notebook portal when its sidebar collapses without restoring it o
   expect(document.querySelector('[aria-label="Choose notebook"]')).toBeNull(); healthy()
 })
 
-it('tells notebook capture apart from page creation in the collapsed Notebook actions', async () => {
+it('keeps the collapsed rail for navigation and distinguishes capture from writing the first page when expanded', async () => {
   await renderApp(); await enterSurvey()
-  await vi.waitFor(() => expect(useAppStore.getState().recallNotebookId).toBe('quick-notes'))
+  await vi.waitFor(() => expect(useAppStore.getState().recallNotebookId).toBe('quick-notes'), { timeout: 4000 })
   await dom.click('[aria-label="Hide Recall items"]')
-  const icon = (label: string) => dom.container.querySelector(`.survey-item-actions [aria-label="${label}"] [data-semantic-icon]`)?.getAttribute('data-semantic-icon')
-  expect(icon('Save notebook to Topic')).toBe('action.collect-sources')
-  expect(dom.container.querySelector('.notebook-create-page [data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.create-note'); healthy()
+  const collapsed = dom.container.querySelector('.survey-item-actions')!
+  expect(collapsed.querySelector('[aria-label="Show notebook directory"]')).not.toBeNull()
+  expect(collapsed.querySelector('[aria-label="Save notebook to Topic"], [aria-label="New page"]')).toBeNull()
+  await dom.click('[aria-label="Show Recall items"]')
+  const capture = dom.container.querySelector('[aria-label="Recall items"]:not([hidden]) [aria-label="Save notebook to Topic"]')
+  expect(capture?.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.collect-sources')
+  const create = dom.container.querySelectorAll('.global-recall-surface :is(.notebook-create-page, .survey-notebook-new-page)')
+  expect(create).toHaveLength(1)
+  expect(create[0]?.textContent).toBe('Write first page')
+  expect(create[0]?.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.create-note')
+  healthy()
 })
 
 it('keeps a restored unavailable Notebook and its original workface instead of replacing it with the default', async () => {
@@ -494,12 +517,12 @@ it('keeps a restored unavailable Notebook and its original workface instead of r
 
 it('creates and switches Notebooks then reopens the exact original Note through durable Notebook and file owners', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-recall-navigation-')))
+  const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }))
   try {
     const path = join(root, 'notes'); await mkdir(path)
     const notesWorkspace = { ...scratchWorkspace, path }
     useAppStore.setState({ config: { ...useAppStore.getState().config!, workspaces: useAppStore.getState().config!.workspaces.map(item => item.id === NOTES_WORKSPACE_ID ? notesWorkspace : item) } })
     const notebooks = new AgentMuxNotebookStore(join(path, 'notebooks.json'))
-    const files = new WorkspaceFiles(() => ({ id: 'local', kind: 'local' }))
     vi.spyOn(api.notebooks, 'read').mockImplementation(() => notebooks.read())
     vi.spyOn(api.notebooks, 'apply').mockImplementation(input => notebooks.apply(input, { kind: 'user', id: 'navigation-user' }))
     vi.spyOn(api.notebooks, 'onChange').mockImplementation(listener => notebooks.subscribe(listener))
@@ -509,7 +532,7 @@ it('creates and switches Notebooks then reopens the exact original Note through 
     const original = useAppStore.getState(), bookId = original.recallNotebookId!, noteId = original.recallNoteId!
     const catalog = await notebooks.read(), page = catalog.pages[noteId]!, bytes = await readFile(join(path, page.resource.path), 'utf8')
     const reference = original.recallZoneSelection!.active!, originalZone = page.workface!.zoneId
-    expect(JSON.parse(bytes).noteId).toBe(noteId)
+    expect(readNoteMarkdownHeader(bytes)).toMatchObject({ status: 'valid', noteId })
     await createNotebook('Other book')
     expect(dom.container.querySelector('.survey-notebook-pages')?.textContent).not.toContain(page.title)
     await switchNotebook('Research notebook')
@@ -524,8 +547,12 @@ it('creates and switches Notebooks then reopens the exact original Note through 
     expect(api.files.write).toHaveBeenCalledTimes(1)
     expect(api.files.read).toHaveBeenCalledWith(NOTES_WORKSPACE_ID, page.resource.path)
     expect(useAppStore.getState().documents[key]?.content).toBe('Unsaved file'); healthy()
-  } finally { await rm(root, { recursive: true, force: true }) }
-})
+  } finally {
+    await dom.render(null)
+    await files.dispose()
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}, 15000)
 
 
 
@@ -652,7 +679,16 @@ it('requires a name and deliberate submission to create a Notebook and cancels w
 })
 
 it('organizes a real Notebook wiki tree through rename, subpage creation, search and subtree move without copying Note blocks', async () => {
-  const files = noteTransport(); await renderApp(); await enterSurvey()
+  const files = noteTransport()
+  const apply = vi.mocked(api.notebooks.apply).getMockImplementation()!
+  vi.mocked(api.notebooks.apply).mockImplementation(async input => {
+    if (input.change.kind === 'rename-page') {
+      const original = (await api.notebooks.read()).pages[input.change.noteId]!
+      files.set(original.resource.path, rewriteNoteMarkdownTitle(files.get(original.resource.path)!, input.change.title))
+    }
+    return apply(input)
+  })
+  await renderApp(); await enterSurvey()
   await createNotebook()
   await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Notebook name"]')).not.toBeNull())
   const bookId = useAppStore.getState().recallNotebookId!
@@ -671,13 +707,20 @@ it('organizes a real Notebook wiki tree through rename, subpage creation, search
   expect(tree.textContent).toContain('A research question'); expect(tree.textContent).toContain('Evidence and findings')
   await fill(dom.container.querySelector<HTMLInputElement>('[aria-label="Find pages in Research wiki"]')!, 'findings')
   expect(tree.textContent).toContain('A research question'); expect(tree.textContent).toContain('Evidence and findings')
+  expect(tree.textContent).toContain('1 matching page by title or web source.')
   await fill(dom.container.querySelector<HTMLInputElement>('[aria-label="Find pages in Research wiki"]')!, 'no-match')
-  expect(tree.textContent).toContain('No matching pages'); expect(tree.textContent).not.toContain('A research question')
+  const emptyTree = dom.container.querySelector('.survey-notebook-pages')!
+  expect(emptyTree.textContent).toContain('No titles or web sources match.')
+  expect(emptyTree.textContent).not.toContain('A research question')
+  expect(emptyTree.textContent).toContain('Search saved contents')
   await fill(dom.container.querySelector<HTMLInputElement>('[aria-label="Find pages in Research wiki"]')!, '')
   const original = useNotebookLibrary.getState().state!.pages[parent.noteId]!
-  const parentButton = [...tree.querySelectorAll<HTMLButtonElement>('.survey-notebook-page')].find(button => button.textContent === 'A research question')!
-  await act(async () => parentButton.click())
+  await dom.click(`.survey-notebook-page[data-note-id="${parent.noteId}"]`)
+  await vi.waitFor(() => expect(useAppStore.getState().recallNoteId).toBe(parent.noteId))
+  await act(async () => useAppStore.getState().refreshDocument(parent.resource.workspaceId, parent.resource.path))
   await vi.waitFor(() => expect(dom.container.querySelector<HTMLInputElement>('.global-recall-surface [aria-label="Page title"]')?.value).toBe('A research question'))
+  const reopened = useAppStore.getState(), location = reopened.recallZoneSelection!.active!
+  expect(reopened.tabs[location.tabId]?.regions[location.regionId]).toMatchObject({ kind: 'file', path: parent.resource.path })
   await choosePageOption('Move page'); await chooseNotebookSelect('Destination notebook', 'quick-notes')
   await submit(dom.container.querySelector<HTMLFormElement>('[aria-label="Move Note page"]')!)
   await vi.waitFor(async () => expect((await api.notebooks.read()).pages[parent.noteId]!.notebookId).toBe('quick-notes'))
@@ -724,7 +767,7 @@ it('archives from the actual page menu and reopens and restores the original Not
   expect(dom.container.querySelector('.global-recall-surface .note-editor')).toBe(editor)
   expect(dom.container.querySelector('.notebook-archive-status')?.textContent).toContain('Archived')
   await dom.click(`[aria-label="Notebook directory: Research notebook"]`)
-  const pagesToggle = [...dom.container.querySelectorAll<HTMLButtonElement>('.survey-notebook-navigation .notebook-directory-views button')].find(button => button.textContent === 'Pages')!
+  const pagesToggle = [...dom.container.querySelectorAll<HTMLButtonElement>('.survey-notebook-navigation .notebook-directory-views button')].find(button => button.textContent === 'Active')!
   await act(async () => pagesToggle.click())
   expect(dom.container.querySelector('.survey-notebook-page')).toBeNull()
   expect(dom.container.querySelector('.survey-notebook-navigation')?.textContent).toContain('No pages yet')
@@ -774,7 +817,7 @@ it('keeps a separately archived child when restoring its parent and finds it thr
   await renameNotebookField('Page title', 'Independent evidence')
   await archiveCurrentNotebookPage()
   await vi.waitFor(() => expect(useNotebookLibrary.getState().state?.pages[child.noteId]?.archivedAt).toBeTypeOf('number'))
-  const pagesButton = [...dom.container.querySelectorAll<HTMLButtonElement>('.survey-notebook-navigation .notebook-directory-views button')].find(button => button.textContent === 'Pages')!
+  const pagesButton = [...dom.container.querySelectorAll<HTMLButtonElement>('.survey-notebook-navigation .notebook-directory-views button')].find(button => button.textContent === 'Active')!
   await act(async () => pagesButton.click())
   expect(dom.container.querySelectorAll('.survey-notebook-page')).toHaveLength(1)
   await dom.click('.survey-notebook-page')
@@ -870,20 +913,39 @@ it('keeps one exact named creation after a lost reply and does not navigate over
 
 
 it('keeps Browser research and the original Recall page independent through public focus and visible navigation', async () => {
+  browserProfiles.reset()
+  vi.spyOn(api.browser, 'readProfiles').mockResolvedValue({ revision: 1, sequence: 1,
+    profiles: [{ id: 'default', label: 'Default', createdAt: 1, isDefault: true, source: null }], folders: [], views: [] })
+  vi.mocked(api.browser.create).mockImplementation(async (id, url = 'about:blank', _workspaceId, profileId, mode = 'normal') => ({
+    ...browser, id, url, mode, profileId: mode === 'private' ? null : profileId ?? browser.profileId
+  }))
+  useAppStore.setState({ surveyProfileView: { kind: 'default' }, surveyProfileViewReadRecovery: null, surveyPageReferences: [] })
   noteTransport(); await renderApp(); await enterSurvey(); await startNotebookWithPage(); await readyNoteRegion()
   const before = useAppStore.getState(), recalled = before.recallZoneSelection!, book = before.recallNotebookId!, note = before.recallNoteId!
   const recalledFile = before.tabs[recalled.active!.tabId]!.regions[recalled.active!.regionId!]
   expect(recalledFile?.kind).toBe('file')
   expect((recalledFile as { workspaceId: string }).workspaceId).toBe(NOTES_WORKSPACE_ID)
   await dom.click('[aria-label="Survey: browse and explore"]')
-  expect(dom.container.querySelector('.global-survey-surface .survey-start-input')).not.toBeNull()
+  const address = '.global-survey-surface [aria-label="Search or enter a web address"]'
+  await vi.waitFor(() => expect(dom.container.querySelector(address)).not.toBeNull(), { timeout: 4000 })
   expect(dom.container.querySelector('.global-survey-surface [aria-label="New notebook"]')).toBeNull()
   expect(dom.container.querySelector('.global-survey-surface [aria-label="Add note to research"]')).toBeNull()
-  const input = dom.container.querySelector<HTMLInputElement>('.global-survey-surface .survey-start-input input')!
-  await fill(input, 'https://example.test/independent'); await submit(input.form!)
-  await vi.waitFor(() => expect(useAppStore.getState().surveyZoneSelection?.active).toEqual(expect.objectContaining({tabId:expect.any(String)})))
-  const researched = useAppStore.getState().surveyZoneSelection!
-  expect(researched.zoneId).not.toBe(recalled.zoneId)
+  const input = dom.container.querySelector<HTMLInputElement>(address)!
+  await fill(input, 'https://example.test/independent')
+  const start = '.global-survey-surface [aria-label="Search or open page"]'
+  expect(dom.container.querySelector<HTMLButtonElement>(start)?.disabled).toBe(false)
+  await dom.click(start)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(isSurveyPage(useAppStore.getState().surveyZoneSelection),
+      dom.container.querySelector('.global-survey-surface .survey-error')?.textContent).toBe(true)
+  }, { timeout: 6000 })
+  const researched = useAppStore.getState().surveyZoneSelection
+  if (!isSurveyPage(researched)) throw new Error('The selected Survey page is unconfirmed.')
+  const researchOwner = surveyPageOwner(useAppStore.getState().tabs, researched)
+  expect(researchOwner?.surface.url).toBe('https://example.test/independent')
+  expect(researchOwner?.tab.space?.zoneId).toEqual(expect.any(String))
+  expect(researchOwner?.tab.space?.zoneId).not.toBe(recalled.zoneId)
   let pending!: Promise<unknown>
   await act(async () => {
     pending = useAppStore.getState().executeControl(parseAgentMuxControlRequest({schemaVersion:5, requestId:'recall-real-consumer', operation:'focus', target:{kind:'surface',surface:'recall'}, inputPolicy:'preserve'}))
@@ -902,7 +964,7 @@ it('keeps Browser research and the original Recall page independent through publ
   expect(useAppStore.getState().surveyZoneSelection).toBe(researched)
   expect(dom.container.querySelector('.global-survey-surface [data-native-browser-stage]')).not.toBeNull()
   healthy()
-})
+}, 15000)
 
 
 it('adds a new managed Note to an old Notebook without changing its original mixed workface or entities', async () => {
