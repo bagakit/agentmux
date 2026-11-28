@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { open } from 'node:fs/promises'
+import { lstat, open } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
 import type { codexFailure } from './errors.js'
@@ -20,6 +20,7 @@ export type CodexPromptEvidence = {
 
 export type CodexEvidenceContext = {
   nativeHandle?: Readonly<{ kind: string; providerId?: string; sessionId: string; transcriptPath?: string }>
+  requireCompleteNativeSnapshot?: true
   nativePromptPredecessor?: Readonly<{ run: { runId: string }; sourceId: string; evidenceId: string }>
 }
 
@@ -135,6 +136,12 @@ export async function readCodexTurnSnapshot(context: CodexEvidenceContext, obser
     const tail = Buffer.alloc(size - start)
     await file.read(tail, 0, tail.length, start)
     const completeEnd = tail.lastIndexOf(10)
+    if (context.requireCompleteNativeSnapshot) {
+      if (completeEnd < 0 || completeEnd !== tail.length - 1) return null
+      const current = await lstat(handle.transcriptPath, { bigint: true })
+      if (!current.isFile() || current.dev !== stat.dev || current.ino !== stat.ino ||
+          current.size !== stat.size || current.mtimeNs !== stat.mtimeNs || current.ctimeNs !== stat.ctimeNs) return null
+    }
     if (completeEnd < 0) return start ? noRecentTurn : null
     const first = start ? tail.indexOf(10) + 1 : 0
     if (start && first >= completeEnd) return noRecentTurn

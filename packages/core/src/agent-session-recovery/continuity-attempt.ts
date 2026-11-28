@@ -22,7 +22,7 @@ import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
 import { isInitialContinuityObservationReason, normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult, type AgentMuxAgentContinuityRunEvidence } from './continuity-contract.js'
 import { decideAgentSessionContinuity, agentContinuityAdmission, agentSessionHasNoNativeConversation } from './continuity-policy.js'
 import { startupIdlePredecessor } from './continuity-activity.js'
-import type { AgentCapabilitySnapshot, AgentMuxRun, AgentMuxStoredAgentSession } from '../types.js'
+import type { AgentCapabilitySnapshot, AgentMuxRun, AgentMuxStoredAgentSession, AgentPromptExecutionEvidence } from '../types.js'
 import { safeId, terminalEnvironment } from '../agent-runtime-helpers.js'
 import type { AgentSessionRecoveryPorts } from './ports.js'
 
@@ -69,11 +69,35 @@ export async function performAgentContinuity(
   let startupObservation = context.startupObservation
   let retainedIdleBasis: ReturnType<typeof startupIdlePredecessor>
   let resumedIdleAt: number | undefined
+  let confirmedCompletion: AgentPromptExecutionEvidence | undefined
+  let endedInputBytes: number | null | undefined
+  const recoveryNativeContext = async (session: AgentMuxStoredAgentSession, previousRun: typeof retainedRun) => {
+    const nativeHandle = session.nativeHandle
+    // A confirmed locator stands on its own. An ID-only Provider must resolve
+    // the record via the original launch environment, never the current defaults.
+    if (nativeHandle?.kind === 'provider' && nativeHandle.transcriptPath) return { args: [], workspacePath: session.workspacePath, nativeHandle }
+    const { nativePromptPredecessor: _liveInputCut, ...source } = await ports.providers.providerNativeContext(session, previousRun)
+    return source
+  }
+  const observeIdlePredecessor = async (basis: NonNullable<typeof retainedIdleBasis>, session: AgentMuxStoredAgentSession) => {
+    try {
+      const provider = ports.providers.providers.get(basis.nativeHandle.providerId)
+      const observed = await provider.readPromptExecutionEvidence?.({
+        ...await recoveryNativeContext(session, retainedRun), nativeHandle: basis.nativeHandle, requireCompleteNativeSnapshot: true, signal
+      })
+      return observed?.nativeTurnId === basis.nativeTurnId && observed.state === 'ended' &&
+        observed.endReason === 'completed' && observed.observedAt === basis.observedAt ? observed : undefined
+    } catch (error) {
+      recordFailure(error)
+    } finally {
+      signal.throwIfAborted()
+    }
+  }
   const status = (runId: string) => input.trigger === 'startup'
     ? ports.runtime.kernel.status(runId, supervisor.startupStatusSignal())
     : ports.runtime.kernel.status(runId)
   const assertStartupObservation = (session: AgentMuxStoredAgentSession | null): void => {
-    if (retainedIdleBasis && (!session || !isDeepStrictEqual(retainedIdleBasis, startupIdlePredecessor(session)))) throw new AgentMuxError(
+    if (retainedIdleBasis && (!session || !isDeepStrictEqual(retainedIdleBasis, startupIdlePredecessor(session, endedInputBytes)))) throw new AgentMuxError(
       'The original native turn cut changed during startup. This observation admitted no Start.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
       { disposition: 'not_applied', confirmedInputBytes: null })
     if (!startupObservation) return
@@ -700,21 +724,16 @@ export async function performAgentContinuity(
     } else if (!nativeConversationAbsent) admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
       admittedAt: receipt.admittedAt, now, ...(receipt.timingOverride ? { timingOverride: receipt.timingOverride } : {}) })
     if (receipt.trigger === 'startup' && admission?.kind === 'pending' && admission.reason === 'idle-unknown') {
-      const basis = startupIdlePredecessor(current)
-      const provider = ports.providers.providers.get(current.providerId)
-      if (basis && provider.readPromptExecutionEvidence) {
-        try {
-          const { nativePromptPredecessor: _projection, ...native } = await ports.providers.providerNativeContext(current, retainedRun)
-          const observed = await provider.readPromptExecutionEvidence({ ...native, signal })
-          if (observed?.sourceId === basis.predecessor.sourceId && observed.id === basis.predecessor.evidenceId &&
-              observed.state === 'ended' && observed.endReason === 'completed' && observed.observedAt !== undefined) {
-            retainedIdleBasis = basis
-            resumedIdleAt = observed.observedAt
-            admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
-              admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt })
-          }
-        } catch (error) { recordFailure(error) }
-        signal.throwIfAborted()
+      endedInputBytes = run?.acceptedInputBytes
+      const basis = startupIdlePredecessor(current, endedInputBytes)
+      if (basis) {
+        confirmedCompletion = await observeIdlePredecessor(basis, current)
+        resumedIdleAt = confirmedCompletion?.observedAt
+        if (resumedIdleAt !== undefined) {
+          retainedIdleBasis = basis
+          admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
+            admittedAt: receipt.admittedAt, now: Date.now(), resumedIdleAt })
+        }
       }
     }
     if (admission?.kind === 'pending') return pending(admission.reason, evidence, admission.nextActionAt)
@@ -753,8 +772,13 @@ export async function performAgentContinuity(
         ...(oldInput?.inputKey ? { key: structuredClone(oldInput.inputKey) } : {}) }
       // Restore the original conversation independently of any new automatic input.
       // Freeze old-writer evidence before resume can create an initial-idle predecessor.
-      if (!receipt.interruption && !receipt.intentOperationId) receipt.interruption = await inspectAgentSessionInterruption(current,
-        ports.providers.providers.get(current.providerId), policy, [])
+      if (!receipt.interruption && !receipt.intentOperationId) {
+        const provider = ports.providers.providers.get(current.providerId)
+        const source = !confirmedCompletion && provider.readPromptExecutionEvidence && !(handle?.kind === 'provider' && handle.transcriptPath)
+          ? await recoveryNativeContext(current, retainedRun).catch(() => null) : undefined
+        receipt.interruption = await inspectAgentSessionInterruption(current, provider, policy, [],
+          Date.now(), confirmedCompletion, source)
+      }
       receipt.interruptedWorking = !receipt.intentOperationId && receipt.interruption?.state === 'interrupted'
       if (!prior?.recoveryInputs) receipt.recoveryInputs = { reminder: '',
         continuation: receipt.trigger !== 'input' && receipt.interruptedWorking && policy.continuationEnabled ? DEFAULT_AGENT_CONTINUITY_CONTINUATION : '' }
@@ -937,6 +961,13 @@ export async function performAgentContinuity(
   const start = async (): Promise<AgentMuxAgentContinuityResult> => {
     signal.throwIfAborted()
     ports.connection.assertConnectionEpoch(epoch)
+    if (retainedIdleBasis && current) {
+      const originalTime = (await observeIdlePredecessor(retainedIdleBasis, current))?.observedAt
+      if (originalTime === undefined || Date.now() - originalTime > policy.confirmedIdleWindowMs) {
+        retainedIdleBasis = undefined
+        return pending(originalTime === undefined ? 'idle-unknown' : 'idle-window-expired', evidence)
+      }
+    }
     receipt.kind = 'starting'; receipt.reason = admission?.kind === 'resume' ? admission.reason : 'explicit-request'; receipt.evidence = evidence
     // An explicit re-entry may continue its own unfinished manual request after
     // that request's backend ended. A paused observation is not cancellation or

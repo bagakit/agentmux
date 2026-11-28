@@ -1,20 +1,39 @@
 import { activityEvidenceSupersedes } from '../agent-semantic-state.js'
 import { nativeTargetSourceUnconfirmed } from '../agent-native-source.js'
-import { agentInterruptedNativeTurn, agentNativeTurnEnd, sameRun } from '../agent-session-identity.js'
+import { agentInterruptedNativeTurn, agentNativeTurnEnd, sameNativeHandle, sameRun } from '../agent-session-identity.js'
 import { nativeInputSourceId } from '../native-input-correlation.js'
 import { isAgentActivityStatusSource } from '../agent-status-freshness.js'
 import type { AgentMuxStoredAgentSession, AgentStatus } from '../types.js'
 
-/** The original turn cut is historical. Its time can qualify context recovery,
- * while the current Run's input and activity remain separate. */
-export function startupIdlePredecessor(session: AgentMuxStoredAgentSession) {
-  const { nativePromptPredecessor: predecessor, nativeBinding, nativeHandle } = session
+/** A resumed Run can carry the original completed turn across a reboot without
+ * treating a process-local input observation as the identity of that turn. */
+export function startupIdlePredecessor(session: AgentMuxStoredAgentSession, acceptedInputBytes: number | null | undefined) {
+  const { nativeBinding, nativeHandle } = session
   const previous = session.retiredRuns.at(-1)
-  if (!predecessor || !previous || !sameRun(predecessor.run, session.run) || !sameRun(predecessor.previousRun, previous) ||
-      !nativeBinding || !sameRun(nativeBinding.run, session.run) || nativeHandle?.kind !== 'provider' || nativeHandle.providerId !== session.providerId ||
-      session.nativeSourceObservation?.state === 'changed' || session.semanticStatus || session.recoveryActivity ||
-      session.promptCompletionAdmission || session.terminalPromptSubmission) return
-  return { predecessor, nativeHandle }
+  if (!previous || !nativeBinding || !sameRun(nativeBinding.run, session.run) ||
+      nativeHandle?.kind !== 'provider' || nativeHandle.providerId !== session.providerId ||
+      session.nativeSourceObservation?.state === 'changed' || session.nativeSourceObservation?.state === 'ambiguous' ||
+      session.semanticStatus || session.recoveryActivity || session.promptCompletionAdmission || session.terminalPromptSubmission) return
+
+  const attempts = Object.values(session.continuityOperations ?? {}).filter(operation => operation.kind === 'resumed' &&
+    operation.agentSessionId === session.agentSessionId && operation.newRun && sameRun(operation.newRun, session.run))
+  const [attempt] = attempts
+  const boundary = attempt?.resumedInputBoundary, turn = attempt?.interruption
+  if (attempts.length !== 1 || !attempt || !sameRun(attempt.previousRun, previous) || !sameNativeHandle(attempt.nativeTarget, nativeHandle) ||
+      attempt.launchInput || attempt.messageInput || attempt.recoveryDelivery || !boundary || boundary.superseded ||
+      !turn || !sameRun(turn.previousRun, previous) ||
+      !sameNativeHandle(turn.nativeTarget, nativeHandle) || !turn.nativeTurnId || turn.nativeObservedAt === undefined) return
+
+  let protocolEnd = boundary.protocolInput?.endByte ?? boundary.initialInputByte
+  const handshake = session.terminalHandshake
+  if (handshake?.acknowledged && sameRun(handshake.run, session.run) && handshake.inputByteRange.startByte === protocolEnd) {
+    protocolEnd = handshake.inputByteRange.endByte
+  }
+  // A cold ctxmux Run may have no byte cursor. The durable input flags above
+  // and the Provider's complete latest turn still independently fence this read.
+  // A known later cursor disproves the original cut.
+  if (acceptedInputBytes != null && acceptedInputBytes !== protocolEnd) return
+  return { operationId: attempt.operationId, nativeHandle, nativeTurnId: turn.nativeTurnId, observedAt: turn.nativeObservedAt }
 }
 
 export function exactRecoveryActivity(session: AgentMuxStoredAgentSession) {

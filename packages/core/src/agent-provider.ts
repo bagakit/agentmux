@@ -136,6 +136,8 @@ export type AgentProviderPromptExecutionContext = {
   /** Original private launch-source environment, resolved by the Core owner. */
   env?: Readonly<Record<string, string | undefined>>
   nativeHandle?: Readonly<AgentNativeSessionHandle>
+  /** A cold recovery read must observe a complete, unchanged native snapshot. */
+  requireCompleteNativeSnapshot?: true
   /** Only the exact current Core Run can consume its pre-resume native evidence. */
   nativePromptPredecessor?: Readonly<AgentNativePromptPredecessor>
   /** Cancellation abandons only this read-only observation, never the Agent. */
