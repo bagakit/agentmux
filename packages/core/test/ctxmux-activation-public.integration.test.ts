@@ -75,7 +75,10 @@ it('compiled Core owns SDK activation and public client/CLI reconnect to two ori
     for (const [index, run] of runs.entries()) {
       expect(listed).toContainEqual(expect.objectContaining({ runId: run.runId, pid: run.pid, state: 'running' }))
       const text = `original-input-${index}`
-      await reopened.writeTerminal(run, { ownerInstanceId: after.ctxmux.instanceId, operationId: `input-${index}`, expectedByte: 0, data: text })
+      const ack = await reopened.writeTerminal({ runId: run.runId }, {
+        ownerInstanceId: after.ctxmux.instanceId, operationId: `input-${index}`, expectedByte: 0, data: text
+      })
+      expect(ack).toMatchObject({ runId: run.runId, acceptedThroughByte: Buffer.byteLength(text) })
       await until(async () => (await reopened.readRunReplay(run)).replay.map(chunk => chunk.data).join(''), value => value.includes('echo:' + text))
       await reopened.stopTerminal({ runId: run.runId })
     }
