@@ -29,4 +29,6 @@ node apps/desktop/scripts/capture-message-delivery-diagnostics.mjs
 
 `--only=annotation-editor` 使用[原对话批注工作面](../conversation-annotation-note/entry.tsx)的 SessionPane、Core 阅读投影和产品样式，覆盖 640px／320px 明暗及窄面加草稿失败。选择原文第二处短语、打开批注并输入，核对共享底栏和发送主次。关闭重开后验证原稿，再调用真正的加入草稿入口。窄面检查实际输入的名称、说明与拒绝反馈，共享字段在拒绝后保留节点、焦点、选区及内容。Chromium 的组字开始和撤销在实际输入中执行，带组字标记的 Escape 单独检查。原文位于合成阅读页，私有适配器拒绝 Run 控制，不发送用户消息。
 
+`--only=side-question` 沿[从对话选区发起侧问](../../../../../docs/design/behavior/agent-capabilities-and-messaging.md#从对话选区发起侧问)，使用同一真实 SessionPane、选区工具栏、Derived 确认页、右侧分屏和本机草稿。覆盖 1150px 深色和 640px 浅色减少动态效果的五个操作阶段。私有适配器提供原生会话、消息与创建回执，核对右分屏请求、首条原文与问题以及父草稿的实际追加。
+
 在同一 Outbox 用 `--only=density` 查看带独立旧日志与完整 stack/cause 的原 Core native-environment 等待回执。640px 深色和 320px 浅色中，展开后复制摘要，再测试完整复制失败和成功，用键盘读到原文尾部。摘要保留输入引用、代次和原原因。完整 JSON 保留实际 error 来源引用、Core 回执和独立日志。复制前后 Session、队列和两侧草稿原值保持。验收限已收到的资料。

@@ -470,15 +470,66 @@ async function annotationEditorScene(width, appearance) {
   result.events.push({ width, appearance, geometry, originalDraftAndSelectionVerified: true })
 }
 
+async function sideQuestionScene(width, appearance) {
+  await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false })
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: width === 640 ? 'reduce' : 'no-preference' }] })
+  await evaluate(`annotationPreview.theme(${JSON.stringify(appearance)})`)
+  const button = (scope, label) => `[...document.querySelectorAll(${JSON.stringify(scope + ' button')})].find(button=>button.textContent.trim()===${JSON.stringify(label)})`
+  const select = async (scope, text) => {
+    const passage = `[...document.querySelectorAll(${JSON.stringify(scope + ' .log-turn__body p')})].find(p=>p.textContent.includes(${JSON.stringify(text)}))`
+    await waitFor(`Boolean(${passage})`)
+    await evaluate(`(()=>{const p=${passage};p.scrollIntoView({block:'center'});const node=p.firstChild, range=document.createRange(), text=${JSON.stringify(text)}, start=node.textContent.indexOf(text);
+      range.setStart(node,start);range.setEnd(node,start+text.length);getSelection().removeAllRanges();getSelection().addRange(range);p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))})()`)
+    await waitFor("document.querySelector('.conversation-selection-actions')?.style.visibility==='visible'")
+  }
+  const question = '回执丢失后，为什么要按原请求标识查询？'
+  const original = '先请一位同事核对原会话与 Run 身份，再模拟创建回执丢失。'
+  await select('[data-side-original]', original)
+  await capture(width, 'side-question-selection')
+  await click(button('.conversation-selection-actions', '侧问'))
+  const edit = `document.querySelector('.log-turn__annotation[aria-label="侧问"]')`
+  await waitFor(`${edit}?.style.visibility==='visible' && document.activeElement===${edit}.querySelector('textarea')`)
+  await win.webContents.debugger.sendCommand('Input.insertText', { text: question })
+  await capture(width, 'side-question-edit')
+  await click(button('.log-turn__annotation[aria-label="侧问"]', '预览侧问'))
+  await waitFor("Boolean(document.querySelector('[data-current-fork-review]'))")
+  await capture(width, 'side-question-confirmation')
+  await click(button('[data-current-fork-review]', '在右侧提问'))
+  const answer = '缺少回执时，按原请求标识查询已受理的操作。'
+  await select('[data-side-answer]', answer)
+  await capture(width, 'side-question-answer-selection')
+  await click(button('.conversation-selection-actions', '引用回原对话'))
+  await waitFor(`annotationPreview.draft().includes(${JSON.stringify(answer)})`)
+  await capture(width, 'side-question-answer-in-draft')
+  const [request] = await evaluate('annotationPreview.forkRequests')
+  assert.equal(await evaluate('annotationPreview.forkRequests.length'), 1)
+  assert.equal(request.destination.split, 'right')
+  assert.equal(request.quote.quote, original); assert.equal(request.quote.note, question)
+  assert.match(await evaluate('annotationPreview.draft()'), /^我会整理本周评审的验收清单。/)
+  assert.deepEqual(await evaluate('annotationPreview.controls'), [])
+  result.events.push({ width, appearance, requestId: request.requestId, quote: request.quote, rightSplit: true, answerAppended: true })
+}
+
 app.whenReady().then(async () => {
   try {
     await fs.mkdir(evidence, { recursive: true })
     win = new BrowserWindow({ show: false, width: 1281, height: 820, webPreferences: { backgroundThrottling: false, sandbox: false } })
     result.consoleErrors = []
     win.webContents.on('console-message', details => { if (details.level === 'error') result.consoleErrors.push(details.message) })
-    const annotationQuery = { query: { 'compact-editor': '1' } }
-    await win.loadFile(html, only === 'annotation-editor' ? annotationQuery : undefined); win.webContents.debugger.attach('1.3')
+    const annotationQuery = { query: { 'compact-editor': '1', ...(only === 'side-question' ? { 'side-question': '1' } : {}) } }
+    const annotation = only === 'annotation-editor' || only === 'side-question'
+    await win.loadFile(html, annotation ? annotationQuery : undefined); win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    if (only === 'side-question') {
+      for (const [width, appearance] of [[1150, 'dark'], [640, 'light']]) {
+        result.stage = `${width}-side-question`
+        if (result.events.length) await win.loadFile(html, annotationQuery)
+        await waitFor('Boolean(window.annotationPreview)')
+        await sideQuestionScene(width, appearance)
+      }
+      result.passed = true
+      return
+    }
     if (only === 'annotation-editor') {
       for (const width of [640, 320]) for (const appearance of ['dark', 'light']) {
         result.stage = `${width}-annotation-editor-${appearance}`
@@ -698,7 +749,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     result.failure = { name: error.name, message: error.message, stack: error.stack, stage: result.stage }
     if (win && !win.isDestroyed()) {
-      result.dom = only === 'annotation-editor'
+      result.dom = only === 'annotation-editor' || only === 'side-question'
         ? await evaluate('({focus:document.activeElement?.tagName, body:document.body.innerText, reads:window.annotationPreview?.reads})')
         : await evaluate(`({focus:document.activeElement?.outerHTML,mailbox:${mailbox}?.outerHTML,facts:window.deliveryDiagnostics?.facts()})`)
       await capture(0, 'failed-scene')

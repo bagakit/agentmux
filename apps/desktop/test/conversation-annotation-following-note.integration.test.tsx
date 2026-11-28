@@ -1,6 +1,8 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
-import { parseConversationQuote } from '@agentmux/core/conversation-quote'
+import { parseConversationQuote, readConversationRecordLocation } from '@agentmux/core/conversation-quote'
+import type { AgentMuxSpaceControlRequest } from '@agentmux/core/control'
+import { createWorkspaceLayout } from '@agentmux/layout'
 import { act, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
@@ -9,6 +11,9 @@ import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/c
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { agentSessionPresentationIndex } from '../src/renderer/src/lib/session-presentation'
+import { takeComposerDraftEdits } from '../src/renderer/src/lib/composer-draft-edits'
 
 const positioning = vi.hoisted(() => ({ held: false, release: [] as Array<() => void>, referenceUpdates: new Set<() => void>() }))
 vi.mock('@floating-ui/dom', async importOriginal => {
@@ -29,7 +34,9 @@ vi.mock('../src/renderer/src/components/AgentSessionComposer', () => ({ AgentSes
 vi.mock('../src/renderer/src/components/AgentRegionHeader', () => ({ AgentRegionHeader: ({ onHistory }: { onHistory?: () => void }) => <header>{onHistory ? <button onClick={onHistory}>History</button> : null}</header> }))
 vi.mock('../src/renderer/src/components/SessionResultReview', () => ({ SessionResultReview: () => null }))
 vi.mock('../src/renderer/src/components/AgentLifecycleFeedback', () => ({ AgentLifecycleFeedback: () => null }))
-vi.mock('../src/renderer/src/components/OpenDestinationBar', () => ({ OpenDestinationPopover: () => null }))
+vi.mock('../src/renderer/src/components/OpenDestinationBar', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/renderer/src/components/OpenDestinationBar')>(), OpenDestinationPopover: () => null
+}))
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 
@@ -56,7 +63,7 @@ async function render(node: ReactNode) {
     const disclosures = await vi.waitFor(async () => {
       await flush()
       const rows = host.querySelectorAll<HTMLButtonElement>('[aria-label="展开采集内容"]')
-      expect(rows.length).toBe(useAppStore.getState().timelines.a!.items.length)
+      expect(rows.length, host.textContent ?? '').toBe(useAppStore.getState().timelines.a!.items.length)
       return rows
     })
     for (const trigger of disclosures) await click(trigger)
@@ -110,10 +117,20 @@ beforeEach(() => {
   vi.spyOn(Range.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(20, rectTop, 340, 40))
 })
 afterEach(async () => {
-  for (const write of writers) expect(write).toHaveBeenCalledTimes(0)
-  await act(async () => root.unmount()); host.remove(); window.getSelection()?.removeAllRanges()
-  await reading?.close(); reading = undefined
-  useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
+  try {
+    for (const write of writers) expect(write).toHaveBeenCalledTimes(0)
+  } finally {
+    await act(async () => root.unmount()); host.remove(); window.getSelection()?.removeAllRanges()
+    const finished = reading
+    reading = undefined
+    try { await finished?.close() }
+    catch (error) {
+      if (error instanceof AggregateError) throw new AggregateError(error.errors, error.errors.map(String).join('\n'))
+      throw error
+    } finally {
+      useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear()
+    }
+  }
 })
 describe('Selection is a reading action before an annotation', () => {
   it('shows only Copy/Annotate without an editor, underline, draft or focus change', async () => {
@@ -509,5 +526,161 @@ describe('Actual conversation Range -> following note -> original reply draft', 
     range.selectNodeContents(label); selection.removeAllRanges(); selection.addRange(range)
     await act(async () => body(records[0]!).dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))); await flush()
     expect(document.querySelector('.log-turn__annotation:not([hidden])')).toBeNull(); expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
+  })
+})
+
+const sideQuote = 'repeated phrase'
+const sideQuestion = '  Why is this passage important?\nKeep the original wording.  '
+const sideNativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'native-a', transcriptPath: _hygiene_fixturePath('native-a.jsonl') }
+const location = { spaceId: null, zoneId: 'zone', workspaceId: 'ws', displayWorkspaceId: 'ws', groupId: 'group', tabId: 'tab', regionId: 'region' }
+const sideCatalog = { spaces: [], zones: [], bindings: [], tabs: [], locations: [location],
+  regions: [{ kind: 'agent', regionId: 'region', tabId: 'tab', agentSessionId: 'a', runId: 'run-a' }] }
+const sideReport = (requestId: string, initialPrompt: 'confirmed' | 'unknown' = 'confirmed') => ({
+  operation: 'agent.open', requestId, outcome: 'opened', from: null, to: { ...location, regionId: 'right-region' },
+  agent: { agentSessionId: 'child', runId: 'child-run', hostId: 'local', initialPrompt },
+  resource: null, save: { layoutApplied: true, clientStateWritten: true, storageFlushRequested: true, diskDurability: 'confirmed', reason: null }, issues: []
+})
+function forkSession() {
+  const source = agent('a')
+  return { ...source, nativeHandle: sideNativeHandle, capabilities: { ...source.capabilities, providerFork: { current: true as const } } }
+}
+function installSideQuestion(launch = (requestId: string) => sideReport(requestId)) {
+  const control = vi.fn(async (request: AgentMuxSpaceControlRequest) => {
+    if (request.operation === 'agent.open') return launch(request.requestId)
+    if (request.operation === 'space.inspect' && 'requestId' in request.target) {
+      const requestId = request.target.requestId!
+      return { operation: 'space.inspect', catalog: sideCatalog, request: { known: true, requestId, report: sideReport(requestId) } }
+    }
+    return { operation: 'space.inspect', catalog: { ...sideCatalog, regions: [{ ...sideCatalog.regions[0]!,
+      runId: useAppStore.getState().sessions[0]?.control.run.runId }] } }
+  })
+  useAppStore.setState({ sessions: [forkSession()], agentOperations: {}, spatialRequests: {},
+    tabs: { tab: createWorkbenchTab('tab', { kind: 'agent', phase: 'attached', sessionId: 'a', workspaceId: 'ws', regionId: 'region' }) },
+    layouts: { ws: createWorkspaceLayout('group', ['tab']) }, activeWorkspaceId: 'ws', mainSurface: 'workbench',
+    executeControl: control as unknown as ReturnType<typeof useAppStore.getState>['executeControl'] })
+  return control
+}
+function sideEditor() { return document.querySelector<HTMLTextAreaElement>('[role="dialog"][aria-label="侧问"] textarea') }
+async function beginSideQuestion() {
+  await select(body(), 28, 43, false)
+  await click(button('侧问', document.querySelector('.conversation-selection-actions')!))
+  const editor = sideEditor()
+  expect(editor).not.toBeNull()
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+  await act(async () => { setValue.call(editor, sideQuestion); editor!.dispatchEvent(new Event('input', { bubbles: true })) })
+  await flush()
+}
+describe('Side question from the real SessionPane selection', () => {
+  it('requires explicit confirmation and forks the current native handle on the right with the selected historical message', async () => {
+    const control = installSideQuestion()
+    await render(pane()); await beginSideQuestion(); await click(button('预览侧问'))
+    const review = document.querySelector('[data-current-fork-review]')!
+    expect(review.textContent).toContain('从当前对话分叉')
+    expect([...review.querySelectorAll('button[data-destination]')].map(button => button.getAttribute('data-destination'))).toEqual(['right'])
+    expect(control).not.toHaveBeenCalled()
+
+    expect(review.querySelector('blockquote')?.textContent).toBe(sideQuote)
+    expect(review.textContent).not.toContain('<amux:conversation-quote')
+    await click(button('取消侧问')); expect(sideEditor()?.value).toBe(sideQuestion)
+    expect(control).not.toHaveBeenCalled()
+    await click(button('预览侧问')); await click(button('在右侧提问'))
+    expect(control).toHaveBeenCalledTimes(2)
+    expect(control.mock.calls[0]?.[0]).toMatchObject({ operation: 'space.inspect', target: { tabId: 'tab', regionId: 'region', displayWorkspaceId: 'ws', groupId: 'group' } })
+    const request = control.mock.calls[1]?.[0]
+    expect(request).toMatchObject({ operation: 'agent.open', content: { kind: 'fork-agent',
+      source: { agentSessionId: 'a', expectedRun: { runId: 'run-a' }, expectedNativeHandle: sideNativeHandle } },
+      destination: { tabId: 'tab', regionId: 'region', split: 'right', groupId: 'group', zoneId: 'zone', displayWorkspaceId: 'ws' } })
+    const parsed = request?.operation === 'agent.open' && request.content.kind === 'fork-agent' && parseConversationQuote(request.content.prompt!)
+    expect(parsed).toMatchObject({ sourceSessionId: 'a', quote: sideQuote, note: sideQuestion })
+    expect(parsed && readConversationRecordLocation(parsed.messageId)).toMatchObject({ hostId: 'local', agentSessionId: 'a', source: { kind: 'captured', recordId: 'live-original-id' } })
+    expect(sideEditor()).toBeNull()
+    expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
+  })
+
+  it('keeps the question after the original Run changes and needs an explicit review of the new identity', async () => {
+    const control = installSideQuestion()
+    await render(pane()); await beginSideQuestion(); await click(button('预览侧问'))
+    const changed = { ...forkSession(), control: { ...forkSession().control, run: { runId: 'newly-observed-run' } } }
+    await act(async () => useAppStore.setState({ sessions: [changed] }))
+    await click(button('在右侧提问'))
+    expect(control).not.toHaveBeenCalled()
+    expect(sideEditor()?.value).toBe(sideQuestion)
+    expect(document.querySelector('[aria-label="侧问"]')?.textContent).toContain('Fork was not dispatched')
+    await click(button('核对当前对话')); expect(sideEditor()?.value).toBe(sideQuestion)
+    await click(button('预览侧问')); await click(button('在右侧提问'))
+    expect(control.mock.calls[1]?.[0]).toMatchObject({ content: { source: { expectedRun: changed.control.run } } })
+  })
+
+  it.each(['lost original response', 'opened without original first-input confirmation'])('retains the original request and question with %s', async scenario => {
+    const control = installSideQuestion(requestId => {
+      if (scenario === 'lost original response') throw new Error('response lost at original Core')
+      return sideReport(requestId, 'unknown')
+    })
+    await render(pane()); await beginSideQuestion(); await click(button('预览侧问')); await click(button('在右侧提问'))
+    const requestId = control.mock.calls[1]![0].requestId
+    expect(sideEditor()?.value).toBe(sideQuestion); expect(sideEditor()?.readOnly).toBe(true)
+    expect(document.body.textContent).toContain(requestId)
+    await click(button('关闭侧问')); await click(button('继续侧问')); expect(sideEditor()?.value).toBe(sideQuestion)
+    await click(button('检查原请求'))
+    expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1)
+    expect(control.mock.calls.at(-1)?.[0]).toMatchObject({ operation: 'space.inspect', target: { requestId } })
+    expect(sideEditor()).toBeNull()
+  })
+})
+
+describe('Fork answer quote-back from the real SessionPane selection', () => {
+  function installForkAnswer({ confirmedParent = true, count = 0 } = {}) {
+    const parent = agent('parent')
+    const child = { ...agent('a'), forkedFrom: { agentSessionId: 'parent',
+      expectedRun: { runId: 'original-parent-run' }, expectedNativeHandle: sideNativeHandle } }
+    const unrelated = Array.from({ length: count }, (_, index) => agent(`unrelated-${index}`))
+    const wrongHost = { ...parent, id: 'remote-parent', hostId: 'remote', control: { ...parent.control, hostId: 'remote' } }
+    const sessions = [child, wrongHost, ...(confirmedParent ? [parent] : []), ...unrelated]
+    const drafts = Object.fromEntries([['a', 'Private child draft'], ['parent', 'Already writing this.'],
+      ['remote-parent', 'Remote draft'], ...unrelated.map(session => [session.id, 'Unrelated draft'])])
+    // Load a Provider-recorded assistant answer, separate from the captured message above.
+    nativePage = { ...page('a'), items: [{ id: 'answer-from-fork', kind: 'assistant-message', contentParts: [{ kind: 'text', text: TEXT }] }] }
+    useAppStore.setState({ sessions, agentComposerDrafts: drafts })
+    agentSessionPresentationIndex(sessions)
+    takeComposerDraftEdits(drafts, drafts)
+    return { drafts, sessions, parent }
+  }
+
+  async function selectAnswer() {
+    await render(pane())
+    await click(button('History'))
+    const answer = await vi.waitFor(async () => {
+      await flush()
+      const row = host.querySelector<HTMLElement>('[data-native-record-id="answer-from-fork"] .log-turn__body')
+      expect(row).not.toBeNull()
+      return row!
+    })
+    await select(answer, 28, 43, false)
+  }
+
+  it.each([0, 1500])('appends the exact answer to one original owner with %s unrelated Sessions and drafts', async count => {
+    const { drafts, sessions } = installForkAnswer({ count })
+    await selectAnswer()
+    const quote = button('引用回原对话', document.querySelector('.conversation-selection-actions')!)
+    const loadedIndex = vi.spyOn(sessions, 'entries')
+    await act(async () => { quote.click(); quote.click() }); await flush()
+    const next = useAppStore.getState().agentComposerDrafts
+    expect(loadedIndex).not.toHaveBeenCalled()
+    const changes = takeComposerDraftEdits(drafts, next)
+    expect(changes).toEqual({ parent: next.parent })
+    expect(next.a).toBe(drafts.a); expect(next['remote-parent']).toBe(drafts['remote-parent'])
+    const prefix = `${drafts.parent}\n\n`
+    expect(next.parent!.startsWith(prefix)).toBe(true)
+    expect(next.parent!.slice(prefix.length)).toBe('> repeated phrase')
+    expect(document.body.textContent).toContain('已加入原对话的回复草稿')
+  })
+
+  it('keeps copy and annotation when one same-ID Host has no confirmed original recipient', async () => {
+    const { drafts } = installForkAnswer({ confirmedParent: false })
+    await selectAnswer()
+    const toolbar = document.querySelector('.conversation-selection-actions')!
+    expect(toolbar.textContent).not.toContain('引用回原对话')
+    expect(button('复制', toolbar)).toBeDefined(); expect(button('批注', toolbar)).toBeDefined()
+    expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
   })
 })

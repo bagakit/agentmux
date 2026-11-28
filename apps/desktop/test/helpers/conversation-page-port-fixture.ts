@@ -58,7 +58,7 @@ export async function conversationPagePortFixture(reference: { hostId: string; a
         try { await close() } catch (error) { failures.push(error) }
       }
       try { await client.dispose() } catch (error) { failures.push(error) }
-      try { await rm(root, { recursive: true }) } catch (error) { failures.push(error) }
+      try { await rm(root, { recursive: true, maxRetries: 3, retryDelay: 30 }) } catch (error) { failures.push(error) }
     } finally {
       if (readDescriptor) Object.defineProperty(client, 'readSessionHistoryPage', readDescriptor)
       else Reflect.deleteProperty(client, 'readSessionHistoryPage')

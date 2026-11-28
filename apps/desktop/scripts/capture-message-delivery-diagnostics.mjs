@@ -10,6 +10,7 @@ const desktop = resolve(import.meta.dirname, '..'), root = resolve(desktop, '../
 const require = createRequire(import.meta.url)
 const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7)
 const annotationEditor = only === 'annotation-editor'
+const annotationScene = annotationEditor || only === 'side-question'
 const brokenField = process.argv.includes('--break-annotation-field-description')
 const forcedBlankLine = process.argv.includes('--force-queued-editor-blank-line')
 const repeatPendingState = process.argv.includes('--repeat-pending-state')
@@ -25,7 +26,7 @@ const queueStyles = 'packages/client-ui/src/styles/composer.css'
 const pendingSource = 'apps/desktop/src/renderer/src/components/ComposerPendingDelivery.tsx'
 const outboxSource = 'apps/desktop/src/renderer/src/components/ComposerOutbox.tsx'
 let appliedMutation = false
-const fixture = join(desktop, 'scripts/fixtures', annotationEditor ? 'conversation-annotation-note' : 'message-delivery-diagnostics')
+const fixture = join(desktop, 'scripts/fixtures', annotationScene ? 'conversation-annotation-note' : 'message-delivery-diagnostics')
 const requestedEvidence = process.argv.find(arg => arg.startsWith('--evidence='))?.slice(11)
 const privateRoot = await mkdtemp(_hygiene_fixturePath("tmp/amx-message-diagnostic-")), directory = requestedEvidence ? resolve(root, requestedEvidence) : join(root, ".local/state/message-recovery-fixture", ("visual-" + (globalThis.crypto.randomUUID()) + ""))
 const hash = value => createHash('sha256').update(value).digest('hex'), inputs = {}
@@ -110,7 +111,7 @@ try {
   } else {
     assert.equal(outcome.exitCode, 0, JSON.stringify(receipt.failure)); assert.equal(receipt.passed, true)
     await writeFile(join(directory, 'review.md'), ['# 等待独立看图评审', '',
-      annotationEditor ? '真实 SessionPane / 对话批注与产品 CSS，数据来自私有 preview。未发送用户消息，未操作用户 Run。'
+      annotationScene ? '真实 SessionPane、选区动作与产品 CSS。私有预览提供会话与创建回执，未发送用户消息或操作用户 Run。'
         : '真实 WorkspaceWorkbench / Message Tool 与产品 CSS；数据由既有 preview API / queue / diagnostic journal 提供。未发送用户消息，未操作用户 Run。',
       '请读取 fixture scene.md 与 owning SSOT，逐张打开以下完整截图并评审任务主次、信息可读性、留白、操作和窄屏表现。采图成功不代签审美通过。', '',
       ...receipt.frames.map(frame => `- ${frame.width}px / ${frame.state}: [截图](${frame.file})`), ''].join('\n'))
