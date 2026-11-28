@@ -87,3 +87,48 @@ it('actual native reader indexes final Provider replies while unknown/progress/u
   expect(container.querySelectorAll('.log-turn__text')).toHaveLength(5)
   expect(open).not.toHaveBeenCalled()
 })
+
+it('distinguishes files with the same name and copies only the exact path without opening it', async () => {
+  const clipboard = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
+  try {
+    const { container, open } = await mount({ content: '[a](one/notes.CSV) [b](two/notes.CSV) `src/main.ts:7:3` [archive](one/build.tar.gz)' })
+    const files = [...container.querySelectorAll('.conversation-files__item')]
+    expect(files.map(row => row.querySelector('.conversation-file__path')?.textContent)).toEqual(['one/', 'two/', 'src/', 'one/'])
+    expect(files.map(row => row.querySelector('.conversation-file-badge svg')?.getAttribute('data-semantic-icon')))
+      .toEqual(['file.spreadsheet', 'file.spreadsheet', 'file.code', 'file.archive'])
+    const copy = files[1]!.querySelector<HTMLButtonElement>('button[aria-label="Copy path two/notes.CSV"]')!
+    await act(async () => copy.click())
+    expect(clipboard).toHaveBeenCalledExactlyOnceWith('two/notes.CSV', expect.any(Function))
+    expect(copy.getAttribute('data-copy-state')).toBe('copied')
+    expect(files[0]!.querySelector('.content-copy')?.getAttribute('data-copy-state')).toBe('idle')
+    await act(async () => files[2]!.querySelector<HTMLButtonElement>('.conversation-file__copy')!.click())
+    expect(clipboard).toHaveBeenLastCalledWith('src/main.ts', expect.any(Function))
+    expect(open).not.toHaveBeenCalled()
+    await act(async () => { files[2]!.querySelector('.conversation-file')!.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })) })
+    expect(open).toHaveBeenCalledExactlyOnceWith('src/main.ts', { line: 7, column: 3 }, expect.objectContaining({ metaKey: true }))
+  } finally { clipboard.mockRestore() }
+})
+
+it('takes attachment names from the original label only and never fetches to classify or copy', async () => {
+  const read = vi.fn()
+  const clipboard = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
+  try {
+    const { container, open } = await mount({ speaker: { role: 'human', id: 'owner' },
+      nativeResourceRecord: { source: { providerId: 'codex', nativeSessionId: 'same' }, recordId: 'm' },
+      readHistoryResource: read, content: [
+        { kind: 'resource', resourceType: 'file', reference: 'opaque/other.zip', label: 'Slides.PPTX' },
+        { kind: 'resource', resourceType: 'file', reference: 'opaque/other.csv' }
+      ] })
+    const files = [...container.querySelectorAll('.conversation-resource-file')]
+    expect(files.map(row => row.querySelector('.conversation-file-badge svg')?.getAttribute('data-semantic-icon')))
+      .toEqual(['file.presentation', 'file.generic'])
+    expect(files[0]!.querySelector('.conversation-resource-file__name')?.textContent).toBe('Slides.PPTX')
+    expect(files[1]!.textContent).toContain('Original name unavailable')
+    expect(container.textContent).not.toContain('opaque/')
+    await act(async () => { files[0]!.querySelector('summary')!.click() })
+    await act(async () => files[0]!.querySelector<HTMLButtonElement>('[aria-label="Copy file reference"]')!.click())
+    expect(clipboard).toHaveBeenCalledExactlyOnceWith('opaque/other.zip', expect.any(Function))
+    expect(open).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
+  } finally { clipboard.mockRestore() }
+})
