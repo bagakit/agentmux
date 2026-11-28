@@ -4,7 +4,8 @@ import { CollaborationBoundsIndex, type CollaborationBounds } from './collaborat
 
 type Box = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>
 type Port = { tip: Point; normal: Point }
-type Arrival = Port & { approach: Point; approachLength: number; approachCost: number; control(reach: number): Point }
+type RoutePort = Port & { join: Point }
+type Arrival = RoutePort & { approachLength: number; approachCost: number; control(reach: number): Point }
 type CardLinkAnchors = { outgoing: Point; incoming: Point; outgoingAtRight: boolean; radius?: number }
 
 export const FOCUS_RELATION_ARROW_LENGTH = 8
@@ -17,6 +18,7 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const contains = (box: Box, point: Point) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
 const clamp = (value: number, start: number, end: number) => Math.max(start, Math.min(end, value))
 const outward = ({ tip, normal }: Port, reach: number): Point => ({ x: tip.x + normal.x * reach, y: tip.y + normal.y * reach })
+const fromJoin = ({ join, normal }: RoutePort, reach: number) => outward({ tip: join, normal }, reach)
 
 function arrowFits({ tip, normal }: Port, view: Box) {
   const tail = outward({ tip, normal }, FOCUS_RELATION_ARROW_LENGTH), half = FOCUS_RELATION_ARROW_HEIGHT / 2
@@ -24,10 +26,10 @@ function arrowFits({ tip, normal }: Port, view: Box) {
     contains(view, { x: tail.x + half * normal.y, y: tail.y + half * normal.x })
 }
 
-function badgePort(badge: Point, side: 'bottom' | 'right', radius: number): Port {
+function badgePort(badge: Point, side: 'bottom' | 'left' | 'right', radius: number): Port {
   return side === 'bottom'
     ? { tip: { x: badge.x, y: badge.y + radius }, normal: { x: 0, y: 1 } }
-    : { tip: { x: badge.x + radius, y: badge.y }, normal: { x: 1, y: 0 } }
+    : { tip: { x: badge.x + (side === 'left' ? -radius : radius), y: badge.y }, normal: { x: side === 'left' ? -1 : 1, y: 0 } }
 }
 
 // Score the painted curve rather than giving a straight corner a clear route it never paints.
@@ -156,8 +158,13 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
     y: clamp(point.y, view.top + 1, view.bottom - 1)
   })
   const radius = anchors.radius ?? FOCUS_CREATION_RING_RADIUS
-  const starts = [badgePort(anchors.outgoing, 'bottom', radius), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right', radius)] : [])]
+  const withStem = (port: Port, arrowed: boolean): RoutePort => ({ ...port,
+    join: arrowed ? outward(port, FOCUS_RELATION_ARROW_LENGTH) : port.tip })
+  const starts = [badgePort(anchors.outgoing, 'bottom', radius),
+    ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right', radius)] : []),
+    ...(message === 'both' ? [badgePort(anchors.outgoing, 'left', radius)] : [])]
     .filter(port => message === 'both' ? arrowFits(port, view) : contains(view, outward(port, 1)))
+    .map(port => withStem(port, message === 'both'))
   const routingInputs = measuredObstacles ?? new FocusCardLinkObstacles(obstacles, textObstacles)
   const near = (bounds: Box) => {
     const { surfaces, content } = routingInputs.near(bounds)
@@ -166,22 +173,28 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
     return { surfaces, content }
   }
   const arrival = (port: Port): Arrival => {
-    const approach = inView(outward(port, arrowClearance))
-    const approachLength = distance(port.tip, approach)
+    const entry = withStem(port, Boolean(message))
+    const approach = inView(fromJoin(entry, arrowClearance))
+    const approachLength = distance(entry.join, approach)
     // A little overlap is acceptable along the route. At the arrow it can make the stem look disconnected.
     const vicinity = { left: Math.min(approach.x, port.tip.x) - 1, right: Math.max(approach.x, port.tip.x) + 1,
       top: Math.min(approach.y, port.tip.y) - 1, bottom: Math.max(approach.y, port.tip.y) + 1 }
-    const overlap = near(vicinity).surfaces.reduce((total, box) => total + insideFraction(approach, port.tip, box), 0) * approachLength
-    return { ...port, approach, approachLength, approachCost: (arrowClearance - approachLength) * 3 + overlap * 3,
-      control: reach => inView(outward(port, reach)) }
+    const overlap = near(vicinity).surfaces.reduce((total, box) => total + insideFraction(approach, port.tip, box), 0) * distance(port.tip, approach)
+    return { ...entry, approachLength, approachCost: (arrowClearance - approachLength) * 3 + overlap * 3,
+      control: reach => inView(fromJoin(entry, reach)) }
   }
-  const ends = [badgePort(anchors.incoming, 'right', radius), badgePort(anchors.incoming, 'bottom', radius)]
+  const ends = [badgePort(anchors.incoming, 'right', radius), badgePort(anchors.incoming, 'bottom', radius),
+    ...(message ? [badgePort(anchors.incoming, 'left', radius)] : [])]
     .filter(port => arrowFits(port, view)).map(arrival)
   let best: { start: Point; segments: Segment[]; points: readonly Point[]; clearCurve: boolean } | undefined, bestScore = Infinity
-  const consider = (start: Point, end: Arrival, segments: Segment[], detourCost = 0) => {
+  const consider = (departure: RoutePort, end: Arrival, connector: Segment[], detourCost = 0) => {
+    const { tip: start } = departure
     const { tip, approachCost } = end
     const chord = distance(start, tip)
     if (chord < 8) return
+    // A message marker follows a whole straight section of its painted path.
+    // The curved connector can turn before that section, including beside a card footer.
+    const segments = message ? [...(message === 'both' ? [{ end: departure.join }] : []), ...connector, { end: tip }] : connector
     const points = sampledRoute(start, segments)
     let length = 0, extent = 0
     let { x: left, y: top } = start, right = left, bottom = top
@@ -213,15 +226,15 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
   }
 
   for (const start of starts) for (const end of ends) {
-    const reach = clamp(distance(start.tip, end.tip) * .34, 14, 96)
-    const aligned = start.tip.y === end.tip.y && start.normal.x && end.normal.x
-      || start.tip.x === end.tip.x && start.normal.y && end.normal.y
+    const reach = clamp(distance(start.join, end.join) * .34, 14, 96)
+    const aligned = start.join.y === end.join.y && start.normal.x && end.normal.x
+      || start.join.x === end.join.x && start.normal.y && end.normal.y
     for (const length of new Set([Math.min(24, reach), reach, Math.min(128, reach * 1.6)])) {
-      const first = outward(start, length), last = end.control(clamp(length * .72, 6, 36))
+      const first = fromJoin(start, length), last = end.control(clamp(length * .72, 6, 36))
       // Facing ports otherwise produce a flat line. A small bow can lean to either side.
       for (const bow of aligned && message !== 'both' ? [-22, 22] : [0]) {
         const departure = inView({ x: first.x + bow * start.normal.y, y: first.y + bow * start.normal.x })
-        consider(start.tip, end, [{ end: end.tip, controls: [departure, last] }])
+        consider(start, end, [{ end: end.join, controls: [departure, last] }])
       }
     }
   }
@@ -230,7 +243,7 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
   if (!best?.clearCurve) {
     let xRails = [from.left - 14, from.right + 14, to.left - 14, to.right + 14,
       from.left - 1, from.right + 1, to.left - 1, to.right + 1,
-      (from.left + from.right + to.left + to.right) / 4, view.left + 1, view.right - 1]
+      (from.left + from.right + to.left + to.right) / 4, view.left + (message ? 2 : 1), view.right - 1]
     let yRails = [from.top - 14, from.bottom + 14, to.top - 14, to.bottom + 14,
       (from.top + from.bottom + to.top + to.bottom) / 4, view.top + 1, view.bottom - 1]
     if (measuredObstacles) {
@@ -240,10 +253,10 @@ export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstac
       yRails = gutterRails(yRails, surfaces, view, from, to, 'y')
     }
     for (const start of starts) for (const end of ends) for (const reach of [5.5, end.approachLength, end.approachLength * 1.6]) {
-      const a = outward(start, 1), b = inView(outward(end, reach))
+      const a = message === 'both' ? inView(fromJoin(start, 5.5)) : fromJoin(start, 1), b = end.control(reach)
       const via = (turns: Point[]) => {
-        const segments = roundTurns([start.tip, a, ...turns, b, end.tip], end)
-        if (segments && turns.every(point => contains(view, point))) consider(start.tip, end, segments, 8 * turns.length)
+        const segments = roundTurns([start.join, a, ...turns, b, end.join], end)
+        if (segments && turns.every(point => contains(view, point))) consider(start, end, segments, 8 * turns.length)
       }
       via([{ x: a.x, y: b.y }])
       via([{ x: b.x, y: a.y }])

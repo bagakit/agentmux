@@ -166,7 +166,7 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
           const markBox = mark && box(mark)
           if (!message && (!markBox || !markBox.width || !markBox.height)) return []
           const badge = markBox ? { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }
-            : { x: rect.left + Math.min(20, rect.width / 2), y: rect.bottom - 10 }
+            : { x: rect.left + Math.min(20, rect.width / 2), y: rect.bottom - FOCUS_MESSAGE_RING_RADIUS - 1.5 }
           const clearance = (message ? FOCUS_MESSAGE_RING_RADIUS : FOCUS_CREATION_RING_RADIUS) + 1
           const pinMode = node.dataset.pinMode
           const strip = pinMode ? node.parentElement : null
@@ -213,13 +213,14 @@ export function FocusCreationConnections({ edges, requirePinnedEndpoint = false 
         const message = pair.kind === 'message' ? pair.received ? 'both' as const : 'forward' as const : undefined
         const outgoing = relativeCenter(from.badge), incoming = relativeCenter(to.badge)
         const key = relationKey(pair)
-        const input = JSON.stringify([relativeBox(from.rect), relativeBox(to.rect), outgoing, incoming, from.lastMark, view.width, view.height, message])
+        const input = JSON.stringify([relativeBox(from.rect), relativeBox(to.rect), outgoing, incoming, from.lastMark,
+          view.left - origin.left, view.width, view.height, message])
         const previous = routes.get(key)
         // Keep valid routes before making space for any new or displaced connection.
         if (previous?.input === input) {
-          const { x, y, width, height } = previous.route.bounds
-          if (x + origin.left >= view.left && x + width + origin.left <= view.right &&
-            y + origin.top >= view.top && y + height + origin.top <= view.bottom &&
+          // The cache key already checks horizontal clipping in the route's coordinates.
+          const { y, height } = previous.route.bounds
+          if (y + origin.top >= view.top && y + height + origin.top <= view.bottom &&
             obstacleSignature(previous.route.bounds) === previous.obstacles) nextRoutes.set(key, previous)
         }
         return { pair, from, to, message, outgoing, incoming, key, input }
