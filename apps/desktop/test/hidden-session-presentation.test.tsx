@@ -289,7 +289,7 @@ it('sends through the real Store with the mounted Composer’s original pending 
       control: { ref, state: 'disabled', at: 2 } }
   })
   await show(true)
-  await dom.click('[aria-label="Send"]')
+  await dom.click('[aria-label="Send to the Agent’s message queue"]')
   await act(async () => { await useAppStore.getState().flushAgentSteerQueue(original.id) })
   const [entry] = useAppStore.getState().agentSteerQueues[original.id] ?? []
   expect(entry).toMatchObject({ text: 'Keep my draft', inputReceipt: { status: 'unknown' } })
