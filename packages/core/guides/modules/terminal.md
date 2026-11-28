@@ -95,11 +95,12 @@ These controls require the original transport-approved person/device without a
 managed Agent caller. Active/retired Agent Runs stay on their semantic owner.
 Read terminal operation inspect --host HOST --run RUN --operation-id ORIGINAL_OP
 for the retained request outcome; optional --runtime NATIVE_RUNTIME checks an
-original known pin. This lookup works without an active Native owner and never
-inputs, interrupts, stops, starts or recovers anything. Current status/input cursor
-can be read separately and do not prove an old ACK. Keep unknown outcomes and the
-original operation ID; do not call a mutator to inspect it. Native ACK, disk
-confirmation and no-op remain separate; a cold disk read cannot reconstruct the
+original known pin. If Native still holds the exact input result, this lookup
+confirms its byte range and records it against the original operation. The lookup
+can also read a saved result with Native offline. It never writes to the PTY or
+starts, stops or recovers a Run. Keep the original operation ID when the result
+is unknown. The current cursor describes all input on the Run. Native ACK, disk
+confirmation and no-op remain separate. A cold disk read cannot reconstruct the
 previous producer's directory-sync ACK. Cancelling a CLI reader does not undo a
 submitted native intent or authorize another dispatcher. Live GUI typing retains
 its original input channel and does not journal every key.
