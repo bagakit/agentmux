@@ -91,7 +91,7 @@ createRoot(document.getElementById('root')).render(h(ExecutorIdentityContext.Pro
 window.collectionProof = {
   ready: true,
   mode(value) { useAppStore.setState(state => ({ config: { ...state.config, focus: { ...state.config.focus, topicPresentation: value } } })) },
-  theme(value) { const result = updateThemeSelection({ ...candidate.appearance, appAppearance: value }); if (!result.applied) throw new Error(result.reason) },
+  theme(value, themeId = candidate.appearance?.themeId) { const result = updateThemeSelection({ ...candidate.appearance, themeId, appAppearance: value }); if (!result.applied) throw new Error(result.reason) },
   view(value) { setView(value) },
   metadataError(value) { useAppStore.setState({ topicCategories: categories.map((category, index) => index === 0 && value ? { ...category, readError: 'Private Category metadata read failed; the original binding is kept.' } : category) }) },
   rememberHeading(id) { const node = heading(id); if (!node) throw new Error('Missing original heading'); headingInvokers.set(id, node); node.focus(); return true },

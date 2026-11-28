@@ -189,11 +189,35 @@ function observedPage(request: CliProbeRequest) {
   const next = offset + slice.length
   const nextCursor = next < references.length ? String(next) : null
   return { ...page, scope: input.scope, selection: input.selection, nextCursor,
-    coverage: { ...page.coverage, total: 260, selected: references.length, returned: slice.length, complete: nextCursor === null },
+    coverage: { ...page.coverage, total: input.scope.kind === 'selection' ? references.length : 260,
+      selected: references.length, returned: slice.length, complete: nextCursor === null },
     items: slice.map(reference => ({ reference, availability: 'observed', name: reference.contextId, kind: 'agent', state: null,
       agent: { hostId: reference.hostId, agentSessionId: 'session-' + reference.contextId, run: { runId: 'original-run' } },
       locations: { status: 'unconfirmed', occurrences: [] }, excerpt: null })) }
 }
+
+it('reads a cross-group selection through the compiled CLI without widening or merging same-ID Hosts', async () => {
+  const reference = { scope: { kind: 'selection' as const }, selection: { kind: 'members' as const, references: [
+    ...Array.from({ length: 256 }, (_, index) => member(String(index))), { hostId: 'other-host', contextId: '0' }
+  ] } }
+  reply = observedPage
+  try {
+    const before = probe.requests.length
+    const result = await run(['focus', 'read', '--ref', '-'], focusTaskHandoffNote(reference))
+    expect(result.code, result.stderr).toBe(0)
+    const observation = JSON.parse(result.stdout).result
+    expect(observation).toMatchObject({ scope: reference.scope, status: 'observed',
+      coverage: { complete: true, total: 257, selected: 257, returned: 257, batches: 2 } })
+    const selection = parseFocusTaskReference(reference).selection
+    expect(observation.items.map((item: { reference: unknown }) => item.reference)).toEqual(selection.kind === 'members' ? selection.references : [])
+    expect(probe.requests.slice(before).map(request => request.params.scope)).toEqual(Array.from({ length: 4 }, () => reference.scope))
+    for (const input of [{ scope: reference.scope, selection: { kind: 'all' } }, { ...reference, scope: { ...reference.scope, hostId: 'local' } }]) {
+      const invalid = await run(['focus', 'read', '--input', '-'], JSON.stringify(input))
+      expect(invalid.code).toBe(1)
+    }
+    expect(probe.requests).toHaveLength(before + 4)
+  } finally { reply = undefined }
+})
 
 it('follows each batch cursor and returns the entire selected cohort with canonical Agent identities', async () => {
   reply = observedPage

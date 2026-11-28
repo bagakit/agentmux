@@ -9,9 +9,11 @@ import { join, relative, resolve } from 'node:path'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 
 const root=resolve(import.meta.dirname,'../../..'),desktop=join(root,'apps/desktop'),argument=process.argv.indexOf('--evidence')
-const headingMode=process.argv.includes('--heading-menus'),schema=headingMode?'agentmux.focus-group-heading-menu-scene.v1':'agentmux.focus-collection-scene.v1'
-const mode=headingMode?'heading-menu-join':'collection-layout',reuseVariable=headingMode?'AGENTMUX_FOCUS_GROUP_HEADING_SCENE_RECEIPT':'AGENTMUX_FOCUS_COLLECTION_SCENE_RECEIPT'
-const requiredScenes=[...['dark','light'].flatMap(theme=>[1200,360].flatMap(width=>['cards','sections'].flatMap(value=>[
+const headingMode=process.argv.includes('--heading-menus'), selectionMode=process.argv.includes('--selection-menu')
+const schema=selectionMode?'agentmux.focus-selection-menu-scene.v1':headingMode?'agentmux.focus-group-heading-menu-scene.v1':'agentmux.focus-collection-scene.v1'
+const mode=selectionMode?'selection-menu':headingMode?'heading-menu-join':'collection-layout'
+const reuseVariable=selectionMode?'AGENTMUX_FOCUS_SELECTION_MENU_SCENE_RECEIPT':headingMode?'AGENTMUX_FOCUS_GROUP_HEADING_SCENE_RECEIPT':'AGENTMUX_FOCUS_COLLECTION_SCENE_RECEIPT'
+const requiredScenes=selectionMode?['selection-menu-wide-dark.png','selection-menu-narrow-light.png']:[...['dark','light'].flatMap(theme=>[1200,360].flatMap(width=>['cards','sections'].flatMap(value=>[
  `board-${value}-${theme}-${width}.png`,...(theme==='dark'?[`sources-${value}-${width}.png`]:[])]))),
  'category-service-notice.png',...([1200,360].flatMap(width=>[`settings-sections-${width}.png`,...(width===360?['settings-preview-sections-360.png']:[]),`settings-cards-${width}.png`,...(width===360?['settings-preview-cards-360.png']:[])])),'saved-mode-on-board.png',
  ...(headingMode?['category','rename','picker','project','multi','unknown'].map(name=>`heading-${name}-dark-1200.png`).concat(['category','rename','picker','project','multi'].map(name=>`heading-${name}-light-360.png`),'saved-category-avatar-dark-1200.png'):[])]
@@ -23,7 +25,8 @@ const owners=[...['GlobalFocusSurface','FocusProjectLanes','FocusScanLaneContent
  'FocusLaneHeadingMenu','TopicCategoryMenu','TopicCategoryDialog','SpaceIconPicker','WorkspaceRowContextMenu','SpaceObjectContextMenu','WorkbenchMenuSubmenu','WindowOverlayHost','SpaceObjectIcon','SpaceDirectoryImage'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`),
  ...['focus-collection-lanes','use-focus-collection-lanes','use-focus-project-order','focus-project-lanes','focus-context','focus-lane-origin','focus-lane-layout','focus-preferences'].map(name=>`apps/desktop/src/renderer/src/lib/${name}.ts`),
  ...['focus','settings-focus','settings-workview-layout'].map(name=>`apps/desktop/src/renderer/src/styles/${name}.css`),
- 'apps/desktop/src/shared/focus-preferences.ts','apps/desktop/src/shared/config-edit.ts','apps/desktop/src/renderer/src/store.ts']
+ 'apps/desktop/src/shared/focus-preferences.ts','apps/desktop/src/shared/config-edit.ts','apps/desktop/src/renderer/src/store.ts',
+ ...(selectionMode?['FocusSelectionMenu','FocusGroupDiscussion','MoteTaskAction'].map(name=>`apps/desktop/src/renderer/src/components/${name}.tsx`):[])]
 const ownerHashes=()=>Promise.all(owners.map(async name=>[name,hash(await readFile(join(root,name)))])).then(Object.fromEntries)
 if(process.env[reuseVariable]){
  const path=resolve(process.env[reuseVariable]),saved=JSON.parse(await readFile(path,'utf8'))
@@ -78,7 +81,7 @@ try{
  const out=join(temporary,'out');await mkdir(out)
  await build({entryPoints:[join(fixture,'entry.mjs')],outfile:join(out,'app.js'),bundle:true,platform:'browser',format:'esm',target:'es2022',jsx:'automatic',plugins:[workspaceSources,observe],logLevel:'silent',
   alias:{react:join(desktop,'node_modules/react'),'react-dom':join(desktop,'node_modules/react-dom'),'react-dom/server':join(desktop,'node_modules/react-dom/server.browser.js')},
-  define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
+  define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.png':'file','.jpg':'file','.avif':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
  receipt.inputs=Object.fromEntries([...inputs].map(([path,sha])=>[relative(root,path),sha]));receipt.transformations=transformations
  for(const name of owners)assert.equal(receipt.inputs[name],receipt.ownerSources[name],'Actual current Renderer owner '+name)
  receipt.menuDependencies=Object.fromEntries([...inputs].filter(([name])=>menuDependency(name)).map(([name,sha])=>[relative(root,name),sha]))

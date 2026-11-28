@@ -25,6 +25,7 @@ import { focusGroupTaskReference } from '../src/renderer/src/lib/focus-group-ref
 import { openFocusGroupAgentLauncher } from '../src/renderer/src/lib/focus-group-launcher'
 import { createFocusProjectionSelector } from '../src/renderer/src/lib/focus-context'
 import { deriveFocusProjectLanes } from '../src/renderer/src/lib/focus-project-lanes'
+import { readFocusGroups } from '../src/renderer/src/lib/focus-read-projection'
 import { requestPmoTeamsTopicFloatingClose } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
@@ -90,6 +91,42 @@ async function chooseNewAgent() {
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('新 Agent'))
   expect(item).toBeDefined(); await act(async () => item!.click())
 }
+
+it('routes checked cards to the full cross-project Derive selection and keeps the unchecked card menu individual', async () => {
+  await dom.render(<GlobalFocusSurface />)
+  await click('[aria-label="Select Task first for Derive"]')
+  await click('[aria-label="Select Task other for Derive"]')
+  async function openMenu(id: string, keyboard = false) {
+    const card = document.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)!
+    expect(card).toBeTruthy()
+    await act(async () => {
+      card.focus()
+      card.dispatchEvent(keyboard ? new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })
+        : new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
+    })
+    return card
+  }
+  const first = await openMenu('first', true)
+  expect(document.querySelector('[aria-label="Derive from 2 selected Agents"]')).toBeTruthy()
+  expect(document.querySelector('[data-agent-session-id="first"][role="menu"]')).toBeNull()
+  await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect(document.activeElement).toBe(first)
+  await openMenu('second')
+  expect(document.querySelector('[aria-label="Derive from 2 selected Agents"]')).toBeNull()
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('Task second')
+  await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await openMenu('other')
+  await click('[data-mote-task-action-id="organize"]')
+  const state = useAppStore.getState()
+  const delivered = Object.values(state.agentSteerQueues).flat().find(item => item.focusTask)!
+  const reference = parseFocusHandoffNote(delivered.agentMuxNote!)
+  expect(reference).toEqual({ scope: { kind: 'selection' }, selection: { kind: 'members', references: [
+    { hostId: 'local', contextId: 'first' }, { hostId: 'local', contextId: 'other' }
+  ] } })
+  const page = readFocusGroups(state, { method: 'focus.read', params: reference },
+    { clientId: 'focus', rendererId: 'renderer', documentGeneration: 1 })
+  expect(page.items.map(item => [item.reference.contextId, item.availability])).toEqual([['first', 'observed'], ['other', 'observed']])
+})
 
 it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exact group reference to the logical Main', async action => {
   const before = useAppStore.getState(), stop = vi.spyOn(before, 'closeTab'), launch = vi.spyOn(before, 'launchAgent')

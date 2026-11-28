@@ -1,8 +1,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path')
 const {app,BrowserWindow}=require('electron')
-const [html,root,evidence,sceneMode='collection-layout']=process.argv.slice(2),headingMode=sceneMode==='heading-menu-join'
+const [html,root,evidence,sceneMode='collection-layout']=process.argv.slice(2),headingMode=sceneMode==='heading-menu-join',selectionMode=sceneMode==='selection-menu'
 app.setPath('userData',path.join(root,'user-data'));app.setPath('sessionData',path.join(root,'session-data'))
-const result={schema:headingMode?'agentmux.focus-group-heading-menu-scene-actual.v1':'agentmux.focus-collection-scene-actual.v1',mode:sceneMode,passed:false,frames:[],userRuntimeTouched:false}
+const result={schema:selectionMode?'agentmux.focus-selection-menu-scene-actual.v1':headingMode?'agentmux.focus-group-heading-menu-scene-actual.v1':'agentmux.focus-collection-scene-actual.v1',mode:sceneMode,passed:false,frames:[],userRuntimeTouched:false}
 let win
 app.whenReady().then(async()=>{try{
   win=new BrowserWindow({width:1200,height:960,useContentSize:true,show:false,webPreferences:{contextIsolation:true,sandbox:true,nodeIntegration:false,backgroundThrottling:false}})
@@ -82,6 +82,41 @@ app.whenReady().then(async()=>{try{
   await until('current source board',()=>read(`window.collectionProof?.ready&&document.querySelectorAll('.global-focus-main button.focus-context[data-session-id]').length===9`))
   const expected=await cards();assert.equal(new Set(expected).size,9)
   result.before=await read('collectionProof.facts()')
+  if (selectionMode) {
+    await resize(1200)
+    await read("collectionProof.theme('dark', 'graphite')")
+    for (const id of ['task1','task5']) {
+      const selector = `[data-focus-presentation-session="${id}"] .focus-derive-selection input`
+      await read(`document.querySelector(${JSON.stringify(selector)}).focus()`)
+      for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32})
+      await until('checkbox selects ' + id,()=>read(`document.querySelector(${JSON.stringify(selector)}).checked`))
+    }
+    const first = 'button.focus-context[data-session-id="task1"]'
+    const point = await read(`(()=>{const n=document.querySelector('${first}');n.scrollIntoView({block:'nearest'});const r=n.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    for (const type of ['mousePressed','mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,...point,button:'right',buttons:type==='mousePressed'?2:0,clickCount:1})
+    const menu = '[role="dialog"][aria-label="Derive from 2 selected Agents"]'
+    await until('full selection actions',()=>read(`!!document.querySelector(${JSON.stringify(menu + ' [data-mote-task-action-id="organize"]')})`))
+    for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9})
+    assert.equal(await read(`!!document.activeElement?.closest(${JSON.stringify(menu)}) && document.activeElement.matches('button')`),true,'Tab reaches the Derive controls')
+    const appearance = () => read('document.documentElement.dataset.appearance')
+    const columns = () => read(`getComputedStyle(document.querySelector(${JSON.stringify(menu + ' .derive-panel__columns')})).gridTemplateColumns.split(' ').length`)
+    assert.equal(await appearance(),'dark')
+    assert.equal(await columns(),2)
+    await shot('selection-menu-wide-dark.png','Right-click an Agent checked alongside an Agent in another group')
+    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+    await resize(420)
+    await read("collectionProof.theme('light', 'graphite')")
+    assert.equal(await appearance(),'light')
+    assert.equal(await columns(),1)
+    await shot('selection-menu-narrow-light.png','Same selection at narrow width with reduced motion')
+    for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27})
+    await until('Escape returns the original selected card',()=>read(`document.activeElement?.matches('${first}') && !document.querySelector(${JSON.stringify(menu)})`))
+    result.after=await read('collectionProof.facts()')
+    for (const key of ['sameSessions','sameTabs','sameLayouts','sameDrafts','sameFocus']) assert.equal(result.after[key],true,key)
+    assert.deepEqual(result.after.controls,{stop:0,resume:0,write:0,launchAgent:0,interrupt:0})
+    result.passed=true
+    return
+  }
   for(const theme of ['dark','light'])for(const width of [1200,360]){
     await resize(width);await read(`collectionProof.theme(${JSON.stringify(theme)})`)
     for(const value of ['cards','sections']){
