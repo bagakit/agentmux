@@ -26,6 +26,10 @@ The same original `working` Agent has controlled Core observations of a fresh wo
 
 The two Electron processes share one private user-data directory. They compare the actual persisted layout choice, original Tabs, split layouts and the unsent draft. Session observations and PTY paint come from the fixture.
 
+## Card order and status-group entry
+
+Pass `--card-recency` to compare confirmed activity time, stable scan order, explicit refresh and the independent interaction filter. The actual Focus surface receives two working-to-results updates. While the first card holds keyboard focus, its original group holds the card in place. After focus leaves, the card leads Results and receives a short marker. Capture the marker during and after its animation. In a new scan, the compact list presents the next completion without animation under reduced motion. It clears that exact marker when the user opens the new result. The two private Electron processes exercise the original layout persistence with controlled Session facts and compare original Run identities.
+
 ## Project Tab workfaces
 
 Run `node apps/desktop/scripts/verify-focus-project-workfaces.mjs --workfaces --evidence <private directory>` for the actual App, Focus type controls and original Tab and Region selection. Check a mixed Agent and Browser Tab, a Terminal, a real Launcher and a File Tab in two exact locations. Filtering combines types, and switching back restores the task scan. An unrelated Session timeline revision keeps the structural directory and visible original row stable. A second Electron process checks the original layout, selection and unsent draft. The probe controls Session and Native I/O, including Browser content. The loaded mutation drops every Region after the first and must fail the mixed Tab assertion.

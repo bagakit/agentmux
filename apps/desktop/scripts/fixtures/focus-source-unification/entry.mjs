@@ -126,7 +126,7 @@ if (window.__focusCardRecencyScene) {
   if (id !== 'unobserved-run') {
    const submittedAt = now - (id === 'branch-web' ? 1 : id === 'branch-api' ? 3 : 8 * 60) * 60_000
    items.push({ id:'original-input-'+id, agentSessionId:id, kind:'user_message', title:'Original human action',
-    source:'user', status:'recorded', authorHuman:true, createdAt:submittedAt, updatedAt:now, content:'继续原任务。', publicContent:'confirmed',
+    source:'user', status:id === 'branch-api' ? 'complete' : 'recorded', authorHuman:true, createdAt:submittedAt, updatedAt:now, content:'继续原任务。', publicContent:'confirmed',
     inputRef:{kind:'prompt',agentSessionId:id,expectedRun:item.control.run,submissionId:'original-input-'+id},
     inputOrigin:{queueId:'original-focus-queue',incarnation:'original-focus-run',sequence:1},
     inputSubmission:{status:'terminal-confirmed',observation:'closed'} })
@@ -134,6 +134,21 @@ if (window.__focusCardRecencyScene) {
   timelines[id] = { agentSessionId:id, sourceHostId:'local', revision:1, items }
  }
  window.focusCardRecencyProof = {
+  complete(id) {
+   const at = Date.now() - 1
+   useAppStore.setState(state => {
+    const timeline = state.timelines[id]
+    const original = timeline.items.findLast(item => item.kind === 'assistant_message')
+    if (!original) throw Error('The completion needs its original Agent reply')
+    const status = {state:'done',source:'native-hook',observedAt:at}
+    return {
+     sessions: state.sessions.map(session => session.id === id ? {...session, status, semanticStatus:{...status,stateEnteredAt:at}} : session),
+     timelines: {...state.timelines, [id]: {...timeline, revision:timeline.revision+1, items:[
+      ...timeline.items, {...original, id:'completed-result-'+id, content:'灰度核对已完成，异常项与原始记录均可回查。', createdAt:at, updatedAt:at}
+     ]}}
+    }
+   })
+  },
   addReply(id, minutes) {
    const at=now-minutes*60_000
    useAppStore.setState(state => {

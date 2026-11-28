@@ -78,6 +78,84 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   for (const type of ['keyDown','keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key:'Escape', code:'Escape', windowsVirtualKeyCode:27, nativeVirtualKeyCode:27 })
   assert.ok(await read(`document.querySelector('button[data-session-id="branch-web"] [data-focus-interaction-at]')?.title.includes('Last interaction')`))
   await capture('card-recency-interaction.png', 'A verified manual input determines the matching interaction clock and order')
+  await click(trigger)
+  const clear = await read(`(() => {
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find(node => node.textContent.trim() === 'Clear filters')
+    if (item) item.dataset.focusProofClear = 'true'
+    return Boolean(item)
+  })()`)
+  assert.equal(clear, true)
+  await click('[data-focus-proof-clear]')
+  await controls.choose('cards')
+  win.setContentSize(1440, 900)
+  await read('window.unifiedFocusProof.theme("dark")')
+  await until('Cards are back in the wide workface', async () => await layout() === 'cards')
+  const project = focus + ' [data-project-id="ordinary-analysis"]'
+  const results = project + ' .focus-context-group[data-bucket="results"]'
+  const resultOrder = () => read(`[...document.querySelectorAll(${JSON.stringify(results + ' [data-focus-presentation-session]')})]
+    .map(node=>node.dataset.focusPresentationSession)`)
+  const task = id => project + ' button.focus-context[data-session-id="' + id + '"]'
+  const marker = id => project + ' [data-focus-presentation-session="' + id + '"] .focus-context__group-change'
+  const marked = id => read(`Boolean(document.querySelector(${JSON.stringify(marker(id))}))`)
+  const initialResults = await resultOrder()
+  assert.ok(initialResults.length > 1, 'The destination has several established results')
+  assert.equal(await read(`Boolean(document.querySelector(${JSON.stringify(project + ' .focus-context__group-change')}))`), false,
+    'Initial presentation does not flag established results')
+  await read(`document.querySelector(${JSON.stringify(task('coverage'))}).focus()`)
+  await read(`document.addEventListener('animationstart', function hold(event) {
+    if (event.target.className !== 'focus-context__group-change') return
+    document.removeEventListener('animationstart', hold)
+    const animation = event.target.getAnimations().find(item => item.animationName === event.animationName)
+    animation.pause()
+    animation.currentTime = 75
+  }); window.focusCardRecencyProof.complete('coverage')`)
+  await until('the focused card remains held in Working', () => read(`!!document.querySelector(${JSON.stringify(project + ' [data-bucket="working"] [data-position-pending]')})`))
+  assert.deepEqual(await resultOrder(), initialResults)
+  assert.equal(await marked('coverage'), false)
+  await read(`document.querySelector(${JSON.stringify(focus + ' input[aria-label="Search contexts"]')}).focus({preventScroll:true})`)
+  await until('the newly completed card leads Results', async () => (await resultOrder())[0] === 'coverage')
+  assert.deepEqual(await resultOrder(), ['coverage', ...initialResults], 'Only the moved card changes scan position')
+  const completionAge = Date.now() - Date.parse(await time('coverage'))
+  assert.ok(completionAge >= 0 && completionAge < 60_000, 'The completed result projects its recent activity clock')
+  assert.equal(await marked('coverage'), true)
+  assert.notEqual(await read(`getComputedStyle(document.querySelector(${JSON.stringify(marker('coverage'))})).backgroundColor`), 'rgba(0, 0, 0, 0)',
+    'The marker resolves to a visible color in the active theme')
+  await read(`document.querySelector(${JSON.stringify(task('coverage'))})?.scrollIntoView({block:'center'})`)
+  await until('the entry animation is paused at an intermediate frame', () => read(`(() => {
+    const mark = document.querySelector(${JSON.stringify(marker('coverage'))})
+    const opacity = Number(getComputedStyle(mark).opacity)
+    return mark.getAnimations().some(item => item.playState === 'paused') && opacity > .25 && opacity < 1
+  })()`))
+  await capture('card-group-entry-opening.png', 'The latest result enters at the top with a short animated edge marker')
+  await read(`Promise.allSettled(document.querySelector(${JSON.stringify(marker('coverage'))}).getAnimations().map(animation => {
+    animation.play(); return animation.finished
+  }))`)
+  await capture('card-group-entry-cards.png', 'The new result stays marked after the animation finishes')
+
+  await controls.choose('list')
+  win.setContentSize(600, 860)
+  await read('window.unifiedFocusProof.theme("light")')
+  await settle()
+  await read('window.focusCardRecencyProof.enter(false)')
+  await until('the scan leaves its presentation', () => read(`!document.querySelector(${JSON.stringify(focus)})`))
+  await read('window.focusCardRecencyProof.enter(true)')
+  await until('the compact scan returns', async () => await layout() === 'list')
+  const compactResults = await resultOrder()
+  assert.ok(compactResults.includes('coverage'), 'The next scan shows the established result')
+  assert.equal(await marked('coverage'), false, 'A new scan does not replay earlier entry feedback')
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await read('window.focusCardRecencyProof.complete("rollout")')
+  await until('a second completion leads the compact list', async () => (await resultOrder())[0] === 'rollout')
+  assert.deepEqual(await resultOrder(), ['rollout', ...compactResults])
+  assert.equal(await marked('rollout'), true)
+  assert.equal(await read(`document.querySelector(${JSON.stringify(marker('rollout'))}).getAnimations().length`), 0)
+  assert.ok(await read(`document.querySelector(${JSON.stringify(task('rollout'))}).getAttribute('aria-description').includes('Moved to this group')`))
+  await read(`document.querySelector(${JSON.stringify(task('rollout'))}).scrollIntoView({block:'center'})`)
+  await capture('card-group-entry-list-reduced.png', 'Compact list displays its new marker immediately with reduced motion')
+  await click(task('rollout'))
+  await until('opening the exact Agent clears the marker', async () => !await marked('rollout'))
+  assert.equal(await read(`document.querySelector(${JSON.stringify(task('rollout'))})?.getAttribute('aria-pressed')`), 'true')
+  await capture('card-group-entry-opened.png', 'The opened Agent remains selected and its entry marker clears')
   assert.deepEqual(await read('window.focusCardRecencyProof.runs()'), before)
   assert.equal(await read('window.taskLayoutProof.checkpoint()'), 'list')
   result.topology = await read('window.taskLayoutProof.topology()')
