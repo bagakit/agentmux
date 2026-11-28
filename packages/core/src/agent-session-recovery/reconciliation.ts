@@ -36,7 +36,7 @@ export class AgentSessionRecoveryReconciler {
     const controller = new AbortController(), epoch = this.ports.connection.connectionEpoch
     this.providerReads.add(controller)
     const unregisterRead = this.ports.observations.registerProviderRead(controller)
-    const pending = observeResumedTurnInterruption(session, {
+    const pending = Promise.resolve().then(() => observeResumedTurnInterruption(session, {
       provider: this.ports.providers.providers.get(session.providerId), signal: controller.signal,
       status: async () => { const run = await this.ports.runtime.kernel.status(session.run.runId); this.ports.runtime.assertAgentRun(session, run, [session]); return run },
       save: async change => {
@@ -47,7 +47,7 @@ export class AgentSessionRecoveryReconciler {
         }
         return updated
       }
-    }).catch(error => {
+    })).catch(error => {
       if (!controller.signal.aborted && epoch === this.ports.connection.connectionEpoch && !this.signal.aborted) this.ports.events.publisher.publish({
         type: 'agent-error', agentSessionId: session.agentSessionId, code: 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED',
         message: `The original recovered turn is unconfirmed. Its Session, healthy Run and ordinary input remain available. ${error instanceof Error ? error.message : String(error)}`,
@@ -163,8 +163,18 @@ export class AgentSessionRecoveryReconciler {
     if (this.signal.aborted) return
     const input = session.initialInput
     const actor = session.nativeActor
-    const provider = this.ports.providers.providers.get(session.providerId)
-    const managed = actor && provider.managedStructured?.protocolId === actor.protocolId
+    // Metadata publication needs no installed Provider. Scope a missing Provider
+    // to the exact pending continuation and report it through that operation.
+    const reportFailure = (error: unknown): void => {
+      if (!this.signal.aborted) this.ports.events.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId,
+        code: 'AGENT_INITIAL_INPUT_UNCONFIRMED', message: `The original initialization input is retained. ${error instanceof Error ? error.message : String(error)}`,
+        evidence: { source: 'agentmux', run: { ...session.run }, observedAt: Date.now() } })
+    }
+    let managed = false
+    if (actor) {
+      try { managed = this.ports.providers.providers.get(session.providerId).managedStructured?.protocolId === actor.protocolId }
+      catch (error) { reportFailure(error); return }
+    }
     if (managed && !session.nativeHandle) return
     const controlled = Boolean(actor?.initializationControl)
     const isRetained = (operation: NonNullable<AgentMuxStoredAgentSession['continuity']>) => operation.launchInput?.delivery === 'post-launch' &&
@@ -182,6 +192,7 @@ export class AgentSessionRecoveryReconciler {
       frontend && sameRun(frontend.run, session.run) ? frontend.initialization?.phase : null])
     if (this.initialInputContinuations.has(key)) return
     const work = (async () => {
+      if (!actor) this.ports.providers.providers.get(session.providerId)
       if (controlled) await this.ports.terminal.ensureTerminalFrontendObservation(session)
       let current = await this.ports.sessions.registry.refresh(session.agentSessionId, session.run)
       if (this.signal.aborted) return
@@ -196,11 +207,7 @@ export class AgentSessionRecoveryReconciler {
         if (initial) await this.ports.input.continueInitialInput(exact, run, () => this.assertRecoveryInputCurrent(exact, undefined, true))
         for (const operation of retained) await this.settleContinuityPostLaunchInput(this.ports.sessions.registry.get(session.agentSessionId), operation.operationId)
       }
-    })().catch(error => {
-      if (!this.signal.aborted) this.ports.events.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId,
-        code: 'AGENT_INITIAL_INPUT_UNCONFIRMED', message: `The original initialization input is retained. ${error instanceof Error ? error.message : String(error)}`,
-        evidence: { source: 'agentmux', run: { ...session.run }, observedAt: Date.now() } })
-    }).finally(() => { if (this.initialInputContinuations.get(key) === work) this.initialInputContinuations.delete(key) })
+    })().catch(reportFailure).finally(() => { if (this.initialInputContinuations.get(key) === work) this.initialInputContinuations.delete(key) })
     this.initialInputContinuations.set(key, work)
   }
 
