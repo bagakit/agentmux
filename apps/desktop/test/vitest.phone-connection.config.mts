@@ -15,8 +15,8 @@ const mutation = process.env.AGENTMUX_PHONE_CONNECTION_MUTATION
 const variants: Record<string, { before: string; after: string; target: string; file?: string; suite?: string }> = {
   'phone-cached-current-copy': {
     file: 'apps/desktop/src/renderer/src/components/settings/DeviceManagementSettings.tsx', suite: 'settings-direct-actions',
-    before: 'const request = picked && (!candidates.length || candidates.some(candidate => candidate.address === picked)) ? picked : null',
-    after: "if (action === 'copy' && url && picked === chosen) { await api.ui.writeClipboardText(url); return }\n      const request = picked && (!candidates.length || candidates.some(candidate => candidate.address === picked)) ? picked : null",
+    before: 'setChosen(request)',
+    after: "if (action === 'copy' && url && request === chosen) { await api.ui.writeClipboardText(url); return }\n      setChosen(request)",
     target: 'Mobile current copy re-reads the Host after its default network address changes'
   },
   'phone-premature-current-copy': {

@@ -276,8 +276,9 @@ it('Mobile hides the network picker when this Mac has one local address', async 
   expect(dom.container.querySelector('[aria-label="Connection network"]')).toBeNull()
 })
 
-it('Mobile does not pin the default address, and drops a pick that a network change removed', async () => {
+it('Mobile preserves an explicit address until it is confirmed again or another network is chosen', async () => {
   devices()
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   const wired = { address: '10.20.30.100', interface: 'en9', label: 'USB 10/100/1000 LAN', preferred: true }
   const wifi = { address: '10.20.31.101', interface: 'en0', label: 'Wi-Fi', preferred: false }
   const home = { address: '192.168.1.20', interface: 'en0', label: 'Wi-Fi', preferred: true }
@@ -295,15 +296,38 @@ it('Mobile does not pin the default address, and drops a pick that a network cha
   expect(link.mock.calls.map(call => call[0])).toEqual([{}, {}])
   await act(async () => dom.container.querySelectorAll<HTMLButtonElement>('[aria-label="Connection network"] [role="radio"]')[1]!.click())
   expect(link).toHaveBeenLastCalledWith({ address: wifi.address })
-  // The Mac moves to another network: the picked address is gone, so refresh asks for the default again.
+  const displayed = () => node<HTMLTextAreaElement>('[aria-label="Phone connection link"]').value
+  const code = node('.connection-link-code svg')
   current = [home]
   const before = link.mock.calls.length
-  await dom.click('[data-device-action="scan"]')
-  // One refused pick, then one default read; the dropped pick is not asked for again.
+  await dom.click('[data-device-action="copy"]')
+  // The second read can refresh candidates, but it cannot supply a replacement URL.
   expect(link.mock.calls.slice(before).map(call => call[0])).toEqual([{ address: wifi.address }, {}])
-  expect(node<HTMLTextAreaElement>('[aria-label="Phone connection link"]').value).toBe(at(home.address))
+  expect(clipboard).not.toHaveBeenCalled()
+  expect(displayed()).toBe(at(wifi.address))
+  expect(node('.connection-link-code svg')).toBe(code)
+  expect(node('.device-management__feedback').textContent).toContain(wifi.address)
+  expect(node('.phone-link-card figcaption').textContent).toContain('Previous code')
   await dom.click('[data-device-action="scan"]')
-  expect(link.mock.calls.at(-1)![0]).toEqual({})
+  expect(displayed()).toBe(at(wifi.address))
+  expect(clipboard).not.toHaveBeenCalled()
+  const remaining = node<HTMLButtonElement>('[aria-label="Connection network"] [role="radio"]')
+  expect(remaining.getAttribute('aria-checked')).toBe('false')
+  expect(remaining.textContent).toContain(home.address)
+  await act(async () => remaining.click())
+  expect(link).toHaveBeenLastCalledWith({ address: home.address })
+  expect(displayed()).toBe(at(home.address))
+  expect(clipboard).not.toHaveBeenCalled()
+  await dom.click('[data-device-action="copy"]')
+  expect(clipboard).toHaveBeenCalledExactlyOnceWith(at(home.address))
+  current = [wifi]
+  await dom.click('[data-device-action="scan"]')
+  current = [wifi, home]
+  await dom.click('[data-device-action="scan"]')
+  expect(link).toHaveBeenLastCalledWith({ address: home.address })
+  expect(node('.phone-link-card').getAttribute('data-state')).toBe('current')
+  expect(node('.phone-link-card figcaption').textContent).not.toContain('Previous code')
+  expect(displayed()).toBe(at(home.address))
   // A failure that is not a vanished pick still reaches the person.
   link.mockRejectedValueOnce(new Error('Relay unavailable'))
   await dom.click('[data-device-action="scan"]')
