@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -180,13 +180,16 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       await writeFile(reviewPath, JSON.stringify(review))
       return installApplication(newApp, { homeDirectory: home, launch, ...options })
     }
-    async function originalIsKept() {
+    async function expectNoCutover() {
       expect((await readPackageIdentity(oldApp)).sourceCommit).toBe('b'.repeat(40))
-      expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
-      expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
       expect(launch).not.toHaveBeenCalled()
     }
-    return { oldApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review, install, originalIsKept }
+    async function originalIsKept() {
+      await expectNoCutover()
+      expect(await sealColdRuntimeDirectory(state)).toBe(sourceSeal)
+      expect(await sealColdRuntimeDirectory(converted)).toBe(convertedSeal)
+    }
+    return { oldApp, newApp, old, next, original, run, socket, state, converted, sourceSeal, review, install, expectNoCutover, originalIsKept }
   }
 
   async function expectReplay(client: any, runId: string) {
@@ -264,4 +267,33 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
     expect((await client.runtimeInfo()).runtimeId).toBe(f.original.runtimeId)
     await expectReplay(client, f.run.id)
   }, 20_000)
+
+  it('keeps a Native writer that owns the original directory through another socket', async () => {
+    const f = await fixture()
+    const otherSocket = join(dirname(f.socket), 'other.sock')
+    const owner = await daemon(f.oldApp, otherSocket, f.state)
+    const client = new f.old.CtxmuxClient({ socketPath: otherSocket })
+    const original = await client.runtimeInfo()
+    const originalDirectory = await lstat(f.state, { bigint: true })
+
+    await expect(f.install()).rejects.toThrow('still has a Native writer')
+    await f.expectNoCutover()
+    expect(owner.exitCode).toBeNull()
+    expect(await lstat(f.state, { bigint: true })).toMatchObject({ dev: originalDirectory.dev, ino: originalDirectory.ino })
+    expect(await client.runtimeInfo()).toMatchObject({ runtimeId: f.original.runtimeId, daemonInstanceId: original.daemonInstanceId })
+    await expectReplay(client, f.run.id)
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(f.review.coldConversion.target.stateSha256)
+  }, 30_000)
+
+  it('keeps both directories if the converted state changes after review', async () => {
+    const f = await fixture()
+    const lateFile = join(f.converted, 'late-write')
+    await writeFile(lateFile, 'changed after the review')
+    const changedSeal = await sealColdRuntimeDirectory(f.converted)
+
+    await expect(f.install()).rejects.toThrow('does not match its verified cold conversion seal')
+    await f.expectNoCutover()
+    expect(await sealColdRuntimeDirectory(f.state)).toBe(f.sourceSeal)
+    expect(await sealColdRuntimeDirectory(f.converted)).toBe(changedSeal)
+  }, 30_000)
 })
