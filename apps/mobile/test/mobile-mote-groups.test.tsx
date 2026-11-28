@@ -75,6 +75,7 @@ const close = () => click(button(sheet(), '关闭面板'))
 
 it('opens an independent group from the Mobile Mote directory and the exact participant view from Threads', async () => {
   const f = fixture(), platform = createBrowserPlatform(), owner = getDeviceWorkface()
+  const openWeb = vi.spyOn(window, 'open').mockReturnValue(null)
   const group: MoteGroupSummary = { id: groupId, name: '研究与设计群', lastMessage: null, revision: 2,
     avatarMoteIds: [spaceId, secondId], announcement: { body: '先确认资料再做比较', updatedAt: fixtureEpoch(2), operationId: 'first-announcement' },
     topic: filesTarget, members: [{ moteId: spaceId, name: '研究', target, role: 'admin', state: 'active', thread: { hostId, agentSessionId: 'peer' } },
@@ -222,8 +223,11 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   await vi.waitFor(() => {
     const speaker = Array.from(sheet().querySelectorAll('.mote-group__original-thread .log-turn'))
       .find(row => row.querySelector('.log-turn__who')?.textContent === '研究')
-    expect(speaker?.querySelector('.log-turn__node .mote-group__avatar')).toBeTruthy()
+    expect(speaker?.querySelector('.mote-group__avatar')).toBeTruthy()
   })
+  const originalLink = await waitForElement<HTMLAnchorElement>(sheet(), '.mote-group__original-thread a[title="https://example.test/docs"]')
+  await click(originalLink)
+  expect(openWeb).toHaveBeenCalledExactlyOnceWith('https://example.test/docs', '_blank', 'noopener,noreferrer')
   await close()
   expect(editor(view.element)).toBe(originalEditor)
   expect(originalEditor.textContent).toBe('原主对话的草稿')
@@ -265,7 +269,10 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
       return { agents: [], goals: [], workspaces: [filesWorkspace], unavailable: [] } as unknown as core.AgentMuxRpcResult<typeof method>
     }
     surface.client.forwardRpc = forward
-    const view = await mount(<MobileApp client={surface.client} platform={createBrowserPlatform()} connection={connected} restoreWorkface />)
+    const platform = createBrowserPlatform()
+    const copyText = vi.spyOn(platform, 'copyText').mockResolvedValue(true)
+    const openWeb = vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = await mount(<MobileApp client={surface.client} platform={platform} connection={connected} restoreWorkface />)
     await click(button(view.element, '返回 Mote'))
     const directory = await waitForElement(view.element, '.mobile-space-navigation')
     await click(button(directory, '群聊'))
@@ -284,7 +291,8 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
       topicPicker.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await submit(await waitForElement(sheet(), '.mote-group__create'))
-    await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), '从手机发给这个群 @研究')
+    const linkUrl = 'https://example.test/group-source'
+    await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), `从手机发给这个群 [原资料](${linkUrl}) @研究`)
     await click(button(await waitForElement(document.body, '[aria-label="点名成员"]'), '研究'))
     await submit(await waitForElement(sheet(), '.mote-group__composer'))
     await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] strong')?.textContent).toBe('我'))
@@ -298,8 +306,13 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
       return result
     })
     expect(read.messages).toHaveLength(1)
-    expect(read.messages[0]).toMatchObject({ body: expect.stringMatching(/^从手机发给这个群 @研究\s*$/u), author: { kind: 'human', id: read.viewerId },
+    const originalBody = read.messages[0]!.body
+    expect(read.messages[0]).toMatchObject({ body: expect.stringMatching(/^从手机发给这个群 \[原资料\]\(https:\/\/example\.test\/group-source\) @研究\s*$/u), author: { kind: 'human', id: read.viewerId },
       deliveries: [{ moteId: spaceId, status: 'failed', issue: 'Original member executor temporarily unavailable' }] })
+    await click(await waitForElement(sheet(), '.mote-group__message[data-own] a[role="link"]'))
+    expect(openWeb).toHaveBeenCalledExactlyOnceWith(linkUrl, '_blank', 'noopener,noreferrer')
+    await click(await waitForElement(sheet(), '.mote-group__message[data-own] [aria-label="复制消息"]'))
+    expect(copyText).toHaveBeenCalledExactlyOnceWith(originalBody, expect.any(Function))
     expect(prepare).toHaveBeenCalledOnce()
     await click(button(sheet(), '群资料'))
     const details = await waitForElement(sheet(), '.mote-group__members[aria-label="群资料"]')

@@ -27,7 +27,9 @@ const mutations = {
   'stale-group-identity': ['MoteGroupConversation.tsx', 'if (result.group.revision < known.revision) return known', 'if (result.group.revision < known.revision) return result.group'],
   'live-only-timeline': ['MoteGroupConversation.tsx', "receiptProjection: 'stored', ...(beforeSequence", "...(beforeSequence"],
   'no-keyboard-send': ['AgentComposer.tsx', '            onSubmit?.()', '            void onSubmit'],
-  'plain-group-reply': ['MoteGroupConversation.tsx', "return message.author.kind === 'mote'", 'return false'],
+  'plain-group-reply': ['MoteGroupConversation.tsx', 'return <AgentMarkdown content={message.body}', "return message.author.kind === 'mote' ? <div>{message.body}</div> : <AgentMarkdown content={message.body}"],
+  'drop-group-http-opening': ['MoteGroupConversation.tsx', 'decorateText={decorate} {...(openHttpLink ? { openHttpLink } : {})}', 'decorateText={decorate}'],
+  'drop-group-body-scheduling': ['MoteGroupConversation.tsx', 'ConversationBodyWorkContext.Provider value={bodyScope}', 'ConversationBodyWorkContext.Provider value={null}'],
   'wrong-group-attachment-root': ['MoteGroupFiles.tsx', 'resource.zoneId !== target.zoneId', 'false'],
 } as const
 const mutation = variant ? mutations[variant as keyof typeof mutations] : undefined

@@ -52,6 +52,17 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await button('下周实验方向', sheet)
   await until(`document.querySelector('${sheet} .mote-group__message[data-own] strong')?.textContent==='我'`)
 
+  await read('(() => { window.clubOpenedLinks = []; window.open = (...args) => { window.clubOpenedLinks.push(args); return null } })()')
+  const publicLink = id => sheet + ' [data-group-message-id="' + id + '"] a[role="link"]'
+  for (const id of ['scope-message', 'public-reply']) {
+    const link = publicLink(id)
+    await read(`document.querySelector(${JSON.stringify(link)}).scrollIntoView({block:'center'})`)
+    await tap(link, '打开公屏消息中的原网页')
+  }
+  assert.deepEqual(await read('window.clubOpenedLinks'), [
+    ['https://example.test/mobile-group-source', '_blank', 'noopener,noreferrer'],
+    ['https://example.test/mobile-group-result', '_blank', 'noopener,noreferrer'],
+  ])
   await until(`document.querySelector('${sheet} .mote-group__identity .mote-group-avatar')?.dataset.faces === '2'`)
   await read(`document.querySelector('${sheet} .mote-group__timeline').scrollTop = 0`)
   await until(`document.querySelector('${sheet} .mote-group__announcement')?.textContent.includes('群公告已更新')`)

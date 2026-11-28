@@ -16,12 +16,12 @@ const group: MoteGroupSummary = { id: 'room', name: 'Readable original group', l
     target: { spaceId: 'member', zoneId: 'original-zone', expectedResource: { hostId: 'local', workspaceId: 'scratch', workspacePath: '/scratch' } } }] }
 
 const disposals: Array<() => Promise<void>> = []
-function mount(renderMessageAvatar: ClientUiPlatform['renderMessageAvatar'] = () => null) {
+function mount(renderMessageAvatar: ClientUiPlatform['renderMessageAvatar'] = () => null, copyText: ClientUiPlatform['copyText'] = async () => true) {
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   disposals.push(async () => { await act(async () => root.unmount()); container.remove() })
-  const platform: ClientUiPlatform = { overlayContainer: () => container, copyText: async () => true,
+  const platform: ClientUiPlatform = { overlayContainer: () => container, copyText,
     bindComposerFocus: () => () => {}, renderMessageAvatar, renderProjectIcon: () => null,
     renderProjectLabel: () => null, renderIcon: () => null }
   return { root: { render: (node: ReactNode) => root.render(<ClientUiProvider platform={platform}>{node}</ClientUiProvider>) },
@@ -30,6 +30,57 @@ function mount(renderMessageAvatar: ClientUiPlatform['renderMessageAvatar'] = ()
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose()
   vi.useRealTimers()
+})
+
+it('opens both forms of link for both public authors and copies the exact original body', async () => {
+  const openHttpLink = vi.fn(), copyText = vi.fn<ClientUiPlatform['copyText']>(async () => true)
+  const { root, container } = mount(undefined, copyText)
+  const member = group.members[0]!
+  const urls = ['https://example.test/notes', 'https://example.test/source']
+  const body = `@Original member 看 [原文](${urls[0]}) 和 ${urls[1]}，再核对 [群中提及的文件](notes/review.md)。\n\n# 原标题\n\n    echo source`
+  const human: MoteGroupMessage = { id: 'human-link', groupId: group.id, sequence: 1, createdAt: 1, body,
+    author: { kind: 'human', id: 'viewer' }, deliveries: [{ moteId: member.moteId, operationId: 'original-delivery', status: 'accepted' }] }
+  const mote: MoteGroupMessage = { ...human, id: 'mote-link', sequence: 2, replyToMessageId: human.id, deliveries: [],
+    author: { kind: 'mote', name: member.name, moteId: member.moteId } }
+  const rpc = vi.fn(async (_method: string) => ({ group, viewerId: 'viewer', messages: [human, mote], nextBeforeSequence: null }))
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} openHttpLink={openHttpLink} />))
+  expect(openHttpLink).not.toHaveBeenCalled()
+  for (const message of [human, mote]) {
+    const row = container.querySelector(`[data-group-message-id="${message.id}"]`)!
+    const links = row.querySelectorAll<HTMLAnchorElement>('a[role="link"]')
+    expect([...links].map(link => link.title)).toEqual(urls)
+    expect(row.querySelector('.md-heading')?.textContent).toBe(message.author.kind === 'human' ? '# 原标题' : '原标题')
+    expect(row.querySelector('pre code')?.textContent).toBe('echo source')
+    expect(row.querySelector('.mote-group__mention')?.textContent).toBe(message.author.kind === 'human' ? '@Original member' : undefined)
+    await act(async () => {
+      links[0]!.click()
+      links[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      row.querySelector<HTMLButtonElement>('[aria-label="复制消息"]')!.click()
+    })
+    expect(row.querySelector('[aria-label="复制消息"] [role="status"]')?.textContent).toBe('已复制')
+  }
+  expect(openHttpLink.mock.calls.map(([url]) => url)).toEqual([...urls, ...urls])
+  expect(container.querySelector('.mote-group__quote')?.textContent).toBe(`我 · @Original member 看 原文 和 ${urls[1]}，再核对 群中提及的文件。`)
+  expect(copyText.mock.calls.map(([text]) => text)).toEqual([body, body])
+  expect(rpc.mock.calls.map(call => call[0])).not.toContain('space.mote.group.send')
+})
+
+it('mounts a large published body through the shared reader on demand', async () => {
+  const { root, container } = mount()
+  const body = '原公屏没有替代摘要。'.repeat(210) + '\n\n查看 [末尾原链接](https://example.test/last)。'
+  const original: MoteGroupMessage = { id: 'large', groupId: group.id, sequence: 1, createdAt: 1, body,
+    author: { kind: 'human', id: 'viewer' }, deliveries: [] }
+  const rpc = vi.fn(async () => ({ group, viewerId: 'viewer', messages: [original], nextBeforeSequence: null }))
+  const openHttpLink = vi.fn()
+  await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]}
+    onOpen={() => {}} onClose={() => {}} openHttpLink={openHttpLink} />))
+  const reading = container.querySelector('[data-group-message-id="large"] .conversation-progressive-body')!
+  expect(reading.getAttribute('data-conversation-body-presented')).toBe('false')
+  await act(async () => reading.querySelector<HTMLButtonElement>('button')!.click())
+  expect(reading.getAttribute('data-conversation-body-presented')).toBe('true')
+  await act(async () => reading.querySelector('a')!.click())
+  expect(openHttpLink).toHaveBeenCalledExactlyOnceWith('https://example.test/last', expect.any(Object))
 })
 
 it('uses the configured profile for the confirmed viewer and the Mote face for original members', async () => {

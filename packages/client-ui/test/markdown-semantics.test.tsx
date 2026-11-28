@@ -34,6 +34,19 @@ async function click(target: HTMLElement) {
 }
 
 describe('shared Markdown document and conversation semantics', () => {
+  it('only exposes actionable HTTP links when the host provides an opener', async () => {
+    const url = 'https://example.test/reference'
+    const content = `Read [the source](${url}).`
+    await render(<AgentMarkdown content={content} />)
+    expect(container.textContent).toBe('Read the source.')
+    expect(container.querySelector('[role="link"]')).toBeNull()
+
+    const openHttpLink = vi.fn()
+    await render(<AgentMarkdown content={`Read ${url} now.`} openHttpLink={openHttpLink} />)
+    await click(element('[role="link"]'))
+    expect(openHttpLink).toHaveBeenCalledExactlyOnceWith(url, expect.any(Object))
+  })
+
   it('parses document grammar without the conversation heuristic and reads the current draft on rerender', async () => {
     const content = '    const answer = 42'
     expect(looksLikeMarkdown(content)).toBe(false)

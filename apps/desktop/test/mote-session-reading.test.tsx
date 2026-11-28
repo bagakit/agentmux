@@ -19,6 +19,7 @@ let height: number, extent: number, rowHeight: number, capturedRows: AgentTimeli
 const readingClearance = 32
 const observers = new Map<Element, ResizeObserverCallback>()
 const disposedWatches = vi.fn()
+const openMemberLink = vi.fn()
 let invalidate: (() => void) | undefined
 const row = (id: number, content = `Original answer ${id}`) => ({ uuid: `message-${id}`, type: id === 0 ? 'user' : 'assistant', sessionId: 'native-main', timestamp: new Date((id + 1) * 3_600_000).toISOString(), message: { role: id === 0 ? 'user' : 'assistant', content } })
 const viewport = () => host.querySelector<HTMLDivElement>('[data-workbench-reading-scroll]')!
@@ -27,7 +28,8 @@ const settle = () => act(async () => { await new Promise(done => setTimeout(done
 const wait = (assert: () => void) => vi.waitFor(async () => { await settle(); assert() }, { timeout: 10000 })
 async function render() {
   await act(async () => root.render(<MoteConversationBrowser active={active} choices={[{ id: 'exact-original', title: 'Original reader', row: 'Original reader',
-    conversation: visible => <MoteSessionConversation hostId="local" agentSessionId={core.session.agentSessionId} identity="original-member" active={visible} /> }]} />))
+    conversation: visible => <MoteSessionConversation hostId="local" agentSessionId={core.session.agentSessionId} identity="original-member" active={visible}
+      openHttpLink={openMemberLink} /> }]} />))
 }
 async function scroll(top: number) { await act(async () => { viewport().scrollTop = top; viewport().dispatchEvent(new Event('scroll')) }) }
 async function publish(next: ReturnType<typeof row>, nextExtent = extent + 120) {
@@ -97,6 +99,19 @@ async function mount(kind: 'native' | 'captured' = 'native', count = 12) {
   await wait(() => expect(viewport().scrollTop).toBe(extent - height))
 }
 afterEach(async () => { getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('routes a link from the original member Session through the shared Activity reader', async () => {
+  await mount()
+  const url = 'https://example.test/original-member'
+  openMemberLink.mockClear()
+  await publish(row(12, `Original member source: [read the record](${url}).`))
+  const selector = `a[role="link"][title="${url}"]`
+  await wait(() => expect(host.querySelector(selector)).not.toBeNull())
+  expect(openMemberLink).not.toHaveBeenCalled()
+  await act(async () => host.querySelector<HTMLAnchorElement>(selector)!.click())
+  expect(openMemberLink).toHaveBeenCalledExactlyOnceWith(url, expect.any(Object))
+  for (const control of core.controls) expect(control).not.toHaveBeenCalled()
+})
 
 it('uses one actual Session viewport, follows native append, and preserves a detached anchor across growth and resize', async () => {
   await mount()

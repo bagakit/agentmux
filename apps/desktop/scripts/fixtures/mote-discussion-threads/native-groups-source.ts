@@ -59,10 +59,10 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
   const earlier: MoteGroupMessage = { id: 'earlier', sequence: 1, groupId, createdAt: createdAt - 45_000, author: researcher,
     body: '上一次讨论确定了初版验证范围。\n\n接下来先收集会话列表、群资料和原消息阅读位置的观察，再决定哪些内容需要写入研究记录。', deliveries: [] }
   const messages: MoteGroupMessage[] = [
-    { id: 'initial', sequence: 2, groupId, createdAt, author: human, body: '我们先把新手第一次找到群聊的路径走一遍。研究搭档，能帮忙对照一下现有会话列表吗？', deliveries: [{ moteId: target.spaceId, operationId: 'original-input', status: 'accepted', read: true },
+    { id: 'initial', sequence: 2, groupId, createdAt, author: human, body: '我们先把新手第一次找到群聊的路径走一遍。研究搭档，能帮忙对照一下现有会话列表吗？详见 [原方案](https://example.test/club-plan)。', deliveries: [{ moteId: target.spaceId, operationId: 'original-input', status: 'accepted', read: true },
       { moteId: 'design-mote', operationId: 'waiting-input', status: 'pending' }] },
     { id: 'public-reply', sequence: 3, groupId, createdAt: createdAt + 45_000, author: researcher, replyToMessageId: 'initial',
-      body: '看过了。公开讨论可以先集中在两个可验证的动作。\n\n**会话列表**\n\n- 群聊和私聊按最近消息排在一起。\n- 群成员的进展从原消息就地展开。\n\n**阅读确认**\n\n先用 `open group` 回到原讨论，再验证长回复中的列表和代码在窄窗口中可读。', deliveries: [] },
+      body: '看过了。公开讨论可以先集中在两个可验证的动作。\n\n**会话列表**\n\n- 群聊和私聊按最近消息排在一起。\n- 群成员的进展从原消息就地展开。\n\n**阅读确认**\n\n先用 `open group` 回到原讨论，再验证长回复中的列表和代码在窄窗口中可读。原记录在 https://example.test/club-result。', deliveries: [] },
     { id: 'public-only', sequence: 4, groupId, createdAt: createdAt + 90_000, author: human, body: '好，先用这条路径做第一轮体验验证。', deliveries: [] },
     { id: 'saved-group-wait', sequence: 5, groupId, createdAt: createdAt + 95_000, author: human, body: '再核对一下原会话里的接续情况。', deliveries: [
       { moteId: target.spaceId, operationId: 'original-saved-wait', status: 'pending', continuation: 'rejoin-wait',
@@ -179,8 +179,11 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
     throw new Error('Unexpected group method: ' + method)
   }) as typeof api.moteGroup.call
   const clipboard: string[] = []
+  const openedLinks: string[] = []
   api.ui.writeClipboardText = async text => { clipboard.push(text) }
-  Object.assign(window, { moteNativeGroupsCapture: { calls, groupId, clipboard,
+  api.ui.openExternal = async url => { openedLinks.push(url) }
+  Object.assign(window, { moteNativeGroupsCapture: { calls, groupId, clipboard, openedLinks,
+    copiedOriginal: (id: string) => clipboard.at(-1) === messages.find(message => message.id === id)?.body,
     conflictNextUpdate() { revisionConflict = true },
     async openGroupLink(uri: string) {
       const target = parseAmuxObjectLink(uri)

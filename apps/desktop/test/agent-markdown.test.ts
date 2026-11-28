@@ -264,14 +264,13 @@ describe('agent markdown parser', () => {
     expect(markup).not.toContain('<img')
   })
 
-  it('renders a link as a button so it cannot navigate the renderer', () => {
-    // An <a href> inside agent output is an escape hatch. Main owns the decision and normalises the URL.
+  it('renders a link as an action without native navigation when the host owns opening', () => {
     const markup = renderToStaticMarkup(createElement(AgentMarkdown, {
-      content: 'see [docs](https://example.com)'
+      content: 'see [docs](https://example.com)', openHttpLink: vi.fn()
     }))
 
     expect(markup).toContain('md-link')
-    expect(markup).toContain('<button')
+    expect(markup).toContain('role="link"')
     expect(markup).not.toContain('href=')
   })
 
@@ -297,19 +296,11 @@ describe('agent markdown parser', () => {
     expect(openHttpLink).toHaveBeenCalledWith('https://example.com/a?b=1', CLICK)
   })
 
-  it('raises no second, silent path to the system browser when no seam is wired', () => {
-    // 没有注入出口时，点击必须什么都不做，而不是退回直开系统浏览器——那个 fallback 正是缺陷复活的形状。
-    // 这条守着「不留兼容层」：默认实现里若偷偷 import api.ui.openExternal，这条无从直接断言，但配合
-    // 上一条（必须走注入出口）与源码里删掉 defaultOpenExternal，方向是明确的。这里断言点击不抛、不navigate。
-    const button = findByClass(
-      renderTree(createElement(AgentMarkdown, {
-        content: 'see [docs](https://example.com)'
-      }) as ReactElement),
-      'md-link'
-    )
-    expect(button).not.toBeNull()
-    const onClick = button!.props.onClick as (event: LinkClickModifiers) => void
-    expect(() => onClick(CLICK)).not.toThrow()
+  it('keeps the label readable without an action when the host has no opener', () => {
+    const markup = renderToStaticMarkup(createElement(AgentMarkdown, { content: 'see [docs](https://example.com)' }))
+    expect(markup).toContain('>docs</span>')
+    expect(markup).not.toContain('role="link"')
+    expect(markup).not.toContain('href=')
   })
 
   // A non-http(s) scheme must never become an actionable link in agent prose. The Terminal already
