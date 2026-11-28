@@ -14,7 +14,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
 import type { TerminalSessionSource } from '../src/renderer/src/lib/terminal-session-source'
-import { TERMINAL_REPLAY_BATCH_BYTES } from '@agentmux/client-ui/terminal/replay'
+import { TERMINAL_REPLAY_BATCH_BYTES, yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { parseRendererPerformanceSnapshot } from '@agentmux/core/control'
 import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
@@ -891,6 +891,72 @@ it('reports the handoff cut separately from the first xterm raw-byte receipt', a
   await act(async () => { await refreshObservation!() })
   expect(refresh).toHaveBeenLastCalledWith(session.control, 'wheel-attachment', fence + 4)
   expect(requested()?.metadata).toMatchObject({ latestOutputBytes: fence + 4, cursorBytes: fence + 4, parserAppliedBytes: fence + 4 })
+})
+
+it.each([1, 1024])('refreshes the original terminal with %i later output events still arriving', async laterEvents => {
+  const terminal = await ready(continuation('seed'))
+  const writesBefore = fixture.writes.length
+  const first = 'FIRST '
+  const accepted = 'ACCEPTED '
+  const whileReading = '\x1b[5nLIVE '
+  const afterAccepted = fence + first.length + accepted.length
+  const afterReading = afterAccepted + whileReading.length
+  const resize = { throughByte: afterAccepted, resizeRevision: 4, size: { cols: 81, rows: 24 } }
+  const result = continuation('seed', first + accepted + whileReading, [resize])
+  const metadata = vi.spyOn(api.sessions, 'refresh').mockResolvedValue(result.session)
+  const replay = vi.spyOn(api.sessions, 'replay')
+  let reply!: (value: SessionAttachResult) => void
+  const response = new Promise<SessionAttachResult>(resolve => { reply = resolve })
+  releases.push(() => reply(result))
+  const refresh = vi.spyOn(api.sessions, 'refreshAttachment').mockReturnValue(response)
+  const waitForWrite = () => vi.waitFor(() => expect(fixture.callbacks).toHaveLength(1))
+  let completed = false
+  fixture.holdCallbacks = true
+  try {
+    await act(async () => {
+      receive(output(fence, first))
+      await waitForWrite()
+      receive(output(fence + first.length, accepted))
+      receive(resized(afterAccepted, 4, 81, 24))
+      void refreshObservation!().then(() => { completed = true })
+      receive(output(afterAccepted, whileReading))
+      await yieldTerminalWork()
+      expect(refresh).not.toHaveBeenCalled()
+      fixture.callbacks.shift()!()
+      await waitForWrite()
+      expect(refresh).not.toHaveBeenCalled()
+      fixture.callbacks.shift()!()
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith(session.control, 'wheel-attachment', afterAccepted))
+      await waitForWrite()
+    })
+    expect(terminal.cols).toBe(81)
+    expect(write).toHaveBeenCalledExactlyOnceWith(session.control, '\x1b[0n', 'terminal-protocol', expect.anything())
+    expect(completed).toBe(false)
+
+    await act(async () => {
+      for (let index = 0; index < laterEvents; index += 1) receive(output(afterReading + index, 'x'))
+      reply(result)
+      await yieldTerminalWork()
+      fixture.callbacks.shift()!()
+      await vi.waitFor(() => expect(completed).toBe(true))
+      await waitForWrite()
+    })
+    expect(fixture.writes.slice(writesBefore).map(data => new TextDecoder().decode(data)))
+      .toEqual([first, accepted, whileReading, 'x'.repeat(laterEvents)])
+    expect(replay).not.toHaveBeenCalled()
+    expect(metadata).toHaveBeenCalledWith(session.control)
+    expect(fixture.terminals).toEqual([terminal])
+    expect(attach).toHaveBeenCalledOnce()
+    expect(recover).not.toHaveBeenCalled()
+    expect(contents(terminal)).toContain('seedFIRST ACCEPTED LIVE ')
+  } finally {
+    fixture.holdCallbacks = false
+    await act(async () => {
+      fixture.callbacks.splice(0).forEach(complete => complete())
+      reply(result)
+      await yieldTerminalWork()
+    })
+  }
 })
 
 it('retains the imported normal prefix when the suffix parser fails, then recovers the same attachment explicitly', async () => {

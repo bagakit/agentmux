@@ -10,6 +10,7 @@ import { inspect } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxFileAgentSessionStore, AgentMuxError } from '@agentmux/core'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { yieldTerminalWork } from '@agentmux/client-ui/terminal/replay'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { bridge, owningBridge } from './fixtures/terminal-observation-bridge'
@@ -398,6 +399,79 @@ it('holds the actual first request slot across manual refresh and a pending repl
   release!(); release = undefined
   await pending
   await vi.waitFor(() => expect(owner.runtime.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 0, sessionAttachmentLeases: 0 }))
+}, 15000)
+
+it('completes a Main attachment refresh between continuing writes from the same private PTY', async () => {
+  const output = join(scope.root, 'output-during-refresh.txt')
+  const session = await create('terminal', output)
+  const terminal = await mount(session)
+  await act(async () => await until(() => observation(session)?.liveReady, Boolean, 'initial live observation'))
+  const first = 'BEFORE-REFRESH', second = 'WHILE-REFRESHING', third = 'AFTER-REFRESH-RECEIPT'
+  const callbacks = new Map<string, () => void>()
+  const write = terminal.write.bind(terminal)
+  const gatedWrite = vi.spyOn(terminal, 'write').mockImplementation((data, callback) => {
+    const decoded = typeof data === 'string' ? data : new TextDecoder().decode(data)
+    const marker = [first, second, third].find(value => decoded.includes(value))
+    write(data, callback && marker ? () => {
+      callbacks.set(marker, () => { callbacks.delete(marker); callback() })
+    } : callback)
+  })
+  const attach = owner.runtime.refreshSessionAttachment.bind(owner.runtime)
+  let receipt: Awaited<ReturnType<typeof attach>> | undefined
+  const heldReply = new Promise<void>(resolve => { release = resolve })
+  const refresh = vi.spyOn(owner.runtime, 'refreshSessionAttachment').mockImplementation(async (...args) => {
+    receipt = await attach(...args)
+    await heldReply
+    return receipt
+  })
+  const replay = vi.spyOn(owner.runtime, 'readSessionReplay')
+  const waitedForWrite = (marker: string) => until(() => callbacks.get(marker), Boolean, `xterm parsed ${marker}`)
+  const reachedMain = (marker: string) => until(() => {
+    for (const [channel, value] of owner.sender.send.mock.calls) {
+      if (channel !== SESSION_EVENT_CHANNEL) continue
+      const event = (value as RuntimeEvent).event
+      if (event.type === 'terminal-output' && event.run.runId === session.control.run.runId &&
+        new TextDecoder().decode(event.dataBytes).includes(marker)) return event.evidence?.outputByteRange?.endByte
+    }
+    return undefined
+  }, Boolean, `Main delivered ${marker}`)
+  let completed = false
+  try {
+    await act(async () => {
+      await writeFile(output, first + '\r\n')
+      const confirmFirst = await waitedForWrite(first)
+      const firstThroughByte = await reachedMain(first)
+      void refreshObservation!().then(() => { completed = true })
+      await writeFile(output, second + '\r\n')
+      await reachedMain(second)
+      expect(refresh).not.toHaveBeenCalled()
+      confirmFirst!()
+      await waitedForWrite(second)
+      await until(() => receipt, Boolean, 'Main acquired the original refresh receipt')
+      expect(refresh.mock.calls.map(call => call.slice(0, 4))).toEqual([
+        [owner.sender.id, session.control, receipt!.attachmentId, firstThroughByte]
+      ])
+      await writeFile(output, third + '\r\n')
+      await reachedMain(third)
+      release!()
+      await yieldTerminalWork()
+      callbacks.get(second)!()
+      await until(() => completed, Boolean, 'original refresh completes with another accepted write queued')
+      await waitedForWrite(third)
+    })
+    expect(text(terminal)).toContain([first, second, third].join('\n'))
+    expect(fixture.terminals).toEqual([terminal])
+    expect(observation(session)).toMatchObject({ liveReady: true, acceptsInput: true })
+    expect(replay).not.toHaveBeenCalled()
+    await originalRunRemains(session)
+  } finally {
+    gatedWrite.mockRestore()
+    await act(async () => {
+      release?.()
+      for (const callback of callbacks.values()) callback()
+      await yieldTerminalWork()
+    })
+  }
 }, 15000)
 
 it('refreshes the exact original after a settled live parser write fails', async () => {
