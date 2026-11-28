@@ -34,7 +34,8 @@
     "timeline-return-cost": "apps/desktop/test/conversation-ruler-place.test.ts",
     "timeline-return-reader": "apps/desktop/scripts/fixtures/conversation-reading-density/ruler-return.cjs",
     "composer-follow-up-selection": "apps/desktop/test/agent-information-surface.test.tsx",
-    "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs"
+    "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
+    "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs"
   },
   "coverage": {
     "performance": [
@@ -49,7 +50,8 @@
       "conversation-tail-intent",
       "ruler-preview-cost",
       "timeline-return-cost",
-      "conversation-block-png"
+      "conversation-block-png",
+      "survey-opening-latency"
     ],
     "fluency": [
       "conversation-frames",
@@ -76,7 +78,8 @@
       "agent-menu-section-navigation",
       "timeline-return-reader",
       "composer-follow-up-selection",
-      "conversation-block-png"
+      "conversation-block-png",
+      "survey-opening-latency"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -86,5 +89,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "94a25bb3b25c8a04610538da463a3cd763cd05699c5ae44144406d93079780ae"
+  "revision": "277ba6c82ef20cb5a1e7e5d1870150f4ee148e18ba15e5fda5978f70b5e66acf"
 }
