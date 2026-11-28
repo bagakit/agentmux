@@ -2,6 +2,7 @@
   "checks": {
     "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
     "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
+    "attachment-receipt-gallery": "apps/desktop/scripts/fixtures/conversation-reading-density/capture.mjs",
     "terminal-input-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
     "resource-lifetime": "apps/desktop/scripts/measure-desktop-resources.mjs",
     "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts",
@@ -34,6 +35,7 @@
     ],
     "fluency": [
       "conversation-frames",
+      "attachment-receipt-gallery",
       "terminal-input-response",
       "conversation-fluency-gate",
       "focus-card-order",
@@ -51,5 +53,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "84782d12bc89f35cc0b092eb8b10ca5eff2ac549171b87e39d7287235a3ea041"
+  "revision": "a957f0771d129d24bae29f00ca737979e3e1b87b61b08d48e185d4c22bf4076d"
 }

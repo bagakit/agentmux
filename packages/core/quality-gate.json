@@ -2,6 +2,7 @@
   "checks": {
     "bounded-reading": "packages/core/test/conversation-reading-cost.test.ts",
     "wire-budget": "packages/core/test/conversation-page-budget.test.ts",
+    "input-image-io": "packages/core/test/agent-input-image.test.ts",
     "persistent-write-cost": "packages/core/test/agent-session-local-persistence.test.ts",
     "reader-release": "packages/core/test/conversation-reader-lifetime.test.ts",
     "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs",
@@ -13,7 +14,8 @@
   "coverage": {
     "performance": [
       "bounded-reading",
-      "wire-budget"
+      "wire-budget",
+      "input-image-io"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -26,5 +28,5 @@
       "reader-release"
     ]
   },
-  "revision": "2e59b5a8fe5a10a063ba9e48ba05c89e7009dfc3bb625d7881edaa101816ea8b"
+  "revision": "cf3b344b9c8877c3341be82789118aacfb2f7a68d7f5c59a840342f7cb4c302d"
 }
