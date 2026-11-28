@@ -16,7 +16,7 @@ import { MeshPorts, MeshSavedClient, MeshSavedHost, SAVED_CLIENT_ID, SavedConnec
 import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode } from './MeshSavedDevices'
 import { savedDeviceLabel, type SavedDevice } from '../../lib/saved-mesh-devices'
 
-type PeerNode = Node<{ peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
+type PeerNode = Node<{ peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; relaying?: 'available' | 'adopted'; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
 type MapNode = PeerNode | SavedHostNode | SavedClientNode | DeviceNode
 type MapEdge = Edge
 const SIZE = { width: 188, height: 64 }
@@ -28,10 +28,12 @@ const NO_EDGES: MapEdge[] = []
 const NO_DEVICES: readonly SavedDevice[] = []
 const NO_HOSTS: readonly HostConfig[] = []
 function MeshPeer({ data }: NodeProps<PeerNode>) {
-  const { peer, sharedLocal } = data
+  const { peer, sharedLocal, relaying } = data
+  const role = sharedLocal ? 'LOCAL DEVICE' : peer.own ? 'THIS CORE' : relaying === 'adopted' ? 'RELAY · ADOPTED'
+    : relaying === 'available' ? 'RELAY · AVAILABLE' : peer.ingress.length ? 'GATEWAY INGRESS' : 'PEER'
   return <><MeshPorts type="target" />
     <button type="button" className="mesh-explorer-node nopan" data-peer-state={peer.state} data-shared-local={sharedLocal || undefined} data-on-path={data.onPath || undefined} data-dimmed={data.dimmed || undefined} aria-pressed={data.selected} onClick={() => data.onSelect(peer.id)}>
-      <span className="mesh-explorer-node__kind"><span className="mesh-explorer-node__socket" aria-hidden="true" />{(sharedLocal ? 'LOCAL DEVICE' : peer.own ? 'THIS CORE' : peer.ingress.length ? 'GATEWAY INGRESS' : 'PEER')}{data.selected ? <span aria-label="Selected">✓</span> : null}</span>
+      <span className="mesh-explorer-node__kind"><span className="mesh-explorer-node__socket" aria-hidden="true" />{role}{data.selected ? <span aria-label="Selected">✓</span> : null}</span>
       <strong title={peer.id}>{sharedLocal && !peer.publication?.displayName ? 'This device' : meshPeerLabel(peer)}</strong>
       <span className="mesh-explorer-node__state">{sharedLocal ? 'Saved links · Relay' : meshPeerState(peer)}{peer.rttMs === null ? '' : ` · ${meshRtt(peer.rttMs)}`}</span>
     </button><MeshPorts type="source" /></>
@@ -173,6 +175,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
   const viewportTouched = useRef(false), cancelLayout = useRef<(() => void) | null>(null), arrangedAttempt = useRef(-1)
   const path = meshSelectionPath(model, selected), pathSet = useMemo(() => new Set(path), [path.join('\0')])
   const pathEdges = useMemo(() => meshPathEdges(path), [path.join('\0')])
+  const pathCarrier = path.length < 2 ? undefined : path.length === 2 ? 'Mesh direct' : 'Mesh via Relay'
   const selectionMissing = Boolean(selected && !meshSelectionExists(model, selected))
   const byId = useMemo(() => new Map(model.peers.map(peer => [peer.id, peer])), [model.peers])
   const needle = query.trim().toLocaleLowerCase()
@@ -205,9 +208,11 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     ...visiblePeers.map((peer, index): PeerNode => {
       const id = peerNodeId(peer.id)
       const sharedLocal = id === SAVED_CLIENT_ID
+      const intermediate = pathSet.has(peer.id) && peer.id !== path[0] && peer.id !== path.at(-1)
       const position = sharedLocal && clientPosition ? clientPosition : { x: (mixed ? 492 : 0) + index % 3 * (peerSize.width + 40), y: Math.floor(index / 3) * 108 }
       return { id, type: 'meshPeer', ...peerSize, position, selectable: false,
         data: { peer, sharedLocal, selected: selected?.kind === 'peer' && selected.id === peer.id, onPath: pathSet.has(peer.id),
+          ...(intermediate ? { relaying: selected?.kind === 'circuit' ? 'adopted' : 'available' } : {}),
           dimmed: !pathSet.has(peer.id) && (focused || Boolean(needle && !matchedPeers.has(peer.id))), onSelect: choosePeer } }
     }),
   ]
@@ -383,11 +388,13 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
           </Button></div> : null}
         {selectionMissing ? <p role="status">This object is no longer in the current observation. Its selected identity is retained; choose another object to inspect the current network.</p> : null}
         {currentPeer ? <section><h5>Reciprocal neighbors · {currentPeer.neighbors.length}</h5>{currentPeer.neighbors.length ? <ul>{currentPeer.neighbors.map(id => <li key={id}><button type="button" onClick={() => showPeer(id)}>{byId.get(id) ? meshPeerLabel(byId.get(id)!) : shortMeshIdentity(id)}</button></li>)}</ul> : <p>No reciprocal link observed.</p>}</section> : null}
-        {path.length > 1 ? <section className="mesh-explorer__path"><h5>{selected.kind === 'circuit' ? 'Adopted path' : 'Available path'} · {path.length - 1} network hops</h5><ol aria-label="Selected endpoint network path">{path.map((id, index) => {
+        {pathCarrier ? <section className="mesh-explorer__path"><h5>{pathCarrier}{networkId ? ` · ${networkId}` : ''}</h5><ol aria-label="Selected endpoint network path">{path.map((id, index) => {
           const previous = path[index - 1]
           const link = previous && model.edges.find(edge => edge.source === previous && edge.target === id || edge.source === id && edge.target === previous)
           const transport = currentCircuit ? currentCircuit.edges?.[index - 1]?.transport : link ? link.transport : undefined
-          return <li key={id}><span>{index + 1}</span><button type="button" onClick={() => showPeer(id)}><strong>{byId.get(id) ? meshPeerLabel(byId.get(id)!) : shortMeshIdentity(id)}</strong><code>{shortMeshIdentity(id)}</code></button>
+          const peer = byId.get(id)
+          const role = index === 0 ? 'Source' : index === path.length - 1 ? 'Destination' : 'Relay'
+          return <li key={id}><span>{index + 1}</span><button type="button" onClick={() => showPeer(id)}><strong>{role} · {peer ? meshPeerLabel(peer) : shortMeshIdentity(id)}</strong><code>{shortMeshIdentity(id)}</code></button>
             {transport ? <small>{transport.carrier === 'wss' ? 'WSS' : 'WS'} · dialed by {byId.get(transport.dialerPeerId) ? meshPeerLabel(byId.get(transport.dialerPeerId)!) : shortMeshIdentity(transport.dialerPeerId)}</small> : previous ? <small>Carrier unobserved</small> : null}</li>
         })}</ol><p>{selected.kind === 'circuit' ? 'The circuit keeps this adopted path. A newer available route may differ.' : 'This route is available for new circuits. It does not prove a completed Core operation.'}</p></section> : null}
         <details className="mesh-explorer__identity"><summary>Technical identity</summary><dl><dt>{selected.kind === 'peer' ? 'Peer identity' : selected.kind === 'route' ? 'Original endpoint' : 'Circuit identity'}</dt><dd><code>{selected.id}</code></dd>
@@ -406,7 +413,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     : networkState
   const legend = hasMap ? <span className="mesh-explorer__legend" aria-label="Link styles">
     {hosts.length || devices.length ? <><i className="mesh-explorer__legend-saved" aria-hidden="true" /> Saved connection</> : null}
-    {hasRelayPeers ? <><i aria-hidden="true" /> Relay link{path.length > 1 ? <><i className="mesh-explorer__legend-selected" aria-hidden="true" /> Selected path</> : null}</> : null}
+    {hasRelayPeers ? <><i aria-hidden="true" /> Mesh link{path.length > 1 ? <><i className="mesh-explorer__legend-selected" aria-hidden="true" /> Selected path</> : null}</> : null}
   </span> : null
   const summary = [savedCount ? `${savedCount} saved route${savedCount === 1 ? '' : 's'}` : '', (stale ? 'Last confirmed · ' : '') + relaySummary].filter(Boolean).join(' · ')
   return <section className="mesh-network-map mesh-explorer" aria-label="Observed Mesh topology" data-mesh-topology data-mesh-overview={onGateway ? true : undefined}>
@@ -422,7 +429,8 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     <div className="mesh-explorer__body" data-empty={!hasMap || undefined}><div className="mesh-explorer__workspace">
       {view === 'list' ? directory : null}
       {view !== 'list' && legend ? <div className="mesh-explorer__map-key" data-geographic={geographic || undefined}>{!geographic && legend}
-        <span>{geographicNodes ? `${located} located · ${geographicNodes.length - located} location unknown` : 'Connection diagram'}</span></div> : null}
+        <span>{geographicNodes ? `${located} located · ${geographicNodes.length - located} location unknown` : pathCarrier
+          ? `${selected?.kind === 'circuit' ? 'Adopted' : 'Available'} · ${pathCarrier}` : 'Connection diagram'}</span></div> : null}
       {hasMap ? <div className="mesh-explorer__graph" hidden={view === 'list'}>
         <div className={geographic ? 'mesh-geography__layout' : undefined}>
         <div ref={canvas} className="mesh-explorer__canvas" data-mixed={mixed || undefined} data-saved={savedCount > 0 || undefined} data-narrow={narrow || undefined}
