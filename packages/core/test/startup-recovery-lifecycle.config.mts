@@ -6,7 +6,7 @@ export default { ...base, resolve: { alias: [
   ...base.resolve.alias
 ] }, test: { ...base.test, passWithNoTests: false, fileParallelism: false,
   include: ['packages/core/test/startup-recovery-lifecycle.test.ts', 'packages/core/test/frontend-continuity-supervision.test.ts',
-    'packages/core/test/agent-session-recovery-sources.test.ts', 'packages/core/test/startup-recovery-reboot.integration.test.ts'],
+    'packages/core/test/agent-session-recovery-sources.test.ts', 'packages/core/test/native-turn-activity.test.ts', 'packages/core/test/startup-recovery-reboot.integration.test.ts'],
   env: { AGENTMUX_TEST_OWNER_ENTRY: resolve(import.meta.dirname, 'fixtures/frontend-recovery-owner.mjs') },
   testTimeout: 90_000, hookTimeout: 30_000
 } }

@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { codexNativeSourceId, codexTurnRecordEvidence } from '@agentmux/providers/codex/turn-evidence'
 import { frontendRecoveryFixture } from './helpers/frontend-recovery-fixture.js'
 import { until } from './helpers/headless-runtime-fixture.js'
 import { runCompiledObjectCli } from './helpers/object-cli-rpc.js'
@@ -12,7 +13,7 @@ afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) { try { await close() } catch (error) { errors.push(error) } }
   if (errors.length) throw new AggregateError(errors, 'Private reboot cleanup failed')
 })
-it.runIf(process.platform === 'darwin')('restores the original native Session and workface across two actual Runtime/Core restarts without replaying its prompt', async () => {
+it.runIf(process.platform === 'darwin').each(['fresh activity', 'untouched completed turn', 'new raw input before reboot'] as const)('restores the original native Session and workface across two actual Runtime/Core restarts without replaying its prompt (%s)', async scenario => {
   const f = await frontendRecoveryFixture(cleanup, 'code', false)
   let sdk = f.sdk
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.scope.socketPath } }); cleanup.push(() => rpc.dispose())
@@ -45,19 +46,45 @@ it.runIf(process.platform === 'darwin')('restores the original native Session an
   expect(healthy.session.run).toEqual(original.session.run)
   expect((await sdk.statusAgent(f.original.agentSessionId)).run).toMatchObject({ runId: original.run.runId, pid: original.run.pid, state: 'running' })
   await sdk.writeAgent({ agentSessionId: f.original.agentSessionId, expectedRun: original.session.run, data: 'HEALTHY_RAW_INPUT', source: 'user' })
+  const completion = scenario === 'fresh activity' ? undefined : await f.complete()
+  if (completion) await until(() => sdk.statusAgent(f.original.agentSessionId), value =>
+    value.session.semanticStatus?.state === 'done' && value.session.semanticStatus.nativeTurnId === 'original-turn',
+  'confirmed original completion before reboot')
   let previous = await sdk.statusAgent(f.original.agentSessionId)
   const receipts: unknown[] = []
   for (let boot = 1; boot <= 2; boot++) {
     const previousRoot = previous.session.continuity?.intentOperationId ?? previous.session.continuity?.operationId
     const oldBudget = previousRoot ? previous.session.continuityOperations?.[previousRoot]?.supervision?.attemptCount : undefined
     const ownerId = f.scope.owner.ownerInstanceId, daemonPid = f.scope.nativeProcessId
-    await sdk.dispose(); await f.scope.stopOwner(); await f.scope.restartNativeDaemon(); await f.scope.restart(); sdk = await f.scope.client()
+    await sdk.dispose(); await f.scope.stopOwner()
+    if (boot === 2 && completion) {
+      // The private Runtime really restarts. Simulate remounting the same native
+      // file by writing the original Provider hashes as emitted with the old st_dev.
+      const saved = (await f.store.readMetadata(f.original.agentSessionId))!
+      const prior = saved.continuityOperations!['startup-boot-1']!
+      expect(prior.interruption).toMatchObject({ state: 'not-interrupted', nativeTurnId: 'original-turn', nativeObservedAt: Date.parse(completion.timestamp) })
+      expect(saved.nativePromptPredecessor).toBeDefined()
+      const file = await stat(f.record, { bigint: true })
+      const bootSource = codexNativeSourceId(original.session.nativeHandle!.sessionId, { dev: file.dev + 1n, ino: file.ino })
+      const oldCompletion = codexTurnRecordEvidence(completion, bootSource, original.session.nativeHandle!.sessionId, 0)!
+      const interruption = { ...prior.interruption!, nativeSourceId: bootSource, evidenceId: oldCompletion.id }
+      const operation = { ...prior, interruption }
+      await f.store.compareAndSwap(saved, { ...saved, nativePromptPredecessor: {
+        ...saved.nativePromptPredecessor!, sourceId: bootSource, evidenceId: oldCompletion.id
+      }, continuity: operation, continuityOperations: { ...saved.continuityOperations, [operation.operationId]: operation } })
+    }
+    await f.scope.restartNativeDaemon(); await f.scope.restart(); sdk = await f.scope.client()
     expect(f.scope.owner.ownerInstanceId).not.toBe(ownerId); expect(f.scope.nativeProcessId).not.toBe(daemonPid)
     const ended = await sdk.statusAgent(f.original.agentSessionId)
     expect(ended.run).toMatchObject({ runId: previous.run.runId, state: 'interrupted' })
     const operationId = 'startup-boot-' + boot
     const result = await sdk.ensureAgentContinuity({ agentSessionId: f.original.agentSessionId, expectedRun: previous.session.run,
       operationId, trigger: 'startup', commandOverride: f.command, policy: { retryMaxAttempts: 0 } })
+    if (boot === 2 && scenario === 'new raw input before reboot') {
+      expect(result).toMatchObject({ kind: 'pending', reason: 'idle-unknown', continuity: { supervision: { attemptCount: 0 } } })
+      expect((await sdk.statusAgent(f.original.agentSessionId)).session.run).toEqual(previous.session.run)
+      break
+    }
     expect(result.kind, JSON.stringify(result)).toBe('resumed')
     const after = await until(() => sdk.statusAgent(f.original.agentSessionId), value => value.session.terminalFrontend?.state === 'attached', 'new original native frontend')
     expect(after.session.agentSessionId).toBe(f.original.agentSessionId)
@@ -73,7 +100,12 @@ it.runIf(process.platform === 'darwin')('restores the original native Session an
       nativeId: after.session.nativeHandle?.sessionId, previousRun: previous.run.runId, newRun: after.run.runId, workfaceRetained: true, cliCode: cli.code })
     // The new Run must acquire its own real native activity; an old predecessor
     // turn is historical evidence and cannot renew this Run's recovery age.
-    if (boot < 2) {
+    if (boot === 1 && scenario === 'new raw input before reboot') {
+      await sdk.writeAgent({ agentSessionId: f.original.agentSessionId, expectedRun: after.session.run, data: 'NEW_RAW_INPUT', source: 'user' })
+      const current = await sdk.statusAgent(f.original.agentSessionId)
+      expect(current.session.continuityOperations?.[operationId]?.resumedInputBoundary?.superseded).toBe(true)
+    }
+    if (boot < 2 && !completion) {
       await f.activity()
       previous = await until(() => sdk.statusAgent(f.original.agentSessionId), value => value.session.semanticStatus?.state === 'working' &&
         value.session.semanticStatus.nativeTurnId === 'new-original-turn', 'fresh activity on the resumed original Run')

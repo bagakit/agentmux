@@ -111,6 +111,18 @@ it('uses the same native ordering and turn boundaries in retained and live reade
   expect(unavailable).toEqual([])
 })
 
+it('keeps a partially written newer turn out of cold recovery evidence', async () => {
+  const f = await fixture([record(1, 'task_started'), record(2, 'task_complete')])
+  const cold = { ...f.context, requireCompleteNativeSnapshot: true } as const
+  expect(await readCodexPromptExecutionEvidence(cold)).toMatchObject({ state: 'ended', endReason: 'completed' })
+  const next = line(record(3, 'task_started', 'next-turn'))
+  await appendFile(f.file, next.slice(0, -1))
+  expect(await readCodexPromptExecutionEvidence(cold)).toBeNull()
+  expect(await readCodexPromptExecutionEvidence(f.context)).toMatchObject({ state: 'ended', endReason: 'completed' })
+  await appendFile(f.file, '\n')
+  expect(await readCodexPromptExecutionEvidence(cold)).toMatchObject({ state: 'working', nativeTurnId: 'next-turn' })
+})
+
 it('keeps a missing native working clock and state entry unknown', async () => {
   const f = await fixture([]); await f.inspect()
   await vi.waitFor(() => expect(Reflect.get(f.client, 'nativeStatusWatches').get(SID).observer).toBeDefined())

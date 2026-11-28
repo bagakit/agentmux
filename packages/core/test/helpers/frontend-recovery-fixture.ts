@@ -1,4 +1,4 @@
-import { readFile, writeFile, rename } from 'node:fs/promises'
+import { appendFile, readFile, writeFile, rename } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { headlessFixture, until } from './headless-runtime-fixture.js'
@@ -66,6 +66,14 @@ if(args.includes('app-server')){
   }
   const root=(session:any,id='startup-original')=>session.continuityOperations?.[id]
   const recover=(policy:any={})=>sdk.ensureAgentContinuity({agentSessionId:original.agentSessionId,expectedRun:original.run,operationId:'startup-original',trigger:'startup',policy:{retryInitialDelayMs:1200,retryMaxDelayMs:1200,retryMaxAttempts:2,recheckIntervalMs:1200,...policy}})
+  const complete = async () => {
+    const saved = (await readFile(record, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    const timestamp = new Date().toISOString()
+    const complete = { type: 'event_msg', ordinal: saved.at(-1).ordinal + 1, timestamp,
+      payload: { type: 'task_complete', turn_id: 'original-turn' } }
+    await appendFile(record, JSON.stringify(complete) + '\n')
+    return complete
+  }
   const activity=()=>saveControl({fail:[2],detach:true,activity:true})
-  return {scope,sdk,store,original,before,starts,configure,root,recover,native,command,activity}
+  return {scope,sdk,store,original,before,starts,configure,root,recover,native,command,activity,complete,record}
 }
