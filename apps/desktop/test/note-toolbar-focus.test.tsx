@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, createRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
-import { NoteBlockEditor } from '../src/renderer/src/components/NoteBlockEditor'
+import { NoteBlockEditor, type NoteEditorHandle } from '../src/renderer/src/components/NoteBlockEditor'
 import { NOTE_SCHEMA, type NoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteKnowledge } from '../src/renderer/src/lib/note-knowledge'
 
@@ -16,8 +16,8 @@ async function key(target: HTMLElement, key: string) {
   await act(async () => { target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); await new Promise(done => setTimeout(done, 0)) })
 }
 it('moves focus across the actual Note tools without formatting or moving the editor selection', async () => {
-  const changed = vi.fn()
-  await act(async () => root.render(<NoteBlockEditor note={note} knowledge={noteKnowledge([])} onChange={changed} onOpen={() => {}} onSave={() => {}} onIssue={() => {}} />))
+  const changed = vi.fn(), handle = createRef<NoteEditorHandle>()
+  await act(async () => root.render(<NoteBlockEditor note={note} handleRef={handle} knowledge={noteKnowledge([])} onChange={changed} onOpen={() => {}} onSave={() => {}} onIssue={() => {}} />))
   const toolbar = host.querySelector<HTMLElement>('[role="toolbar"]')!
   const buttons = [...toolbar.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
   expect(buttons.filter(button => button.tabIndex === 0)).toHaveLength(0)
@@ -26,6 +26,11 @@ it('moves focus across the actual Note tools without formatting or moving the ed
   await act(async () => { editor.commands.setTextSelection({ from: 2, to: 6 }) })
   const before = editor.state.selection.toJSON()
   await act(async () => toolbar.focus())
+  expect(document.activeElement).toBe(buttons[0])
+  // Passive block restoration while another control has focus must preserve
+  // the exact text range that a format action will operate on.
+  await act(async () => { expect(handle.current?.focusBlock('original-block', false)).toBe(true) })
+  expect(editor.state.selection.toJSON()).toEqual(before)
   expect(document.activeElement).toBe(buttons[0])
   await act(async () => buttons[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', isComposing: true, bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(buttons[0])

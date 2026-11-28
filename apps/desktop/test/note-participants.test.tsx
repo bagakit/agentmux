@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { LocalExecutionHost } from '@agentmux/core'
-import type { NotebookActor, NoteResource } from '@agentmux/core/notebook-catalog'
+import { applyNotebookChange, type NotebookActor, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import type { FileDocument, WorkspaceRecord } from '../src/shared/contracts'
 import { NoteFileWriter } from '@agentmux/host/note-file-writer'
@@ -32,12 +32,21 @@ function Original({ original = savedDocument, dirty = false }: { original?: File
   return <NoteFileView resource={resource} document={draft} dirty={changed} knowledge={noteKnowledge([])} onChange={raw => { setDraft(value => ({ ...value, content: raw })); setChanged(true) }} onSave={() => {}} onOpen={() => {}} />
 }
 function editor() { return (dom.container.querySelector('.note-block-content') as HTMLElement & { editor: Editor }).editor }
-async function dismiss(label: string) {
+async function changeFollow(action: 'Follow page' | 'Unfollow page') {
+  await act(async () => {
+    dom.container.querySelector<HTMLButtonElement>(`[aria-label="${action}"]`)!.click()
+    await vi.waitFor(() => expect(api.notebooks.apply).toHaveBeenCalledTimes(1))
+    // The catalog can publish before the original operation returns and releases the button.
+    await vi.mocked(api.notebooks.apply).mock.results[0]!.value
+  })
+  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Follow page"]')!.disabled).toBe(false)
+}
+async function dismiss(label: string, trigger = dom.container.querySelector(`[aria-label="Page ${label.toLowerCase()}"]`)) {
   const panel = dom.container.querySelector<HTMLElement>(`[aria-label="Note ${label.toLowerCase()}"]`)!
   expect(window.document.activeElement).toBe(panel)
   await act(async () => panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   expect(dom.container.querySelector(`[aria-label="Note ${label.toLowerCase()}"]`)).toBeNull()
-  expect(window.document.activeElement).toBe(dom.container.querySelector(`[aria-label="Page ${label.toLowerCase()}"]`))
+  expect(window.document.activeElement).toBe(trigger)
 }
 beforeEach(async () => {
   stop = undefined
@@ -98,6 +107,49 @@ it('places two participant groups below the title, reads the actual saved block 
   expect(api.files.historyPublic).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled()
 })
 
+it.each([0, 80])('keeps empty rosters out of the reading column and their details reachable without file IO alongside %i unrelated Notes', async unrelated => {
+  // Finish the initial refresh and isolate this fixed catalog from later
+  // publications of the one-page fixture while the extra rows are measured.
+  stop?.(); stop = undefined
+  await vi.mocked(api.notebooks.read).mock.results[0]!.value
+  let catalog = await owner.apply({ operationId: 'remove-last-follower', expectedRevision: 2, change: { kind: 'unfollow', noteId: 'original' } }, agent)
+  for (let index = 0; index < unrelated; index++) {
+    const noteId = `other-${index}`
+    catalog = applyNotebookChange(catalog, { operationId: `register-${noteId}`, expectedRevision: catalog.revision,
+      change: { kind: 'register', noteId, title: noteId, resource: { ...resource, path: `${noteId}.recall.md` } } }, self, Date.now())
+  }
+  vi.mocked(api.notebooks.read).mockResolvedValue(catalog)
+  await act(async () => useNotebookLibrary.setState({ state: catalog }))
+  const read = vi.spyOn(api.files, 'read')
+  const { noteProvenance, ...unconfirmed } = savedDocument
+  await dom.render(<Original original={unconfirmed} />)
+  const held = editor()
+  await act(async () => { held.view.focus(); held.commands.insertContentAt(1, 'Draft '); held.commands.setTextSelection({ from: 3, to: 6 }) })
+  const selection = held.state.selection.toJSON()
+  const header = dom.container.querySelector('[aria-label="Page details"]')!
+  const menu = header.querySelector<HTMLButtonElement>('[aria-label="Page options"]')!
+  expect(menu.textContent).toBe('Page')
+  expect(header.querySelector('[aria-label="Note participants"]')).toBeNull()
+  expect(header.querySelector('[aria-label="Page followers"]')).toBeNull()
+  expect(header.querySelector('[aria-label="Follow page"]')).not.toBeNull()
+  await dom.click('[aria-label="Page editors"]')
+  expect(header.querySelector('[aria-label="Note editors"]')?.textContent).toContain('not confirmed for this file and revision')
+  await dismiss('Editors')
+  await act(async () => { menu.focus(); menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  const followerItem = () => document.querySelector<HTMLElement>('[role="menuitem"][aria-label="Page followers"]')
+  await vi.waitFor(() => expect(followerItem()).not.toBeNull())
+  await act(async () => followerItem()!.click())
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+  expect(header.querySelector('[aria-label="Note followers"]')?.textContent).toContain('No one is following this page yet.')
+  await dismiss('Followers', menu)
+  expect(editor()).toBe(held)
+  expect(held.state.selection.toJSON()).toEqual(selection)
+  expect(held.getText()).toContain('Draft First saved paragraph')
+  expect(Object.keys(useNotebookLibrary.getState().state!.pages)).toHaveLength(unrelated + 1)
+  expect(api.notebooks.apply).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled(); expect(api.files.historyPublic).not.toHaveBeenCalled()
+})
+
 it.each(['hostId', 'workspaceId', 'workspacePath', 'path', 'noteId', 'revision', 'documentPath'] as const)('keeps %s mismatches unknown in the real Note header instead of displaying unrelated saved authors', async field => {
   const saved = structuredClone(savedDocument.noteProvenance!)
   if (field === 'noteId' || field === 'revision') saved[field] += '-unrelated'
@@ -105,7 +157,7 @@ it.each(['hostId', 'workspaceId', 'workspacePath', 'path', 'noteId', 'revision',
   const original = { ...savedDocument, ...(field === 'documentPath' ? { path: 'another.recall.md' } : {}), noteProvenance: saved }
   await dom.render(<Original original={original} />)
   const trigger = dom.container.querySelector('[aria-label="Page editors"]')!
-  expect(trigger.textContent).toBe('Editors'); expect(trigger.getAttribute('aria-description')).toContain('not confirmed'); expect(trigger.querySelector('[data-semantic-icon="status.unknown"]')).not.toBeNull(); expect(trigger.querySelectorAll('[data-speaker-id]')).toHaveLength(0)
+  expect(trigger.textContent).toBe(''); expect(trigger.getAttribute('aria-description')).toContain('not confirmed'); expect(trigger.querySelector('[data-semantic-icon="status.unknown"]')).not.toBeNull(); expect(trigger.querySelectorAll('[data-speaker-id]')).toHaveLength(0)
   await dom.click('[aria-label="Page editors"]')
   const panel = dom.container.querySelector('[aria-label="Note editors"]')!
   expect(panel.textContent).toContain('not confirmed for this file and revision')
@@ -161,9 +213,8 @@ it('does not use a local profile for an unconfirmed self and keeps the original 
   expect(panel.textContent).toContain('Your follow state is unknown.')
   expect(panel.querySelectorAll('img')).toHaveLength(0)
   expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Follow page"]')!.disabled).toBe(false)
-  await dom.click('[aria-label="Follow page"]')
-  await vi.waitFor(async () => expect((await owner.read()).pages.original!.followers?.some(f => f.actor.id === self.id)).toBe(true))
-  await act(async () => { await vi.waitFor(() => expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Follow page"]')!.disabled).toBe(false)) })
+  await changeFollow('Follow page')
+  expect((await owner.read()).pages.original!.followers?.some(f => f.actor.id === self.id)).toBe(true)
   expect(panel.textContent).toContain('Refresh identity'); expect(panel.textContent).toContain('Unfollow myself')
 })
 
@@ -186,9 +237,8 @@ it('keeps the exact original follower and unfollow action available when a valid
   expect(person.querySelector('time')).toBeNull()
   expect(panel.querySelectorAll('li')).toHaveLength(2)
   expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Unfollow page"]')!.disabled).toBe(false)
-  await dom.click('[aria-label="Unfollow page"]')
-  await vi.waitFor(async () => expect((await owner.read()).pages.original!.followers!.some(f => f.actor.id === self.id)).toBe(false))
-  await act(async () => { await vi.waitFor(() => expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Follow page"]')!.disabled).toBe(false)) })
+  await changeFollow('Unfollow page')
+  expect((await owner.read()).pages.original!.followers!.some(f => f.actor.id === self.id)).toBe(false)
   expect(editor()).toBe(originalEditor)
   expect(api.files.historyPublic).not.toHaveBeenCalled(); expect(api.files.write).not.toHaveBeenCalled()
 })

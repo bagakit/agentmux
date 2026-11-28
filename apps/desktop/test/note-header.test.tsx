@@ -81,8 +81,8 @@ it('opens grouped page information in the original Radix menu and closes details
   const closeSources = dom.container.querySelector<HTMLButtonElement>('[aria-label="Close page sources"]')!
   await act(async () => { closeSources.focus(); closeSources.click() })
   expect(dom.container.querySelector('[aria-label="Saved web sources"]')).toBeNull(); expect(document.activeElement).toBe(trigger)
-  await dom.click('[aria-label="Page followers"]'); await dom.click('[aria-label="Close followers"]')
-  expect(document.activeElement).toBe(dom.container.querySelector('[aria-label="Page followers"]'))
+  await choose('Page followers'); await dom.click('[aria-label="Close followers"]')
+  expect(document.activeElement).toBe(trigger)
   await menu(); await dom.render(<Page active={false} />)
   await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
   expect(document.activeElement).not.toBe(trigger)

@@ -29,6 +29,7 @@ import { WorkbenchPresentationContext, type WorkbenchViewTargets } from '../src/
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
+import { noteBlockSelectionKey } from '../src/renderer/src/lib/note-block-selection'
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { resolveWorkbenchZone, workbenchProjectionSlotId } from '../src/renderer/src/lib/workbench-projection'
 import { surveyResolvedZoneSelection } from '../src/renderer/src/lib/survey-workface'
@@ -147,16 +148,30 @@ it('keeps the real File surface focused on continuous editing and bidirectional 
   await act(async () => { originalEditor.view.focus(); originalEditor.commands.setTextSelection(originalEditor.state.doc.content.size - 1); originalEditor.commands.insertContent(' Keep this unsaved draft') })
   const draft = useAppStore.getState().documents[sourceKey], caret = originalEditor.state.selection.toJSON()
   expect(api.files.write).not.toHaveBeenCalled(); expect(useAppStore.getState().documents[sourceKey]).toBe(draft)
-  const save = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Save')!
-  expect(save).toBeDefined(); await act(async () => save.click())
-  await vi.waitFor(() => expect(useAppStore.getState().dirtyDocuments[sourceKey]).toBe(false))
+  expect(useAppStore.getState().dirtyDocuments[sourceKey]).toBe(true)
+  const selectionKey = noteBlockSelectionKey({ tabHostId: 'entry-file-host', reference })
+  expect(useAppStore.getState().noteBlockSelections[selectionKey]).toEqual({ noteId: source.noteId, blockId: 'second-block' })
+  const save = frameHeader.querySelector<HTMLButtonElement>('[aria-label="Save file"]')!
+  await act(async () => {
+    save.focus()
+    expect(originalEditor.view.hasFocus()).toBe(false)
+    save.click()
+    await vi.waitFor(() => expect(api.files.write).toHaveBeenCalledTimes(1))
+    const receipt = await vi.mocked(api.files.write).mock.results[0]!.value
+    await vi.waitFor(() => {
+      expect(useAppStore.getState().dirtyDocuments[sourceKey]).toBe(false)
+      expect(receipt).toMatchObject({ status: 'written', revision: useAppStore.getState().documents[sourceKey]!.revision })
+    })
+  })
   expect(api.files.write).toHaveBeenCalledTimes(1); expect(await readFile(join(directory, surface.path), 'utf8')).toContain('Keep this unsaved draft')
   expect(editor()).toBe(originalEditor); expect(editor().view.dom).toBe(originalDom); expect(editor().getText()).toContain('Keep this unsaved draft'); expect(editor().state.selection.toJSON()).toEqual(caret)
   expect(api.notebooks.graph).not.toHaveBeenCalled()
-  await dom.click('[aria-label="Show source"]')
+  const sourceButton = frameHeader.querySelector<HTMLButtonElement>('[aria-label="Show source"]')!
+  await act(async () => { sourceButton.focus(); sourceButton.click() })
   await vi.waitFor(() => expect(frameHeader.querySelector('.note-file-identity-icon')).toBeNull())
   expect(editor()).toBe(originalEditor)
-  await dom.click('[aria-label="Preview current content"]')
+  const previewButton = frameHeader.querySelector<HTMLButtonElement>('[aria-label="Preview current content"]')!
+  await act(async () => { previewButton.focus(); previewButton.click() })
   await vi.waitFor(() => expect(frameHeader.querySelector('.note-file-identity-icon')).not.toBeNull())
   expect(editor()).toBe(originalEditor); expect(editor().state.selection.toJSON()).toEqual(caret)
 })
