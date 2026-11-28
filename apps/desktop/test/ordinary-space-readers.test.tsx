@@ -74,6 +74,12 @@ it('the original Region stays mounted without refreshing for another member of i
     runtimeId: f.d.owner.runtimeId
   })
   render.mockClear()
+  const { partialize: project, storage } = useAppStore.persist.getOptions()
+  if (!project || !storage) throw Error('The workbench persistence middleware must be active')
+  const partialize = vi.fn(project)
+  const write = vi.fn<typeof storage.setItem>()
+  useAppStore.persist.setOptions({ partialize, storage: { ...storage, setItem: write } })
+  cleanup.push(() => useAppStore.persist.setOptions({ partialize: project, storage }))
   const neighbor = { ...occurrence.metadataMember, agentSessionId: secondary.sessionId }
   for (let i = 0; i < 10; i++) {
     await act(async () => observe(neighbor, observed({ ...secondary.session, updatedAt: i + 2 })))
@@ -92,6 +98,13 @@ it('the original Region stays mounted without refreshing for another member of i
   expect(render).toHaveBeenCalledTimes(2)
   expect(original?.getAttribute('data-run')).toBe(next.run.runId)
   expect(useAppStore.getState().agentComposerDrafts.original).toBe('Keep the unrelated draft')
+  expect(partialize, 'source metadata alone does not prepare the workbench for saving').not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
+
+  await act(async () => useAppStore.getState().setAgentComposerDraft('original', 'Keep the updated draft'))
+  expect(partialize).toHaveBeenCalledOnce()
+  expect(write).toHaveBeenCalledOnce()
+  expect(write.mock.calls[0]?.[1].state.agentComposerDrafts.original).toBe('Keep the updated draft')
 })
 it('ordinary source readers share the existing real Main/Core scope and only the last visible consumer releases it', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
