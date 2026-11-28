@@ -5,14 +5,14 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
- 'query-target': ['apps/desktop/src/main/runtime-controller.ts', "{ ...options, hostId: 'local', agentSessionId: control.agentSessionId }", "{ ...options, hostId: 'local', agentSessionId: 'foreign-agent' }"],
+ 'query-target': ['apps/desktop/src/main/runtime-controller.ts', "host.client.readAgentSessionHistory({ ...options, hostId: 'local', agentSessionId: control.agentSessionId }", "host.client.readAgentSessionHistory({ ...options, hostId: 'local', agentSessionId: 'foreign-agent' }"],
  'query-error-code': ['apps/desktop/src/main/ipc.ts', 'return sessionInputOperationResult(() => historyReads.read(event.sender, token, signal => args.runtime.readSessionHistory(reference, options, signal)))', 'return historyReads.read(event.sender, token, signal => args.runtime.readSessionHistory(reference, options, signal))'],
  'cancel-reader': ['apps/desktop/src/main/session-history-read.ts', 'this.reads.get(`${senderId}:${token}`)?.()', 'void token'],
- 'retained-native-seed': ['apps/desktop/src/renderer/src/lib/use-composer-input-history.tsx', "const initialMessages = [...native.messages.filter(message => message.source.kind === 'native'), ...captured]", "const initialMessages = [...(native.nativeHistoryPage ? projectSessionUserMessages({ agentSessionId: sid, historyPage: native.nativeHistoryPage }) : []), ...captured]"],
+ 'retained-native-seed': ['apps/desktop/src/renderer/src/lib/session-user-messages.ts', 'record.input ? [record.input] : []', 'record.input && reading.historyPage?.items.some(item => item.id === record.input!.rawId) ? [record.input] : []'],
  'native-list': ['packages/client-ui/src/lib/use-agent-input-history.ts', "['captured', 'native']", "['captured']"],
- 'page-target': ['apps/desktop/src/renderer/src/lib/use-composer-input-history.tsx', "if (page.hostId !== control.hostId || page.agentSessionId !== sid)", 'if (false)'],
- 'arrow-query': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'direction, draft, inputHistory.entries)', 'direction, draft)'],
- 'fill-original-draft': ['apps/desktop/src/renderer/src/lib/use-composer-input-history.tsx', "(useAppStore.getState().agentComposerDrafts[sessionId] ?? '') !== result.draft", 'false'],
+ 'page-target': ['apps/desktop/src/renderer/src/lib/use-composer-input-history.tsx', "if (page.hostId !== reference.hostId || page.agentSessionId !== sid)", 'if (false)'],
+ 'arrow-query': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'current.recallAgentComposerHistory(ownerKey, direction, draft, entries, moteDraftKey)', 'current.recallAgentComposerHistory(ownerKey, direction, draft, undefined, moteDraftKey)'],
+ 'fill-original-draft': ['packages/client-ui/src/lib/composer-insertion.ts', 'editor.state.tr.replaceRange(range.from, range.to, slice)', 'editor.state.tr.replaceRange(1, editor.state.doc.content.size - 1, slice)'],
  'typed-complete': ['packages/client-ui/src/lib/use-agent-input-history.ts', 'complete: page.scan!.complete', 'complete: true']
 } as const
 export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { conditions: ['browser'] }, plugins: [{

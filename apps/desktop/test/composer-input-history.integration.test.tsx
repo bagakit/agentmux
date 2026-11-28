@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { DurableAgentMuxMessageQueue } from '../../../packages/core/src/agent-global-message-queue'
 import { createHostedHistoryFixture } from '../../../packages/core/test/helpers/session-history-query'
 import { composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -19,8 +20,11 @@ const clickText = async (text: string, root: ParentNode = list()) => {
  expect(button, text).toBeDefined(); await act(async () => button!.click())
 }
 async function open() {
- const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' })
- await act(async () => panel().dispatchEvent(event))
+ for (const type of ['beforetoggle', 'toggle']) {
+  const event = new Event(type); Object.defineProperty(event, 'newState', { value: 'open' })
+  await act(async () => panel().dispatchEvent(event))
+ }
+ expect(panel().dataset.state).toBe('open')
  await dom.click('[role="tab"][id$="-user-tab"]')
 }
 async function search(query: string) {
@@ -79,37 +83,65 @@ it('the first arrow loads native records on demand and restores the current Agen
  await f.noControls()
 })
 
-it('a foreign receipt is a local reading failure and never disables ordinary Send', async () => {
- vi.spyOn(api.sessions, 'readHistory').mockResolvedValue({ hostId: 'foreign', agentSessionId: 'neighbor', source: 'native', kind: 'user-message', items: [], userMessages: [], scan: { examined: 0, complete: true }, nextCursor: null } as unknown as AgentSessionHistoryReadPage)
+it.each([{ hostId: 'foreign', agentSessionId: sid }, { hostId: 'local', agentSessionId: 'neighbor' }])(
+ 'a foreign receipt ($hostId, $agentSessionId) is a local reading failure and never disables ordinary Send', async foreign => {
+ const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (_, input): Promise<AgentSessionHistoryReadPage> => ({
+   ...foreign, source: input.source, kind: 'user-message', revision: 'a'.repeat(64), order: 'newest-first',
+   availability: 'empty', budgetBytes: 128 * 1024, items: [], userMessages: [], scan: { examined: 0, complete: true }, nextCursor: null
+ }))
  const send = vi.spyOn(useAppStore.getState(), 'send').mockReturnValue(false)
  await dom.render(<AgentSessionComposer sessionId={sid} />); await open()
  await wait(() => expect(list().textContent).toContain('历史结果不属于当前 Agent'))
+ expect(read.mock.calls.map(([reference, input]) => [reference.hostId, reference.agentSessionId, input.source]))
+   .toEqual([['local', sid, 'captured'], ['local', sid, 'native']])
  expect(dom.draft(sid)).toBe('unfinished original')
  await act(async () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
  expect(send).toHaveBeenCalledExactlyOnceWith(sid, 'unfinished original', expect.any(Function), 'manual', undefined,
    expect.objectContaining({ originalSession: expect.objectContaining({ id: sid, hostId: 'local' }) }))
 })
 
-it('actual Inbox Agent mail uses the same original Hosted captured record for plain copy and caret insertion without leaking into Outbox or changing its receipt', async () => {
+it('actual Inbox Agent mail uses the original Hosted journal record for plain copy and caret insertion without leaking into Outbox or changing its receipt', async () => {
  const f = await createHostedHistoryFixture('claude', 2); cleanups.push(() => f.dispose())
- const incoming = { ...f.captured(77, 'Exact original Agent mail'), id: 'incoming-peer', authorHuman: false, authorAgentSessionId: 'original-peer' }
+ const messageId = 'peer-mail'
+ const incoming = { ...f.captured(77, 'Exact original Agent mail'), id: 'incoming-peer', authorHuman: false, authorAgentSessionId: 'original-peer',
+   publicContent: 'confirmed' as const, inputRef: { kind: 'message' as const, messageId, agentSessionId: sid, expectedRun: f.session.run } }
+ // The captured input alone is not an Inbox message. Only the original A2A journal supplies its MID and delivery.
+ const journal = new DurableAgentMuxMessageQueue(f.ownerClient.agentMessageQueuePath())
+ await journal.append({ messageId, operationId: 'peer-op', createdAt: incoming.createdAt,
+   sender: { kind: 'agent-session', agentSessionId: incoming.authorAgentSessionId }, recipient: { kind: 'agent-session', agentSessionId: sid },
+   senderSessionId: incoming.authorAgentSessionId, senderRunId: 'peer-run', recipientSessionId: sid, recipientRunId: f.session.run.runId,
+   threadId: 'peer-thread', correlationId: 'peer-correlation', replyTo: null, workspaceId: null, body: incoming.content!, execution: 'default' })
+ const before = await journal.readJournal()
+ expect(before.length).toBeGreaterThan(0)
  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: incoming })
- // The real app's captured Timeline owner feeds Inbox independently of a search window.
+ vi.spyOn(api.sessions, 'listMessages').mockImplementation(async (reference, options) => ({
+   ...await f.client.listMessages({ ...options, participantSessionId: reference.agentSessionId }), hostId: reference.hostId
+ }))
+ const read = vi.spyOn(api.sessions, 'readMessage').mockImplementation(async (reference, id) => ({
+   message: await f.client.readMessage({ messageId: id }), hostId: reference.hostId
+ }))
  const originalTimeline = await f.client.sessionTimeline(sid)
+ expect(originalTimeline.items.find(item => item.id === incoming.id)?.inputRef).toEqual(incoming.inputRef)
  useAppStore.setState({ timelines: { [sid]: originalTimeline } })
  vi.spyOn(api.sessions, 'readHistory').mockImplementation((reference, input, context) => f.client.readAgentSessionHistory({ ...input, ...reference }, context))
  const controls = ['send', 'enqueueAgentSteer', 'interrupt', 'respondInteraction'].map(name => vi.spyOn(useAppStore.getState(), name as 'send'))
  await dom.render(<AgentSessionComposer sessionId={sid} />); await open()
  await wait(() => expect(list().querySelector('.composer-mailbox__row')).not.toBeNull())
  expect(list().textContent).not.toContain('Exact original Agent mail')
+ await dom.click('[role="tab"][id$="-agents-tab"]')
  await dom.click('[role="tab"][id$="-inbox-tab"]')
  await wait(() => expect(panel().textContent).toContain('Exact original Agent mail'))
  const originalRow = [...panel().querySelectorAll<HTMLElement>('.composer-mailbox__row')].find(row => row.textContent?.includes('Exact original Agent mail'))!.closest('li')!
- expect(originalRow.querySelector('.composer-mailbox__row')?.getAttribute('data-record-key')).toBe('timeline:incoming-peer')
+ expect(originalRow.querySelector('.composer-mailbox__row')?.getAttribute('data-record-key')).toBe('a2a:peer-mail')
  await clickText('复制全文', originalRow); await wait(() => expect(api.ui.writeClipboardText).toHaveBeenCalledWith('Exact original Agent mail'))
  await act(async () => editor().editor.commands.setTextSelection('unfinished'.length + 1))
  await clickText('填入草稿', originalRow); await wait(() => expect(dom.draft(sid)).toBe('unfinished Exact original Agent mail original'))
  await act(async () => { expect(editor().editor.commands.undo()).toBe(true) }); expect(dom.draft(sid)).toBe('unfinished original')
+ expect(read.mock.calls.map(([reference, id]) => [reference, id])).toEqual([[f.reference, messageId], [f.reference, messageId]])
+ await dom.click('[role="tab"][id$="-outbox-tab"]')
+ await wait(() => expect(panel().textContent).toContain('No A2A messages sent'))
+ expect(panel().textContent).not.toContain(incoming.content)
+ expect(await journal.readJournal()).toEqual(before)
  const retained = await f.client.readAgentSessionHistory({ ...f.reference, source: 'captured', kind: 'user-message', query: 'Exact original Agent mail', maxBytes: 128 * 1024 })
  expect(retained.userMessages?.find(message => message.rawId === 'incoming-peer')).toMatchObject({ author: { kind: 'agent', agentSessionId: 'original-peer' }, content: incoming.content, deliveryStatus: 'complete' })
  for (const control of controls) expect(control).not.toHaveBeenCalled()
