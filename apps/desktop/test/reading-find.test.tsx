@@ -329,3 +329,29 @@ it('shows the submitted answers in exact history across sources without reading 
   expect(read.mock.calls[0]![0].query).toBe(term)
   expect(resource).not.toHaveBeenCalled()
 })
+
+it('marks only the first visible passage of an accepted record, without opening Find or observing its neighbors', async () => {
+  const surface = (node?: HTMLElement, text = ' a.b ') =>
+    <ReadingFind source="history" label="history" bodySelector=".body" scrollSelector=".feed"
+      passage={node && { node, query: text }}>
+      <div className="feed">
+        <div className="body"> a.b </div>
+        <div className="body" id="accepted"><span hidden> a.b </span><p>axb a.<strong>b</strong> here</p>{' a.b '.repeat(3000)}</div>
+      </div>
+    </ReadingFind>
+  await render(surface())
+  const record = host.querySelector<HTMLElement>('#accepted')!
+  const create = vi.spyOn(document, 'createRange')
+  const visit = vi.spyOn(document, 'createTreeWalker')
+  await render(surface(record))
+  expect(current()?.toString()).toBe(' a.b ')
+  expect(current()?.startContainer.parentElement).toBe(record.querySelector('p'))
+  expect(create).toHaveBeenCalledTimes(1)
+  expect(visit.mock.calls.map(([root]) => root)).toEqual([record])
+  expect(host.querySelector('input[type="search"]')).toBeNull()
+  await render(surface(record, 'absent'))
+  expect(highlights.size).toBe(0)
+  await render(surface(record))
+  await render(surface())
+  expect(highlights.size).toBe(0)
+})

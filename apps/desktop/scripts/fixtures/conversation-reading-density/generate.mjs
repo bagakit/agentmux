@@ -36,7 +36,10 @@ const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
 const historyFind = process.argv.includes('--history-find')
 const rows = originalRows(directory, historyFind || roundtrip || process.argv.includes('--ruler-return'))
 if (historyFind) for (const row of rows.filter(row => ['earlier-1', 'earlier-2'].includes(row.payload?.id))) {
-  row.payload.content[0].text = '上一次 构建失败 的原因已经记录，可以回到这个版本逐项核对。'
+  // A near match at the top should not steal the literal, whitespace-sensitive hit below the fold.
+  row.payload.content[0].text = ['构建失败时先查版本和依赖。', ...Array.from({ length: 24 }, (_, i) =>
+    `检查 ${i + 1} · 确认安装包版本、依赖清单和工作区路径与这次运行一致。`),
+    '上一次 构建失败 的原因已经记录，可以回到这个版本逐项核对。', '下一步，核对变更后重新运行。'].join('\n\n')
 }
 if (historyFind) {
   const reply = rows.find(row => row.payload?.id === 'earlier-29')

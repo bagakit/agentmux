@@ -22,21 +22,50 @@ module.exports = async ({ window, read, until, settle, frame, keyboardActivate, 
     assert.ok(await read(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('textarea').getBoundingClientRect().height > 0))
     await frame('history-find-' + width + '.png')
   }
-  const before = await read(() => document.querySelector('.activity-feed').scrollTop)
   const ids = await read(() => [...document.querySelectorAll('.conversation-history-find__hit')].map(button => button.title))
   assert.deepEqual(await read(() => [...document.querySelectorAll('.conversation-history-find__meta code')].map(code => code.textContent)), ids)
+  const originalHighlights = await read(() => [...CSS.highlights.keys()])
   for (const id of ids) {
+    const before = await read(() => document.querySelector('.activity-feed').scrollTop)
     await keyboardActivate(list + '[title="' + id + '"]')
     await until(`Boolean(document.querySelector('[role="dialog"] [data-native-record-id="${id}"] [data-message-located]'))`)
-    if (id === ids[0]) await frame('history-find-original.png')
+    await settle()
+    await frame(id === ids[0] ? 'history-find-original.png' : 'history-find-original-wide.png')
+    const hit = await read(() => {
+      const dialog = document.querySelector('.recall-original-record')
+      const viewport = dialog.querySelector('.activity-feed').getBoundingClientRect()
+      const ruler = dialog.querySelector('.activity-ruler')?.getBoundingClientRect()
+      const ranges = [...CSS.highlights.values()].flatMap(group => [...group])
+        .filter(range => dialog.contains(range.startContainer))
+      return ranges.map(range => {
+        const rect = range.getBoundingClientRect()
+        const middle = (rect.top + rect.bottom) / 2
+        const top = Math.max(viewport.top, ruler?.bottom ?? 0)
+        const inset = (viewport.bottom - top) / 5
+        return { text: range.toString(), id: range.startContainer.parentElement.closest('[data-native-record-id]')?.dataset.nativeRecordId,
+          visible: rect.width > 0 && rect.height > 0 && middle >= top + inset && middle <= viewport.bottom - inset &&
+            rect.bottom <= viewport.bottom && dialog.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)) }
+      })
+    })
+    assert.deepEqual(hit, [{ text: ' 构建失败 ', id, visible: true }], 'Reveal the literal passage inside the selected original, below the ruler')
     await keyboardEscape()
     await until(`!document.querySelector('.recall-original-record') && document.activeElement?.title === ${JSON.stringify(id)}`)
     assert.equal(await read(() => document.querySelector('.activity-feed').scrollTop), before)
+    assert.deepEqual(await read(() => [...CSS.highlights.keys()]), originalHighlights)
+    if (id === ids[0]) {
+      window.setContentSize(900, 648)
+      await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+      await read("window.readingDensityPreview.appearance('dark')")
+      await settle()
+    }
   }
   await keyboardEscape()
   await until(() => !document.querySelector('.reading-find__tools') && document.activeElement === window.originalFindOpener)
   assert.equal(await read(() => document.querySelector('textarea').value === window.readingDensityPreview.data.expected.draft), true)
   assert.equal(await read(() => window.readingDensityPreview.searchCalls.length), 1)
+  window.setContentSize(332, 648)
+  await read("window.readingDensityPreview.appearance('light')")
+  await settle()
   await keyboardActivate('.reading-find__trigger')
   await read(() => document.querySelector('.reading-find__field input').select())
   await window.webContents.insertText('保留')
