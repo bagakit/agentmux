@@ -7,7 +7,8 @@ import { projectSessionUserMessages } from '../src/session-user-messages.js'
 
 const sender = 'origin-session'
 const wrap = (body: string) => renderAgentMuxMessageEnvelope({ messageId: 'original-message', sender: { kind: 'agent-session', agentSessionId: sender }, senderSessionId: sender, body })
-const context = composeOutboundMessage({ amux: 'Application note with <literal> & a quoted <amux:a2a> example.' })
+const note = 'Application note with <literal> & a quoted <amux:a2a> example.'
+const context = composeOutboundMessage({ amux: note })
 const packet = (`<bagakit-msg type="note" name="Declared writer" time="${fixtureDay(1)}T${fixtureClock(10, 0, 0)}Z">\nOriginal <cite from="source" ref="entry:1">quoted &amp; exact</cite>\nTail  \n</bagakit-msg>`)
 
 describe('leading application contexts compose with the shared source grammar', () => {
@@ -44,8 +45,14 @@ describe('leading application contexts compose with the shared source grammar', 
     ])
   })
 
+  it('exposes the decoded headline and exact original of a declaration without a body', () => {
+    const wire = composeOutboundMessage({ amux: note + '\n\nOriginal supporting detail.' })
+    expect(parseAgentMuxMessagePrefix(wire)).toEqual({ kind: 'content', sourceLabel: '', declaredAgentSessionId: null,
+      declaredContexts: [{ raw: wire }], body: '', declarationHeadline: note })
+  })
+
   it.each([
-    '', '\n\nplain tail  \n', '\n\n    ' + wrap('indented example'), '\n\n> ' + wrap('quoted example'),
+    '\n\nplain tail  \n', '\n\n    ' + wrap('indented example'), '\n\n> ' + wrap('quoted example'),
     '\n\n```text\n' + wrap('code') + '\n```', '\n\n<amux:a2a from="unfinished"',
     '\n\n[Message from Agent obsolete]\noriginal body', '\n\n<bagakit-msg type="note">incomplete'
   ])('leaves unrecognized tail unchanged after complete contexts', tail => {

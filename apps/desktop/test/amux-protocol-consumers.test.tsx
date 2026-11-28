@@ -36,11 +36,17 @@ async function render(value: ReactNode) { await act(async () => root.render(valu
 async function assertCards(fixture: Awaited<ReturnType<typeof source>>) {
   await vi.waitFor(() => expect(host.querySelectorAll('.conversation-protocol')).toHaveLength(3))
   expect([...host.querySelectorAll('.conversation-protocol')].map(card => card.getAttribute('data-protocol-kind'))).toEqual(['continue', 'reaction', 'generic'])
-  const details = [...host.querySelectorAll<HTMLDetailsElement>('.log-turn__declared-context')]
+  const paragraph = [...host.querySelectorAll('.md-paragraph')].find(node => node.textContent === request)
+  expect(paragraph).toBeDefined()
+  const trigger = paragraph?.closest('.log-turn')?.querySelector<HTMLButtonElement>('button[aria-label="查看 AMUX 协议"]')
+  expect(trigger).not.toBeNull(); expect(trigger).toBeDefined()
+  expect(document.querySelector('.log-turn__declared-context')).toBeNull()
+  await act(async () => trigger!.click())
+  const inspector = document.querySelector('[role="dialog"][aria-label="AMUX 协议"]')
+  expect(inspector).not.toBeNull()
+  const details = [...inspector!.querySelectorAll<HTMLDetailsElement>('.log-turn__declared-context')]
   expect(details.map(detail => detail.querySelector('pre')?.textContent)).toEqual(contexts)
-  const paragraph = details[0]!.parentElement!.querySelector('.md-paragraph')!
-  expect(paragraph.textContent).toBe(request)
-  expect(paragraph.compareDocumentPosition(details[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(host.contains(paragraph!)).toBe(true)
   expect(details.map(detail => detail.open)).toEqual([false, false])
   expect(fixture.controls.map(control => control.mock.calls.length)).toEqual(fixture.controls.map(() => 0))
   expect((await fixture.bytes()).native).toEqual(fixture.before.native)

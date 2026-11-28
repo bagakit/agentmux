@@ -24,7 +24,8 @@ async function click(selector: string) {
 async function message(content: ConversationMessageProps['content'], speaker: ConversationSpeaker, extra: Partial<ConversationMessageProps> = {}) {
   await render(<ConversationMessage content={content} speaker={speaker} messageId="original-record" conversationSessionId="reader" recordedIdentity
     openHttpLink={open} readPastedImage={readImage} {...extra} />)
-  if (speaker.role === 'system') await click('.log-turn__system-toggle')
+  const disclosure = host.querySelector<HTMLButtonElement>('.log-turn__system-toggle')
+  if (disclosure) await act(async () => disclosure.click())
 }
 const authors: ConversationSpeaker[] = [{ role: 'human', id: 'human' }, { role: 'unknown', id: 'unknown' },
   { role: 'agent', id: 'peer' }, { role: 'agent', id: 'reader' }, { role: 'system', id: 'original-system' }]
@@ -45,7 +46,11 @@ it.each(authors)('reads the same pure protocols without changing original $role/
       expect(declaration?.querySelector('summary')?.textContent).toContain('引用 1 封原信 · 来源待核对')
     }
     expect(host.querySelector('.log-turn')?.getAttribute('data-speaker-role')).toBe(author.role)
-    expect(host.querySelector('[data-original-avatar-id]')?.getAttribute('data-original-avatar-id')).toBe(author.id)
+    const avatar = host.querySelector('[data-original-avatar-id]')
+    if (author.role === 'system') {
+      expect(host.querySelector('[data-conversation-event-kind="system"] .log-turn__event-title')?.textContent).toBe('系统通知')
+      expect(avatar).toBeNull()
+    } else expect(avatar?.getAttribute('data-original-avatar-id')).toBe(author.id)
     expect(host.querySelector('[data-a2a-notification-id]')).toBeNull()
     expect(open).not.toHaveBeenCalled(); expect(readImage).not.toHaveBeenCalled(); expect(copy).not.toHaveBeenCalled()
   }
