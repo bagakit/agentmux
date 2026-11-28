@@ -60,7 +60,7 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       mutation === 'pin-unchanged-receipt' ? [
         ['packages/core/src/conversation-reader.ts', 'const key = randomBytes(32)', 'const receipts = new Map<string, ConversationChangesPage>(); const key = randomBytes(32)'],
         ['packages/core/src/conversation-reader.ts', 'if (!state.snapshotId) {', 'const cachedReceipt = receipts.get(requestKey); if (cachedReceipt) return cachedReceipt; if (!state.snapshotId) {'],
-        ['packages/core/src/conversation-reader.ts', 'return unchanged(prior[1], prior[0])', '{ const receipt = unchanged(prior[1], prior[0]); receipts.set(requestKey, receipt); return receipt }']
+        ['packages/core/src/conversation-reader.ts', 'return unchanged(prior.frame, prior.id)', '{ const receipt = unchanged(prior.frame, prior.id); receipts.set(requestKey, receipt); return receipt }']
       ] : mutation && edits[mutation] ? [edits[mutation]!] : []
     if (mutation && !selected.length) throw Error('Unknown work counter mutation')
     let changed = false
