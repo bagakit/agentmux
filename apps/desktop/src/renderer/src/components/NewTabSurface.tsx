@@ -448,6 +448,11 @@ export function NewTabSurface({
     }
   }
 
+  const dialogDocument = useWorkbenchWindowDocument() ?? undefined
+  const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: workspace?.path,
+    disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
+    onRemoteFiles: () => setFileReferencesOpen(true) })
+
   // 「现在能不能启动」判一次，主按钮的 disabled 与 Cmd/Ctrl+Enter 那条路共用它。手抄两份时两条路会对
   // 同一概念判得不一样，症状是按钮灰着而键盘照旧发车（或反过来）。
   let sourceOriginal: MountedAgentOpenInput | undefined
@@ -461,11 +466,12 @@ export function NewTabSurface({
     busy: !launchInputReady || busyKind !== null || executionPreparing || !!sourceOriginal,
     installedExecutorCount: sourceMode ? sourceLauncher.selected ? 1 : 0 : splitExecution || focusProject ? selectedExecutor ? 1 : 0 : primaryBotUnconfirmed && !explicitExecutorChoice ? 0 : installedExecutors.length
   }
+  const canLaunchDraft = launcherCanLaunch(readiness) && !attachments.preparingImage
   const launchLabel = retainedSourceRequests.inputs.length ? 'Launch new task' : 'Launch'
   // 启动这一件事也只写一次：按钮的 onClick 与键盘那条路调的是同一个函数。抄两遍时任何一处漏掉
   // launchOptionSelection 或那两个名字，就变成「用鼠标点带着精调启动、用键盘发就丢掉精调」。
   function launchFromLauncher(): void {
-    if (!launcherCanLaunch(readiness) || sourceOriginal) return
+    if (!canLaunchDraft) return
     void run('agent', async () => {
       if (focusProject && sourceMode && sourceExecution?.kind !== 'source-coordinator') {
         assertFocusProject()
@@ -604,11 +610,6 @@ export function NewTabSurface({
       : !sourceLauncher.selected ? undefined : !sourceLauncher.selected.creationContract
         ? 'This Agent device has not confirmed support for complete launch fields. Review it through the project device; your draft is kept.' : undefined : undefined)
 
-  const dialogDocument = useWorkbenchWindowDocument() ?? undefined
-  const attachments = useComposerAttachments({ scope: toolsScope, hostId: workspace?.hostId, workspacePath: workspace?.path,
-    disabled: false, insertion: insertionRef, feedback, document: dialogDocument, shortcutActive: visible && presentationActive && sections.agents === 'expanded',
-    onRemoteFiles: () => setFileReferencesOpen(true) })
-
   const compact = regionHeight !== null && regionHeight < 520
   const unconfirmedConfigurations = <ServiceWindowNotice disclosure={{ scope: launcherId, id: 'agent-inventory',
     cause: sourceMode ? sourceLauncher.inventoryIssue ?? sourceLauncher.inventoryState : inventory?.detail ?? inventory?.state ?? 'unconfirmed', visible: motionActive }} notice={{ kind: 'indeterminate', notice: {
@@ -711,9 +712,9 @@ export function NewTabSurface({
         <ComposerFeedback failure={feedback.failure} onDismiss={feedback.dismiss} />
       </> : null}
       {sections.agents === 'expanded' ? <div className="launch-surface__footer">
-        <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || Boolean(sourceUnavailable)} />
+        <LauncherMoteAction workspace={workspace} prompt={prompt} sourceTabId={tabId} sourceRegionId={regionId} disabled={!originalInputReady || busyKind !== null || !workspace || Boolean(sourceUnavailable) || attachments.preparingImage && Boolean(prompt.trim())} />
         <div className="launcher-primary-actions"><LauncherResumePicker getTakeoverOrigin={getTakeoverOrigin} workspace={workspace} originalTarget={splitExecution || sourceMode} disabled={busyKind !== null} />
-          <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!launcherCanLaunch(readiness)} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
+          <button className="primary-button launcher-launch-button" title={`${launchLabel} · ${isMacPlatform() ? '⌘' : 'Ctrl+'}Enter`} disabled={!canLaunchDraft} onClick={launchFromLauncher}>{busyKind === 'agent' ? <ThemeStatusLoadingIcon size={15} animation="spin" /> : <ThemeActionStartIcon size={15} />}{busyKind === 'agent' ? 'Launching…' : executionPreparing ? 'Review arrangement…' : !launchInputReady && !persistenceIssue ? 'Reading saved input…' : launchLabel}</button>
         </div>
       </div> : null}
       {sourceMode && !sourceSupportIssue && sections.agents === 'expanded' ? <details className="agent-work-startup launcher-compatibility"><summary>Launch compatibility</summary><p>The project device and selected Agent accept complete launch fields. Native tool qualification is unconfirmed here and checked during Launch preparation.</p></details> : null}

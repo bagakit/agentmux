@@ -103,7 +103,7 @@ export function AgentComposer({
   promptKeywords = []
 }: AgentComposerProps) {
   const hasContent = Boolean(value.trim()) || hasPendingContent
-  const canSubmit = !disabled && Boolean(onSubmit) && hasContent
+  const canSubmit = !disabled && !preparingImage && Boolean(onSubmit) && hasContent
   const referenceTools = <>
           {onAttach ? <ComposerReferenceTool disabled={disabled} onSelect={onAttach}
             label="Reference files for the Agent to read" /> : null}
@@ -177,6 +177,10 @@ export function AgentComposer({
           // Bare Enter follows the parent's queue intent, including a pending interaction. Stop is
           // a separate action and must not decide whether a waiting/blocked Agent can retain a draft.
           // Cmd/Ctrl+Enter follows immediate submission when available; Shift+Enter and IME stay editing.
+          if (preparingImage && (shortcut === 'message-tool.send' || shortcut === 'message-tool.send-immediately')) {
+            event.preventDefault()
+            return
+          }
           if (shortcut === 'message-tool.send' && onQueue && hasContent) {
             event.preventDefault()
             onQueue()
