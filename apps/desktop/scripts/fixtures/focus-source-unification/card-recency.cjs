@@ -97,6 +97,11 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   const task = id => project + ' button.focus-context[data-session-id="' + id + '"]'
   const marker = id => project + ' [data-focus-presentation-session="' + id + '"] .focus-context__group-change'
   const marked = id => read(`Boolean(document.querySelector(${JSON.stringify(marker(id))}))`)
+  const outlinedDiamond = id => read(`(() => {
+    const style = getComputedStyle(document.querySelector(${JSON.stringify(marker(id))}))
+    return style.rotate === '45deg' && parseFloat(style.borderTopWidth) > 0 &&
+      style.borderTopColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor === 'rgba(0, 0, 0, 0)'
+  })()`)
   const markerLayout = id => read(`(() => {
     const card = document.querySelector(${JSON.stringify(task(id))})
     const slot = card.querySelector('.focus-context__group-change-slot')
@@ -113,7 +118,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     assert.equal(geometry.width, 6, 'The fixed slot stays narrow')
     assert.ok(Math.abs(geometry.trailingInset) <= 1, 'The slot ends at the heading edge')
     assert.ok(Number.isFinite(geometry.verticalOffset) && Math.abs(geometry.verticalOffset) <= 1,
-      'The dot shares the heading center line')
+      'The marker shares the heading center line')
   }
   const initialResults = await resultOrder()
   assert.ok(initialResults.length > 1, 'The destination has several established results')
@@ -136,8 +141,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   const completionAge = Date.now() - Date.parse(await time('coverage'))
   assert.ok(completionAge >= 0 && completionAge < 60_000, 'The completed result projects its recent activity clock')
   assert.equal(await marked('coverage'), true)
-  assert.notEqual(await read(`getComputedStyle(document.querySelector(${JSON.stringify(marker('coverage'))})).backgroundColor`), 'rgba(0, 0, 0, 0)',
-    'The marker resolves to a visible color in the active theme')
+  assert.ok(await outlinedDiamond('coverage'), 'The heading marker renders as a hollow diamond in dark appearance')
   await read(`document.querySelector(${JSON.stringify(task('coverage'))})?.scrollIntoView({block:'center'})`)
   await until('the entry animation is paused at an intermediate frame', () => read(`(() => {
     const mark = document.querySelector(${JSON.stringify(marker('coverage'))})
@@ -145,7 +149,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     return mark.getAnimations().some(item => item.playState === 'paused') && opacity > .25 && opacity < 1
   })()`))
   assertAligned(await markerLayout('coverage'))
-  await capture('card-group-entry-opening.png', 'The latest result enters with a small animated dot at the end of its heading')
+  await capture('card-group-entry-opening.png', 'The latest result enters with a small outlined diamond at the end of its heading')
   await read(`Promise.allSettled(document.querySelector(${JSON.stringify(marker('coverage'))}).getAnimations().map(animation => {
     animation.play(); return animation.finished
   }))`)
@@ -155,7 +159,7 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
     await marked('retention') && await marked('exports') && await marked('coverage'))
   for (const id of ['coverage', 'retention', 'exports']) assertAligned(await markerLayout(id))
   assert.equal((await markerLayout(initialResults[0])).width, 6, 'An unmarked heading reserves the same slot')
-  await capture('card-group-entry-alignment.png', 'Multiple recently moved cards align their dots with the title and share the row-end inset')
+  await capture('card-group-entry-alignment.png', 'Multiple recently moved cards align their diamonds with the title and share the row-end inset')
 
   await controls.choose('list')
   win.setContentSize(600, 860)
@@ -173,10 +177,15 @@ module.exports = async function exerciseCardRecency({ win, read, until, settle, 
   await until('a second completion leads the compact list', async () => (await resultOrder())[0] === 'rollout')
   assert.deepEqual(await resultOrder(), ['rollout', ...compactResults])
   assert.equal(await marked('rollout'), true)
+  assert.ok(await outlinedDiamond('rollout'), 'The compact row renders the same hollow diamond in light appearance')
   assert.equal(await read(`document.querySelector(${JSON.stringify(marker('rollout'))}).getAnimations().length`), 0)
   assert.ok(await read(`document.querySelector(${JSON.stringify(task('rollout'))}).getAttribute('aria-description').includes('Moved to this group')`))
   await read(`document.querySelector(${JSON.stringify(task('rollout'))}).scrollIntoView({block:'center'})`)
   await capture('card-group-entry-list-reduced.png', 'Compact list displays its new marker immediately with reduced motion')
+  await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {width:600, height:860, deviceScaleFactor:1, mobile:false})
+  assert.equal(await read('devicePixelRatio'), 1)
+  await capture('card-group-entry-list-1x.png', 'The outlined center stays legible at a 1x viewport scale')
+  await win.webContents.debugger.sendCommand('Emulation.clearDeviceMetricsOverride')
   const beforeOpening = await markerLayout('rollout')
   assertAligned(beforeOpening)
   await click(task('rollout'))
