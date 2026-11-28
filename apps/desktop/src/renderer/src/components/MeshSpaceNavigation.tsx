@@ -1,65 +1,58 @@
-import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useMemo, useState } from 'react'
-import { meshSpaceSourceId, meshSpaceSourcePrefix, type MeshSpaceSource } from '../../../shared/mesh-space-source'
+import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
+import { useEffect, useState } from 'react'
+import { meshSpaceSourcePrefix } from '../../../shared/mesh-space-source'
 import type { OriginalFolderSpace } from '../../../shared/space-mount'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { SpaceDisclosure } from './SpaceSectionHeader'
 import { SourceFolderNavigation, type useSourceFolderNavigation } from './SourceFolderNavigation'
 import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './settings/mesh-domain-observation'
-import { meshPeerLabel, meshTopologyModel } from './settings/mesh-topology'
+import { directoryDevices, type MeshSpaceDevice } from './mesh-space-directory'
 
 const MeshIcon = semanticIconComponent('object.network')
 const FolderIcon = semanticIconComponent('object.folder')
-const DeviceIcon = semanticIconComponent('object.network-wired')
+const DeviceIcon = semanticIconComponent('object.display')
+const SelectedIcon = semanticIconComponent('status.selected')
 const rootNavigationId = 'space:mesh-devices'
-
-type DevicePath = { source: MeshSpaceSource; hops: number }
-type Device = { runtimeId: string; label: string; paths: DevicePath[] }
-
-function directoryDevices(directory: MeshDomainDirectory): Device[] {
-  const devices = new Map<string, Device>()
-  for (const { summary, snapshot } of directory.domains) {
-    if (summary.mode !== 'signed' || !snapshot?.network?.membership) continue
-    const model = meshTopologyModel(snapshot)
-    const peers = new Map(model.peers.filter(peer => !peer.own).map(peer => [peer.id, peer]))
-    const signed = new Set(snapshot.network.membership.members)
-    for (const route of model.routes) {
-      const peer = peers.get(route.originPeerId), endpoint = route.endpoint
-      if (!peer || !endpoint || !signed.has(peer.id) || endpoint.runtimeId === directory.owner.runtimeId) continue
-      const device = devices.get(endpoint.runtimeId) ?? { runtimeId: endpoint.runtimeId, label: meshPeerLabel(peer), paths: [] }
-      device.paths.push({ source: { domain: summary.domain, peerId: peer.id, serverId: route.serverId, ...endpoint }, hops: route.path.length })
-      devices.set(endpoint.runtimeId, device)
-    }
-  }
-  for (const device of devices.values()) device.paths.sort((a, b) => a.hops - b.hops || meshSpaceSourceId(a.source).localeCompare(meshSpaceSourceId(b.source)))
-  return [...devices.values()].sort((a, b) => a.label.localeCompare(b.label) || a.runtimeId.localeCompare(b.runtimeId))
-}
 
 function describeError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-function MeshDeviceSpaces({ device, query }: { device: Device; query: string }) {
-  const [expanded, setExpanded] = useState(false)
+function MeshDeviceSpaces({ device, query, stale, refresh, reading }: {
+  device: MeshSpaceDevice; query: string; stale: boolean; refresh(): void; reading: boolean
+}) {
   const [chosen, setChosen] = useState<string>()
-  const paths = device.paths.map(({ source }) => ({ id: meshSpaceSourceId(source), domain: source.domain }))
+  const { paths } = device
   const selected = paths.find(path => path.id === chosen) ?? paths[0]!
+  const expanded = selected.id === chosen
   const navId = JSON.stringify([rootNavigationId, device.runtimeId])
-  const toggle = () => setExpanded(value => !value)
+  const toggle = () => setChosen(expanded ? undefined : selected.id)
+  const unconfirmed = stale || selected.unconfirmed
+  const status = (path: typeof selected) => stale || path.unconfirmed ? 'Unconfirmed' : path.route?.label ?? 'No path'
+  const detail = status(selected) + ' · ' + selected.domain
   return <li className="workspace-folders mesh-space-device">
     <div className="space-section-heading" data-space-entry>
       <SpaceDisclosure expanded={expanded} onToggle={toggle} label={`${expanded ? 'Collapse' : 'Expand'} ${device.label}`} icon={<DeviceIcon size={14} />} />
-      <button type="button" className="space-section-label" onClick={toggle} aria-expanded={expanded} data-space-nav={navId} data-space-parent={rootNavigationId} data-space-expanded={expanded}>
-        <strong>{device.label}</strong>{!expanded || paths.length === 1 ? <small title={selected.domain}>{selected.domain}</small> : null}
+      <button type="button" className="space-section-label" onClick={toggle} aria-expanded={expanded} data-space-nav={navId} data-space-parent={rootNavigationId} data-space-expanded={expanded}
+        title={device.label + ' · ' + detail + '\n' + selected.peerId}>
+        <strong>{device.label}</strong>
+        <small data-path={unconfirmed ? 'unknown' : selected.route ? 'available' : 'missing'}>{expanded ? status(selected) : detail}</small>
       </button>
     </div>
     {expanded ? <>
       {paths.length > 1 ? <div className="mesh-space-paths" role="group" aria-label={`Mesh paths to ${device.label}`}>
         {paths.map(path => <button key={path.id} type="button" className="small-button" aria-pressed={path.id === selected.id}
-          onClick={() => setChosen(path.id)}>{path.domain}</button>)}
-      </div> : null}
-      <MeshFolderList key={selected.id} hostId={selected.id} deviceLabel={device.label} navId={navId} query={query} />
+          title={path.domain + ' · ' + status(path)}
+          onClick={() => setChosen(path.id)}>{path.id === selected.id ? <SelectedIcon size={11} aria-hidden="true" /> : null}{path.domain}</button>)}
+      </div> : <small className="mesh-space-domain">{selected.domain}</small>}
+      {selected.route ? <MeshFolderList key={selected.id} hostId={selected.id} deviceLabel={device.label} navId={navId} query={query} />
+        : <div className="mesh-space-status">
+          <span>{unconfirmed ? 'Check the current path again.' : 'Still a member. Check AgentMux and the network on the other device.'}</span>
+          {selected.lastNeighbor ? <span>Last reported neighbor · {selected.lastNeighbor}</span> : null}
+          <small role="status" title={'Peer · ' + selected.peerId}>{unconfirmed ? 'Last checked' : 'Checked'} {new Date(selected.observedAt).toLocaleTimeString()}</small>
+          <button type="button" className="small-button" onClick={refresh} aria-busy={reading} aria-disabled={reading}>{reading ? 'Checking…' : 'Check again'}</button>
+        </div>}
     </> : null}
   </li>
 }
@@ -120,19 +113,31 @@ function MeshFolderList({ hostId, deviceLabel, navId, query }: { hostId: string;
 export function MeshSpaceNavigation({ visible, query, retained }: { visible: boolean; query: string; retained?: ReturnType<typeof useSourceFolderNavigation> }) {
   const [expanded, setExpanded] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const [directory, setDirectory] = useState<MeshDomainDirectory>()
+  const [observation, setObservation] = useState<{ directory: MeshDomainDirectory; devices: MeshSpaceDevice[] }>()
+  const [reading, setReading] = useState(false)
+  const refresh = () => { if (!reading) setAttempt(value => value + 1) }
   const [error, setError] = useState<string>()
   useEffect(() => {
     if (!visible || !expanded) return
     const controller = new AbortController()
-    setError(undefined)
+    setReading(true)
     void observeMeshDomains(controller.signal).then(result => {
-      if (!controller.signal.aborted) setDirectory(previous => retainDomainObservations(previous, result))
-    }, cause => { if (!controller.signal.aborted) setError(describeError(cause)) })
+      if (controller.signal.aborted) return
+      const { bindings } = useAppStore.getState().meshDeviceLinks
+      setObservation(previous => {
+        const directory = retainDomainObservations(previous?.directory, result)
+        const owner = previous?.directory.owner
+        const sameSource = owner?.runtimeId === result.owner.runtimeId && owner.ownerInstanceId === result.owner.ownerInstanceId
+        return { directory, devices: directoryDevices(directory, bindings, sameSource ? previous?.devices : undefined) }
+      })
+      setError(undefined)
+    }, cause => { if (!controller.signal.aborted) setError(describeError(cause)) }).finally(() => {
+      if (!controller.signal.aborted) setReading(false)
+    })
     return () => controller.abort()
   }, [expanded, visible, attempt])
   const filter = query.trim().toLowerCase()
-  const devices = useMemo(() => directory ? directoryDevices(directory) : [], [directory])
+  const { directory, devices = [] } = observation ?? {}
   const issue = error ?? directory?.issues?.[0] ?? directory?.domains.find(item => item.summary.mode === 'signed' && item.issue)?.issue
   const savedSources = new Set((retained?.projects ?? []).flatMap(project => project.folders.flatMap(folder =>
     folder.carrierHostId?.startsWith(meshSpaceSourcePrefix) ? [folder.carrierHostId] : [])))
@@ -141,18 +146,22 @@ export function MeshSpaceNavigation({ visible, query, retained }: { visible: boo
     <div className="space-section-heading" data-space-entry>
       <SpaceDisclosure expanded={expanded} onToggle={toggle} label={`${expanded ? 'Collapse' : 'Expand'} Mesh devices`} icon={<MeshIcon size={14} />} />
       <button type="button" className="space-section-label" onClick={toggle} aria-expanded={expanded} data-space-nav={rootNavigationId} data-space-expanded={expanded}>
-        <strong>Mesh devices</strong>
+        <strong>Mesh devices</strong>{expanded && directory ? <small>{devices.length}</small> : null}
       </button>
+      {expanded && visible ? <button className="icon-button space-section-add" type="button" aria-label="Refresh Mesh devices"
+        title={reading ? 'Checking paths…' : 'Refresh Mesh devices'} aria-busy={reading} aria-disabled={reading} onClick={refresh}>
+        <SemanticIcon name={reading ? 'status.loading' : 'action.refresh'} animation={reading ? 'spin' : 'none'} size={13} aria-hidden="true" />
+      </button> : null}
     </div>
     {expanded && visible ? <>
       {retained && savedSources.size ? <div className="mesh-space-folders" aria-label="Opened Mesh Spaces">
         <small className="mesh-space-subheading">Opened Spaces</small>
         {[...savedSources].map(hostId => <SourceFolderNavigation key={hostId} navigation={retained} hostId={hostId} />)}
       </div> : null}
-      {issue ? <div className="mesh-space-status"><span role="status">{issue}</span><button className="small-button" type="button" onClick={() => setAttempt(value => value + 1)}>Refresh devices</button></div> : null}
+      {issue ? <details className="mesh-space-status"><summary>Mesh check incomplete</summary>{issue}</details> : null}
       {!directory && !issue ? <p className="space-tree-empty" role="status">Reading Mesh devices…</p> : null}
-      {directory && !devices.length && !issue ? <p className="space-tree-empty">No devices observed in a signed Mesh group. <button className="small-button" type="button" onClick={() => setAttempt(value => value + 1)}>Refresh devices</button></p> : null}
-      <ul className="mesh-space-devices">{devices.map(device => <MeshDeviceSpaces key={device.runtimeId} device={device} query={filter} />)}</ul>
+      {directory && !devices.length && !issue ? <p className="space-tree-empty">No devices observed in a signed Mesh group.</p> : null}
+      <ul className="mesh-space-devices">{devices.map(device => <MeshDeviceSpaces key={device.runtimeId} device={device} query={filter} stale={Boolean(error)} refresh={refresh} reading={reading} />)}</ul>
     </> : null}
   </nav>
 }

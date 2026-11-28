@@ -15,14 +15,30 @@
 .mesh-space-navigation, .mesh-space-devices, .mesh-space-folders { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .mesh-space-devices { display: grid; gap: var(--sp-1); margin: 0; padding: 0 0 0 var(--sp-3); list-style: none; }
 .mesh-space-device { min-width: 0; }
-.mesh-space-device .space-section-label small { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mesh-space-device .space-section-heading { border-radius: var(--radius-sm); padding-block: var(--sp-1); }
+.mesh-space-device .space-section-heading:hover { background: var(--surface-2); }
+.mesh-space-device .space-section-label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; line-height: 1.35; }
+.mesh-space-device .space-section-label strong { font-size: var(--fs-meta); color: var(--text); }
+.mesh-space-device .space-section-label small { min-width: 0; color: var(--text-2); }
+.mesh-space-device .space-section-label[aria-expanded='false'] small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mesh-space-device .space-section-label[aria-expanded='true'] small, .mesh-space-domain, .mesh-space-paths button { overflow-wrap: anywhere; white-space: normal; }
+.mesh-space-device [data-path]::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; background: var(--text-3); }
+.mesh-space-device [data-path='available']::before { background: var(--green); }
+.mesh-space-device [data-path='unknown']::before { background: var(--amber); }
+.mesh-space-domain { display: block; color: var(--text-3); font-size: var(--fs-micro); padding: 0 var(--sp-2) 0 var(--sp-4); }
+.mesh-space-device > .mesh-space-status { margin: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-4); border-left: 1px solid var(--border); color: var(--text-2); line-height: 1.45; }
+details.mesh-space-status { display: block; }
+.mesh-space-status summary { cursor: pointer; }
+.mesh-space-paths button.small-button { max-width: 100%; height: auto; }
 .mesh-space-folders { display: grid; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); }
 .mesh-space-folders .project-rail-row, .mesh-space-folders .project-rail-row__identity { min-width: 0; }
 .mesh-space-folders .project-rail-row__identity > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mesh-space-subheading { padding: var(--sp-1) var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .mesh-space-status { display: grid; justify-items: start; gap: var(--sp-1); min-width: 0; padding: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .mesh-space-paths { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); }
-.mesh-space-paths .small-button[aria-pressed='true'] { background: var(--surface-3); color: var(--text); }
+.mesh-space-paths .small-button[aria-pressed='true'] { background: color-mix(in srgb, var(--green) 14%, var(--surface-2)); color: var(--text); }
+.mesh-space-paths .small-button svg { flex: none; color: var(--green); }
+.mesh-space-status small { font-size: var(--fs-micro); color: var(--text-3); }
 .space-section-heading { display: flex; align-items: center; min-width: 0; gap: var(--sp-1); min-height: var(--rail-row-min); padding: 0 var(--sp-2); color: var(--text-3); }
 .space-section-label { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--sp-3); padding: 0; border: 0; background: transparent; color: var(--text-3); cursor: pointer; text-align: left; }
 .space-section-label strong { overflow: hidden; font-size: var(--fs-micro); font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }

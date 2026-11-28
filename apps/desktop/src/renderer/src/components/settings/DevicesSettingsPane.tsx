@@ -8,7 +8,7 @@ import { MeshDeviceAccess } from './MeshDeviceAccess'
 import { savedMeshDevices, verifySavedDeviceIdentity, visitSavedDeviceRoutes } from '../../lib/saved-mesh-devices'
 import { ClusterMachinesPane } from './ClusterMachinesPane'
 import { useSettingsObservation, useSettingsObservationActive } from './SettingsObservation'
-import { meshRouteId, meshPeerLabel, meshPeerState, meshTopologyModel, shortMeshIdentity } from './mesh-topology'
+import { meshRouteId, meshRouteRelays, meshPeerLabel, meshPeerState, meshTopologyModel } from './mesh-topology'
 import { observeMeshDomains, retainDomainObservations, type MeshDomainDirectory } from './mesh-domain-observation'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
@@ -36,7 +36,7 @@ function meshDomainDeviceRows(directory: MeshDomainDirectory) {
       for (const route of endpoints ?? [undefined]) {
         const identity = route?.endpoint
         const id = route && identity ? JSON.stringify([identity.runtimeId, route.serverId, identity.daemonPublicKeyB64]) : JSON.stringify([summary.domain, peer.id])
-        const relays = route?.path.slice(1, -1).map(id => names.get(id) ?? shortMeshIdentity(id)) ?? []
+        const relays = route ? meshRouteRelays(route.path, names) : []
         const path = route ? relays.length ? `Mesh via ${relays.join(' → ')}` : 'Mesh direct' : 'No endpoint path observed'
         const state = issue && route ? 'Last observed · ' + path : issue ? 'Observation unavailable' : path
         const row = rows.get(id) ?? { label: meshPeerLabel(peer), connections: [] }

@@ -63,6 +63,10 @@ export function meshTopologyModel(snapshot?: MeshNetworkInspection): MeshTopolog
   return { peers, edges, routes: network.routes, circuits: network.circuits }
 }
 
+export function meshRouteRelays(path: readonly string[], names: ReadonlyMap<string, string>) {
+  return path.slice(1, -1).map(id => names.get(id) ?? shortMeshIdentity(id))
+}
+
 export function meshRouteId(route: Network['routes'][number]) { return route.originPeerId + ':' + route.serverId }
 export function meshSelectionPath(model: MeshTopologyModel, selected?: MeshTopologySelection): string[] {
   if (selected?.kind === 'route') return model.routes.find(route => meshRouteId(route) === selected.id)?.path ?? []
