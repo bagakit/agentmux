@@ -45,7 +45,14 @@ type CapturedBodyGap = AgentCapturedTimelinePage['stream']['gaps'][number]
 type Batch = { index: number; offset: number;
   after: Position; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap; end?: ConversationFrontier; more: boolean; nativeRecoveryRange?: ConversationChangesPage['nativeRecoveryRange'] }
 type HistorySource = 'native' | 'captured'
-type HistoryPages = { native: number; captured: number }
+type HistoryDirection = 'older' | 'newer'
+type HistoryPages = { native: number; captured?: number } | { native?: never; captured: number }
+type EvictedPositions = Partial<Record<HistoryDirection, { native?: { witness: string; id: string }; captured?: number }>>
+type HistoryNavigation = {
+  older: number | null; newer: number | null; olderPages?: HistoryPages | undefined; newerPages?: HistoryPages | undefined;
+  available?: { source: HistorySource; older: number | null; newer: number | null } | null
+  evicted: EvictedPositions
+}
 type Cursor = ConversationRef & { group?: { parent: string; id: string; revision: string; cut: string }; groupOffset?: number; processDetails?: 'deferred' | 'outline'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
   opening?: true; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; changeSource?: ConversationSourceRef; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; sourcePages?: HistoryPages; availableSource?: HistorySource; direction?: 'newer'; latest?: true; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; only?: HistorySource; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
@@ -76,7 +83,7 @@ type RelativeFrame = { update: ConversationRelativeUpdate; items: (ConversationU
 type Snapshot = { frozenCaptured?: FrozenCapturedPage; outline?: ConversationOutlineFrame; groupNext?: number; groupOffset?: number; rows: ConversationReadRecord[]; batch: Batch; units: ConversationUnit[]; deferredUnits?: ConversationUnit[];
   pendingFragment?: { unit: ConversationUnit | ConversationGroupEntry; bytes: Buffer }; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap;
   order: ReturnType<typeof projection>['order']; revision: number; checkpoint: ConversationFrontier; acceptedWindow?: ConversationReadWindow; relative?: RelativeFrame;
-  completesOpening?: PendingOpening; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; navigation: ReturnType<typeof historyNavigation> }
+  completesOpening?: PendingOpening; relocations?: ReadonlyMap<string, NativeLocation>; requestKey: string; outside: ConversationReadWindow['outside']; history: HistoryPosition[]; anchor?: ConversationReadWindow['anchor']; inputAdoption: ConversationInputAdoptionEvidence; inputRecords: ConversationReadRecord[]; navigation: HistoryNavigation }
 /** Accepted source position. The view's lookup borrows the ID and witness of its measured history page. */
 type NativeLocation = { witness: string; offset: number; revisioned?: true }
 type ReadingView = ConversationRef & { frozenCaptured?: { epoch: string; sequence: number; byFirst: Map<number, CapturedPageRank> }; group?: ConversationGroupSpan; openingScope?: ConversationFrontier['scope']; pendingOpening?: PendingOpening; nativeLocations: Map<string, NativeLocation>; processDetails?: 'deferred' | 'outline'; id: string; scope: ConversationFrontier['scope']; revision: number; rows: ConversationReadRecord[];
@@ -374,6 +381,11 @@ function capturedPageMembership(ref: ConversationRef, page: CapturedConversation
 function historyContinues(position: Position, source: ConversationSourceRef['kind']) {
   return source === 'native' && position.native !== null ||
     source === 'captured' && !!position.capturedCut && position.capturedBefore !== null
+}
+
+function requestedHistoryPage(state: Cursor | undefined, source: HistorySource): number | undefined {
+  if (state?.availableSource && state.availableSource !== source) return undefined
+  return state?.sourcePages ? state.sourcePages[source] : state?.pageIndex
 }
 /** `capturedThrough` reads captured history at a later cut of the same stream: the same records, at the versions the view accepted. */
 async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number,
@@ -1142,7 +1154,7 @@ function retainedHistoryPage(latest: Snapshot, position: HistoryPosition, curren
 }
 /** Original accepted page adjacency, never timestamps or opaque-cursor ordering. */
 function historyNavigation(rows: readonly ConversationReadRecord[], history: readonly HistoryPosition[], frontier: ConversationFrontier,
-  coverage: readonly ConversationSourceCoverage[], attempt?: Cursor) {
+  coverage: readonly ConversationSourceCoverage[], evicted: EvictedPositions, attempt?: Cursor): HistoryNavigation {
   // One short-lived inventory of the bounded accepted frame. Original page
   // adjacency metadata never causes a rescan of every row for every old page.
   const native = new Map<string, Set<string>>(), captured: number[] = []
@@ -1157,7 +1169,7 @@ function historyNavigation(rows: readonly ConversationReadRecord[], history: rea
   const lower = (value: number) => { let from = 0, to = captured.length; while (from < to) { const mid = (from + to) >>> 1; if (captured[mid]! < value) from = mid + 1; else to = mid }; return from }
   const nativeBoundary = (page: HistoryPosition) => page.moved ?? page.native
   const capturedCut = frontier.cuts.find(cut => cut.kind === 'captured')
-  const capturedAttempt = attempt?.sourcePages?.captured ?? (attempt?.availableSource === 'native' ? undefined : attempt?.pageIndex)
+  const capturedAttempt = requestedHistoryPage(attempt, 'captured')
   const present = history.map((page, index) => {
     const boundary = nativeBoundary(page)
     const ids = page.native ? native.get(page.native.witness) : undefined
@@ -1186,38 +1198,55 @@ function historyNavigation(rows: readonly ConversationReadRecord[], history: rea
     return history.length
   }
   const unavailable = coverage.some(entry => entry.current === 'unavailable')
+  for (const side of ['older', 'newer'] as const) {
+    const edge = evicted[side]
+    if (!edge) continue
+    const { native: n, captured: c } = edge
+    if (n && native.get(n.witness)?.has(n.id)) delete edge.native
+    if (c !== undefined && capturedAvailable.has(c)) delete edge.captured
+  }
   if (!present.some(page => page.native?.count || page.captured?.count)) {
     const source = coverage.find(entry => entry.current !== 'unavailable' && (entry.source.kind === 'native' || entry.source.kind === 'captured'))?.source.kind
     const available: { source: HistorySource; older: number | null; newer: number | null } | null = source === 'native' || source === 'captured' ? { source, older: adjacent(0, 1, source), newer: null } : null
-    return { older: adjacent(0, 1), newer: null, ...(unavailable ? { available } : {}) }
+    return { older: adjacent(0, 1), newer: null, evicted, ...(unavailable ? { available } : {}) }
+  }
+  const returnPage = (source: HistorySource, side: HistoryDirection) => {
+    const edge = evicted[side]?.[source]
+    if (edge === undefined) return null
+    const index = history.findIndex(page => typeof edge === 'number' ? page.captured && (page.captured.orderedMembers?.includes(edge) ??
+      (page.captured.first <= edge && edge <= page.captured.last)) : page.native?.witness === edge.witness)
+    return index < 0 ? null : index
   }
   const edges = (['native', 'captured'] as const).flatMap(source => {
     if (!present.some(page => page[source])) return []
     const first = present.findIndex(page => page[source]?.count)
     const last = present.length - 1 - [...present].reverse().findIndex(page => page[source]?.count)
-    // If this entire source left the bounded window, its known originals
-    // remain reachable from either direction through their original pages.
-    if (first < 0) return [{ source, older: adjacent(0, 1, source), newer: adjacent(history.length - 1, -1, source) }]
+    if (first < 0) {
+      // A late source's first page can be anywhere in the history array. Its
+      // eviction records the return side; an unvisited tail is still Earlier.
+      const tail = history.at(-1)!
+      const unread = source === 'native' ? typeof tail.after.native === 'string' : historyContinues(tail.after, source)
+      return [{ source, older: returnPage(source, 'older') ?? (tail.more && unread ? history.length : null),
+        newer: returnPage(source, 'newer') }]
+    }
     return [{ source, older: present[last]![source]!.earlier ? last : adjacent(last + 1, 1, source),
       newer: present[first]![source]!.newer ? first : adjacent(first - 1, -1, source) }]
   })
   if (attempt?.pageIndex !== undefined) for (const edge of edges) {
-    const index = attempt.sourcePages?.[edge.source] ?? attempt.pageIndex
-    if (history[index]?.[edge.source] && coverage.some(entry => entry.source.kind === edge.source && entry.current === 'unavailable')) {
+    const index = requestedHistoryPage(attempt, edge.source)
+    if (index !== undefined && history[index]?.[edge.source] && coverage.some(entry => entry.source.kind === edge.source && entry.current === 'unavailable')) {
       edge[attempt.direction ?? 'older'] = index
     }
   }
-  const older = edges.flatMap(edge => edge.older === null ? [] : [edge.older])
-  const newer = edges.flatMap(edge => edge.newer === null ? [] : [edge.newer])
-  const navigation = { older: older.length ? Math.min(...older) : null, newer: newer.length ? Math.max(...newer) : null }
-  const split = (direction: 'older' | 'newer') => {
+  const select = (direction: HistoryDirection): [number | null, HistoryPages?] => {
     const native = edges.find(edge => edge.source === 'native')?.[direction]
     const captured = edges.find(edge => edge.source === 'captured')?.[direction]
-    if (native != null && captured != null && native !== captured) return { native, captured }
+    if (native == null) return captured == null ? [null] : [captured, { captured }]
+    return native === captured ? [native] : [native, { native, ...(captured != null ? { captured } : {}) }]
   }
+  const [older, olderPages] = select('older'), [newer, newerPages] = select('newer')
   const readable = unavailable ? edges.find(edge => coverage.some(entry => entry.source.kind === edge.source && entry.current !== 'unavailable')) : undefined
-  return { ...navigation, ...(unavailable ? { available: readable ?? null } : {}), ...(edges.length === 2 && unavailable
-    ? { olderPages: split('older'), newerPages: split('newer') } : {}) }
+  return { older, newer, olderPages, newerPages, evicted, ...(unavailable ? { available: readable ?? null } : {}) }
 }
 async function read(input: ConversationTimelineReadInput | ConversationChangesInput, port: ConversationReaderPort, mode: Cursor['mode'], record?: ConversationItemRef, locate = false, groupOffset = 0): Promise<AgentConversationReadPage | ConversationChangesPage> {
   port.signal?.throwIfAborted()
@@ -1368,7 +1397,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       snapshot = { rows: [], batch: { index: 0, offset: 0, after: {}, coverage, end: checkpoint, more: false }, units, coverage,
         order, groupOffset: offset,
         revision: view.revision + 1, checkpoint, requestKey, outside: { older: null, newer: null }, history: [], inputAdoption: { witnesses: [] }, inputRecords: [],
-        navigation: { older: null, newer: null }, ...(offset + units.length < members.length ? { groupNext: offset + units.length } : {}) }
+        navigation: { older: null, newer: null, evicted: {} }, ...(offset + units.length < members.length ? { groupNext: offset + units.length } : {}) }
       freeze(snapshot, view.revision)
     } else if (state.latest) {
       const latest = view.latest?.frame
@@ -1382,12 +1411,13 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (state.viewRevision !== undefined && state.viewRevision !== view.revision || mode === 'changes' && view.revision > 0 && !same(view.checkpoint, state.checkpoint)) return fail('This operation does not continue the accepted window revision and original source cut.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
       const baseRevision = view.revision
       const history = [...view.history], pageIndex = state.pageIndex ?? history.length
-      const nativePosition = history[state.sourcePages?.native ?? pageIndex]
+      const requestedNativePage = requestedHistoryPage(state, 'native')
+      const nativePosition = requestedNativePage === undefined ? undefined : history[requestedNativePage]
       let relocated: ReadonlyMap<string, NativeLocation> | undefined
       let indexed: Map<string, ConversationReadRecord> | undefined
       let reusedLatest = false
       const indexAccepted = () => indexed ??= new Map(view.rows.map(record => [record.id, record]))
-      const inspectPosition = async (index: number, requested?: HistorySource): Promise<LoadedBatch> => {
+      const inspectPosition = async (index: number, requested?: HistorySource, retainPeerCoverage = false): Promise<LoadedBatch> => {
         if (index > history.length) return fail('The original page position is not adjacent to this window.')
         const previousPosition = history[index], tail = history.at(-1)
         const only = requested ?? previousPosition?.only
@@ -1400,7 +1430,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           same(latest.checkpoint, view.checkpoint) ? retainedHistoryPage(latest, previousPosition, view.rows, only) : undefined
         if (retained) {
           reusedLatest = true
-          if (only && (!requested || state.availableSource))
+          if (only && (!requested || retainPeerCoverage))
             retained.batch.coverage.push(...view.accepted!.frame.batch.coverage.filter(entry => entry.source.kind !== only))
           return retained
         }
@@ -1430,7 +1460,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           if (original.revisions) await replayInspectedRevisions(ref, port, original, loaded, indexAccepted(), retry)
           if (previousPosition?.supplemental) await replaySupplementalUpdates(ref, port, previousPosition, loaded, indexAccepted())
         }
-        if (only && (!requested || state.availableSource)) {
+        if (only && (!requested || retainPeerCoverage)) {
           // This original position was opened by one source. Its neighbour's
           // prior coverage still describes the other source in this view.
           loaded.batch.coverage.push(...view.accepted!.frame.batch.coverage.filter(entry => entry.source.kind !== only))
@@ -1438,14 +1468,18 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         return loaded
       }
       const inspect = async () => {
-        if (state.availableSource) return inspectPosition(pageIndex, state.availableSource)
+        if (state.availableSource) return inspectPosition(pageIndex, state.availableSource, true)
         const pages = state.sourcePages
         if (!pages) return inspectPosition(pageIndex)
+        if (pages.native === undefined) return inspectPosition(pages.captured, 'captured', true)
+        if (pages.captured === undefined) return inspectPosition(pages.native, 'native', true)
         const native = await inspectPosition(pages.native, 'native')
         const captured = await inspectPosition(pages.captured, 'captured')
-        return { ...native, ...(captured.capturedMembership ? { capturedMembership: captured.capturedMembership } : {}), rows: [...native.rows, ...captured.rows], batch: { ...native.batch,
-          coverage: [...native.batch.coverage, ...captured.batch.coverage], more: native.batch.more || captured.batch.more,
-          ...(captured.batch.capturedBodyGap ? { capturedBodyGap: captured.batch.capturedBodyGap } : {}) } }
+        const { capturedMembership, retiredCaptured } = captured
+        return { ...native, ...(capturedMembership ? { capturedMembership } : {}), ...(retiredCaptured ? { retiredCaptured } : {}),
+          rows: [...native.rows, ...captured.rows], batch: { ...native.batch,
+            coverage: [...native.batch.coverage, ...captured.batch.coverage], more: native.batch.more || captured.batch.more,
+            ...(captured.batch.capturedBodyGap ? { capturedBodyGap: captured.batch.capturedBodyGap } : {}) } }
       }
       const loaded: LoadedBatch = late ? acceptOpeningPage(view, history, late, mode === 'changes') : mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id),
         state.through || state.recover ? undefined : acceptedSupplementalRecords(history, view.rows) ?? {}, view.accepted?.frame.batch.coverage)
@@ -1547,6 +1581,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       // Whole existing event groups leave the window; their original owners and exact
       // versioned anchors remain available. Incoming originals never disappear here.
       const previous = view.accepted?.frame
+      const evicted = { older: { ...previous?.navigation.evicted.older }, newer: { ...previous?.navigation.evicted.newer } }
+      const displacedSide = mode === 'changes' || state.direction === 'newer' ? 'older' : 'newer'
       const protectedIds = new Set(accepted.flatMap(record => [record.id,
         ...(knownInputs.targets.get(record.id) ? [conversationRecordId(knownInputs.targets.get(record.id)!)] : []),
         ...(isCompleteConversationRecord(record) && record.original.item.conversation?.sameEvent ? [conversationRecordId(record.original.item.conversation.sameEvent)] : [])]))
@@ -1565,13 +1601,16 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const evict = (unit: ConversationUnit) => {
         for (const record of unit.records) if (!removed.has(record.id)) {
           removed.add(record.id)
+          if (record.order.kind === 'captured-stream') evicted[displacedSide].captured = record.order.firstSequence
+          else if (record.order.kind === 'native-page' && record.order.pageWitness)
+            evicted[displacedSide].native = { witness: record.order.pageWitness, id: record.id }
           const head = heads.get(record.id)
           if (!head) retainedCount--
           // A retained unrepeatable head may hold an older immutable body for this
           // identity. Removing its live version frees only that version's bytes.
           if (!head || head.revision !== record.revision) retainedBytes -= sizes.get(record.id) ?? 0
         }
-        outside[mode === 'changes' || state.direction === 'newer' ? 'older' : 'newer'] = boundary(unit)
+        outside[displacedSide] = boundary(unit)
       }
       const candidates = previous ? mode === 'changes' || state.direction === 'newer' ? [...previous.units].reverse() : previous.units : []
       for (const unit of candidates) {
@@ -1602,7 +1641,8 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       }
       if (unitBytes > CONVERSATION_MAX_UNIT_BYTES) return fail('This exact event exceeds its wire assembly bound. Its original source and continuation are retained.', 'AGENT_SESSION_HISTORY_BUDGET')
       if (removed.size > removedBeforeProjection) { rows = rows.filter(record => !removed.has(record.id)); inputAdoption = inputWitnesses.context(rows.filter(isCompleteConversationRecord)); projected = projection(ref, frontier.scope, rows, loaded.batch.coverage, inputAdoption, false, retainedUnits, noticeOrigins, !!extended) }
-      const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }, navigation = historyNavigation(rows, history, frontier, loaded.batch.coverage, mode === 'inspect' ? state : undefined)
+      const batch: Batch = { ...loaded.batch, index: 0, offset: 0 }
+      const navigation = historyNavigation(rows, history, frontier, loaded.batch.coverage, evicted, mode === 'inspect' ? state : undefined)
       if (navigation.older === null) outside.older = null
       if (navigation.newer === null) outside.newer = null
       const cut = loaded.batch.after.capturedCut ?? view.frozenCaptured
@@ -1633,7 +1673,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (index === null) return null
       const position = snapshot.history[index], tail = snapshot.history.at(-1)
       if (!position && !tail) return null
-      const sourcePages = direction === 'newer' ? navigation.newerPages : navigation.olderPages
+      const sourcePages = availableSource ? undefined : direction === 'newer' ? navigation.newerPages : navigation.olderPages
       return encode({ ...ref, ...(availableSource ? { availableSource } : {}), ...(sourcePages ? { sourcePages } : {}), ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: snapshot.checkpoint.scope, position: position?.position ?? tail!.after,
         checkpoint: position?.checkpoint ?? tail!.checkpoint, viewId: view.id, viewRevision: snapshot.revision, pageIndex: index, ...(direction ? { direction } : {}) }, CONVERSATION_VIEW_RANGE_PREFIX)
     }
