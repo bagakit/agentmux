@@ -231,7 +231,7 @@ app.whenReady().then(async()=>{
     assert.equal(after.active,'region-actions-survivor');assert.deepEqual(after.sessions,exact.sessions);assert.equal(after.draft,exact.draft)
     await openBody();await click(item('Copy visible output'));await waitFor(`!${menu}`);after=await evaluate('terminalMenu.facts()')
     assert.ok(after.clipboard.at(-1).includes('Original retained terminal output'),'Output copy uses the original actual terminal buffer')
-    assert.equal(result.frames.length,17);assert.equal(result.scenarios.length,3);assert.deepEqual(result.consoleErrors,[])
+    assert.equal(result.frames.length,18);assert.equal(new Set(result.frames.map(frame=>frame.file)).size,18);assert.equal(result.scenarios.length,3);assert.deepEqual(result.consoleErrors,[])
     result.passed=true
   } catch(error) { result.failure={name:error.name,message:error.message,stack:error.stack};result.failureFacts=await evaluate('window.terminalMenu?.facts()').catch(()=>null);result.touchEvents=await evaluate('window.terminalTouchEvents').catch(()=>null) }
   finally { await fs.writeFile(path.join(evidence,'render.json'),JSON.stringify(result,null,2));win?.destroy();app.exit(result.passed?0:1) }
