@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest'
-import { createWorkbenchViewLayout, createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkbenchViewLayout, createWorkspaceLayout, splitWorkbenchRegion } from '@agentmux/layout'
 import { sourceFolderFixture } from '../../../packages/core/test/helpers/space-folder-directory-fixture'
 import { readSpaceSnapshot } from '../../../packages/core/src/space-authority-stream'
 import { folderDirectoryResourceKey } from '@agentmux/core/space-folder-resources'
@@ -14,9 +14,19 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { reducePersistedTab, restorePersistedWorkbench, persistedSessionSurfaceIds } from '../src/renderer/src/lib/workbench-persistence'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { inspectDesktopClient } from '../src/main/client-observation'
+import type { DesktopClientObservation } from '../src/shared/client-observation'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks() })
+
+async function inspectSourceWorkbench(): Promise<DesktopClientObservation['workbench']> {
+  const request = { schemaVersion: 5, requestId: 'source-install-observation', operation: 'inspect.client' } as const
+  const renderer = { kind: 'bundled' as const, id: 'a'.repeat(64), identity: { shell: 'shell', ctxmux: 'ctxmux' } }
+  const result = await inspectDesktopClient(request, { pid: 201, package: null, renderer: () => renderer,
+    generation: () => 1, runtimes: () => [], execute: input => useAppStore.getState().executeControl(input) })
+  if (result.operation !== 'inspect.client') throw Error('Original Desktop did not return app.inspect')
+  return (result.observation as DesktopClientObservation).workbench
+}
 
 it('a confirmed Source snapshot reconciles ordinary qualified workbench state without a second business graph, and an unavailable observation retains it', async () => {
   const f = await sourceFolderFixture(cleanup), observed = await f.rpc.call('space.folder.inspect', { runtimeId: f.source.runtimeId, path: f.directory })
@@ -63,16 +73,7 @@ it('a confirmed Source snapshot reconciles ordinary qualified workbench state wi
   expect(mountedSpaceInput(current.mountedSpaceInputs, key)?.drafts.keep).toBe('private bytes')
   expect((current.mountedSpaceInputs as Record<string, unknown>).pending).toBe(pending)
   expect(current.sessions).toBe(sessions)
-  const request = { schemaVersion: 5, requestId: 'source-install-observation', operation: 'inspect.client' } as const
-  const renderer = { kind: 'bundled' as const, id: 'a'.repeat(64), identity: { shell: 'shell', ctxmux: 'ctxmux' } }
-  const inspect = async () => {
-    const result = await inspectDesktopClient(request, { pid: 201, package: null, renderer: () => renderer,
-      generation: () => 1, runtimes: () => [], execute: input => useAppStore.getState().executeControl(input) })
-    expect(result.operation).toBe('inspect.client')
-    if (result.operation !== 'inspect.client') throw Error('Original Desktop did not return app.inspect')
-    return (result.observation as import('../src/shared/client-observation').DesktopClientObservation).workbench.sourceTabProjections
-  }
-  expect(await inspect()).toEqual([{ tabId: tab!.id, workspaceId: tab!.workspaceId,
+  expect((await inspectSourceWorkbench()).sourceTabProjections).toEqual([{ tabId: tab!.id, workspaceId: tab!.workspaceId,
     source: { ...saved.reference, ownerInstanceId: snapshot.source.ownerInstanceId, workspaceId: saved.workspaceId,
       zoneId: saved.zoneId, tabId, revision: snapshot.revision }, regions: [{ regionId: region.regionId, sourceRegionId: regionId }] }])
   const unrelated = reconcileOriginalSourceProjection({ ...current, activeWorkspaceId: target.workspaceId, workbenchSpaceSelection: null }, target, snapshot)
@@ -83,7 +84,53 @@ it('a confirmed Source snapshot reconciles ordinary qualified workbench state wi
   useAppStore.getState().observeSpaceMount(target, { error: 'Source temporarily unavailable', reading: false })
   expect(useAppStore.getState().tabs).toBe(tabs)
   expect(useAppStore.getState().layouts).toBe(layouts)
-  expect(await inspect()).toEqual([])
+  expect((await inspectSourceWorkbench()).sourceTabProjections).toEqual([])
+})
+
+it('observes a mixed Source Tab by the original kind of each unavailable Region', async () => {
+  const f = await sourceFolderFixture(cleanup), observed = await f.rpc.call('space.folder.inspect', { runtimeId: f.source.runtimeId, path: f.directory })
+  const saved = await f.rpc.call('space.folder.register', { runtimeId: f.source.runtimeId, directory: observed.resource! })
+  const before = (await f.spatial.read())!, graph = structuredClone(before.graph), tabId = 'mixed-source-tab'
+  const regionIds = ['source-launcher', 'source-terminal', 'source-browser']
+  const execution = { hostId: 'local', cwd: f.directory, runtimeId: f.source.runtimeId }
+  graph.tabs.push({ tabId, zoneId: saved.zoneId, workspaceId: saved.workspaceId, name: 'Mixed original work', regionIds })
+  graph.regions.push(
+    { regionId: regionIds[0]!, tabId, kind: 'launcher', agentSessionId: null, runId: null, execution },
+    { regionId: regionIds[1]!, tabId, kind: 'terminal', agentSessionId: null, runId: 'original-source-run', execution },
+    { regionId: regionIds[2]!, tabId, kind: 'browser', agentSessionId: null, runId: null, execution: null, browserId: 'original-source-browser' }
+  )
+  graph.resources[`tab:${tabId}`] = {}
+  for (const regionId of regionIds) graph.resources[`region:${regionId}`] = {}
+  graph.layouts[saved.workspaceId] = createWorkspaceLayout('original-group', [tabId])
+  graph.tabLayouts[tabId] = regionIds.slice(1).reduce((layout, regionId) => splitWorkbenchRegion(layout, layout.activeRegionId, 'right', regionId),
+    createWorkbenchViewLayout(regionIds[0]!))
+  await f.spatial.commit({ expectedRevision: before.revision, graph })
+
+  const target = { hostId: 'local', reference: saved.reference, zoneId: saved.zoneId, workspaceId: saved.workspaceId }
+  const snapshot = await readSpaceSnapshot(f.rpc, saved.reference)
+  useAppStore.setState({ config: { ...composerConfig, workspaces: [] }, mountedSpaceInputs: {}, mountedSpaceObservations: {},
+    tabs: {}, layouts: {}, activeWorkspaceId: null, workbenchSpaceSelection: null, spaceZoneBindings: {} })
+  const sessions = useAppStore.getState().sessions
+  useAppStore.getState().observeSpaceMount(target, { snapshot, reading: false })
+  const displayedTabId = originalSourceTabProjectionId(target, tabId), displayedWorkspaceId = originalSourceWorkspaceId(target)
+  const projectedRegions = regionIds.map(sourceRegionId => ({ regionId: originalSourceRegionProjectionId(target, sourceRegionId), sourceRegionId }))
+  const tab = useAppStore.getState().tabs[displayedTabId]!
+  const terminal = tab.regions[projectedRegions[1]!.regionId]!, browser = tab.regions[projectedRegions[2]!.regionId]!
+  expect(terminal).toMatchObject({ kind: 'launcher', source: { runId: 'original-source-run' }, sourceUnavailable: { kind: 'terminal' } })
+  expect(browser).toMatchObject({ kind: 'launcher', sourceUnavailable: { kind: 'browser' } })
+  const confirmed = await inspectSourceWorkbench()
+  expect(confirmed.sourceTabProjections).toEqual([{ tabId: displayedTabId, workspaceId: displayedWorkspaceId,
+    source: { ...saved.reference, ownerInstanceId: snapshot.source.ownerInstanceId, workspaceId: saved.workspaceId,
+      zoneId: saved.zoneId, tabId, revision: snapshot.revision }, regions: projectedRegions }])
+  expect(confirmed.tabs.find(tab => tab.id === displayedTabId)?.regions.map(region => region.kind)).toEqual(['launcher', 'launcher', 'launcher'])
+
+  if (terminal.kind !== 'launcher' || !terminal.sourceUnavailable) throw Error('Expected the original Terminal placeholder')
+  useAppStore.setState({ tabs: { [displayedTabId]: { ...tab, regions: { ...tab.regions,
+    [terminal.regionId]: { ...terminal, sourceUnavailable: { ...terminal.sourceUnavailable, kind: 'browser' } } } } } })
+  const wrongKind = await inspectSourceWorkbench()
+  expect(wrongKind.sourceTabProjections, 'A wrong original kind cannot confirm this Source Tab').toEqual([])
+  expect(wrongKind.tabs).toEqual(confirmed.tabs)
+  expect(useAppStore.getState().sessions).toBe(sessions)
 })
 
 it('Source active identity remains qualified through UI restore', () => {
