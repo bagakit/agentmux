@@ -16,11 +16,13 @@ export function ConversationOriginalRecords({ records, sessionId, locatedMessage
 }
 function Original({ record, sessionId, locatedMessageKey, renderRecord, expanded, onOpenChange }: { record: ConversationRecord; sessionId: string; locatedMessageKey: string | null | undefined; expanded: boolean; renderRecord(record: ConversationRecord): ReactNode; onOpenChange?(open: boolean): void }) {
   const key = conversationMessageSourceKey(sessionId, record.source)
+  const contentDiffers = record.original.kind === 'native' && record.original.item.conversation?.inputContentDifference
   const [open, setOpen] = useState(expanded), [presented, setPresented] = useState(expanded)
   useEffect(() => { if (expanded || key && key === locatedMessageKey) { setOpen(true); setPresented(true); if (key === locatedMessageKey) onOpenChange?.(true) } }, [key, locatedMessageKey, expanded])
-  return <details className="conversation-original-record" data-message-source-key={key} data-original-contribution={record.id} tabIndex={-1}
+  return <details className="conversation-original-record" data-content-difference={contentDiffers ? true : undefined}
+    data-message-source-key={key} data-original-contribution={record.id} tabIndex={-1}
     open={open} onToggle={event => { const next = event.currentTarget.open; if (next === open) return; setOpen(next); if (next) setPresented(true); onOpenChange?.(next) }}>
-    <summary>Original {record.original.kind} record · {record.rawId}</summary>
+    <summary>{contentDiffers ? '原生记录与发送内容有差异' : <>Original {record.original.kind} record · {record.rawId}</>}</summary>
     {open || presented ? <ConversationOriginalRecordContent record={record} renderRecord={renderRecord} /> : null}
   </details>
 }

@@ -6,10 +6,11 @@ import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 export const SubmissionPopoverReading = createContext(false)
 
 /** The receipt and its original share an anchor, one dialog and the exact captured reader. */
-export function ConversationLinkedReceipt({ mark, clock, hide, reveal, revealRecord, repeatsBody, recordDetails, openOriginal, onOpenChange, children }: {
+export function ConversationLinkedReceipt({ mark, clock, hide, reveal, revealRecord, repeatsBody, recordDetails, attachRecordToOwner, openOriginal, onOpenChange, children }: {
   mark: ConversationReceiptMark; clock: string; hide: boolean; reveal: boolean; revealRecord?: string | undefined
   repeatsBody?(): boolean
   recordDetails: ReactNode
+  attachRecordToOwner?: boolean
   openOriginal?: boolean | undefined
   onOpenChange?: ((open: boolean) => void) | undefined
   children?: ReactNode
@@ -63,6 +64,7 @@ export function ConversationLinkedReceipt({ mark, clock, hide, reveal, revealRec
     <ConversationReceiptMarkContent mark={mark} /><time>{clock}</time>
   </button>{(page || read) && trigger.current && <Activity mode={page ? 'visible' : 'hidden'}>
     <ConversationDetailPopover anchor={trigger.current} avoidOverlapWith={trigger.current.closest<HTMLElement>('[data-message-id]')}
+      attachToOwner={page === 'record' && attachRecordToOwner === true}
       id={id} title={page === 'status' ? '投递状态' : page === 'record' ? '记录详情' : '原提交'} onClose={close}
       heading={page === 'status' ? <span className="conversation-receipt-panel__state" data-failed={mark.failed || undefined}><SemanticIcon name={mark.icon} size={14} aria-hidden="true" />{mark.label}</span> : undefined}>
       {page === 'status' && mark.hint ? <p className="conversation-receipt-panel__hint">{mark.hint}</p> : null}

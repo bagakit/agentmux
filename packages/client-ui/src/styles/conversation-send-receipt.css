@@ -72,6 +72,7 @@
 .conversation-receipt-panel__footer, .conversation-receipt-record { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 var(--sp-4); }
 .conversation-receipt-record > .conversation-receipt-panel__facts, .conversation-receipt-record > .conversation-original-json[open] { flex-basis: 100%; }
 .conversation-receipt-record > .conversation-original-json { margin: 0; }
+.conversation-receipt-record > .conversation-original-record[data-content-difference] { flex-basis: 100%; max-width: 100%; margin-inline: 0; }
 :is(.conversation-receipt-panel__footer, .conversation-receipt-record) > .conversation-receipt-panel__original { width: auto; margin: 0; padding-inline-end: 0; }
 @media (pointer: coarse) {
   .conversation-send-receipt > .conversation-detail-popover :is(.conversation-receipt-panel__original, .conversation-original-json > summary) { min-height: 44px; }

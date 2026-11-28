@@ -256,8 +256,11 @@ export const ConversationView = memo(function ConversationView({
   function receiptOriginals(records: readonly ConversationRecord[]): ConversationMessageProps['receiptOriginals'] {
     if (!records.length) return undefined
     const located = locatedMessageKey && records.some(record => conversationMessageSourceKey(sessionId, record.source) === locatedMessageKey)
-    return { ...(located ? { locatedKey: locatedMessageKey! } : {}), content: <ConversationOriginalRecords records={records}
-      expandedRecords={expandedOriginals} onOpenChange={setOriginalChoice} renderRecord={() => null} sessionId={sessionId}
+    const contentDiffers = records.some(record => record.original.kind === 'native' && record.original.item.conversation?.inputContentDifference)
+    return { ...(contentDiffers ? { contentDiffers: true } : {}), ...(located ? { locatedKey: locatedMessageKey! } : {}), content: <ConversationOriginalRecords records={records}
+      expandedRecords={expandedOriginals} onOpenChange={setOriginalChoice}
+      renderRecord={record => record.original.kind === 'native' && record.original.item.conversation?.inputContentDifference ? renderOriginal(record) : null}
+      sessionId={sessionId}
       {...(located ? { locatedMessageKey } : {})} /> }
   }
   function renderSubmissionOriginal(source: ConversationSourceRecord): ReactNode {
@@ -352,7 +355,8 @@ export const ConversationView = memo(function ConversationView({
           {...(observations.length ? { messageDetails: renderOriginals(observations),
             ...(revealObservation ? { revealDetailsSourceKey: locatedMessageKey! } : {}) } : {})}
           readNativeSubmissionText={record.sources?.submissions?.length ? () => fullNativeSubmissionText(record, item, itemRef) : undefined} sources={record.sources} {...(record.event ? { conversationEvent: record.event } : {})} messageId={messageIdForRecord?.(item) ?? user?.id ?? recordId} conversationSessionId={sessionId}
-          expandedContent={Boolean(original)} {...(bodyExpanded === undefined ? {} : { bodyExpanded })} onBodyExpandedChange={open => setOriginalChoice(sourceId, open)}
+          expandedContent={Boolean(original)} bodyOnly={Boolean(original && item.conversation?.inputContentDifference)}
+          {...(bodyExpanded === undefined ? {} : { bodyExpanded })} onBodyExpandedChange={open => setOriginalChoice(sourceId, open)}
           expandedOriginals={expandedOriginals} onOriginalExpandedChange={setOriginalChoice} {...(locatedMessageKey ? { locatedSourceKey: locatedMessageKey } : {})}
           {...(collaboration ? { compact: true, recordedIdentity: true, nativeCollaboration: collaboration,
             messageDetails: <dl className="conversation-input-details__facts">

@@ -56,7 +56,7 @@ function inputMark(item: AgentTimelineItem, confirmed: boolean, sending = false)
 /** Bound work to the preview; the original reader retains the complete content. */
 export const conversationSubmissionPreview = (text: string, limit = 160) => text.slice(0, limit).replace(/\s+/gu, ' ').trim()
 
-export type ConversationReceiptOriginals = { content: ReactNode; locatedKey?: string | undefined }
+export type ConversationReceiptOriginals = { content: ReactNode; locatedKey?: string | undefined; contentDiffers?: true }
 
 function SubmissionRecordDetails({ item, clock, originals }: { item: AgentTimelineItem; clock: string; originals?: ConversationReceiptOriginals | undefined }) {
   const origin = describeConversationInputSource({ kind: 'captured', submissionId: item.id,
@@ -78,10 +78,14 @@ export function ConversationPrimaryReceipt({ record, nativeAccepted, active, ren
   const state = conversationSendReceiptPresentation(record, { nativeAccepted, nativeReadable: true,
     showReceipts: platform.conversationShowSendReceipts, confirmedReceipt: platform.conversationConfirmedSendReceipt })
   const clock = renderClock(item.createdAt)
+  const mark = inputMark(item, state.confirmed, active && state.show && state.pending)
+  const differenceHint = '原生记录与发送内容有差异'
   return <div className="conversation-submissions"><div className="conversation-submission">
     <div className="conversation-send-receipt" data-receipt-tail data-receipt-confirmed={state.confirmed} data-receipt-active={active && state.show}>
-      <ConversationLinkedReceipt mark={inputMark(item, state.confirmed, active && state.show && state.pending)} clock={clock}
-        hide={state.hidden} reveal={false} revealRecord={originals?.locatedKey} recordDetails={<SubmissionRecordDetails item={item} clock={clock} originals={originals} />} />
+      <ConversationLinkedReceipt mark={originals?.contentDiffers ? { ...mark, brief: mark.brief && mark.failed ? mark.brief : '内容有差异',
+        hint: [mark.hint, differenceHint].filter(Boolean).join(' · ') } : mark} clock={clock}
+        hide={state.hidden && !originals?.contentDiffers} reveal={false} revealRecord={originals?.locatedKey} attachRecordToOwner={originals?.contentDiffers === true}
+        recordDetails={<SubmissionRecordDetails item={item} clock={clock} originals={originals} />} />
     </div>
   </div></div>
 }

@@ -73,6 +73,8 @@ export type ConversationMessageProps = {
   continuation?: boolean
   /** An already-open original disclosure owns the full body, including long human input. */
   expandedContent?: boolean
+  /** The original record disclosure supplies the heading and actions. */
+  bodyOnly?: boolean
   /** The owning reading position retains explicit expansion by original source. */
   bodyExpanded?: boolean
   onBodyExpandedChange?(open: boolean): void
@@ -232,7 +234,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, receiptOriginals, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyOnly = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, receiptOriginals, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, adoptedImageRecords, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
@@ -593,6 +595,8 @@ export function ConversationMessage({
     </>,
     renderBody
   }
+
+  if (bodyOnly) return <ContentCopyIntentContext.Provider value={messageCopy.cancelPreparation}>{renderBody()}</ContentCopyIntentContext.Provider>
 
   return (
     <ContentCopyIntentContext.Provider value={messageCopy.cancelPreparation}><ConversationMessageSurface

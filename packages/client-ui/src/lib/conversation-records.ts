@@ -25,7 +25,7 @@ export function conversationAutomaticTrigger(trigger: AmuxTriggerKind | undefine
 // two records, proves a notification, grants a mail read, or identifies an author.
 function nativeReferenceEvidence(record: AgentConversationRecord) {
   if (record.original.kind !== 'native' || record.author?.kind !== 'unknown' || record.role !== 'message' ||
-    record.original.item.kind !== 'user-message' || record.original.item.conversation?.adoptedInput ||
+    record.original.item.kind !== 'user-message' || record.original.item.conversation?.adoptedInput || record.original.item.conversation?.inputContentDifference ||
     record.records?.some(source => source.original.kind === 'captured') || record.original.item.collaboration ||
     record.original.item.questionRequest || record.original.item.questionAnswers?.length || record.original.item.contentParts.length !== 1 ||
     record.contentParts.length !== 1) return
