@@ -22,7 +22,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   }
   const deriveLook = selector => read(`(()=>{
     const menu = document.querySelector(${JSON.stringify(selector)})
-    const heading = menu?.querySelector('.derive-panel__heading'), columns = menu?.querySelector('.derive-panel__columns')
+    const heading = menu?.querySelector('.tab-context-menu__heading'), columns = menu?.querySelector('.derive-panel__columns')
     const row = columns?.querySelector('[data-derive-previewing] > .tab-context-menu__item')
     if (!heading || !row) return null
     const style = getComputedStyle(row), title = getComputedStyle(heading)
@@ -147,7 +147,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const hoveredText = await read(`document.querySelector('${preview} .mote-task-prompt__body').textContent`)
   assert.ok(hoveredText.length > 45,'The right column contains the full production instruction')
   result.scenarios.push({ label:'Actual Derive columns and retained hover target', ...wideLayout })
-  await move(`${menu} .derive-panel__heading`)
+  await move(`${menu} .tab-context-menu__heading`)
   await until('preview closes when the pointer leaves the rows and reading pane',()=>read(`!document.querySelector('${menu} .derive-panel__preview')`))
   await move(analyze)
   await until('pointer restores the selected instruction',()=>previewLayout())
@@ -172,6 +172,16 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await close()
   await openAgentMenu(selected)
   assert.equal(await read(`Boolean(document.querySelector('${agentMenu} .derive-panel__preview'))`),false,'A pointer-opened Agent menu starts without a preview')
+  const groups = await read(`Array.from(document.querySelectorAll('${agentMenu} .tab-context-menu__heading'), heading => ({
+    label: heading.textContent, icon: heading.querySelector('svg').dataset.semanticIcon,
+    close: Array.from(heading.parentElement.querySelectorAll('[role="menuitem"]')).at(-1)?.textContent?.trim() === 'Close workface…'
+  }))`)
+  assert.deepEqual(groups, [
+    { label:'Derive', icon:'object.derived-actions', close:false },
+    { label:'Session', icon:'object.session', close:false },
+    { label:'Workface', icon:'object.workface', close:true },
+  ])
+  result.scenarios.push({label:'Focus Agent menu groups actions by their original target', groups})
   await frame('dark-derive-agent-idle-1440.png','Agent context menu at rest, with Derive details collapsed','agent-menu')
   const agentIdle = await menuWidth(agentMenu)
   const fork = `${agentMenu} [data-current-fork-action]`
@@ -182,7 +192,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await until('the original unavailable reason is in the right pane',()=>read(`document.querySelector('${agentMenu} .derive-panel__preview')?.textContent.includes(${JSON.stringify(forkReason)})`))
   assert.deepEqual(await menuWidth(agentMenu),agentIdle,'Opening the right pane keeps the Agent menu in place')
   await frame('dark-derive-fork-unavailable-1440.png','The unavailable Fork has one compact row and its official reason in the reading pane','agent-menu',true)
-  await move(`${agentMenu} .derive-panel__heading`)
+  await move(`${agentMenu} .tab-context-menu__heading`)
   await until('the Agent preview closes when the pointer leaves Derive',()=>read(`!document.querySelector('${agentMenu} .derive-panel__preview')`))
   await move(`${agentMenu} .derive-panel__action-row:first-child [data-derive-trigger]`)
   await until('the original enabled Agent action is previewed',()=>read(`Boolean(document.querySelector('${agentMenu} [data-derive-preview="take-over"]'))`))
@@ -191,6 +201,14 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const agentDerive = await deriveLook(agentMenu)
   assert.deepEqual(agentDerive,projectDerive,'Both Focus menus use the same measured title, width, columns and active row')
   result.scenarios.push({label:'Matched Focus Agent and project Derive geometry',agentDerive,projectDerive})
+  await read(`document.querySelector('${agentMenu} [data-derived-customize]').focus()`)
+  const keyboardItems = []
+  for (const label of ['Restart Session…', 'Stop Agent', 'Split Left']) {
+    await key('ArrowDown')
+    await until(`menu keyboard reaches ${label}`,()=>read(`(document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent).trim() === ${JSON.stringify(label)}`))
+    keyboardItems.push(label)
+  }
+  result.scenarios.push({label:'Native keyboard crosses static group headings', keyboardItems})
   await closeAgentMenu()
   win.setContentSize(420,900);await read("window.appearanceProof.theme('light')");await settle()
   await click(selected)

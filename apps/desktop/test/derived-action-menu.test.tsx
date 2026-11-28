@@ -28,7 +28,7 @@ it('lists visible official actions, then the user actions in saved order, and ke
   useAppStore.setState({ config: { ...useAppStore.getState().config!, agentDerivedActions: { actions: [review, groupReview, retry], hidden: ['pass-on-experience'] } } })
   const onDerived = vi.fn(), onCustomize = vi.fn()
   const root = await mount({ onDerived, onCustomize })
-  const heading = root.querySelector('.derive-panel__heading')!
+  const heading = root.querySelector('.tab-context-menu__heading')!
   expect(heading.textContent).toBe('Derive')
   expect(heading.firstElementChild?.textContent).toBe('Derive')
   expect(heading.firstElementChild?.nextElementSibling?.getAttribute('data-semantic-icon')).toBe('object.derived-actions')

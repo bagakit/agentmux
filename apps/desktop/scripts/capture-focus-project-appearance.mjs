@@ -179,6 +179,15 @@ try {
     catch (error) { if (error.code === 'ENOENT') return [relative(root, path), null]; throw error }
   })))
   receipt.affectedInputs = [...productInputs, ...captureInputs]
+  if (compactDiscussion) receipt.affectedInputs.push(
+    'apps/desktop/src/renderer/src/components/AgentMenuContent.tsx',
+    'apps/desktop/src/renderer/src/components/FocusContextMenu.tsx',
+    'apps/desktop/src/renderer/src/components/WorkbenchMenuHeading.tsx',
+    'apps/desktop/src/renderer/src/components/DerivePanel.tsx',
+    'apps/desktop/src/renderer/src/styles/derive-panel.css',
+    'packages/client-ui/src/theme/icon-authored.ts',
+    'packages/client-ui/src/theme/icon-catalog.ts',
+  )
   if (takeoverRecipients) receipt.affectedInputs.push(
     'apps/desktop/src/renderer/src/components/AgentOperationFeedback.tsx',
     'apps/desktop/src/renderer/src/components/FocusContextRow.tsx',

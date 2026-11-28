@@ -13,14 +13,14 @@ function item(root: ParentNode, label: string) {
   expect(found, `Actual ${label} menu item`).toBeDefined()
   return found!
 }
-async function mount(entries: RegionMenuEntry[]) {
+async function mount(entries: RegionMenuEntry[], closeWorkface?: () => void) {
   await dom.render(<Menu.Root open><Menu.Trigger>Actions</Menu.Trigger><Menu.Content data-product-menu="">
     <WorkbenchMenuScope.Provider value={Menu}><AgentMenuContent name="Original Agent" executorLabel="Executor" sessionId="canonical-agent"
       executionHost={{ id: 'execution-host', label: 'Build machine', kind: 'ssh', configured: true, cwd: '/original' }}
       links={entries.some(entry => entry.kind === 'action') ? <RegionCopyLinkRow entries={entries} Item={Menu.Item} Group={Menu.Group} Label={Menu.Label} labelPresentation="tooltip" /> : null}
-      onTakeOver={() => {}} onHistory={() => {}} onRestart={entries.find(entry => entry.kind === 'restart')?.onSelect}
+      onTakeOver={() => {}} onHistory={() => {}} onRestart={entries.find(entry => entry.kind === 'restart')?.onSelect} onCloseWorkface={closeWorkface}
       extensions={{
-        workspace: entries.some(entry => ['layout', 'promote'].includes(entry.kind)) ? entries.filter(entry => ['layout', 'promote'].includes(entry.kind)).map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index} Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label} />) : null,
+        workface: entries.some(entry => ['layout', 'promote'].includes(entry.kind)) ? entries.filter(entry => ['layout', 'promote'].includes(entry.kind)).map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index} Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label} />) : null,
         connections: entries.some(entry => entry.kind === 'connector-group') ? entries.filter(entry => entry.kind === 'connector-group').map((entry, index) => <RegionMenuEntryView key={index} entry={entry} index={index} nested Item={Menu.Item} Separator={Menu.Separator} Group={Menu.Group} Label={Menu.Label} Sub={Menu.Sub} SubTrigger={Menu.SubTrigger} SubContent={Menu.SubContent} Portal={Menu.Portal} />) : null
       }} />
     </WorkbenchMenuScope.Provider>
@@ -28,18 +28,36 @@ async function mount(entries: RegionMenuEntry[]) {
   return document.querySelector<HTMLElement>('[data-product-menu]')!
 }
 it('groups typed actions without implementation separators and exposes layout commands directly', async () => {
-  const split = vi.fn(), promote = vi.fn(), restart = vi.fn()
+  const split = vi.fn(), promote = vi.fn(), restart = vi.fn(), close = vi.fn()
   const root = await mount([
     { kind: 'layout', entries: [{ kind: 'split', direction: 'right', label: 'Split Right', onSelect: split }] },
     { kind: 'separator' }, { kind: 'separator' }, { kind: 'promote', onSelect: promote },
     { kind: 'restart', onSelect: restart }
+  ], close)
+  expect([...root.querySelectorAll('[role="menuitem"]')].map(node => (node.getAttribute('aria-label') ?? node.textContent)?.trim())).toEqual(['Conversation history', 'Session details', 'Take over', 'Restart Session…', 'Split Right', 'Move to New Tab', 'Close workface…'])
+  const groups = Array.from(root.querySelectorAll('.tab-context-menu__heading'))
+  expect(groups.map(node => [node.textContent, node.querySelector('[aria-hidden="true"]')?.getAttribute('data-semantic-icon')])).toEqual([
+    ['Derive', 'object.derived-actions'], ['Session', 'object.session'], ['Workface', 'object.workface']
   ])
-  expect([...root.querySelectorAll('[role="menuitem"]')].map(node => (node.getAttribute('aria-label') ?? node.textContent)?.trim())).toEqual(['Conversation history', 'Session details', 'Take over', 'Restart Session…', 'Split Right', 'Move to New Tab'])
-  // Conversation · Derived actions · Session lifecycle · Workspace: one separator between each, none doubled.
-  expect(root.querySelectorAll('[role="separator"]')).toHaveLength(3)
+  expect(groups.some(node => node.matches('[tabindex], [role="menuitem"], button'))).toBe(false)
+  expect(root.querySelectorAll('[role="separator"]')).toHaveLength(0)
   expect(item(root, 'Split Right').getAttribute('aria-haspopup')).toBeNull()
   await act(async () => item(root, 'Split Right').click())
   expect(split).toHaveBeenCalledOnce(); expect(promote).not.toHaveBeenCalled(); expect(restart).not.toHaveBeenCalled()
+  const workface = root.querySelector('[role="group"][aria-label="Workface"]')!
+  const closeItem = item(workface, 'Close workface…')
+  await act(async () => closeItem.click())
+  expect(close).toHaveBeenCalledOnce(); expect(restart).not.toHaveBeenCalled()
+})
+
+it('offers a close-only Workface group without an empty Session group', async () => {
+  const close = vi.fn()
+  const root = await mount([], close)
+  expect(root.querySelector('[role="group"][aria-label="Session lifecycle"]')).toBeNull()
+  const workface = root.querySelector('[role="group"][aria-label="Workface"]')!
+  expect(workface.querySelector('.tab-context-menu__heading')?.textContent).toBe('Workface')
+  await act(async () => item(workface, 'Close workface…').click())
+  expect(close).toHaveBeenCalledOnce()
 })
 it('keeps compact exact link actions and connector recovery issues directly in the root', async () => {
   const agent = vi.fn(async () => {}), region = vi.fn(async () => {}), connect = vi.fn()

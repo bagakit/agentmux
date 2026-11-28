@@ -792,7 +792,9 @@ async function sourceViewCloseJourney(entry: string) {
     }
     await act(async () => card!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
     await vi.waitFor(() => expect([...document.querySelectorAll('[role="menuitem"]')].some(item => item.textContent === 'Close workface…')).toBe(true))
-    await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Close workface…')!.click())
+    const closeItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Close workface…')!
+    expect(closeItem.closest('[role="group"]')?.getAttribute('aria-label')).toBe('Workface')
+    await act(async () => closeItem.click())
   }
   if (entry === 'focus-location-cancel') {
     try {

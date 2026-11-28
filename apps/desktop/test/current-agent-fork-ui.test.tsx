@@ -278,7 +278,7 @@ it('the real Region More review discloses the exact frozen instruction and keeps
   expect(more).toBeTruthy()
   await act(async () => more.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })))
   const group = document.querySelector('[role="group"][aria-label="Derived actions"]')!
-  const heading = group.querySelector('.derive-panel__heading')
+  const heading = group.querySelector('.tab-context-menu__heading')
   expect(heading?.textContent).toBe('Derive')
   expect(heading?.querySelector('svg[data-semantic-icon="object.derived-actions"][aria-hidden="true"]')).toBeTruthy()
   expect(heading?.matches('[role="menuitem"], [tabindex]')).toBe(false)

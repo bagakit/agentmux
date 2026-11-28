@@ -92,7 +92,7 @@ it('opens a project preview on demand and returns to the same action without del
   const menu = document.querySelector<HTMLElement>('[data-focus-project-preferences]')!
   const action = menu.querySelector<HTMLButtonElement>('[data-mote-task-action-id="analyze"]')!
   const preview = () => menu.querySelector<HTMLElement>('[data-derive-preview-focus]')
-  const heading = menu.querySelector('.derive-panel__heading')
+  const heading = menu.querySelector('.tab-context-menu__heading')
   const recipient = heading?.nextElementSibling
   expect(heading?.textContent).toBe('Derive')
   expect(heading?.querySelector('svg[data-semantic-icon="object.derived-actions"][aria-hidden="true"]')).toBeTruthy()
