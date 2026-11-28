@@ -367,12 +367,14 @@ it('the actual Mote workface refuses a genuine rollover decision owned by anothe
   const { f, reference } = await originalAutomatic()
   // Another original Host fixture makes the foreign decision; no edited/fabricated due DTO.
   const other = await createMoteConversationStartFixture({ providerId: 'claude' }); closes.push(other.close)
-  await other.start('foreign-main', 'Foreign original human Query'); await other.setup('foreign-main')
+  await other.start('foreign-main', 'Foreign original human Query')
+  const started = await other.settledSetup('foreign-main')
+  expect(agentPromptSubmissionOutcome(started.deferredInput?.record), started.issue ?? '').toBe('terminal-confirmed')
   const idle = await other.qualifyMainIdle(1), operationId = 'foreign_next_query', prompt = 'Foreign next Query'
   const due = await other.rpc.call('space.mote.dialogue.input.submit', { target: other.target, expectedRoleRevision: idle.snapshot.roleRevision!,
     input: { agentSessionId: idle.snapshot.current!.sessionId, operationId, prompt, expectedRun: idle.session!.run,
       admissionIntent: { kind: 'manual-actor' }, execution: 'immediate' } })
-  expect(due.disposition).toBe('rollover-required')
+  expect(due.disposition, due.rollover?.issue ?? '').toBe('rollover-required')
   // Keep this case focused on the workface router; do not auto-open the first Mote's own queued input.
   useAppStore.setState({ agentSteerQueues: {} })
   const view = await mounted(<MoteWorkface workspaceId={f.scope.workspace.id} topicId={f.scope.topic.id} floating reference={reference} visible recoverOnOpen={false}>
