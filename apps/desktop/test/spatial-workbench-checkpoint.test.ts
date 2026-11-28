@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
-import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { hydratePersistedTab } from '../src/renderer/src/lib/workbench-persistence'
+import { desktopSpatialGraph, desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { providerCatalogReader } from './helpers/startup-observation-api-fixture'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
@@ -207,7 +208,7 @@ async function navigationWorkface(count: number, withSource = false) {
   expect(client.current!.graph.regions).toHaveLength(count + 2)
   workbenchSelectionCatalog(store.getState())
   vi.mocked(api.spatial.commit).mockClear()
-  return { files, remote, display }
+  return { files, remote, display, client }
 }
 
 it.each([1, 256].flatMap(count => [false, true].map(withSource => ({ count, withSource }))))(
@@ -341,6 +342,78 @@ it.each([false, true])('saves the latest selection while a prior one is in fligh
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
 
+it.each(['layout', 'name', 'later selection', 'conflict'] as const)(
+  'reconciles changes observed between the Core write and its reply (%s)', async change => {
+    const observed: number[] = []
+    vi.mocked(api.spatial.onChange).mockImplementationOnce(listener => owner.subscribe(state => {
+      observed.push(state.revision)
+      listener(state)
+    }))
+    const { client } = await navigationWorkface(1)
+    const live = store.getState(), entered = deferred(), release = deferred()
+    const before = client.current!
+    vi.mocked(api.spatial.read).mockClear()
+    vi.mocked(api.spatial.commit).mockImplementationOnce(async input => {
+      const receipt = await owner.commit(input)
+      entered.resolve()
+      await release.promise
+      return receipt
+    })
+    live.activateTab(workspaceId, 'group', 'second', 'local')
+    await entered.promise
+    const first = (await owner.readForLayout())!
+    try {
+      expect(first.revision).toBe(before.revision + 1)
+      expect(first.graph.layouts[workspaceId]!.groups[0]!.activeTabId).toBe('second')
+      const graph = structuredClone(first.graph)
+      const group = graph.layouts[workspaceId]!.groups[0]!
+      group.tabOrder.reverse()
+      if (change === 'conflict') {
+        group.activeTabId = 'file-0'
+        group.recentTabIds.push('file-0')
+      }
+      const remote = await owner.commit({ expectedRevision: first.revision, graph })
+      expect(observed).toContain(remote.revision)
+      const notify = vi.mocked(api.spatial.onChange).mock.calls.at(-1)![0]
+      if (change === 'name') {
+        const result = await owner.mutateDisplayLabel({ operationId: 'external-title', target: { kind: 'tab', id: 'second' },
+          value: 'External label', expectedNameRevision: 0, source: 'manual' }, {
+          actor: { kind: 'user', id: 'fixture-user', verified: true }, source: 'cli',
+          entryPoint: 'tab-label', transport: 'unix', location: { tabId: 'second' }
+        })
+        expect(result.applied).toBe(true)
+        expect(observed).toContain(result.state.revision)
+        expect(store.getState().nameAcknowledgementRevision).toBe(result.state.revision)
+        const named = store.getState().tabs
+        expect(named.second!.name).toBe('External label')
+        notify(result.state)
+        expect(store.getState().tabs === named).toBe(true)
+      }
+      notify(remote)
+      notify(first)
+      if (change === 'later selection' || change === 'conflict') store.getState().activateTab(workspaceId, 'group', 'original-tab', 'local')
+      expect(client.pendingChanges).toBe(true)
+    } finally { release.resolve() }
+    // No refresh or checkpoint may be needed to converge after the real reply.
+    await vi.waitFor(() => expect(client.pendingChanges).toBe(false))
+    const reopened = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!
+    const actual = store.getState()
+    expect(actual.layouts[workspaceId]!.groups[0]).toMatchObject({
+      activeTabId: change === 'later selection' ? 'original-tab' : change === 'conflict' ? 'file-0' : 'second',
+      tabOrder: ['file-0', 'second', 'original-tab'] })
+    expect(client.conflicts.map(conflict => conflict.key)).toEqual(change === 'conflict' ? ['layout:' + workspaceId + ':group:selection'] : [])
+    expect(actual.layouts[workspaceId]).toEqual(reopened.graph.layouts[workspaceId])
+    expect(client.current!.revision).toBe(reopened.revision)
+    expect(client.current!.graph).toEqual(reopened.graph)
+    expect((await vi.mocked(api.spatial.commit).mock.results[0]!.value).graph).toEqual(first.graph)
+    if (change === 'name') expect(actual.tabs.second!.name).toBe('External label')
+    expect(actual.tabs['original-tab']!.regions['original-tab-region']).toBe(live.tabs['original-tab']!.regions['original-tab-region'])
+    expect(actual.agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
+    expect(api.spatial.commit).toHaveBeenCalledTimes(change === 'later selection' ? 2 : 1)
+    expect(api.spatial.read).not.toHaveBeenCalled()
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
 it('preserves confirmed labels and the original Region on the first selection after reopening', async () => {
   await navigationWorkface(1)
   disposers.pop()!()
@@ -372,6 +445,46 @@ it('preserves confirmed labels and the original Region on the first selection af
   expect((await owner.readForLayout())!.graph).toEqual(sent)
   expect((await owner.queryNameChanges({ target })).records).toEqual([name.record])
   expect(store.getState().tabs['original-tab']).toBe(live.tabs['original-tab'])
+  expect(api.sessions.stop).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('keeps a cold retry unconfirmed when the observed document disappears (edit=%s)', async edit => {
+  const tabs = { 'original-tab': agentTab('original-tab'), second: agentTab('second') }
+  const layouts = { [workspaceId]: createWorkspaceLayout('group', Object.keys(tabs)) }
+  store.setState({ tabs, layouts, restoredWorkbench: { tabs, layouts } })
+  const baseline = await owner.commit({ expectedRevision: 1, graph: desktopSpatialGraph(store.getState(), []) })
+  vi.mocked(api.spatial.read).mockRejectedValue(new Error('Original read unavailable'))
+  await initialize()
+  expect(store.getState().workbenchSaveWarning).not.toBeNull()
+  if (edit) store.getState().activateTab(workspaceId, 'group', 'second', 'local')
+  // Even an exact match delivered through the subscription is not the Retry read.
+  const current = desktopSpatialGraph(store.getState(), [])
+  const restored = Object.values(desktopWorkbenchFromSpatial(current).tabs).map(hydratePersistedTab)
+  const graph = desktopSpatialGraph({ ...store.getState(), tabs: Object.fromEntries(restored.map(tab => [tab.id, tab])) }, [], current)
+  const observed = await owner.commit({ expectedRevision: baseline.revision, graph })
+  const { currentCoreSpatialGraph } = await import('../src/renderer/src/store')
+  expect(currentCoreSpatialGraph()).toEqual(observed.graph)
+  vi.mocked(api.spatial.commit).mockClear()
+  vi.mocked(api.spatial.read).mockClear().mockImplementation(() => owner.readForLayout())
+  await rename(owner.path, owner.path + '.held')
+  await rename(owner.path + '.previous', owner.path + '.previous.held')
+  try {
+    await store.getState().retryWorkbenchSave()
+    expect(await vi.mocked(api.spatial.read).mock.results[0]!.value).toBeNull()
+    expect(store.getState().workbenchSaveWarning).not.toBeNull()
+    expect(api.spatial.commit).not.toHaveBeenCalled()
+    expect(await owner.readForLayout()).toBeNull()
+    expect(store.getState().agentComposerDrafts[sessionId]).toBe('Keep the original unsent text')
+  } finally {
+    await rename(owner.path + '.held', owner.path)
+    await rename(owner.path + '.previous.held', owner.path + '.previous')
+  }
+  await store.getState().retryWorkbenchSave()
+  expect(store.getState().workbenchSaveWarning).toBeNull()
+  const saved = (await new AgentMuxSpatialStateStore(owner.path).readForLayout())!
+  expect(saved.graph.layouts[workspaceId]!.groups[0]!.activeTabId).toBe(edit ? 'second' : 'original-tab')
+  expect(saved.graph.regions).toEqual(observed.graph.regions)
+  expect(currentCoreSpatialGraph()).toEqual(saved.graph)
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
 
