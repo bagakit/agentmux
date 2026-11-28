@@ -149,19 +149,51 @@ it('rejects a watcher result after the original resource moved away and back whi
   expect(f.current().revision).toBe(noteHistoryRevision(body()))
 })
 
-it('reconciles a written original history event before merging a later observed file and never issues another write', async () => {
+it.each([
+  { scenario: 'later edit', reads: 2 },
+  { scenario: 'older observation', reads: 2 },
+  { scenario: 'clean draft', reads: 2 },
+  { scenario: 'already current', reads: 1 },
+  { scenario: 'newer observation', reads: 1 },
+  { scenario: 'source changed', reads: 1 },
+  { scenario: 'unrelated documents', reads: 2 }
+])('reconciles a written original history event without repeating the write or applying stale bytes ($scenario)', async ({ scenario, reads }) => {
   const f = fixture(), proposed = body('Human first'), later = body('Human first', 'Later agent')
   f.edit(proposed)
   const write = vi.spyOn(api.files, 'write').mockImplementation(async () => ({ status: 'unknown', code: 'LOST', message: 'Original result unknown' }))
   await f.save(); const operation = f.current().noteEditing!.attempt!
-  f.edit(body('Human later')); f.setDisk(later)
-  vi.mocked(api.files.historyPublic).mockImplementation(async () => ({ resource: f.resource, result: { status: 'read', noteId: operation.noteId, resource: operation.resource, batches: [], hasMore: false,
-    entries: [{ eventId: operation.operationId, sequence: 1, batchId: 'human-batch', noteId: operation.noteId, resource: operation.resource, originalResource: operation.resource,
-      status: 'committed', at: _historyFixtureEpoch(0, 0, 1), actor: { kind: 'user', id: 'person' }, parentEventId: null, operation: 'edit', baseRevision: operation.expectedRevision,
-      revision: noteHistoryRevision(proposed), content: proposed, beforeContent: operation.baseContent! }] } }))
-  await f.refresh()
+  if (scenario !== 'clean draft') f.edit(body('Human later'))
+  if (scenario === 'unrelated documents') {
+    const other = Object.fromEntries(Array.from({ length: 500 }, (_, i) => ['other-' + i, { ...f.document(), path: i + '.recall.md' }]))
+    useAppStore.setState(state => ({ documents: { ...state.documents, ...other } }))
+  }
+  f.setDisk(scenario === 'already current' ? proposed : scenario === 'older observation' ? body() : later)
+  const release = useAppStore.subscribe(state => {
+    if (scenario === 'newer observation' && !state.documents[f.key]?.noteEditing?.attempt && !state.documentObservationGenerations[f.key]) {
+      useAppStore.setState({ documentObservationGenerations: { [f.key]: 1 } })
+    }
+  })
+  vi.mocked(api.files.read).mockClear()
+  vi.mocked(api.files.historyPublic).mockImplementation(async () => {
+    if (scenario === 'older observation') f.setDisk(later)
+    if (scenario === 'source changed') {
+      const selection = { workspace: f.workspace, target: { hostId: 'local', expectedRuntimeId: 'changed' },
+        selection: { kind: 'directory' as const, path: f.workspace.path }, registrationStatus: 'unknown' as const }
+      useAppStore.setState(state => ({ sourceFilesInputs: { ...state.sourceFilesInputs, selections: { [f.workspace.id]: selection } } }))
+    }
+    return { resource: f.resource, result: { status: 'read', noteId: operation.noteId, resource: operation.resource, batches: [], hasMore: false,
+      entries: [{ eventId: operation.operationId, sequence: 1, batchId: 'human-batch', noteId: operation.noteId, resource: operation.resource, originalResource: operation.resource,
+        status: 'committed', at: _historyFixtureEpoch(0, 0, 1), actor: { kind: 'user', id: 'person' }, parentEventId: null, operation: 'edit', baseRevision: operation.expectedRevision,
+        revision: noteHistoryRevision(proposed), content: proposed, beforeContent: operation.baseContent! }] } }
+  })
+  try { await f.refresh() } finally { release() }
+  expect(api.files.historyPublic).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api.files.read).mock.calls).toEqual(Array.from({ length: reads }, () => [f.workspace.id, f.path]))
   expect(write).toHaveBeenCalledTimes(1); expect(f.current().noteEditing?.attempt).toBeUndefined()
-  expect(f.current().content).toBe(body('Human later', 'Later agent'))
+  const updated = scenario !== 'already current' && scenario !== 'newer observation' && scenario !== 'source changed'
+  expect(f.current().content).toBe(body(scenario === 'clean draft' ? 'Human first' : 'Human later', updated ? 'Later agent' : 'Original last'))
+  expect(f.current().revision).toBe(noteHistoryRevision(updated ? later : proposed))
+  expect(!!useAppStore.getState().dirtyDocuments[f.key]).toBe(scenario !== 'clean draft')
   expect(f.current().noteEditing?.receipt?.noteHistory).toMatchObject({ eventId: operation.operationId, replayed: true })
 })
 
