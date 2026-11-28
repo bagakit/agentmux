@@ -13,6 +13,12 @@ The original scheduler resumes a known unsubmitted input when the previous turn 
 the original authorization is still current. Repeating the same continuation Start only reads
 the saved state or receipt and preserves pauses. Keep the original operation when delivery is unknown.
 
+As Supervisor, follow **Reconcile existing work** in `amux goal --skill` on the first
+input and each continuation. Check original deliveries even for Tickets with zero
+attempts. Collect, review and arrange rework before adding distinct uncovered work
+within the current criteria. For a result check, verify the named criteria once
+against that delivery and follow **Result handoff** in the same guide.
+
 For a finite task use `goal start --agent-ref JSON --access JSON` with the original
 assigned reference and current Source carrier. An independent association also needs
 its authenticated Coordinator carrier. Start saves the original request before using

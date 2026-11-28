@@ -33,6 +33,23 @@ with `goal collect` and arrange independent review of its delivery hash. If a re
 changes, reuse the Ticket and thread, with a new attempt and report for the corrected evidence.
 Keep a blocker on its original attempt and advance the other ready Tickets.
 
+### Act on the current Ticket
+
+Read back the original plan before using a continuation's recommended `first`
+action and each Ticket's `next` step. Prioritize
+collection, independent review and rework while independent ready work continues.
+
+- `collect` retrieves the exact original reply. For `review`, arrange an independent
+  check of the collected delivery hash. For `inspect-review`, check the original
+  review request and receipt before asking for another review.
+- `rework` keeps the Ticket and thread. Carry forward the findings and verify the correction.
+- `assign` needs an executor or an explicit opening for claims. With `claim`, the
+  Ticket is already open. Verify the saved claimant before dispatch.
+- `dispatch` uses the assigned executor and confirmed predecessor receipts.
+- `reconcile` requires the original owner's evidence. For `observe`, check the current
+  attempt without sending it again. For `wait`, respect the recorded condition and
+  advance unaffected Tickets.
+
 ### Claim an open node
 
 The Supervisor or a person opens a ready node with `goal plan assignment --input FILE`.
@@ -69,8 +86,10 @@ pending nodes. A new loop requires the existing explicit stop and start actions.
 
 ### Create or revise a plan
 
-Keep decomposition and follow-up work within the original Goal when it serves
-that Goal's current criteria. Use `goal plan append` to save the new Tickets there,
+Before appending, name the current criterion, the distinct missing outcome and why
+existing Tickets cannot cover it. Continue an authorized ongoing collection as new
+items arrive. Keep unrelated findings for a separate scope decision. For missing
+evidence, check the original delivery first. Use `goal plan append` to save new Tickets,
 then share their returned links in the conversation. An appended Ticket can
 depend on an already completed Ticket and keeps its original completion.
 Use `goal plan append --help` for the input and receipt. If the work changes
@@ -130,8 +149,9 @@ containing `nodeId`, `delegationOperationId` and `replyMessageId`.
 - Continuous progress freezes the plan revision, actionable nodes and original attempt
   references for each input. Follow that frozen scope after an uncertain input.
   When every relevant Ticket passes and independent work is resolved, the Goal owner
-  reports `in_review`. Report any missing evidence or the exact result ready for the
-  person's acceptance. Appending work updates the current phase and retains prior results.
+  reports `in_review`. Follow **Result handoff** in `goal --skill`. Check missing evidence
+  on the original result before asking for acceptance. Appending work updates the
+  current phase and retains prior results.
   Identify the affected criteria and any remaining way to recover evidence. Only a
   person can finish with irrecoverable unknowns using `goal accept --finish --work-round N --operation-id OP
   --close-with-unknown JSON`, with one criterion ID and reason per unknown result.

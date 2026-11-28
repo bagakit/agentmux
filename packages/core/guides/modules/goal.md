@@ -35,6 +35,8 @@ Keep decomposition and follow-up work within the original Goal. The current Supe
 a person uses `goal plan append` for new Tickets and `goal plan revise` against the current
 plan revision for existing nodes. Preserve prior IDs, attempts and checks. Clarify a material
 change to the Goal criteria before writing the plan. Planning can use a real unconfirmed proposal.
+Append only distinct work a current criterion requires and no Ticket covers. Continue collecting
+new items when the Goal explicitly calls for it. Keep other findings separate for a scope decision.
 
 If the current Supervisor needs a separate planning request, use
 `goal discuss --goal ID --mode plan --operation-id OP`. As Supervisor, publish directly.
@@ -46,9 +48,20 @@ workflows and proof verification with `goal plan verify`.
 ### Reconcile existing work
 
 Before dispatch, handoff or result reporting, match existing work to the original Ticket.
-If work already exists, verify its exact artifact and check on that Ticket. Keep the current
-attempt or use the original Ticket for a first attempt. Preserve unrelated completed work.
-The detailed procedure is in `amux --help --full goal plan`.
+For existing work, keep the current attempt or delegate verification on the original Ticket
+if it has none. Put the exact artifact or commit, original check and result in the request.
+Preserve unrelated completed work.
+Collect outstanding reports, arrange independent review and handle rework first. Keep
+independent ready work moving. See `amux --help --full goal plan` for each next action.
+
+### Result handoff
+
+Read the original Goal after Ticket review. Compare each current criterion with the
+reported checks and evidence. If a report or proof is missing, verify the original
+delivery and record new evidence there. For an unresolved check, name the missing fact,
+responsible party and condition for resuming. Avoid repeated reminders and duplicate Tickets.
+Request acceptance only for a current, verifiable report. Identify any remaining gaps
+and the specific decision they require.
 
 ## Execute and supervise
 
