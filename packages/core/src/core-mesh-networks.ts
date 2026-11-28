@@ -182,15 +182,23 @@ export class CoreMeshNetworks implements MeshNetworkPort {
 
   private async claim(domain: string, gateway: CoreRelayGateway): Promise<() => Promise<void>> {
     if (gateway === this.original) {
+      let named: CoreRelayGateway | undefined
+      if (this.original.configuredDomain() !== domain && this.original.pendingDomain() !== domain) {
+        named = this.domains.get(domain) ?? await this.loadRecord(storageName(domain))
+        if (named) await named.ready()
+      }
+      // The selected directory read can finish after an independent admission writes
+      // its original pending receipt. Check ownership and take the claim together.
       if (!this.original.settingsReadable()) throw new AgentMuxError('The saved original Mesh settings could not be confirmed.', 'MESH_SETTINGS_UNAVAILABLE')
       const unconfirmed = this.original.originalUnconfirmedDomain()
       if (unconfirmed !== undefined && unconfirmed !== domain)
         throw new AgentMuxError('The original Mesh operation still needs confirmation. Select a distinct domain to join alongside it.', 'MESH_DOMAIN_MISMATCH')
-      if (this.original.configuredDomain() !== domain && this.original.pendingDomain() !== domain) {
-        const named = this.domains.get(domain) ?? await this.loadRecord(storageName(domain))
-        if (named) await named.ready()
-        if (named?.hasDomainEvidence()) throw new AgentMuxError('This domain already has an independent settings owner. Select it explicitly.', 'MESH_DOMAIN_MISMATCH')
-      }
+      if ((this.domains.get(domain) ?? named)?.hasDomainEvidence())
+        throw new AgentMuxError('This domain already has an independent settings owner. Select it explicitly.', 'MESH_DOMAIN_MISMATCH')
+    } else if (!gateway.hasDomainEvidence()) {
+      if (!this.original.settingsReadable()) throw new AgentMuxError('The original Mesh settings must be confirmed before assigning a new domain.', 'MESH_SETTINGS_UNAVAILABLE')
+      if (this.original.configuredDomain() === domain || this.original.pendingDomain() === domain)
+        throw new AgentMuxError('This domain already belongs to the original Mesh settings. Read that domain again.', 'MESH_DOMAIN_MISMATCH')
     }
     const pending = this.claims.get(domain)
     if (pending && pending.gateway !== gateway) throw new AgentMuxError('The selected Mesh domain already has a settings operation in progress.', 'MESH_DOMAIN_MISMATCH')
