@@ -17,6 +17,7 @@ import { api } from '../src/renderer/src/lib/api'
 import * as appStore from '../src/renderer/src/store'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { workbenchNavigationCatalog, workbenchSessionCatalog } from '../src/renderer/src/lib/workbench-navigation-catalog'
 import { readFocusAgentPresentation } from '../src/renderer/src/lib/desktop-presentation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -59,6 +60,7 @@ it('records Focus card and Space Tab clicks against the same original workface w
  await dom.render(createElement(App))
  const visibleCard = card('original')!
  expect(visibleCard).toBeTruthy()
+ const project = vi.spyOn(spatial, 'spatialCatalog')
  let focusPublications = 0
  const unsubscribe = useAppStore.subscribe((state, previous) => {
   if (state.agentFocus !== previous.agentFocus) focusPublications++
@@ -67,6 +69,7 @@ it('records Focus card and Space Tab clicks against the same original workface w
  try {
   await act(async () => visibleCard.click())
   firstClickPublications = focusPublications
+  expect(project).not.toHaveBeenCalled()
   const selectedCard = card('original')!
   expect(selectedCard.getAttribute('aria-pressed')).toBe('true')
   await act(async () => selectedCard.click())
@@ -89,6 +92,65 @@ it('records Focus card and Space Tab clicks against the same original workface w
  expect(record).toMatchObject({ source: 'tab-click', mode: 'terminal',
   target: { ...focus.target, presentationId: 'space' }, terminalMs: null, inputReadyMs: null })
  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
+})
+it.each([1, 256])('reuses the live directory on first Focus card selection with %i unrelated Tabs', count => {
+ let regionReads = 0
+ const unrelated = Array.from({ length: count }, (_, index) => {
+  const tab = createWorkbenchTab(`unrelated-tab-${index}`,
+   { kind: 'agent', phase: 'attached', regionId: `unrelated-region-${index}`, workspaceId: workspace.id, sessionId: 'target' })
+  return { ...tab, get regions() { regionReads++; return tab.regions } }
+ })
+ const tabs = { ...useAppStore.getState().tabs, ...Object.fromEntries(unrelated.map(tab => [tab.id, tab])) }
+ useAppStore.setState({ tabs, layouts: { [workspace.id]: createWorkspaceLayout('original-group', Object.keys(tabs)) } })
+ const state = useAppStore.getState()
+ const structural = workbenchNavigationCatalog(state)
+ const live = workbenchSessionCatalog(state, null)
+ expect(live.regions).toHaveLength(count + 1)
+ expect(live.regions[0]?.runId).toBe(state.sessions[0]!.control.run.runId)
+ expect(structural.regions[0]?.runId).toBeNull()
+ expect(regionReads).toBeGreaterThanOrEqual(count)
+ let directoryReads = 0
+ const countRows = <T,>(rows: T[]) => new Proxy(rows, { get(target, key, receiver) {
+  if (typeof key === 'string' && /^\d+$/.test(key)) directoryReads++
+  return Reflect.get(target, key, receiver)
+ } })
+ live.regions = countRows(live.regions)
+ live.locations = countRows(live.locations)
+ expect([...live.regions, ...live.locations]).toHaveLength(2 * (count + 1))
+ expect(directoryReads).toBe(2 * (count + 1))
+ directoryReads = 0
+ regionReads = 0
+ const project = vi.spyOn(spatial, 'spatialCatalog')
+ expect(state.focusExecutionSession('original', undefined, { placeRunning: true })).toBe(true)
+ expect(regionReads).toBe(0)
+ expect(directoryReads).toBe(0)
+ expect(project).not.toHaveBeenCalled()
+ const selected = useAppStore.getState()
+ expect(selected.workbenchSpaceSelection).toMatchObject({ groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' })
+ expect(selected.sessions).toBe(state.sessions)
+ expect(selected.agentComposerDrafts.original).toBe('Original unsent draft')
+})
+it('checks current Session and placement facts before reusing a Focus card directory', () => {
+ const state = useAppStore.getState()
+ const live = workbenchSessionCatalog(state, null)
+ const row = working('original')
+ const current = { ...row, control: { ...row.control, agentSessionId: 'canonical-original', run: { ...row.control.run, runId: 'current-run' } } }
+ useAppStore.setState({ sessions: [current], reportError: vi.fn() })
+ expect(state.focusExecutionSession('original')).toBe(true)
+ const selected = useAppStore.getState()
+ const next = workbenchSessionCatalog(selected, null)
+ expect(next).not.toBe(live)
+ expect(next.regions[0]).toMatchObject({ agentSessionId: 'canonical-original', runId: 'current-run' })
+ const choice = selected.workbenchSpaceSelection
+ expect(choice?.tabId).toBe('original-tab')
+ useAppStore.setState({ agentFocus: state.agentFocus, layouts: { ...state.layouts,
+  second: createWorkspaceLayout('second-group', ['original-tab']) } })
+ expect(state.focusExecutionSession('original', undefined, { placeRunning: true })).toBe(false)
+ const ambiguous = useAppStore.getState()
+ expect(ambiguous.reportError).toHaveBeenCalled()
+ expect(ambiguous.workbenchSpaceSelection).toBe(choice)
+ expect(ambiguous.tabs).toBe(state.tabs)
+ expect(ambiguous.sessions[0]).toBe(current)
 })
 it('projects only the chosen Tab when Focus already has an exact occurrence', () => {
  const unrelated = Array.from({ length: 40 }, (_, index) => createWorkbenchTab(`unrelated-tab-${index}`,

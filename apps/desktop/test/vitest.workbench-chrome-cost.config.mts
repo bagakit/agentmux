@@ -68,7 +68,7 @@ export default defineConfig({
         }
       }
       if (id.endsWith('/App.tsx')) {
-        const catalog = 'const catalog = spatialCatalog(useAppStore.getState(), surveyTopics ?? [])'
+        const catalog = 'const catalog = workbenchSessionCatalog(useAppStore.getState(), surveyTopics)'
         assert.equal(original.split(catalog).length, 2, 'Observe the actual App directory projection')
         original = original.replace(catalog, catalog + '\n      globalThis.__agentmuxSpatialDirectory?.(catalog)')
         const code = Object.entries(surfaceEntries).reduce((current, [surface, module]) => {
