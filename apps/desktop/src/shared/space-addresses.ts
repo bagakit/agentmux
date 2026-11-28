@@ -1,6 +1,6 @@
 import { folderSpaceFacts } from '@agentmux/core/space-folder'
 import type { AgentMuxSpaceFact, AgentMuxZoneFact, AgentMuxSpaceDestination, AgentMuxSpaceMutationReport, AgentMuxSpaceBindingFact, AgentMuxSpaceAddress, AgentMuxSpatialIssue, TopicCategory } from '@agentmux/core/control'
-import type { AgentMuxAgentForkSource } from '@agentmux/core'
+import type { AgentMuxAgentForkSource, AgentMuxRunRef } from '@agentmux/core'
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceRecord } from './contracts'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID, scratchTopicPhysicalPath, directoryIdentity, homeZoneId } from '@agentmux/host/mote-model'
 import { categorySpaceFact, isKnowledgeTopic, knownTopicContentSpaceId, UNCLASSIFIED_TOPIC_CATEGORY_ID } from '@agentmux/host/topic-categories'
@@ -105,6 +105,8 @@ export type SpatialRequestBinding = {
     | { mode: 'start-new'; executorId: string; historySource?: never })
   /** An explicit message recipient reference, never a payload or delivery receipt. */
   recoveryRecipient?: { hostId: string; agentSessionId: string; topicId: string; tabId: string; regionId: string }
+  /** Only a failed handoff before queue admission can grant another first send. */
+  recoveryInput?: { phase: 'unsent' } | { phase: 'reserved'; expectedRun: AgentMuxRunRef }
   /** Exact source of this admitted fork, including before a new Session can be observed. */
   forkSource?: AgentMuxAgentForkSource
   from?: AgentMuxSpaceAddress

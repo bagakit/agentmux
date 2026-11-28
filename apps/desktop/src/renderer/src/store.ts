@@ -1261,7 +1261,7 @@ function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentI
 }
 
 /** Projection conflicts are observations, never a new writer or a replacement receipt. */
-function consumeInputReceipt(sessionId: string, receipt: AgentInputSubmissionReceipt): void {
+export function consumeInputReceipt(sessionId: string, receipt: AgentInputSubmissionReceipt): void {
   let failure: unknown
   publishRuntimeObservation(state => {
     try { return projectInputReceipt(state, sessionId, receipt) }
@@ -6292,9 +6292,10 @@ function reconcileRetainedQuestionReplies(sessionIds: Iterable<string> = useAppS
   }
 }
 /** Admit only the chosen recipient's correlation to the existing intent owner before queue input. */
-export async function retainRecoveryMessageIntent(binding: SpatialRequestBinding): Promise<AgentMuxSpatialSave | null> {
+export async function retainRecoveryMessageIntent(binding: SpatialRequestBinding, previous?: SpatialRequestBinding): Promise<AgentMuxSpatialSave | null> {
   if (binding.operation !== 'agent.message' || binding.createAgent || !binding.recoveryRecipient || !binding.recovery) throw new Error('An exact recovery message reference is required.')
-  if (useAppStore.getState().spatialRequests[binding.requestId]) return null
+  if (useAppStore.getState().spatialRequests[binding.requestId] !== previous ||
+    previous && previous.recoveryInput?.phase !== 'unsent') return null
   useAppStore.setState(state => ({ spatialRequests: { ...state.spatialRequests, [binding.requestId]: binding } }))
   return await saveWorkbenchSelection(false)
 }
