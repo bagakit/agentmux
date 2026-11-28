@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
 import { agentMuxCliModuleCatalog, agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
+import { agentMuxPmoPlaybook } from '../src/agentmux-pmo-playbook.js'
 import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { connectAgentMuxRpc, type AgentMuxRpcClient } from '../src/public-rpc-client.js'
@@ -98,6 +99,28 @@ it('name discovery owns early task guidance and points to the actual existing de
   expect(parsed.params).toEqual({ agentSessionId: ownSid, name: 'Inspect A2A', expectedNameRevision: 3,
     nameSource: 'derived', operationId: 'original-naming-operation' })
   expect(agentMuxCommandHelp('agent.rename')).toContain('--derived')
+})
+
+it('name skill guides high-signal front-loaded anchors and narrow-scope nameSource peer sampling while PMO delegates to the same SSOT', () => {
+  const skill = agentMuxModuleSkill('name')!.replace(/\s+/gu, ' ')
+  expect(skill).toMatch(/front-load.*anchor|first few words/iu)
+  expect(skill).toMatch(/generic verbs/iu)
+  expect(skill).toContain('space inspect --zone ZONE --presentation-status')
+  expect(skill).toContain('--space SPACE --presentation-status')
+  expect(skill).toContain('nameSource')
+  expect(skill).toMatch(/skip.*fallback.*prompt/iu)
+  expect(skill).toMatch(/never scan.*space state/iu)
+  expect(skill).toMatch(/without retrying/iu)
+
+  const pmo = agentMuxPmoPlaybook().document.replace(/\s+/gu, ' ')
+  const heading = pmo.indexOf('## Name the actual working Sessions')
+  const nextHeading = pmo.indexOf('## Observe and adjust the display', heading)
+  expect(heading).toBeGreaterThan(-1)
+  expect(nextHeading).toBeGreaterThan(heading)
+  const namingSection = pmo.slice(heading, nextHeading)
+  expect(namingSection).toContain('amux name --skill')
+  expect(namingSection).toContain('entrusted to this work')
+  expect(namingSection).not.toContain('topic-and-responsibility')
 })
 
 it('current parser and real Unix RPC derive the exact self name at the original durable owner without changing work', async () => {
