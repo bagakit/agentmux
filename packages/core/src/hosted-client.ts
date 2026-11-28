@@ -650,8 +650,11 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
             }
             return
           }
+          const retainedTerminalRunIds = [...attached.values()].flatMap(reading =>
+            reading.target.kind === 'agent-session' ? [] : [reading.run.runId])
           const projectionResponse = await rpc.call('runtime.invoke', { consumerId, fence: fence(),
-            invocation: { method: sessionProjection === 'summary' ? 'listRuns' : 'runtimeProjection', args: [] } }, { signal: observationSignal(controller.signal) })
+            invocation: { method: sessionProjection === 'summary' ? 'listRuns' : 'runtimeProjection',
+              args: [{ retainedTerminalRunIds }] } }, { signal: observationSignal(controller.signal) })
           requireObservation()
           if (sessionProjection === 'summary') {
             const runs = decodeHostedValue(projectionResponse.value) as Awaited<ReturnType<AgentMuxHostedClient['listRuns']>>

@@ -34,6 +34,9 @@ export type AgentMuxRuntimeProjection = {
   subjects: AgentMuxRuntimeSubject[]
 }
 
+/** A membership cut includes current bindings, live Runs and these exact past Terminal Runs. */
+export type AgentMuxRuntimeMembership = { retainedTerminalRunIds: readonly string[] }
+
 export type AgentMuxRuntimeSubjectTarget =
   | { kind: 'terminal-run'; runId: string }
   | { kind: 'agent-session'; agentSessionId: string }

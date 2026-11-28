@@ -316,7 +316,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget } from '../../shared/contracts'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
@@ -4696,7 +4696,7 @@ function startSessionMembershipRead(
         // Preserve the prior cut until that exact reader returns its new receipt.
         for (const warning of useAppStore.getState().runtimeEndpointWarnings ?? []) if (warning.scope === 'observation' &&
           (hostId === undefined || warning.hostId === hostId) &&
-          (warning.step !== RUNTIME_MEMBERSHIP_READ_STEP || !snapshot.observedHostIds?.includes(warning.hostId))
+          (warning.step !== RUNTIME_MEMBERSHIP_READ_STEP && warning.step !== SAVED_TERMINAL_READ_STEP || !snapshot.observedHostIds?.includes(warning.hostId))
           && !snapshot.runtimeEndpointWarnings?.some(current => current.scope === 'observation' && current.hostId === warning.hostId && current.step === warning.step)) {
           snapshot = { ...snapshot, runtimeEndpointWarnings: [...snapshot.runtimeEndpointWarnings ?? [], warning] }
         }

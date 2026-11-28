@@ -92,7 +92,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead, type DesktopStorageRetentionApi } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -946,7 +946,8 @@ export class RuntimeController {
     }
   }
 
-  async snapshot(config: AppConfig, requestedHostId?: string): Promise<RuntimeSnapshot> {
+  async snapshot(config: AppConfig, requestedHostId?: string,
+    readSavedTerminals?: () => Promise<ReadonlyMap<string, readonly string[]>>): Promise<RuntimeSnapshot> {
     const requestedHost = requestedHostId === undefined ? undefined : this.hosts.get(requestedHostId)
     const hosts = requestedHostId === undefined ? [...this.hosts] : requestedHost ? [[requestedHostId, requestedHost] as const] : []
     const cuts = hosts.map(([hostId, host]) => {
@@ -957,6 +958,8 @@ export class RuntimeController {
     const step = RUNTIME_MEMBERSHIP_READ_STEP
     const unobservedWarnings = new Map<string, RuntimeEndpointWarning>()
     const connected = new Set<string>()
+    const savedTerminals = Promise.resolve().then(readSavedTerminals).then(
+      ids => ({ ids } as const), error => ({ error } as const))
     if (requestedHostId !== undefined && !requestedHost) unobservedWarnings.set(requestedHostId,
       observationWarning(requestedHostId, step, new AgentMuxError('The original Runtime Host is no longer configured.', 'UNKNOWN_HOST'), false))
     const results = await Promise.allSettled(cuts.map(async ({ hostId, host: { client, config: hostConfig }, current }) => {
@@ -973,7 +976,8 @@ export class RuntimeController {
       connected.add(hostId)
       if (!current()) throw new Error('Runtime endpoint changed during its observation.')
       const owner = runtimeOwner(client)
-      const projection = await client.runtimeProjection()
+      const saved = await savedTerminals
+      const projection = await client.runtimeProjection({ retainedTerminalRunIds: 'ids' in saved ? saved.ids?.get(hostId) ?? [] : [] })
       return { hostId, client, projection, owner }
     }))
     const projections = results.flatMap((result, index) => {
@@ -1045,6 +1049,11 @@ export class RuntimeController {
       client.runtimeIdentity().ownership === 'unverified' ? [hostId] : []
     ))
     const warnings = [...unobservedWarnings.values()]
+    const saved = await savedTerminals
+    if ('error' in saved) for (const cut of cuts) if (cut.current()) {
+      warnings.push({ ...observationWarning(cut.hostId, SAVED_TERMINAL_READ_STEP, saved.error, connected.has(cut.hostId)),
+        recovery: 'Retry reading the original workbench. Saved Regions and known Runs remain available.' })
+    }
     const unobservedConnections = new Set(warnings.filter(warning => warning.scope !== 'observation').map(warning => warning.hostId))
     const runtimeEndpointWarnings = [...new Map([...this.endpointWarningSnapshot(requestedHostId)
       .filter(warning => warning.scope === 'observation' || !unobservedConnections.has(warning.hostId)), ...warnings]

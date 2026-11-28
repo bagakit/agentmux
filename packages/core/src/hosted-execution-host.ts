@@ -37,7 +37,7 @@ function validBase64(line: string): boolean {
 }
 
 type TerminalPort = Pick<AgentMuxHostedClient, 'prepareTerminal' | 'createPreparedTerminal' | 'attachTerminal' |
-  'writeTerminal' | 'readRunReplay' | 'releaseRunAttachment' | 'removeTerminal' | 'stopTerminal' | 'listRuns' | 'runtimeIdentity' | 'onStatusEvent' | 'onRunEvent' | 'dispose'>
+  'writeTerminal' | 'readRunReplay' | 'releaseRunAttachment' | 'removeTerminal' | 'stopTerminal' | 'runtimeSubject' | 'runtimeIdentity' | 'onStatusEvent' | 'onRunEvent' | 'dispose'>
 
 /** Hosted control calls address the Run by its exact RPC reference. */
 const runRef = (run: AgentMuxRun): { runId: string } => ({ runId: run.runId })
@@ -68,10 +68,11 @@ function notApplied(error: unknown): AgentMuxError {
 /** Wait briefly for the Runtime's own answer that this Run is no longer running; anything else is not proof. */
 async function runEnded(client: TerminalPort, run: AgentMuxRun): Promise<boolean> {
   for (let attempt = 0; attempt < 20; attempt++) {
-    let state: AgentMuxRun['state'] | undefined
-    try { state = (await client.listRuns()).find(value => value.runId === run.runId)?.state } catch { return false }
-    if (state !== undefined && state !== 'running') return true
-    if (state === undefined) return false
+    try {
+      const subject = await client.runtimeSubject({ kind: 'terminal-run', runId: run.runId })
+      if (subject.kind !== 'terminal' || subject.run.runId !== run.runId) return false
+      if (subject.run.state !== 'running') return true
+    } catch { return false }
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   return false

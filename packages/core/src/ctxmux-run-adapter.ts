@@ -147,6 +147,8 @@ export type CtxmuxAdapterStopOperation = {
   runId: string
 }
 
+type RunObservationTargets = { runIds: ReadonlySet<string>; retiredRunIds?: ReadonlySet<string> }
+
 export type CtxmuxAdapterRun = {
   runId: string
   lifecycleOperationId: string | null
@@ -1213,21 +1215,6 @@ export class CtxmuxRunAdapter {
     }
   }
 
-  /**
-   * Protocol 16 thinned `list()` to {@link RunSummary} — id/backend/pid/state/bytes/attachments, no
-   * `spec`. Two consumers here need what the summary dropped: `assertAgentRun` compares
-   * `run.workspacePath` against the Session's (that comparison IS the Run-identity guard), and
-   * `projectRunWith` publishes it. The SDK's own answer is to read the full `RunInfo` with `status`,
-   * so that is what this does.
-   *
-   * `list()` still needs one full RunInfo per summary because the two projection consumers need fields that
-   * protocol 16 removed from RunSummary. Hydration is deliberately bounded: cold-start and reconnect are
-   * allowed to make progress without turning the retained Run count into the number of simultaneous Unix RPCs.
-   *
-   * A Run that ends between the list and its `status` is dropped rather than failed: `list` is already a
-   * best-effort snapshot (the SDK pages it non-atomically), so a Run disappearing mid-walk is a normal
-   * outcome of the walk. Recovery can retain other unreadable IDs for exact observation.
-   */
   /** One bounded source page; no unrelated Run status is hydrated. */
   async listPage(after: string | null, limit: number): Promise<{ runs: CtxmuxAdapterRun[]; nextCursor: string | null }> {
     try {
@@ -1240,20 +1227,48 @@ export class CtxmuxRunAdapter {
     } catch (error) { throw translateCtxmuxError(error) }
   }
 
-  async list(onUnavailable?: (runId: string, error: AgentMuxError) => void): Promise<CtxmuxAdapterRun[]> {
+  private async listRunningRunIds(): Promise<string[]> {
+    const client = this.requireClient() as CtxmuxClient & { listLive?: () => ReturnType<CtxmuxClient['list']> }
+    if (this.runtime?.capabilities['native.list_live'] === 1 && client.listLive) {
+      return (await client.listLive()).map(run => run.id)
+    }
+    // Earlier protocol-25 owners still serve their original Runs. Keep one thin page at a time.
+    const ids: string[] = []
+    let cursor: string | null = null
+    do {
+      const page: Awaited<ReturnType<CtxmuxClient['listPage']>> = await client.listPage(cursor)
+      for (const run of page.runs) if (run.state.type === 'running') ids.push(run.id)
+      cursor = page.nextCursor
+    } while (cursor !== null)
+    return ids
+  }
+
+  /** Discover active subjects and hydrate only exact Status observations. */
+  async list(
+    onUnavailable?: (runId: string, error: AgentMuxError) => void,
+    scope?: { targets: RunObservationTargets | Promise<RunObservationTargets>; includeRunning?: true }
+  ): Promise<CtxmuxAdapterRun[]> {
     try {
-      const summaries = await this.requireClient().list()
-      const runs = await mapWithConcurrency(summaries, RUN_STATUS_CONCURRENCY, async (summary) => {
+      const [discovered, targets] = await Promise.all([
+        !scope ? Promise.resolve().then(async () => (await this.requireClient().list()).map(run => run.id))
+          : scope.includeRunning ? this.listRunningRunIds() : [],
+        scope?.targets
+      ])
+      const ids = new Set(targets?.runIds)
+      for (const runId of discovered) ids.add(runId)
+      const selected = [...ids].filter(runId => !targets?.retiredRunIds?.has(runId))
+      const runs = await mapWithConcurrency(selected, RUN_STATUS_CONCURRENCY, async runId => {
         try {
-          return await this.requireClient().status(summary.id)
+          return await this.requireClient().status(runId)
         } catch (error) {
           const diagnostic = translateCtxmuxError(error)
+          // The directory is paged non-atomically. A disappearing row is omitted; other failures stay explicit.
           if (diagnostic.code === 'CTXMUX_run_not_found') {
-            if (this.attachments.get(summary.id)?.attachment === null) this.attachments.delete(summary.id)
+            if (this.attachments.get(runId)?.attachment === null) this.attachments.delete(runId)
             return null
           }
           if (!onUnavailable) throw diagnostic
-          onUnavailable(summary.id, diagnostic)
+          onUnavailable(runId, diagnostic)
           return null
         }
       })

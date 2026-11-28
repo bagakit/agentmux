@@ -245,6 +245,7 @@ import { defaultAgentMuxControlSocketPath, defaultAgentMuxMessageQueuePath, defa
 import {
   projectAgentMuxRuntimeSubjects,
   type AgentMuxRuntimeProjection,
+  type AgentMuxRuntimeMembership,
   type AgentMuxRuntimeSubject,
   type AgentMuxRuntimeSubjectTarget
 } from './runtime.js'
@@ -1989,6 +1990,10 @@ export class AgentMuxClient {
   }
 
   private listRecoveryRuns(epoch: number, unavailable?: Set<string>): Promise<CtxmuxAdapterRun[]> {
+    const targets = new Set(this.registry.currentRunIds('local'))
+    for (const runId of this.runPids.keys()) if (!this.endedRuns.has(runId)) targets.add(runId)
+    for (const runId of this.stopRequestedRuns) targets.add(runId)
+    for (const runId of this.hookBindings.keys()) targets.add(runId)
     return this.kernel.list((runId, error) => {
       this.assertConnectionEpoch(epoch)
       if (!this.kernel.isConnected()) throw error
@@ -1998,7 +2003,7 @@ export class AgentMuxClient {
       this.publisher.publish({ type: 'agent-error', ...(session && { agentSessionId: session.agentSessionId }),
         code: 'AGENT_RUN_OBSERVATION_UNCONFIRMED', message: `The original Run status is unconfirmed: ${error.message}. Inspect the same Run to retry.`,
         evidence: { source: 'run-process', run: runRef(runId), observedAt: Date.now() } })
-    })
+    }, { targets: { runIds: targets } })
   }
 
   private async open(epoch: number): Promise<void> {
@@ -5425,33 +5430,50 @@ export class AgentMuxClient {
     }
   }
 
-  async listRuns(): Promise<AgentMuxRun[]> {
+  async listRuns(membership?: AgentMuxRuntimeMembership): Promise<AgentMuxRun[]> {
+    if (membership !== undefined) return (await this.runtimeProjection(membership)).subjects.map(subject => subject.run)
     this.requireConnected()
     return await this.withRunSnapshot(null, () => this.kernel.list(), (runs, wasRemoved) => runs.flatMap((run) => {
       const ref = runRef(run.runId)
       if (wasRemoved(run.runId) || this.registry.isRetiredRun(ref)) return []
-      this.runPids.set(run.runId, run.pid)
+      if (run.state.type === 'running') this.runPids.set(run.runId, run.pid)
       return [this.projectRun(run, this.registry.findByRun(ref))]
     }))
   }
 
-  async runtimeProjection(): Promise<AgentMuxRuntimeProjection> {
+  async runtimeProjection(membership?: AgentMuxRuntimeMembership): Promise<AgentMuxRuntimeProjection> {
     this.requireConnected()
+    if (membership !== undefined && (!membership || !Array.isArray(membership.retainedTerminalRunIds) ||
+        membership.retainedTerminalRunIds.some(id => typeof id !== 'string' || !id.length))) {
+      throw new AgentMuxError('Membership requires the original Terminal Run IDs.', 'INVALID_CONTROL_REQUEST')
+    }
     // A cold semantic owner may still be recovering lifecycle/handshake observations.
     // Read original durable bindings without replacing its active registry or adopting Runs.
-    return await this.withRunSnapshot(null, wasRemoved => this.registry.withMetadataSnapshot('local', () => this.kernel.list(),
+    return await this.withRunSnapshot(null, wasRemoved => this.registry.withMetadataSnapshot('local', metadata => {
+      if (membership === undefined) return this.kernel.list()
+      const targets = metadata.then(([stored, retiredRuns, retiredSessions]) => {
+        const sessions = stored.filter(session => session.hostId === 'local')
+        const runIds = new Set([...membership.retainedTerminalRunIds, ...this.registry.currentRunIds('local'),
+          ...sessions.map(session => session.run.runId)])
+        const retiredRunIds = new Set([...retiredRuns, ...retiredSessions.filter(session => session.hostId === 'local').map(session => session.run),
+          ...sessions.flatMap(session => session.retiredRuns)].map(run => run.runId))
+        return { runIds, retiredRunIds }
+      })
+      return this.kernel.list(undefined, { targets, includeRunning: true })
+    },
       (runs, currentSessions, retiredRuns, retiredSessions) => {
         // As in readAgentSessions(), only an actual unconfirmed creation may
         // supplement a missing durable binding; canonical identities take precedence.
+        const currentIds = new Set(currentSessions.map(session => session.agentSessionId))
         const started = this.registry.list().filter(session => session.hostId === 'local' && session.creation?.persistence === 'unconfirmed' &&
-          !currentSessions.some(current => current.agentSessionId === session.agentSessionId))
+          !currentIds.has(session.agentSessionId))
         const sessions = [...currentSessions, ...started].map(session => this.projectSession(session))
         const byRun = new Map(sessions.map(session => [session.run.runId, session]))
         const retired = new Set([...retiredRuns, ...retiredSessions.map(session => session.run),
           ...sessions.flatMap(session => session.retiredRuns)].map(run => run.runId))
         const current = runs.flatMap(run => {
           if (wasRemoved(run.runId) || retired.has(run.runId) || this.registry.isRetiredRun(runRef(run.runId))) return []
-          this.runPids.set(run.runId, run.pid)
+          if (run.state.type === 'running') this.runPids.set(run.runId, run.pid)
           return [this.projectRun(run, byRun.get(run.runId))]
         })
         return { hostId: 'local', subjects: projectAgentMuxRuntimeSubjects('local', current, sessions) }

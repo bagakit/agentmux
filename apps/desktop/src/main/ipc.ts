@@ -325,7 +325,7 @@ import { executeSettingsBrowserControl, forgetBrowserAppLink } from './settings-
 import { prepareBrowserAgentWorkspace } from './browser-agent-workspace.js'
 import { executeBrowserProfileControl, isBrowserProfileControlRequest } from './browser-profile-control.js'
 import { createBrowserProfileNetworkControl } from './browser-profile-network-control.js'
-import { APP_LINK_SCHEME_CHOICES, BROWSER_FIND_MAX_LENGTH, CONFIG_CHANGED_CHANNEL, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, type AppLinkSchemeChoice, type BrowserZoomStep } from '../shared/contracts.js'
+import { APP_LINK_SCHEME_CHOICES, BROWSER_FIND_MAX_LENGTH, CONFIG_CHANGED_CHANNEL, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, type AppLinkSchemeChoice, type BrowserZoomStep } from '../shared/contracts.js'
 import { stepInterfaceZoom, type ZoomCommands } from './zoom-commands.js'
 import { DesktopControlIpcBridge } from './control-ipc-bridge.js'
 import { normalizeExternalUrl } from './external-url.js'
@@ -2067,12 +2067,12 @@ export async function registerIpc(args: {
   handle('sessions:syncRuntimeBindings', syncRuntimeBindings)
   handle('sessions:snapshot', async (hostId?: string) => {
     if (hostId !== undefined && (typeof hostId !== 'string' || !hostId.length)) throw new TypeError('An exact Runtime Host ID is required.')
-    const snapshot = await args.runtime.snapshot(config, hostId)
+    const snapshot = await args.runtime.snapshot(config, hostId, () => spatialState.readTerminalRunIds(hostId))
     const runtimeEndpointWarnings = [...new Map([
       ...args.runtime.endpointWarningSnapshot(hostId).map(warning => [JSON.stringify([warning.hostId, warning.step]), warning] as const),
       // A connection that completed during this read does not make an omitted endpoint a full
       // snapshot. Preserve that cut's unverified membership until the ordinary restored resync.
-      ...(snapshot.runtimeEndpointWarnings ?? []).filter(warning => warning.step === RUNTIME_MEMBERSHIP_READ_STEP ||
+      ...(snapshot.runtimeEndpointWarnings ?? []).filter(warning => warning.step === RUNTIME_MEMBERSHIP_READ_STEP || warning.step === SAVED_TERMINAL_READ_STEP ||
         (warning.scope !== 'observation' && warning.availability !== 'connected'))
         .map(warning => [JSON.stringify([warning.hostId, warning.step]), warning] as const)
     ]).values()]

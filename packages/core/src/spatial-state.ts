@@ -45,6 +45,7 @@ type SpatialRegion = AgentMuxSpatialGraph['regions'][number];
 type SpaceAgentSnapshot = {
   spaces: Map<string, SpatialSpace>; zones: Map<string, SpatialZone>; bindings: Set<string>;
   regions: Map<string, SpatialRegion>; resources: AgentMuxSpatialGraph['resources'];
+  terminalRuns: Map<string, Set<string>>;
   folders: Map<string, ReturnType<typeof folderDirectoryFacts>>; mainAdmission: ReturnType<typeof indexMoteMainAdmissions>;
   stamp: string; index: SpaceAgentIndex; takeovers: Map<string, import('./spatial-agent-open-contract.js').AgentMuxSpatialAgentOpenRecord[]>; takeoverIssue?: string };
 const spatialFileStamp = (file: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
@@ -272,6 +273,13 @@ export class AgentMuxSpatialStateStore {
       return { spaceKind: space?.kind ?? null, member: structuredClone(space?.regions.get(input.regionId) ?? null) };
     });
   }
+  /** Original saved Terminal membership grouped by execution Host. */
+  async readTerminalRunIds(hostId?: string): Promise<ReadonlyMap<string, readonly string[]>> {
+    return await this.readSpatialPoint(({ terminalRuns }) => {
+      if (hostId !== undefined) return new Map([[hostId, [...terminalRuns.get(hostId) ?? []]]]);
+      return new Map([...terminalRuns].map(([owner, runs]) => [owner, [...runs]]));
+    }) ?? new Map();
+  }
   /** Bounded related admission metadata from the same opened-file index; no Session bodies or Native calls. */
   async readTakeoverAdmissions(input: { direction: 'incoming' | 'outgoing'; subject: { runtimeId: string; agentSessionId: string }; after: string; limit: number }) {
     return await this.readAgentMembership((snapshot, stable) => {
@@ -314,6 +322,7 @@ export class AgentMuxSpatialStateStore {
   private async readAgentIndex(file: FileHandle): Promise<SpaceAgentSnapshot> {
     const { graph } = this.decode(await file.readFile('utf8'));
     const index: SpaceAgentIndex = new Map(graph.spaces.map(space => [space.spaceId, { kind: space.kind, agents: new Set<string>(), regions: new Map() }]));
+    const terminalRuns = new Map<string, Set<string>>();
     const spacesByZone = new Map<string, string[]>();
     for (const binding of graph.bindings) {
       const spaces = spacesByZone.get(binding.zoneId) ?? [];
@@ -322,6 +331,11 @@ export class AgentMuxSpatialStateStore {
     const zonesByTab = new Map(graph.tabs.map(tab => [tab.tabId, tab.zoneId]));
     const zones = new Map(graph.zones.map(zone => [zone.zoneId, zone]));
     for (const region of graph.regions) {
+      if (region.kind === 'terminal' && region.execution && region.runId) {
+        const owner = region.execution.hostId, runs = terminalRuns.get(owner) ?? new Set<string>();
+        if (!terminalRuns.has(owner)) terminalRuns.set(owner, runs);
+        runs.add(region.runId);
+      }
       if (region.kind !== 'agent' || !region.association && (!region.agentSessionId || !region.execution)) continue;
       const zone = zonesByTab.get(region.tabId);
       if (zone === null || zone === undefined) continue;
@@ -361,7 +375,7 @@ export class AgentMuxSpatialStateStore {
     for (const folder of owned.folders) folders.set(folderDirectoryResourceKey(folder.resource.id), { folders: [folder], issues: [] });
     for (const issue of owned.issues) folders.set(issue.key, { folders: [], issues: [issue] });
     return { spaces, zones, bindings, mainAdmission: indexMoteMainAdmissions(graph),
-      regions: new Map(graph.regions.map(region => [region.regionId, region])), folders,
+      regions: new Map(graph.regions.map(region => [region.regionId, region])), terminalRuns, folders,
       resources: Object.fromEntries(Object.entries(graph.resources).filter(([key]) =>
         key === TAKEOVER_CANCELLATION_RESOURCE || key.startsWith('zone:'))),
       stamp: spatialFileStamp(await file.stat({ bigint: true })), index, takeovers, ...(takeoverIssue ? { takeoverIssue } : {}) };

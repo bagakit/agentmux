@@ -139,7 +139,9 @@ export class AgentMuxAgentSessionRegistry {
   }
 
   /** Read original metadata alongside a Runtime observation, without adopting or replacing it. */
-  async withMetadataSnapshot<T, R>(hostId: string, read: () => Promise<T>, consume: (
+  async withMetadataSnapshot<T, R>(hostId: string, read: (metadata: Promise<[
+    AgentMuxStoredAgentSession[], readonly AgentMuxRunRef[], readonly AgentMuxRetiredAgentSession[]
+  ]>) => Promise<T>, consume: (
     value: T, sessions: AgentMuxStoredAgentSession[], retiredRuns: readonly AgentMuxRunRef[], retiredSessions: readonly AgentMuxRetiredAgentSession[]
   ) => R): Promise<R> {
     // Record only changes during this read. Object equality cannot distinguish
@@ -147,12 +149,12 @@ export class AgentMuxAgentSessionRegistry {
     const cut: AgentSessionLoadCut = { sessions: new Set(), retirements: new Set(), runs: new Set() }
     this.metadataLoadCuts.add(cut)
     try {
-      const [sessions, retiredRuns, retiredAgentSessions, value] = await Promise.all([
+      const metadata = Promise.all([
         loadAgentSessionMetadata(this.store),
         this.store.loadRetiredRuns(),
-        this.store.loadRetiredAgentSessions(),
-        read()
+        this.store.loadRetiredAgentSessions()
       ])
+      const [[sessions, retiredRuns, retiredAgentSessions], value] = await Promise.all([metadata, read(metadata)])
       const projected = await Promise.all(sessions.filter(session => session.hostId === hostId &&
         !cut.sessions.has(session.agentSessionId) && !this.unconfirmedDurability.has(session.agentSessionId)).map(session => this.readStartedResume(session)))
       const current = projected.filter(session => !cut.sessions.has(session.agentSessionId) && !this.unconfirmedDurability.has(session.agentSessionId))
@@ -174,6 +176,10 @@ export class AgentMuxAgentSessionRegistry {
 
   list(): AgentMuxStoredAgentSession[] {
     return [...this.sessions.values()].map((session) => structuredClone(session))
+  }
+
+  currentRunIds(hostId: string): string[] {
+    return [...this.sessions.values()].flatMap(session => session.hostId === hostId ? [session.run.runId] : [])
   }
 
   /** Existing metadata turns only; Native lifecycle waits do not enter this queue. */
