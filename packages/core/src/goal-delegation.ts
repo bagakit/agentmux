@@ -30,12 +30,42 @@ export { formatGoalDelegationReportMessage, goalDelegationApplication, goalRepor
 export type { GoalDelegationSourceData } from './goal-delegation-source.js'
 
 type GoalPlanTarget = { goalId: string; expectedOwner?: Pick<import('./sharing.js').AmuxGoalAddress, 'runtimeId' | 'namespace'> }
-export type GoalActivePlanQuery = { goalId?: string; view: 'claimable' | 'manage'; expectedOwner?: import('@agentmux/demand/goal-plan').GoalPlanOwner }
+export type GoalActivePlanQuery = { hostId?: string; goalId?: string; view: 'claimable' | 'manage'; expectedOwner?: import('@agentmux/demand/goal-plan').GoalPlanOwner }
 export type GoalActivePlanResult = {
   owner: import('@agentmux/demand/goal-plan').GoalPlanOwner
   view: GoalActivePlanQuery['view']
   goals: { goalId: string; goalUpdatedAt: number; nodes: (Omit<import('@agentmux/demand').GoalActiveNode, 'claim'> & { claimToken?: string })[] }[]
 }
+export type GoalPlanDiscovery = { view: GoalActivePlanQuery['view']; sources: (
+  { hostId: string; result: GoalActivePlanResult } | { hostId: string; issue: { code: string; message: string } }
+)[] }
+
+export function parseGoalDiscoveryQuery(value: unknown): Pick<GoalActivePlanQuery, 'view'> {
+  const { view } = record(value, ['view'])
+  if (view !== 'claimable' && view !== 'manage')
+    throw new AgentMuxError('Choose claimable or managed active work.', 'INVALID_CONTROL_REQUEST')
+  return { view }
+}
+
+export function parseGoalPlanDiscovery(value: unknown, input: unknown): GoalPlanDiscovery {
+  const query = parseGoalDiscoveryQuery(input)
+  const p = record(value, ['view', 'sources'])
+  const invalid = (): never => { throw new AgentMuxError('Ticket discovery did not confirm each original source.', 'CONTROL_PROTOCOL_ERROR') }
+  if (p.view !== query.view || !Array.isArray(p.sources) || !p.sources.length) return invalid()
+  const seen = new Set<string>()
+  const sources = p.sources.map(value => {
+    const source = record(value, ['hostId', 'result', 'issue'])
+    const hostId = id(source.hostId)
+    if (seen.has(hostId) || (source.result === undefined) === (source.issue === undefined)) return invalid()
+    seen.add(hostId)
+    if (source.result !== undefined) return { hostId, result: parseGoalActivePlanResult(source.result, query) }
+    const issue = record(source.issue, ['code', 'message'])
+    return { hostId, issue: { code: id(issue.code), message: id(issue.message) } }
+  })
+  if (!seen.has('local')) return invalid()
+  return { ...query, sources }
+}
+
 type GoalPlanNodeWrite = GoalPlanTarget & { nodeId: string; operationId: string }
 export type GoalCloseout = { goalId: string; attempt: string; agentSessionId: string; runId: string; operationId: string; inspect?: true }
 type GoalCloseoutObservation = { observations?: GoalCloseoutContext; observationIssue?: string }
@@ -59,10 +89,10 @@ export type GoalDelegationParamsMap = {
   'goal.patrol': { goalId: string; operationId: string; expectedSupervisor?: DemandPatrolBinding; assignAtUpdatedAt?: number }
   'goal.patrol.continue': { goalId: string; patrolOperationId: string; operationId: string; expectedRunId: string }
   'goal.patrol.report': { goalId: string; patrolOperationId: string; report: DemandPatrolReportInput }
-  'goal.plan': GoalPlanTarget
+  'goal.plan': GoalPlanTarget & { hostId?: string }
   'goal.plan.active': GoalActivePlanQuery
   'goal.plan.assignment': GoalPlanNodeWrite & { expectedRevision: number; assignment: GoalPlanAssignment }
-  'goal.plan.claim': GoalPlanNodeWrite & { claimToken: string }
+  'goal.plan.claim': GoalPlanNodeWrite & { hostId?: string; claimToken: string }
   'goal.plan.revise': GoalPlanTarget & { revision: GoalPlanRevisionInput }
   'goal.plan.review': { goalId: string; review: GoalPlanReviewInput }
 }
@@ -98,12 +128,11 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
       ...(p.inspect ? { inspect: true } : {}) } as GoalDelegationParamsMap[M]
   }
   if (method === 'goal.plan.active') {
-    const p = record(value, ['goalId', 'view', 'expectedOwner'])
+    const p = record(value, ['goalId', 'view', 'expectedOwner', 'hostId'])
     const goalId = p.goalId === undefined ? undefined : id(p.goalId)
-    if (p.view !== 'claimable' && p.view !== 'manage')
-      throw new AgentMuxError('Choose claimable or managed active work.', 'INVALID_CONTROL_REQUEST')
+    const { view } = parseGoalDiscoveryQuery({ view: p.view })
     const owner = p.expectedOwner === undefined ? undefined : record(p.expectedOwner, ['runtimeId', 'namespace'])
-    return { ...(goalId ? { goalId } : {}), view: p.view,
+    return { ...(p.hostId === undefined ? {} : { hostId: id(p.hostId) }), ...(goalId ? { goalId } : {}), view,
       ...(owner ? { expectedOwner: { runtimeId: id(owner.runtimeId), namespace: id(owner.namespace) } } : {}) } as GoalDelegationParamsMap[M]
   }
   if (method === 'goal.patrol' || method === 'goal.patrol.continue' || method === 'goal.patrol.report') {
@@ -119,12 +148,18 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
   }
   if (method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise') {
     const keys = ['goalId', 'expectedOwner']
+    if (method === 'goal.plan' || method === 'goal.plan.claim') keys.push('hostId')
     if (method === 'goal.plan.assignment' || method === 'goal.plan.claim') keys.push('nodeId', 'operationId')
     if (method === 'goal.plan.revise') keys.push('revision')
     if (method === 'goal.plan.assignment') keys.push('expectedRevision', 'assignment')
     if (method === 'goal.plan.claim') keys.push('claimToken')
     const p = record(value, keys)
-    const target: GoalPlanTarget = { goalId: id(p.goalId) }
+    const target: GoalDelegationParamsMap['goal.plan'] = { goalId: id(p.goalId) }
+    if (p.hostId !== undefined) {
+      target.hostId = id(p.hostId)
+      if (target.hostId !== 'local' && !p.expectedOwner)
+        throw new AgentMuxError('Use the original Runtime and namespace from goal plan discover for this remote Ticket.', 'INVALID_CONTROL_REQUEST')
+    }
     if (p.expectedOwner !== undefined) {
       const owner = record(p.expectedOwner, ['runtimeId', 'namespace'])
       target.expectedOwner = { runtimeId: id(owner.runtimeId), namespace: id(owner.namespace) }
@@ -230,10 +265,11 @@ export function parseGoalDelegationRpcResult<M extends GoalDelegationMethod>(met
     if (!review || !saved?.completion || saved.completion.record.scope.goalId !== result.goalId ||
         !matchesGoalPlanReviewInput(saved, review)) delete result.passRecorded
   }
+  if ('expectedOwner' in input && input.expectedOwner &&
+      (result.address?.runtimeId !== input.expectedOwner.runtimeId || result.address.namespace !== input.expectedOwner.namespace))
+    throw new AgentMuxError('The saved plan belongs to another Goal owner. Read it at the original Runtime and store.', 'CONTROL_PROTOCOL_ERROR')
   if (method === 'goal.plan.revise') {
-    const { expectedOwner, revision } = input as GoalDelegationParamsMap['goal.plan.revise']
-    if (expectedOwner && (result.address?.runtimeId !== expectedOwner.runtimeId || result.address?.namespace !== expectedOwner.namespace))
-      throw new AgentMuxError('The saved plan belongs to another Goal owner. Read it at the original Runtime and store.', 'CONTROL_PROTOCOL_ERROR')
+    const { revision } = input as GoalDelegationParamsMap['goal.plan.revise']
     if (revision.appendNodes) {
       const saved = result.plan?.history.find(entry => entry.operationId === revision.operationId)
       const issuedDrafts = new Set(saved?.createdTickets?.flatMap(proof => proof.record.kind === 'issued' ? [proof.record.draftId] : []))

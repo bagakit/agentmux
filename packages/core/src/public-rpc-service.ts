@@ -142,6 +142,7 @@ import { parseAgentMuxSearchInput } from './search-codec.js'
 import { isConnectionMethod, parseConnectionParams, parseConnectionResult } from './connections-codec.js'
 import { isConnectionReplyMethod, type ConnectionReplyInput, type ConnectionReplyMethod, type ConnectionReplyInspect, type ConnectionReplyReceipt } from './connection-reply.js'
 import type { ConnectionMethod, ConnectionPort } from './connections-contract.js'
+import { routeGoalPlan } from './goal-plan-routing.js'
 import { isGoalDelegationMethod, parseGoalDelegationParams, parseGoalDelegationRpcResult, type GoalDelegationsOwner } from './goal-delegation.js'
 import { isMoteAvatarWriteMethod, parseMoteAvatarWriteParams, parseMoteAvatarWriteResult, type AgentMuxRpcMoteAvatarsOwner, type MoteAvatarWriteMethod } from './mote/avatar-write.js'
 import { parseAppearanceObservation, type AgentMuxAppearanceObservationPort } from './public-rpc-settings-observation.js'
@@ -239,6 +240,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     replyToMessage?: AgentMuxClient['replyToMessage']
     maintainHostExecutorHooks?: AgentMuxClient['maintainHostExecutorHooks']
   approveFederatedMessage?: AgentMuxClient['approveFederatedMessage']
+    attestGoalPlanCall?: AgentMuxClient['attestGoalPlanCall']
     attestMoteGroupThreadCall?: AgentMuxClient['attestMoteGroupThreadCall']
     listHostProviderHooks?: AgentMuxClient['listHostProviderHooks']
     maintainHostProviderHooks?: AgentMuxClient['maintainHostProviderHooks']
@@ -514,10 +516,11 @@ const NATIVE_FIELDS = {
   'goal.patrol': ['goalId', 'operationId', 'expectedSupervisor', 'assignAtUpdatedAt'],
   'goal.patrol.continue': ['goalId', 'patrolOperationId', 'operationId', 'expectedRunId'],
   'goal.patrol.report': ['goalId', 'patrolOperationId', 'report'],
-  'goal.plan': ['goalId', 'expectedOwner'],
-  'goal.plan.active': ['goalId', 'view', 'expectedOwner'],
+  'goal.plan.discover': ['view'], 'goal.plan.peer': ['request', 'proof'],
+  'goal.plan': ['goalId', 'expectedOwner', 'hostId'],
+  'goal.plan.active': ['goalId', 'view', 'expectedOwner', 'hostId'],
   'goal.plan.assignment': ['goalId', 'nodeId', 'expectedRevision', 'operationId', 'expectedOwner', 'assignment'],
-  'goal.plan.claim': ['goalId', 'nodeId', 'claimToken', 'operationId', 'expectedOwner'],
+  'goal.plan.claim': ['goalId', 'nodeId', 'claimToken', 'operationId', 'expectedOwner', 'hostId'],
   'goal.plan.revise': ['goalId', 'revision', 'expectedOwner'], 'goal.plan.review': ['goalId', 'review'],
   'goal.participation.confirm': ['goalId','creationOperationId','hostId','agentSessionId','expectedRun','evidence','operationId'],
   'goal.watch': [],
@@ -3043,6 +3046,29 @@ export class AgentMuxRpcService {
       if (context.caller !== undefined || !context.principal || !['user', 'device'].includes(context.principal.kind) || typeof context.principal.id !== 'string' || !context.principal.id.trim() || context.principal.id.includes('\0')) {
         throw new AgentMuxError('Use a transport-approved person or device. An authenticated Supervisor can also confirm its original Goal.', 'CONTROL_PERMISSION_DENIED')
       }
+    }
+    if (method === 'goal.plan.discover' || method === 'goal.plan.peer' ||
+        (method === 'goal.plan.active' || method === 'goal.plan.claim' || method === 'goal.plan') &&
+        rpcRecord(params).hostId !== undefined && rpcRecord(params).hostId !== 'local') {
+      // An Agent's capability stays on its own Core, even if another connected
+      // Runtime happens to have a Session with the same ID.
+      if (!this.ports.goalDelegations) {
+        if (method !== 'goal.plan.peer' && this.ports.callOriginalCore)
+          return this.ports.callOriginalCore('local', method, params, context)
+        throw new AgentMuxError('Use the original Goal Host to discover or claim Tickets.', 'CONTROL_UNAVAILABLE')
+      }
+      context.signal?.throwIfAborted()
+      await context.assertCurrent?.()
+      await this.assertRuntimeFence(context)
+      return await routeGoalPlan({
+        owner: this.ports.goalDelegations,
+        clients: hostId => this.clients(hostId, { signal: context.signal }),
+        identity: async () => {
+          const owner = await this.ports.hostedRuntime?.()
+          if (!owner) throw new AgentMuxError('The original Goal Runtime is unavailable.', 'CONTROL_UNAVAILABLE')
+          return (await owner.call('runtime.owner.identity', {})).owner
+        }
+      }, method, params, context) as AgentMuxRpcResult<M>
     }
     const caller = await this.authenticated(context)
     if (method === 'message.pending.ls') {

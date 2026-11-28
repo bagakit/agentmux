@@ -285,6 +285,8 @@ export type AgentMuxRpcOutputInitial = {
   'run' | 'gap' | 'terminal' | 'resizeRevision'>
 type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & MeshNetworkParams & AgentPromotionParamsMap & NameControlParams & AgentOpenParams & import('./space-close.js').SpaceCloseParams & HostRouteParams & SpaceMemberParams & SpaceSessionsParams & SpaceFolderParams & SpaceAuthorityParams & NodeLocatorParamsMap & NodePublishingParams & MoteDialogueParamsMap & { 'capsule.input': import('./capsule-input.js').CapsuleInputRequest } & CapsuleRuntimeParamsMap & CapsuleParamsMap & ApplicationAccessParameterMap & AgentLearningParamsMap & MoteChatParamsMap & MoteGroupParamsMap & { [MOTE_GROUP_MEMBER_ORIGIN]: MoteGroupMemberOriginParams } & MoteDirectParamsMap & MoteConnectionParamsMap & ObjectAvatarParamsMap & GoalDelegationParamsMap & MoteAvatarParameterMap & TopicParameterMap & ConnectionParamsMap & TailcatConfigurationParamsMap & NotesStorageParamsMap & ProviderCatalogParamsMap & HostSettingsParameterMap & TailcatKeyParamsMap & HostMaintenanceParamsMap & FileParameterMap & GitParameterMap & AppWindowParamsMap & AppCaptureParamsMap & CaptureSequenceParams & ScheduleParamsMap & AgentProgressParams & ImageParamsMap & NativeDesktopParamsMap & AgentMuxRpcDeviceParameterMap & AgentMuxHostedRuntimeParameterMap & {
   'goal.input.epoch': import('./goal-input-epoch.js').GoalInputEpochInput
+  'goal.plan.discover': Pick<import('./goal-delegation.js').GoalActivePlanQuery, 'view'>
+  'goal.plan.peer': import('./goal-plan-proof.js').GoalPlanPeerCall
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadCall
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').HostV8ProfileInput
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationConfirm
@@ -431,6 +433,8 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
 }
 type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & MeshNetworkResults & AgentPromotionResultMap & NameControlResults & AgentOpenResults & import('./space-close.js').SpaceCloseResults & HostRouteResults & SpaceMemberResults & SpaceSessionsResults & SpaceFolderResults & SpaceAuthorityResults & NodeLocatorResultMap & NodePublishingResults & MoteDialogueResultMap & { 'capsule.input': import('./capsule-input.js').CapsuleInputResult } & CapsuleRuntimeResultMap & CapsuleResultMap & ApplicationAccessResultMap & AgentLearningResultMap & MoteChatResultMap & MoteGroupResultMap & { [MOTE_GROUP_MEMBER_ORIGIN]: MoteGroupMemberOriginResult } & MoteDirectResultMap & MoteConnectionResultMap & ObjectAvatarResultMap & GoalDelegationResultMap & MoteAvatarResultMap & TopicResultMap & ConnectionResultMap & TailcatConfigurationResultMap & NotesStorageResultMap & ProviderCatalogResultMap & HostSettingsResultMap & TailcatKeyResultMap & HostMaintenanceResultMap & FileResultMap & GitResultMap & AppWindowResultMap & AppCaptureResultMap & CaptureSequenceResults & ScheduleResultMap & AgentProgressResults & ImageResultMap & NativeDesktopResultMap & AgentMuxRpcDeviceResultMap & AgentMuxHostedRuntimeResultMap & {
   'goal.input.epoch': import('./goal-input-epoch.js').GoalInputEpoch
+  'goal.plan.discover': import('./goal-delegation.js').GoalPlanDiscovery
+  'goal.plan.peer': GoalDelegationResultMap['goal.plan.active' | 'goal.plan.claim']
   [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadResult
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').RuntimeV8ProfileResult
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationReceipt
@@ -604,6 +608,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   ...MOTE_CHAT_RPC_METHODS,
   ...MOTE_GROUP_METHODS,
   [MOTE_GROUP_MEMBER_ORIGIN]: 'long',
+  'goal.plan.discover': 'long', 'goal.plan.peer': 'long',
   [MOTE_GROUP_THREAD_CALL]: 'long',
   ...MOTE_DIRECT_METHODS,
   ...MOTE_CONNECTION_RPC_METHODS,
