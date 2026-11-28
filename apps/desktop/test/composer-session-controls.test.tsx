@@ -54,7 +54,7 @@ it('groups real Session controls and interrupts only the current reply', async (
   expect(dom.draft()).toBe('Keep my draft')
 })
 
-it('sends or queues the working Agent draft from pointer controls without interrupting', async () => {
+it('sends or queues the working Agent draft from pointer and keyboard controls without interrupting', async () => {
   const state = useAppStore.getState()
   const send = vi.spyOn(state, 'send').mockReturnValue(false)
   const enqueue = vi.spyOn(state, 'enqueueAgentSteer').mockReturnValue(false)
@@ -70,10 +70,15 @@ it('sends or queues the working Agent draft from pointer controls without interr
   async function choose(label: string, opening: Event) {
     const options = dom.container.querySelector<HTMLButtonElement>('[aria-label="Send options"]')!
     await act(async () => options.dispatchEvent(opening))
-    const menuItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === label)
-    expect(menuItem, label).toBeDefined()
-    await act(async () => menuItem!.click())
-    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
+    const menu = document.getElementById(options.getAttribute('aria-controls')!)
+    expect(menu?.getAttribute('role')).toBe('menu')
+    const items = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter(item => item.textContent === label)
+    expect(items, label).toHaveLength(1)
+    await act(async () => items[0]!.click())
+    await vi.waitFor(() => {
+      expect(menu!.isConnected).toBe(false)
+      expect(document.activeElement).toBe(options)
+    })
   }
   await choose('Queue for later', new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
   expect(enqueue).toHaveBeenCalledExactlyOnceWith(session.id, 'Keep my draft', expect.any(Function), undefined, 'manual', undefined, expect.any(Object))
