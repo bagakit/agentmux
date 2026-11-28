@@ -64,10 +64,10 @@
   pointer-events: auto;
 }
 
-.derive-panel__preview[data-derive-presentation='compact'][popover] {
-  block-size: var(--derive-preview-height);
-  border: 0;
-  box-shadow: none;
+/* Keep the original menu's geometry and scroll position while the top-layer
+   reader takes its place. A short explanation only needs its content height. */
+.tab-context-menu:has(.derive-panel__preview[data-derive-presentation='compact']:popover-open) {
+  clip-path: inset(50%);
 }
 
 :is(.focus-project-preferences, .focus-derive-menu) .derive-panel__preview[data-derive-presentation='compact'] {

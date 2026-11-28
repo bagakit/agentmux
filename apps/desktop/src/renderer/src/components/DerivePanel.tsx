@@ -73,13 +73,12 @@ export function DerivePanel({ entries, footer, notice, lockedPreviewId, sampleId
       const left = side === 'right' ? rect.right : side === 'left' ? rect.left - width : menuRect.left
       pane.style.setProperty('--derive-preview-width', `${width}px`)
       pane.style.setProperty('--derive-preview-left', `${left}px`)
-      if (!side) pane.style.setProperty('--derive-preview-height', `${menuRect.height}px`)
       if (!pane.hasAttribute('popover')) {
         pane.setAttribute('popover', 'manual')
         pane.showPopover()
       }
       const rowTop = row?.getBoundingClientRect().top ?? rect.top
-      const top = side ? Math.max(PREVIEW_EDGE, Math.min(rowTop, viewport.clientHeight - pane.offsetHeight - PREVIEW_EDGE)) : menuRect.top
+      const top = Math.max(PREVIEW_EDGE, Math.min(side ? rowTop : menuRect.top, viewport.clientHeight - pane.offsetHeight - PREVIEW_EDGE))
       pane.style.setProperty('--derive-preview-top', `${top}px`)
     })
   }, [isSample, livePreviewId])
