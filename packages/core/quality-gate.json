@@ -44,7 +44,8 @@
     "hosted-frontend-reconnect": "packages/core/test/frontend-startup-recovery.integration.test.ts",
     "cli-help-navigation": "packages/core/test/cli-help-navigation.test.ts",
     "workflow-collection-cli": "apps/host/test/goal-workflow-review.test.ts",
-    "a2a-native-reconnect": "packages/core/test/codex-durable-queue-native.test.ts"
+    "a2a-native-reconnect": "packages/core/test/codex-durable-queue-native.test.ts",
+    "goal-loop-receipt": "apps/desktop/test/goal-plan-continuation-product.test.ts"
   },
   "coverage": {
     "performance": [
@@ -113,5 +114,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "3540cdd3a9601a36fa3d20cf3ef30ed09fd5e8277c297eaa38907d847b199eaa"
+  "revision": "21d459eaf0c6c722a8ecbe5159671a8979059bedaf8664a3bb76123f42751b39"
 }

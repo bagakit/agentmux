@@ -24,7 +24,7 @@ Operation details: {{entry}}
 ## plan
 
 ~~~text
-Prepare and save the original Goal’s dependency plan. Use amux goal --skill, then goal plan append or revise --help. Include dependencies, covered criteria and repeatable checks. Clarify missing criteria with the original user, and read back the saved proposal before reporting. Plan preparation ends at review.
+Prepare and save the original Goal’s dependency plan. Use amux goal --skill, then goal plan append or revise --help. Match existing work to its Tickets first. Add a Ticket only for distinct work required by a current criterion and still uncovered, including new items in an authorized ongoing collection. Include dependencies, covered criteria and repeatable checks. Clarify missing criteria with the original user, and read back the saved proposal before reporting. Plan preparation ends at review.
 ~~~
 
 ## patrol
@@ -113,7 +113,7 @@ Propose an alignment summary, stable criterion IDs and the questions the origina
 ## grounding
 
 ~~~text
-Inspect the actual work and report each criterion as met, gap or unknown with locatable evidence. Give this assessment to the user for their acceptance decision.
+Inspect the actual work and report each criterion as met, gap or unknown with locatable evidence. Identify who can resolve missing evidence and how. Ask for acceptance only when the current result is ready for that decision.
 ~~~
 
 ## discussion
@@ -193,7 +193,15 @@ The saved Workflows budget is unconfirmed. Read the original Goal settings befor
 ## continuation
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. For dispatch, verify the assigned executor and original predecessor receipts. For review, independently verify the frozen delivery and record the actual result. Reconcile unknown receipts at the original owner. Advance independent ready Tickets while a blocker is being resolved. When execution is complete, use the result handoff in amux goal --skill.
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. Check first and each Ticket’s next action against current receipts. Prioritize collection, independent review of the frozen delivery and rework on the original Ticket. Reconcile unknown receipts at the original owner. For dispatch, verify the assigned executor and original predecessor receipts. Advance independent ready Tickets while a blocker is being resolved. Add only distinct uncovered work required by current criteria. When execution is complete, use the result handoff in amux goal --skill.
+
+{{original}}
+~~~
+
+## result-check
+
+~~~text
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, make one evidence check. Read amux goal --skill and compare the current plan and delivery receipts with the references below. If the basis changed, leave this request with its original result. For the listed criterionIds, verify the exact artifacts and checks, then record any new evidence in the original Goal result. Preserve independent reviews, gaps and unknowns. If evidence is still missing, record the specific missing check, who can provide it and what would let work resume. Do not repeat reminders, add duplicate Tickets, request acceptance of an unverified result or accept on anyone’s behalf.
 
 {{original}}
 ~~~
@@ -204,7 +212,7 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read
 <amux:goal version="1" action="continue-loop">
 Goal: amux://goal/{{goal}}
 Confirmed proposal: {{revision}}
-Use amux goal --skill and read the original Goal and current Ticket plan. Check the project, original attempts, evidence and review receipts. Advance actionable Tickets and write progress, waiting or new work back to this Goal. If an original attempt is uncertain, reconcile it before sending again. When only another party’s decision remains, record who needs to act and what they need to decide. Report the verified result for acceptance according to the original Goal’s authority.
+Use amux goal --skill and read the original Goal and current Ticket plan. Follow Reconcile existing work first, even for Tickets with zero attempts. Collect reports, arrange independent review and handle rework before dispatching new work. If an original attempt is uncertain, reconcile it before sending again. Advance independent ready Tickets and record progress or waiting on this Goal. Add only distinct uncovered work required by current criteria, including authorized ongoing collection. Check missing evidence before requesting acceptance. When only another party’s decision remains, record who needs to act and what they need to decide.
 </amux:goal>
 ~~~
 
@@ -220,7 +228,7 @@ Ticket {{ticket}}
 Original reminder operation {{operation}}
 {{basis}}
 {{step}}
-Read amux goal --skill and the current original plan before acting. Use Reconcile existing work for any delivery that already exists. Write the actual progress or waiting condition to its original Ticket. Keep independent work moving. An input receipt leaves review and the person's acceptance pending.
+Read amux goal --skill and the current original plan before acting. Use Reconcile existing work first. Prioritize collection, independent review and rework on the original Tickets. Keep independent work moving. Add only distinct uncovered work required by current criteria. Write the actual progress or waiting condition to its original Ticket. Resolve missing evidence before requesting acceptance. An input receipt leaves review and the person's acceptance pending.
 ~~~
 
 

@@ -77,9 +77,15 @@ const actionBasis = (loop: ContinuousProgressLoop) => ({ loopId: loop.loopId, ho
   providerId: loop.providerId, workspacePath: loop.workspacePath, intervalMs: loop.intervalMs, prompt: loop.prompt,
   taskSource: loop.taskSource, creationOperationId: loop.creationOperationId, status: loop.status, pause: loop.pause, revision: loop.revision ?? 0 })
 
-export function waitingGoalInitial(loop: Readonly<ContinuousProgressLoop> | undefined): boolean {
+/** A zero-byte refusal remains known after the original input condition changes. */
+export function unsubmittedGoalInitial(loop: Readonly<ContinuousProgressLoop> | undefined): boolean {
   return loop?.taskSource?.kind === 'goal' && loop.status === 'paused' && loop.initialDelivery?.state === 'prepared' &&
-    loop.pause?.reason === 'preparation' && loop.lastOutcome === 'skipped' && !loop.lastTickId && !loop.lastMutation
+    (loop.pause?.reason === 'preparation' || loop.pause?.reason === 'source-changed' || loop.pause?.reason === 'goal-wait') &&
+    loop.lastOutcome === 'skipped' && !loop.lastTickId && !loop.lastMutation
+}
+
+export function waitingGoalInitial(loop: Readonly<ContinuousProgressLoop> | undefined): boolean {
+  return unsubmittedGoalInitial(loop) && loop?.pause?.reason === 'preparation'
 }
 
 function hasHeldScheduledInput(loop: Readonly<ContinuousProgressLoop>): boolean {
@@ -317,7 +323,7 @@ export class ContinuousProgressLoopManager {
         loop.pause?.reason === 'input-unconfirmed' && !loop.pendingCompletion ||
         loop.initialDelivery?.state !== 'confirmed' && loop.pause?.reason === 'preparation') {
       await this.pauseForSource(loop, source)
-    } else if ((loop.pause?.reason === 'goal-wait' || loop.pause?.reason === 'source-changed') && loop.lastDecision !== source.reason) {
+    } else if ((loop.pause?.reason === 'goal-wait' || loop.pause?.reason === 'source-changed' && !unsubmittedGoalInitial(loop)) && loop.lastDecision !== source.reason) {
       this.patch(loop.loopId, { lastDecision: source.reason })
       await this.persist(loop.loopId)
     }
@@ -561,14 +567,17 @@ export class ContinuousProgressLoopManager {
       }
       if (originalLoops.some(id => this.require(id).status !== 'stopped')) throw new AgentMuxError('A continuation already exists for this Goal. Inspect and explicitly stop the original loop before starting a new Supervisor.', 'CONTROL_REQUEST_CONFLICT')
       const source: ContinuousProgressTaskSource = { kind: 'goal', goalId: input.goalId, alignmentRevision: input.alignmentRevision, ...(goal.workRound ? { workRound: goal.workRound } : {}) }
-      const decision = await readContinuousProgressTaskSource(source, new AbortController().signal, this.goals?.read)
+      const decision = decideGoalProgressSource(source, goal, undefined, input.hostId)
       if (decision.action !== 'continue') throw new AgentMuxError(decision.reason, 'CONTROL_REQUEST_CONFLICT')
       if (input.prompt !== (goal.description.trim() || goal.title)) throw new AgentMuxError('The Goal content changed before its start was saved. Inspect and explicitly start its current scope.', 'CONTROL_REQUEST_CONFLICT')
       const observation = await this.observe({ ...input, loopId: input.operationId, prompt: input.prompt, nextCheckAt: this.now(), status: 'paused' }, input.operationId, this.now(), new AbortController().signal)
       if (observation.session.agentSessionId !== input.agentSessionId || observation.session.hostId !== input.hostId || observation.session.providerId !== input.providerId || observation.session.workspacePath !== input.workspacePath) throw new AgentMuxError('The exact original Agent target is unconfirmed.', 'STALE_AGENT_SESSION')
       if (observation.inputOccupied) throw new AgentMuxError('Keep your draft and queued messages. Clear them before enabling automatic progress.', 'CONTROL_REQUEST_CONFLICT')
       const {inputEpoch:_currentEpoch,...originalCondition}=agentPromptCondition(observation.session)
-      const initialDelivery = { operationId: input.operationId, prompt: goalLoopPrompt(source, input.prompt, input.goalInstruction), condition: {...originalCondition,...optionalInputEpoch(input.inputEpoch)}, state: 'prepared' as const, startedAt: this.now() }
+      const work = decision.continuation ? input.prompt + '\n\n' + decision.continuation : input.prompt
+      const initialDelivery = { operationId: input.operationId, prompt: goalLoopPrompt(source, work, input.goalInstruction),
+        ...(decision.goalResultCheck ? { goalResultCheck: decision.goalResultCheck } : {}),
+        condition: { ...originalCondition, ...optionalInputEpoch(input.inputEpoch) }, state: 'prepared' as const, startedAt: this.now() }
       assertCurrent()
       const loop = this.scheduler.create({ ...input, taskSource: source, initialDelivery })
       this.indexGoalLoop(loop)
@@ -624,14 +633,15 @@ export class ContinuousProgressLoopManager {
       if (phase === 'begin' && !isDeepStrictEqual(current, loop))
         throw new AgentMuxError('The original Goal loop changed before delivery. Its current pause and input are retained.', 'CONTROL_REQUEST_CONFLICT')
       if (receipt === 'confirmed') {
-        const decision = await this.goalSource(current), latest = this.require(loopId)
+        const checked = initial.goalResultCheck ? { lastGoalResultCheck: initial.goalResultCheck } : {}
+        const decision = await this.goalSource({ ...current, ...checked }), latest = this.require(loopId)
         const stopped = latest.status === 'stopped' || decision.action === 'stop'
         const activate = !stopped && decision.action === 'continue' && !latest.lastMutation &&
           (latest.pause === undefined || latest.pause.reason === 'preparation' || latest.pause.reason === 'input-unconfirmed')
-        this.patch(loopId, { initialDelivery: { ...initial, state: 'confirmed' }, status: stopped ? 'stopped' : activate ? 'active' : 'paused',
+        this.patch(loopId, { ...checked, lastOutcome: 'sent', initialDelivery: { ...initial, state: 'confirmed' }, status: stopped ? 'stopped' : activate ? 'active' : 'paused',
           ...(activate ? { nextCheckAt: this.now() + loop.intervalMs } :
-            decision.action === 'pause' && decision.pauseReason === 'goal-wait' && latest.pause?.reason === 'preparation'
-              ? { pause: { ...latest.pause, reason: decision.pauseReason } } : {}), lastDecision: decision.reason })
+            !stopped && decision.action === 'pause' && decision.pauseReason === 'goal-wait'
+              ? { pause: this.pauseFacts(latest, decision.pauseReason) } : {}), lastDecision: decision.reason })
         await this.persist(loopId)
         return this.require(loopId)
       }
@@ -804,7 +814,7 @@ export class ContinuousProgressLoopManager {
   }
   private goalDecision(loop: ContinuousProgressLoop, goal: GoalProgressRecord | null | undefined): GoalProgressDecision {
     if (loop.taskSource?.kind !== 'goal') return { action: 'continue', reason: '' }
-    const source = decideGoalProgressSource(loop.taskSource, goal)
+    const source = decideGoalProgressSource(loop.taskSource, goal, loop.lastGoalResultCheck, loop.hostId)
     if (source.action === 'stop') return source
     if (goal && !goal.sessionIds.includes(loop.agentSessionId)) return { action: 'pause', reason: 'The exact Session is no longer associated with this Goal. Original input and Agent are retained.' }
     const readingOriginal = loop.initialDelivery?.state === 'confirmed' && loop.pendingCompletion && loop.lastOutcome === 'unknown'
@@ -1942,9 +1952,12 @@ export class ContinuousProgressLoopManager {
       if (source.action !== 'continue') { await this.pauseForSource(loop, source); return }
       const observed = await awaitUntilCancelled(() => this.observe(loop, initial.operationId, checkAt, signal), signal)
       if (!unchanged()) return
-      if (observed.session.run.runId !== initial.condition.expectedRun.runId || observed.session.inputEpoch !== loop.inputEpoch ||
-          agentPromptCondition(observed.session).afterSubmissionId !== initial.condition.afterSubmissionId) {
-        await this.pauseForSource(loop, { action: 'pause', reason: 'The original Goal input condition changed while waiting. Its request and manual input are retained.' })
+      const changed = observed.session.run.runId !== initial.condition.expectedRun.runId ? 'Run'
+        : observed.session.inputEpoch !== loop.inputEpoch ? 'input epoch'
+          : agentPromptCondition(observed.session).afterSubmissionId !== initial.condition.afterSubmissionId ? 'previous submission' : undefined
+      if (changed) {
+        await this.pauseForSource(loop, { action: 'pause',
+          reason: `The Supervisor’s ${changed} changed while waiting. The original Goal input was not sent. Inspect Start ${initial.operationId} in this Goal. To restart automatic work, stop this Loop and authorize a new Start. Manual input remains available.` })
         return
       }
       // An idle observation only avoids a needless attempt. Core still fences the actual write.
@@ -2134,6 +2147,7 @@ export class ContinuousProgressLoopManager {
     let pending = claim.loop.pendingCompletion
     let outcome: LoopTickOutcome = pending && claim.loop.lastOutcome === 'unknown' ? 'unknown' : 'skipped'
     let goalContinuation: string | undefined
+    let goalResultCheck: string | undefined
     let newCheckInClaim = false
     let preparationSaveFailure: { error: unknown } | undefined
     const markDispatched = () => { deliveryState.inputStarted = true }
@@ -2147,6 +2161,7 @@ export class ContinuousProgressLoopManager {
         if (!isCurrent()) break delivery
         if (source.action !== 'continue') { await this.pauseForSource(claim.loop, source); break delivery }
         goalContinuation = source.continuation
+        goalResultCheck = source.goalResultCheck
       }
       if (claim.loop.managedSource && !await this.admitMaintenance(claim.loop, checkAt, controller.signal, isCurrent)) break delivery
       if (pending && claim.loop.lastOutcome === 'unknown') {
@@ -2216,7 +2231,7 @@ export class ContinuousProgressLoopManager {
               prompt = original.message.userContent
               agentMuxNote = original.message.systemContext
             }
-            pending = { id: futureIntent ? `${futureIntent.intentId}@${futureIntent.occurrenceAt}` : opportunityId, operationId: claim.tickId,
+            pending = { ...(goalResultCheck ? { goalResultCheck } : {}), id: futureIntent ? `${futureIntent.intentId}@${futureIntent.occurrenceAt}` : opportunityId, operationId: claim.tickId,
               condition: (()=>{const {inputEpoch:_current,...condition}=agentPromptCondition(observation.session);return {...condition,...optionalInputEpoch(claim.loop.inputEpoch)}})(), inputByte: observation.inputByte,
               prompt, ...(agentMuxNote === undefined ? {} : { agentMuxNote }), ...(futureIntent ? { futureIntent } : {}),
               ...(restoredFrom === undefined ? {} : { restoredFrom }) }
@@ -2296,6 +2311,7 @@ export class ContinuousProgressLoopManager {
           settled.lastDecision = 'This follow-up was not delivered. The original due occurrence remains available.'
         }
         if (outcome === 'sent') {
+          if (pending?.goalResultCheck) settled.lastGoalResultCheck = pending.goalResultCheck
           if (current.taskSource && settled.lastDecision) settled.lastDecision += ' Host accepted the request; a new Agent turn is not yet confirmed.'
           else delete settled.lastDecision
           if (isAgentSchedule(current) && pending?.futureIntent) {
@@ -2429,9 +2445,19 @@ export class ContinuousProgressLoopManager {
     const pending = loop.pendingCompletion!
     const outcome = await this.onTick(loop, pending.operationId, current, signal).catch(() => 'unknown' as const)
     if (!current()) return
-    if (outcome !== 'sent' && outcome !== 'not-applied') { this.deferCheck(loop.loopId, checkAt); return }
+    if (outcome !== 'sent' && outcome !== 'not-applied') {
+      // An explicit resume can recheck the original receipt. It cannot release an unresolved input.
+      if (loop.taskSource?.kind === 'goal' && loop.status === 'active') {
+        this.pauseWithReason(loop.loopId, 'input-unconfirmed')
+        this.patch(loop.loopId, { lastDecision: `Delivery of original Goal input ${pending.operationId} is unconfirmed. Its receipt will be checked again. Manual input remains available.` })
+        await this.persist(loop.loopId)
+      }
+      this.deferCheck(loop.loopId, checkAt)
+      return
+    }
     const { pendingCompletion: _, ...rest } = loop
     const settled: ContinuousProgressLoop = { ...rest, lastOutcome: outcome === 'sent' ? 'sent' : 'skipped',
+      ...(outcome === 'sent' && pending.goalResultCheck ? { lastGoalResultCheck: pending.goalResultCheck } : {}),
       ...(outcome === 'sent' && pending.restoredFrom === undefined ? { lastCompletionId: pending.id } : {}) }
     if (loop.pause?.reason === 'input-unconfirmed') settled.lastDecision = outcome === 'sent'
       ? 'The original automatic input was confirmed.' : 'Core confirmed that the original automatic input was not delivered.'

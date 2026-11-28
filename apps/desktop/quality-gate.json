@@ -137,7 +137,8 @@
     "recall-history-receipt": "apps/desktop/test/note-file-session.test.ts",
     "run-service-membership": "apps/desktop/test/run-service-projection.test.ts",
     "terminal-viewport-cost": "apps/desktop/scripts/verify-terminal-render-visibility.mjs",
-    "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx"
+    "terminal-live-queue": "apps/desktop/test/terminal-live-queue-cost.test.tsx",
+    "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts"
   },
   "coverage": {
     "performance": [
@@ -323,5 +324,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "ca13ad9ab535ce06234eec4acf7f934723e29b352192caedb8aab017729cfdcd"
+  "revision": "3e9525c2f84def6ce10f68f85cfb1dffefc4e4043320b03f64e38c377122df5e"
 }

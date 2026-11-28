@@ -1,7 +1,7 @@
 import type { Demand, DemandStatus } from './demand-types.js'
 import { alignmentConfirmationIssue, parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
 import { delegationWorkerHostId, goalAllowsDelegation } from './delegations.js'
-import { projectGoalPlan } from './goal-plan.js'
+import { projectGoalPlan, type GoalPlanExecutor, type GoalPlanNodeProjection, type GoalPlanUnknownReason } from './goal-plan.js'
 import { demandExecutionReferences, parseDemandExecutionReference, parseDemandProgressInput, sameDemandExecution,
   demandExecutionKey, demandProgressBusinessCurrent, demandResponsibilityScope, latestDemandProgress, type DemandExecutionReference, type DemandProgressInput } from './responsibility.js'
 
@@ -148,6 +148,45 @@ export function goalAdvancementAuthority(goal: GoalPatrolFacts) {
   return author && hostId ? { author, hostId, supervisorSessionId, plan, alignment } : undefined
 }
 
+type TicketProgressIndex = ReturnType<typeof latestDemandProgress>
+type DeliveryStep = { delegationOperationId: string; deliveryHash: string }
+export type GoalTicketStep =
+  | { kind: 'assign' } | { kind: 'claim' } | { kind: 'rework' } | { kind: 'observe' }
+  | { kind: 'dispatch'; executor: GoalPlanExecutor; predecessors: NonNullable<GoalPlanNodeProjection['predecessors']> }
+  | (DeliveryStep & { kind: 'collect'; replyMessageId: string })
+  | (DeliveryStep & { kind: 'review' })
+  | (DeliveryStep & { kind: 'inspect-review'; workflowReviewOperationId: string })
+  | { kind: 'reconcile'; reasons: (GoalPlanUnknownReason | 'delivery')[] }
+  | { kind: 'wait'; phase: 'waiting-external' | 'blocked' | 'handed-off'; operationId: string }
+
+function ticketProgress(delegation: GoalPlanNodeProjection['delegation'], latest: TicketProgressIndex) {
+  return delegation && latest.get(demandExecutionKey({ kind: 'delegation', operationId: delegation.operationId,
+    hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId, runId: delegation.workerRunId }))
+}
+
+/** Describe the next step on this attempt. Each caller retains its own input and delegation authority. */
+export function goalTicketStep(goal: Pick<Demand, 'alignment' | 'supervisorSessionId'>,
+  { state, node, delegation, predecessors, unknown }: GoalPlanNodeProjection, latest: TicketProgressIndex): GoalTicketStep | undefined {
+  if (state === 'done' || state === 'cancelled' || state === 'waiting') return
+  if (state === 'unknown') return { kind: 'reconcile', reasons: unknown }
+  if (state === 'ready') {
+    if (node.claimOpen) return { kind: 'claim' }
+    if (!node.executor) return { kind: 'assign' }
+    return predecessors ? { kind: 'dispatch', executor: node.executor, predecessors } : { kind: 'reconcile', reasons: ['predecessors'] }
+  }
+  const update = ticketProgress(delegation, latest)
+  if (update?.managerVerified && (!delegation?.report || update.recordedAt >= delegation.report.submittedAt) && demandProgressBusinessCurrent(goal, update) &&
+      (update.phase === 'waiting-external' || update.phase === 'blocked' || update.phase === 'handed-off'))
+    return { kind: 'wait', phase: update.phase, operationId: update.operationId }
+  if (state === 'working') return { kind: 'observe' }
+  if (state === 'changes') return { kind: 'rework' }
+  if (!delegation?.report?.delivery) return { kind: 'reconcile', reasons: ['delivery'] }
+  const delivery = { delegationOperationId: delegation.operationId, deliveryHash: delegation.report.delivery.hash }
+  if (!delegation.collection) return { kind: 'collect', ...delivery, replyMessageId: delegation.report.replyMessageId }
+  const request = delegation.collection.workflowReview
+  return request ? { kind: 'inspect-review', ...delivery, workflowReviewOperationId: request.operationId } : { kind: 'review', ...delivery }
+}
+
 type GoalAdvanceAction = { nodeId: string; kind: 'assign' | 'dispatch' | 'rework' | 'collect' | 'review'; basis: string | readonly unknown[]; attempt: string | null }
 /** The original business work which can use a Supervisor input window. Acknowledgements are not progress. */
 export function goalAdvancement(goal: GoalPatrolFacts) {
@@ -159,29 +198,28 @@ export function goalAdvancement(goal: GoalPatrolFacts) {
   for (const entry of plan.history) for (const id of entry.changedNodes ?? []) definitionOperations.set(id, entry.operationId)
   const current = projectGoalPlan(plan, goal.delegations ?? [], alignment.criteria, undefined, alignment.revision)
   const supervisor = { hostId, agentSessionId: supervisorSessionId }
-  const actions = current.nodes.flatMap<GoalAdvanceAction>(({ node, state, delegation, predecessors }) => {
-    const update = delegation && latest.get(demandExecutionKey({ kind: 'delegation', operationId: delegation.operationId,
-      hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId, runId: delegation.workerRunId }))
-    if (update?.managerVerified && (!delegation?.report || update.recordedAt >= delegation.report.submittedAt) && demandProgressBusinessCurrent(goal, update) &&
-        (update.phase === 'waiting-external' || update.phase === 'blocked' || update.phase === 'handed-off')) return []
-    if (state === 'review' && delegation?.report?.delivery) {
-      if (!delegation.collection && delegation.attention) return [] // The earlier delivery reminder retains its original responsibility.
-      return [{ nodeId: node.id, kind: delegation.collection ? 'review' : 'collect', basis: delegation.report.delivery.hash,
-        attempt: delegation.operationId }]
+  const actions = current.nodes.flatMap<GoalAdvanceAction>(item => {
+    const { node, delegation, predecessors } = item
+    const step = goalTicketStep(goal, item, latest)
+    if (step?.kind === 'collect' || step?.kind === 'review' || step?.kind === 'inspect-review') {
+      if (step.kind === 'collect' && delegation?.attention) return [] // The earlier delivery reminder retains its original responsibility.
+      return [{ nodeId: node.id, kind: step.kind === 'collect' ? 'collect' : 'review', basis: step.deliveryHash,
+        attempt: step.delegationOperationId }]
     }
-    if (state === 'changes' || state === 'ready' && !node.claimOpen) {
+    if (step?.kind === 'rework' || step?.kind === 'dispatch' || step?.kind === 'assign') {
       const worker = node.executor ?? (delegation
         ? { hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId }
         : null)
       if (worker && !goalAllowsDelegation(goal, supervisor, worker)) return []
-      return [{ nodeId: node.id, kind: state === 'changes' ? 'rework' : node.executor ? 'dispatch' : 'assign',
-        basis: [definitionOperations.get(node.id) ?? null, node.executor, predecessors?.map(item => item.completionHash ?? null), update?.operationId ?? null],
+      return [{ nodeId: node.id, kind: step.kind,
+        basis: [definitionOperations.get(node.id) ?? null, node.executor, predecessors?.map(item => item.completionHash ?? null), ticketProgress(delegation, latest)?.operationId ?? null],
         attempt: delegation?.operationId ?? null }]
     }
     return []
   })
-  // A collection or review is a better first action than a new dispatch. The entire frontier is the deduplication basis.
-  const first = actions.find(action => action.kind === 'collect' || action.kind === 'review') ?? actions[0]
+  // Finish existing deliveries before dispatching new work. Preserve plan order in the deduplication basis.
+  const first = actions.find(action => action.kind === 'collect') ?? actions.find(action => action.kind === 'review') ??
+    actions.find(action => action.kind === 'rework') ?? actions[0]
   if (!first) return
   return { supervisorSessionId, hostId, author, first, actions, planRevision: plan.revision, alignmentRevision: alignment.revision,
     scope: JSON.stringify([goal.id, goal.workRound ?? 0, alignment.revision, alignment.confirmedAt, supervisorSessionId,

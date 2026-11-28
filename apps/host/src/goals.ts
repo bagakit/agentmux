@@ -31,7 +31,7 @@ import { resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { isGoalSupervisor } from './goal-supervisor-identity.js'
 import type { DemandAlignmentConfirmer } from '@agentmux/demand/goals'
 import { createHostAutomation, type HostAutomationOptions } from './automation-owner.js'
-import { waitingGoalInitial } from './continuous-progress-loop-manager.js'
+import { unsubmittedGoalInitial, waitingGoalInitial } from './continuous-progress-loop-manager.js'
 import { createGoalParticipationOwner } from './goal-participation-owner.js'
 import { createGoalApprovalOwner } from './goal-approval-owner.js'
 import { admittedDemandParticipation } from './demand-participation.js'
@@ -276,7 +276,7 @@ export function createHostGoals(options: HostAutomationOptions & {
           finally { await port.dispose().catch(error => { console.warn('Closing this exact Goal input reader was unconfirmed.', error) }) }
         } else {
           const loop = original.loopId ? (await progress.listGoals(req.demandId)).find(value => value.loopId === original.loopId) : undefined
-          if (loop?.creationOperationId !== original.operationId || !waitingGoalInitial(loop)) {
+          if (loop?.creationOperationId !== original.operationId || !unsubmittedGoalInitial(loop)) {
             await dispatch.reconcile(reference, () => current(context))
             if (loop?.creationOperationId === original.operationId && loop.initialDelivery?.state !== 'confirmed')
               await progress.initialGoalInput(loop, loop.loopId, original.operationId, 'confirm')
@@ -522,7 +522,8 @@ export function createHostGoals(options: HostAutomationOptions & {
       continuation: progress.inspectLoop(loop.loopId) ?? loop,
       receipt: { demandId: goal.id, startedAt: savedStart.preparedAt, sessionId: selected } }
     const latest = await get(goal.id)
-    if (latest.status === goal.status && latest.status !== 'in_progress' && latest.status !== 'blocked' && latest.status !== 'done' && latest.status !== 'cancelled')
+    const checkingResults = latest.status === 'in_review' && loop?.initialDelivery?.goalResultCheck !== undefined
+    if (!checkingResults && latest.status === goal.status && latest.status !== 'in_progress' && latest.status !== 'blocked' && latest.status !== 'done' && latest.status !== 'cancelled')
       await demands.update(goal.id, { status: 'in_progress' }, { expectedUpdatedAt: latest.updatedAt })
     const confirmed = loop ? await progress.initialGoalInput(loop, loop.loopId, operationId, 'confirm') : undefined
     return { operation: 'demand.start', demand: await projectGoal(await get(goal.id)), ...(confirmed ? { continuation: confirmed } : {}), receipt: { demandId: goal.id, startedAt: savedStart.preparedAt, sessionId: selected } }

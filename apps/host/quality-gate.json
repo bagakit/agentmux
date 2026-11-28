@@ -10,13 +10,16 @@
     "ordinary-file-worker-availability": "apps/host/test/ordinary-file-worker-availability.test.ts",
     "workflow-review-recovery": "apps/host/test/goal-workflow-review.test.ts",
     "workflow-admission": "apps/host/test/goal-workflow-budget.test.ts",
-    "topic-path-lookup": "apps/desktop/test/retained-consumer-notifications.test.tsx"
+    "topic-path-lookup": "apps/desktop/test/retained-consumer-notifications.test.tsx",
+    "goal-loop-cost": "apps/host/test/goal-plan-progress.test.ts",
+    "goal-loop-delivery": "apps/desktop/test/goal-plan-continuation-product.test.ts"
   },
   "coverage": {
     "performance": [
       "exact-takeover-recipient-observation",
       "goal-read-cost",
-      "topic-path-lookup"
+      "topic-path-lookup",
+      "goal-loop-cost"
     ],
     "fluency": {
       "notApplicable": "本模块没有直接呈现与输入阶段。"
@@ -28,5 +31,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "00833768160172354d657ed04e8dd16a89bbc539307bf7bceeb8277c22166829"
+  "revision": "1efaba116d4cae397c36bbf169e917437a83cab0d73190a98a252b173e91fe7c"
 }
