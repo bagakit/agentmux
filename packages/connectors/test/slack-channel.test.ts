@@ -81,6 +81,9 @@ it('delivers a Slack mention only once to the original Agent across reconnect an
   wire.mention('102', {}, { api_app_id: 'A456' })
   wire.mention('103', {}, { is_ext_shared_channel: true })
   wire.mention('104', { bot_id: 'B777' })
+  wire.mention('105', { source_team: 'T456' })
+  wire.mention('106', {}, { context_team_id: 'T456' })
+  wire.mention('107', {}, { is_ext_shared_channel: undefined })
   for (let i = 0; i < 500; i++) wire.mention('2'+i, { type: 'message' })
   await new Promise(resolve => setImmediate(resolve))
   expect(counts()).toEqual(initial)
@@ -126,17 +129,29 @@ it('keeps mismatched receipts unknown and refuses an unverified channel before p
     bindingId: 'binding', bindingRevision: 1, target,
     reference: { hostId: 'local', agentSessionId: 'original-agent', source: { kind: 'ingress', ingressId: 'original' } }, payload: { kind: 'speech', phase: 'final', text: 'Native reply.' },
     effect: 'upsert', fragment: { ordinal: 0, count: 1 }, state: 'pending' })
-  const send = () => publication.dispatch(prepared, target, slackCredential, new AbortController().signal)
+  const reportRateLimit = vi.fn()
+  const send = () => publication.dispatch(prepared, target, slackCredential, new AbortController().signal, undefined, { readResource: vi.fn(), reportRateLimit })
   await expect(publication.dispatch(prepared, { ...target, externalConversationId: 'C666' }, slackCredential, new AbortController().signal)).rejects.toMatchObject({ code: 'SLACK_ORIGINAL_MESSAGE_UNCONFIRMED' })
   expect(await publication.dispatch(prepared, { ...target, application: { ...target.application, appId: 'T456:A123:B123' } }, slackCredential, new AbortController().signal)).toMatchObject({ state: 'not-applied' })
   wire.room.is_member = false
   expect(await send()).toMatchObject({ state: 'not-applied' })
   expect(wire.calls.some(c => c.method === 'chat.postMessage')).toBe(false)
   wire.room.is_member = true
+  wire.room.is_shared = true
+  expect(await send()).toMatchObject({ state: 'not-applied' })
+  wire.room.is_shared = false
+  wire.overrides['conversations.info'] = new Response(null, { status: 429, headers: { 'Retry-After': '39' } })
+  expect(await send()).toMatchObject({ state: 'not-applied', reason: 'rate-limited' })
+  expect(reportRateLimit).toHaveBeenCalledWith(expect.objectContaining({ resetSeconds: 39 }))
+  expect(wire.calls.some(c => c.method === 'chat.postMessage')).toBe(false)
+  delete wire.overrides['conversations.info']
+  wire.overrides['chat.postMessage'] = new Response(null, { status: 401 })
+  expect(await send()).toMatchObject({ state: 'not-applied', reason: 'platform-rejected' })
   wire.overrides['chat.postMessage'] = { channel: 'C666', ts: '157.432' }
   expect(await send()).toMatchObject({ state: 'unknown' })
   wire.overrides['chat.postMessage'] = new Response(null, { status: 429, headers: { 'Retry-After': '23' } })
   expect(await send()).toMatchObject({ state: 'not-applied', reason: 'rate-limited' })
+  expect(reportRateLimit).toHaveBeenCalledWith(expect.objectContaining({ resetSeconds: 23 }))
   delete wire.overrides['chat.postMessage']
   expect(await send()).toMatchObject({ state: 'confirmed', mapping: { messageId: 'C300:157.432' } })
 })
@@ -184,4 +199,57 @@ it('closes an unrelated Socket Mode application without admitting its mentions o
   expect(wire.acks).toEqual([])
   expect(receiver.observation()).toMatchObject({ authentication: { state: 'ready' }, transport: { state: 'unavailable' } })
   expect(await adapter.test(slackConfig, slackCredential)).toMatchObject({ authentication: { state: 'ready' } })
+})
+
+it('uses Slack receiver recovery for the original authorization, platform delay and independent bot access', async () => {
+  const wire = slackTransport(), adapter = new SlackAdapter()
+  cleanup.push(() => adapter.close())
+  const start = () => adapter.transport.start({ config: slackConfig, credential: slackCredential, signal: new AbortController().signal,
+    storage: () => { throw Error('unexpected storage') }, receive: vi.fn() })
+  wire.overrides['auth.test'] = new Response(null, { status: 401 })
+  const rejected = await start()
+  expect(rejected.closed.reason).toMatchObject({ automatic: false })
+  expect(rejected.observation().authentication.state).toBe('unavailable')
+  expect(wire.calls.map(c => c.method)).toEqual(['auth.test'])
+  delete wire.overrides['auth.test']
+  wire.overrides['apps.connections.open'] = { ok: false, error: 'invalid_auth' }
+  const denied = await start()
+  expect(denied.closed.reason).toMatchObject({ automatic: false })
+  expect(denied.observation()).toMatchObject({ authentication: { state: 'ready' }, transport: { state: 'unavailable' } })
+  expect((await adapter.roomDiscovery.list({ config: slackConfig }, slackCredential)).rooms).toHaveLength(1)
+  wire.overrides['apps.connections.open'] = new Response(null, { status: 429, headers: { 'Retry-After': '64' } })
+  const before = Date.now()
+  const throttled = await start()
+  expect(throttled.closed.reason).toMatchObject({ automatic: true })
+  expect(throttled.closed.reason.retryAt).toBeGreaterThanOrEqual(before + 64_000)
+  expect(wire.sockets).toHaveLength(0)
+  wire.overrides['apps.connections.open'] = new Response(null, { status: 503 })
+  expect((await start()).closed.reason).toMatchObject({ automatic: true })
+  delete wire.overrides['apps.connections.open']
+  const ready = await start()
+  await until(() => expect(ready.lifecycle().state).toBe('ready'))
+  expect(wire.sockets).toHaveLength(1)
+  wire.overrides['auth.test'] = { team_id: 'T999', user_id: 'U123', bot_id: 'B123' }
+  expect((await adapter.test(slackConfig, slackCredential)).authentication.state).toBe('unavailable')
+  await expect(adapter.roomDiscovery.list({ config: slackConfig }, slackCredential)).rejects.toMatchObject({ code: 'SLACK_APPLICATION_MISMATCH' })
+  expect(wire.calls.filter(c => c.method === 'users.conversations')).toHaveLength(1)
+})
+
+it('reconnects the real Slack Host without replaying input or honoring an old socket', async () => {
+  const f = await fixture(), { wire } = f
+  wire.mention('942')
+  await until(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  const original = wire.sockets[0]!
+  original.incoming({ type: 'disconnect', reason: 'refresh_requested' })
+  await until(() => expect(original.closed).toBe(true))
+  await until(() => expect(wire.sockets).toHaveLength(2), { timeout: 16_000 })
+  expect(wire.calls.filter(c => c.method === 'apps.connections.open')).toHaveLength(2)
+  original.incoming({ type: 'events_api', envelope_id: 'old', payload: { type: 'event_callback', team_id: 'T123', api_app_id: 'A123',
+    event_id: 'Ev900', is_ext_shared_channel: false, event: { type: 'app_mention', channel: 'C300', ts: '101.900', user: 'U400', text: 'Old socket' } } })
+  wire.mention('942', {}, {}, '942-reconnect')
+  await until(() => expect(wire.acks).toEqual(['942', '942-reconnect']))
+  expect(f.custody).toEqual([1, 1])
+  expect((await f.services.ingress!.list({ connectionId: slackConfig.connectionId })).ingresses).toHaveLength(1)
+  expect(f.inner.kernel.input).toHaveBeenCalledOnce()
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })

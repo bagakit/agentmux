@@ -7,6 +7,9 @@ const mutations: Record<string, [string, string, string]> = {
             signal.throwIfAborted()
             ws.send(JSON.stringify({ envelope_id: frame.envelope_id }))
           })`, 'ws.send(JSON.stringify({ envelope_id: frame.envelope_id })); await input.receive({ raw, transportProof: proof }, () => {})'],
+  delay: ['packages/connectors/src/adapters/slack/index.ts', 'retry(error instanceof SlackRateLimit ? error.retrySeconds : undefined)', 'retry()'],
+  rejection: ['packages/connectors/src/adapters/slack/index.ts', 'if (rejected) finish({ automatic: false', 'if (rejected) finish({ automatic: true'],
+  shared: ['packages/connectors/src/adapters/slack/rooms.ts', 'room.is_shared === false &&', ''],
   team: ['packages/connectors/src/adapters/slack/index.ts', 'payload.team_id !== identity.team ||', ''],
   receipt: ['packages/connectors/src/adapters/slack/publication.ts', '|| data.channel !== channel', '']
 }
