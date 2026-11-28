@@ -16877,20 +16877,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (sessionMembershipGap) startSessionMembershipResync(event)
     if (timelineGapSessionId) requestTimelineRepair(timelineGapSessionId)
     if (observationRefresh) return
-    {
+    if (previous?.id && get().agentSteerQueues[previous.id]?.length) {
       // A consumed/degraded snapshot can be emitted by the attempt itself. It is not a new
       // delivery opportunity: waking on it would let a persistent refusal sustain its own loop.
       const completed = core.type === 'agent-session' ? core.session.semanticStatus
         : core.type === 'agent-status' ? { state: core.state, observedAt: core.evidence.observedAt } : undefined
-      const projected = core.type === 'agent-session' || core.type === 'agent-status'
-        ? get().sessions.find((session) => session.id === eventSourceId) : undefined
-      const freshCompletion = completed?.state === 'done' &&
-        projected?.status.state === 'done' && projected.status.observedAt === completed.observedAt &&
-        (previous?.status.state !== 'done' || previous.status.observedAt !== completed.observedAt)
-      const sessionId = core.type === 'agent-session' && (interactionCleared || freshCompletion)
-        ? eventSourceId
-        : core.type === 'agent-status' && freshCompletion ? eventSourceId : undefined
-      if (sessionId && get().agentSteerQueues[sessionId]?.length) void get().flushAgentSteerQueue(sessionId)
+      const projected = completed?.state === 'done' &&
+        (previous.status.state !== 'done' || previous.status.observedAt !== completed.observedAt)
+        ? runtimeEventSession(get().sessions, event) : undefined
+      const freshCompletion = projected?.id === previous.id &&
+        projected.status.state === 'done' && projected.status.observedAt === completed?.observedAt
+      if (interactionCleared || freshCompletion) void get().flushAgentSteerQueue(previous.id)
     }
     } finally { rendererPerformance.sessionEvent(event.event.type === 'agent-timeline-append-preview' ? 'agent-timeline' : event.event.type,
       observationStarted, observationSource) }
