@@ -70,7 +70,7 @@ type HistoryPosition = { position: Position; only?: HistorySource; after: Positi
 type SupplementalMember = { token: string; originalRevision: string; accepted?: { checkpoint: NativeConversationCheckpoint; revision: string } }
 type NativeLiveRange = { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint }
 type NativeLiveReceipt = NativeLiveRange & { members: (readonly [id: string, revision: string, replacement?: NativeLiveRange])[] }
-type CapturedLiveMember = { recordId: string; firstSequence: number; readable: boolean }
+type CapturedLiveMember = { recordId: string; firstSequence: number; readable: boolean; detailRevision?: string }
 type FrozenCapturedPage = { epoch: string; sequence: number; members: readonly number[]; ranks: readonly CapturedPageRank[] }
 type LoadedBatch = { rows: ConversationReadRecord[]; batch: Batch; nativePage?: NativeReadingPage; newCaptured?: CapturedLiveMember[];
   capturedMembership?: HistoryPosition['captured']; retiredCaptured?: HistoryPosition['retiredCaptured'];
@@ -758,7 +758,8 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
         const readable = new Set(sourceRows.map(record => record.reference!.source.recordId))
         newCaptured = page.records.filter(record => record.sequence === record.firstSequence).map(record => {
           const recordId = capturedRecordId(record)
-          return { recordId, firstSequence: record.firstSequence, readable: readable.has(recordId) }
+          return { recordId, firstSequence: record.firstSequence, readable: readable.has(recordId),
+            ...(!state.through && 'bodyBytes' in record ? { detailRevision: record.revision } : {}) }
         })
         const sequence = record?.sequence ?? cut.sequence
         // Without this version's input origin the frozen journal range cannot grant a detail read.
@@ -766,7 +767,7 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
         if (state.through && page.records.some(record => 'bodyBytes' in record)) inputGap = true
         const bodyUnavailable=Boolean(capturedBodyGap)
         const gaps=inputGap?[...(bodyUnavailable?page.stream.gaps.slice(0,-1):page.stream.gaps),{code:'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED',message:'Original input journal membership is outside or unconfirmed for this frozen range. Retain the original Session.'},...(bodyUnavailable?page.stream.gaps.slice(-1):[])]:page.stream.gaps
-        const nextCoverage: ConversationSourceCoverage = { source, origin: stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < stream.sequence || bodyUnavailable || missing.length ? 'partial' : 'complete-through-cut', gaps: [...missing, ...gaps] }
+        const nextCoverage: ConversationSourceCoverage = { source, origin: stream.origin, readExtent: { from: String(cut.sequence), through: String(sequence) }, earlier: stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: sequence < stream.sequence || bodyUnavailable || inputGap || missing.length ? 'partial' : 'complete-through-cut', gaps: [...missing, ...gaps] }
         const inputJournal = upper?.inputJournal ?? stream.inputJournal
         rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'captured', epoch: cut.epoch, sequence, ...(inputJournal ? { inputJournal } : {}) }
         more ||= sequence < stream.sequence; coverage[at] = nextCoverage
@@ -1062,7 +1063,13 @@ async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort,
       })
       capturedBodyGap = capturedBodyGaps(page.records)[0]
       rows.push(...sourceRows)
-      const missing = processReadGaps(ref, page, frontier.inputProjection)
+      // An unread position in a frozen journal range did not authorize a detail
+      // capability. Replaying its physical membership cannot grant one later.
+      const selected = page.records.filter((record, index) => {
+        const member = capturedReceipt[capturedReceipt.length - index - 1]!
+        return member.readable || member.detailRevision === record.revision
+      })
+      const missing = processReadGaps(ref, { ...page, records: selected }, frontier.inputProjection)
       coverage[at] = { source, origin: page.stream.origin, readExtent: { from, through: String(cut.sequence) }, earlier: page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: capturedBodyGap || missing.length ? 'partial' : 'complete-through-cut', gaps: [...missing, ...page.stream.gaps] }
     } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, from) }
   }
