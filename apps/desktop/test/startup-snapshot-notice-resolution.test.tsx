@@ -1,7 +1,8 @@
-import { notificationEventRows, notificationTrigger, toggleNotificationCenter, toggleNotificationDetails, selectNotificationView, expandNotificationGroups, markShownNotificationsRead } from './helpers/notification-center'
+import { currentNotificationRows, notificationEventRows, notificationTrigger, toggleNotificationCenter, toggleNotificationDetails, selectNotificationView, expandNotificationGroups, markShownNotificationsRead } from './helpers/notification-center'
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { createJSONStorage } from 'zustand/middleware'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -171,6 +172,109 @@ afterEach(async () => {
   element.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals()
   await rm(spatialDirectory, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 })
 })
+it.each([
+  [255, 'restored', true], [256, 'restored', true], [257, 'restored', true], [257, 'ongoing', false],
+  [0, 'cause', true], [257, 'cause', true], [0, 'run', true], [257, 'run', true],
+  [0, 'query-cause', true], [257, 'query-cause', true], [257, 'query-run', true],
+  [257, 'query-continuing', false], [257, 'query-other-host', false], [257, 'late-query', false],
+  [0, 'other-host', false], [257, 'other-host', false], [0, 'read-again', false], [257, 'read-again', false],
+  [0, 'catalog', true], [0, 'catalog-unknown', false], [0, 'catalog-failed', false],
+  [0, 'connection', true], [0, 'connection-unknown', false]
+] as const)('settles the original endpoint through delayed hydration after %i unrelated events, %s', async (count, change, expired) => {
+    const catalog = change.startsWith('catalog'), connection = change.startsWith('connection')
+    const hostId = change === 'catalog-unknown' ? 'remote-id' : 'local'
+    const directory = 'Reading Session directory'
+    const step = catalog ? 'Reading Provider catalog' : connection ? 'Connecting to Runtime' : directory
+    const key = JSON.stringify([hostId, step])
+    const issue: RuntimeEndpointWarning = { hostId, step, ...(connection ? {} : { scope: 'observation' }),
+      ...(change === 'run' || change === 'query-run' ? { evidence: { source: 'agentmux', observedAt: 1, run: { runId: 'original-run' } } } : {}),
+      availability: 'unverified', code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED', message: 'Original issue', recovery: 'Refresh' }
+    const event = (warning: RuntimeEndpointWarning | null): RuntimeEvent => ({ type: 'core', hostId,
+      endpointObservation: { step: directory, warning }, event: { type: 'session-observation-state',
+        observation: { state: warning ? 'unavailable' : 'ready', hasSnapshot: true,
+          ...(warning ? { diagnostic: { code: warning.code, message: warning.message } } : {}) },
+        evidence: { source: 'agentmux', observedAt: Date.now() } } })
+    const storage = useAppStore.persist.getOptions().storage
+    let saved = '', release!: (value: string) => void, begin!: () => void
+    const started = new Promise<void>(resolve => { begin = resolve })
+    useAppStore.persist.setOptions({ storage: createJSONStorage(() => ({
+      getItem: () => new Promise<string>(resolve => { release = resolve; begin() }),
+      setItem: (_key, value) => { saved = value }, removeItem: () => { saved = '' }
+    })) })
+    try {
+      useAppStore.setState({ config: composerConfig, loading: false, noticeReadReceipts: {},
+        runtimeEndpointWarnings: [issue], agentComposerDrafts: { 'healthy-neighbor': 'Keep this draft' } })
+      const row = () => currentNotificationRows(element).find(item => item.dataset.noticeId === key)
+      await act(async () => root.render(<Notices />))
+      await toggleNotificationCenter(element, 'open')
+      expect(row()?.dataset.unread).toBe('true')
+      await act(async () => row()!.querySelector<HTMLButtonElement>('.notification-item__read')!.click())
+      expect(row()?.dataset.unread).toBe('false')
+      const original = saved
+      const receipt = JSON.parse(original).state.noticeReadReceipts['global:runtime-endpoints'][key]
+      expect(receipt).toBeTruthy()
+      await act(async () => root.render(null))
+      useAppStore.setState(initial, true)
+      vi.mocked(useAppStore.persist.hasHydrated).mockReturnValueOnce(false)
+      let listen!: (event: RuntimeEvent) => void
+      vi.spyOn(api.sessions, 'onEvent').mockImplementation(callback => { listen = callback; return () => {} })
+      const initialWarnings = connection || catalog ? [] : [issue]
+      const earlier: RuntimeEndpointWarning = change === 'query-run'
+        ? { ...issue, evidence: { source: 'agentmux', observedAt: 2, run: { runId: 'another-run' } } }
+        : change === 'query-continuing' ? { ...issue, message: 'Same issue with different details' }
+          : { ...issue, hostId: change === 'query-other-host' ? 'other' : hostId, code: 'RUNTIME_UNAVAILABLE' }
+      let deliver!: (warnings: RuntimeEndpointWarning[]) => void
+      const query = change === 'late-query' ? new Promise<RuntimeEndpointWarning[]>(resolve => { deliver = resolve })
+        : Promise.resolve(change.startsWith('query-') ? [earlier] : initialWarnings)
+      vi.spyOn(api.sessions, 'endpointWarnings').mockReturnValue(query)
+      if (change === 'catalog-failed') vi.mocked(api.providers.list).mockImplementation(providerCatalogReader([], [issue]))
+      const snapshot = vi.spyOn(api.sessions, 'snapshot').mockResolvedValue({ ...empty(),
+        sessions: [composerSession('healthy-neighbor')], runtimeEndpointWarnings: initialWarnings, observedHostIds: ['local'] })
+      const startup = useAppStore.getState().initialize()
+      await started
+      expect(useAppStore.getState().noticeReadReceipts['global:runtime-endpoints']).toBeUndefined()
+      if (change.startsWith('query-')) await vi.waitFor(() => expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([earlier]))
+      if (change === 'restored' || change === 'read-again') {
+        listen(event(null))
+        expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([])
+      }
+      if (change === 'cause') listen(event({ ...issue, code: 'RUNTIME_UNAVAILABLE' }))
+      if (change === 'run') listen(event({ ...issue, evidence: { source: 'agentmux', observedAt: 2, run: { runId: 'another-run' } } }))
+      if (change === 'other-host') listen({ ...event(null), hostId: 'other' })
+      if (connection) listen({ ...event(null), ...(change === 'connection' ? { endpointWarning: null } : {}) })
+      if (!catalog && !connection) listen(event(issue))
+      if (change === 'late-query') {
+        deliver([earlier])
+        await query
+        expect(useAppStore.getState().runtimeEndpointWarnings).toEqual([issue])
+      }
+      if (change === 'read-again') {
+        await act(async () => root.render(<Notices />))
+        await toggleNotificationCenter(element, 'open')
+        expect(row()?.dataset.unread).toBe('true')
+        await act(async () => row()!.querySelector<HTMLButtonElement>('.notification-item__read')!.click())
+        expect(row()?.dataset.unread).toBe('false')
+        await act(async () => root.render(null))
+      }
+      const published = vi.fn(), stop = useAppStore.subscribe(published)
+      try { for (let i = 0; i < count; i++) listen(unknownEvent()) } finally { stop() }
+      expect(published).not.toHaveBeenCalled()
+      release(original)
+      dispose = await startup
+      await vi.waitFor(() => expect(snapshot).toHaveBeenCalled())
+      if (catalog) await vi.waitFor(() => expect(useAppStore.getState().providerCatalogsByHost.local).toEqual([]))
+      await act(async () => root.render(<Notices />))
+      await toggleNotificationCenter(element, 'open')
+      if (!catalog && !connection) await expandNotificationGroups(element)
+      const state = useAppStore.getState()
+      expect(state.loading).toBe(false)
+      expect(state.agentComposerDrafts['healthy-neighbor']).toBe('Keep this draft')
+      if (connection || catalog && change !== 'catalog-failed') expect(row()).toBeUndefined()
+      else expect(row()?.dataset.unread).toBe(String(expired))
+      expect(state.noticeReadReceipts['global:runtime-endpoints']?.[key]).toBe(expired ? undefined : receipt)
+    } finally { useAppStore.persist.setOptions({ storage }) }
+  })
+
 async function fixture(bufferedEvent = false, overflow?: 'complete' | 'partial', options: {
   foreignHost?: boolean; movedDisplay?: boolean; secondExecutionHost?: string; spatial?: 'absent' | 'missing-execution'; initialSnapshot?: RuntimeSnapshot | Error
 } = {}) {

@@ -142,4 +142,7 @@ it('reevaluates a mutable service notice cause without treating changed display 
   await act(async () => inbox.acknowledge(inbox.unread))
   expect(useAppStore.getState().noticeReadReceipts['original-service-owner']!['original-service']).not.toBe(prior)
   expect(inbox.unread).toEqual([])
+  notice.notice = { kind: 'process-degraded', notice: notice.notice.notice }
+  await dom.render(<Consumer tick={3} />)
+  expect(inbox.unread).toEqual([notice])
 })

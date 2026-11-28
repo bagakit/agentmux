@@ -3,11 +3,13 @@ import { fixtureEpoch as _reshape_fixtureEpoch } from "../../../test/fixture-val
 // @vitest-environment happy-dom
 import { beforeEach, expect, it, vi } from 'vitest'
 import { act } from 'react'
+import { createJSONStorage } from 'zustand/middleware'
 import { GlobalSystemNotices } from '../src/renderer/src/components/GlobalSystemNotices'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { runtimeEndpointNotice } from '../src/renderer/src/lib/runtime-endpoint-notice'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, type RuntimeEndpointWarning } from '../src/shared/contracts'
 
 const dom = composerDOM(), openHost = vi.fn()
 beforeEach(() => {
@@ -129,6 +131,152 @@ it('retains exact Host receipts through remount, unknown projection and changed 
   expect(openHost).toHaveBeenCalledExactlyOnceWith('remote-id')
 })
 
+function connectionRestored(hostId: string) {
+  useAppStore.getState().applyEvent({ type: 'core', hostId, endpointWarning: null,
+    event: { type: 'connection-observation', state: 'restored',
+      observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
+      evidence: { source: 'agentmux', observedAt: Date.now() } } })
+}
+
+const directoryStep = 'Reading Session directory'
+function directory(hostId: string, issue: Partial<RuntimeEndpointWarning> | null) {
+  const warning: RuntimeEndpointWarning | null = issue && { hostId, step: directoryStep, scope: 'observation',
+    availability: 'unverified', code: 'HOSTED_SESSION_OBSERVATION_UNCONFIRMED', message: 'Directory unavailable',
+    recovery: 'Refresh the directory', ...issue }
+  useAppStore.getState().applyEvent({ type: 'core', hostId, endpointObservation: { step: directoryStep, warning },
+    event: { type: 'session-observation-state', observation: { state: issue ? 'unavailable' : 'ready', hasSnapshot: true },
+      evidence: { source: 'agentmux', observedAt: Date.now() } } })
+}
+
+async function readShown() {
+  await toggleNotificationCenter(dom.container, 'open')
+  await markShownNotificationsRead(dom.container)
+  await toggleNotificationCenter(dom.container, 'closed')
+}
+
+const endpointReads = () => useAppStore.getState().noticeReadReceipts['global:runtime-endpoints']
+const unreadCount = () => notificationTrigger(dom.container).getAttribute('aria-label')
+
+it('keeps the remote endpoint read through an unknown cut, local success, remount and workbench hydration', async () => {
+  const first = useAppStore.getState().runtimeEndpointWarnings![0]!
+  const storage = useAppStore.persist.getOptions().storage
+  let durable = ''
+  useAppStore.persist.setOptions({ storage: createJSONStorage(() => ({
+    getItem: () => durable || null, setItem: (_key, value) => { durable = value }, removeItem: () => { durable = '' }
+  })) })
+  try {
+    await mount()
+    await readShown()
+    const receipts = endpointReads()
+    expect(receipts?.[JSON.stringify([first.hostId, first.step])]).toBeTruthy()
+    await act(async () => useAppStore.setState({ runtimeEndpointWarnings: undefined }))
+    await act(async () => directory('local', null))
+    expect(endpointReads()).toBe(receipts)
+    const saved = durable
+    expect(JSON.parse(saved).state.noticeReadReceipts['global:runtime-endpoints']).toEqual(receipts)
+    await dom.render(null)
+    useAppStore.setState({ noticeReadReceipts: {}, runtimeEndpointWarnings: undefined })
+    durable = saved
+    await useAppStore.persist.rehydrate()
+    await mount()
+    await act(async () => directory('local', null))
+    await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [{ ...first, message: 'Still unresolved' }] }))
+    expect(endpointReads()).toEqual(receipts)
+    expect(unreadCount()).toContain('0 unread')
+    expect(openHost).not.toHaveBeenCalled()
+    await toggleNotificationCenter(dom.container, 'open')
+    const row = currentNotice(first.hostId, first.step)
+    await act(async () => row.querySelector<HTMLButtonElement>('.notification-item__action')!.click())
+    expect(openHost).toHaveBeenCalledExactlyOnceWith(first.hostId)
+    expect(useAppStore.getState().runtimeEndpointWarnings).toHaveLength(1)
+  } finally { useAppStore.persist.setOptions({ storage }) }
+})
+
+it('settles a saved connection on the original Host even before its first visible warning', async () => {
+  const first = useAppStore.getState().runtimeEndpointWarnings![0]!
+  await mount()
+  await readShown()
+  const prior = endpointReads()
+  expect(prior?.[JSON.stringify([first.hostId, first.step])]).toBeTruthy()
+  await act(async () => useAppStore.setState({ runtimeEndpointWarnings: undefined }))
+  await act(async () => connectionRestored('other-host'))
+  expect(endpointReads()).toBe(prior)
+  await act(async () => connectionRestored(first.hostId))
+  expect(endpointReads()).toBeUndefined()
+  expect(openHost).not.toHaveBeenCalled()
+})
+
+it('keeps the source gap and its read when a failed observation claims to resolve it', async () => {
+  const hostId = 'local', step = 'Core to ctxmux connection'
+  const source: RuntimeEndpointWarning = { hostId, step: CONNECTION_OBSERVATION_SOURCE_STEP, scope: 'observation',
+    code: 'CONTROL_PROTOCOL_ERROR', message: 'Unconfirmed source', recovery: 'Read the original source' }
+  useAppStore.setState({ runtimeEndpointWarnings: [source] })
+  await mount()
+  await readShown()
+  const prior = endpointReads()
+  expect(prior?.[JSON.stringify([hostId, source.step])]).toBeTruthy()
+  const observe = (failed: boolean) => act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId,
+    event: { type: 'connection-observation', state: 'restored', observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+      ...(failed ? { diagnostic: { code: source.code, message: source.message } } : {}), evidence: { source: 'agentmux', observedAt: Date.now() } },
+    endpointObservation: { step, warning: failed ? { ...source, step } : null, resolvedSteps: [CONNECTION_OBSERVATION_SOURCE_STEP] } }))
+  await observe(true)
+  expect(endpointReads()).toBe(prior)
+  expect(useAppStore.getState().runtimeEndpointWarnings?.map(item => item.step)).toEqual([source.step, step])
+  await toggleNotificationCenter(dom.container, 'open')
+  await expandNotificationGroups(dom.container)
+  expect(currentNotice(hostId, source.step).dataset.unread).toBe('false')
+  expect(currentNotice(hostId, step).dataset.unread).toBe('true')
+  await observe(false)
+  expect(currentNotificationRows(dom.container)).toHaveLength(0)
+  expect(endpointReads()).toBeUndefined()
+})
+
+it.each([true, false])('retires the exact endpoint read before same-batch recurrence with the inbox mounted=%s', async mounted => {
+  const host = 'remote-id', key = JSON.stringify([host, directoryStep])
+  directory(host, {})
+  directory('local', {})
+  await mount()
+  await readShown()
+  expect(unreadCount()).toContain('0 unread')
+  const original = endpointReads()!
+  expect(Object.keys(original)).toHaveLength(3)
+  if (!mounted) await dom.render(null)
+  await act(async () => {
+    directory(host, null)
+    expect(endpointReads()?.[key]).toBeUndefined()
+    directory(host, {})
+  })
+  if (!mounted) await mount()
+  expect(unreadCount()).toContain('1 unread')
+  await toggleNotificationCenter(dom.container, 'open')
+  await expandNotificationGroups(dom.container)
+  expect(currentNotice(host, directoryStep).dataset.unread).toBe('true')
+  expect(currentNotice('local', directoryStep).dataset.unread).toBe('false')
+  expect(currentNotice(host, 'Connecting to Runtime').dataset.unread).toBe('false')
+  expect(openHost).not.toHaveBeenCalled()
+  await originalDetails(currentNotice(host, directoryStep))
+  expect(unreadCount()).toContain('0 unread')
+  expect(endpointReads()).toEqual(original)
+  expect(openHost).not.toHaveBeenCalled()
+})
+
+it('preserves an ongoing endpoint read until a new Run or a changed typed cause is observed', async () => {
+  useAppStore.setState({ runtimeEndpointWarnings: [] })
+  const issue = (runId: string, observedAt: number) => ({ evidence: { run: { runId }, observedAt, source: 'agentmux' as const } })
+  directory('local', issue('original', 1))
+  await mount()
+  await readShown()
+  const original = endpointReads()
+  await act(async () => directory('local', { ...issue('original', 2), message: 'Different diagnostic prose' }))
+  expect(endpointReads()).toBe(original)
+  expect(unreadCount()).toContain('0 unread')
+  await act(async () => directory('local', issue('another', 3)))
+  expect(unreadCount()).toContain('1 unread')
+  await readShown()
+  await act(async () => directory('local', { ...issue('another', 4), code: 'RUNTIME_UNAVAILABLE' }))
+  expect(unreadCount()).toContain('1 unread')
+})
+
 it('acknowledges two exact Hosts together and admits only confirmed recurrence or a new typed cause', async () => {
   const first = useAppStore.getState().runtimeEndpointWarnings![0]!
   await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [first, { ...first, hostId: 'other-remote' }] }))
@@ -139,9 +287,9 @@ it('acknowledges two exact Hosts together and admits only confirmed recurrence o
   expect(Object.keys(useAppStore.getState().noticeReadReceipts['global:runtime-endpoints']!)).toEqual([
     JSON.stringify(['remote-id', first.step]), JSON.stringify(['other-remote', first.step])
   ])
-  await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [first] }))
+  await act(async () => connectionRestored('other-remote'))
   expect(notificationTrigger(dom.container).getAttribute('aria-label')).toBe('System notifications: 0 unread, 1 current, 0 recent events')
-  await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [] }))
+  await act(async () => connectionRestored(first.hostId))
   expect(useAppStore.getState().noticeReadReceipts['global:runtime-endpoints']).toBeUndefined()
   await act(async () => useAppStore.setState({ runtimeEndpointWarnings: [first] }))
   expect(notificationTrigger(dom.container).getAttribute('aria-label')).toBe('System notifications: 1 unread, 1 current, 0 recent events')
