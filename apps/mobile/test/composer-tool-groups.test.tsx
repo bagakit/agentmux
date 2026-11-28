@@ -44,14 +44,14 @@ it('keeps one usable Files beside Commands through all original input modes with
   expect(f.submit).not.toHaveBeenCalled(); expect(f.signalAgent).not.toHaveBeenCalled(); expect(f.setAgentPosture).not.toHaveBeenCalled()
 })
 
-it('keeps IME, queue Enter, immediate Cmd Enter and the independent current-turn interrupt on the original Session and Run', async () => {
+it('keeps IME, regular Enter, immediate Cmd Enter and the independent current-turn interrupt on the original Session and Run', async () => {
   const f = fixture(), originalSession = { ...f.sessions.get('session-original')!, providerId: 'grok',
     semanticStatus: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } }
   f.sessions.set('session-original', originalSession)
   Object.assign(f.client, { statusAgent: vi.fn(async () => activityStatus(originalSession)) })
   const view = await mount(<MobileConversationSurface client={f.client} agentSessionId="session-original"
     connection={connection} platform={createBrowserPlatform()} />)
-  await paste(view.element, '原目标的排队输入')
+  await paste(view.element, '原目标的普通输入')
   const original = editor(view.element)
   const interrupt = button(view.element, 'Interrupt the current turn')
   const actions = interrupt.closest('[aria-label="Message actions"]')
@@ -60,15 +60,15 @@ it('keeps IME, queue Enter, immediate Cmd Enter and the independent current-turn
   expect(view.element.querySelectorAll('[aria-label="Interrupt the current turn"]')).toHaveLength(1)
   await click(interrupt)
   expect(f.signalAgent).toHaveBeenCalledExactlyOnceWith('session-original', { runId: 'run-original' }, 'SIGINT')
-  expect(original.textContent).toBe('原目标的排队输入')
+  expect(original.textContent).toBe('原目标的普通输入')
   for (const marker of [{ isComposing: true }, { keyCode: 229 }]) {
     await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...marker })))
   }
   expect(f.submit).not.toHaveBeenCalled()
-  const queuedDraft = getDeviceWorkface().snapshot().record.conversation.drafts.find(([key]) => key === JSON.stringify(['draft', 'session-original']))![1]
+  const regularDraft = getDeviceWorkface().snapshot().record.conversation.drafts.find(([key]) => key === JSON.stringify(['draft', 'session-original']))![1]
   await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   expect(f.submit).toHaveBeenCalledOnce()
-  expect(f.submit.mock.calls[0]![0]).toMatchObject({ agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, execution: 'default', prompt: queuedDraft })
+  expect(f.submit.mock.calls[0]![0]).toMatchObject({ agentSessionId: 'session-original', expectedRun: { runId: 'run-original' }, execution: 'default', prompt: regularDraft })
   await paste(view.element, '原目标的立即输入')
   await act(async () => original.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
   expect(f.submit).toHaveBeenCalledTimes(2)
@@ -76,4 +76,34 @@ it('keeps IME, queue Enter, immediate Cmd Enter and the independent current-turn
   expect(editor(view.element)).toBe(original)
   expect(f.sessions.get('session-original')).toBe(originalSession)
   expect(f.signalAgent).toHaveBeenCalledTimes(1)
+})
+
+it('attempts a regular mobile send once and retains the draft if the current turn has not ended', async () => {
+  const f = fixture()
+  const session = { ...f.sessions.get('session-original')!, semanticStatus: {
+    state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now()
+  } }
+  f.sessions.set('session-original', session)
+  Object.assign(f.client, { statusAgent: vi.fn(async () => activityStatus(session)) })
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('The previous turn has not ended.'), {
+    code: 'AGENT_TURN_END_UNCONFIRMED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  }))
+  const view = await mount(<MobileConversationSurface client={f.client} agentSessionId="session-original"
+    connection={connection} platform={createBrowserPlatform()} />)
+  const text = 'Keep this draft'
+  await paste(view.element, text)
+  const trigger = button(view.element, 'Send options')
+  await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  const menu = document.getElementById(trigger.getAttribute('aria-controls')!)
+  const items = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  expect(items.map(item => item.textContent)).toEqual(['Send now', 'Send if ready'])
+  await click(items[1]!)
+  await vi.waitFor(() => expect(view.element.textContent).toContain('The previous turn has not ended.'))
+  expect(f.submit).toHaveBeenCalledTimes(1)
+  const [request] = f.submit.mock.calls[0]!
+  expect(request).toMatchObject({ agentSessionId: session.agentSessionId, expectedRun: session.run, execution: 'default', prompt: text })
+  expect(request).not.toHaveProperty('admissionIntent')
+  expect(f.signalAgent).not.toHaveBeenCalled()
+  expect(editor(view.element).textContent).toBe(text)
+  expect(getDeviceWorkface().snapshot().record.conversation.drafts).toContainEqual([JSON.stringify(['draft', session.agentSessionId]), text])
 })
