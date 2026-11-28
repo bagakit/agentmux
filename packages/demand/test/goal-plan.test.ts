@@ -216,6 +216,51 @@ describe('node delegation and review', () => {
     expect((await reopened.get('outside-b'))!.title.length).toBe(100_000)
   })
 
+  it('binds each verdict to the original reviewer Run in the write transaction and does not rewrite an acknowledged verdict', async () => {
+    const reviewer = { kind: 'agent' as const, hostId: 'editor', runtimeId: 'review-runtime', id: 'reviewer' }
+    const growth = []
+    for (const [label, size] of [['a', 32], ['b', 100_000]] as const) {
+      await seedStoredDemand(store, { id: 'outside-' + label, title: 'x'.repeat(size), status: 'in_progress' })
+      const task = delegation(label)
+      await deliver(task)
+      const collected = await store.collectDelegationReport('goal', task.operationId,
+        { operationId: 'collect-' + label, replyMessageId: report(task).replyMessageId }, supervisor,
+        { hostId: reviewer.hostId, runtimeId: reviewer.runtimeId, agentSessionId: reviewer.id })
+      const grant = collected.demand.delegations!.find(entry => entry.operationId === task.operationId)!.collection!.workflowReview!
+      const admission = { owner: tickets.owner, runId: 'review-run', workflowOperationId: grant.operationId }
+      const review = { ...pass(tickets.id(label), task.operationId, grant.operationId + '-verdict'), deliveryHash: grant.deliveryHash }
+      const write = () => store.reviewPlanNode('goal', review, reviewer, admission)
+      await store.saveWorkflowReviewInput('goal', task.operationId, grant.operationId,
+        { kind: 'prepare', input: { runId: admission.runId, agentMuxNote: 'Original request' } })
+      await expect(write()).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+      await store.saveWorkflowReviewInput('goal', task.operationId, grant.operationId, { kind: 'claim' })
+      for (const patch of [{ runId: 'other' }, { workflowOperationId: 'other' }, { owner: { ...tickets.owner, namespace: 'other' } }])
+        await expect(store.reviewPlanNode('goal', review, reviewer, { ...admission, ...patch })).rejects.toMatchObject({ code: 'INVALID_INPUT' })
+      // The owner already read this exact revision during admission. Only replay
+      // must read the newly committed snapshot from disk.
+      await store.get('goal')
+      const before = await fs.stat(store.storePath)
+      const reads = vi.spyOn(fs, 'readFile'), writes = vi.spyOn(fs, 'rename')
+      try {
+        const first = await write()
+        const after = await fs.stat(store.storePath)
+        growth.push(after.size - before.size)
+        const replay = await write()
+        expect(replay.replayed).toBe(true)
+        expect(replay.demand.plan?.reviews).toEqual(first.demand.plan?.reviews)
+        expect(writes.mock.calls.filter(([,target]) => target === store.storePath)).toHaveLength(1)
+        const bytes = await Promise.all(reads.mock.results.map(async call => Buffer.byteLength(await call.value)))
+        expect(bytes.filter(size => size >= before.size)).toEqual([after.size])
+        expect((await fs.stat(store.storePath)).ino).toBe(after.ino)
+      } finally { reads.mockRestore(); writes.mockRestore() }
+    }
+    expect(growth[0]).toBeGreaterThan(0)
+    expect(growth[1]).toBeLessThanOrEqual(growth[0]! + 128)
+    const reopened = openDemandStore({ root })
+    expect((await reopened.get('goal'))!.plan?.reviews.map(item => item.nodeId)).toEqual([tickets.id('a'), tickets.id('b')])
+    expect((await reopened.get('outside-b'))!.title.length).toBe(100_000)
+  })
+
   it('keeps manual review distinct from an invalid reviewer and binds equal Session IDs to their Runtime', async () => {
     const a = delegation('a'), b = delegation('b')
     await deliver(a)
