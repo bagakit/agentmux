@@ -263,7 +263,9 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
         void source.forwardRpc('space.ls', { target: { spaceId } }).then(({ catalog }) => {
           if (originalConnection.current.client !== source || navigationRevision.current !== revision || source.runtimeOwnerIdentity?.()?.runtimeId !== retained.sourceRuntimeId) return
           const member = mobileMemberSelection(source, catalog, id, identity.context, hostId)
-          setObjectIdentity(current => current ? { ...current, member: member ?? retained } : current)
+          // Only a verified Source-local session has no member route. An uncertain
+          // lookup returns its own issue and keeps the original target isolated.
+          setObjectIdentity(current => current?.member === retained ? { ...current, member } : current)
         }).catch(error => { if (originalConnection.current.client === source && navigationRevision.current === revision) setNotice(error instanceof Error ? error.message : String(error)) })
       }
       return
