@@ -87,19 +87,19 @@ describe('cold compiled Core import boundary', () => {
     expect(result.code).toBe(0)
     expect(result.signal).toBeNull()
     expect(result.stderr).toBe('')
-    expect(result.stdout).toContain('typed local Agent and Desktop control')
+    expect(result.stdout).toContain('object-first Agent and Desktop control')
   })
 
-  it('preserves the actual non-history typed failure as the complete stderr JSON', async () => {
+  it('preserves the typed failure for an unavailable RPC owner as the complete stderr JSON', async () => {
     const root = await privateRoot()
-    const result = await node(root, [cli, 'handoff', '--to-session', 'synthetic-worker', '--task', 'synthetic-task'])
+    const result = await node(root, [cli, 'agent', 'handoff', '--to-session', 'synthetic-worker', '--task', 'synthetic-task'])
     await record('cold-cli-error', result)
     expect(result.code).toBe(1)
     expect(result.signal).toBeNull()
     expect(result.stdout).toBe('')
     // Deliberately parse the full original stream; no stripping or merging.
-    expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, operation: 'handoff',
-      error: { code: 'MANAGED_AGENT_CONTEXT_REQUIRED' } })
+    expect(JSON.parse(result.stderr)).toMatchObject({ ok: false, operation: 'agent.handoff',
+      error: { code: 'CONTROL_UNAVAILABLE', controlFailure: { disposition: 'not_applied', confirmedInputBytes: null } } })
   })
 })
 
@@ -182,7 +182,7 @@ describe('cold public Client native SQLite positive controls', () => {
     expect(page.source).toEqual({ providerId, nativeSessionId: 'native-source' })
     expect(page.items).toEqual([{ id: providerId === 'hermes' ? 'hermes-msg-1' : 'message-source',
       ...(providerId === 'opencode' ? { turnId: 'message-source' } : {}), kind: 'user-message',
-      contentParts: [{ kind: 'text', text: `Synthetic native ${providerId} body` }],
+      contentParts: [{ kind: 'text', text: `Synthetic native ${providerId} body`, contentEligibility: 'unconfirmed' }],
       startedAt: providerId === 'hermes' ? 100000 : 100 }])
     expect(page.nextCursor).toBeNull()
     expect(afterDatabase).toEqual(beforeDatabase)
