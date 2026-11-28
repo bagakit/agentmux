@@ -606,21 +606,34 @@ it('the real map associates a late original metadata endpoint with its project w
   expect(body).not.toBeNull()
   const originalNodes = [...graph().querySelectorAll<HTMLElement>('[data-collaboration-agent]')].filter(node => ['agent-a', 'agent-b'].some(id => node.dataset.collaborationAgent === JSON.stringify(['local', id])))
   expect(originalNodes).toHaveLength(2)
-  const geometry = originalNodes.map(node => [node, node.closest('.react-flow__node')?.getAttribute('style')] as const)
   const subjectKey = JSON.stringify(['local', 'late-resource-peer'])
   const locateLate = () => [...graph().querySelectorAll<HTMLElement>('[data-collaboration-agent]')].find(node => node.dataset.collaborationAgent === subjectKey)
   await settleCollaborationCanvas(() => expect(locateLate()?.closest('.react-flow__node')?.getAttribute('data-id')).toBe(collaborationAgentNode('retained-unplaced', subjectKey)))
+  const activeButton = (node: HTMLElement) =>
+    [...node.querySelectorAll('button')].find(button => !button.disabled && !button.closest('[inert], [aria-hidden="true"]'))!
+  // Request the reference metadata, then resume reading the original sender before it arrives.
+  await act(async () => activeButton(locateLate()!).focus())
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(subject('late-resource-peer'))
+  const sender = originalNodes.find(node => node.dataset.collaborationAgent === JSON.stringify(['local', 'agent-a']))!
+  const anchor = activeButton(sender)
+  await act(async () => anchor.focus())
+  expect(document.activeElement).toBe(anchor)
+  const senderPosition = sender.closest<HTMLElement>('.react-flow__node')!.style.transform
+  expect(senderPosition).toBeTruthy()
   const source: AgentSessionHistoryDescriptor = { hostId: 'local', agentSessionId: 'late-resource-peer', state: 'retired', history: {
     providerId: 'claude', executorId: 'claude', workspacePath: workspace.path, createdAt: fixtureEpoch(1) } }
   await act(async () => pending.resolve({ reference: subject(source.agentSessionId), source, issue: null }))
   await settleCollaborationCanvas(() => expect(locateLate()?.closest('.react-flow__node')?.getAttribute('data-id')).toBe(collaborationAgentNode(workspaceProjectId(workspace), subjectKey)))
   expect(bodyNode()).toBe(body); expect(viewport.getAttribute('style')).toBe(camera)
-  for (const [node, style] of geometry) { expect(node.isConnected).toBe(true); expect(node.closest('.react-flow__node')?.getAttribute('style')).toBe(style) }
+  // Changing area membership may move neighbors, but not the active reading anchor.
+  expect(sender.closest<HTMLElement>('.react-flow__node')!.style.transform).toBe(senderPosition)
+  expect(document.activeElement).toBe(anchor)
+  for (const node of originalNodes) expect(node.isConnected).toBe(true)
   expect(lookup).toHaveBeenCalledExactlyOnceWith(subject('late-resource-peer'))
   expect(vi.mocked(api.sessions.messageEvents).mock.calls.length).toBeGreaterThan(0)
   expect(vi.mocked(api.sessions.messageEvents).mock.calls.every(([reference]) => reference.agentSessionId !== source.agentSessionId)).toBe(true)
   expect(api.sessions.readMessage).toHaveBeenCalledExactlyOnceWith(subject('agent-a'), 'message-a')
-  await act(async () => locateLate()!.querySelector<HTMLButtonElement>('button')!.click())
+  await act(async () => activeButton(locateLate()!).click())
   expect(graph().querySelector('[aria-label="Area affiliation"]')?.textContent).toContain('Workspace association')
   expect(graph().querySelector('[aria-label="Area affiliation"]')?.textContent).toContain(workspace.name)
   expect([...graph().querySelectorAll('button')].some(button => button.textContent?.includes('Open workface'))).toBe(false)
