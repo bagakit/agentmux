@@ -17,17 +17,23 @@ export function ConversationMessageDisclosure({ preview, reveal, children, summa
   const [presented, setPresented] = useState(reveal || expanded || controlledOpen === true)
   const body = useRef<HTMLDivElement>(null)
   const [, selectionChanged] = useState(0)
-  const record = body.current?.parentElement
-  const document = body.current?.ownerDocument, selection = document?.defaultView?.getSelection()
+  const bodyNode = body.current
+  const record = bodyNode?.parentElement
+  const document = bodyNode?.ownerDocument, selection = document?.defaultView?.getSelection()
   let selected = false, selectedRecord = false
-  if (selection && !selection.isCollapsed && selection.rangeCount && body.current) {
+  if (bodyNode && selection?.rangeCount) {
     try {
-      selected = selection.getRangeAt(0).intersectsNode(body.current)
-      selectedRecord = Boolean(record && selection.getRangeAt(0).intersectsNode(record))
+      // The Range's endpoints answer this without Chromium's synchronous selection layout.
+      const range = selection.getRangeAt(0)
+      if (!range.collapsed) {
+        selected = range.intersectsNode(bodyNode)
+        selectedRecord = Boolean(record && range.intersectsNode(record))
+      }
     } catch { selected = selectedRecord = true }
   }
-  const focused = Boolean(body.current && document?.activeElement && body.current.contains(document.activeElement))
-  const focusedRecord = Boolean(record && document?.activeElement && record.contains(document.activeElement))
+  const focusedElement = document?.activeElement ?? null
+  const focused = bodyNode?.contains(focusedElement) ?? false
+  const focusedRecord = record?.contains(focusedElement) ?? false
   const open = reveal || selected || focused || (controlledOpen ?? choice ?? expanded)
   const suppressed = hidden && !reveal && !selectedRecord && !focusedRecord && controlledOpen !== true && choice !== true
   useEffect(() => {
