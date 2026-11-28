@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createRequire } from 'node:module'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -17,8 +17,7 @@ await assertCoreDistBuiltFromCurrentSource()
 assert.equal(await staleDistComplaint(join(root, 'packages/capsule')), null, 'Build the current standalone Capsule package before this product proof')
 run(process.execPath, ['apps/host/scripts/build.mjs'])
 run('pnpm', ['--filter', '@agentmux/host', 'typecheck'])
-run(process.execPath, ['--test', ...(await readdir(join(root, 'packages/capsule/test')))
-  .filter(name => name.endsWith('.test.mjs')).map(name => join('packages/capsule/test', name))])
+run('pnpm', ['--filter', '@agentmux/capsule', 'test:node'])
 run(process.execPath, ['packages/core/scripts/verify-capsule-core.mjs', ...(mutations ? ['--mutations'] : [])])
 if (mutations) run('pnpm', ['--filter', '@agentmux/capsule', 'test:mutation'])
 
