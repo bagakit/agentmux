@@ -1906,10 +1906,19 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         ...(late && pending ? { completesOpening: pending } : {}), ...(live ? { liveChanges: live.receipt } : {}), ...(relocated?.size ? { relocations: relocated } : {}), units: projected.units.reverse(), coverage: projected.coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), order: projected.order, navigation,
         ...(state.anchor ? { anchor: state.anchor } : {}), revision: baseRevision + 1, checkpoint: frontier, requestKey, outside, history, inputAdoption, inputRecords: accepted }
       if (state.processDetails === 'outline') {
-        const cut = conversationRevision(frontier)
-        snapshot.outline = projectConversationOutline(snapshot.units, frontier, snapshot.coverage, snapshot.order, previous?.outline, mintObjectId,
-        (id, revision) => encode({ ...ref, group: { parent: view.id, id, revision, cut }, version: 1, mode: 'inspect', processDetails: 'deferred',
-          scope: frontier.scope, position: {}, ...(frontier.inputProjection ? { inputProjection: frontier.inputProjection } : {}) }), port.nativeRecordAvailable === true, unit => deferredUnit(unit, port.nativeRecordAvailable === true))
+        // Only this parent's accepted outline can supply a frozen span. Advancing
+        // the read extent alone leaves its own cut, coverage and order intact.
+        const reuseGroups = !!previous?.outline && previous.checkpoint.inputProjection === frontier.inputProjection &&
+          same(previous.checkpoint.scope, frontier.scope) && same(previous.order, snapshot.order) &&
+          retainsLiveCoverage(previous.coverage, snapshot.coverage)
+        // A new span may have different coverage at the very same frontier.
+        // Qualify its signed cut by the issuing frame so both remain addressable.
+        let groupCut: string | undefined
+        snapshot.outline = projectConversationOutline(snapshot.units, frontier, snapshot.coverage, snapshot.order, previous?.outline, reuseGroups, mintObjectId,
+          (id, revision) => encode({ ...ref, group: { parent: view.id, id, revision, cut: groupCut ??= conversationRevision([frontier, snapshot.revision]) },
+            version: 1, mode: 'inspect', processDetails: 'deferred', scope: frontier.scope, position: {},
+            ...(frontier.inputProjection ? { inputProjection: frontier.inputProjection } : {}) }),
+          port.nativeRecordAvailable === true, unit => deferredUnit(unit, port.nativeRecordAvailable === true))
       }
       if (ranges && previous && (same(frontier.scope, state.scope) || mode === 'changes' && late)) {
         const wire = (frame: Snapshot) => frame.outline?.rows ?? wireUnits(frame, state.processDetails, port.nativeRecordAvailable === true)

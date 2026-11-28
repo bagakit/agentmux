@@ -41,7 +41,7 @@ export function isConversationOutlinePeer(unit: ConversationUnit) {
 
 /** Process disclosure only assigns reading positions. The graph owns events, relations and order. */
 export function projectConversationOutline(units: readonly ConversationUnit[], checkpoint: ConversationFrontier, coverage: ConversationSourceCoverage[],
-  order: ConversationTimeline['order'], previous: ConversationOutlineFrame | undefined, groupId: () => string,
+  order: ConversationTimeline['order'], previous: ConversationOutlineFrame | undefined, reuseGroups: boolean, groupId: () => string,
   read: (id: string, revision: string) => string, nativeRecordAvailable: boolean, visible: (unit: ConversationUnit) => ConversationUnit): ConversationOutlineFrame {
   const rows: ConversationOutlineFrame['rows'] = [], groups = new Map<string, ConversationGroupSpan>(), parents = new Map<string, string>()
   const locations: ConversationOutlineFrame['locations'] = new Map()
@@ -52,21 +52,31 @@ export function projectConversationOutline(units: readonly ConversationUnit[], c
   function flush() {
     if (!members.length) return
     const id = priorId && !groups.has(priorId) ? priorId : groupId()
-    const placements = peers.map(({ unit, after }) => ({ eventId: unit.event.id, after }))
-    const revision = conversationRevision([members.map(unit => [unit.event.id, unit.event.revision]), placements])
-    const status = !sources.has('captured') ? (['failed', 'running', 'interrupted'] as const).find(value => states.has(value))
-      ?? (states.size === 1 && states.has('complete') ? 'complete' : undefined) : undefined
-    const token = read(id, revision), known = previous?.groups.get(id)
-    const entry: ConversationGroupEntry = known?.entry.group.read === token ? known.entry : { kind: 'group', group: {
-      id, revision, count: members.length, recordCount: members.length, failureCount, sources: [...sources], read: token, systemOnly: systemOnly && !failureCount,
-      ...(status ? { status } : {}), ...(timed && startedAt !== undefined ? { startedAt, updatedAt: updatedAt! } : {}), ...(placements.length ? { peers: placements } : {}) } }
-    members.reverse().forEach((unit, offset) => {
+    const known = reuseGroups ? previous?.groups.get(id) : undefined
+    const placements = known?.entry.group.peers
+    // The graph reuses a unit only with its exact original records and event.
+    // Members accumulate oldest first, but the frozen child reads newest first.
+    let span: ConversationGroupSpan
+    if (known && known.members.length === members.length && members.every((unit, i) => known.members[members.length - 1 - i] === unit) &&
+        peers.length === (placements?.length ?? 0) && peers.every(({ unit, after }, i) => placements![i]!.eventId === unit.event.id && placements![i]!.after === after)) {
+      span = known
+    } else {
+      const positions = peers.map(({ unit, after }) => ({ eventId: unit.event.id, after }))
+      const revision = conversationRevision([members.map(unit => [unit.event.id, unit.event.revision]), positions])
+      const status = !sources.has('captured') ? (['failed', 'running', 'interrupted'] as const).find(value => states.has(value))
+        ?? (states.size === 1 && states.has('complete') ? 'complete' : undefined) : undefined
+      const entry: ConversationGroupEntry = { kind: 'group', group: {
+        id, revision, count: members.length, recordCount: members.length, failureCount, sources: [...sources], read: read(id, revision), systemOnly: systemOnly && !failureCount,
+        ...(status ? { status } : {}), ...(timed && startedAt !== undefined ? { startedAt, updatedAt: updatedAt! } : {}), ...(positions.length ? { peers: positions } : {}) } }
+      span = { entry, members: members.reverse(), checkpoint, coverage, order }
+    }
+    span.members.forEach((unit, offset) => {
       parents.set(unit.event.id, id)
       for (const record of unit.records) locations.set(record.id, { group: id, offset })
     })
     for (const peer of peers) parents.set(peer.unit.event.id, id)
-    rows.push(entry, ...peers.map(peer => peer.unit))
-    groups.set(id, { entry, members, checkpoint, coverage, order })
+    rows.push(span.entry, ...peers.map(peer => peer.unit))
+    groups.set(id, span)
     members = []; peers = []; priorId = undefined; turn = undefined; startedAt = undefined; updatedAt = undefined; timed = true; failureCount = 0; systemOnly = true
     sources.clear(); states.clear()
   }
