@@ -1,18 +1,18 @@
 {
   "sources": {
     "darwin-arm64": {
-      "commit": "ef8fd314a73963390e9d8f0a34ea55e187009c28",
-      "tree": "bca157a4ae43ca04396ec9b05691a685e06fd621"
+      "commit": "36254c11b01c836f3a3ecc61c378bb2a76cc4863",
+      "tree": "3b3e37ea39d74a081c9ab6fafdd2ee3a7b145671"
     },
     "linux-x64": {
-      "commit": "ef8fd314a73963390e9d8f0a34ea55e187009c28",
-      "tree": "bca157a4ae43ca04396ec9b05691a685e06fd621"
+      "commit": "36254c11b01c836f3a3ecc61c378bb2a76cc4863",
+      "tree": "3b3e37ea39d74a081c9ab6fafdd2ee3a7b145671"
     }
   },
   "version": "0.1.0",
   "protocol": 25,
   "manifests": {
-    "darwin-arm64": "ff4379f57f13287d5f900d47216210dc207d7e2b277a807ba4d687ea2e841ef9",
-    "linux-x64": "528d9f6ec5defe1be0bbb72afabcabf92d5c3f319f3431beb0a29a79146d4df1"
+    "darwin-arm64": "d1bd293460c333362850bc20ec110236d29ef2e6756a7fa386a499245f3de1b0",
+    "linux-x64": "9cb7698b3dd5b1f1ba293eb3571af272f80f69957428ec635a69c8f4fefeb8e5"
   }
 }

@@ -1,9 +1,9 @@
 {
   "schema": "ctxmux.local-artifacts.v1",
   "source": {
-    "commit": "ef8fd314a73963390e9d8f0a34ea55e187009c28",
-    "tree": "bca157a4ae43ca04396ec9b05691a685e06fd621",
-    "commit_time_unix": "1793392820",
+    "commit": "36254c11b01c836f3a3ecc61c378bb2a76cc4863",
+    "tree": "3b3e37ea39d74a081c9ab6fafdd2ee3a7b145671",
+    "commit_time_unix": "1793393955",
     "worktree_clean": true
   },
   "product": {
@@ -19,11 +19,11 @@
   "build": {
     "profile": "release",
     "locked": true,
-    "source_date_epoch": "1793392820",
+    "source_date_epoch": "1793393955",
     "rustc": "1.96.0",
     "cargo": "cargo 1.96.0 (30a34c682 2026-05-25)",
     "node": "v24.14.1",
-    "npm": "10.9.2"
+    "npm": "11.12.1"
   },
   "sdk": {
     "name": "@ctxmux/sdk",
@@ -53,8 +53,8 @@
       "version": "0.1.0",
       "protocol": 25,
       "path": "bin/ctxmuxd",
-      "sha256": "64fdc006b57a813801397484908f658735a78ed666f116a8aa6696838d8e5a68",
-      "bytes": 8439056,
+      "sha256": "bb9b069df14d4dca473a19a93212df70d58b0d8dcc742129f65b1e3005624712",
+      "bytes": 8427008,
       "mode": "0755"
     }
   ],
