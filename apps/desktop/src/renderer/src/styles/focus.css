@@ -487,10 +487,11 @@
 .focus-context-card > .focus-context.is-selected { background: var(--surface-3); }
 .focus-goal__trigger { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 18px; height: 18px; padding: 0 2px; gap: 2px; box-sizing: border-box; }
 .focus-goal__trigger { border: 0; border-radius: 4px; background: transparent; color: var(--text-3); cursor: pointer; }
+.focus-goal__trigger:has(.focus-goal__ticket-count) { color: var(--text-2); }
 .focus-goal__trigger:hover, .focus-goal__trigger[data-state='open'] { color: var(--text); background: var(--surface-3); }
 .focus-goal__trigger:focus-visible { outline: 1px solid var(--green); outline-offset: 1px; }
-.focus-goal__count { font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.focus-goal__ticket-count { font-size: 10px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-goal__count, .focus-goal__ticket-count { font-size: var(--fs-micro); font-weight: 500; font-variant-numeric: tabular-nums; }
+.focus-goal__ticket-count { display: inline-flex; align-items: center; gap: var(--sp-1); white-space: nowrap; }
 .focus-goal__unknown { position: absolute; top: -2px; right: -2px; display: grid; place-items: center; width: 9px; height: 9px; border-radius: 50%; background: var(--surface-2); color: var(--text-2); font-size: 8px; line-height: 1; font-weight: 600; }
 .focus-goal__menu { width: 340px; max-width: calc(100vw - 24px); max-height: min(440px, 65vh); overflow-y: auto; }
 .focus-goal__label { padding: 6px 8px 4px; color: var(--text-3); font-size: var(--fs-micro); line-height: 1.4; font-weight: 500; }
@@ -502,8 +503,7 @@
 .focus-goal__roles[data-goal-roles='unconfirmed'] { padding-top: 4px; border-top: 1px solid var(--line); color: var(--text-3); }
 .focus-goal__group + .focus-goal__group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-soft); }
 .focus-goal__tickets { margin: 2px 8px 6px; padding: 4px 0 0 6px; border-inline-start: 1px solid var(--line); }
-.focus-goal__ticket-label, .focus-goal__ticket-note { margin: 2px 5px; font-size: var(--fs-micro); color: var(--text-3); }
-.focus-goal__ticket-note { color: var(--amber-text); }
+.focus-goal__ticket-label { margin: 2px 5px; font-size: var(--fs-micro); color: var(--text-3); }
 .focus-goal__tickets > .goal-card-workflow { height: 38px; margin: 3px 5px 4px; max-width: calc(100% - 10px); }
 .focus-goal__menu .focus-goal__ticket { align-items: flex-start; gap: 6px; }
 .focus-goal__ticket > span:last-child { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }

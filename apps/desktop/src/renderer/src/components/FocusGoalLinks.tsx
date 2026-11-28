@@ -9,19 +9,29 @@ import { GoalPlanThumbnail } from './GoalPlanThumbnail'
 import { GoalPlanMark, goalPlanStateLabel } from './GoalPlanState'
 
 const GoalIcon = semanticIconComponent('object.goal')
+const TicketIcon = semanticIconComponent('object.goal-ticket')
 
-function ticketCountLabel(count: number, incomplete: boolean) {
-  if (incomplete && !count) return 'Ticket count unconfirmed'
-  return `${count} ${incomplete ? 'confirmed ' : ''}current ${count === 1 ? 'Ticket' : 'Tickets'}`
+function ticketCountLabel(count: number, incomplete: boolean, acrossGoals = false) {
+  const scope = acrossGoals ? ' across these Goals' : ''
+  if (incomplete && !count) return `Ticket count unconfirmed${scope}`
+  const quantity = `${count} ${incomplete ? 'confirmed ' : ''}current ${count === 1 ? 'Ticket' : 'Tickets'}`
+  return `${quantity}${scope}${incomplete ? ' · total unconfirmed' : ''}`
 }
 
 function FocusGoalMark({ links }: { links: Links }) {
-  const { ticketCount, ticketsIncomplete } = links
-  return <><GoalIcon size={13} aria-hidden="true" />{links.confirmedCount > 1 ? <span className="focus-goal__count">{links.confirmedCount}</span> : null}
-    {ticketCount || ticketsIncomplete ? <span className="focus-goal__ticket-count" aria-hidden="true">
-      {links.confirmedCount > 1 ? '· ' : ''}{ticketCount ? `${ticketCount}${ticketsIncomplete ? '+' : ''} ${ticketCount === 1 && !ticketsIncomplete ? 'Ticket' : 'Tickets'}` : 'Tickets ?'}
-    </span> : null}
-    {!links.confirmedCount ? <span className="focus-goal__unknown" aria-hidden="true">?</span> : null}</>
+  const { confirmedCount, ticketCount, ticketsIncomplete } = links
+  return <>
+    <GoalIcon size={13} />
+    {confirmedCount > 1 && <span className="focus-goal__count" aria-hidden="true">{confirmedCount}</span>}
+    {!links.confirmedCount ? <span className="focus-goal__unknown" aria-hidden="true">?</span> : null}
+    {ticketCount || ticketsIncomplete ? (
+      <span className="focus-goal__ticket-count" aria-hidden="true">
+        {confirmedCount > 1 && <span>·</span>}
+        <TicketIcon size={13} />
+        {ticketCount ? `${ticketCount}${ticketsIncomplete ? '+' : ''}` : '?'}
+      </span>
+    ) : null}
+  </>
 }
 function roleLabel(role: GoalRelationRole): string {
   if (role.kind === 'supervisor' && (role.source.kind === 'dispatch-attention' || role.source.kind === 'delegation-attention')) return 'Supervision notice'
@@ -47,7 +57,6 @@ function TicketEntries({ reading, onSelect }: { reading: FocusGoalTicketReading;
   }, [reading.plan])
   return <div className="focus-goal__tickets">
     <Menu.Label className="focus-goal__ticket-label">{ticketCountLabel(reading.items.length, reading.incomplete)}</Menu.Label>
-    {reading.incomplete && reading.items.length ? <div className="focus-goal__ticket-note">Ticket coverage unconfirmed</div> : null}
     {reading.items.length ? <GoalPlanThumbnail demand={reading} highlightedTickets={highlightedTickets} activeTicket={activeTicket} /> : null}
     {reading.items.map(ticket => <Menu.Item key={ticket.id} className="tab-context-menu__item focus-goal__ticket" data-focus-ticket-id={ticket.id} aria-description={dependencies.get(ticket.id)}
       onSelect={() => onSelect(ticket.id)} onFocus={() => setActiveTicket(ticket.id)} onBlur={() => setActiveTicket(undefined)}
@@ -84,13 +93,13 @@ export const FocusGoalLinks = memo(function FocusGoalLinks({ links, onOpenChange
   const unknown = !links.confirmedCount
   const hasTicketCount = Boolean(links.ticketCount || links.ticketsIncomplete)
   const goalLabel = unknown ? 'Possible Goal links · Session Host unconfirmed' : `${links.confirmedCount} ${links.confirmedCount === 1 ? 'Goal' : 'Goals'}${candidates.length ? ' · additional possible Goal links' : ''}`
-  const label = hasTicketCount ? `${goalLabel} · ${ticketCountLabel(links.ticketCount, links.ticketsIncomplete)}${links.confirmedCount > 1 ? ' across these Goals' : ''}` : goalLabel
+  const label = hasTicketCount ? `${goalLabel} · ${ticketCountLabel(links.ticketCount, links.ticketsIncomplete, links.confirmedCount > 1)}` : goalLabel
   const single = links.items.length === 1 ? links.items[0] : undefined
   const select = (goalId: string) => { change(false); void navigate(goalId) }
   const selectTicket = (goal: FocusGoalLink, nodeId: string) => { change(false); void navigate(goal.goalId, { nodeId, address: goal.ticketReading?.address }) }
   const entry = (goal: FocusGoalLink) => <GoalEntry key={goal.goalId} goal={goal} sources={sources} onSelect={() => select(goal.goalId)} onSelectTicket={nodeId => selectTicket(goal, nodeId)} />
   return <Menu.Root open={active && open} onOpenChange={change}>
-    <Menu.Trigger ref={trigger} className="focus-goal__trigger" data-goal-host-unconfirmed={unknown || undefined} data-focus-ticket-count={hasTicketCount || undefined} aria-label={label}
+    <Menu.Trigger ref={trigger} className="focus-goal__trigger" data-goal-host-unconfirmed={unknown || undefined} aria-label={label}
       onFocus={() => { if (active && !restoringFocus.current) change(true) }}
       onPointerDown={event => { if (single && event.button === 0) event.preventDefault() }}
       onClick={event => { if (single) { event.preventDefault(); select(single.goalId) } }}

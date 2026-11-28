@@ -48,22 +48,17 @@
   transition: background-color var(--dur-fast) var(--ease-enter);
 }
 .focus-context--list[data-focus-list-goal] { padding-inline-end: 30px; }
-.focus-context-card:has(> .focus-goal__trigger[data-focus-ticket-count]) > .focus-context--list[data-focus-list-goal] { padding-inline-end: 92px; }
-.focus-context-group__cards[data-focus-card-layout='list'] > [data-focus-card-key] .focus-goal__trigger {
-  inset-inline-end: 6px;
-  top: 8px;
-}
-.focus-context-card:has(> .agent-operation-feedback--focus-fork) {
+.focus-context-card:has(> .agent-operation-feedback--focus-fork, > .focus-goal__trigger) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
 }
-.focus-context-card:has(> .agent-operation-feedback--focus-fork) > * { grid-column: 1 / -1; }
-.focus-context-card:has(> .agent-operation-feedback--focus-fork) > .focus-context--list {
+.focus-context-card:has(> .agent-operation-feedback--focus-fork, > .focus-goal__trigger) > * { grid-column: 1 / -1; }
+.focus-context-card:has(> .agent-operation-feedback--focus-fork, > .focus-goal__trigger) > .focus-context--list {
   grid-column: 1; grid-row: 1; padding-inline-end: var(--sp-2);
 }
 .focus-context-card > .agent-operation-feedback--focus-fork { grid-column: 2; grid-row: 1; align-self: start; margin: 6px 2px 0; }
-.focus-context-card:has(> .agent-operation-feedback--focus-fork) > .focus-goal__trigger {
-  position: static; grid-column: 3; grid-row: 1; align-self: start; margin: 6px 6px 0 2px;
+.focus-context-card:has(> .focus-context--list) > .focus-goal__trigger {
+  position: static; grid-column: 3; grid-row: 1; align-self: start; margin: 8px 6px 0 2px;
 }
 .focus-task-list__line {
   display: grid;
