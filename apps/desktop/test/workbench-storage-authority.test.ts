@@ -56,14 +56,14 @@ it('refuses an outgoing UI update for unknown or missing storage before any exit
 })
 it('awaits the actual renderer preparation, bounds a missing response, and allows a later retry', async () => {
   vi.useFakeTimers(); let resolve!: () => void
-  const executeJavaScript = vi.fn(() => new Promise<void>(done => { resolve = done }))
+  const executeJavaScript = vi.fn(() => new Promise<null>(done => { resolve = () => done(null) }))
   const window = { isDestroyed: () => false, webContents: Object.assign(new EventEmitter(), { isDestroyed: () => false, isCrashed: () => false, executeJavaScript }) } as unknown as BrowserWindow
   const first = prepareWindowWorkbenchForQuit(window)
-  expect(executeJavaScript).toHaveBeenCalledWith('window.agentmuxPrepareRendererUpdate("quit")')
+  expect(executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('window.agentmuxPrepareRendererUpdate("quit")'))
   const rejected = expect(first).rejects.toThrow('five seconds')
   await vi.advanceTimersByTimeAsync(5_000); await rejected
   resolve(); await Promise.resolve()
-  executeJavaScript.mockResolvedValueOnce(undefined); await expect(prepareWindowWorkbenchForQuit(window)).resolves.toBeUndefined()
+  executeJavaScript.mockResolvedValueOnce(null); await expect(prepareWindowWorkbenchForQuit(window)).resolves.toBeUndefined()
   expect(executeJavaScript).toHaveBeenCalledTimes(2); expect(vi.getTimerCount()).toBe(0)
 })
 it('reports a quit preparation failure through the existing service window without destroying the window', () => {

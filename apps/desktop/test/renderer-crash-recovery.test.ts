@@ -11,7 +11,7 @@ function fixture() {
   let quitting = false
   let destroyed = false
   const reload = vi.fn(() => { crashed = false })
-  const executeJavaScript = vi.fn(async () => {})
+  const executeJavaScript = vi.fn(async () => null)
   const requestQuit = vi.fn()
   const showMessageBox = vi.fn(async (_window: BrowserWindow, _options: MessageBoxOptions) => ({ response: 2, checkboxChecked: false }))
   const window = Object.assign(windowEvents, {
@@ -92,9 +92,9 @@ describe('Main-owned renderer crash recovery', () => {
     const f = fixture()
     f.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
     let saved: () => void = () => {}
-    f.executeJavaScript.mockImplementationOnce(() => new Promise(resolve => { saved = resolve }))
+    f.executeJavaScript.mockImplementationOnce(() => new Promise(resolve => { saved = () => resolve(null) }))
     const recovering = f.recover()
-    await vi.waitFor(() => expect(f.executeJavaScript).toHaveBeenCalledWith('window.agentmuxPrepareRendererUpdate("reload")'))
+    await vi.waitFor(() => expect(f.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('window.agentmuxPrepareRendererUpdate("reload")')))
     expect(f.reload).not.toHaveBeenCalled()
     const options = f.showMessageBox.mock.calls[0]![1]
     expect(options.message).toBe('Recover the interface')
@@ -142,7 +142,7 @@ describe('Main-owned renderer crash recovery', () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
     f.showMessageBox.mockResolvedValueOnce({ response: 0, checkboxChecked: false })
     let saved: () => void = () => {}
-    f.executeJavaScript.mockImplementationOnce(() => new Promise(resolve => { saved = resolve }))
+    f.executeJavaScript.mockImplementationOnce(() => new Promise(resolve => { saved = () => resolve(null) }))
     const recovering = f.recover()
     await vi.waitFor(() => expect(f.executeJavaScript).toHaveBeenCalledTimes(1))
     if (state === 'quit') f.setQuitting()

@@ -57,7 +57,7 @@ try {
   receipt.treeBefore = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: root, encoding: 'utf8' }).trim()
   receipt.inputsBefore = await hashes()
   const source = Object.fromEntries(await Promise.all(products.map(async name => [name, await fs.readFile(path.join(root, name), 'utf8')])))
-  const handoff = 'await quit(destination, previousScope.admissions, semanticHost)'
+  const handoff = 'await quit(destination, previousScope.admissions, semanticHost, before?.main.pid)'
   assert.equal(source[products[0]].split(handoff).length - 1, 1, 'The default installer must have exactly one prepared semantic plan handoff')
   const begin = source[products[1]].indexOf('export async function inspectSemanticHostForInstall(')
   const end = source[products[1]].indexOf('/** Called only after normal GUI quit.', begin)
@@ -88,7 +88,7 @@ try {
     { name: 'late-common-prepare-original-restored-green', product: products[0], before: lateGuard, after: lateGuard, failures: [] }
   ] : [
     { name: 'baseline-original', product: products[0], before: handoff, after: handoff, failures: [] },
-    { name: 'withdraw-prepared-plan-assertion-red', product: products[0], before: handoff, after: handoff.replace(', semanticHost)', ', null)'), failures: [successCase, ...changedCases, endpointWorkerCase, ...sameSourceChildCases, uiSuccessCase, ...uiChangedCases, ...uiSameSourceChildCases, unrelatedAncestryCase, unknownAdmissionCase, externalActivationCase, originalSurvivorCase, retainedAdmissionCase, ...nativeRunCases] },
+    { name: 'withdraw-prepared-plan-assertion-red', product: products[0], before: handoff, after: handoff.replace(', semanticHost,', ', null,'), failures: [successCase, ...changedCases, endpointWorkerCase, ...sameSourceChildCases, uiSuccessCase, ...uiChangedCases, ...uiSameSourceChildCases, unrelatedAncestryCase, unknownAdmissionCase, externalActivationCase, originalSurvivorCase, retainedAdmissionCase, ...nativeRunCases] },
     { name: 'prepared-plan-original-restored-green', product: products[0], before: handoff, after: handoff, failures: [] },
     { name: 'relax-exact-semantic-fence-assertion-red', product: products[1], before: fence, after: weakFence, failures: [...changedCases, ...uiChangedCases] },
     { name: 'exact-semantic-fence-original-restored-green', product: products[1], before: fence, after: fence, failures: [] },

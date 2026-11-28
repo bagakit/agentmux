@@ -52,12 +52,12 @@ function quitHarness(disposeOwners: () => Promise<void>, overrides: Record<strin
   const records: CrashRecord[] = [], stderr: string[] = []
   const app = { quit: vi.fn(), getVersion: () => 'quit-test-version' }
   const exitAfterFailure = vi.fn()
-  const dependencies = { singleFlight, disposeOwners, reportQuitDisposalFailure,
+  const dependencies = { singleFlight, disposeOwners, reportQuitDisposalFailure, crashRecordFrom,
     workbenchWindow: {}, prepareWindowWorkbenchForQuit: vi.fn(async () => {}), reportWorkbenchQuitFailure: vi.fn(),
     persistWindowGeometryForQuit: vi.fn(async () => {}), windowGeometryStore: {}, workbenchWindows: null,
     crashLog: { appendSync: (record: CrashRecord) => records.push(record) }, app,
     process: { pid: 4242, stderr: { write: (line: string) => stderr.push(line) } }, exitAfterFailure, ...overrides }
-  const harness = execute(`const { ${Object.keys(dependencies).join(', ')} } = dependencies; let allowingQuit = false;
+  const harness = execute(`const { ${Object.keys(dependencies).join(', ')} } = dependencies; let allowingQuit = false, quitRequested = true;
     const ${declaration(main, 'prepareQuit').getText(main)};
     return { prepareQuit, allowingQuit: () => allowingQuit };`, dependencies) as { prepareQuit(): Promise<void>; allowingQuit(): boolean }
   return { ...harness, records, stderr, app, exitAfterFailure, dependencies }
@@ -99,6 +99,8 @@ it('actual Main quit retains the workbench if its existing save path fails befor
   const f = quitHarness(cleanup, { prepareWindowWorkbenchForQuit: async () => { throw failedSave }, reportWorkbenchQuitFailure: report })
   await f.prepareQuit()
   expect(report).toHaveBeenCalledWith(f.dependencies.workbenchWindow, failedSave)
+  expect(f.records).toEqual([expect.objectContaining({ kind: 'quit-save-failure', phase: 'renderer-save',
+    summary: 'quit renderer-save: workbench save unconfirmed', pid: 4242 })])
   expect(f.dependencies.persistWindowGeometryForQuit).not.toHaveBeenCalled()
   expect(cleanup).not.toHaveBeenCalled()
   expect(f.app.quit).not.toHaveBeenCalled()

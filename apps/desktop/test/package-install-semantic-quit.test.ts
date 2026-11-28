@@ -17,6 +17,8 @@ type Scope = {
   omitSystemAncestor?: boolean
   events: string[]; signals: [number, string][]; cutover: boolean
   beforeQuit?: () => Promise<void>
+  quitCheckpointFails?: boolean
+  quitAppKitBirthOffset?: number
   afterGuiQuit?: () => void
   beforeSemanticStop?: () => void
   completeActivation?: boolean
@@ -46,7 +48,8 @@ vi.mock('node:child_process', async importOriginal => {
         socketPath: join(f.root, 'native.sock'), owner: { runtimeId: 'original-runtime',
           ownerInstanceId: f.publicPid === 311 ? 'candidate-owner' : 'original-owner' } }), stderr: '' }
     }
-    if (command === '/usr/bin/python3') {
+    if (command === process.execPath && args[1] === '--node-modes') {
+      expect(args[0]).toMatch(/package-native-observation\.mjs$/)
       const requested = args.slice(2).map(Number)
       return { stdout: JSON.stringify(rows.filter(row => requested.includes(row.pid)).map(row => ({
         uid: row.uid, pid: row.pid, ppid: row.ppid, birth: row.birth,
@@ -59,6 +62,18 @@ vi.mock('node:child_process', async importOriginal => {
       const selected = requested ? rows.filter(row => requested.includes(row.pid)) : rows
       if (!selected.length) throw Object.assign(new Error('Owned process exited'), { code: 1, stdout: '', stderr: '' })
       return { stdout: selected.map(row => `${row.uid} ${row.pid} ${row.ppid} ${row.birth} ${row.command}`).join('\n') + '\n', stderr: '' }
+    }
+    if (command === '/bin/launchctl') {
+      if (args[0] === 'getenv') {
+        expect(['AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY', 'HOME']).toContain(args[1])
+        return { stdout: '', stderr: '' }
+      }
+      const responses: Record<string, string> = {
+        managername: 'Aqua', manageruid: String(process.getuid!()), list: 'PID\tStatus\tLabel\n-\t0\tprivate.unrelated-service'
+      }
+      expect(args).toHaveLength(1)
+      expect(responses).toHaveProperty(args[0]!)
+      return { stdout: responses[args[0]!], stderr: '' }
     }
     if (command === '/usr/sbin/lsof' && f.completeActivation && f.host?.pid === 311) {
       expect(args).toContain('311')
@@ -87,12 +102,30 @@ vi.mock('node:child_process', async importOriginal => {
         } else if (command === 'codesign') {
           expect(args).toContain(f.stage)
         } else if (command === 'plutil') output = 'dev.agentmux.desktop\n'
-        else if (command === 'osascript') {
-          expect(args).toEqual(['-e', 'quit app id "dev.agentmux.desktop"'])
-          f.events.push('normal-gui-quit'); f.gui = null
-          if (f.host) f.host.ppid = 1
-          if (f.worker?.ppid === 201) f.worker.ppid = 1
-          f.afterGuiQuit?.()
+        else if (command === '/usr/bin/osascript') {
+          expect(args.slice(0, 3)).toEqual(['-l', 'JavaScript', '-e'])
+          const gui = f.gui!
+          const applicationUrl = (path: string) => ({ isNil: () => false, URLByResolvingSymlinksInPath: { path } })
+          const lookup = (pid: number) => {
+            expect(pid).toBe(gui.pid)
+            return {
+              isNil: () => false, terminated: false, processIdentifier: gui.pid, bundleIdentifier: 'dev.agentmux.desktop',
+              bundleURL: applicationUrl(f.app), executableURL: applicationUrl(gui.command),
+              launchDate: { isNil: () => false, timeIntervalSince1970: Date.parse(gui.birth) / 1000 + (f.quitAppKitBirthOffset ?? 0) },
+              get terminate() {
+                f.events.push('normal-gui-quit')
+                if (f.quitCheckpointFails) return true
+                f.gui = null
+                if (f.host) f.host.ppid = 1
+                if (f.worker?.ppid === 201) f.worker.ppid = 1
+                f.afterGuiQuit?.()
+                return true
+              }
+            }
+          }
+          const evaluate = new Function('$', 'ObjC', 'argv', args[3] + '\nreturn run(argv)')
+          output = evaluate({ NSRunningApplication: { runningApplicationWithProcessIdentifier: lookup } },
+            { import: () => {}, unwrap: (value: string) => value }, [args[4]])
         } else if (command === 'open' && f.completeActivation) {
           expect(args).toEqual(['-a', f.app])
           const executable = join(f.app, 'Contents/MacOS/AgentMux'), uid = process.getuid!(), birth = _hygiene_fixturePsBirth(24024800000)
@@ -150,6 +183,7 @@ vi.mock('../scripts/package-runtime-upgrade.mjs', async importOriginal => {
           survey: { collectedZoneIds: ['original-survey-zone'], organization: { ungrouped: ['original-survey-zone'], groups: [] }, selection: null } } }
     },
     requireOutgoingWorkbenchStorage: () => {},
+    inspectInstalledRuntimeImage: async () => ({ status: 'current' }),
     prepareUiRuntime: async () => { await boundary.scope?.beforeQuit?.(); return { privateObservation: true } },
     confirmUiRuntime: async () => {}, closeRuntimeUpgrade: async () => {},
     confirmUiTerminalRebindings: async () => [],
@@ -183,6 +217,8 @@ async function fixture({ host = true, worker = false, sameSource = false } = {})
     const files = {
       'Contents/MacOS/AgentMux': 'Private executable identity, never executed',
       'Contents/Info.plist': 'Private plist, OS parse boundary controlled',
+      'Contents/_CodeSignature/CodeResources': 'Private signature fixture',
+      'Contents/Resources/app/node_modules/@agentmux/core/dist/runtime-paths.js': 'export const defaultAgentMuxControlSocketPath = () => "/private/control.sock"',
       'Contents/Resources/app/package-identity.json': JSON.stringify({ schema: 'agentmux.package-identity.v1', sourceCommit,
         sourceTree: 'c'.repeat(40), appVersion: '0.1.0', platform: process.platform, arch: process.arch }),
       'Contents/Resources/app/out/renderer/release.json': JSON.stringify({ identity: { shell: 'original-shell', ctxmux: 'original-native' } }),
@@ -264,6 +300,27 @@ it('the default full installer completes GUI quit while only its fenced semantic
   expect(outcome.error, 'Normal GUI quit must complete while its exact fenced semantic Host remains alive').toBe('OWNED_CUTOVER_BOUNDARY')
   expect(f.events.filter(event => event !== 'public-owner')).toEqual(['normal-gui-quit', 'semantic-host-shutdown', 'cutover'])
   expect(f.signals).toEqual([[211, 'SIGTERM']]); expect(f.cutover).toBe(true)
+})
+
+it('keeps the original GUI and Core when the quit request was accepted but the save did not finish', async () => {
+  const f = await fixture()
+  f.quitCheckpointFails = true
+  const outcome = await install(f)
+  expect(outcome.error).toContain('has not exited gracefully')
+  expect(outcome.transaction).toMatchObject({ ui: { failedStage: 'application-quit', quitRequest: { pid: 201, status: 'requested' } } })
+  expect(f.gui?.pid).toBe(201)
+  expect(f.signals).toEqual([])
+  expect(f.cutover).toBe(false)
+})
+
+it('never directs a quit to a different birth at the original GUI PID', async () => {
+  const f = await fixture()
+  f.quitAppKitBirthOffset = 100
+  const outcome = await install(f)
+  expect(outcome.transaction).toMatchObject({ ui: { failedStage: 'application-quit', quitRequest: { pid: 201, status: 'identity-mismatch' } } })
+  expect(f.events).not.toContain('normal-gui-quit')
+  expect(f.signals).toEqual([])
+  expect(f.cutover).toBe(false)
 })
 
 it('the default installer shuts down its exact semantic owner when only unrelated system ancestry is unavailable', async () => {

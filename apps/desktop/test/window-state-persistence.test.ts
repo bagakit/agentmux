@@ -153,7 +153,9 @@ describe('window workbench quit preparation', () => {
   function quitWindow() {
     const contentsEvents = new EventEmitter()
     let crashed = false
-    const executeJavaScript = vi.fn(async () => {})
+    const checkpoint = vi.fn(async () => {})
+    const executeJavaScript = vi.fn((script: string): Promise<string | null> =>
+      new Function('window', 'return ' + script)({ agentmuxPrepareRendererUpdate: checkpoint }))
     const window = {
       isDestroyed: () => false,
       webContents: Object.assign(contentsEvents, {
@@ -162,7 +164,7 @@ describe('window workbench quit preparation', () => {
         executeJavaScript
       })
     } as unknown as BrowserWindow
-    return { window, contentsEvents, executeJavaScript, crash: () => { crashed = true; contentsEvents.emit('render-process-gone') } }
+    return { window, contentsEvents, executeJavaScript, checkpoint, crash: () => { crashed = true; contentsEvents.emit('render-process-gone') } }
   }
 
   it('does not demand impossible JavaScript persistence from a crashed Renderer', async () => {
@@ -175,13 +177,13 @@ describe('window workbench quit preparation', () => {
   it('completes ordinary persistence while the Renderer is alive', async () => {
     const f = quitWindow()
     await prepareWindowWorkbenchForQuit(f.window)
-    expect(f.executeJavaScript).toHaveBeenCalledWith('window.agentmuxPrepareRendererUpdate("quit")')
+    expect(f.checkpoint).toHaveBeenCalledWith('quit')
     expect(f.contentsEvents.listenerCount('render-process-gone')).toBe(0)
   })
 
   it('keeps a live Renderer save failure visible rather than pretending it died', async () => {
     const f = quitWindow()
-    f.executeJavaScript.mockRejectedValueOnce(new Error('Storage is unavailable'))
+    f.checkpoint.mockRejectedValueOnce(new Error('Storage is unavailable'))
     await expect(prepareWindowWorkbenchForQuit(f.window)).rejects.toThrow('Storage is unavailable')
     expect(f.executeJavaScript).toHaveBeenCalledTimes(1)
     expect(f.contentsEvents.listenerCount('render-process-gone')).toBe(0)

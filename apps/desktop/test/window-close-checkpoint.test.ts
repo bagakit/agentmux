@@ -9,7 +9,7 @@ afterEach(() => { vi.restoreAllMocks() })
 function workbenchWindow() {
   const windowEvents = new EventEmitter(), contentsEvents = new EventEmitter()
   let destroyed = false
-  const executeJavaScript = vi.fn(async (_script: string) => {})
+  const executeJavaScript = vi.fn(async (_script: string) => null)
   const window = Object.assign(windowEvents, {
     isDestroyed: () => destroyed,
     webContents: Object.assign(contentsEvents, { isDestroyed: () => destroyed, isCrashed: () => false, executeJavaScript })
@@ -29,10 +29,10 @@ const saves = (calls: unknown[][]) => calls.filter(([script]) => String(script).
 it('holds the close until the Renderer has saved its batch, then closes', async () => {
   const w = workbenchWindow()
   let finish!: () => void
-  w.executeJavaScript.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve }))
+  w.executeJavaScript.mockImplementationOnce(() => new Promise<null>(resolve => { finish = () => resolve(null) }))
   registerWindowCloseCheckpoint(w.window, () => false)
   expect(w.requestClose()).toBe(true)
-  expect(saves(w.executeJavaScript.mock.calls)).toEqual([['window.agentmuxPrepareRendererUpdate("quit")']])
+  expect(saves(w.executeJavaScript.mock.calls)).toEqual([[expect.stringContaining('window.agentmuxPrepareRendererUpdate("quit")')]])
   // A second click while saving neither closes nor saves again.
   expect(w.requestClose()).toBe(true); expect(saves(w.executeJavaScript.mock.calls)).toHaveLength(1)
   expect(w.close).not.toHaveBeenCalled()
