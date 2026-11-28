@@ -41,6 +41,17 @@ it.each([
   expect(iconShapes('object.derived-actions', theme)).toBe(ICON_GLYPHS['derive-scales'])
 })
 
+it('keeps the Ticket unit independently themeable beside the Goal mark', () => {
+  const id = 'object.goal-ticket'
+  expect(getSemanticIconCatalog().icons.find(icon => icon.id === id)).toMatchObject({
+    groupId: 'object', defaultGlyph: 'goal-ticket-stub'
+  })
+  expect(iconShapes(id)).toMatchObject([['path', { fill: 'currentColor', stroke: 'none', 'fill-rule': 'evenodd' }]])
+  const override = { [id]: { kind: 'glyph', glyph: 'circle' } } as const
+  expect(iconShapes(id, override)).toBe(ICON_GLYPHS.circle)
+  expect(iconShapes('object.goal', override)).toBe(iconShapes('object.goal'))
+})
+
 it('gives the Session Messages button a filled face independent of ordinary mail', () => {
   const id = 'object.session-messages'
   expect(getSemanticIconCatalog().icons.find(icon => icon.id === id)?.defaultGlyph).toBe('messages-envelope')
