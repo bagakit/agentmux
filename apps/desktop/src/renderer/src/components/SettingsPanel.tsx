@@ -9,7 +9,7 @@ import { normalizeSettingsNavigationRequest, type SettingsNavigationRequest } fr
 import { wasWindowOverlayDismissed } from './WindowOverlayHost'
 import { useAppStore } from '../store'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
-import { desktopElementVisible } from '../lib/desktop-presentation'
+import { desktopElementVisible, desktopPresentationCommitted } from '../lib/desktop-presentation'
 import { GoalsPromptDraftProvider } from './settings/GoalsPromptDrafts'
 import { NodePublicationObservation } from './settings/NodePublicationObservation'
 import { SettingsOverviewPane } from './settings/SettingsOverviewPane'
@@ -91,6 +91,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const [targetIssue, setTargetIssue] = useState('')
   const searching = query.trim().length > 0
   const preserveInput = inputPolicy === 'preserve'
+  const configReady = Boolean(config)
   const detail = visible && !showResults && presentedDetail?.section === active ? presentedDetail.heading : undefined
   const focusDetailTitle = detail?.focusTitle ? detail.title : undefined
   useLayoutEffect(() => {
@@ -112,7 +113,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
       },
       get visible() {
         const pane = originalScroll(active)
-        return Boolean(config) && visible && !showResults && (active === 'overview'
+        return configReady && visible && !showResults && (active === 'overview'
           || Boolean(pane && !pane.querySelector('[data-settings-editor-state]')))
       },
       // Presentation only: the original Host pane supplies its actual selection,
@@ -122,8 +123,9 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         const targets = originalScroll(active)?.querySelectorAll<HTMLElement>('[data-settings-host]') ?? []
         return Array.from(targets).find(element => !element.closest('[hidden], [inert]'))?.dataset.settingsHost ?? null
       } }
+    desktopPresentationCommitted()
     return () => { observationRef.current = null }
-  }, [active, config, destination, normalizedNavigationRequest, observationRef, showResults, visible])
+  }, [active, configReady, destination, normalizedNavigationRequest, observationRef, showResults, visible, visited])
 
   function originalScroll(section: SettingsPageId): HTMLElement | null {
     return section === 'overview' ? page.current?.querySelector('[data-settings-overview]') ?? null
@@ -344,7 +346,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
               ...paneNavigationRequest, section: pane, field: field ?? paneNavigationRequest?.field,
             }
             chooseSection(section, section === 'diagnostics-recovery' ? undefined : field, false, hostId)
-          }} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
+          }} active={paneVisible} executorId={executorId} toolId={toolId} navigationRequest={paneNavigationRequest} preserveInput={preserveInput} onSubpageChange={paneVisible && module.subpages ? setActiveSubpage : undefined} />
       </SettingsDetailHeadingContext.Provider>
     </div>
   }

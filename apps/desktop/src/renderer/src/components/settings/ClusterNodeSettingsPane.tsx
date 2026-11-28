@@ -7,6 +7,7 @@ import { LocalIncomingConnections } from './LocalIncomingConnections'
 import { MeshNetworkSettings } from './MeshNetworkSettings'
 import { LocalNodeRecovery } from './LocalNodeRecovery'
 import { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
+import { desktopPresentationCommitted } from '../../lib/desktop-presentation'
 import { MeshLocalDiagnosticsButton } from './MeshLocalDiagnosticsButton'
 import { NetworkNodeSettingsPane } from './NetworkNodeSettingsPane'
 import { saveConfigSlice } from './save-config-slice'
@@ -70,6 +71,9 @@ export function ClusterNodeSettingsPane(props: SettingsPaneProps) {
     onSubpageChange?.(selected)
     setVisited(current => current.has(selected) ? current : new Set([...current, selected]))
   }, [onSubpageChange, selected])
+  useLayoutEffect(() => {
+    if (active) desktopPresentationCommitted()
+  }, [active, selected, tailcatUnavailable, local?.id])
 
   return <div className="cluster-workspace cluster-node" data-cluster-page="node">
     <div className="cluster-actions cluster-node-toolbar">

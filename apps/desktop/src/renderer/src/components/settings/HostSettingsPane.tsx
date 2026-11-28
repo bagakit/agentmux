@@ -14,6 +14,7 @@ import type { AppConfig, HostConfig, SessionSnapshot, SshHostConfig, WorkspaceRe
 import { useAppStore, type HostCheckState } from '../../store'
 import { currentHostCheck, hostCheckLabel } from '../../lib/host-check'
 import { projectRailNavigation } from '../../lib/workspace-projects'
+import { desktopPresentationCommitted } from '../../lib/desktop-presentation'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { ConfirmationDialog } from '../ConfirmationDialog'
 import { SettingsNavigation } from '../SettingsNavigation'
@@ -51,12 +52,13 @@ const NO_HOST_CHECKS: Record<string, HostCheckState> = {}
 
 export type HostAddRequest = { readonly intentId: string; readonly transport?: 'ssh' | 'tailcat' }
 
-export function HostSettingsPane({ config, onSave, active, onClose, navigationRequest, onRemoteWork, onIncoming, addHostRequest }: {
+export function HostSettingsPane({ config, onSave, active, onClose, navigationRequest, preserveInput = false, onRemoteWork, onIncoming, addHostRequest }: {
   config: AppConfig
   active: boolean
   onClose?: (() => void) | undefined
   onRemoteWork?: (() => void) | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
+  preserveInput?: boolean | undefined
   /** One explicit presentation intent; creation and persistence stay with addHost. */
   onIncoming?: ((hostId: string) => void) | undefined
   addHostRequest?: HostAddRequest | undefined
@@ -100,6 +102,12 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
   }, [])
   const [selectedView, setView] = useState<'library' | 'editor'>(() => initialHost == null ? 'library' : 'editor')
   const view = pendingHostNavigation ? 'editor' : selectedView
+  const selectedHost = hosts.find(host => host.id === selectedId)
+  const savedHost = config.hosts.find(host => host.id === selectedId)
+  const presentedHostId = active && view === 'editor' && !pendingHostNavigation && selectedHost && savedHost ? savedHost.id : undefined
+  useLayoutEffect(() => {
+    if (active) desktopPresentationCommitted()
+  }, [active, panel, presentedHostId])
   const [filter, setFilter] = useState({ query: '', snapshot: [] as string[] })
   const [pendingEdit, setPendingEdit] = useState<{ id: string; select: boolean; core?: boolean } | null>(null)
   const [returnFocus, setReturnFocus] = useState<{ id: string | null } | null>(null)
@@ -153,6 +161,7 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
   }, [])
 
   useEffect(() => {
+    if (appliedNavigation.current === navigationRequest) return
     appliedNavigation.current = navigationRequest
     if (navigationRequest?.hostId === undefined) return
     const id = navigationRequest.hostId
@@ -164,8 +173,8 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
       [sectionKey(id, 'service')]: true, [sectionKey(id, 'shared')]: true }))
     setView('editor')
     setFilter({ query: '', snapshot: [] })
-    setPendingEdit(navigationRequest.field === 'incoming' ? null : { id, select: false, core: navigationRequest.field === 'host-core' })
-  }, [navigationRequest])
+    setPendingEdit(preserveInput || navigationRequest.field === 'incoming' ? null : { id, select: false, core: navigationRequest.field === 'host-core' })
+  }, [navigationRequest, preserveInput])
 
   useEffect(() => {
     if (!pendingEdit || pendingEdit.id !== selectedId) return
@@ -269,10 +278,9 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
     }
   }
 
-  const selectedNetworkHost = hosts.find(host => host.id === selectedId)
   return (
     <div ref={container} className="settings-pane-stack settings-resource-workbench remote-management" data-resource-view={view} data-remote-mode={showTopology ? 'topology' : 'list'} data-remote-wide={wide}
-      data-settings-host={active && view === 'editor' && !pendingHostNavigation && hosts.some(host => host.id === selectedId) ? selectedId ?? undefined : undefined}>
+      data-settings-host={presentedHostId}>
       <div className="remote-foundation"><div><strong>Saved connections</strong><p>Open a Host to edit its connection, projects or access.</p></div>{onRemoteWork ? <Button type="button" onClick={onRemoteWork}>Start remote work</Button> : null}</div>
       <div className="settings-pane-toolbar remote-management__toolbar">
         {view === 'editor' && <Button type="button" className="settings-resource-back" onClick={backToLibrary}><ThemeNavigationBackIcon size={14} /> All hosts</Button>}
@@ -288,8 +296,8 @@ export function HostSettingsPane({ config, onSave, active, onClose, navigationRe
       {filter.query.trim() ? <p className="remote-management__filter" role="status">{hosts.filter(host => matches(host.id)).length} of {hosts.length} configured hosts match “{filter.query}”{selectedId && !matches(selectedId) ? ' · Selected host remains open' : ''}</p> : null}
       <div className="settings-resource-split remote-management__body">
         <div hidden={!showTopology} className="remote-management__map"><HostTopology active={active && showTopology} selectedId={selectedId} onSelect={selectTopologyHost}
-          onOpenLink={() => { if (selectedNetworkHost) selectTopologyHost(selectedNetworkHost.id) }}
-          linkView={selectedNetworkHost ? <HostNetworkMap key={selectedNetworkHost.id} host={selectedNetworkHost} committed={config.hosts.find(host => host.id === selectedNetworkHost.id)} state={network.reads[selectedNetworkHost.id]} onRead={network.read} active={active && showTopology && !pendingHostNavigation && panel === 'overview'} visible={network.visible} /> : null}
+          onOpenLink={() => { if (selectedHost) selectTopologyHost(selectedHost.id) }}
+          linkView={selectedHost ? <HostNetworkMap key={selectedHost.id} host={selectedHost} committed={savedHost} state={network.reads[selectedHost.id]} onRead={network.read} active={active && showTopology && !pendingHostNavigation && panel === 'overview'} visible={network.visible} /> : null}
           items={hosts.filter(host => matches(host.id)).map(host => ({ host, localAddress: host.kind === 'local' ? addressForLocalHost(host) : undefined, network: hostNetworkSummary(currentHostNetwork(network.reads[host.id], host)), check: currentHostCheck(checks[host.id], host), projectCount: projectFacts.get(host.id)?.count ?? 0, sessionCount: sessionsByHost.get(host.id)?.length ?? 0 }))} /></div><div hidden={showTopology} className="remote-management__list"><HostConnectionLibrary selectedId={selectedId} panel={panel} query={filter.query} onQuery={filterHosts} onSelect={selectHostPanel} focusRequest={returnFocus}
           items={hosts.filter((host) => matches(host.id)).map((host) => {
             const check = currentHostCheck(checks[host.id], host)

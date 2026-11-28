@@ -41,6 +41,7 @@ export type SettingsPaneProps = {
   executorId?: string | undefined
   toolId?: string | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
+  preserveInput?: boolean | undefined
 }
 
 /** A source contribution; editors and save semantics stay with their feature. */

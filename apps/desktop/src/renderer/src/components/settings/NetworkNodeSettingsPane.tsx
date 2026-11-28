@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseNodePublishingPolicy, type NodeSettings, type NodePublishingPolicy } from '@agentmux/core/node-publishing'
 import { Switch, Textarea, TextInput } from '@agentmux/client-ui/input'
 import { FormRow } from '@agentmux/client-ui/components/FormRow'
 import { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
+import { desktopPresentationCommitted } from '../../lib/desktop-presentation'
 import { api } from '../../lib/api'
 import { useAppStore, updateNodePublicationDraft } from '../../store'
 import { nodePublicationDraftForRuntime, type NodePublicationDraft } from '../../lib/node-publication-draft'
@@ -30,11 +31,19 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest, onN
     ? `${meshName.displayName} · Separate Mesh identity` : 'Separate Mesh identity · This device'
   const requestedMesh = separateNodeRuntime(navigationRequest?.field)
   const startingTarget = requestedMesh === undefined ? navigationRequest?.hostId : `mesh:${requestedMesh}`
+  const initialTarget = startingTarget ?? local?.id ?? ''
   const fieldId = useId(), labelId = `node-to-manage-label-${fieldId}`, hintId = `node-to-manage-hint-${fieldId}`
-  const [selected, setSelected] = useState(startingTarget ?? local?.id ?? '')
-  useEffect(() => { if (navigationRequest) setSelected(startingTarget ?? local?.id ?? '') }, [navigationRequest, startingTarget, local?.id])
+  const [selection, setSelection] = useState({ request: navigationRequest, initialTarget, value: initialTarget })
+  const routeChanged = selection.request !== navigationRequest || selection.initialTarget !== initialTarget
+  const selected = routeChanged && navigationRequest ? initialTarget : selection.value
+  // The revealed editor must read only the target selected by this route.
+  if (routeChanged) setSelection({ request: navigationRequest, initialTarget, value: selected })
   const selectedMeshRuntime = selected === separateChoice ? separateRuntimeId : null
   const host = selected.startsWith('mesh:') ? (selectedMeshRuntime ? local : undefined) : config.hosts.find(item => item.id === selected)
+  const presentedHostId = host?.id
+  useLayoutEffect(() => {
+    if (active) desktopPresentationCommitted()
+  }, [active, presentedHostId])
   const route = host ? JSON.stringify([selectedMeshRuntime, (({ label: _label, ...value }) => value)(host)]) : ''
   const [identity, setIdentity] = useState<{ route: string; target?: NodeOwnerTarget; error?: string }>()
   const [refresh, setRefresh] = useState(0)
@@ -62,9 +71,9 @@ export function NetworkNodeSettingsPane({ config, active, navigationRequest, onN
   }, [route, active, refresh, publication])
   const target = identity?.route === route ? identity.target : undefined
   const showIdentityHint = !target && !recovery.issue
-  return <div className="settings-pane-stack network-node-settings" data-settings-host={host?.id} data-settings-field={navigationRequest?.field?.startsWith(separateNodePublicationPrefix) ? navigationRequest.field : undefined}>
+  return <div className="settings-pane-stack network-node-settings" data-settings-host={presentedHostId} data-settings-field={navigationRequest?.field?.startsWith(separateNodePublicationPrefix) ? navigationRequest.field : undefined}>
     <label className="network-node-field"><span id={labelId}>Node to manage</span><SelectionField label="Node to manage" labelledBy={labelId} describedBy={showIdentityHint ? hintId : undefined} value={selected} missingOptionLabel="Original Node unavailable" missingOptionDescription="Select an original Node." options={[...config.hosts.map(item => ({ value: item.id, label: item.kind === 'local' ? item.label : `${item.label} · ${item.hostname}` })), ...(separateChoice ? [{ value: separateChoice, label: separateLabel }] : [])]} onValueChange={value => {
-      setSelected(value)
+      setSelection({ request: navigationRequest, initialTarget, value })
       if (value === separateChoice) onNavigate('network-node', separateNodePublicationPrefix + separateRuntimeId)
       else onNavigate('network-node', 'publishing', value)
     }} />{showIdentityHint ? <small id={hintId}>{host ? 'Identity not confirmed' : 'Select an original Node.'}</small> : null}</label>
