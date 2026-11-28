@@ -335,9 +335,44 @@ async function extractSdk(artifact, directory) {
   return join(directory, 'package/dist/index.js')
 }
 
-async function inspectColdStore(selected, directory, temporary, label, runtimeId) {
+async function coldReplayTool(selected) {
+  const replay = selected.manifest.binaries.find(entry => entry.name === 'ctxmux')
+  fail(replay?.path === 'bin/ctxmux', 'The original Native replay executable is unavailable.')
+  const executable = join(selected.root, replay.path)
+  fail(hash(await readFile(executable)) === replay.sha256, 'The Native replay executable does not match its artifact.')
+  return executable
+}
+
+async function digestColdReplay(executable, socket, run) {
+  const child = spawn(executable, ['--socket', socket, 'attach', run.id, String(run.first_available_byte)],
+    { stdio: ['ignore', 'pipe', 'ignore'] })
+  const closed = once(child, 'close')
+  const content = createHash('sha256')
+  const bytes = child.stdout[Symbol.asyncIterator]()
+  const expected = run.durable_output_bytes - run.first_available_byte
+  let length = 0
+  try {
+    const read = name => inspectRead(name, socket, { runId: run.id }, () => bytes.next())
+    const output = async () => {
+      for (let chunk = await read('cold replay'); !chunk.done; chunk = await read('cold replay')) {
+        length += chunk.value.length
+        fail(length <= expected, 'The private Native replay exceeded the original output range.')
+        content.update(chunk.value)
+      }
+    }
+    const [[code, signal]] = await Promise.all([closed, output()])
+    fail(code === 0 && signal === null && length === expected, 'The original retained Native replay could not be read completely.')
+    return content.digest('hex')
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await closed.catch(() => {})
+  }
+}
+
+async function inspectColdStore(selected, directory, temporary, label, runtimeId, verifyReplay = false) {
   const sdkPath = await extractSdk(selected, join(temporary, label))
   const { CtxmuxClient } = await import(pathToFileURL(sdkPath).href)
+  const replay = verifyReplay ? await coldReplayTool(selected) : null
   const socket = join(temporary, label + '.sock')
   const daemon = spawn(selected.daemonPath, ['--socket', socket, '--state-dir', directory, '--readiness-fd', '3'],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
@@ -363,9 +398,12 @@ async function inspectColdStore(selected, directory, temporary, label, runtimeId
       for (const summary of page.runs) {
         const run = await read('cold Run status', { runId: summary.id }, () => client.status(summary.id))
         fail(run.id === summary.id && !runs.has(run.id) && ['exited', 'interrupted'].includes(run.state.type) &&
-          run.latest_output_bytes === run.durable_output_bytes, 'The original Runtime has an active or unsettled Run.')
+          run.latest_output_bytes === run.durable_output_bytes && run.first_available_byte <= run.durable_output_bytes,
+        'The original Runtime has an active or unsettled Run.')
         runs.set(run.id, { id: run.id, state: run.state.type, first: run.first_available_byte,
-          published: run.latest_output_bytes, committed: run.durable_output_bytes })
+          published: run.latest_output_bytes, committed: run.durable_output_bytes,
+          ...(replay && run.durable_output_bytes > run.first_available_byte
+            ? { replaySha256: await digestColdReplay(replay, socket, run) } : {}) })
       }
       fail(page.nextCursor === null || page.nextCursor !== cursor, 'The private Native inventory cursor did not advance.')
       cursor = page.nextCursor
@@ -890,10 +928,10 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
     const { prepareColdRuntimeConversion } = await import('./package-cold-runtime-conversion.mjs')
     const plan = await prepareColdRuntimeConversion(old, candidate, coldConversion, async (source, target, temporary) => {
       const runtimeId = coldConversion.conversion.runtime_id
-      const originalRuns = await inspectColdStore(old, source, temporary, 'old', runtimeId)
-      const convertedRuns = await inspectColdStore(candidate, target, temporary, 'new', runtimeId)
+      const originalRuns = await inspectColdStore(old, source, temporary, 'old', runtimeId, true)
+      const convertedRuns = await inspectColdStore(candidate, target, temporary, 'new', runtimeId, true)
       fail(JSON.stringify(originalRuns) === JSON.stringify(convertedRuns),
-        'The converted Native Run inventory differs from the original cold Runtime.')
+        'The converted Native Run inventory or retained replay differs from the original cold Runtime.')
       const reviewed = new Map(coldConversion.runs.map(run => [run.id, run]))
       fail(reviewed.size === originalRuns.length && originalRuns.every(run => {
         const expected = reviewed.get(run.id)
