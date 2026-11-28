@@ -78,7 +78,8 @@ async function fixture(mode: 'initial' | 'restored' | 'completed' | 'working' | 
   const { observeSessionStatus: _status, discoverNativeSession: _source, ...provider } = builtin
   providers.replace({ ...provider, readPromptExecutionEvidence: readEvidence, prepareNativeInput: prepare })
   let extraInputByte = 0, runtimeRunId = original.run.runId
-  h.inner.kernel.status = vi.fn(async (id: string) => ({ ...h.run(id), ...(id === runtimeRunId ? { pid: 1234, acceptedInputBytes: h.run(id).acceptedInputBytes! + extraInputByte } : {}) }))
+  const runtimeStatus = vi.fn(async (id: string) => ({ ...h.run(id), ...(id === runtimeRunId ? { pid: 1234, acceptedInputBytes: h.run(id).acceptedInputBytes! + extraInputByte } : {}) }))
+  h.inner.kernel.status = runtimeStatus
   if (activity) {
     const fact: AgentCurrentActivity = { state: activity, source: 'native-hook', run: original.run, nativeSessionId: nativeHandle.sessionId,
       nativeTurnId: 'current-turn', sourceId: 'current-activity-source', sequence: 1, hookReceiptId: 'original-hook', observedAt: Date.now() }
@@ -103,7 +104,7 @@ async function fixture(mode: 'initial' | 'restored' | 'completed' | 'working' | 
     const drains = Reflect.get(notifications, 'drains') as Map<string, { pending: Promise<void> }>
     while (drains.size) await Promise.all([...drains.values()].map(entry => entry.pending))
   }
-  return { ...h, original, path, queue, cli, rpc, send, prepare, events, readEvidence, notifications, settled,
+  return { ...h, original, path, queue, cli, rpc, send, prepare, events, readEvidence, notifications, settled, runtimeStatus,
     changeByte: () => { extraInputByte++ }, changeRuntimeRun: (id: string) => { runtimeRunId = id } }
 }
 
@@ -345,6 +346,40 @@ it('keeps the recipient of a new Inbox event queued behind an empty snapshot eli
   await vi.waitFor(async () => expect((await h.queue.readByMessageId(messageId))?.notification?.state).toBe('submitted'), { timeout: 4000 })
   expect(h.prepare).toHaveBeenCalledTimes(2)
   expect(h.send).toHaveBeenCalledOnce()
+})
+
+it('preserves a concurrent Inbox wake when the retry Run observation throws', async () => {
+  const h = await fixture('initial')
+  const send = (messageId: string) => h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' },
+    messageId, operationId: 'send-' + messageId, text: 'Original body ' + messageId })
+  const saved = vi.spyOn(h.notifications, 'saved')
+  h.prepare.mockRejectedValueOnce(preparationGap('queue-source'))
+  await send('first')
+  await h.settled()
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  h.runtimeStatus.mockImplementationOnce(async () => {
+    entered.resolve()
+    await release.promise
+    throw new Error('Private Run status observation failed')
+  })
+  try {
+    await entered.promise
+    saved.mockClear()
+    await send('second')
+    // Let both the sender and the journal observer deliver their wake before the
+    // failed read exits. A late event would conceal a dropped wake.
+    await vi.waitFor(() => expect(saved.mock.calls.filter(([id]) => id === 'recipient').length).toBeGreaterThanOrEqual(2),
+      { timeout: 3000 })
+  } finally { release.resolve() }
+  await h.settled()
+  const first = await h.queue.readByMessageId('first'), second = await h.queue.readByMessageId('second')
+  expect(h.events.some(event => event.type === 'agent-error' && event.message.includes('Private Run status observation failed'))).toBe(true)
+  expect(second?.notification?.state).toBe('submitted')
+  expect(first?.notification?.key).toEqual(second?.notification?.key)
+  expect(h.send).toHaveBeenCalledOnce()
+  expect(h.prepare).toHaveBeenCalledTimes(2)
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it('disposing the Core notification owner cancels a pending native observation retry', async () => {

@@ -12,6 +12,7 @@ const changes: Record<string, [string, string, string]> = {
   'forget-queued-recipient': ['agent-message-notifications.ts', 'if (!this.drains.get(agentSessionId)?.wake?.changed) this.recipients.delete(agentSessionId)', 'this.recipients.delete(agentSessionId)'],
   'failed-claim-becomes-opportunity': ['agent-message-notifications.ts', 'const opportunity = JSON.stringify([fence, position])', 'const opportunity = JSON.stringify([fence, condition.afterSubmissionId, position])'],
   'drop-native-observation-retry': ['agent-message-notifications.ts', 'this.scheduleRetry(agentSessionId, retry)\n    } else this.clearRetry', 'void retry\n    } else this.clearRetry'],
+  'drop-wake-after-error': ['agent-message-notifications.ts', 'this.deps.unavailable(agentSessionId, error)', 'this.deps.unavailable(agentSessionId, error); break'],
   'borrow-other-preparation-failure': ['prompt-preparation.ts', "error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' && error.detail === observationDetail('queue-source')", "error.detail === observationDetail('queue-source')"],
   'retry-with-changed-cursor': ['agent-message-notifications.ts', 'JSON.stringify([condition.expectedRun, idle, sourceRuns, session.inputEpoch,', 'JSON.stringify([condition.expectedRun, { ...idle, inputByte: 0 }, sourceRuns, session.inputEpoch,'],
   'receipt-wakes-new-run': ['agent-message-notifications.ts', 'this.wake(event.recipientSessionId, { checkPending: true })', 'this.changed(event.recipientSessionId)'],
