@@ -58,7 +58,8 @@
     "executor-availability-cli": "packages/core/test/executor-diagnostics-public.test.ts",
     "original-host-or-sdk-launch": "packages/core/test/executor-launch-origin.test.ts",
     "provider-history-source": "packages/core/test/provider-executor-history.test.ts",
-    "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts"
+    "mote-thread-recovery": "packages/core/test/mote-dialogue.test.ts",
+    "exact-name-history": "packages/core/test/spatial-name-history.test.ts"
   },
   "coverage": {
     "performance": [
@@ -85,7 +86,8 @@
       "a2a-pending-receipt",
       "browser-export-identity",
       "ticket-source-reads",
-      "executor-inventory-cost"
+      "executor-inventory-cost",
+      "exact-name-history"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -121,15 +123,17 @@
       "cold-cli-history",
       "a2a-idle-retry",
       "a2a-pending-receipt",
-      "browser-export-identity"
+      "browser-export-identity",
+      "exact-name-history"
     ],
     "memory": [
       "foreground-human-input-receipts",
       "reader-release",
       "independent-live-conversation",
       "native-receipt-lifetime",
-      "local-input-reader-isolation"
+      "local-input-reader-isolation",
+      "exact-name-history"
     ]
   },
-  "revision": "5204a7e9bb218b07b0f0a754d5216293990bf18048a64a73c33d050ea38c6c8a"
+  "revision": "f1fcbc4ca940963d868d46a905f257e7913b8d16f99f9b3765832484802b8984"
 }
