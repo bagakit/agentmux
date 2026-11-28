@@ -236,6 +236,14 @@ app.whenReady().then(async () => {
       assert.equal(railBounds.left, 0)
       assert.ok(railBounds.scrollWidth <= railBounds.width, 'Space rail fits without horizontal scrolling: ' + JSON.stringify(railBounds))
       await frame('mesh-space-' + theme)
+      if (theme === 'light') {
+        await click(mesh + ' .mesh-space-device:last-child .space-section-label')
+        await evaluate('window.disconnectMeshDevice()')
+        await click(mesh + ' [aria-label="Refresh Mesh devices"]')
+        await waitFor(first(mesh + ' .mesh-space-device:first-child') + '?.innerText.includes("Last reported neighbor")')
+        assert.ok(await evaluate('window.readMeshSpaceSelection()?.sourceRuntimeId === "studio-node-runtime"'))
+        await frame('mesh-space-no-path')
+      }
     }
     assert.deepEqual(actual.errors, [])
     actual.passed = true

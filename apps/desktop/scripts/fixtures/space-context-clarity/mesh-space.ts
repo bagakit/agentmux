@@ -17,10 +17,16 @@ export function installMeshSpaceObservation() {
       bindings: [{ spaceId: reference.spaceId, zoneId }],
       tabs: [{ tabId: 'studio-tab', zoneId, workspaceId, name: 'Original Studio Tab', regionIds: ['original-studio-launcher'] }],
       regions: [{ regionId: 'original-studio-launcher', tabId: 'studio-tab', kind: 'launcher', agentSessionId: null, runId: null }] } }
+  const gateway = 'd'.repeat(64)
+  let disconnected = false
   api.mesh.call = async (method, params) => method === 'mesh.networks' ? { owner, networks: [domain, 'studio-mesh'].map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never : {
-    owner, domain: 'domain' in params ? params.domain : domain, apply: { state: 'active' }, network: { identity: { peerId: own, epoch: 1 }, records: [], peers: [], circuits: [],
-      membership: { members: [peerId, own, other] }, publishedNodes: [{ peerId, displayName: 'Studio Node' }, { peerId: other, displayName: 'Kara' }], routes: [
-        { originPeerId: peerId, serverId: 'studio-node-endpoint', endpoint, path: [own, peerId] },
+    owner, observedAt: Date.now(), domain: 'domain' in params ? params.domain : domain, apply: { state: 'active' }, network: { identity: { peerId: own, epoch: 1 }, peers: [], circuits: [],
+      records: [{ originPeerId: peerId, neighbors: [{ peerId: gateway }], publishers: [{ serverId: 'studio-node-endpoint', endpoint }], advertisedIngress: [] }],
+      membership: { members: [peerId, own, other, gateway] }, publishedNodes: [
+        ...disconnected ? [] : [{ peerId, runtimeId: endpoint.runtimeId, displayName: 'Studio Node' }],
+        { peerId: gateway, displayName: 'Relay West' }, { peerId: other, runtimeId: 'kara-runtime', displayName: 'Kara' }
+      ], routes: [
+        ...disconnected ? [] : [{ originPeerId: peerId, serverId: 'studio-node-endpoint', endpoint, path: [own, gateway, peerId] }],
         { originPeerId: other, serverId: 'kara-endpoint', endpoint: { ...endpoint, runtimeId: 'kara-runtime' }, path: [own, other] }
       ] }
   } as never
@@ -32,5 +38,5 @@ export function installMeshSpaceObservation() {
   }
   api.spaceMounts.watch = async () => ({ initial: snapshot as never, dispose() {} })
   api.spaceMounts.sessions = async () => ({ initial: { reference, source: snapshot.source, revision: snapshot.revision }, dispose() {} })
-  Object.assign(window, { readMeshSpaceSelection: () => useAppStore.getState().workbenchSpaceSelection })
+  Object.assign(window, { disconnectMeshDevice: () => { disconnected = true }, readMeshSpaceSelection: () => useAppStore.getState().workbenchSpaceSelection })
 }

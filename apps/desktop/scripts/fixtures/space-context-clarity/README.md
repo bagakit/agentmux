@@ -7,7 +7,7 @@ list in `inputs.mjs` is confirmed:
 node apps/desktop/scripts/capture-space-context-clarity.mjs
 ```
 
-`--mesh-space` operates the real Space rail with controlled Mesh and original Space read replies. It captures the selected original Folder in dark mode and a denied neighboring device at the narrower light width. The independent live signed-group test verifies authorization and the original Session and Run separately.
+`--mesh-space` operates the real Space rail with controlled Mesh and original Space read replies. It captures the selected original Folder in dark mode and a denied neighboring device at the narrower light width, then removes the active route and checks the original selection after refreshing. The independent live signed-group test verifies authorization and the original Session and Run separately.
 
 `--knowledge-only` captures the 12 Knowledge scenes against the two stable
 Knowledge product inputs while the independent shared-frame slice is still
