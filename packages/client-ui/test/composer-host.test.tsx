@@ -28,6 +28,22 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+it('reflects edits from the owning Host above its existing editor without another publication', async () => {
+  const onChange = vi.fn()
+  const source = <ComposerSource {...target} {...actions} aboveInput={draft => <output>{draft}</output>} />
+  const show = (value: string) => render(<ComposerHost {...target} value={value} onChange={onChange} active unbound={actions}>
+    {source}<ComposerSurface />
+  </ComposerHost>)
+  await show('First')
+  const editor = container.querySelector('[contenteditable=true]')
+  expect(editor).toBeTruthy()
+  expect(container.querySelector('output')?.textContent).toBe('First')
+  await show('First\nSecond')
+  expect(container.querySelector('output')?.textContent).toBe('First\nSecond')
+  expect(container.querySelector('[contenteditable=true]')).toBe(editor)
+  expect(onChange).not.toHaveBeenCalled()
+})
+
 it('selects capabilities within each exact Host and sees a replacement source become ready', async () => {
   const consumeA = vi.fn(), consumeB = vi.fn()
   const commandA = vi.fn(() => true), commandB = vi.fn(() => true)

@@ -7,6 +7,7 @@ const mutations = [
   ['apps/desktop/src/renderer/src/lib/use-agent-native-information.ts', 'at - previous.at >= SAMPLE_INTERVAL', 'at - previous.at >= SAMPLE_INTERVAL * 2'],
   ['apps/desktop/src/renderer/src/components/AgentAvatar.tsx', 'near.bottom - near.top >= naturalHeight || ', ''],
   ['apps/desktop/src/renderer/src/components/ComposerFollowUps.tsx', 'singleLine(draft).includes(line)', 'draft === line'],
+  ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'source={followUps} draft={draft}', 'source={followUps} draft=""'],
   ['packages/client-ui/src/components/AgentComposer.tsx',
     '{identity}{configurationTool}{contextUsage}',
     '{configurationTool}{contextUsage}{identity}'],

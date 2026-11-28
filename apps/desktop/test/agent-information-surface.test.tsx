@@ -140,6 +140,19 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
   const more = dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__more')!
   await click(more)
   const [second, existing] = dom.container.querySelectorAll<HTMLButtonElement>('.composer-follow-ups ul button')
+  const key = (key: string) => act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  })
+  expect(existing?.getAttribute('aria-label')).toBe('Already in draft: my draft')
+  expect(second?.getAttribute('aria-label')).toBe('Add to draft: Compare the receipts')
+  more.focus()
+  await key('ArrowUp')
+  expect(document.activeElement).toBe(existing)
+  await key('ArrowUp')
+  expect(document.activeElement).toBe(second)
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(existing)
+  expect(dom.draft()).toBe('Keep my draft')
   await act(async () => {
     choice()!.click()
     second!.focus()
@@ -151,6 +164,25 @@ it.each(['complete-through-cut', 'unavailable'] as const)('uses the original Gro
   expect(dom.draft()).toBe(editedDraft)
   expect(more.getAttribute('aria-expanded')).toBe('true')
   expect(document.activeElement).toBe(second)
+  expect(second?.querySelector('svg')?.dataset.semanticIcon).toBe('action.confirm')
+  expect(choice()?.getAttribute('aria-label')).toBe('Already in draft: Check the original reply')
+  const followUpReads = () => read.mock.calls.filter(([, options]) => options.kind === 'follow-ups').length
+  const readsBeforeEdit = followUpReads()
+  await key('Escape')
+  expect(document.activeElement).toBe(more)
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  await click(more)
+  await act(async () => dom.container.querySelector<HTMLElement>('[contenteditable=true]')!.focus())
+  expect(more.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => useAppStore.setState({ agentComposerDrafts: {
+    ...Object.fromEntries(Array.from({ length: 500 }, (_, index) => ['other-' + index, editedDraft])),
+    [original.id]: 'Keep my draft'
+  } }))
+  expect(choice()?.getAttribute('aria-label')).toBe('Add to draft: Check the original reply')
+  expect(second?.getAttribute('aria-label')).toBe('Add to draft: Compare the receipts')
+  await act(async () => useAppStore.getState().setAgentComposerDraft(original.id, editedDraft))
+  expect(second?.getAttribute('aria-label')).toBe('Already in draft: Compare the receipts')
+  expect(followUpReads()).toBe(readsBeforeEdit)
   expect(send).not.toHaveBeenCalled()
 
   const next = { ...available, revision: 'c'.repeat(64), followUpReply: { recordId: 'next-reply', atHead: false, prompts: ['Check the new reply'] } }
