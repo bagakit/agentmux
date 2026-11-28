@@ -5,6 +5,7 @@ import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
 import { originalInputAcceptance } from '@agentmux/core/input-receipt-projection'
 import { sessionInputMailboxAuthor, type SessionInputGroup } from '@agentmux/core/conversation'
 import { parseAgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
+import { SemanticIcon } from '../theme/icons.js'
 import { ConversationMessage, type ConversationContentBoundary, type ConversationMessageProps, type ConversationReadingProps } from './ConversationMessage.js'
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import { InputChannelSummary } from './InputChannelSummary.js'
@@ -45,20 +46,24 @@ export type InputMailboxRecordProps = {
   reading?: ConversationReadingProps | undefined; onCopy?: ((text: string) => Promise<boolean>) | undefined
   compact?: boolean; expanded?: boolean; externalSelection?: boolean; detailOnly?: boolean
   group?: SessionInputGroup | undefined; local?: ReactNode; related?: ReactNode; receiptActions?: ReactNode
+  /** Independent icon+tooltip row actions in compact list view. */
+  actions?: ReactNode
+  /** Independent icon+tooltip actions in the single-record detail header. */
+  messageActions?: ReactNode
   onOpen?(key: string, event: MouseEvent<HTMLButtonElement>): void
   onExpand?(expanded: boolean): void
 }
 
 function OriginalInputFacts({ item, failed }: Pick<InputMailboxRecordProps, 'item' | 'failed'>) {
   return <>
-    {failed && failed !== item ? <details><summary>本次读取未确认</summary><pre>{JSON.stringify(failed, null, 2)}</pre></details> : null}
-    <details><summary>原输入身份与回执</summary><pre>{JSON.stringify(item, null, 2)}</pre></details>
+    {failed && failed !== item ? <details className="input-mailbox__facts"><summary><span>本次读取未确认</span><SemanticIcon name="navigation.disclosure" size={12} className="input-mailbox__facts-chevron" aria-hidden="true" /></summary><pre>{JSON.stringify(failed, null, 2)}</pre></details> : null}
+    <details className="input-mailbox__facts"><summary><span>原输入身份与回执</span><SemanticIcon name="navigation.disclosure" size={12} className="input-mailbox__facts-chevron" aria-hidden="true" /></summary><pre>{JSON.stringify(item, null, 2)}</pre></details>
   </>
 }
 
 /** One original journal row or its detail; source reads and selection stay with the containing surface. */
 export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, compact = false, expanded = false,
-  externalSelection = false, detailOnly = false, group, local, related, receiptActions, onOpen, onExpand }: InputMailboxRecordProps) {
+  externalSelection = false, detailOnly = false, group, local, related, receiptActions, actions, messageActions, onOpen, onExpand }: InputMailboxRecordProps) {
   const id = useId(), platform = useClientUiPlatform()
   const nativeAdmitted = group?.nativeAdmitted
   const key = inputMailboxItemKey(hostId, item), view = inputMailboxPresentation(item, nativeAdmitted)
@@ -75,31 +80,38 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
   const preview = quotePreview === null && compact && view.text !== null && view.contentBoundary === 'wire' ? parseAgentMuxMessagePrefix(prefix)?.body?.trim() || prefix : prefix
   const detailId = `${id}-${encodeURIComponent(key)}`
   const observed = new Date(item.recordedAt)
-  const readFailure = inputMailboxReadFailure(failed ?? item)
+  const failedTarget = failed ?? item
+  const readFailure = inputMailboxReadFailure(failedTarget)
   const readFailureLabel = readFailure === 'admission' ? '本次接纳读取未确认' : '本次读取未确认'
+  const readFailureMessage = failedTarget.failure?.message ?? (failedTarget.kind === 'controlled' ? failedTarget.receipt?.admissionFailure?.message : undefined)
   const retained = Boolean(failed && failed !== item)
-  const originalReadFailure = readFailure ? { item: failed ?? item, retained } : undefined
+  const originalReadFailure = readFailure ? { item: failedTarget, retained } : undefined
   const receipt = item.kind === 'controlled' ? item.receipt ?? undefined : undefined
   const accepted = originalInputAcceptance(receipt, nativeAdmitted)
   const state = accepted === 'native-admitted' ? view.state : readFailure ? `${retained ? '此前已读 · ' : ''}${readFailureLabel}`
     : item.kind === 'controlled' ? accepted ? null : view.state
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null
   const unconfirmed = Boolean(!accepted && (readFailure || (item.kind === 'controlled' ? !receipt || receipt.status === 'unknown' : !item.record)))
+  const deliveryKind = item.kind === 'controlled'
+    ? presentMessageDeliveryFailure({ error: item.failure ?? null, inputReceipt: receipt, nativeAdmitted, originalReadFailure }).kind
+    : undefined
   const originalFacts = <OriginalInputFacts item={item} failed={failed} />
   const recordId = agentPromptLogicalInputId(item.kind === 'controlled' ? item.intent.key : item.key)
   const detail = expanded ? <>
     {view.text !== null ? <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata
       messageId={key} speaker={view.speaker} content={view.text} contentBoundary={view.contentBoundary} a2aNotificationId={view.a2aNotificationId} createdAt={item.recordedAt}
       inputContext={view.inputContext} inputContextSource={view.inputContextSource} {...(view.copyText === undefined ? {} : { copyText: view.copyText })} {...(onCopy ? { onCopy } : {})}
+      {...(messageActions ? { messageActions } : {})}
       {...(compact ? { name: label, messageDetails: <><dl className="composer-mailbox__record-facts">
         <dt>Source</dt><dd>{view.source}{channelContext}</dd>
         <dt>Record</dt><dd><code>{recordId}</code></dd>
         {item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}
-        {readFailure && <><dt>读取状态</dt><dd>{readFailureLabel}</dd></>}
+        {readFailure && <><dt>读取状态</dt><dd>{readFailureLabel}{readFailureMessage ? ` · ${readFailureMessage}` : ''}</dd></>}
         <dt>Time</dt><dd>{observed.toLocaleString()}</dd>
       </dl>{item.kind === 'submission' ? originalFacts : null}</> } : {})} /> : null}
+    {local ? <div className="composer-mailbox__local-section" data-local-retained-actions>{local}</div> : null}
     {item.kind === 'controlled' ? compact
-      ? <MessageDeliveryDisclosure summary={state ?? view.state} preserveOnClose={Boolean(receiptActions)}>
+      ? <MessageDeliveryDisclosure summary={state ?? view.state} kind={deliveryKind} preserveOnClose={Boolean(receiptActions)}>
           <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
             originalReadFailure={originalReadFailure} originalActions={receiptActions} originalRecord={originalFacts}
             copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
@@ -107,7 +119,6 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
       : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} nativeAdmitted={nativeAdmitted}
           originalReadFailure={originalReadFailure} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
     {item.kind === 'submission' && item.failure ? <p role="status">{item.failure.message}</p> : null}
-    {local ? <details><summary>此设备的保留操作</summary>{local}</details> : null}
     {related}
     {!compact || view.text === null && item.kind === 'submission' ? originalFacts : null}
   </> : null
@@ -121,6 +132,7 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
         </ChannelProfileAvatar></span>}
         metadata={Number.isNaN(observed.getTime()) ? <span>Time not recorded</span> : <time dateTime={observed.toISOString()} title={observed.toLocaleString()}>{observed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>}
         status={state ? <span className={unconfirmed ? 'composer-mailbox__risk' : undefined}>{state}</span> : null}
+        actions={actions}
         {...(externalSelection ? {} : { expanded, controls: detailId })} onOpen={onOpen!} />
       {externalSelection ? null : <div id={detailId} className="composer-mailbox__detail" hidden={!expanded}>{detail}</div>}
     </> : <>
@@ -191,7 +203,7 @@ export function InputMailboxFrame({ mailbox, hostId, selected = false, compact =
     {!selected && (!compact || !refreshInParent) ? <div className="input-history__actions">{compact ? null : <strong>发送记录</strong>}{refreshInParent ? null : <button type="button" disabled={mailbox.loading} onClick={() => void mailbox.refresh()}>刷新发送记录</button>}</div> : null}
     {selected || coverageInParent ? null : <p className="input-history__coverage" role="status">{mailbox.loading ? '正在读取已登记输入…' : '已登记输入 · 更早历史未确认'}</p>}
     {mailbox.error ? <p className="input-history__notice" role="status">{mailbox.error}</p> : null}
-    {compact && mailbox.failures.length ? <p className="input-history__notice" role="status">{retainedPrior ? '当前观察未确认；此前已读记录保留。' : '部分输入当前观察未确认。'}</p> : null}
+    {!selected && compact && mailbox.failures.length ? <p className="input-history__notice" role="status">{retainedPrior ? '当前观察未确认；此前已读记录保留。' : '部分输入当前观察未确认。'}</p> : null}
     {children}
     {!selected && mailbox.hasMore ? <button type="button" disabled={mailbox.loading} onClick={() => void mailbox.loadEarlier()}>读取更早的发送记录</button> : null}
   </section>

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { MoteInputInspection } from '@agentmux/core'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { SemanticIcon } from '@agentmux/client-ui/icons'
 import type { SessionHistoryReference } from '../../../shared/contracts'
 import { api } from '../lib/api'
 
@@ -26,7 +27,8 @@ function OriginalMoteInputReceipt({ reference, observationId }: { reference: Ses
       : current.state === 'not-applied' ? 'Notification not applied' : 'Delivery unconfirmed'
   }
   return <details className="mote-input-receipt" onToggle={event => { if (event.currentTarget.open && phase === 'unread') void read() }}>
-    <summary>Main Agent update</summary>
+    <summary><SemanticIcon name="status.info" size={14} className="mote-input-receipt__icon" aria-hidden="true" /><span>Main Agent update</span><SemanticIcon name="navigation.disclosure" size={12} className="mote-input-receipt__chevron" aria-hidden="true" /></summary>
+    <div className="mote-input-receipt__body">
     {phase === 'reading' ? <p role="status">Reading original receipt…</p> : null}
     {phase === 'unknown' ? <p role="status">The update could not be confirmed. The member’s original input is retained.</p> : null}
     {value ? <>
@@ -36,5 +38,6 @@ function OriginalMoteInputReceipt({ reference, observationId }: { reference: Ses
       <p>Notification delivery does not confirm understanding or completion.</p>
     </> : null}
     <Button type="button" disabled={phase === 'reading'} onClick={() => void read()}>Check original update</Button>
+    </div>
   </details>
 }

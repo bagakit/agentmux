@@ -11,14 +11,15 @@
     "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
     "retained-reading-layout": "apps/desktop/test/conversation-read-failure-presentation.test.tsx",
     "agent-menu-object-icons": "packages/client-ui/test/semantic-icon-catalog.test.tsx",
-    "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
     "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
     "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs",
+    "conversation-block-png": "apps/desktop/scripts/verify-conversation-block-png.mjs",
     "conversation-side-question": "apps/desktop/test/conversation-annotation-following-note.integration.test.tsx",
     "conversation-side-question-frames": "apps/desktop/scripts/capture-message-delivery-diagnostics.mjs",
     "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
-    "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs"
+    "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
+    "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs"
   },
   "coverage": {
     "performance": [
@@ -26,8 +27,8 @@
       "reading-activation-cost",
       "original-attachment-reader",
       "retained-reading-layout",
-      "conversation-block-png",
       "composer-image-preparation",
+      "conversation-block-png",
       "conversation-side-question",
       "conversation-side-reference",
       "conversation-find-history"
@@ -38,12 +39,13 @@
       "conversation-fluency-gate",
       "visible-conversation-latest",
       "retained-reading-layout",
-      "conversation-block-png",
       "composer-image-preparation-frames",
+      "conversation-block-png",
       "conversation-side-question-frames",
       "conversation-side-reference",
       "attention-question-draft",
-      "conversation-find-history"
+      "conversation-find-history",
+      "message-tool-workspace"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -52,5 +54,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "fc42c147f7b593dae0eadd575d8336c1d58fb1a0054b6451a0e694c00e8f2928"
+  "revision": "1b98d1890b52feb113f5ee0f62bc4a6aa5a3674d9ccdd0457d26ba6c9cba6479"
 }

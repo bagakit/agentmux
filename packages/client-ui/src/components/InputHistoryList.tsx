@@ -10,6 +10,11 @@ import type { useAgentInputHistory } from '../lib/use-agent-input-history.js'
 const SearchIcon = semanticIconComponent('action.search')
 const RefreshIcon = semanticIconComponent('action.refresh')
 const FillIcon = semanticIconComponent('action.paste')
+const CopyIcon = semanticIconComponent('action.copy')
+const DoneIcon = semanticIconComponent('status.selected')
+const WarningIcon = semanticIconComponent('status.warning')
+const HistoryIcon = semanticIconComponent('object.history')
+const ChevronIcon = semanticIconComponent('navigation.disclosure')
 
 export function sameOriginalReading(a: AgentSessionUserMessage, b: AgentSessionUserMessage): boolean {
   return a === b || Boolean(a.sourceRecord && b.sourceRecord && a.sourceRecord.revision === b.sourceRecord.revision &&
@@ -20,7 +25,7 @@ export type InputHistoryView = Omit<ReturnType<typeof useAgentInputHistory>, 'me
 export type InputHistoryLocalEntry = { id: string; text: string; inputOrigin?: { hostId: string; key: import('@agentmux/core/prompt-condition').AgentPromptInputKey } }
 
 /** Pure presentation: query and actions are injected from the original read/draft owners. */
-export function InputHistoryList({ history, localEntries = [], onRead, onFill, onCopy, onFillLocal, beforeRecords, children, additionalRecords = [], onRefresh, refreshing, coverage, relatedMessages, nativeAdmitted, relatedContent, onReadingChange }: {
+export function InputHistoryList({ history, localEntries = [], onRead, onFill, onCopy, onFillLocal, onCopyLocal, beforeRecords, children, additionalRecords = [], onRefresh, refreshing, coverage, relatedMessages, nativeAdmitted, relatedContent, onReadingChange }: {
   history: InputHistoryView; localEntries?: readonly InputHistoryLocalEntry[]
   additionalRecords?: readonly InputMailboxDisplayRow[]
   /** Core-confirmed contributions to a primary input, preserving each original action target. */
@@ -38,6 +43,7 @@ export function InputHistoryList({ history, localEntries = [], onRead, onFill, o
   onFill?(message: AgentSessionUserMessage): Promise<string | void>
   onCopy(message: AgentSessionUserMessage): Promise<boolean>
   onFillLocal?(entry: InputHistoryLocalEntry): void | Promise<void>
+  onCopyLocal?(entry: InputHistoryLocalEntry): Promise<boolean>
 }) {
   const customRecords = children !== undefined
   const [action, setAction] = useState<{ id: string; pending: boolean; message: string } | null>(null)
@@ -61,6 +67,14 @@ export function InputHistoryList({ history, localEntries = [], onRead, onFill, o
     } catch (error) { if (original === generation.current) setAction({ id: message.id, pending: false, message: error instanceof Error ? error.message : String(error) }) }
   }
   const local = localEntries.filter(entry => !history.query || entry.text.includes(history.query))
+  const copyLocal = async (entry: InputHistoryLocalEntry) => {
+    const original = generation.current
+    setAction({ id: entry.id, pending: true, message: '' })
+    try {
+      const copied = await onCopyLocal?.(entry)
+      if (original === generation.current) setAction({ id: entry.id, pending: false, message: copied ? '已复制正文' : '复制未完成，原记录保留' })
+    } catch (error) { if (original === generation.current) setAction({ id: entry.id, pending: false, message: error instanceof Error ? error.message : String(error) }) }
+  }
   const fillLocal = async (entry: InputHistoryLocalEntry) => {
     const original = generation.current
     setAction({ id: entry.id, pending: true, message: '' })
@@ -112,17 +126,23 @@ export function InputHistoryList({ history, localEntries = [], onRead, onFill, o
       {page.cursor || page.error ? <button type="button" disabled={page.loading} onClick={() => history.loadMore(page.source)}>
         {page.error ? '重试读取' : `继续查找${page.source === 'native' ? '原生' : '发送'}记录`}</button> : null}
     </div>)}</div>
-    {local.length ? <details className="input-history__local"><summary>编辑回忆 · {local.length}</summary><p>仅保存了输入正文，不代表已经发送；时间和入口未记录。</p>
-      {local.map(entry => <div key={entry.id}><p>{entry.text.slice(0, 320)}</p>{onFillLocal ? <button type="button" disabled={action?.pending} aria-label="填入草稿" title="插入草稿，不发送" onClick={() => void fillLocal(entry)}>{customRecords ? <FillIcon size={14} /> : '填入草稿'}</button> : null}
+    {local.length ? <details className="input-history__local"><summary><span>编辑回忆 · {local.length}</span><ChevronIcon size={12} className="input-history__chevron" aria-hidden="true" /></summary><p>仅保存了输入正文，不代表已经发送；时间和入口未记录。</p>
+      {local.map(entry => <div key={entry.id} className="input-history__local-item"><p>{entry.text.slice(0, 320)}</p><div className="input-history__local-actions">{onCopyLocal ? <button type="button" className={customRecords ? 'composer-tool' : undefined} disabled={action?.pending} aria-label="复制全文" title="复制保存的输入正文" onClick={() => void copyLocal(entry)}>{customRecords ? <CopyIcon size={14} aria-hidden="true" /> : '复制正文'}</button> : null}{onFillLocal ? <button type="button" className={customRecords ? 'composer-tool' : undefined} disabled={action?.pending} aria-label="填入草稿" title="插入到 Message Tool（保留已有草稿，不会发送）" onClick={() => void fillLocal(entry)}>{customRecords ? <FillIcon size={14} aria-hidden="true" /> : '填入草稿'}</button> : null}</div>
         {action?.id === entry.id ? <p role="status">{action.message}</p> : null}</div>)}</details> : null}
   </div>
 }
 
 /** Disclosure only. Every body/resource and action still belongs to its original record. */
-export function InputHistoryOriginalRecords({ messages, ...actions }: {
-  messages: readonly AgentSessionUserMessage[]; onRead(message: AgentSessionUserMessage): ReactNode
+export function InputHistoryOriginalRecords({ messages, compact = false, primaryText, renderSourceActions, ...actions }: {
+  messages: readonly AgentSessionUserMessage[]; onRead(message: AgentSessionUserMessage, sourceActions?: ReactNode): ReactNode
   onCopy(message: AgentSessionUserMessage): Promise<boolean>
   onFill?(message: AgentSessionUserMessage): Promise<string | void>
+  /** Compact desktop mailbox detail uses grouped cards and icon+tooltip source controls. */
+  compact?: boolean
+  /** Parent record body for a quiet match/diff hint on each source header. */
+  primaryText?: string | null | undefined
+  /** Optional host-provided source action (such as locating in conversation). */
+  renderSourceActions?: ((message: AgentSessionUserMessage) => ReactNode) | undefined
 }) {
   const [reading, setReading] = useState<{ messages: ReadonlyMap<string, AgentSessionUserMessage>; order: readonly string[] }>(
     () => ({ messages: new Map(), order: [] }))
@@ -134,41 +154,90 @@ export function InputHistoryOriginalRecords({ messages, ...actions }: {
   // in its displayed order; opening a new row captures its current position too.
   const retained = new Set(reading.order)
   const order = [...reading.order.filter(id => originals.has(id)), ...[...originals.keys()].filter(id => !retained.has(id))]
-  return <>{order.map(id => {
+  if (!order.length) return null
+  const items = order.map(id => {
     const message = originals.get(id)!
-    return <OriginalHistoryContribution key={message.id} message={message}
-    open={reading.messages.has(message.id)} onOpenChange={open => setReading(current => {
-      if (current.messages.has(message.id) === open) return current
-      const next = new Map(current.messages)
-      if (open) next.set(message.id, message)
-      else next.delete(message.id)
-      return { messages: next, order: next.size ? order : [] }
-    })} {...actions} />})}</>
+    return <OriginalHistoryContribution key={message.id} message={message} compact={compact} primaryText={primaryText}
+      renderSourceActions={renderSourceActions}
+      open={reading.messages.has(message.id)} onOpenChange={open => setReading(current => {
+        if (current.messages.has(message.id) === open) return current
+        const next = new Map(current.messages)
+        if (open) next.set(message.id, message)
+        else next.delete(message.id)
+        return { messages: next, order: next.size ? order : [] }
+      })} {...actions} />
+  })
+  if (!compact) return <>{items}</>
+  return <section className="input-history__originals" aria-label="来源记录">
+    <header className="input-history__originals-heading"><span>来源记录</span><span>{order.length}</span></header>
+    <div className="input-history__originals-list">{items}</div>
+  </section>
 }
 
-function OriginalHistoryContribution({ message, open, onOpenChange, onRead, onFill, onCopy }: {
-  message: AgentSessionUserMessage; onRead(message: AgentSessionUserMessage): ReactNode
+function OriginalHistoryContribution({ message, open, onOpenChange, onRead, onFill, onCopy, compact = false, primaryText, renderSourceActions }: {
+  message: AgentSessionUserMessage; onRead(message: AgentSessionUserMessage, sourceActions?: ReactNode): ReactNode
   open: boolean; onOpenChange(open: boolean): void
   onCopy(message: AgentSessionUserMessage): Promise<boolean>
   onFill?(message: AgentSessionUserMessage): Promise<string | void>
+  compact?: boolean
+  primaryText?: string | null | undefined
+  renderSourceActions?: ((message: AgentSessionUserMessage) => ReactNode) | undefined
 }) {
-  const [action, setAction] = useState<{ pending: boolean; message: string } | null>(null)
-  const generation = useRef(0)
-  useEffect(() => { ++generation.current; setAction(null); return () => { ++generation.current } }, [open])
+  const [action, setAction] = useState<{ kind: 'copy' | 'fill'; pending: boolean; ok?: boolean; message: string } | null>(null)
+  const generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => { ++generation.current; clearTimeout(timer.current); setAction(null); return () => { ++generation.current; clearTimeout(timer.current) } }, [open])
   async function perform(copy: boolean) {
     if (action?.pending) return
     const current = ++generation.current
-    setAction({ pending: true, message: copy ? '读取完整正文…' : '准备正文…' })
+    clearTimeout(timer.current)
+    const kind = copy ? 'copy' : 'fill'
+    setAction({ kind, pending: true, message: copy ? '读取完整正文…' : '准备正文…' })
     try {
       const result = copy ? await onCopy(message) : await onFill?.(message)
-      if (generation.current === current) setAction({ pending: false, message: copy
-        ? result ? '已复制正文' : '复制未完成，原记录保留' : typeof result === 'string' ? result : '已填入草稿，尚未发送' })
+      if (generation.current === current) {
+        const ok = copy ? result === true : true
+        setAction({ kind, pending: false, ok, message: copy
+          ? ok ? '已复制正文' : '复制未完成，原记录保留' : typeof result === 'string' ? result : '已填入草稿，尚未发送' })
+        if (compact && ok) timer.current = setTimeout(() => { if (generation.current === current) setAction(null) }, 1600)
+      }
     } catch (error) {
-      if (generation.current === current) setAction({ pending: false, message: error instanceof Error ? error.message : String(error) })
+      if (generation.current === current) setAction({ kind, pending: false, ok: false, message: error instanceof Error ? error.message : String(error) })
     }
   }
+  const sourceCaption = describeConversationInputSource(message.source).caption
+  const sameBody = primaryText != null ? message.content === primaryText : undefined
+  const recorded = message.recordedAt !== undefined && Number.isFinite(message.recordedAt) && Math.abs(message.recordedAt) <= 8.64e15
+    ? new Date(message.recordedAt) : undefined
+  if (compact) {
+    const copyState = action?.kind === 'copy' && !action.pending ? action.ok ? 'done' : 'failed' : 'idle'
+    const fillState = action?.kind === 'fill' && !action.pending ? action.ok ? 'done' : 'failed' : 'idle'
+    const sourceActions = <span className="input-history__original-toolbar" data-inline="true">
+      <button type="button" className="composer-tool" data-action-state={copyState} disabled={action?.pending}
+        aria-label="复制正文" title="复制此来源的完整正文" onClick={() => void perform(true)}>
+        {copyState === 'done' ? <DoneIcon size={13} aria-hidden="true" /> : copyState === 'failed' ? <WarningIcon size={13} aria-hidden="true" /> : <CopyIcon size={13} aria-hidden="true" />}
+      </button>
+      {onFill ? <button type="button" className="composer-tool" data-action-state={fillState} disabled={action?.pending}
+        aria-label="填入草稿" title="插入到 Message Tool（在光标处插入此来源正文，保留已有草稿；不会发送）" onClick={() => void perform(false)}>
+        {fillState === 'done' ? <DoneIcon size={13} aria-hidden="true" /> : fillState === 'failed' ? <WarningIcon size={13} aria-hidden="true" /> : <FillIcon size={13} aria-hidden="true" />}
+      </button> : null}
+      {renderSourceActions?.(message)}
+    </span>
+    return <details className="input-history__original" data-compact="true" open={open} onToggle={event => onOpenChange(event.currentTarget.open)}>
+      <summary>
+        <HistoryIcon size={13} className="input-history__original-icon" aria-hidden="true" />
+        <span className="input-history__original-title">{sourceCaption}</span>
+        {sameBody !== undefined ? <span className="input-history__original-badge" data-match={sameBody ? 'same' : 'different'}>{sameBody ? '正文一致' : '正文不同'}</span> : null}
+        {recorded ? <time className="input-history__original-time" dateTime={recorded.toISOString()} title={recorded.toLocaleString()}>{recorded.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time> : null}
+        <ChevronIcon size={12} className="input-history__original-chevron" aria-hidden="true" />
+      </summary>
+      {open ? <div className="input-history__original-body">
+        {onRead(message, sourceActions)}
+        {action ? <p className="input-history__original-status" role="status">{action.message}</p> : null}
+      </div> : null}
+    </details>
+  }
   return <details className="input-history__original" open={open} onToggle={event => onOpenChange(event.currentTarget.open)}>
-    <summary>{describeConversationInputSource(message.source).caption} · 原记录</summary>
+    <summary>{sourceCaption} · 原记录</summary>
     {open ? <>{onRead(message)}<div className="input-history__actions">
       <button type="button" disabled={action?.pending} onClick={() => void perform(true)}>复制正文</button>
       {onFill ? <button type="button" disabled={action?.pending} onClick={() => void perform(false)}>填入草稿</button> : null}

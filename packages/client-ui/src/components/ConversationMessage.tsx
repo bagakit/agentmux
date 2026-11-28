@@ -555,7 +555,7 @@ export function ConversationMessage({
     time: embeddedContent ? null : messageHeaderTime ?? (messageTiming ? null : recordedTime),
     actions: !eventActions && (copyAction || messageActions) || headerDeclarations || directEnvelope || eventProtocol || quote ? <span className="log-turn__actions" data-copy-state={copyState}>
       {eventActions ? null : hasMessageMenu ? <ConversationActionMenu key={JSON.stringify([recordSourceKey, messageId])} active={active} copied={copyState === 'copied'} onCopy={() => { void copyMessage() }}
-        annotation={canAnnotate && onSelectAnnotation ? { action: selectionAction, messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : <>{messageActions}{copyAction}</>}
+        annotation={canAnnotate && onSelectAnnotation ? { action: selectionAction, messageId, body: bodyRef, selected: selectedText, edit: onSelectAnnotation } : undefined}>{messageActions}{copyAction}</ConversationActionMenu> : compactLayout ? <>{copyAction}{messageActions}</> : <>{messageActions}{copyAction}</>}
       {quote && firstText !== undefined ? <ConversationQuoteSource quote={quote} raw={firstText} /> : null}
       {directEnvelope && firstText !== undefined ? <ConversationProtocolButton identity={directEnvelope}>
         <section className="conversation-input-details__body">

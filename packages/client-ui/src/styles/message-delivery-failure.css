@@ -1,33 +1,68 @@
 .message-delivery-failure { min-width: 0; padding: 10px 12px; border-radius: var(--radius-sm, 6px); box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-1); color: var(--text); font: var(--fs-meta, 12px)/1.5 var(--font-ui, sans-serif); }
 .message-delivery-failure[data-embedded='true'] { padding: 0; border-radius: 0; background: none; box-shadow: none; }
 .message-delivery-failure[data-embedded='true'] > .message-delivery-failure__state { margin-top: 0; }
-.message-delivery-failure[data-embedded='true'] pre { max-height: none; }
+.message-delivery-failure[data-embedded='true'] .message-delivery-failure__actions button { min-height: 25px; padding: 2px 9px; font-size: var(--fs-micro, 11px); font-weight: 500; }
+.message-delivery-failure[data-embedded='true'] pre { max-height: 180px; margin-bottom: 4px; }
 .message-delivery-failure__heading { display: flex; align-items: center; gap: 7px; }
 .message-delivery-failure__heading > svg { flex: 0 0 auto; color: var(--amber); }
 .message-delivery-failure__heading strong { font-size: var(--fs-meta, 12px); font-weight: 550; }
-.message-delivery-failure__state { margin-top: 5px; color: var(--text-2); overflow-wrap: anywhere; }
-.message-delivery-failure__next { margin: 3px 0 0; color: var(--text-3); overflow-wrap: anywhere; }
-.message-delivery-failure__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; margin-top: 9px; }
-.message-delivery-failure button, .message-delivery-failure .delivery-log button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 3px 7px; border: 0; border-radius: var(--radius-sm, 6px); background: var(--surface-2); color: var(--text-2); font: inherit; cursor: pointer; }
-.message-delivery-failure button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-3); color: var(--text); }
+.message-delivery-failure__state { margin-top: 5px; color: var(--text-2); line-height: 1.55; overflow-wrap: anywhere; }
+.message-delivery-failure__next { margin: 4px 0 0; color: var(--text-3); line-height: 1.5; overflow-wrap: anywhere; }
+.message-delivery-failure__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 10px; }
+.message-delivery-failure button, .message-delivery-failure .delivery-log button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 28px; padding: 4px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm, 6px); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 500; cursor: pointer; transition: background var(--dur-fast, 120ms) ease, border-color var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease; }
+.message-delivery-failure button:hover:not(:disabled):not([aria-disabled="true"]), .message-delivery-failure .delivery-log button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--surface-3); border-color: var(--line); color: var(--text); }
 .message-delivery-failure button:is(:disabled, [aria-disabled="true"]) { cursor: wait; opacity: .65; }
-.message-delivery-failure button:focus-visible, .message-delivery-failure summary:focus-visible, .message-delivery-failure pre:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.message-delivery-failure button:focus-visible, .message-delivery-failure summary:focus-visible, .message-delivery-failure pre:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -1px; }
 .message-delivery-failure__actions [role='status'] { color: var(--text-3); font-size: var(--fs-micro, 11px); overflow-wrap: anywhere; }
 .message-delivery-failure__actions [data-copy-state='failed'] { flex-basis: 100%; color: var(--amber); }
-.message-delivery-failure .message-delivery-failure__dismiss { margin-left: auto; background: none; min-height: 24px; padding: 3px; color: var(--text-3); }
-.message-delivery-failure__details { margin-top: 9px; color: var(--text-3); font-size: var(--fs-micro, 11px); }
-.message-delivery-failure__details > summary { width: fit-content; cursor: pointer; }
-.message-delivery-failure__details[open] > summary { margin-bottom: 8px; }
-.message-delivery-failure__details pre { margin: 8px 0 0; max-height: 220px; overflow: auto; padding: 8px; border-radius: var(--radius-sm, 6px); background: var(--surface-0); color: var(--text-2); font: var(--fs-micro, 11px)/1.5 var(--font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.message-delivery-failure .message-delivery-failure__dismiss { margin-left: auto; border: 0; background: none; min-height: 24px; padding: 3px; color: var(--text-3); }
+.message-delivery-failure__details { margin-top: 10px; color: var(--text-3); font-size: var(--fs-meta, 11px); }
+.message-delivery-failure[data-embedded='true'] > .message-delivery-failure__details { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.message-delivery-failure__details > summary,
+.message-delivery-failure__original > summary,
+.input-mailbox__facts > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2, 4px);
+  width: 100%;
+  min-height: 28px;
+  padding: var(--sp-1, 2px) var(--sp-2, 4px);
+  margin-inline: calc(-1 * var(--sp-2, 4px));
+  border-radius: var(--radius-sm, 6px);
+  color: var(--text-3);
+  font-size: var(--fs-meta, 11px);
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+  transition: background var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+}
+.message-delivery-failure__details > summary::-webkit-details-marker,
+.message-delivery-failure__original > summary::-webkit-details-marker,
+.input-mailbox__facts > summary::-webkit-details-marker { display: none; }
+.message-delivery-failure__details > summary:hover,
+.message-delivery-failure__original > summary:hover,
+.input-mailbox__facts > summary:hover { background: color-mix(in srgb, var(--surface-3) 50%, transparent); color: var(--text-2); }
+.message-delivery-failure__details[open] > summary,
+.message-delivery-failure__original[open] > summary,
+.input-mailbox__facts[open] > summary { margin-bottom: 6px; color: var(--text-2); }
+.message-delivery-failure__chevron,
+.input-mailbox__facts-chevron { flex: none; color: var(--text-3); transition: transform var(--dur-fast, 120ms) var(--ease-enter, ease-out), color var(--dur-fast, 120ms) ease; }
+.message-delivery-failure__details[open] > summary > .message-delivery-failure__chevron,
+.message-delivery-failure__original[open] > summary > .message-delivery-failure__chevron,
+.input-mailbox__facts[open] > summary > .input-mailbox__facts-chevron { transform: rotate(90deg); color: var(--text-2); }
+.message-delivery-failure__details pre,
+.input-mailbox__facts pre { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm, 6px); background: var(--surface-0); color: var(--text-2); font: var(--fs-micro, 11px)/1.5 var(--font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .composer-feedback { min-width: 0; margin: 6px 0; }
 .message-delivery-failure[data-compact='true'] { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 8px; padding: 7px 9px; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__heading { grid-column: 1 / -1; min-width: 0; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__actions { margin: 0; flex-wrap: nowrap; gap: 4px; }
-.message-delivery-failure[data-compact='true'] .message-delivery-failure__actions button { white-space: nowrap; }
+.message-delivery-failure[data-compact='true'] .message-delivery-failure__actions button { white-space: nowrap; min-height: 26px; padding: 3px 8px; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__copy { min-inline-size: calc(4em + 32px); }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__actions [role='status'] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__details { margin: 0; align-self: center; }
+.message-delivery-failure[data-compact='true'] .message-delivery-failure__details > summary { width: fit-content; margin-inline: 0; }
 .message-delivery-failure[data-compact='true'] .message-delivery-failure__details[open] { grid-column: 1 / -1; }
 .composer-feedback:has(.message-delivery-failure[data-compact='true']) { display: block; margin: 0; padding: 0; }
 .delivery-log { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; min-width: 0; }
@@ -35,22 +70,79 @@
 .delivery-log small { flex-basis: 100%; opacity: .8; overflow-wrap: anywhere; }
 .delivery-log button { font: inherit; font-size: .85em; }
 
-.message-delivery-failure__original { margin-top: 10px; }
-.message-delivery-failure__original > summary { cursor: pointer; margin-bottom: 6px; }
+.message-delivery-failure__original,
+.input-mailbox__facts { margin-top: 6px; }
+.message-delivery-failure__details > .input-mailbox__facts,
+.message-delivery-failure__details > .message-delivery-failure__original {
+  margin-inline-start: 2px;
+  padding-inline-start: var(--sp-3, 6px);
+  border-inline-start: 2px solid var(--line-soft);
+}
+.message-delivery-failure__details > .input-mailbox__facts > summary,
+.message-delivery-failure__details > .message-delivery-failure__original > summary {
+  min-height: 24px;
+  font-size: var(--fs-micro, 11px);
+  color: var(--text-3);
+}
 .message-delivery-failure__original > [role='status'] { margin-left: 8px; overflow-wrap: anywhere; }
 .message-delivery-failure__original > [data-full-copy-state='failed'] { color: var(--amber); }
 
-.message-delivery-disclosure { min-width: 0; margin: var(--sp-2) 0; color: var(--text-2); font: var(--fs-meta, 12px)/1.5 var(--font-ui, sans-serif); }
-.message-delivery-disclosure > summary { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 24px; padding: 0 var(--sp-1); border-radius: var(--radius-sm); cursor: pointer; list-style: none; }
+.message-delivery-disclosure {
+  min-width: 0;
+  margin: var(--sp-4, 8px) 0 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 9px);
+  background: var(--surface-1);
+  color: var(--text-2);
+  font: var(--fs-meta, 12px)/1.5 var(--font-ui, sans-serif);
+  overflow: hidden;
+}
+.message-delivery-disclosure[data-kind='native-admitted'],
+.message-delivery-disclosure[data-kind='admitted'] { --delivery-status-color: var(--green-text, var(--success)); }
+.message-delivery-disclosure[data-kind='terminal-confirmed'],
+.message-delivery-disclosure[data-kind='launch-carried'] { --delivery-status-color: var(--blue); }
+.message-delivery-disclosure[data-kind='unknown'],
+.message-delivery-disclosure[data-kind='failed'],
+.message-delivery-disclosure[data-kind='condition-changed'],
+.message-delivery-disclosure[data-kind='recovery-required'],
+.message-delivery-disclosure[data-kind='preparation'] { --delivery-status-color: var(--amber); }
+.message-delivery-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3, 6px);
+  width: 100%;
+  min-height: 36px;
+  padding: var(--sp-2, 4px) var(--sp-4, 8px);
+  cursor: pointer;
+  list-style: none;
+  transition: background var(--dur-fast, 120ms) ease, color var(--dur-fast, 120ms) ease;
+}
 .message-delivery-disclosure > summary::-webkit-details-marker { display: none; }
-.message-delivery-disclosure > summary > svg { flex: none; transition: transform var(--dur-fast, 120ms) var(--ease-enter, ease-out); }
-.message-delivery-disclosure[open] > summary > svg { transform: rotate(90deg); }
-.message-delivery-disclosure > summary:hover { background: var(--surface-2); color: var(--text); }
-.message-delivery-disclosure > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-.message-delivery-disclosure__body { min-width: 0; margin-top: var(--sp-1); padding: var(--sp-2) 0 var(--sp-2) var(--sp-2); border-inline-start: 1px solid var(--line); }
-.message-delivery-disclosure__body > p { margin: 0; overflow-wrap: anywhere; }
+.message-delivery-disclosure__status-icon { flex: none; color: var(--delivery-status-color, var(--text-3)); }
+.message-delivery-disclosure__title { flex: 1; min-width: 0; color: var(--text); font-weight: 560; overflow-wrap: anywhere; }
+.message-delivery-disclosure__chevron { flex: none; margin-inline-start: auto; color: var(--text-3); transition: transform var(--dur-fast, 120ms) var(--ease-enter, ease-out), color var(--dur-fast, 120ms) ease; }
+.message-delivery-disclosure[open] > summary > .message-delivery-disclosure__chevron { transform: rotate(90deg); color: var(--text-2); }
+.message-delivery-disclosure > summary:hover { background: color-mix(in srgb, var(--surface-3) 50%, transparent); color: var(--text); }
+.message-delivery-disclosure > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.message-delivery-disclosure__body {
+  min-width: 0;
+  padding: var(--sp-4, 8px) var(--sp-4, 8px) var(--sp-4, 8px);
+  border-top: 1px solid var(--line-soft);
+  background: color-mix(in srgb, var(--surface-0) 40%, var(--surface-1));
+}
+.message-delivery-disclosure__body > p { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
 @media (pointer: coarse) {
   .message-delivery-disclosure > summary, .message-delivery-disclosure .message-delivery-failure__actions > button { min-height: 44px; }
-  .message-delivery-disclosure .message-delivery-failure summary { min-height: 44px; align-content: center; }
+  .message-delivery-disclosure .message-delivery-failure summary,
+  .input-mailbox__facts > summary { min-height: 44px; align-content: center; }
 }
-@media (prefers-reduced-motion: reduce) { .message-delivery-disclosure > summary > svg { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .message-delivery-disclosure > summary,
+  .message-delivery-disclosure__chevron,
+  .message-delivery-failure button,
+  .message-delivery-failure__details > summary,
+  .message-delivery-failure__original > summary,
+  .input-mailbox__facts > summary,
+  .message-delivery-failure__chevron,
+  .input-mailbox__facts-chevron { transition: none; }
+}

@@ -53,6 +53,7 @@ function MailboxAsyncAction({ label, title, icon, onRun, value }: { label: strin
   const generation = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => { setFeedback(null); return () => { ++generation.current; clearTimeout(timer.current) } }, [value])
   return <><button type="button" className="composer-tool" aria-label={label} title={title} disabled={feedback?.pending}
+    data-action-state={feedback ? feedback.pending ? 'pending' : feedback.failed ? 'failed' : 'done' : 'idle'}
     aria-busy={feedback?.pending || undefined} onClick={async () => {
       const own = ++generation.current
       clearTimeout(timer.current)
@@ -72,7 +73,7 @@ function MailboxAsyncAction({ label, title, icon, onRun, value }: { label: strin
 
 /** Draft reuse is explicit and never changes the original mail or its delivery state. */
 export function MailboxDraftAction({ onFill, value }: { value?: string | undefined; onFill(): Promise<string | void> }) {
-  return <MailboxAsyncAction value={value} label="填入草稿" title="将原正文插入光标位置，保留已有草稿与原记录；不会发送"
+  return <MailboxAsyncAction value={value} label="填入草稿" title="插入到 Message Tool（在光标处插入正文，保留已有草稿与原记录；不会发送）"
     icon={<DraftIcon size={14} />} onRun={async () => (await onFill()) ?? '已插入草稿，尚未发送'} />
 }
 

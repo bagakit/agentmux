@@ -54,7 +54,8 @@
     "conversation-side-reference": "apps/desktop/scripts/fixtures/conversation-side-reference/verify.mjs",
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
     "attention-question-draft-storage": "apps/desktop/test/workbench-user-state.test.ts",
-    "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs"
+    "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
+    "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs"
   },
   "coverage": {
     "performance": [
@@ -122,7 +123,8 @@
       "revision-explanation-reading",
       "conversation-side-reference",
       "attention-question-draft",
-      "conversation-find-history"
+      "conversation-find-history",
+      "message-tool-workspace"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -133,5 +135,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "95e8b187b2284e185e47b2036a85e0c237381ed5bcb480fd4968e68c556079b8"
+  "revision": "caf33fe678ddd4835bef75961e42476a5b36b88abfa0dce7a66a6be71d2178b5"
 }

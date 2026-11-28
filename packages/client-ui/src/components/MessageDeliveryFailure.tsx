@@ -15,13 +15,20 @@ export type MessageDeliveryFailureProps = MessageDeliveryDiagnostic & {
   originalRecord?: ReactNode
 }
 
+function disclosureStatusIcon(kind?: string): 'action.confirm' | 'object.terminal' | 'status.warning' | 'status.info' {
+  if (kind === 'native-admitted' || kind === 'admitted') return 'action.confirm'
+  if (kind === 'terminal-confirmed' || kind === 'launch-carried') return 'object.terminal'
+  if (kind === 'unknown' || kind === 'failed' || kind === 'condition-changed' || kind === 'recovery-required' || kind === 'preparation') return 'status.warning'
+  return 'status.info'
+}
+
 /** A recorded input owns the short status; the open detail owns its explanation. */
 export function MessageDeliveryDisclosure({ summary, children, preserveOnClose = false, kind,
   className = 'message-delivery-disclosure', contentClassName = 'message-delivery-disclosure__body' }: {
   summary: ReactNode
   children: ReactNode
   preserveOnClose?: boolean
-  kind?: string
+  kind?: string | undefined
   className?: string
   contentClassName?: string
 }) {
@@ -32,7 +39,7 @@ export function MessageDeliveryDisclosure({ summary, children, preserveOnClose =
     setView(previous => expanded ? 'open' : previous === 'initial' ? previous : 'closed')
   }}>
     <summary>{typeof summary === 'string'
-      ? <><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /><span>{summary}</span></>
+      ? <><SemanticIcon name={disclosureStatusIcon(kind)} size={14} className="message-delivery-disclosure__status-icon" aria-hidden="true" /><span className="message-delivery-disclosure__title">{summary}</span><SemanticIcon name="navigation.disclosure" size={12} className="message-delivery-disclosure__chevron" aria-hidden="true" /></>
       : summary}</summary>
     {open || preserveOnClose && view === 'closed'
       ? <div className={contentClassName} hidden={!open}>{children}</div> : null}
@@ -114,14 +121,14 @@ export function MessageDeliveryFailure({ copyText, onRetry, onDismiss, compact =
       setTechnicalOpen(open)
       if (embedded && !open) setCopy(null)
     }}>
-      <summary>{embedded ? '原回执与技术资料' : compact ? '详情' : '技术详情'}</summary>
+      <summary><span>{embedded ? '原回执与技术资料' : compact ? '详情' : '技术详情'}</span><SemanticIcon name="navigation.disclosure" size={12} className="message-delivery-failure__chevron" aria-hidden="true" /></summary>
       {compact && !embedded ? <><p className="message-delivery-failure__state">{summary.state}</p><p className="message-delivery-failure__next">{summary.action}</p></> : null}
       {!embedded || technicalOpen ? originalRecord : null}
       {embedded ? <div className="message-delivery-failure__actions">{copySummary}{copyFullReport}{copyFeedback}</div> : null}
       {diagnostic.logId ? <DeliveryLogDetails logId={diagnostic.logId} log={diagnostic.log} copyText={copyText} /> : null}
       <pre tabIndex={0} aria-label="诊断摘要">{technicalOpen ? readSummary() : ''}</pre>
       <details className="message-delivery-failure__original" onToggle={event => setOriginalOpen(event.currentTarget.open)}>
-        <summary>{embedded ? '查看完整诊断原文' : '完整技术资料'}</summary>
+        <summary><span>{embedded ? '查看完整诊断原文' : '完整技术资料'}</span><SemanticIcon name="navigation.disclosure" size={12} className="message-delivery-failure__chevron" aria-hidden="true" /></summary>
         {embedded ? null : copyFullReport}
         <pre tabIndex={0} aria-label="完整诊断原文">{technicalOpen && originalOpen ? readFull() : ''}</pre>
       </details>

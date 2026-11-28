@@ -4,7 +4,7 @@
 .conversation-input-details__toggle:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
 /* Keep the original target and tab stop; quiet metadata never changes touch geometry. */
 @media (hover: hover) and (pointer: fine) {
-  .log-turn:not([data-status='failed'], [data-status='unverified'], [data-body-first], [data-conversation-role='observation']) > .log-turn__head > :is(.conversation-input-details, .log-turn__event-actions) .conversation-input-details__toggle[aria-expanded='false'] { opacity: var(--message-actions-opacity, 0); }
+  .log-turn:not([data-compact='true'], [data-status='failed'], [data-status='unverified'], [data-body-first], [data-conversation-role='observation']) > .log-turn__head > :is(.conversation-input-details, .log-turn__event-actions) .conversation-input-details__toggle[aria-expanded='false'] { opacity: var(--message-actions-opacity, 0); }
 }
 .conversation-input-details__body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); flex-basis: 100%; gap: var(--sp-3) var(--sp-5); min-width: 0; margin-top: var(--sp-1); padding: var(--sp-3); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-0); color: var(--text-2); font-size: var(--fs-meta); line-height: 1.45; overflow-wrap: anywhere; }
 .conversation-input-details__body[data-amux-protocol] > .conversation-a2a-protocol-details:not(:last-child) { padding-block-end: var(--sp-2); border-block-end: 1px solid var(--line-soft); }

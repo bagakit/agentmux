@@ -96,7 +96,7 @@ function latestFirst(a: number | undefined, b: number | undefined) {
 const speakerIdentityKey = (speaker: ConversationSpeaker) => speaker.external
   ? channelProfileKey(speaker.external) : JSON.stringify([speaker.role, speaker.id])
 
-function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onCopy, reading, sessionId, renderNavigation, historyResourceReader, rowsOnly = false, renderContributions, copyInParent = false, originalInput, inputFailure, renderReceiptAction }: {
+function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onCopy, reading, sessionId, renderNavigation, historyResourceReader, rowsOnly = false, renderContributions, copyInParent = false, embeddedSource = false, suppressDelivery = false, originalInput, inputFailure, renderReceiptAction }: {
   hostId: string
   mailboxOrigin?: OpenHttpLinkOrigin | undefined
   items: readonly MailboxDisplayItem[]; selectedKey: string | null
@@ -108,6 +108,8 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
   rowsOnly?: boolean
   renderContributions?(item: MailboxDisplayItem): ReactNode
   copyInParent?: boolean
+  embeddedSource?: boolean
+  suppressDelivery?: boolean
   originalInput?: AgentInputMailboxItem | undefined
   inputFailure?: AgentInputMailboxItem | undefined
   renderReceiptAction?: (receipt: AgentInputSubmissionReceipt | null | undefined, hostId: string) => ReactNode
@@ -158,7 +160,11 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
     inputReceipt: deliveryReceipt ?? undefined, inputSubmission: selected.message.inputSubmission }).title : selectedInput ? inputFailure
     ? inputMailboxReadFailure(inputFailure) === 'admission' ? '本次接纳读取未确认' : '原输入观察未确认'
     : inputMailboxPresentation(selectedInput).state : observation?.title
-  if (selected) return <MailboxLocationContext origin={mailboxOrigin} sessionId={sessionId}>{(locationSummary, locationDetails) => <article className="composer-mailbox__detail" data-record-key={messageKey(selected)}>
+  const deliveryKind = selected && (deliveryReceipt || observation || originalReadFailure)
+    ? presentMessageDeliveryFailure({ error: selectedInput?.failure ?? null, inputReceipt: deliveryReceipt ?? undefined,
+      nativeAdmitted: selected.group?.nativeAdmitted, originalReadFailure, inputSubmission: observation ? selected.message.inputSubmission : undefined }).kind
+    : undefined
+  if (selected) return <MailboxLocationContext origin={mailboxOrigin} sessionId={sessionId}>{(locationSummary, locationDetails) => <article className="composer-mailbox__detail" data-record-key={messageKey(selected)} data-embedded-source={embeddedSource || undefined}>
     <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata copyInParent={copyInParent} messageActions={renderNavigation(selected, true)} {...(sessionId ? { conversationSessionId: sessionId } : {})}
       messageId={messageKey(selected)} {...(selected.reference ? { itemRef: selected.reference } : {})} speaker={identity(selected).speaker} name={authorLabel(selected)}
       content={selected.message.contentParts.length > 0 ? selected.message.contentParts : selected.message.content}
@@ -175,16 +181,16 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
         <dt>Time</dt><dd><MailboxTime value={time(selected)} complete /></dd>
         {!deliveryReceipt && !observation && !originalReadFailure ? <><dt>Delivery</dt><dd>{selected.message.source.kind === 'native' ? 'Recorded · not a delivery receipt' : delivery ?? (state(selected) === 'complete' ? 'Submission confirmed · CLI acceptance and reply are separate' : 'Delivery not confirmed · Original receipt unavailable')}</dd></> : null}
       </dl>{locationDetails}</>} />
-    {renderContributions?.(selected)}
     {!selected.message.content && !(isUserMessage(selected.original) && selected.message.contentParts.length) ? <MailboxEmpty title="No text recorded" /> : null}
-    {moteObservationId && moteMemberId ? <MoteInputReceipt reference={{ hostId, agentSessionId: moteMemberId }} observationId={moteObservationId} /> : null}
-    {deliveryReceipt || observation || originalReadFailure ? <MessageDeliveryDisclosure summary={delivery ?? '原输入观察未确认'}>
+    {!embeddedSource && moteObservationId && moteMemberId ? <MoteInputReceipt reference={{ hostId, agentSessionId: moteMemberId }} observationId={moteObservationId} /> : null}
+    {!suppressDelivery ? (deliveryReceipt || observation || originalReadFailure ? <MessageDeliveryDisclosure summary={delivery ?? '原输入观察未确认'} kind={deliveryKind}>
       <MessageDeliveryFailure embedded error={selectedInput?.failure ?? null} inputReceipt={deliveryReceipt ?? undefined}
         nativeAdmitted={selected.group?.nativeAdmitted} originalReadFailure={originalReadFailure} inputSubmission={observation ? selected.message.inputSubmission : undefined}
         originalActions={renderReceiptAction?.(deliveryReceipt, hostId)}
         copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
     </MessageDeliveryDisclosure> : (inputFailure || state(selected) !== 'complete') && selected.message.source.kind !== 'native'
-      ? <p className="composer-mailbox__risk">Original delivery receipt is unavailable. The message is retained.</p> : null}
+      ? <p className="composer-mailbox__risk">Original delivery receipt is unavailable. The message is retained.</p> : null) : null}
+    {renderContributions?.(selected)}
   </article>}</MailboxLocationContext>
   const records = recent.map(item => {
     const quotePreview = identity(item).speaker.role === 'human' ? conversationQuotePreview(item.message.content, 240) : null
@@ -593,45 +599,77 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
       onCancelPreparation={onCancelQueuedPreparation} {...(onMoveQueued ? { onMove: onMoveQueued } : {})} onMoveToDraft={onMoveQueuedToDraft}
       {...(onEditQueued ? { onEdit: onEditQueued } : {})} sendImmediately={sendImmediately} {...(onSendQueued ? { onSend: onSendQueued } : {})} />
   }
-  function renderOriginalHistory(messages: readonly AgentSessionUserMessage[]) {
-    return <InputHistoryOriginalRecords messages={messages}
+  function renderOriginalHistory(messages: readonly AgentSessionUserMessage[], options?: { primaryText?: string | null; suppressDuplicateReceipt?: boolean }) {
+    const toOriginalItem = (message: AgentSessionUserMessage) => {
+      const group = inputGroups.find(group => group.messages.some(original => sameOriginalReading(original, message)))
+      const original = mailboxInputMessages([{ id: message.id, primary: message, messages: [message], mailbox: [], author: message.author,
+        ...(group?.nativeAdmitted ? { nativeAdmitted: true } : {}) }], sourceHostId)[0]
+      return { group, original }
+    }
+    return <InputHistoryOriginalRecords messages={messages} compact primaryText={options?.primaryText}
       onCopy={message => inputHistory ? inputHistory.copy(message) : onCopyQueued ? onCopyQueued(message.content) : Promise.resolve(false)}
       {...(inputHistory && inputHistory.canFill !== false ? { onFill: inputHistory.fill } : {})}
-      onRead={message => {
-        const group = inputGroups.find(group => group.messages.some(original => sameOriginalReading(original, message)))
+      renderSourceActions={message => {
+        const { original } = toOriginalItem(message)
+        return original ? renderReveal(original, `source:${message.id}`) : null
+      }}
+      onRead={(message, sourceActions) => {
+        const { group, original } = toOriginalItem(message)
         const originalInput = group?.mailbox.length === 1 ? group.mailbox[0] : undefined
-        const original = mailboxInputMessages([{ id: message.id, primary: message, messages: [message], mailbox: [], author: message.author,
-          ...(group?.nativeAdmitted ? { nativeAdmitted: true } : {}) }], sourceHostId)[0]
-        return original ? <MessageHistory hostId={inputMailboxHost} mailboxOrigin={mailboxOrigin} items={[original]} selectedKey={messageKey(original)} copyInParent
-          originalInput={originalInput} inputFailure={originalInput ? journalFailures.get(inputMailboxItemKey(inputMailboxHost, originalInput)) : undefined}
-          onOpen={selectRecord} reading={reading} sessionId={mailboxSessionId} renderNavigation={item => renderReveal(item)}
+        const inputFailure = originalInput ? journalFailures.get(inputMailboxItemKey(inputMailboxHost, originalInput)) : undefined
+        const suppressDelivery = Boolean(options?.suppressDuplicateReceipt && !inputFailure)
+        return original ? <MessageHistory hostId={inputMailboxHost} mailboxOrigin={mailboxOrigin} items={[original]} selectedKey={messageKey(original)} copyInParent embeddedSource suppressDelivery={suppressDelivery}
+          originalInput={suppressDelivery ? undefined : originalInput} inputFailure={inputFailure}
+          onOpen={selectRecord} reading={reading} sessionId={mailboxSessionId} renderNavigation={() => sourceActions ?? null}
           renderReceiptAction={renderReceiptAction}
           historyResourceReader={historyResourceReader} /> : null
       }} />
   }
   function renderContributions(item: MailboxDisplayItem) {
-    return renderOriginalHistory(item.group?.messages.filter(message => message !== item.message) ?? [])
+    return renderOriginalHistory(item.group?.messages.filter(message => message !== item.message) ?? [], { primaryText: item.message.content })
   }
   function renderJournal(row: Extract<MailboxInputRow, { kind: 'journal' }>, detailOnly = false) {
     const observationId = row.item.kind === 'controlled' ? row.item.receipt?.moteObservationId : row.item.moteObservationId
     const memberId = row.item.kind === 'controlled' ? row.item.intent.key.agentSessionId : row.item.key.agentSessionId
     const current = journalFailures.get(row.key)
+    const view = inputMailboxPresentation(row.item, row.group.nativeAdmitted)
+    const primaryItem = row.group.primary ? mailboxInputMessages([{ ...row.group, mailbox: [] }], sourceHostId)[0] : undefined
+    const copyValue = view.copyText ?? view.text
+    const listCopy = view.text !== null && (onCopyQueued || inputHistory && primaryItem)
+      ? <MailboxCopyAction key={`copy:${scope}:${row.key}`} value={copyValue!} onCopy={() => onCopyQueued ? onCopyQueued(copyValue!) : inputHistory!.copy(primaryItem!.message)} />
+      : view.text === null && primaryItem && inputHistory
+        ? <MailboxCopyAction key={`copy:${scope}:${row.key}`} value={primaryItem.message.content} onCopy={() => inputHistory.copy(primaryItem.message)} />
+        : null
+    const fillAction = inputHistory && inputHistory.canFill !== false
+      ? (view.text !== null
+        ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={view.previewText ?? view.text} onFill={() => inputHistory.fillText(view.previewText ?? view.text!)} />
+        : primaryItem
+          ? <MailboxDraftAction key={`fill:${scope}:${row.key}`} value={primaryItem.message.content} onFill={() => inputHistory.fill(primaryItem.message)} />
+          : null)
+      : null
+    const revealAction = primaryItem ? renderReveal(primaryItem, `journal:${row.key}`) : null
+    const listActions = listCopy || fillAction || revealAction ? <>{listCopy}{fillAction}{revealAction}</> : undefined
+    const detailActions = fillAction || revealAction ? <>{fillAction}{revealAction}</> : undefined
     const actionReceipt = current?.kind === 'controlled' && current.receipt ? current.receipt
       : row.item.kind === 'controlled' ? row.item.receipt : undefined
     const receiptActions = detailOnly && actionReceipt
       ? renderReceiptAction(actionReceipt, inputMailboxHost) ?? (row.local.length === 0
         ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={actionReceipt} nativeAdmitted={row.group.nativeAdmitted} onRefresh={inputMailbox.refresh} /> : undefined)
       : undefined
+    const localRetainedOnly = view.text !== null
+    const localOutbox = detailOnly && row.local.length ? <ComposerOutbox {...queueRecordProps()}
+      queued={row.local} selectedId={selectedQueue?.id ?? row.local[0]!.id} rowsOnly retainedActionsOnly={localRetainedOnly}
+      renderReceiptAction={undefined}
+      onSelect={() => {}}
+      onCancelPreparation={onCancelQueuedPreparation} onMoveToDraft={onMoveQueuedToDraft}
+      {...(onEditQueued ? { onEdit: onEditQueued } : {})} {...(onSendQueued ? { onSend: onSendQueued } : {})} /> : null
     return <InputMailboxRecord key={row.key} compact externalSelection expanded={detailOnly} detailOnly={detailOnly}
       hostId={inputMailboxHost} item={row.item} group={row.group} failed={current}
       reading={reading} onCopy={onCopyQueued} onOpen={selectRecord} receiptActions={receiptActions}
-      related={detailOnly ? <>{observationId ? <MoteInputReceipt reference={{ hostId: inputMailboxHost, agentSessionId: memberId }} observationId={observationId} /> : null}{renderOriginalHistory(row.group.messages)}</> : null}
-      local={detailOnly && row.local.length ? <ol className="composer-mailbox__messages"><ComposerOutbox {...queueRecordProps()}
-        queued={row.local} selectedId={selectedQueue?.id ?? row.local[0]!.id} rowsOnly retainedActionsOnly={inputMailboxPresentation(row.item).text !== null}
-        renderReceiptAction={undefined}
-        onSelect={() => {}}
-        onCancelPreparation={onCancelQueuedPreparation} onMoveToDraft={onMoveQueuedToDraft}
-        {...(onEditQueued ? { onEdit: onEditQueued } : {})} {...(onSendQueued ? { onSend: onSendQueued } : {})} /></ol> : null} />
+      actions={detailOnly ? undefined : listActions}
+      messageActions={detailOnly ? detailActions : undefined}
+      related={detailOnly ? <>{observationId ? <MoteInputReceipt reference={{ hostId: inputMailboxHost, agentSessionId: memberId }} observationId={observationId} /> : null}{renderOriginalHistory(row.group.messages, { primaryText: view.text, suppressDuplicateReceipt: row.item.kind === 'controlled' && !current && Boolean(row.item.receipt || row.group.nativeAdmitted) })}</> : null}
+      local={localOutbox ? (localRetainedOnly ? localOutbox : <ol className="composer-mailbox__messages">{localOutbox}</ol>) : null} />
   }
   function renderRecorded() {
     return rows.length ? <ol className="composer-mailbox__messages" aria-label="Recorded input history">{rows.map(row => {
@@ -884,7 +922,7 @@ export function SessionMailbox({ pendingLayout, pendingDeliveryObscured = false,
             {historyError && !historyError.message.includes('unavailable in the web preview') ? <SourceNotice title="Failed to read native conversation history" message={historyError.message} action="Retry" onAction={() => void refresh()} /> : null}
             {archive.error ? <SourceNotice title="Saved input archive unavailable" message={archive.error} action="Retry saved inputs" onAction={() => void archive.refresh()} explainRetention={false} /> : null}
             {inputHistory ? <InputHistoryList history={inputHistory.history}
-              localEntries={inputHistory.localEntries} onCopy={inputHistory.copy} {...(inputHistory.canFill !== false ? { onFill: inputHistory.fill, onFillLocal: inputHistory.fillLocal } : {})}
+              localEntries={inputHistory.localEntries} onCopy={inputHistory.copy} {...(onCopyQueued ? { onCopyLocal: entry => onCopyQueued(entry.text) } : {})} {...(inputHistory.canFill !== false ? { onFill: inputHistory.fill, onFillLocal: inputHistory.fillLocal } : {})}
               onRefresh={() => { void inputMailbox.refresh(); void refresh(); void archive.refresh() }}
               refreshing={inputMailbox.loading || inputHistory.history.loading || archive.loading}
               coverage={<>{inputMailbox.loading || inputHistory.history.loading || archive.loading ? 'Reading inputs…' : 'Loaded inputs'} · Partial history
