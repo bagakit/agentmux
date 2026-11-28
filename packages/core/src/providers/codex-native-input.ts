@@ -16,7 +16,13 @@ const unavailable = () => new AgentMuxError('The exact native actor input servic
 
 const { nativeServerConfig, nativeResumePlan } = createCodexManagedLaunchSyntax(isCodexManagedHookConfig)
 
-const managedReleases = new Set(['0.163.0', '0.165.0', '0.171.0', '0.172.0'])
+const managedReleases = new Map<string, 'direct' | 'resume-only' | 'materialized-history'>([
+  ['0.163.0', 'direct'],
+  ['0.165.0', 'resume-only'],
+  ['0.171.0', 'materialized-history'],
+  ['0.172.0', 'materialized-history'],
+  ['0.174.0', 'materialized-history']
+])
 export const readCodexManagedLaunchRelease: NonNullable<AgentProvider['readManagedLaunchRelease']> = async (command, env, workspacePath) => {
   const version = await runProcess(command, ['--version'], { env, cwd: workspacePath, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)
   if (!version || version.exitCode !== 0 || version.stderr) return { state: 'unconfirmed', reason: 'probe-failed' }
@@ -35,10 +41,10 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const { serverConfig, frontendArgs } = (prepared ?? creation)!
   const managedLaunchRelease = await readCodexManagedLaunchRelease(plan.command, plan.env, context.workspacePath)
   if (managedLaunchRelease.state !== 'supported') return { plan, managedLaunchRelease }
-  const release = managedLaunchRelease.release
-  const requiresMaterializedHistory = release === '0.171.0' || release === '0.172.0'
+  const launchMode = managedReleases.get(managedLaunchRelease.release)
+  const requiresMaterializedHistory = launchMode === 'materialized-history'
   // The first admitted prompt materializes the rollout that these TUI releases join.
-  if (context.kind === 'create' && (release === '0.165.0' || requiresMaterializedHistory && !carriesPrompt)) return { plan, managedLaunchRelease }
+  if (context.kind === 'create' && (launchMode === 'resume-only' || requiresMaterializedHistory && !carriesPrompt)) return { plan, managedLaunchRelease }
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, listenerControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,
