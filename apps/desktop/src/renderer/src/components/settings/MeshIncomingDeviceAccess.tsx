@@ -71,6 +71,7 @@ export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy
     }
   }
   const revoking = selected?.kind === 'revoke'
+  const selectedName = selected?.device.displayName
   return <div className="mesh-device-approvals">
     <header>
       <div><h4>Devices on {networkId}</h4><p className="field-hint">Manage which devices can open this Core’s work.</p></div>
@@ -101,11 +102,11 @@ export function MeshIncomingDeviceAccess({ settings, snapshot, deviceLabel, busy
         </details>
       </li>
     })}</ul> : null}
-    {selected ? <ConfirmationDialog open title={revoking ? 'Revoke this device’s access to this Core?' : 'Allow this device to access this Core?'}
-      subject={<>{selected.device.displayName || 'Unnamed device'} → {deviceLabel}
+    {selected ? <ConfirmationDialog open title={revoking ? `Revoke access to this Core for ${selectedName || 'the selected device'}?` : 'Allow this device to access this Core?'}
+      subject={<>{selectedName || 'Unnamed device'} → {deviceLabel}
         <span className="mesh-device-approval-fingerprint">Mesh {selected.device.networkId}</span>
         <span className="mesh-device-approval-fingerprint">Access fingerprint<code>{selected.device.keyFingerprint}</code></span></>}
-      description={revoking ? 'This device loses access to this Core’s work. Any access this Core has to that device remains in effect.'
+      description={revoking ? `${selectedName || 'The selected device'} will lose access to this Core’s work. Any access this Core has to that device remains in effect.`
         : 'This allows that device to open this Core’s work. Access in the other direction requires its own approval.'}
       confirmLabel={revoking ? 'Revoke access' : 'Allow access'} intent={revoking ? 'danger' : 'neutral'}
       confirmDisabled={busy || approved.has(selected.device.clientPublicKey) !== revoking}
