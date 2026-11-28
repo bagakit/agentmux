@@ -18,6 +18,7 @@ import { workbenchProjectionSlotId, type WorkbenchProjection } from '../../../sr
 import { usePmoTeamsTopicFloatingState, readPmoTeamsTopicFloatingState, pmoTeamsTopicFloatingViewTargets, requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingClose } from '../../../src/renderer/src/lib/pmo-teams-topic-floating'
 import { createWorkbenchTab, addWorkbenchRegion } from '../../../src/renderer/src/lib/workbench-tabs'
 import { draftDocument } from '@agentmux/client-ui/components/InlineComposer'
+import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import type { Editor } from '@tiptap/core'
 import { SCRATCH_WORKSPACE_ID, PMO_TEAMS_TOPIC_ID } from '@agentmux/host/mote-model'
 import '../../../src/renderer/src/styles/index.css'
@@ -67,6 +68,7 @@ if (restarting) {
 }
 await useAppStore.getState().initialize()
 const boot = useAppStore.getState(), baseConfig = boot.config!
+mountThemeRuntime(window, baseConfig.appearance ?? {})
 const workspace = baseConfig.workspaces[0]!, workspaceId = workspace.id
 const tabId = 'launchpad-tab', regionId = 'launchpad-input', neighborId = 'launchpad-neighbor', groupId = 'launchpad-group'
 const snapshot = await api.sessions.snapshot()
@@ -172,7 +174,7 @@ const probe = {
     flushSync(() => useAppStore.setState({ config: { ...config, copyPathsAsAbsolute: absolute } }))
   },
   scene({ split = false, long = false, theme = 'dark', ratio = 0.5, mount = true, executorCount = 6, devices = 1 } = {}) {
-    document.documentElement.dataset.appearance = theme
+    updateThemeSelection({ ...baseConfig.appearance, appAppearance: theme })
     const config = structuredClone(baseConfig)
     config.executors = Object.fromEntries(Object.entries(config.executors).slice(0, executorCount))
     // Additional configured commands exercise the user's full catalog density, with real
@@ -207,7 +209,6 @@ const probe = {
         providerId: session.providerId!, executorId: session.executorId!, capabilities: session.capabilities, label: session.label,
         createdAt: session.createdAt, updatedAt: session.updatedAt, run: session.control.run })),
       agentNames: { ...state.agentNames, [agents[0]!.id]: 'Runtime architecture', [agents[1]!.id]: 'Renderer composition' },
-      timelines: snapshot.timelines,
       agentComposerDrafts: { [regionId]: 'Review the launch experience and preserve the original working context.\nFocus on clear runtime facts and small Region usability.', ...state.agentComposerDrafts } }))
     if (mount) flushSync(() => root.render(<Shell />))
   },

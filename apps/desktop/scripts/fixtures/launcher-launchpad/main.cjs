@@ -39,6 +39,63 @@ async function chooseLongOptions(){
 async function expandAgentIfCollapsed() {
   if (await evaluate(`Boolean(${element('[aria-label="Expand Agents"]')})`)) await click(element('[aria-label="Expand Agents"]'))
 }
+async function verifyFooterOrder(width, heights) {
+  const footer = element('.launch-surface__footer')
+  const surface = element('.launch-surface')
+  const editor = element('.launcher-composer [role="textbox"]')
+  const controls = ['.launcher-mote__create', 'button.launcher-mote__target', '.launcher-resume-trigger', '.launcher-launch-button']
+  await viewport(width, 740)
+  const chromeHeight = await evaluate(`innerHeight - ${surface}.getBoundingClientRect().height`)
+  const original = await evaluate('launchpad.facts()')
+  await evaluate(`window.originalLaunchEditor = ${editor}`)
+  const measurements = []
+  for (const height of heights) {
+    await viewport(width, chromeHeight + height)
+    await wait(`${surface}.style.getPropertyValue('--launcher-region-height') === '${height}px'`)
+    await evaluate(`${surface}.scrollTop = 0`)
+    const facts = await evaluate(`(() => {
+      const buttons = ${JSON.stringify(controls)}.map(selector => ${footer}.querySelector(selector))
+      const execution = ${element('.launcher-environment__execution')}
+      const close = ${element('.workbench-region__close')}
+      return { width: ${surface}.getBoundingClientRect().width, density: ${surface}.dataset.density,
+        short: ${surface}.dataset.short === 'true', available: buttons.every(button => button && !button.disabled),
+        currentEditor: window.originalLaunchEditor === ${editor},
+        execution: execution?.getBoundingClientRect().toJSON(), close: close?.getBoundingClientRect().toJSON(),
+        rectangles: buttons.map(button => button?.getBoundingClientRect().toJSON()),
+        footer: ${footer}.getBoundingClientRect().toJSON() }
+    })()`)
+    assert.equal(facts.available, true, 'Original Launcher actions all remain available')
+    assert.equal(facts.density, height < 520 ? 'compact' : 'normal')
+    assert.equal(facts.short, height < 240)
+    assert.equal(facts.currentEditor, true)
+    assert.ok(facts.close && facts.execution, 'The split uses the original Region close and execution controls')
+    assert.ok(facts.execution.right <= facts.close.left || facts.execution.top >= facts.close.bottom,
+      'The Region close control leaves the Launcher execution controls readable')
+    await evaluate(`${element(controls[0])}.focus({preventScroll:true})`)
+    assert.ok(await evaluate(`document.activeElement === ${element(controls[0])}`))
+    for (let index = 1; index < facts.rectangles.length; index++) {
+      const before = facts.rectangles[index - 1], current = facts.rectangles[index]
+      const sharesRow = current.top < before.bottom && before.top < current.bottom
+      assert.ok(sharesRow ? current.left >= before.right - 1 : current.top >= before.bottom - 1,
+        `Launcher action order must follow Mote, Resume, Launch at ${facts.width}×${height}`)
+      for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+      assert.ok(await evaluate(`document.activeElement === ${element(controls[index])}`), `Tab reaches ${controls[index]}`)
+    }
+    const launch = facts.rectangles.at(-1)
+    assert.ok(Math.abs(launch.right - facts.footer.right) < 1, 'Launch anchors the right edge')
+    await paint()
+    assert.ok(await evaluate(`(() => {
+      const launch = ${element(controls.at(-1))}, box = launch.getBoundingClientRect()
+      return launch.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+    })()`), 'Tab scrolls Launch into the visible Region')
+    const current = await evaluate('launchpad.facts()')
+    for (const key of ['sourceDraft', 'selectedExecutor', 'moteTopicId', 'drafts', 'warmRun', 'neighborRun']) assert.deepEqual(current[key], original[key])
+    assert.equal(current.calls.stops.length, original.calls.stops.length)
+    await frame(`launcher-order-${Math.round(facts.width)}-${height}`)
+    measurements.push({ height, ...facts })
+  }
+  report.scenarios.push({ name: 'Launcher action order through density changes', passed: true, measurements })
+}
 async function capture() {
   await viewport(1180,850);await wait(`Boolean(${element('.launch-terminal__body .xterm')})`);await wait('launchpad.terminalFacts()?.lines.some(line=>line.includes("$"))===true');await wait(`!${element('.terminal-view__xterm--hydrating')}`);await assertGeometry()
   const before=await evaluate('launchpad.facts()');assert.ok(before.warmRun);assert.equal(before.warmRun,before.originalWarmRun)
@@ -89,13 +146,18 @@ async function capture() {
   await fs.writeFile(path.join(evidence,'expected-durable.json'),JSON.stringify(report.expectedDurable,null,2));await fs.writeFile(path.join(profile,'boot.json'),JSON.stringify(await evaluate('launchpad.bootFacts()')))
 }
 async function captureContinuity() {
-  await viewport(1180,850);await evaluate('launchpad.scene({split:true})');await paint();await assertGeometry()
+  await viewport(1180,850);await evaluate('launchpad.scene({split:true})')
+  await wait(`Boolean(${region}?.querySelector('.launcher-composer [role="textbox"]'))`)
+  await paint();await assertGeometry()
   const original=await evaluate('launchpad.facts()');assert.ok(original.warmRun);assert.equal(original.warmRun,original.originalWarmRun)
   await evaluate('launchpad.motes()');await paint();await click(element('[aria-label^="Choose Mote:"]'))
   await wait('Boolean(document.querySelector("[role=menuitem]"))')
   await click(`[...document.querySelectorAll('[role="menuitem"]')].find(e=>e.textContent.includes('Design & implementation'))`)
   await click(`${region}.querySelectorAll('.agent-pick[data-executor-id]')[1]`)
   await type(element('[aria-label="Agent prompt"]'),' The original source remains editable after reopening.')
+  await verifyFooterOrder(1489, [521, 520, 519, 239])
+  await verifyFooterOrder(861, [519])
+  await viewport(1180, 850)
   await click(element('[aria-label="Close Terminal"]'));await paint()
   await evaluate('launchpad.flush()');const facts=await evaluate('launchpad.facts()')
   assert.equal(facts.moteTopicId,'launcher:design');assert.ok(facts.selectedExecutor);assert.equal(facts.warmRun,original.warmRun);assert.equal(facts.calls.stops.length,0)
@@ -250,7 +312,14 @@ async function restart() {
 }
 app.whenReady().then(async()=>{try{
   await fs.mkdir(evidence,{recursive:true});win=new BrowserWindow({show:false,width:1180,height:850,webPreferences:{backgroundThrottling:false,sandbox:false,preload:path.join(__dirname,'preload.cjs'),additionalArguments:phase==='restart'?['--launchpad-boot='+path.join(profile,'boot.json')]:[]}})
-  win.webContents.on('console-message',(_e,_level,message)=>console.log('RENDERER '+message));await win.loadFile(html,{query:{phase,suite}});win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});await wait('Boolean(window.launchpad)')
+  win.webContents.on('console-message', ({ message }) => console.log('RENDERER ' + message))
+  await win.loadFile(html,{query:{phase,suite}});
+  win.webContents.debugger.attach('1.3')
+  win.webContents.debugger.on('message', (_event, method, { exceptionDetails }) => {
+    if (method === 'Runtime.exceptionThrown') console.log(exceptionDetails.exception?.description ?? exceptionDetails.text)
+  })
+  await win.webContents.debugger.sendCommand('Runtime.enable')
+  await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});await wait('Boolean(window.launchpad)')
   if(phase==='restart')await restart();else if(suite==='terminal-host-mote')await require('./terminal-host.cjs').mote({win,evaluate,element,delay,wait,paint,viewport,click,escape,type,frame,assertGeometry,report,profile,evidence});else if(suite==='terminal-host')await require('./terminal-host.cjs')({win,evaluate,element,delay,wait,paint,viewport,click,escape,type,frame,assertGeometry,report,profile,evidence,capturePolish});else if(suite==='interaction-motion')await require('./motion.cjs')({win,evaluate,element,delay,wait,paint,viewport,click,escape,type,frame,assertGeometry,report,profile,evidence});else if(suite==='entry-polish')await capturePolish();else if(suite==='creation-handoff')await captureCreation();else if(suite==='presentation-continuity')await captureContinuity();else await capture();report.passed=true
 }catch(error){report.failure={name:error.name,message:error.message,stack:error.stack};if(win)try{report.failureFacts=await evaluate('({facts:launchpad?.facts(),text:document.body.innerText})');await frame('failure')}catch{}}
 finally{await fs.writeFile(path.join(evidence,phase+'-render.json'),JSON.stringify(report,null,2));win?.webContents.session.flushStorageData();win?.destroy();report.passed?app.quit():app.exit(1)}})
