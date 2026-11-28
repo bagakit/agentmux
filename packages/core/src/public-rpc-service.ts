@@ -4532,8 +4532,16 @@ export class AgentMuxRpcService {
         const { routeHostId, client, session } = sessions[0]!
         const issues: AgentMuxRpcUnavailable[] = [...(selected?.unavailable ?? []), ...lookupIssues]
         let status: Awaited<ReturnType<AgentMuxClient['statusAgent']>> | null = null
+        let history: typeof session.continuityOperations
+        const readHistory = (async () => {
+          try {
+            const retained = await client.readAgentSession(session.agentSessionId, { includeArchivedStartupObservations: true })
+            if (!retained || retained.run.runId !== session.run.runId) throw new AgentMuxError('Session changed during history inspection.', 'STALE_AGENT_SESSION')
+            history = retained.continuityOperations
+          } catch (error) { issues.push(unavailable(error)) }
+        })()
         try {
-          status = await client.statusAgent(session.agentSessionId, { includeArchivedStartupObservations: true })
+          status = await client.statusAgent(session.agentSessionId)
           if (status.session.run.runId !== session.run.runId) throw new AgentMuxError('Session changed during inspection.', 'STALE_AGENT_SESSION')
         } catch (error) { status = null; issues.push(unavailable(error)) }
         let displayName: import('./public-rpc.js').AgentMuxRpcAgentInspection['displayName'] = { override: null, source: null, nameRevision: null, availability: 'unavailable' }
@@ -4543,8 +4551,9 @@ export class AgentMuxRpcService {
           const label = displayLabel(state.graph, { kind: 'agent-session', id: session.agentSessionId })
           displayName = { override: label?.value ?? null, source: label?.source ?? null, nameRevision: label?.nameRevision ?? 0, availability: 'observed' }
         } catch (error) { issues.push(unavailable(error)) }
-        result = { routeHostId, session: status?.session.continuityOperations
-          ? { ...session, continuityOperations: status.session.continuityOperations } : session,
+        await readHistory
+        if (status && history) status = { ...status, session: { ...status.session, continuityOperations: { ...history, ...status.session.continuityOperations } } }
+        result = { routeHostId, session: history ? { ...session, continuityOperations: { ...history, ...session.continuityOperations } } : session,
           status, displayName, unavailable: issues }; break
       }
       case 'whoami': {

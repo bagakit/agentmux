@@ -74,11 +74,18 @@ export function migrateStartupObservationHistory(db: DatabaseSync): boolean {
   if (hasStartupObservationHistory(db)) return false
   db.exec(startupObservationHistorySchema)
   const update = db.prepare('UPDATE sessions SET json=? WHERE id=?')
-  for (const row of db.prepare("SELECT id,json FROM sessions WHERE json_type(json,'$.continuityOperations')='object'").all()) {
-    const session = JSON.parse(String(row.json)) as AgentMuxStoredAgentSession
-    if (session.agentSessionId !== row.id) throw invalidHistory()
-    const projected = archiveStartupObservations(db, session)
-    if (projected !== session) update.run(JSON.stringify(projected), row.id!)
+  const page = db.prepare("SELECT id,json FROM sessions WHERE id>? AND json_type(json,'$.continuityOperations')='object' ORDER BY id LIMIT 16")
+  let after = ''
+  for (;;) {
+    const rows = page.all(after)
+    if (!rows.length) break
+    for (const row of rows) {
+      const session = JSON.parse(String(row.json)) as AgentMuxStoredAgentSession
+      if (session.agentSessionId !== row.id) throw invalidHistory()
+      const projected = archiveStartupObservations(db, session)
+      if (projected !== session) update.run(JSON.stringify(projected), row.id!)
+      after = session.agentSessionId
+    }
   }
   return true
 }

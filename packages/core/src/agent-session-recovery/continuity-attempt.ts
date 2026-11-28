@@ -48,6 +48,18 @@ function rolledBackResumeFailure(session: AgentMuxStoredAgentSession | undefined
   return new AgentMuxError(original.error ?? 'The original resume Run exited during startup.', original.errorCode)
 }
 
+function assertFrozenContinuityExecutor(session: AgentMuxStoredAgentSession, input: AgentMuxAgentContinuityInput,
+  originalExecutorRoot: string, executors: unknown): void {
+  if (session.creation?.executorRevision) return
+  const fields = ['commandOverride', 'args', 'env'] as const
+  if (!fields.some(field => input[field] !== undefined)) return
+  const original = readContinuityExecutor(executors, originalExecutorRoot)
+  if (original && fields.some(field => input[field] !== undefined &&
+      (original.source !== 'sdk' || !isDeepStrictEqual(input[field], original.options[field])))) throw new AgentMuxError(
+    'The original recovery execution options are frozen. Recheck the original request or authorize a separate recovery intent.',
+    'AGENT_CONTINUITY_EXECUTOR_CONFLICT')
+}
+
 /** Performs one original continuity transaction; durable facts remain in the original Store. */
 export async function performAgentContinuity(
   context: AgentContinuityAttemptContext, input: AgentMuxAgentContinuityInput, intentOperationId?: string,
@@ -73,7 +85,7 @@ export async function performAgentContinuity(
   // A different public Core owner may already have frozen or completed this
   // same operation. Admit only this exact current binding, never a registry catalog.
   const epoch = ports.connection.connectionEpoch
-  const original = ports.sessions.store.readMetadataForContinuity
+  let original = ports.sessions.store.readMetadataForContinuity
     ? await ports.sessions.store.readMetadataForContinuity(input.agentSessionId, input.operationId)
     : { session: await ports.sessions.store.readMetadata(input.agentSessionId), archivedObservation: null }
   let current = original.session
@@ -81,10 +93,29 @@ export async function performAgentContinuity(
   ports.connection.assertConnectionEpoch(epoch)
   ports.connection.requireConnected()
   if (current && retirement) throw new AgentMuxError('Session is both active and retired.', 'INVALID_AGENT_SESSION_STORE')
+  if (current && !original.archivedObservation) {
+    await ports.sessions.resolveRawAgentSession(input.agentSessionId)
+    current = await ports.sessions.registry.refresh(input.agentSessionId, current.run)
+    ports.connection.assertConnectionEpoch(epoch)
+    if (!current.continuityOperations?.[input.operationId] && ports.sessions.store.readMetadataForContinuity &&
+        (original.session?.continuityOperations?.[input.operationId] || original.session?.updatedAt !== current.updatedAt ||
+          original.session?.continuity?.operationId !== current.continuity?.operationId)) {
+      const confirmed = await ports.sessions.store.readMetadataForContinuity(input.agentSessionId, input.operationId)
+      ports.connection.assertConnectionEpoch(epoch)
+      if (confirmed.archivedObservation) original = confirmed
+    }
+  }
   const archived = original.archivedObservation
   if (current && archived?.kind === 'pending') {
-    if (!sameRun(archived.previousRun, input.expectedRun) || input.input || input.messageInputRef ||
-        input.standingIntent || input.moteMainEntry || input.trigger && input.trigger !== archived.trigger) {
+    const executors = 'archivedExecutor' in original ? { [archived.operationId]: original.archivedExecutor } : current.continuityExecutors
+    assertFrozenContinuityExecutor(current, input, archived.operationId, executors)
+    if (input.input || input.messageInputRef || input.inputEpoch !== undefined && input.inputEpoch !== archived.inputEpoch) {
+      throw new AgentMuxError('The original recovery input cut changed.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+    }
+    if (input.standingIntent || input.moteMainEntry) throw new AgentMuxError(
+      'The original recovery has a different admission source.', 'AGENT_CONTINUITY_OPERATION_CONFLICT')
+    if (intentOperationId) throw new AgentMuxError('The original supervised attempt changed.', 'AGENT_CONTINUITY_SUPERSEDED')
+    if (!sameRun(archived.previousRun, input.expectedRun)) {
       throw new AgentMuxError('The original startup observation belongs to another request. It admitted no recovery action.', 'CONTINUITY_OPERATION_MISMATCH')
     }
     if (!sameRun(current.run, input.expectedRun)) return { kind: 'conflict', agentSessionId: input.agentSessionId,
@@ -93,11 +124,6 @@ export async function performAgentContinuity(
     return { kind: 'pending', agentSessionId: input.agentSessionId, previousRun: { ...archived.previousRun },
       reason: archived.reason, evidence: archived.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence,
       continuity: archived }
-  }
-  if (current) {
-    await ports.sessions.resolveRawAgentSession(input.agentSessionId)
-    current = await ports.sessions.registry.refresh(input.agentSessionId, current.run)
-    ports.connection.assertConnectionEpoch(epoch)
   }
   assertStartupObservation(current)
   // An admitted explicit restart owns its frozen Stop/Start transaction. A
@@ -276,14 +302,7 @@ export async function performAgentContinuity(
     }
   }
   const originalExecutorRoot = prior?.intentOperationId ?? input.operationId
-  if (current && !current.creation?.executorRevision && ['commandOverride', 'args', 'env'].some(key => input[key as 'commandOverride' | 'args' | 'env'] !== undefined)) {
-    const originalExecutor = readContinuityExecutor(current.continuityExecutors, originalExecutorRoot)
-    if (originalExecutor && ['commandOverride', 'args', 'env'].some(key => {
-      const field = key as 'commandOverride' | 'args' | 'env'
-      return input[field] !== undefined && (originalExecutor.source !== 'sdk' || !isDeepStrictEqual(input[field], originalExecutor.options[field]))
-    })) throw new AgentMuxError('The original recovery execution options are frozen. Recheck the original request or authorize a separate recovery intent.',
-      'AGENT_CONTINUITY_EXECUTOR_CONFLICT')
-  }
+  if (current) assertFrozenContinuityExecutor(current, input, originalExecutorRoot, current.continuityExecutors)
   if (intentOperationId && prior?.intentOperationId !== intentOperationId) throw new AgentMuxError('The original supervised attempt changed.', 'AGENT_CONTINUITY_SUPERSEDED')
   if (input.input) {
     if (input.trigger !== 'input' || typeof input.input.prompt !== 'string' ||
@@ -460,7 +479,8 @@ export async function performAgentContinuity(
               latest.newRun && sameRun(latest.newRun, value.run) && !receipt.newRun)) return value
           // Admission was evaluated again against the original Run and held
           // policy. A fresh observer of an unchanged pause doesn't own a Start.
-          if (reevaluatedPolicy && !prior && !latest && result.kind === 'pending' &&
+          if (reevaluatedPolicy?.trigger === 'startup' && reevaluatedPolicy.inputEpoch === receipt.inputEpoch &&
+              !prior && !latest && result.kind === 'pending' &&
               result.reason === reevaluatedPolicy.reason && result.nextActionAt === undefined &&
               (result.evidence.kind === 'run-ended' && reevaluatedPolicy.evidence.kind === 'run-ended' &&
                 result.evidence.state === reevaluatedPolicy.evidence.state ||

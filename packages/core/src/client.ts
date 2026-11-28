@@ -2992,7 +2992,7 @@ export class AgentMuxClient {
   async readAgentInputEpoch(): Promise<string | undefined> { return await this.store.readInputEpoch() }
 
   /** Exact durable identity, without inventory, adoption or a Run probe. */
-  async readAgentSession(agentSessionId: string): Promise<AgentMuxAgentSession | null> {
+  async readAgentSession(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxAgentSession | null> {
     return await this.withSessionRecordRead(agentSessionId, async () => {
       safeId(agentSessionId, 'Agent Session id')
       let canonical!: AgentMuxStoredAgentSession | null
@@ -3000,7 +3000,12 @@ export class AgentMuxClient {
       if (canonical) {
         if (canonical.agentSessionId !== agentSessionId) throw new AgentMuxError(
           'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-        return this.projectSession(await this.registry.readStartedResume(canonical))
+        const live = await this.registry.readStartedResume(canonical)
+        if (options?.includeArchivedStartupObservations && this.store.readStartupObservationHistory) {
+          const history = await this.store.readStartupObservationHistory(agentSessionId)
+          if (Object.keys(history).length) return this.projectSession({ ...live, continuityOperations: { ...history, ...live.continuityOperations } })
+        }
+        return this.projectSession(live)
       }
       const started = this.registry.has(agentSessionId) ? this.registry.get(agentSessionId) : undefined
       return started?.creation?.persistence === 'unconfirmed' ? this.projectSession(started) : null
@@ -5523,10 +5528,7 @@ export class AgentMuxClient {
     return subject
   }
 
-  async statusAgent(agentSessionId: string, options?: {
-    inspectNativeRecoverySource?: true
-    includeArchivedStartupObservations?: true
-  }): Promise<AgentMuxAgentRuntimeStatus> {
+  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource: true }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
     const durable = await this.currentStoredAgentSession(agentSessionId)
@@ -5574,10 +5576,6 @@ export class AgentMuxClient {
     const interactionResponseUnavailableReason = session.pendingInteraction && agentInteractionResponseUnavailableReason(session.pendingInteraction)
     const nativeRecoverySourceUnavailable = options?.inspectNativeRecoverySource &&
       await this.recovery.observeNativeRecoverySourceUnavailable(session, projectedRun)
-    if (options?.includeArchivedStartupObservations && this.store.readStartupObservationHistory) {
-      const history = await this.withSessionRecordRead(agentSessionId, () => this.store.readStartupObservationHistory!(agentSessionId))
-      if (Object.keys(history).length) session = { ...session, continuityOperations: { ...history, ...session.continuityOperations } }
-    }
     return {
       ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
       session: structuredClone(session),

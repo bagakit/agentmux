@@ -307,6 +307,7 @@ function continuityControlStoredResult(session: AgentMuxStoredAgentSession | nul
 export type AgentMuxMetadataTimelineResult =
   | { timeline: AgentTimelineCommit }
   | { timelineFailure: unknown }
+type SessionMetadataCommitted = (session: AgentMuxStoredAgentSession) => void
 
 function timelineOnlyRun(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession, mutation: AgentTimelineMutation): string {
   if (expected.agentSessionId !== mutation.agentSessionId || !isDeepStrictEqual(expected, next))
@@ -366,7 +367,8 @@ export type AgentMuxAgentSessionStore = {
   /** Exclusive in-flight Prompt orchestration; contention rejects without invoking operation. */
   withPromptSubmission<T>(agentSessionId: string, operation: () => Promise<T>): Promise<T>
   /** Flush the current exact binding; reading bytes alone does not acknowledge persistence. */
-  confirmDurability(agentSessionId: string, expectedRun: AgentMuxRunRef, expectedSession: AgentMuxStoredAgentSession): Promise<void>
+  confirmDurability(agentSessionId: string, expectedRun: AgentMuxRunRef, expectedSession: AgentMuxStoredAgentSession,
+    committed?: SessionMetadataCommitted): Promise<void>
   /** Explicit current Session facts; cumulative original input records are read by their exact location. */
   load(): Promise<readonly unknown[]>
   readSessionDirectory(hostId: string): Promise<AgentSessionDirectoryEntry[]>
@@ -409,14 +411,15 @@ export type AgentMuxAgentSessionStore = {
    * Unrelated operation IDs remain writable.
    */
   compareAndSwapMetadata(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
-    signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): Promise<void>
+    signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
+    committed?: SessionMetadataCommitted): Promise<void>
   /** One live Session CAS and its optional history contribution, under the original owner.
    * A thrown failure belongs to required persistence; history failure is returned only
    * after metadata ACK. Unknown metadata writes must never be attempted again here.
    * Timeline-only writes supply unchanged metadata and fence the live Run at commit.
    * Stores using the full CAS still enforce the original fence on those writes. */
   compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
-    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only'): Promise<AgentMuxMetadataTimelineResult>
+    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only', committed?: SessionMetadataCommitted): Promise<AgentMuxMetadataTimelineResult>
   loadRetiredRuns(): Promise<readonly AgentMuxRunRef[]>
   loadRetiredAgentSessions(signal?: AbortSignal): Promise<readonly AgentMuxRetiredAgentSession[]>
   /** Exact original retirement authority; history descriptors cannot authorize recovery. */
@@ -440,7 +443,7 @@ export type AgentMuxAgentSessionStore = {
   compareAndSwap(
     expected: AgentMuxStoredAgentSession | null,
     next: AgentMuxStoredAgentSession | null,
-    signal?: AbortSignal
+    signal?: AbortSignal, committed?: SessionMetadataCommitted
   ): Promise<void>
   /**
    * A restart reservation and its initial typed operation receipt must commit
@@ -492,7 +495,7 @@ export type AgentMuxAgentSessionStore = {
   commitLifecycle(
     reservation: AgentMuxLifecycleReservation,
     next: AgentMuxStoredAgentSession | null,
-    stop?: AgentMuxAgentStopRecord
+    stop?: AgentMuxAgentStopRecord, committed?: SessionMetadataCommitted
   ): Promise<AgentMuxRetiredAgentSession | null>
   readCapturedHistory(agentSessionId: string, input?: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
   readInputConversationProjection(agentSessionId: string, after?: string): Promise<ReturnType<typeof readCapturedInputProjection>>
@@ -865,6 +868,29 @@ function sameSession(
     left === null ? null : normalizeStoredAgentSession(ordinaryNativeCreationKeys(null,left)),
     right === null ? null : normalizeStoredAgentSession(ordinaryNativeCreationKeys(null,right))
   )
+}
+
+/** On a stale cache, accept only an exact move into the original archive. */
+function sameSessionAfterStartupArchive(db: DatabaseSync, current: AgentMuxStoredAgentSession | null,
+  expected: AgentMuxStoredAgentSession | null): boolean {
+  if (sameSession(current, expected)) return true
+  if (!current || !expected?.continuityOperations || current.run.runId !== expected.run.runId) return false
+  const operations = { ...expected.continuityOperations }
+  const executors = continuityExecutorEntries(expected.continuityExecutors)
+  const removed = Object.keys(operations).filter(id => !current.continuityOperations?.[id])
+  if (!removed.length) return false
+  const remainingExecutors = executors ? { ...executors } : undefined
+  for (const id of removed) {
+    delete operations[id]
+    if (remainingExecutors) delete remainingExecutors[id]
+  }
+  if (!sameSession(current, { ...expected, continuityOperations: operations,
+    ...(remainingExecutors ? { continuityExecutors: remainingExecutors } : {}) })) return false
+  return removed.every(id => {
+    const archived = readArchivedStartupObservation(db, expected.agentSessionId, id)
+    return isDeepStrictEqual(archived?.operation, expected.continuityOperations![id]) &&
+      isDeepStrictEqual(archived?.executor, executors?.[id])
+  })
 }
 
 function sameReservationOwner(
@@ -3244,6 +3270,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   private database: DatabaseSync | undefined
   private startupObservationHistoryChecked = false
+  private startupHistoryMigrated = false
   private dirty = false
 
   private assertRecordReadable(db: DatabaseSync, id: string): void {
@@ -3379,14 +3406,20 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     }
   }
 
-  async confirmDurability(agentSessionId: string, expectedRun: AgentMuxRunRef, expectedSession: AgentMuxStoredAgentSession): Promise<void> {
+  async confirmDurability(agentSessionId: string, expectedRun: AgentMuxRunRef, expectedSession: AgentMuxStoredAgentSession,
+    committed?: SessionMetadataCommitted): Promise<void> {
+    const migrated = this.startupHistoryMigrated
+    let stored: AgentMuxStoredAgentSession | null = null
     await this.enqueue(async () => {
       const current = this.sessionMetadata(this.db, agentSessionId)
-      if (!current || current.run.runId !== expectedRun.runId || !sameSession(current, agentSessionMetadata(expectedSession))) {
+      if (!current || current.run.runId !== expectedRun.runId ||
+          !sameSessionAfterStartupArchive(this.db, current, agentSessionMetadata(expectedSession))) {
         throw new AgentMuxError('Session snapshot changed before confirmation. Refresh the original binding and retry.', 'STALE_AGENT_SESSION')
       }
+      stored = current
       this.dirty = true // A previous lost sync ACK must be confirmed, even without new rows.
     }, undefined, agentSessionId)
+    await this.publishCommittedMetadata(stored, migrated, committed)
   }
 
   async load(): Promise<readonly unknown[]> {
@@ -3645,15 +3678,19 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   }
 
   async compareAndSwapMetadata(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
-    signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): Promise<void> {
+    signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>,
+    committed?: SessionMetadataCommitted): Promise<void> {
     expected = captureSessionRuns(expected); next = captureSessionRuns(next)
+    const migrated = this.startupHistoryMigrated
+    let stored: AgentMuxStoredAgentSession | null = null
     await this.withRunBindingWrites(sessionRuns(expected, next), () => this.enqueue(async () => {
-      await this.swapSession(expected, next, false, signal, future, author)
+      stored = await this.swapSession(expected, next, false, signal, future, author)
     }, signal, expected?.agentSessionId ?? next?.agentSessionId))
+    await this.publishCommittedMetadata(stored, migrated, committed)
   }
 
   async compareAndSwapMetadataWithTimeline(expected: AgentMuxStoredAgentSession, next: AgentMuxStoredAgentSession,
-    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only'): Promise<AgentMuxMetadataTimelineResult> {
+    mutation: AgentTimelineMutation, signal?: AbortSignal, scope?: 'timeline-only', committed?: SessionMetadataCommitted): Promise<AgentMuxMetadataTimelineResult> {
     if (scope === 'timeline-only')
       return { timeline: await this.writeTimelineMutation(mutation, signal, timelineOnlyRun(expected, next, mutation)) }
     expected = captureSessionRuns(expected)!; next = captureSessionRuns(next)!
@@ -3670,15 +3707,17 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         await this.prepareCapturedHistory(id, signal)
       } catch (timelineFailure) {
         signal?.throwIfAborted()
-        try { await this.compareAndSwapMetadata(expected, next, signal) }
+        try { await this.compareAndSwapMetadata(expected, next, signal, undefined, undefined, committed) }
         catch (error) { throw retainTimelineFailure(error, timelineFailure) }
         return { timelineFailure }
       }
       const settlement: MetadataTimelineSettlement = { rolledBackCleanly: false }
       let outcome!: AgentMuxMetadataTimelineResult, historyFailed = false, timelineFailure: unknown
       try {
+        const migrated = this.startupHistoryMigrated
+        let stored: AgentMuxStoredAgentSession | null = null
         await this.enqueue(async afterCommit => {
-          await this.swapSession(expected, next, false, signal)
+          stored = await this.swapSession(expected, next, false, signal)
           try {
             this.db.exec('SAVEPOINT hook_history')
             if (!await this.timelineMutationAllowed(canonical, signal))
@@ -3701,12 +3740,13 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         }, signal, id, settlement)
         // COMMIT + sync already confirmed this metadata. Retain the original lease
         // cleanup warning/retry without turning that acknowledged save into uncertainty.
+        await this.publishCommittedMetadata(stored, migrated, committed)
         return outcome
       } catch (error) {
         // Only this writer can confirm no COMMIT was attempted and its handles were released.
         // Its queue item has settled before the original exact metadata CAS is attempted.
         if (historyFailed && settlement.rolledBackCleanly && !signal?.aborted) {
-          try { await this.compareAndSwapMetadata(expected, next, signal) }
+          try { await this.compareAndSwapMetadata(expected, next, signal, undefined, undefined, committed) }
           catch (metadataFailure) { throw retainTimelineFailure(metadataFailure, timelineFailure) }
           return { timelineFailure }
         }
@@ -3850,15 +3890,19 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     })
   }
 
-  async compareAndSwap(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null, signal?: AbortSignal): Promise<void> {
+  async compareAndSwap(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null, signal?: AbortSignal,
+    committed?: SessionMetadataCommitted): Promise<void> {
     expected = captureSessionRuns(expected); next = captureSessionRuns(next)
+    const migrated = this.startupHistoryMigrated
+    let stored: AgentMuxStoredAgentSession | null = null
     await this.withRunBindingWrites(sessionRuns(expected, next), () => this.enqueue(async () => {
-      await this.swapSession(expected, next, true, signal)
+      stored = await this.swapSession(expected, next, true, signal)
     }, signal, expected?.agentSessionId ?? next?.agentSessionId))
+    await this.publishCommittedMetadata(stored, migrated, committed)
   }
 
   private async swapSession(expected: AgentMuxStoredAgentSession | null, next: AgentMuxStoredAgentSession | null,
-    complete: boolean, signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): Promise<void> {
+    complete: boolean, signal?: AbortSignal, future?: AgentMuxSessionFutureChange, author?: Readonly<AgentCapabilityBinding>): Promise<AgentMuxStoredAgentSession | null> {
     signal?.throwIfAborted()
     if (author) {
       const currentAuthor = this.sessionMetadata(this.db, author.agentSessionId)
@@ -3869,21 +3913,24 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     const id = expected?.agentSessionId ?? next?.agentSessionId
     if (!id || expected && next && expected.agentSessionId !== next.agentSessionId) throw new AgentMuxError('Agent Session CAS identity is invalid.', 'INVALID_AGENT_SESSION_STORE')
     const current = complete ? this.completeSession(this.db, id) : this.sessionMetadata(this.db, id)
-    if (!sameSession(current, expected)) throw new AgentMuxError('Agent Session changed before persistence completed.', 'STALE_AGENT_SESSION')
+    if (!(complete ? sameSession(current, expected) : sameSessionAfterStartupArchive(this.db, current, expected))) throw new AgentMuxError(
+      'Agent Session changed before persistence completed.', 'STALE_AGENT_SESSION')
     if (!current && next) assertClosedCreationImport(current, next, this.closedCreationRow(this.db, id))
     const reservationRow = this.db.prepare('SELECT json FROM reservations WHERE id=?').get(id)
     const reservation = reservationRow ? lifecycleReservation(JSON.parse(String(reservationRow.json))) : null
     if (reservation && (!next || !expected || next.run.runId !== expected.run.runId)) throw new AgentMuxError('Agent Session has a lifecycle operation in progress.', 'AGENT_SESSION_BUSY')
     assertLifecycleReceiptFence(reservation, current, next)
     if (future && !isDeepStrictEqual(this.futureIntent(this.db, id, future.intentId), future.expected)) throw new AgentMuxError('The exact future intent changed before admission.', 'AGENT_FUTURE_INTENT_CHANGED')
+    let stored: AgentMuxStoredAgentSession | null = null
     if (next) {
       const normalized = normalizeStoredAgentSession(ordinaryInputEpoch(current, ordinaryNativeCreationKeys(current,complete ? next : agentSessionMetadata(next))))
       assertInitialInputWrite(current, normalized)
-      this.saveSession(this.db, normalized, complete)
+      stored = this.saveSession(this.db, normalized, complete)
     }
     else this.deleteSession(this.db, id)
     if (future && !isDeepStrictEqual(future.expected, future.next)) this.saveFutureIntent(this.db, id, future)
     this.dirty = true
+    return stored
   }
 
   async reserveLifecycle(value: AgentMuxLifecycleReservation): Promise<void> {
@@ -4217,17 +4264,20 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   async commitLifecycle(
     value: AgentMuxLifecycleReservation,
     next: AgentMuxStoredAgentSession | null,
-    stop?: AgentMuxAgentStopRecord
+    stop?: AgentMuxAgentStopRecord, committedSession?: SessionMetadataCommitted
   ): Promise<AgentMuxRetiredAgentSession | null> {
     const reservation = lifecycleReservation(value)
     next = captureSessionRuns(next)
     const retained = reservation.kind === 'stop' ? reservation.supersededResume?.retainedRun : undefined
     let committed: AgentMuxRetiredAgentSession | null = null
+    let stored: AgentMuxStoredAgentSession | null = null
+    const migrated = this.startupHistoryMigrated
     await this.withRunBindingWrites([...sessionRuns(next), ...(retained ? [retained] : [])], () => this.enqueue(async () => {
       if (reservation.kind === 'stop') { committed = this.commitStop(reservation, next, stop); return }
       stopRecordFor(reservation, stop, reservation) // refuses a Stop record on any other lifecycle
-      this.commitSessionLifecycle(reservation, next)
+      stored = this.commitSessionLifecycle(reservation, next)
     }, undefined, reservation.agentSessionId))
+    await this.publishCommittedMetadata(stored, migrated, committedSession)
     return committed
   }
 
@@ -4237,7 +4287,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
    * Cross-Session uniqueness (id, Run, native identity, prompt operation) is enforced by the binding
    * tables, the unique prompt index and saveSession's exact lookups, never by reading the catalog.
    */
-  private commitSessionLifecycle(reservation: Exclude<AgentMuxLifecycleReservation, { kind: 'stop' }>, next: AgentMuxStoredAgentSession | null): void {
+  private commitSessionLifecycle(reservation: Exclude<AgentMuxLifecycleReservation, { kind: 'stop' }>, next: AgentMuxStoredAgentSession | null): AgentMuxStoredAgentSession | null {
     const db = this.db, id = reservation.agentSessionId
     const current = this.reservationRow(db, id)
     if (!current || !sameReservationOwner(current, reservation)) {
@@ -4261,10 +4311,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         db.prepare('DELETE FROM run_bindings WHERE run_id=? AND session_id IS NULL').run(run.runId)
       }
     }
-    if (normalized) this.saveSession(db, normalized, false)
-    else this.deleteSession(db, id)
+    const stored = normalized ? this.saveSession(db, normalized, false) : null
+    if (!normalized) this.deleteSession(db, id)
     db.prepare('DELETE FROM reservations WHERE id=?').run(id)
     this.dirty = true
+    return stored
   }
 
   /**
@@ -4862,7 +4913,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     db.prepare('DELETE FROM run_bindings WHERE session_id=?').run(id)
     db.prepare('DELETE FROM native_bindings WHERE session_id=?').run(id)
   }
-  private saveSession(db: DatabaseSync, session: AgentMuxStoredAgentSession, replaceFuture: boolean, receipt = false, captureNewInput = true): void {
+  private saveSession(db: DatabaseSync, session: AgentMuxStoredAgentSession, replaceFuture: boolean, receipt = false, captureNewInput = true): AgentMuxStoredAgentSession {
     const id = session.agentSessionId
     const current = this.sessionMetadata(db, id)
     const createsInput=!receipt&&captureNewInput&&newPromptClaim(current??undefined,session)
@@ -4942,6 +4993,25 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       db.prepare('DELETE FROM future_intents WHERE session_id=?').run(id)
       for(const change of changes)this.saveFutureIntent(db,id,change)
     }
+    return metadata
+  }
+
+  private async publishCommittedMetadata(session: AgentMuxStoredAgentSession | null, migrated: boolean,
+    committed?: SessionMetadataCommitted): Promise<void> {
+    if (!session || !committed) return
+    if (!migrated && this.startupHistoryMigrated) {
+      const acknowledged = session
+      try {
+        const current = await this.withReadDatabase(db => {
+          const live = this.sessionMetadata(db, acknowledged.agentSessionId)
+          return sameSessionAfterStartupArchive(db, live, acknowledged) ? live : null
+        }, () => null, undefined, true)
+        if (current) session = current
+      } catch (error) {
+        process.emitWarning(String(error), { code: 'STARTUP_OBSERVATION_HISTORY_UNCONFIRMED' })
+      }
+    }
+    committed(session)
   }
 
   /**
@@ -5245,6 +5315,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
                 this.db.exec('BEGIN IMMEDIATE')
                 migrateStartupObservationHistory(this.db)
                 this.db.exec('COMMIT')
+                this.startupHistoryMigrated = true
               }
             } catch (error) {
               try { if (this.db.isTransaction) this.db.exec('ROLLBACK') }

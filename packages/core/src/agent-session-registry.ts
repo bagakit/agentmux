@@ -84,7 +84,10 @@ export class AgentMuxAgentSessionRegistry {
     return await this.enqueue(agentSessionId, async () => {
       const session = this.get(agentSessionId)
       if (!sameRun(session.run, expectedRun)) throw new AgentMuxError('Session changed before save confirmation.', 'STALE_AGENT_SESSION')
-      await this.persist(session, () => this.store.confirmDurability(agentSessionId, expectedRun, session))
+      await this.persist(session, () => this.store.confirmDurability(agentSessionId, expectedRun, session, checked => {
+        this.forget(session)
+        this.remember(checked)
+      }))
       return this.get(agentSessionId)
     })
   }
@@ -535,7 +538,9 @@ export class AgentMuxAgentSessionRegistry {
       }
 
       const commit: { retired: AgentMuxRetiredAgentSession | null } = { retired: null }
-      await this.persist(normalized, async () => { commit.retired = await this.store.commitLifecycle(reservation, normalized, stop) })
+      await this.persist(normalized, async () => {
+        commit.retired = await this.store.commitLifecycle(reservation, normalized, stop, checked => { normalized = checked })
+      })
       const previous = this.sessions.get(reservation.agentSessionId)
       if (previous) this.forget(previous)
       if (!normalized) {
@@ -584,9 +589,13 @@ export class AgentMuxAgentSessionRegistry {
         throw new AgentMuxError('Agent Session changed before persistence completed.', 'STALE_AGENT_SESSION')
       }
       this.assertAvailable(normalized)
-      await this.persist(normalized, () => previous ? this.store.compareAndSwapMetadata(previous, agentSessionMetadata(normalized), signal) : this.store.compareAndSwap(null, normalized, signal))
+      let committed = normalized
+      const publish = (checked: AgentMuxStoredAgentSession) => { committed = checked }
+      await this.persist(normalized, () => previous
+        ? this.store.compareAndSwapMetadata(previous, agentSessionMetadata(normalized), signal, undefined, undefined, publish)
+        : this.store.compareAndSwap(null, normalized, signal, publish))
       if (previous) this.forget(previous)
-      this.remember(normalized)
+      this.remember(committed)
       return this.get(normalized.agentSessionId)
     })
   }
@@ -647,15 +656,18 @@ export class AgentMuxAgentSessionRegistry {
         return { session: this.get(agentSessionId) }
       }
       let timeline: AgentMuxMetadataTimelineResult | undefined
+      let committed = normalized
+      const publish = (checked: AgentMuxStoredAgentSession) => { committed = checked }
       await this.persist(agentSessionMetadata(normalized), async () => {
         if (selected.mutation) timeline = await this.store.compareAndSwapMetadataWithTimeline(previous,
-          agentSessionMetadata(normalized), selected.mutation, writeSignal)
+          agentSessionMetadata(normalized), selected.mutation, writeSignal, undefined, publish)
         else await this.store.compareAndSwapMetadata(previous, agentSessionMetadata(normalized), writeSignal,
-          futureIntentId === undefined ? undefined : { intentId: futureIntentId, expected: future ?? null, next: normalized.futurePromptIntents?.[futureIntentId] ?? null }, author)
+          futureIntentId === undefined ? undefined : { intentId: futureIntentId, expected: future ?? null, next: normalized.futurePromptIntents?.[futureIntentId] ?? null }, author, publish)
       })
       this.forget(previous)
-      this.remember(normalized)
-      return { session: futureIntentId === undefined ? this.get(agentSessionId) : normalized,
+      this.remember(committed)
+      return { session: futureIntentId === undefined || !normalized.futurePromptIntents ? this.get(agentSessionId)
+        : { ...this.get(agentSessionId), futurePromptIntents: normalized.futurePromptIntents },
         ...(timeline === undefined ? {} : { timeline }) }
     }, signal)
   }

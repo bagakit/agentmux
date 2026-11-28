@@ -356,9 +356,14 @@ export class AgentMuxHostedRuntimeService {
     }
     if ((invocation.method === 'readAgentStartupDiagnostic' || invocation.method === 'findAgentStartupDiagnostics') && invocation.args.length !== 1)
       throw new AgentMuxError('Startup evidence reads accept one original scoped request.', 'INVALID_CONTROL_REQUEST')
-    if (invocation.method === 'readAgentSession' && (invocation.args.length !== 1 ||
-        typeof invocation.args[0] !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(invocation.args[0]))) throw new AgentMuxError(
-      'Session metadata reading accepts one complete original Session ID.', 'INVALID_CONTROL_REQUEST')
+    if (invocation.method === 'readAgentSession') {
+      const [id, options] = invocation.args
+      if (invocation.args.length < 1 || invocation.args.length > 2 || typeof id !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(id))
+        throw new AgentMuxError('Session metadata reading accepts one complete original Session ID.', 'INVALID_CONTROL_REQUEST')
+      if (invocation.args.length === 2 && (!options || typeof options !== 'object' ||
+          Object.keys(options).length !== 1 || options.includeArchivedStartupObservations !== true))
+        throw new AgentMuxError('Session metadata reading accepts only an explicit archived startup history projection.', 'INVALID_CONTROL_REQUEST')
+    }
     if (invocation.method === 'readAgentInputResource') {
       if (invocation.args.length !== 1) throw new AgentMuxError('Input resource reading accepts one original request; the Host supplies caller authority.', 'INVALID_CONTROL_REQUEST')
       invocation.args[0] = parseAgentInputResourceRead(invocation.args[0])
