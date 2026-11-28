@@ -10,12 +10,14 @@
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
-    "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs"
+    "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
+    "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx"
   },
   "coverage": {
     "performance": [
       "local-render-work",
-      "focus-consumer-cost"
+      "focus-consumer-cost",
+      "workbench-diagnostics"
     ],
     "fluency": [
       "conversation-frames",
@@ -23,7 +25,8 @@
       "conversation-fluency-gate",
       "focus-card-order",
       "mote-quick-settings",
-      "mesh-device-entry"
+      "mesh-device-entry",
+      "workbench-diagnostics"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -32,5 +35,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "0dcc1b366e83bdb9749c3df4191e900adfcd25770d46cc23db07c8ce171f7947"
+  "revision": "cf6b9e9c1eb0fb91fd9809ed19b5d21ca3dbc63815e98c35484463bdaa6b0c70"
 }
