@@ -153,15 +153,34 @@ it('Original SOUL Markdown mounts on real disclosure, refreshes actual content, 
 })
 
 it('hidden Profile retains original chooser, question, expanded Goal and minutes without rereading/restarting on reveal', async () => {
-  const goal: DemandRecord = { id: 'same-goal', title: 'Same original Goal', description: '', status: 'in_progress', priority: 'normal', projectId: null, projectName: null, sessionIds: [defaultAgent.id, neighborAgent.id], createdAt: 1, updatedAt: 2, source: 'session' }
+  const goal = { goalLoop: { loopId: 'profile-original-loop', revision: 1, state: 'running' }, id: 'same-goal', title: 'Same original Goal', description: '', status: 'in_progress', priority: 'normal', projectId: null, projectName: null, sessionIds: [defaultAgent.id, neighborAgent.id], createdAt: 1, updatedAt: 2, source: 'session' } satisfies DemandRecord
+  let loop: ContinuousProgressLoop = { loopId: 'profile-original-loop', agentSessionId: defaultAgent.id, hostId: defaultAgent.hostId,
+    providerId: defaultAgent.providerId, workspacePath: scratchWorkspace.path, taskSource: { kind: 'goal', goalId: goal.id, alignmentRevision: 1 },
+    revision: 1, status: 'active', intervalMs: 60_000, prompt: 'Original controlled work', nextCheckAt: 60_000 }
+  const readOriginal = api.goals.execute
+  const readGoal = vi.spyOn(api.goals, 'execute').mockImplementation(async request =>
+    request.operation === 'demand.show' && request.demandId === goal.id
+      ? { operation: 'demand.show', demand: { ...goal, goalLoop: { loopId: loop.loopId, revision: loop.revision!, state: 'running' }, source: 'default-topic', executorId: null, assigneeSessionIds: [defaultAgent.id],
+          supervisorSessionId: defaultAgent.id, participations: [], tags: [], plannedStartAt: null, targetAt: null, parentDemandId: null,
+          activities: [], decisions: [] }, goalContinuations: [loop] }
+      : await readOriginal(request))
+  const inspections = () => readGoal.mock.calls.filter(([request]) => request.operation === 'demand.show' && request.demandId === goal.id).length
   useAppStore.setState({ demands: { [goal.id]: goal } })
   await mount(); await click('Choose or create a goal'); await click('Same original Goal')
+  const loopDisclosure = container.querySelector<HTMLElement>('.goals-continuation__configure > summary')!
+  const questionDisclosure = container.querySelector<HTMLElement>('.mote-profile__start .mote-new-discussion > summary')!
+  expect(loopDisclosure).not.toBeNull(); expect(questionDisclosure).not.toBeNull()
+  await act(async () => { loopDisclosure.click(); questionDisclosure.click() })
+  const loopSettings = loopDisclosure.closest('details'), separateDiscussion = questionDisclosure.closest('details')
+  expect(loopSettings?.open).toBe(true); expect(separateDiscussion?.open).toBe(true)
   const chooser = container.querySelector<HTMLElement>('[aria-label="Goal to associate with this Mote"]')!
   const minutes = container.querySelector<HTMLInputElement>('[aria-label="Goal continuation minutes"]')!
   const question = container.querySelector<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')!
   expect(chooser).toBeTruthy(); expect(minutes).toBeTruthy(); expect(question).toBeTruthy()
   await chooseField(chooser, goal.id); await input(minutes, '47'); await input(question, 'Keep my current question')
-  const reads = vi.mocked(api.demands.list).mock.calls.length, inspections = vi.mocked(api.continuousProgress.goals).mock.calls.length
+  const reads = vi.mocked(api.demands.list).mock.calls.length, originalInspections = inspections()
+  const legacyInspections = vi.mocked(api.continuousProgress.goals).mock.calls.length
+  expect(originalInspections).toBeGreaterThan(0)
   await renderDetails(false); renders = 0
   const parse = vi.spyOn(behavior, 'parseMoteBehaviorDocument'), files = vi.mocked(api.files.readPublic), before = files.mock.calls.length
   for (let value = 1; value <= 5; value++) {
@@ -169,15 +188,36 @@ it('hidden Profile retains original chooser, question, expanded Goal and minutes
     await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === defaultAgent.id ? { ...session, label: 'Hidden current name ' + value, updatedAt: value } : session) })))
   }
   expect(renders).toBe(0); expect(parse).not.toHaveBeenCalled(); expect(files.mock.calls.length).toBe(before)
+  expect(inspections()).toBe(originalInspections)
   await renderDetails()
+  const revealInspections = inspections()
+  expect(loopSettings?.open).toBe(true); expect(separateDiscussion?.open).toBe(true)
   expect(container.querySelector('[aria-label="Goal continuation minutes"]')).toBe(minutes); expect(minutes.value).toBe('47')
   expect(container.querySelector('[aria-label="Goal to associate with this Mote"]')).toBe(chooser); expect(chooser.dataset.value).toBe(goal.id)
   expect(question.value).toBe('Keep my current question')
   await chooseField(container.querySelector<HTMLElement>('[aria-label="Mote discussion for the goal"]')!, defaultAgent.id)
   expect(container.querySelector('[aria-label="Mote discussion for the goal"]')?.textContent).toContain('Hidden current name 5')
-  expect(vi.mocked(api.demands.list).mock.calls.length).toBe(reads); expect(vi.mocked(api.continuousProgress.goals).mock.calls.length).toBe(inspections)
+  expect(vi.mocked(api.demands.list).mock.calls.length).toBe(reads)
+  expect(vi.mocked(api.continuousProgress.goals).mock.calls.length).toBe(legacyInspections)
   expect(files.mock.calls.length).toBe(before + 1)
   expect(api.files.listPublic).toHaveBeenCalledTimes(2)
+  expect(readGoal.mock.calls.filter(([request]) => request.operation === 'demand.start' || request.operation === 'demand.continuation-action')).toEqual([])
+  expect(revealInspections, 'No repeated original Goal demand.show on reveal').toBe(originalInspections)
+  expect(inspections()).toBe(originalInspections)
+
+  await renderDetails(false)
+  loop = { ...loop, revision: 2, intervalMs: 120_000 }
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands,
+    [goal.id]: { ...goal, goalLoop: { loopId: loop.loopId, revision: 2, state: 'running' } }
+  } })))
+  expect(inspections()).toBe(originalInspections)
+  await renderDetails()
+  expect(inspections()).toBe(originalInspections + 1)
+  expect(container.querySelector('[aria-label="Goal continuation minutes"]')).toBe(minutes)
+  expect(minutes.value).toBe('47')
+  expect(container.textContent).toContain('The original Loop changed')
+  await renderDetails(false); await renderDetails()
+  expect(inspections()).toBe(originalInspections + 1)
 })
 
 it('same-scope pending SOUL and goal inspection finish normally through hide without duplicate delivery', async () => {
