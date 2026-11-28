@@ -753,6 +753,14 @@ function retainContinuityFailure(previous: SessionSnapshot['status'], incoming: 
     ...(previous.continuityConflict === undefined ? {} : { continuityConflict: previous.continuityConflict }) }
 }
 
+/** IPC clones nested facts. Reuse them only if the complete accepted row
+ * matches after applying its observed byte cursor, including recovery state. */
+function reuseMembershipMetadata(session: SessionSnapshot, next: SessionSnapshot): SessionSnapshot {
+  const candidate = session.latestOutputBytes === next.latestOutputBytes
+    ? session : { ...session, latestOutputBytes: next.latestOutputBytes }
+  return configValuesEqual(candidate, next) ? candidate : next
+}
+
 /** Merge positive membership facts; exact removal/retirement receipts own deletion. */
 export function reduceAgentMembershipSnapshot(
   state: SessionProjectionState,
@@ -791,7 +799,7 @@ export function reduceAgentMembershipSnapshot(
     if (incoming && session.kind === 'agent') next = { ...next, ...projectContinuityFacts(incoming,
       session.hostId === incoming.hostId && session.control.hostId === incoming.control.hostId &&
       session.control.agentSessionId === incoming.control.agentSessionId ? session : undefined) }
-    return configValuesEqual(session, next) ? session : next
+    return reuseMembershipMetadata(session, next)
   })
   for (const [id, session] of canonicalById) {
     if (session && uniqueSessionPresentation(state.sessions, id) === undefined) sessions.push({ ...session, ...projectContinuityFacts(session) })
@@ -823,7 +831,8 @@ export function reduceTerminalMembershipSnapshot(
     if (!exactTerminal(session)) return session
     const incoming = canonical.get(key(session.control.hostId, session.control.run.runId))
     // A catalogue read cannot settle the recovery operation for this Run.
-    return incoming && session.terminalRecovery ? { ...incoming, terminalRecovery: session.terminalRecovery } : incoming ?? session
+    const next = incoming && session.terminalRecovery ? { ...incoming, terminalRecovery: session.terminalRecovery } : incoming ?? session
+    return reuseMembershipMetadata(session, next)
   })
   // Saved Regions can precede their first verified endpoint read. Adopt only their
   // exact execution references from Core. Display placement cannot select a Host.

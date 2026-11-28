@@ -32,7 +32,7 @@ import { useFocusHistorySources, type FocusHistoryCatalogue } from '../lib/focus
 import type { FocusAgentCreations } from '../lib/focus-agent-creations'
 import { useCollaborationIdentities, resolveCollaborationIdentities } from '../lib/use-collaboration-identities'
 import { CollaborationMapToolbar } from './CollaborationMapToolbar'
-import { collaborationAgentPresentation, collaborationAgentName } from '../lib/collaboration-map-presentation'
+import { collaborationAgentPresentation, collaborationAgentName, createCollaborationSessionSelector } from '../lib/collaboration-map-presentation'
 
 const allKinds: ReadonlySet<CollaborationRelation['kind']> = new Set(COLLABORATION_RELATION_KINDS)
 
@@ -56,10 +56,11 @@ function CollaborationReadingMap({ request, visible, addressing, onOpen, onViewI
   const ownHistory = useFocusHistorySources(enabled && !addressing)
   const history = addressing?.history ?? ownHistory
   type Facts = WorkspaceAgentScopeState & { names: ReturnType<typeof useAppStore.getState>['agentNames'] }
+  const selectSessions = useMemo(createCollaborationSessionSelector, [])
   const retainedFacts = useRef<Facts | null>(null)
   const facts = useAppStore(useShallow(state => {
     if (!enabled && retainedFacts.current) return retainedFacts.current
-    retainedFacts.current = { sessions: state.sessions, config: state.config, scratchTopicSnapshots: state.scratchTopicSnapshots, names: state.agentNames,
+    retainedFacts.current = { sessions: selectSessions(state.sessions), config: state.config, scratchTopicSnapshots: state.scratchTopicSnapshots, names: state.agentNames,
       tabs: state.tabs, layouts: state.layouts, spaceZoneBindings: state.spaceZoneBindings, workbenchSpaceSelection: state.workbenchSpaceSelection,
       topicCategories: state.topicCategories, projectGroups: state.projectGroups, spatialRequests: state.spatialRequests }
     return retainedFacts.current

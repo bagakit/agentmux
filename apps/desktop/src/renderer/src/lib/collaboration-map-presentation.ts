@@ -3,8 +3,33 @@ import type { SessionSnapshot } from '../../../shared/contracts'
 import { focusActivityEntryTime, focusBucketForSession } from './focus-context'
 import { observeAgentSession } from './agent-observation'
 import type { CollaborationAgent } from './agent-collaboration'
+import { sessionPresentationReplacementPosition } from './session-presentation'
 
 export const COLLABORATION_ACTIVITY_MS = 3200
+
+function sameMapSession(left: SessionSnapshot, right: SessionSnapshot) {
+  if (left === right) return true
+  const keys = Object.keys(left) as (keyof SessionSnapshot)[]
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) &&
+    (key === 'latestOutputBytes' || Object.is(left[key], right[key])))
+}
+
+/** The map reads Agent metadata, never the Terminal byte cursor. Keep all other fields live. */
+export function createCollaborationSessionSelector() {
+  let previous: WeakRef<SessionSnapshot[]> | undefined
+  let visible: SessionSnapshot[] | undefined
+  return (sessions: SessionSnapshot[]) => {
+    const before = previous?.deref() ?? visible
+    if (visible && before === sessions) return visible
+    previous = new WeakRef(sessions)
+    if (visible && before && before.length === sessions.length) {
+      const slot = sessionPresentationReplacementPosition(before, sessions)
+      if (slot === undefined ? sessions.every((row, index) => sameMapSession(before[index]!, row))
+        : sameMapSession(before[slot]!, sessions[slot]!)) return visible
+    }
+    return visible = sessions
+  }
+}
 
 /** Original activity facts choose visual weight; no activity is inferred from map use or output. */
 export function collaborationAgentPresentation(session: Extract<SessionSnapshot, { kind: 'agent' }>, name?: string): Pick<CollaborationAgent, 'name' | 'tier' | 'lastActivityAt' | 'providerId' | 'executorId'> {
