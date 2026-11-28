@@ -61,24 +61,34 @@ const processHeaderTable = `CREATE TABLE IF NOT EXISTS captured_process_headers 
   record_id TEXT NOT NULL, revision TEXT NOT NULL, header_json TEXT NOT NULL, header_revision TEXT NOT NULL,
   PRIMARY KEY(session_id,epoch,sequence))`
 
-/** Only a newly written version acquires a projection. Missing rows use the original. */
-function writeProcessHeader(db: DatabaseSync, id: string, epoch: string, sequence: number,
-  revision: string, item: AgentTimelineItem, retired?: number): void {
-  const eligible = canReadCapturedProcessHeader(item)
-  if (!eligible && retired === undefined) return
-  // Derivation may fail without invalidating the original durable capture.
+type ProcessVersion = { sequence: number; revision: string; item: AgentTimelineItem; retired?: number }
+export type CapturedMaintenance = CapturedOrderMaintenance & { version: ProcessVersion }
+
+export function maintainCapturedProcessHeader({ id, stream, version }: CapturedMaintenance,
+  withProjection: (write: (projection: DatabaseSync) => void) => void): void {
+  const { sequence, revision, item, retired } = version
   try {
-    if (eligible) db.exec(processHeaderTable)
-    else if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_process_headers'").get()) return
-    if (retired !== undefined) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?').run(id, epoch, retired)
-    if (eligible) {
-      const header = capturedConversationProcessHeader(item)
-      db.prepare('INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)')
-        .run(id, epoch, sequence, item.id, revision, JSON.stringify(header), conversationRevision(header))
-    }
-  } catch (error) {
-    // SQLITE_FULL/IOERR can roll the entire outer transaction back. Never acknowledge a lost capture.
-    if (!db.isTransaction) throw error
+    const eligible = canReadCapturedProcessHeader(item)
+    if (!eligible && retired === undefined) return
+    withProjection(db => {
+      db.exec('BEGIN IMMEDIATE')
+      db.exec(processHeaderTable)
+      if (retired !== undefined) db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND epoch=? AND sequence=?')
+        .run(id, stream.epoch, retired)
+      if (eligible) {
+        const header = capturedConversationProcessHeader(item)
+        db.prepare(`INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)
+          ON CONFLICT(session_id,epoch,sequence) DO UPDATE SET record_id=excluded.record_id,revision=excluded.revision,
+          header_json=excluded.header_json,header_revision=excluded.header_revision
+          WHERE record_id<>excluded.record_id OR revision<>excluded.revision OR header_json<>excluded.header_json
+            OR header_revision<>excluded.header_revision`)
+          .run(id, stream.epoch, sequence, item.id, revision, JSON.stringify(header), conversationRevision(header))
+      }
+      db.exec('COMMIT')
+    })
+  } catch (cause) {
+    process.emitWarning(`Captured process header unavailable for ${id} at ${stream.epoch}/${sequence}: ${String(cause)}`,
+      { code: 'AGENT_CONVERSATION_PROCESS_HEADER_UNAVAILABLE' })
   }
 }
 
@@ -141,7 +151,7 @@ export function capturedStreamMetadata(db: DatabaseSync, id: string, cut?: numbe
   return { epoch: row.epoch, sequence, revision: version, origin: row.origin, gaps: JSON.parse(row.gaps_json) };
 }
 export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimelineMutation, preparing = false,
-  afterCommit?: (maintainOrder: CapturedOrderMaintenance) => void): AgentTimelineCommit {
+  afterCommit?: (work: CapturedMaintenance) => void): AgentTimelineCommit {
   const id = mutation.agentSessionId, stream = preparing ? capturedStream(db, id)! : accepted(db, id);
   const recordId = mutation.type === 'update' ? mutation.itemId : mutation.item.id;
   const head = capturedHead(db, id, stream.epoch, recordId);
@@ -151,7 +161,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const changed = next !== items;
   const header = { epoch: stream.epoch, sequence: stream.sequence, revision: stream.revision, origin: stream.origin, gaps: JSON.parse(stream.gaps_json) };
   if (!changed) {
-    afterCommit?.({ id, stream })
+    afterCommit?.({ id, stream, version: { sequence: head!.sequence, revision: head!.revision, item: head!.item } })
     return { agentSessionId: id, revision: stream.revision, changed: false, mutation, stream: header,
       position: { id: recordId, firstSequence: head!.firstSequence, sequence: head!.sequence, revision: head!.revision } };
   }
@@ -192,8 +202,8 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   DO UPDATE SET latest_sequence=excluded.latest_sequence,kind=excluded.kind,activity=excluded.activity`)
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
-  if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item, retire ? head.sequence : undefined)
-  afterCommit?.({ id, stream, change: { first: head?.firstSequence ?? sequence, item, previous } })
+  afterCommit?.({ id, stream, change: { first: head?.firstSequence ?? sequence, item, previous },
+    version: { sequence, revision: itemRevision, item, ...(retire && canReadCapturedProcessHeader(head.item) ? { retired: head.sequence } : {}) } })
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
 }

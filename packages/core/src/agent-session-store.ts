@@ -63,9 +63,9 @@ import { isPermissionOptionKind, isPromptDeliveryDegradedReason, RISK_TIERS } fr
 import { applyNormalizedTimelineMutation } from './session-timeline-reducer.js'
 import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
-  readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
+  readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening, maintainCapturedProcessHeader, type CapturedMaintenance } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
-import { advanceCapturedOrder, type CapturedOrderMaintenance } from './captured-history-order.js'
+import { advanceCapturedOrder } from './captured-history-order.js'
 import {
   normalizeAgentTimelineMutation
 } from './session-timeline.js'
@@ -3229,7 +3229,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   } | undefined
   private readonly capturedPreparations = new Map<string, Promise<void>>()
   private pendingLockRelease: (() => Promise<void>) | null = null
-  private capturedOrderProjection: DatabaseSync | undefined
+  private capturedProjection: DatabaseSync | undefined
   /** 已报过的抢救事件（键是隔离文件的内容寻址路径），防同一份坏字节在一次加载里刷多条告警。 */
   private readonly reportedSalvages = new Set<string>()
 
@@ -3654,11 +3654,11 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
             this.db.exec('SAVEPOINT hook_history')
             if (!await this.timelineMutationAllowed(canonical, signal))
               throw new AgentMuxError(`Unknown Agent Session: ${id}`, 'UNKNOWN_AGENT_SESSION')
-            let maintainOrder: CapturedOrderMaintenance | undefined
-            const commit = structuredClone(commitCapturedMutation(this.db, canonical, false, work => { maintainOrder = work }))
+            let maintenance: CapturedMaintenance | undefined
+            const commit = structuredClone(commitCapturedMutation(this.db, canonical, false, work => { maintenance = work }))
             this.dirty = true
             this.db.exec('RELEASE hook_history')
-            if (maintainOrder) afterCommit(maintainOrder)
+            if (maintenance) afterCommit(maintenance)
             outcome = { timeline: commit }
           } catch (error) {
             historyFailed = true
@@ -5050,27 +5050,27 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return join(dirname(this.path), 'agent-timelines', `${filename}.jsonl`);
   }
 
-  private releaseCapturedOrderProjection(): void {
-    const projection = this.capturedOrderProjection
+  private releaseCapturedProjection(): void {
+    const projection = this.capturedProjection
     if (!projection) return
     try {
       if (projection.isOpen && projection.isTransaction) projection.exec('ROLLBACK')
     } finally {
       try { if (projection.isOpen) projection.close() }
-      finally { if (!projection.isOpen) this.capturedOrderProjection = undefined }
+      finally { if (!projection.isOpen) this.capturedProjection = undefined }
     }
   }
 
-  private withCapturedOrderProjection(write: (projection: DatabaseSync) => void): void {
-    if (this.capturedOrderProjection)
+  private withCapturedProjection(write: (projection: DatabaseSync) => void): void {
+    if (this.capturedProjection)
       throw new AgentMuxError('The original ordering projection connection still awaits release.',
         'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')
     const projection = new DatabaseSync(this.path)
-    this.capturedOrderProjection = projection
-    try { write(projection) } finally { this.releaseCapturedOrderProjection() }
+    this.capturedProjection = projection
+    try { write(projection) } finally { this.releaseCapturedProjection() }
   }
 
-  private async enqueue(operation: (afterCommit: (maintainOrder: CapturedOrderMaintenance) => void) => Promise<void>,
+  private async enqueue(operation: (afterCommit: (maintenance: CapturedMaintenance) => void) => Promise<void>,
     signal?: AbortSignal, sessionId?: string | typeof CROSS_SESSION_WRITE,
     settlement?: MetadataTimelineSettlement, initializeCreationSchema = true, capturedTimelineWrite?: Promise<void>): Promise<void> {
     const precedingCrossSession = this.crossSessionWriteTail
@@ -5078,7 +5078,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
       signal?.throwIfAborted()
       // A failed derived connection can hold a SQLite lock after the writer lease
       // was released. Retire the exact handle before competing for that lease.
-      try { this.releaseCapturedOrderProjection() }
+      try { this.releaseCapturedProjection() }
       catch (cause) {
         process.emitWarning('Captured ordering connection release failed: ' + String(cause),
           { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
@@ -5115,14 +5115,18 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         }
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_streams'").get()) { this.db.exec(capturedHistorySchema); this.dirty=true }
         stage = 'mutation'
-        let maintainOrder: CapturedOrderMaintenance | undefined
-        await operation(work => { maintainOrder = work })
+        let maintenance: CapturedMaintenance | undefined
+        await operation(work => { maintenance = work })
         signal?.throwIfAborted()
         stage = 'commit'; await this.commit(signal, () => { commitAttempted = true }); committed = true
         this.activeCapturedWrite = undefined
         if (this.dirty) {
           try { await syncSessionDatabase(this.path) } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
-          if (maintainOrder) advanceCapturedOrder(this.db, maintainOrder, work => this.withCapturedOrderProjection(work))
+          if (maintenance) {
+            const withProjection = (write: (db: DatabaseSync) => void) => this.withCapturedProjection(write)
+            advanceCapturedOrder(this.db, maintenance, withProjection)
+            maintainCapturedProcessHeader(maintenance, withProjection)
+          }
           for (const changed of this.durableChangeObservers) queueMicrotask(() => { try { changed() } catch { /* Maintenance cannot revoke the original commit. */ } })
           // Existing stores can build this read accelerator after the original write is durable.
           // A full disk during index construction cannot roll back an unrelated receipt.
