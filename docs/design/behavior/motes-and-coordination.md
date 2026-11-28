@@ -276,7 +276,7 @@ Profile 展示有限若干原讨论，供用户直接接回已有工作，完整
 
 打开与切页先呈现已确认的准确身份、共同导航和可用输入，资料及相关状态由各自 owner 独立补齐。与本次打开或导航无关的文件正文、偏好、连接、记忆、工作和安排读取不阻塞原工作面或入口；需要核对的真实目标与权限仍沿原合同确认。切换保留已有页面状态、阅读位置、草稿与已授权请求，复用原读取 owner 的确认结果和在途读取，不因呈现切换从头重建或无谓重读；源修订、准确对象变化、实际失效与明确刷新仍读取当前事实。局部慢读或失败在对应内容表达并保原已确认结果与恢复动作，不把未读取当空白，不以取消原请求、替代对象或另建事实缓存换取快速外观。
 
-完整 Space 的文件浏览与 Files／Agents 工作工具选择按[Profile 与完整 Space](../presentation/motes-and-coordination.md#profile-与完整-space)归属 Discussion。切换页面只改变呈现，保留同一资源范围、文件树展开、选中、查找、滚动与未完成文件操作；不重置文件树偏好，不改变原讨论和 Editor，也不拿走原 Agents 能力。Profile、Ideas 与 Calendar 中的显式文件动作仍沿原 Files 与精确 Editor 入口回到 Discussion 工作面，打开后保原文件、草稿及讨论引用；后来选择与输入继续优先。Ideas 新建笔记仍沿原创建能力进入可操作的文件工作面，不能把创建输入留在隐藏页面，也不新建第二份文件树或写入通路。
+完整 Space 的文件浏览与 Files／Agents 工作工具选择按[Profile 与完整 Space](../presentation/motes-and-coordination.md#profile-与完整-space)归属 Discussion。从 Discussion 切到 Threads、Profile、Ideas 或 Calendar 只改变当前页面的呈现。进入讨论列表、打开原成员、从资料页跳转或直接进入工作事件都遵守相同规则。返回时沿用离开前的工具选择、开合与宽度，保留同一资源范围、文件树展开、选中、查找、滚动与未完成文件操作。隐藏的工具停止与当前页面无关的观察，原讨论、草稿、Editor 与共享能力继续保留。Profile、Ideas 与 Calendar 中的显式文件动作仍沿原 Files 与精确 Editor 入口回到 Discussion 工作面，打开后保原文件、草稿及讨论引用；后来选择与输入继续优先。Ideas 新建笔记仍沿原创建能力进入可操作的文件工作面，不能把创建输入留在隐藏页面，也不新建第二份文件树或写入通路。
 
 Mote 对象菜单的人格与资料编辑绑定被操作 Mote 的准确 Host、资源 Workspace 和原文件，展示目的地沿该次动作已确认的原 Space／Zone／Group／Tab／Region，遵循[对象选择与原展示绑定](spaces-and-layout.md#topic-导航与成员范围)。文件资源归属与展示位置分别确认：复用原文件、Document 或已打开 Editor，不等于选择该文件的其他 Topic 展示；已有 Tab／Region 的归属与合法展示继续保留，不以后台选中项、首个 File Tab、共用 Scratch 或执行 cwd 覆盖本次 Mote 目标。菜单、显式原文件编辑与后续落焦使用同一准确目的地，异步读取或准备完成不能抢回后来选择；位置未确认时保原文件、草稿和引用，沿原候选或空工作面恢复路径处理，不任取无关 Topic 或创建替代 Agent。文件打开、保存及未知结果继续由[原 Files／Editor owner](files-and-git.md#explorer-与-editor)承担。
 
