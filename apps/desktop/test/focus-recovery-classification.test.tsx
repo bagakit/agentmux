@@ -202,7 +202,9 @@ it.each(['card', 'list'] as const)('keeps the original Result and a separate pen
   expect(container.querySelector('[data-focus-state-icon="results"]')).not.toBeNull()
   const mark = container.querySelector('[data-recovery="pending"]')!
   const route = container.querySelector<HTMLButtonElement>(layout === 'list' ? 'button[data-session-id]' : '.focus-context__recovery-route')!
-  expect(mark.querySelector('[data-semantic-icon="object.session-recovery"]')).not.toBeNull()
+  const glyph = mark.querySelector('[data-semantic-icon="status.resume-pending"]')
+  expect(glyph).not.toBeNull()
+  expect(glyph?.closest('[data-icon-animation]')).toBeNull()
   expect(mark.textContent).toBe('')
   expect(route.getAttribute('aria-label')).toContain('Pending resume')
   expect(route.getAttribute('aria-description')).toContain('confirmed idle window has expired')
