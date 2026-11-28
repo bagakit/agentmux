@@ -56,6 +56,7 @@ import { parseAgentProgressParams, type AgentProgressMethod } from './agent-prog
 import { parseMobileAssetsParams } from './mobile-web-codec.js'
 import { MOTE_GROUP_METHODS, MOTE_GROUP_PROGRESS_LIMIT, parseMoteGroupParams, type MoteGroupMethod } from './mote/group.js'
 import { MOTE_DIRECT_METHODS, parseMoteDirectParams, type MoteDirectMethod } from './mote/direct.js'
+import { AGENT_CONTEXT_DEFAULT_LIMIT, AGENT_CONTEXT_MAX_LIMIT } from './agent-context.js'
 import { parseMoteChatParams } from './mote/chat-codec.js'
 import { parseAgentLearningParams } from './agent-learning.js'
 import { mintObjectId } from './object-id.js'
@@ -620,7 +621,8 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
     'JSON requires hostId, executorId, nativeSource from native discovery, and source, recordId, partIndex, expectedReference from agent native history; preserve turnId when recorded. Omit representation to page exact JSON text fragments with offsetBytes and maxBytes. Set representation: image for raster bytes or representation: file for self-contained file bytes from this same original part, including a signed deferred JSON wrapper; neither accepts offsetBytes. Binary maxBytes only reduces the fixed 16 MiB budget. Local private/unconfirmed content stays readable; external sharing is separate. File results use status:file, canonical base64/byteLength and recorded MIME/optional label; metadata does not verify format. No file path is opened. Images retain their original MIME/base64 bytes or readable unavailable reason. A reference grants no arbitrary path access. No network fetch, Session creation, input or Run control occurs.'),
   command('agent.context', '--host ID --session ID [--cursor TOKEN] [--limit N]', 'Read all available original context sources, complete entries and diagnostics without controlling the Agent.',
     { '--host': 'data', '--session': 'data', '--cursor': 'data', '--limit': 'value' }, f => ({ hostId: id(f, '--host', true), agentSessionId: id(f, '--session', true), ...fields(f, { '--cursor': 'cursor' }), ...numbers(f, { '--limit': 'limit' }) }),
-    'Both saved Core work and native conversation are included automatically. Follow nextCursor with the same exact Host and Session; limit bounds entries per source, never text length. Unavailable sources are reported alongside readable material. local means this Core Host, including on a remote machine. Read-only requests and cancellation never stop the original Run.'),
+    `--limit accepts integers from 1 to ${AGENT_CONTEXT_MAX_LIMIT} entries per source (default ${AGENT_CONTEXT_DEFAULT_LIMIT}). Entries keep their full text. Pass nextCursor to --cursor with the same --host and --session to continue.
+Reads saved Core work and native conversation together. Unavailable sources appear alongside readable material. local means the receiving Core Host, including on a remote machine. Reading and cancelling a read leave the original Run intact.`),
   ...(['prepare', 'ls', 'inspect', 'propose', 'revise', 'continue'] as const).map(action => command(`agent.learning.${action}`, '--input FILE|-',
     ({ prepare: 'Start a separate Agent to extract a proposal from your exact original Session.', ls: 'Page original learning operations visible to this authenticated actor.',
       inspect: 'Inspect the original candidate and creation receipts without sending or restarting.', propose: 'Submit a candidate as the exact designated extraction Agent.',

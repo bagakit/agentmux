@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { AgentMuxError } from './errors.js'
-import { rpcCount, rpcRecord, rpcString } from './rpc-business-codec.js'
+import { rpcRecord, rpcString } from './rpc-data.js'
 import type { AgentMuxClient } from './client.js'
 import type { AgentSessionHistoryDescriptor, AgentSessionHistoryPage, AgentTimelineSnapshot } from './types.js'
 
+export const AGENT_CONTEXT_DEFAULT_LIMIT = 30
+export const AGENT_CONTEXT_MAX_LIMIT = 100
 export type AgentContextParams = { hostId: string; agentSessionId: string; cursor?: string; limit?: number }
 export type AgentContextIssue = { source: 'captured' | 'native' | 'session' | 'status' | 'runtime'; code: string; message: string; recovery: string }
 export type AgentContextPage = {
@@ -33,8 +35,10 @@ export function parseAgentContextParams(value: unknown): AgentContextParams {
   const hostId = rpcString(p.hostId, 'Exact Host ID'), agentSessionId = rpcString(p.agentSessionId, 'Exact Session ID')
   if (agentSessionId === 'self') throw new AgentMuxError('Context requires the exact original Session ID.', 'INVALID_CONTROL_REQUEST')
   if (p.cursor !== undefined && (typeof p.cursor !== 'string' || !p.cursor || p.cursor.length > 131_072 || !/^[\w-]+$/u.test(p.cursor))) invalidCursor()
-  const limit = p.limit === undefined ? 30 : rpcCount(p.limit, 30, 100)
-  if (limit < 1) throw new AgentMuxError('Context limit must be from 1 to 100 per source.', 'INVALID_CONTROL_REQUEST')
+  const limit = p.limit === undefined ? AGENT_CONTEXT_DEFAULT_LIMIT : p.limit
+  if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > AGENT_CONTEXT_MAX_LIMIT) {
+    throw new AgentMuxError(`Context limit (--limit) must be an integer from 1 to ${AGENT_CONTEXT_MAX_LIMIT} entries per source (default ${AGENT_CONTEXT_DEFAULT_LIMIT}). Continue with nextCursor on the same Host and Session.`, 'INVALID_CONTROL_REQUEST')
+  }
   return { hostId, agentSessionId, limit, ...(p.cursor === undefined ? {} : { cursor: p.cursor as string }) }
 }
 /** Preserve the configured route as well as the remote owner's original cursor. */
@@ -85,7 +89,7 @@ export async function readAgentContext(owner: AgentContextOwner, input: AgentCon
   }
   const [timeline, native, sessions, status, runtimeDiagnostics] = await Promise.all([
     read('captured', () => owner.sessionTimeline(input.agentSessionId)),
-    cursor.nativeDone ? Promise.resolve(null) : read('native', () => owner.sessionHistoryPage(input.agentSessionId, { limit: input.limit ?? 30, ...(cursor.nativeCursor === null ? {} : { cursor: cursor.nativeCursor }) })),
+    cursor.nativeDone ? Promise.resolve(null) : read('native', () => owner.sessionHistoryPage(input.agentSessionId, { limit: input.limit ?? AGENT_CONTEXT_DEFAULT_LIMIT, ...(cursor.nativeCursor === null ? {} : { cursor: cursor.nativeCursor }) })),
     read('session', () => owner.readAgentSessions()),
     descriptor.state === 'retired' ? Promise.resolve(null) : read('status', () => owner.statusAgent(input.agentSessionId)),
     read('runtime', () => owner.runtimeDiagnostics())
@@ -107,7 +111,7 @@ export async function readAgentContext(owner: AgentContextOwner, input: AgentCon
       if (windowStart < 0) invalidCursor()
       const window = timeline.items.slice(windowStart, windowEnd)
       if (itemIdsHash(window) !== cursor.capturedIdsHash) invalidCursor()
-      const end = cursor.capturedCount - cursor.capturedOffset, start = Math.max(0, end - (input.limit ?? 30))
+      const end = cursor.capturedCount - cursor.capturedOffset, start = Math.max(0, end - (input.limit ?? AGENT_CONTEXT_DEFAULT_LIMIT))
       items = window.slice(start, end)
       cursor.capturedOffset += items.length
       cursor.capturedDone = start === 0
