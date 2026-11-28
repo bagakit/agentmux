@@ -7,6 +7,7 @@ import original from '../../../vitest.config'
 
 const root = resolve(import.meta.dirname, '../../..')
 const target = 'packages/providers/src/codex/saved-history.ts'
+const physicalSource = 'packages/core/src/native-history-source.ts'
 const mutations: Record<string, [string, string]> = {
   'drop-time': ['{ startedAt: timestamp }', '{ timestamp }'],
   'drop-message-turn': [' : directTurnId ?? messageTurnId', ' : directTurnId'],
@@ -19,6 +20,12 @@ const mutations: Record<string, [string, string]> = {
   'freeze-before-complete-tail': ['let entry = await reader.readPrevious()\n      const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()',
     'const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()\n      let entry = await reader.readPrevious()']
 }
+const sourceMutations: Record<string, [string, string]> = {
+  'reopen-content-blocks': ['yield await readExactNativeBytes(file, range, offset, Math.min(64 * 1024, size - offset), signal)',
+    'yield await nativeRangeBytes(range, offset, Math.min(64 * 1024, size - offset), signal)'],
+  'skip-open-stream-path': ['const current = await file.stat(), named = await stat(range.path)',
+    'const current = await file.stat(), named = current']
+}
 export default defineConfig({ ...original, root,
   resolve: { ...original.resolve, alias: [
     { find: '@agentmux/providers/codex/saved-history', replacement: resolve(root, 'packages/providers/src/codex/saved-history.ts') },
@@ -30,8 +37,9 @@ export default defineConfig({ ...original, root,
     let code = source
     const mutation = process.env.SAVED_METADATA_MUTATION
     if (mutation) {
-      const edit = mutations[mutation]; assert.ok(edit, 'Known semantic mutation')
-      if (path === target) {
+      const physicalEdit = sourceMutations[mutation]
+      const edit = physicalEdit ?? mutations[mutation]; assert.ok(edit, 'Known semantic mutation')
+      if (path === (physicalEdit ? physicalSource : target)) {
         assert.equal(source.split(edit[0]).length, 2, 'Unique original implementation anchor')
         code = source.replace(edit[0], edit[1])
       }
@@ -43,6 +51,7 @@ export default defineConfig({ ...original, root,
   }
 }], test: { ...original.test, globalSetup: [], include: [
   'packages/core/test/codex-saved-history-metadata.test.ts',
+  'packages/core/test/native-history-source-integrity.test.ts',
   ...(process.env.SAVED_METADATA_ADJACENT === '1' ? ['packages/core/test/codex-saved-question-request.test.ts'] : [])
 ],
   passWithNoTests: false, fileParallelism: false, maxWorkers: 1 }
