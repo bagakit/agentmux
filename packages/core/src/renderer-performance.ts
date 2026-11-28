@@ -77,6 +77,8 @@ export type RendererTabSwitchCost = {
   actionResult: 'returned' | 'threw' | null
   selectedSource: 'already-selected-handler' | 'layout-effect' | 'selection-owner' | null
   inputDelayMs: number | null; selectedMs: number | null; placedMs: number | null; terminalMs: number | null
+  /** First observed visible TerminalView, which can still be waiting for content. */
+  terminalVisibleMs: number | null
   /** First observed open input gate for this selection, not input response or acknowledgement. */
   inputReadyMs: number | null
   /** A local Renderer frame observation, not compositor presentation or input acknowledgement. */

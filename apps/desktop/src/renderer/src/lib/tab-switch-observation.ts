@@ -42,6 +42,7 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
     if (placed) record.placedMs ??= elapsed()
     if (facts) {
       record.terminal = { ...facts }
+      if (facts.visible) record.terminalVisibleMs ??= elapsed()
       if (facts.visible && facts.revealed) record.terminalMs ??= elapsed()
       if (facts.visible && facts.revealed && facts.acceptsInput) record.inputReadyMs ??= elapsed()
     }
@@ -90,7 +91,7 @@ export function createTabSwitchObservation(now = () => performance.now(), wall =
       const inputDelayMs = eventAtMonoMs === null ? null : start - eventAtMonoMs
       const record: RendererTabSwitchCost = { id: ++serial, source, target: { ...target }, handlerAt: wall(), inputDelayMs,
         eventAtMonoMs, handlerStartMonoMs: start, actionEndedMs: null, actionResult: null, selectedSource: null,
-        selectedMs: null, placedMs: null, terminalMs: null, frameMs: null, inputReadyMs: null,
+        selectedMs: null, placedMs: null, terminalVisibleMs: null, terminalMs: null, frameMs: null, inputReadyMs: null,
         elapsedMs: 0, pendingStage: 'selection', state: 'pending', mode, terminal: null }
       if (records.length === 16) records.shift()
       records.push(record); active = { record, key: key(target), start }
