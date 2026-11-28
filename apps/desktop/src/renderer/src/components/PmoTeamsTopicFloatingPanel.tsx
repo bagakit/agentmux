@@ -583,7 +583,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     return panel?.matches(':popover-open') ? panel.querySelector<HTMLButtonElement>('[data-mote-topic-id="' + actionTopicId.current + '"]') ?? null : null
   }, [])
   const positionRef = useRef<(() => void) | undefined>(undefined)
-  const selectedHome = useAppStore(state => readingMote && state.mainSurface === 'workbench' &&
+  const selectedHome = useAppStore(state => visible && state.mainSurface === 'workbench' &&
     state.workbenchSpaceSelection?.tabId === target.tabId ? state.workbenchSpaceSelection : null)
   const geometryRevision = useRef(0)
   const availableSize = useRef<PmoTeamsTopicFloatingSize>({ width: 0, height: 0 })
