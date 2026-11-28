@@ -27,7 +27,7 @@ it.each([
   ['waiting', '已保存 · 等待确认', 'saved-waiting'],
   ['not-applied', '尚未送出', 'not-applied'],
   ['unknown', '发送结果待核实', 'unknown'],
-  ['terminal-confirmed', '终端输入已确认', 'terminal-confirmed'],
+  ['terminal-confirmed', '已写入终端', 'terminal-confirmed'],
   ['admitted', '输入已确认', 'admitted'],
   ['stopped', '已停止等待', 'stopped']
 ] as const)('the actual history consumer presents Core %s without guessing from captured deliveryStatus', async (status, title, kind) => {
@@ -70,5 +70,5 @@ it('keeps a native record separate from a terminal delivery receipt', async () =
   await dom.click('[aria-label="Message details"]')
   expect(dom.container.textContent).toContain('Recorded · not a delivery receipt')
   expect(dom.container.querySelector('[data-input-observation]')).toBeNull()
-  expect(dom.container.textContent).not.toContain('终端输入已确认')
+  expect(dom.container.textContent).not.toContain('已写入终端')
 })
