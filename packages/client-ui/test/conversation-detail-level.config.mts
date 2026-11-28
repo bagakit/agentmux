@@ -11,7 +11,9 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-detail-lev
     const edit: [string, string] | null = mutant === '1' && file.endsWith('/lib/conversation-detail-level.ts')
       ? ["native?.item.recordPurpose === 'system-event'", 'false']
       : mutant === 'scan-unrelated-range' && file.endsWith('/components/ConversationDetailRecord.tsx')
-        ? ['if (range && conversationRangeIntersects(reader, range))', 'if (range)'] : null
+        ? ['if (range && conversationRangeIntersects(reader, range))', 'if (range)']
+        : mutant === 'rebuild-original-index' && file.endsWith('/components/ConversationView.tsx')
+          ? [' : []), [showReading, layout.originalRecords])', ' : []))'] : null
     if (edit) {
       const [before, after] = edit
       assert.equal(source.split(before).length, 2); loaded = source.replace(before, after)

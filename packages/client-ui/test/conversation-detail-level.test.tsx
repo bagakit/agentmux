@@ -72,6 +72,41 @@ it('switches the real shared consumer without hiding turn usage, deleting loaded
   expect(reveal.getAttribute('aria-expanded')).toBe('true')
 })
 
+it.each([4, 64])('does not reindex %i unrelated originals when opening local details', async historySize => {
+  const history = Array.from({ length: historySize }, (_, index) =>
+    item(`retained-${index}`, { kind: 'assistant-message', messagePhase: 'final' }))
+  const value = frame([system, answer, ...history], [])
+  let indexReads = 0
+  const originalRecords = value.originalRecords.map(original => original.rawId.startsWith('retained-') ? {
+    ...original,
+    get records() { indexReads++; return original.records }
+  } : original)
+  const accepted = { ...value, originalRecords }
+  await draw('simple', accepted)
+  expect(indexReads).toBeGreaterThanOrEqual(historySize)
+  const answerRow = node('answer'), text = answerRow.querySelector('p')!.firstChild!
+  const range = document.createRange()
+  range.selectNodeContents(text)
+  await act(async () => { getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  const control = host.querySelector<HTMLButtonElement>('.conversation-detail-summary button')!
+  expect(control.getAttribute('aria-expanded')).toBe('false')
+  indexReads = 0
+  await act(async () => control.click())
+  expect(control.getAttribute('aria-expanded')).toBe('true')
+  expect(node('answer')).toBe(answerRow)
+  expect(getSelection()!.getRangeAt(0)).toBe(range)
+  expect(indexReads, 'Local details must not rebuild the accepted original index').toBe(0)
+
+  const next = item('next', { kind: 'assistant-message', messagePhase: 'final' })
+  const updated = frame([system, answer, ...history, next], [])
+  const nextOriginal = updated.originalRecords.find(original => original.rawId === next.id)!
+  await draw('simple', { ...updated, originalRecords: [...originalRecords, nextOriginal] })
+  expect(indexReads).toBeGreaterThanOrEqual(historySize)
+  expect(node('next').textContent).toContain('Original next')
+  expect(node('answer')).toBe(answerRow)
+  expect(getSelection()!.getRangeAt(0)).toBe(range)
+})
+
 it.each(['within a record', 'across the reader boundary'])('keeps selected raw detail %s when the preference changes', async scope => {
   const value = frame([system, peer], [])
   await draw('system', value)
