@@ -7,7 +7,7 @@ import { durableWriteFile } from './durable-write.js'
 import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
-import { defaultMeshNetworkConfiguration, parseMeshNetworkConfiguration, meshConfigurationNotApplied, type MeshNetworkConfiguration, type MeshNetworkParams,
+import { defaultMeshNetworkConfiguration, parseMeshNetworkConfiguration, meshConfigurationNotApplied, type MeshDeviceApproval, type MeshNetworkConfiguration, type MeshNetworkParams,
   type MeshNetworkSettings, type MeshOwner, type MeshSaveOperation } from './mesh-network.js'
 
 type State = { schema: 'agentmux.mesh-network.v1'; runtimeId: string; revision: string; configuration: MeshNetworkConfiguration; operationId: string | null }
@@ -26,6 +26,7 @@ export class MeshNetworkState {
     domain?: string; identity?: MeshNetworkIdentity;
     prepare?: () => Promise<void>
     validate(configuration: MeshNetworkConfiguration): void | Promise<void>
+    validateDeviceApproval?(approval: MeshDeviceApproval, saved: MeshNetworkConfiguration, proposed: MeshNetworkConfiguration): void
     adopt(state: { revision: string; configuration: MeshNetworkConfiguration }): void
   }) {
     this.file = join(options.directory, 'mesh-network.json')
@@ -84,8 +85,8 @@ export class MeshNetworkState {
     this.tail = work.then(() => {}, () => {})
     return work
   }
-  configure({ expectedRevision, operationId, configuration: supplied }: MeshNetworkParams['settings.mesh.configure'], current: () => Promise<void>): Promise<{ settings: MeshNetworkSettings; diskDurability: 'confirmed' | 'unknown' }> {
-    const input = { expectedRevision, operationId, configuration: supplied }
+  configure({ expectedRevision, operationId, configuration: supplied, deviceApproval }: MeshNetworkParams['settings.mesh.configure'], current: () => Promise<void>): Promise<{ settings: MeshNetworkSettings; diskDurability: 'confirmed' | 'unknown' }> {
+    const input = { expectedRevision, operationId, configuration: supplied, ...(deviceApproval ? { deviceApproval } : {}) }
     let configurationDispatched = false
     const work = this.tail.then(async () => {
       await current()
@@ -97,11 +98,19 @@ export class MeshNetworkState {
       }
       if (state.revision !== input.expectedRevision) failure('Mesh settings changed. Preserve your edits and read this original Core again.', 'MESH_REVISION_CHANGED')
       const configuration = parseMeshNetworkConfiguration(input.configuration)
+      const verifyApproval = deviceApproval ? () => {
+        const validate = this.options.validateDeviceApproval
+        if (!validate) failure('The original device access candidate cannot be verified on this Core.', 'MESH_DEVICE_ACCESS_CANDIDATE_CHANGED')
+        validate!(deviceApproval, state.configuration, configuration)
+      } : undefined
+      verifyApproval?.()
       await this.options.validate(configuration); await current(); await this.options.prepare?.()
       const revision = mintObjectId(), operation: Operation = { runtimeId: this.options.owner.runtimeId, input: structuredClone(input), result: { operationId: input.operationId, expectedRevision: input.expectedRevision, revision, status: 'unknown', updatedAt: Date.now() } }
       const next: State = { ...state, revision, configuration, operationId: input.operationId }
       await mkdir(join(this.options.directory, 'mesh-network-operations'), { recursive: true, mode: 0o700 })
-      await current(); configurationDispatched = true
+      await current()
+      verifyApproval?.()
+      configurationDispatched = true
       await this.write(this.operationPath(input.operationId), operation)
       try {
         await this.write(this.file, next)

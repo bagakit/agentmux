@@ -14,6 +14,12 @@ export type MeshGroupPending = { operationId: string; peerId: string; publicKey:
 
 const failure = (message: string, code: string): never => { throw new AgentMuxError(message, code) }
 
+export function assertOriginalMeshJoinInput(original: MeshNetworkParams['mesh.group.join'], input: MeshNetworkParams['mesh.group.join']): void {
+  if (original.operationId !== input.operationId || original.expectedRevision !== input.expectedRevision ||
+      !isDeepStrictEqual(original.configuration, input.configuration) || original.invitation.authorityPublicKey !== input.invitation.authorityPublicKey)
+    failure('Preserve the original local Mesh admission and its operation ID.', 'MESH_GROUP_OPERATION_MISMATCH')
+}
+
 /** One directory and indexed admission decisions, owned by the original Core writer. */
 export class MeshGroupStore {
   private db: DatabaseSync | undefined
@@ -83,11 +89,14 @@ export class MeshGroupStore {
     return row ? parseRelayMeshDirectory(JSON.parse(String(row.body)), String(row.network_id), String(row.authority_key)).networkId : undefined
   }
 
-  rememberJoin(input: MeshNetworkParams['mesh.group.join'], outcome: 'pending' | 'approved' | 'revoked') {
+  originalJoin(input: MeshNetworkParams['mesh.group.join']) {
     const saved = this.localJoin()
-    if (saved && (saved.input.operationId !== input.operationId || saved.input.expectedRevision !== input.expectedRevision || !isDeepStrictEqual(saved.input.configuration, input.configuration) ||
-        saved.input.invitation.authorityPublicKey !== input.invitation.authorityPublicKey))
-      failure('Preserve the original local Mesh admission and its operation ID.', 'MESH_GROUP_OPERATION_MISMATCH')
+    if (saved) assertOriginalMeshJoinInput(saved.input, input)
+    return saved
+  }
+
+  rememberJoin(input: MeshNetworkParams['mesh.group.join'], outcome: 'pending' | 'approved' | 'revoked') {
+    const saved = this.originalJoin(input)
     const previous = saved && JSON.stringify(saved.input), next = JSON.stringify(input)
     if (previous === next && saved?.outcome === outcome) return
     this.database().prepare(`INSERT INTO local_join VALUES (1, ?, ?)

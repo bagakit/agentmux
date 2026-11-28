@@ -20,6 +20,9 @@ export type MeshNetworkConfiguration = Pick<RelayMeshConfiguration, 'networkId' 
 }
 export type MeshPublicIdentity = { peerId: string; publicKey: string; epoch: number }
 export type MeshOwner = { runtimeId: string; ownerInstanceId: string }
+export type MeshDeviceApproval = {
+  authorityPublicKey: string; peerId: string; runtimeId: string; epoch: number; revision: number; keyFingerprint: string
+}
 export type MeshOwnerTarget = { hostId: string; expectedRuntimeId: string; expectedOwnerInstanceId?: string }
 export type MeshSelected = { target?: MeshOwnerTarget; domain?: string }
 export type MeshSaveOperation = { operationId: string; expectedRevision: string; revision: string; status: 'confirmed' | 'unknown'; updatedAt: number; cause?: { code: string; message: string } }
@@ -45,7 +48,7 @@ export const MESH_NETWORK_METHODS = { ...MESH_GROUP_METHODS, 'settings.mesh.insp
 export type MeshNetworkMethod = keyof typeof MESH_NETWORK_METHODS
 export type MeshNetworkParams = MeshGroupParams & {
   'settings.mesh.inspect': MeshSelected & { operationId?: string; observationOnly?: true }
-  'settings.mesh.configure': MeshSelected & { expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration }
+  'settings.mesh.configure': MeshSelected & { expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration; deviceApproval?: MeshDeviceApproval }
   'mesh.networks': { target?: MeshOwnerTarget }
   'mesh.inspect': MeshSelected & { peerId?: string; deviceAccess?: true }
   'mesh.link': MeshSelected & { offer: ConnectionOffer; ingress?: ConnectionOffer['relay'] }
@@ -114,7 +117,7 @@ export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfig
 export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, value: unknown): MeshNetworkParams[M] {
   const groupFields = ['target', 'domain', 'operationId', 'peerId', 'expectedRevision', 'configuration', 'invitation', 'validUntil', 'networkId', 'runtimeId', 'serverId', 'daemonPublicKeyB64']
   const p = rpcRecord(value, isMeshGroupMethod(method) ? groupFields : ['target', ...(method === 'mesh.networks' ? [] : ['domain']),
-    ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : method === 'mesh.inspect' ? ['peerId', 'deviceAccess'] : [])])
+    ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration', 'deviceApproval'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : method === 'mesh.inspect' ? ['peerId', 'deviceAccess'] : [])])
   let target: MeshOwnerTarget | undefined
   if (p.target !== undefined) {
     const route = rpcRecord(p.target, ['hostId', 'expectedRuntimeId', 'expectedOwnerInstanceId'])
@@ -127,7 +130,8 @@ export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, v
   if (method === 'settings.mesh.configure') {
     const configuration = parseMeshNetworkConfiguration(p.configuration)
     if (domain !== undefined && configuration.networkId !== domain) invalid()
-    return { ...selected, expectedRevision: rpcString(p.expectedRevision, 'Original Mesh revision'), operationId: rpcString(p.operationId, 'Original Mesh save'), configuration } as MeshNetworkParams[M]
+    const deviceApproval = p.deviceApproval === undefined ? undefined : parseMeshDeviceApproval(p.deviceApproval)
+    return { ...selected, expectedRevision: rpcString(p.expectedRevision, 'Original Mesh revision'), operationId: rpcString(p.operationId, 'Original Mesh save'), configuration, ...(deviceApproval ? { deviceApproval } : {}) } as MeshNetworkParams[M]
   }
   if (method === 'settings.mesh.inspect') {
     if (p.observationOnly !== undefined && p.observationOnly !== true) invalid()
@@ -141,6 +145,15 @@ export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, v
     return { ...selected, ...(peerId ? { peerId } : {}), ...(p.deviceAccess ? { deviceAccess: true } : {}) } as MeshNetworkParams[M]
   }
   return selected as MeshNetworkParams[M]
+}
+export function parseMeshDeviceApproval(value: unknown): MeshDeviceApproval {
+  const p = rpcRecord(value, ['authorityPublicKey', 'peerId', 'runtimeId', 'epoch', 'revision', 'keyFingerprint'])
+  const authorityPublicKey = rpcString(p.authorityPublicKey, 'Original Mesh authority key')
+  const peerId = rpcString(p.peerId, 'Original Mesh peer'), keyFingerprint = rpcString(p.keyFingerprint, 'Original device key fingerprint')
+  relayMeshPeerId(authorityPublicKey)
+  if (!/^[0-9a-f]{64}$/u.test(peerId) || !/^sha256:[0-9a-f]{64}$/u.test(keyFingerprint)) invalid()
+  return { authorityPublicKey, peerId, keyFingerprint, runtimeId: rpcString(p.runtimeId, 'Original device Runtime'),
+    epoch: count(p.epoch, 1), revision: count(p.revision, 1) }
 }
 function settings(value: unknown, expectedDomain?: string): MeshNetworkSettings {
   const p = rpcRecord(value, ['owner', 'domain', 'identity', 'revision', 'configuration', 'operation'])

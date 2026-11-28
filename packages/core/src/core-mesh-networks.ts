@@ -250,7 +250,8 @@ export class CoreMeshNetworks implements MeshNetworkPort {
         return parseMeshNetworkResult(method, this.list(), input)
       }
       const { domain } = input as MeshSelected
-      const adding = method === 'settings.mesh.configure' || method === 'mesh.group.create' || method === 'mesh.group.join'
+      const adding = method === 'settings.mesh.configure' && !('deviceApproval' in input && input.deviceApproval) ||
+        method === 'mesh.group.create' || method === 'mesh.group.join'
       gateway = domain === undefined ? this.original : await this.select(domain, adding)
       await gateway.ready()
       if (adding && 'configuration' in input) release = await this.claim(input.configuration.networkId, gateway)
