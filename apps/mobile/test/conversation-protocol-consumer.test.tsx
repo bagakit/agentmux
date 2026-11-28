@@ -871,7 +871,7 @@ it('authenticated Mobile preserves detached reading when layout restoration land
   await act(async () => resized.callback([], {} as ResizeObserver))
   expect(feed.scrollTop).toBe(220); expect(original.getBoundingClientRect().top).toBe(offset)
   await scroll(220)
-  expect(view.element.querySelector('.mobile-reading-latest'), 'Restoration cannot silently resume following').not.toBeNull()
+  expect(view.element.querySelector('.mobile-reading-latest'), 'The loaded tail is already in view').toBeNull()
   height = 1100
   const later: AgentTimelineItem = { id: 'later-tail', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
     status: 'complete', title: 'Later original reply', content: 'A later original reply must not pull the reader away.',
@@ -907,11 +907,16 @@ it('keeps detached Mobile reading when the browser clamps a shorter viewport bef
   height = 600
   await scroll(400)
   expect(feed.scrollTop).toBe(200)
-  expect(view.element.querySelector('.mobile-reading-latest'), 'A native clamp retains the reading intent').not.toBeNull()
+  expect(view.element.querySelector('.mobile-reading-latest'), 'The clamped tail is already in view').toBeNull()
 
   height = 1100
-  await scroll(700)
-  expect(view.element.querySelector('.mobile-reading-latest'), 'The reader can still return to the latest').toBeNull()
+  await scroll(200)
+  expect(feed.scrollTop).toBe(200)
+  const latest = view.element.querySelector<HTMLButtonElement>('.mobile-reading-latest')!
+  expect(latest, 'The reader can return to the latest when there is content beyond the viewport').not.toBeNull()
+  await click(latest)
+  expect(feed.scrollTop).toBe(700)
+  expect(view.element.querySelector('.mobile-reading-latest')).toBeNull()
 })
 
 it('authenticated Mobile admits new neighbors around a selected captured version and holds only its replacement body', async () => {
