@@ -47,7 +47,7 @@ A 的三种触发共用选区这一个数据源，所以它们同时失效时，
 
 **不做的事**：不重新打开选区服务，也不拦截 DECSET。鼠标上报是 TUI 自己请求的，抢回来会让 TUI 的点击失灵；正确做法是承认选区不可用，并提供不经过选区的复制路。
 
-**守卫**：[terminal-selection-mode.test.ts](../../apps/desktop/test/terminal-selection-mode.test.ts)（逐模式的抑制判定与提示文案）、[terminal-buffer-copy-wiring.test.ts](../../apps/desktop/test/terminal-buffer-copy-wiring.test.ts)（AST 检查菜单项 → 函数 → 缓冲区 → 剪贴板的整条接线）。
+**守卫**：[terminal-selection-mode.test.ts](../../apps/desktop/test/terminal-selection-mode.test.ts)（逐模式的抑制判定与提示文案）、[TerminalView 消费测试](../../apps/desktop/test/terminal-webgl-visibility.test.tsx)（打开真实菜单，核对活动／保留缓冲区、空结果、失败与原 Run 输入）。
 
 ### 1.3 空文本会擦掉剪贴板
 
