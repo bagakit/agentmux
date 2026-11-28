@@ -48,19 +48,21 @@ export function registerConversationReadIpc(ports: Ports) {
       void reads.read(event.sender, token, async signal => {
         const client = await connect(source, input, signal)
         try {
+          signal.throwIfAborted()
           await new Promise<void>((ended, failed) => {
             const abort = () => failed(signal.reason)
             signal.addEventListener('abort', abort, { once: true })
             void client.subscribe('agent.conversation.watch', input, { signal,
-              onInitial: value => { opened = true; resolve(value) },
+              onInitial: value => { if (!signal.aborted) { opened = true; resolve(value) } },
               onEvent: value => {
-                if (!event.sender.isDestroyed() && value.type === 'snapshot') event.sender.send(CONVERSATION_READ_EVENT, { token, observation: value.data })
+                if (!signal.aborted && !event.sender.isDestroyed() && value.type === 'snapshot') event.sender.send(CONVERSATION_READ_EVENT, { token, observation: value.data })
               },
               onEnd: error => {
                 signal.removeEventListener('abort', abort)
+                if (signal.aborted) return
                 if (!opened) reject(error ?? new Error('The original conversation observation ended before opening.'))
-                if (!event.sender.isDestroyed()) event.sender.send(CONVERSATION_READ_EVENT, { token, ended: true, ...(error ? { message: error.message } : {}) })
                 ended()
+                if (!event.sender.isDestroyed()) event.sender.send(CONVERSATION_READ_EVENT, { token, ended: true, ...(error ? { message: error.message } : {}) })
               }
             }).catch(error => { signal.removeEventListener('abort', abort); failed(error) })
           })
