@@ -178,6 +178,12 @@
   overflow-wrap: anywhere;
 }
 .conversation-channel-mark { display: inline-flex; flex: none; }
+.conversation-attribution-mark {
+  display: grid; place-items: center; inline-size: 26px; block-size: 26px;
+  color: var(--text-3); border: 1px dashed var(--line); border-radius: 50%;
+}
+.conversation-attribution-mark[data-declared] { border: 0; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); }
+.conversation-attribution-label { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--text-3); font-size: var(--fs-micro); }
 .log-turn .conversation-person .log-turn__who { flex: 0 1 auto; min-width: 0; color: inherit; font-size: var(--fs-meta); font-weight: 560; line-height: 1.35; }
 button.conversation-person { cursor: pointer; }
 button.conversation-person:is(:hover, [aria-expanded='true']) { color: var(--text); background: var(--wash-2); }
@@ -220,7 +226,7 @@ button.conversation-person:focus-visible, .conversation-person-profile button:fo
 }
 .log-turn__event-label, .log-turn__event-time, .log-turn__event-actions { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .log-turn__event-label { gap: var(--sp-2); }
-.log-turn__event-actions { gap: 0; }
+.log-turn__event-actions { gap: 0; margin-inline-start: auto; }
 .log-turn__event-icon { display: inline-flex; flex: none; color: var(--text-3); }
 .log-turn:is([data-conversation-event-kind='heartbeat'], [data-conversation-event-kind='calendar']) { --event-ink: var(--blue); }
 .log-turn[data-conversation-event-kind='automation'] { --event-ink: var(--amber); }

@@ -364,6 +364,8 @@ export function ConversationMessage({
   const isDeclaredSender = prefix !== null && prefix.sourceLabel.length > 0 && recordedSpeaker?.role === 'unknown' && !declaredChannelSender
   const agentReference = conversationAgentReference(recordedSpeaker, prefix)
   const recordedUnknown = recordedIdentity && recordedSpeaker?.role === 'unknown'
+  const declaredDirect = unverifiedEnvelope && envelopeDetails?.declaredAgentSessionId != null
+  const missingAuthor = recordedUnknown && !isDeclaredSender && !declaredChannelSender
   const described = speaker?.role === 'external' ? describeSpeaker?.(speaker)
     : agentReference && !recordedUnknown && !unverifiedEnvelope ? describeSpeaker?.(agentReference.speaker, undefined, agentReference.declared ? 'declared' : undefined) : undefined
   const channelRoomLabel = described?.channelConversationLabel
@@ -518,7 +520,11 @@ export function ConversationMessage({
     <SemanticIcon name={copyState === 'copied' ? 'action.confirm' : 'action.copy'} size={13} />
   </button> : null
   const eventActions = Boolean(triggerCard && (messageActions || copyAction))
-  const avatar = embeddedContent || nativeCollaboration ? null : channelApplication ? <ChannelProfileAvatar key={described?.channelProfile?.checkedAt} url={described?.channelProfile?.profile?.avatarUrl}>
+  const avatar = embeddedContent || nativeCollaboration ? null : declaredDirect || missingAuthor
+    ? <span className="conversation-attribution-mark" data-declared={declaredDirect || undefined}>
+      <SemanticIcon name={declaredDirect ? 'conversation.incoming' : 'object.user'} size={15} aria-hidden="true" />
+    </span>
+    : channelApplication ? <ChannelProfileAvatar key={described?.channelProfile?.checkedAt} url={described?.channelProfile?.profile?.avatarUrl}>
       <span className="conversation-channel-avatar">{Array.from(displayName)[0]?.toUpperCase()}</span>
     </ChannelProfileAvatar>
       : avatarSpeaker ? described?.avatar ?? platform.renderMessageAvatar({ speaker: avatarSpeaker, name: recordedUnknown || unverifiedEnvelope ? displayName : agentReference ? senderName : isDeclaredSender ? prefix.sourceLabel : displayName, project: described?.project, providerId: displayProvider }) : platform.renderIcon('neutral', 12)
@@ -526,6 +532,10 @@ export function ConversationMessage({
     avatar,
     badges: <>
       {messageBadge}
+      {declaredDirect ? <span className="conversation-attribution-label">直发声明</span> : null}
+      {bodyFirst && missingAuthor && !unverifiedEnvelope ? <span className="conversation-attribution-label">
+        <SemanticIcon name="object.user" size={13} aria-hidden="true" />作者未记录
+      </span> : null}
       {channelApplication && !embeddedContent ? <span className="conversation-channel-origin">
         {platform.renderChannelMark?.(channelApplication) ?? <span className="conversation-channel-mark" role="img" aria-label={channelApplication.domain} title={channelApplication.domain}>
           <SemanticIcon name="object.connection" size={13} aria-hidden="true" />
