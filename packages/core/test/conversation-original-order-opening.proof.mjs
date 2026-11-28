@@ -1443,7 +1443,181 @@ async function proveFrozenPrefixes() {
   console.log(JSON.stringify({ proof: 'frozen-prefix', native: true, retired: true, plainAndOutline: true }))
 }
 
+async function proveMixedWindowBoundaries(processDetails) {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    await writeNative(root, [['P', now + 300], ['Q', now + 5], ['N', now + 50]])
+    await capture(store, 'F1', 1)
+    db.exec('BEGIN IMMEDIATE')
+    for (let i = 2; i <= 1201; i++) commitCapturedMutation(db, reply('F' + i, i))
+    db.exec('COMMIT')
+    await capture(store, 'A', now + 100)
+    await capture(store, 'B', now)
+    await journalEntry(store, 'J', 0, now + 60)
+    await capture(store, 'H', now + 200)
+    prepare(db)
+
+    const options = { ...reference, limit: 100, maxBytes: 4 * 1024 * 1024, inputProjection: 'committed', processDetails }
+    const expected = ['H', 'J', 'N', 'Q', 'P', 'B', 'A',
+      ...Array.from({ length: 1201 }, (_, index) => 'F' + (1201 - index)).filter(id => id !== 'F1050')]
+    const extent = frame => {
+      const records = ids(frame)
+      const first = expected.indexOf(records[0])
+      assert(first >= 0)
+      assert.deepEqual(records, expected.slice(first, first + records.length), 'The bounded frame cannot conceal an interior original')
+      return { first, last: first + records.length - 1 }
+    }
+    let page = await settledOrder(client, options)
+    const frozen = lastSource(page)
+    await store.applyTimelineMutation({ ...reply('F1050', 1050, 'newer F1050'), type: 'upsert' })
+    let next = extent(page), retired = false
+    const readNative = client.providers.get('claude').readSessionHistoryPage.bind(client.providers.get('claude'))
+    let nativeReads = 0
+    client.providers.get('claude').readSessionHistoryPage = async (...args) => {
+      nativeReads++
+      return readNative(...args)
+    }
+    while (next.last < expected.length - 1) {
+      assert(page.window.navigation.older)
+      page = await settledOrder(client, { ...options, cursor: page.window.navigation.older })
+      retired ||= page.coverage.some(source => source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE'))
+      const following = extent(page)
+      assert(following.last > next.last, 'Older must make progress toward the original beginning')
+      assert.deepEqual(lastSource(page), frozen)
+      next = following
+    }
+    assert(retired, 'The retired original advances its own position and still reports its body gap')
+    assert.equal(nativeReads, 0, 'Older cannot re-read a native head that was already at EOF')
+    assert(!page.window.navigation.older, 'At the original beginning, a newer original cannot become an Older target')
+    while (next.first > 0) {
+      assert(page.window.navigation.newer)
+      page = await settledOrder(client, { ...options, cursor: page.window.navigation.newer })
+      const following = extent(page)
+      assert(following.first < next.first, 'Newer must restore an adjacent original')
+      assert.deepEqual(lastSource(page), frozen)
+      next = following
+    }
+    assert.equal(page.window.navigation.newer, null)
+  }, true)
+}
+
+async function proveLateWindowBoundary(source, side, unreadTail = false) {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    const late = now + (side === 'newer' ? 10000 : -10000)
+    const original = Array.from({ length: 1400 }, (_, index) => ['F' + (index + 1), now + index + 1])
+    const provider = client.providers.get('claude')
+    const release = Promise.withResolvers()
+    let entered = false, tailBlocked = unreadTail, recoveredTail = false
+    if (source === 'native') {
+      await writeNative(root, [...(unreadTail ? [['T', now - 10001]] : []), ['X', late]])
+      await capture(store, ...original[0])
+      db.exec('BEGIN IMMEDIATE')
+      for (const entry of original.slice(1)) commitCapturedMutation(db, reply(...entry))
+      db.exec('COMMIT')
+      const read = provider.readSessionHistoryPage.bind(provider)
+      provider.readSessionHistoryPage = async input => {
+        entered = true
+        await release.promise
+        if (tailBlocked && input.cursor) throw Error('The original native tail is temporarily unavailable')
+        const page = await read(unreadTail ? { ...input, limit: 1 } : input)
+        if (input.cursor && page.items.some(item => item.id === 'T')) recoveredTail = true
+        return page
+      }
+    } else {
+      await writeNative(root, original)
+      await capture(store, 'X', late)
+      const read = store[readCapturedHistoryOpening].bind(store)
+      store[readCapturedHistoryOpening] = async (...args) => {
+        entered = true
+        await release.promise
+        return read(...args)
+      }
+    }
+    prepare(db)
+
+    const options = { ...reference, limit: 100, maxBytes: 4 * 1024 * 1024, inputProjection: 'committed' }
+    const read = cursor => complete(client, { ...options, cursor })
+    const move = side === 'newer' ? 'older' : 'newer'
+    const has = (page, id = 'X') => ids(page).includes(id)
+    let page
+    try {
+      page = await read()
+      for (let step = 0; step < 5; step++) {
+        assert(page.window.navigation.older)
+        page = await read(page.window.navigation.older)
+      }
+      const opening = page.coverage.flatMap(entry => entry.gaps).find(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING')
+      assert(entered && opening?.continuation)
+      release.resolve()
+      page = await read(opening.continuation)
+      assert(has(page), 'The late original must actually have been presented before eviction')
+      if (move === 'newer') {
+        for (let step = 0; step < 15 && page.window.navigation.older; step++) page = await read(page.window.navigation.older)
+      }
+      for (let step = 0; step < 15 && has(page); step++) {
+        const next = page.window.navigation.available?.[move] ?? page.window.navigation[move]
+        assert(next)
+        page = await read(next)
+      }
+      assert(!has(page) && ids(page).length === 1200, 'The original must leave a full accepted window')
+      assert(page.window.navigation[side], 'Return must follow actual eviction, even if that source originally opened late')
+      if (unreadTail) {
+        assert(!recoveredTail)
+        tailBlocked = false
+        assert(page.window.navigation.older)
+        const continued = await read(page.window.navigation.older)
+        assert(recoveredTail && has(continued, 'T'), 'Retaining a newer return must not discard an unvisited original Older tail')
+        assert(!has(continued), 'The original Older tail cannot silently restore the displaced Newer head')
+        page = continued
+      }
+      for (let step = 0; step < 15 && !has(page); step++) {
+        assert(page.window.navigation[side])
+        page = await read(page.window.navigation[side])
+      }
+      assert(has(page))
+      assert.equal(ids(page)[side === 'newer' ? 0 : ids(page).length - 1], 'X')
+    } finally { release.resolve() }
+  }, true)
+}
+
+async function proveOnlyAdjacentSourceIsRead() {
+  await withIsolatedStore(async ({ client, store, db, root }) => {
+    const now = fixtureEpoch(1)
+    await writeNative(root, [['X', now - 1]])
+    await capture(store, 'F1', now + 1)
+    db.exec('BEGIN IMMEDIATE')
+    for (let i = 2; i <= 1210; i++) commitCapturedMutation(db, reply('F' + i, now + i))
+    db.exec('COMMIT')
+    prepare(db)
+    const options = { ...reference, limit: 100, maxBytes: 4 * 1024 * 1024, inputProjection: 'committed' }
+    let page = await settledOrder(client, options)
+    for (let step = 0; step < 14 && page.window.navigation.older; step++)
+      page = await settledOrder(client, { ...options, cursor: page.window.navigation.older })
+    assert(ids(page).includes('X') && !ids(page).includes('F1210'))
+    assert(page.window.navigation.newer)
+    const provider = client.providers.get('claude'), read = provider.readSessionHistoryPage.bind(provider)
+    let nativeReads = 0
+    provider.readSessionHistoryPage = async (...args) => { nativeReads++; return read(...args) }
+    page = await settledOrder(client, { ...options, cursor: page.window.navigation.newer })
+    assert(ids(page).includes('F1210'))
+    assert.equal(nativeReads, 0, 'A source already at the head cannot participate in another source’s Newer read')
+  }, true)
+}
+
+async function proveDirectionalNavigation() {
+  for (const details of [undefined, 'outline']) await proveMixedWindowBoundaries(details)
+  await proveOnlyAdjacentSourceIsRead()
+  await proveLateWindowBoundary('native', 'newer')
+  await proveLateWindowBoundary('captured', 'newer')
+  await proveLateWindowBoundary('native', 'older')
+  await proveLateWindowBoundary('native', 'newer', true)
+  console.log(JSON.stringify({ proof: 'navigation-holes', mixedFrames: ['plain', 'outline'], lateSources: ['native', 'captured'],
+    recoveredEdges: ['older', 'newer'], unvisitedTail: true }))
+}
+
 const scenarios = new Map([
+  ['navigation-holes', proveDirectionalNavigation],
   ['frozen-prefix', proveFrozenPrefixes],
   ['restored-prefix', restoredCapturedPrefix],
   ['unread-revision', async () => {
