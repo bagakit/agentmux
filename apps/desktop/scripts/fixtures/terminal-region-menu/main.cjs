@@ -164,6 +164,13 @@ app.whenReady().then(async()=>{
       const { cursor: afterCursor, ...afterSurface }=await evaluate('terminalMenu.facts().terminal')
       assert.deepEqual(afterSurface,beforeSurface,'Body disclosure and normal output preserve the original terminal and geometry')
       await agentActions(width === 640 ? 'pointer' : 'keyboard', width === 640 ? 'click' : 'left', `${width}-${appearance}-agent-actions`)
+      // Output can paint without a React commit. A real selection transition
+      // also refreshes the mounted context source under modal isolation.
+      await evaluate('terminalMenu.select()')
+      await waitFor(`terminalMenu.facts().selected.startsWith('Fresh output')`)
+      await painted()
+      assert.equal(await evaluate(`${menu}===originalTerminalPopup && Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),
+        true,'Selection changes keep the original context tools after modal isolation')
       await close();await evaluate(`${region}.querySelector('.agent-region-header__more').focus()`);await key('ArrowDown','ArrowDown',40);await opened('more')
       assert.equal(await evaluate(`Boolean(${menu}.querySelector('[data-terminal-menu-tools]'))`),false,'More has no residual terminal source')
       await frame(`${width}-${appearance}-more`);await close()

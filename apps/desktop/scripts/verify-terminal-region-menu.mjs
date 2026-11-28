@@ -88,7 +88,7 @@ try {
   assert.equal(red.outcome.exitCode, 1); assert.equal(red.rendered.failure.name, 'AssertionError')
   assert.match(red.rendered.failure.message, splitOnly
     ? /Terminal-body Split opens one new Region: The original Source split is unavailable here/
-    : /Normal output keeps the original context tools|The actual source contributes its original terminal tools/)
+    : /Normal output keeps the original context tools|The actual source contributes its original terminal tools|Selection changes keep the original context tools/)
   if (!splitOnly) {
     const scrollRed = await renderer('return-scroll-red', 'return-scroll')
     assert.equal(scrollRed.outcome.exitCode, 1); assert.equal(scrollRed.rendered.failure.name, 'AssertionError')
