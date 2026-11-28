@@ -55,7 +55,8 @@
     "attention-question-draft": "apps/desktop/test/attention-request-panel.test.tsx",
     "attention-question-draft-storage": "apps/desktop/test/workbench-user-state.test.ts",
     "conversation-find-history": "apps/desktop/scripts/verify-conversation-find-history.mjs",
-    "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs"
+    "message-tool-workspace": "apps/desktop/scripts/verify-message-tool-workspace.mjs",
+    "retained-session-notification-cost": "apps/desktop/test/retained-consumer-notifications.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -82,7 +83,8 @@
       "native-mesh-space-directory",
       "conversation-side-reference",
       "attention-question-draft-storage",
-      "conversation-find-history"
+      "conversation-find-history",
+      "retained-session-notification-cost"
     ],
     "fluency": [
       "normal-install-quit",
@@ -135,5 +137,5 @@
       "timeline-return-cost"
     ]
   },
-  "revision": "534d2ef0f781365b30ad01d194532580331efd76b6512aa201fbd413bcb505d0"
+  "revision": "3dff6ad117913897a4364aa79a24ed917e385cf2335af0333db0adfd76d14619"
 }
