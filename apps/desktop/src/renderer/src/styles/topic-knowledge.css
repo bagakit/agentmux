@@ -119,6 +119,14 @@
 .topic-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .topic-dialog__row { display: flex; gap: 12px; }
 .topic-dialog__row label { flex: 1; min-width: 0; }
+.topic-knowledge-editor footer { flex-wrap: wrap; }
+@media (max-height: 720px) {
+  .topic-knowledge-editor form { gap: 6px; }
+  .topic-knowledge-editor label:not(.confirmation-dialog__field),
+  .topic-knowledge-editor .topic-knowledge-sources,
+  .topic-knowledge-editor footer { margin-top: 0; }
+  .topic-knowledge-editor textarea { height: clamp(68px, 14vh, 120px); min-height: 68px; }
+}
 
 .topic-knowledge-search input:focus-visible { outline: none; }
 @media (forced-colors: active) { .topic-knowledge-search:focus-within { outline: 1px solid Highlight; outline-offset: -1px; } }
