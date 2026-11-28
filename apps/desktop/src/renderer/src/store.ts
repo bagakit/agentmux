@@ -238,6 +238,7 @@ import { executorsForHost, hostExecutorInventoryMatches } from './lib/executors'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import { lifecycleFeedbackOwnerKey, resumeFeedbackConfirmed, type AgentLifecycleFailure, type AgentLifecycleFeedbackOwner } from './lib/agent-lifecycle-feedback'
 import { compactNotificationIdentity, ownedNotificationIdentity, normalizeNotificationReadReceipts } from './lib/notification-read-identity'
+import { endpointProjection, sameEndpointCause, RUNTIME_ENDPOINT_INBOX } from './lib/runtime-endpoint-notice'
 import { notificationDeliveryNotice } from './lib/notification-delivery-notice'
 import { persist } from 'zustand/middleware'
 import { learningReviewKey, restoredLearningReviewDrafts, type AgentLearningReviewDraft } from './lib/agent-learning-review-draft'
@@ -322,7 +323,7 @@ import {
   scratchTopicIdFromWorkspacePath,
   workspaceOwnsSessionPath
 } from '@agentmux/host/mote-model'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isFolderWorkspace, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget, type WorkspaceFolderCheck } from '../../shared/contracts'
+import { RUNTIME_CONNECTION_STEP, CONNECTION_OBSERVATION_SOURCE_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, isFolderWorkspace, isScratchWorkspaceId, matchesWorkspaceSshFileTarget, ORIGINAL_FILE_HOST_CHANGED, type WorkspaceSshFileTarget, type WorkspaceFolderCheck } from '../../shared/contracts'
 import { applyWorkspacePathRebind } from './lib/workspace-path-recovery'
 import { bookmarkFileNameFromTitle, bookmarkKindForPath, emitWebloc, parseBookmarkUrl } from '../../shared/bookmark-file'
 import { reconcileNotesStorageResources, reconcileNotesLauncherDrafts, reobserveNotesStorageResources } from './lib/notes-storage-reconciliation'
@@ -4006,7 +4007,7 @@ type SessionMembershipEventBuffer = {
   // volume or historical Run generations. Timeline mutations need their canonical reader.
   retainedFacts: Map<string, BufferedSessionEvent>
   timelineGaps: SessionTimelineGaps
-  endpointWarnings: Map<string, { hostId: string; warning: RuntimeEndpointWarning | null; restored: boolean; observationStep?: string }>
+  endpointWarnings: Map<string, { hostId: string; warning: RuntimeEndpointWarning | null; restored: boolean; observationStep?: string; settledStep?: string }>
   overflowed: boolean
   sequence: number
 }
@@ -4056,23 +4057,35 @@ function sessionEventAgentId(event: RuntimeEvent): string | null {
   return 'agentSessionId' in core ? core.agentSessionId ?? null : null
 }
 
+function resolvedObservationSource(warning: RuntimeEndpointWarning | null | undefined,
+  steps: NonNullable<RuntimeEvent['endpointObservation']>['resolvedSteps']) {
+  return warning === null && steps?.[0] === CONNECTION_OBSERVATION_SOURCE_STEP ? CONNECTION_OBSERVATION_SOURCE_STEP : undefined
+}
+
+// Retain one latest projection per endpoint. A return to an older cause cannot revive its read from disk.
+function retainEndpoint(entry: SessionMembershipEventBuffer, hostId: string, warning: RuntimeEndpointWarning | null,
+  observationStep = warning?.scope === 'observation' ? warning.step : undefined, restored = false): void {
+  const key = JSON.stringify([hostId, observationStep ?? null])
+  const prior = entry.endpointWarnings.get(key)
+  if (prior?.warning === warning && prior.restored === restored) return
+  const settledStep = prior?.settledStep ?? (warning === null ? observationStep ?? RUNTIME_CONNECTION_STEP :
+    prior?.warning && !sameEndpointCause(prior.warning, warning) ? prior.warning.step : undefined)
+  entry.endpointWarnings.set(key, { hostId, warning, restored,
+    ...(observationStep !== undefined ? { observationStep } : {}), ...(settledStep !== undefined ? { settledStep } : {}) })
+}
+
 function enqueueSessionMembershipEvent(
   entry: SessionMembershipEventBuffer,
   event: RuntimeEvent,
   pendingLaunchAgentSessionId: string | null = null
 ): void {
-  if (event.endpointWarning !== undefined) entry.endpointWarnings.set(JSON.stringify([event.hostId,
-    event.endpointWarning?.scope === 'observation' ? event.endpointWarning.step : null]), {
-    hostId: event.hostId, warning: event.endpointWarning, restored: event.event.type === 'connection-state' && event.event.state === 'restored'
-  })
+  if (event.endpointWarning !== undefined) retainEndpoint(entry, event.hostId, event.endpointWarning, undefined,
+    event.event.type === 'connection-state' && event.event.state === 'restored')
   if (event.endpointObservation) {
-    const observation = event.endpointObservation
-    entry.endpointWarnings.set(JSON.stringify([event.hostId, observation.step]), {
-      hostId: event.hostId, warning: observation.warning, observationStep: observation.step, restored: false
-    })
-    if (observation.resolvedSteps?.[0] === CONNECTION_OBSERVATION_SOURCE_STEP) entry.endpointWarnings.set(JSON.stringify([event.hostId, CONNECTION_OBSERVATION_SOURCE_STEP]), {
-      hostId: event.hostId, warning: null, observationStep: CONNECTION_OBSERVATION_SOURCE_STEP, restored: false
-    })
+    const { step, warning, resolvedSteps } = event.endpointObservation
+    retainEndpoint(entry, event.hostId, warning, step)
+    const source = resolvedObservationSource(warning, resolvedSteps)
+    if (source) retainEndpoint(entry, event.hostId, null, source)
   }
   const diagnostic = event.event.type === 'agent-error' ? runtimeDiagnosticNotice(useAppStore.getState(), event) : null
   entry.events.push({ event, pendingLaunchAgentSessionId, sequence: ++entry.sequence,
@@ -4133,13 +4146,25 @@ function delayObservationRetry(entry: { cancelDelay: (() => void) | null }, mill
   })
 }
 
+type EndpointProjection = Pick<AppState, 'runtimeEndpointWarnings' | 'noticeReadReceipts'>
+
+function observeEndpoint(state: EndpointProjection, hostId: string, warning: RuntimeEndpointWarning | null | undefined,
+  step?: string, resolvedSteps?: NonNullable<RuntimeEvent['endpointObservation']>['resolvedSteps']): EndpointProjection {
+  const next = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, hostId, warning, step, resolvedSteps)
+  // The exact success can arrive before the warning list, including after hydration.
+  const confirmed = warning === null ? [{ hostId, step: step ?? RUNTIME_CONNECTION_STEP }] : []
+  const source = resolvedObservationSource(warning, resolvedSteps)
+  if (source) confirmed.push({ hostId, step: source })
+  return endpointProjection(state, next, confirmed)
+}
+
 function runtimeEndpointWarningsAfterObservation(
   warnings: RuntimeEndpointWarning[] | undefined, hostId: string, warning: RuntimeEndpointWarning | null | undefined,
   observationStep?: string, resolvedSteps?: NonNullable<RuntimeEvent['endpointObservation']>['resolvedSteps']
 ): RuntimeEndpointWarning[] | undefined {
   if (warning === undefined) return warnings
   const step = observationStep ?? (warning?.scope === 'observation' ? warning.step : undefined)
-  const resolvedSource = resolvedSteps?.[0] === CONNECTION_OBSERVATION_SOURCE_STEP ? CONNECTION_OBSERVATION_SOURCE_STEP : undefined
+  const resolvedSource = resolvedObservationSource(warning, resolvedSteps)
   const retained = (warnings ?? []).filter(previous => previous.hostId !== hostId || (step !== undefined
     ? previous.scope !== 'observation' || previous.step !== step && previous.step !== resolvedSource : previous.scope === 'observation'))
   // An unobserved collection and a confirmed empty collection are distinct to the notice reader.
@@ -4257,6 +4282,14 @@ function runtimeEndpointWarningsAfterMetadataRead(warnings: RuntimeEndpointWarni
     (hostId !== undefined && warning.hostId !== hostId)), ...observed]
 }
 
+function metadataEndpointProjection(state: EndpointProjection, step: string, warnings: RuntimeEndpointWarning[],
+  successful: Iterable<string>, hostId?: string): EndpointProjection {
+  const confirmed = new Set(successful), failed = new Set(warnings.map(issue => issue.hostId))
+  for (const id of failed) confirmed.delete(id)
+  return endpointProjection(state, runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings, step, warnings, hostId),
+    [...confirmed].map(id => ({ hostId: id, step })), id => failed.has(id) || confirmed.has(id))
+}
+
 /** Optional history metadata settles only its original notice; it cannot hold live membership. */
 async function readStartupHistorySources(entry: SessionMembershipResync): Promise<void> {
   const { hostId } = entry
@@ -4270,8 +4303,8 @@ async function readStartupHistorySources(entry: SessionMembershipResync): Promis
       warnings: result.warnings.filter(warning => warning.hostId === hostId) }
     entry.historyObservation = { ...observed, token }
     useAppStore.setState(state => {
-      const warnings = { runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
-        state.runtimeEndpointWarnings, 'Reading retained History sources', observed.warnings, hostId) }
+      const warnings = metadataEndpointProjection(state, 'Reading retained History sources', observed.warnings,
+        hostId === undefined ? observed.sources.map(source => source.hostId) : [hostId], hostId)
       const notice = entry.startupNotice, source = notice?.startupSessionSnapshot
       if (!source || state.errorNoticeContext !== notice) return warnings
       const references = persistedSessionSurfaceIds(projectPersistedWorkbench(state))
@@ -4320,7 +4353,8 @@ function settleStartupProviderCatalog({ catalog, catalogsByHost, warnings }: Pro
   startupProviderReceiptRevision++
   useAppStore.setState(state => {
     const notice = state.errorNoticeContext, producer = notice?.startupProviderCatalog
-    const observed = { providerCatalog: catalog, providerCatalogsByHost: catalogsByHost, runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(state.runtimeEndpointWarnings, PROVIDER_CATALOG_STEP, warnings) }
+    const observed = { providerCatalog: catalog, providerCatalogsByHost: catalogsByHost,
+      ...metadataEndpointProjection(state, PROVIDER_CATALOG_STEP, warnings, Object.keys(catalogsByHost ?? {})) }
     if (!notice || !producer) return observed
     const original = notice.startupSessionSnapshot?.remainingMessage ?? state.error
     // This exact producer is recorded at initialization. Never use text matching
@@ -4663,8 +4697,8 @@ function refreshSessionNames(hostId: string | undefined, generation: number, res
           const warning = result.sessionNameMetadataWarning
           // The existing connection notice owns an unobserved Host. An earlier name read issue stays until its own receipt.
           if (warning?.availability === 'unverified' && warning.code === 'RUNTIME_UNAVAILABLE') return state
-          return { sessionNameMetadata, runtimeEndpointWarnings: runtimeEndpointWarningsAfterObservation(
-            state.runtimeEndpointWarnings, hostId, warning ? { ...warning, hostId, step: SESSION_NAMES_READ_STEP, scope: 'observation' } : null, SESSION_NAMES_READ_STEP) }
+          return { sessionNameMetadata, ...observeEndpoint(
+            state, hostId, warning ? { ...warning, hostId, step: SESSION_NAMES_READ_STEP, scope: 'observation' } : null, SESSION_NAMES_READ_STEP) }
         })
       } while (read.again)
     } finally {
@@ -4917,7 +4951,10 @@ function startSessionMembershipRead(
           const runtimeOwnershipWarnings = hostId === undefined ? observedOwnership : [...new Set([
             ...(state.runtimeOwnershipWarnings ?? []).filter(id => id !== hostId || !snapshot.observedHostIds?.includes(hostId)), ...observedOwnership
           ])]
-          const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings, environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
+          const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice,
+            ...endpointProjection({ runtimeEndpointWarnings: state.runtimeEndpointWarnings, noticeReadReceipts: reconciled.noticeReadReceipts ?? state.noticeReadReceipts },
+              runtimeEndpointWarnings, [], id => Boolean(observedHosts?.has(id)) && confirmsMembership(id)),
+            runtimeOwnershipWarnings, environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
           return { ...next, ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
             noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }) }
         })
@@ -4927,8 +4964,8 @@ function startSessionMembershipRead(
         const currentBinding = () => entry.generation === sessionObservationGeneration && bindingRead === latestBindingReads.get(hostId)
         void api.sessions.syncRuntimeBindings(hostId).then(warnings => {
           if (currentBinding()) {
-            publishRuntimeObservation(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterMetadataRead(
-              state.runtimeEndpointWarnings, RUNTIME_BINDING_SAVE_STEP, warnings, hostId) }))
+            publishRuntimeObservation(state => endpointProjection(state, runtimeEndpointWarningsAfterMetadataRead(
+              state.runtimeEndpointWarnings, RUNTIME_BINDING_SAVE_STEP, warnings, hostId)))
           }
         }, error => {
           if (currentBinding()) publishRuntimeObservation(state => projectErrorObservation(state, error))
@@ -6912,6 +6949,7 @@ if (typeof window !== 'undefined') {
 }
 
 let persistHydrationPromise: Promise<void> | null = null
+let hydratingEndpoints: SessionMembershipEventBuffer['endpointWarnings'] | undefined
 let persistHydrationError: unknown | null = null
 let originalWorkbenchRetry: Promise<void> | null = null
 let adoptingOriginalWorkbench = false
@@ -6970,8 +7008,9 @@ function reportUnreadWorkbench(error: unknown): void {
  * storage reads. The promise is cleared after settlement to allow an explicit later rehydrate
  * (for example after a storage repair) without keeping a stale promise forever.
  */
-async function ensurePersistHydrated(): Promise<unknown | null> {
+async function ensurePersistHydrated(endpoints?: SessionMembershipEventBuffer['endpointWarnings']): Promise<unknown | null> {
   if (useAppStore.persist.hasHydrated()) return null
+  if (endpoints) hydratingEndpoints = endpoints
   if (!persistHydrationPromise) {
     persistHydrationError = null
     persistHydrationPromise = Promise.resolve()
@@ -6987,7 +7026,7 @@ async function ensurePersistHydrated(): Promise<unknown | null> {
           persistHydrationError = new Error('Persisted Renderer state could not be hydrated.')
         }
       })
-      .finally(() => { persistHydrationPromise = null })
+      .finally(() => { persistHydrationPromise = null; hydratingEndpoints = undefined })
   }
   await persistHydrationPromise
   return persistHydrationError
@@ -8484,10 +8523,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // membership cut. Keep that cut buffered while the original loading surface
         // can explain the current Host's progress, including exact-boundary recovery.
         if (event.endpointWarning !== undefined || event.endpointObservation) publishRuntimeObservation(state => {
-          const warnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, event.hostId, event.endpointWarning)
+          const next = observeEndpoint(state, event.hostId, event.endpointWarning)
           const observation = event.endpointObservation
-          return { runtimeEndpointWarnings: observation ? runtimeEndpointWarningsAfterObservation(
-            warnings, event.hostId, observation.warning, observation.step, observation.resolvedSteps) : warnings }
+          return observation ? observeEndpoint(next, event.hostId, observation.warning, observation.step, observation.resolvedSteps) : next
         })
         return
       }
@@ -8502,6 +8540,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       for (const { hostId, warning, observationStep } of pendingSessionEvents.endpointWarnings.values()) {
         current = runtimeEndpointWarningsAfterObservation(current, hostId, warning, observationStep)
       }
+      // Seed only the accepted cut. A late query cannot invalidate a newer event's receipt.
+      for (const warning of current ?? []) retainEndpoint(pendingSessionEvents, warning.hostId, warning)
       set({ runtimeEndpointWarnings: current })
     }).catch(error => {
       if (observing && booting) get().reportError(new Error('Runtime connection progress could not be read. Original Sessions are retained. ' + presentError(error)))
@@ -8583,7 +8623,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // restart into an empty first Workspace and make a healthy Agent appear unrecoverable. The
       // subscriptions above intentionally start first so events arriving during this storage read
       // stay in the existing boot buffer instead of being missed.
-      const persistWarning = await ensurePersistHydrated()
+      const persistWarning = await ensurePersistHydrated(pendingSessionEvents.endpointWarnings)
       void initializeLauncherState().catch(() => { /* The Launcher owner retains its input and publishes the read issue. */ })
       void initializeMoteFloatingPreferences().catch(() => { /* The floating owner retains the view and reports the read issue. */ })
       // Capture the original handoff before Core layout/name observations can
@@ -8807,13 +8847,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           return applyNotesStorageSnapshot(current)
         })
         .catch(error => { if (observing) get().reportError(new Error('Notes directory view could not reconnect. Your original workface and drafts are kept; refresh the Notes directory in Settings. ' + presentError(error))) })
-      for (const pending of drainSessionMembershipEvents(pendingSessionEvents)) get().applyEvent(pending.event)
+      for (const { event } of drainSessionMembershipEvents(pendingSessionEvents)) {
+        // Endpoint publications were consumed synchronously while loading. Replaying them could erase a newer click.
+        if (event.endpointWarning === undefined && !event.endpointObservation) get().applyEvent(event)
+        else {
+          const { endpointWarning: _warning, endpointObservation: _observation, ...remaining } = event
+          get().applyEvent(remaining)
+        }
+      }
       for (const sessionId of pendingSessionEvents.timelineGaps.drain(get().sessions)) requestTimelineRepair(sessionId)
-      for (const { hostId, warning, observationStep } of pendingSessionEvents.endpointWarnings.values()) {
-        publishRuntimeObservation(state => {
-          const warnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, hostId, warning, observationStep)
-          return { runtimeEndpointWarnings: warnings, sessions: projectRuntimeEndpointSessions(state.sessions, warnings) }
-        })
+      if (pendingSessionEvents.endpointWarnings.size) {
+        publishRuntimeObservation(state => ({ sessions: projectRuntimeEndpointSessions(state.sessions, state.runtimeEndpointWarnings) }))
+        pendingSessionEvents.endpointWarnings.clear()
       }
       // Catalog observations may finish after the initial Runtime cut. Read their
       // current diagnostics through the same reader after publishing the workface;
@@ -16854,15 +16899,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return
     }
     const endpointObservation = event.endpointObservation
-    if (endpointObservation) publishRuntimeObservation(state => ({ runtimeEndpointWarnings: runtimeEndpointWarningsAfterObservation(
-      state.runtimeEndpointWarnings, event.hostId, endpointObservation.warning, endpointObservation.step, endpointObservation.resolvedSteps) }))
+    if (endpointObservation) publishRuntimeObservation(state => observeEndpoint(
+      state, event.hostId, endpointObservation.warning, endpointObservation.step, endpointObservation.resolvedSteps))
     if (core.type === 'control-endpoint-state') {
       if (membershipRead) enqueueSessionMembershipEvent(membershipRead, event)
       return
     }
-    if (event.endpointWarning !== undefined && !(core.type === 'connection-state' && core.state === 'restored' && event.endpointWarning === null)) publishRuntimeObservation((state) => {
-      const runtimeEndpointWarnings = runtimeEndpointWarningsAfterObservation(state.runtimeEndpointWarnings, event.hostId, event.endpointWarning)
-      return { runtimeEndpointWarnings, sessions: projectRuntimeEndpointSessions(state.sessions, runtimeEndpointWarnings) }
+    if (event.endpointWarning !== undefined) publishRuntimeObservation((state) => {
+      if (core.type === 'connection-state' && core.state === 'restored' && event.endpointWarning === null) {
+        // Keep visible connection warnings until the membership cut. A saved, absent connection can settle now.
+        if (state.runtimeEndpointWarnings?.some(issue => issue.hostId === event.hostId && issue.step === RUNTIME_CONNECTION_STEP)) return state
+        return endpointProjection(state, state.runtimeEndpointWarnings, [{ hostId: event.hostId, step: RUNTIME_CONNECTION_STEP }])
+      }
+      const next = observeEndpoint(state, event.hostId, event.endpointWarning)
+      return { ...next, sessions: projectRuntimeEndpointSessions(state.sessions, next.runtimeEndpointWarnings) }
     })
     if (core.type === 'connection-state' && core.state === 'restored') {
       sessionTimelineDemand.invalidateHost(event.hostId)
@@ -17131,6 +17181,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }))
     state.agentOperations = restoredAgentOperations(state.agentOperations)
     state.noticeReadReceipts = normalizeNotificationReadReceipts(state.noticeReadReceipts)
+    if (hydratingEndpoints) {
+      // Settle only the incoming saved receipts. A click in the loading window belongs to the current occurrence.
+      const confirmed = [...hydratingEndpoints.values()].flatMap(({ hostId, settledStep }) =>
+        settledStep === undefined ? [] : [{ hostId, step: settledStep }])
+      state.noticeReadReceipts = endpointProjection({ runtimeEndpointWarnings: undefined, noticeReadReceipts: state.noticeReadReceipts },
+        current.runtimeEndpointWarnings, confirmed).noticeReadReceipts
+      const fresh = current.noticeReadReceipts[RUNTIME_ENDPOINT_INBOX]
+      if (fresh) state.noticeReadReceipts[RUNTIME_ENDPOINT_INBOX] = { ...state.noticeReadReceipts[RUNTIME_ENDPOINT_INBOX], ...fresh }
+    }
     // Old Chromium reads never overwrite acknowledged names or clear tombstones.
     if (current.nameAuthorityRevision > 0) {
       state.agentNames = current.agentNames

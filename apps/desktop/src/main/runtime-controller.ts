@@ -95,7 +95,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
+import { RUNTIME_CONNECTION_STEP, CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, RUNTIME_BINDING_SAVE_STEP, RUNTIME_MEMBERSHIP_READ_STEP, SAVED_TERMINAL_READ_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead, type DesktopStorageRetentionApi } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -984,7 +984,7 @@ export class RuntimeController {
       observationWarning(requestedHostId, step, new AgentMuxError('The original Runtime Host is no longer configured.', 'UNKNOWN_HOST'), false))
     const results = await Promise.allSettled(cuts.map(async ({ hostId, host: { client, config: hostConfig }, current }) => {
       if (hostConfig.kind === 'ssh' && runtimeOwner(client)?.availability !== 'connected') {
-        const warning = this.endpointWarnings.get(hostId) ?? endpointWarning(hostId, 'Connecting to Runtime',
+        const warning = this.endpointWarnings.get(hostId) ?? endpointWarning(hostId, RUNTIME_CONNECTION_STEP,
           new AgentMuxError('The endpoint has not completed its trusted Runtime connection. Other endpoints remain available.', 'RUNTIME_UNAVAILABLE'))
         unobservedWarnings.set(hostId, warning)
         // An established owner's lost stream already owns bounded reconnect and restoration.
@@ -2849,7 +2849,7 @@ export class RuntimeController {
       client = await this.connectRuntimeClient(config, store)
       return { id: config.id, executionHost, client, config,
         ...('runtimeOwnerIdentity' in client && runtimeOwner(client)?.availability !== 'connected'
-          ? { warning: endpointWarning(config.id, 'Connecting to Runtime', new AgentMuxError(
+          ? { warning: endpointWarning(config.id, RUNTIME_CONNECTION_STEP, new AgentMuxError(
             'The endpoint is connecting. Its existing Sessions remain unverified while other endpoints are available.', 'RUNTIME_UNAVAILABLE')) }
           : {}) }
     } catch (error) {
@@ -2885,7 +2885,7 @@ export class RuntimeController {
           observationOrigin: { kind: 'runtime-connection', boundary: 'consumer-core' },
           ...(available ? { diagnostic: { code: 'CTXMUX_CONNECTION_OBSERVATION_FAILED',
             message: `${error instanceof Error ? error.message : String(error)}. Original Runtime remains available; retry Session observation.` } } : {}),
-          evidence: { source: 'agentmux', observedAt: Date.now() } }, endpointWarning(hostId, available ? 'Observing Runtime' : 'Connecting to Runtime', error))
+          evidence: { source: 'agentmux', observedAt: Date.now() } }, endpointWarning(hostId, available ? 'Observing Runtime' : RUNTIME_CONNECTION_STEP, error))
       }
     })()
     this.endpointConnections.set(client, connection)
@@ -2943,7 +2943,7 @@ export class RuntimeController {
       else await client.connect()
     } catch (error) {
       if (this.hosts.get(hostId)?.client === client && this.hostSignatures.get(hostId) === signature) {
-        this.endpointWarnings.set(hostId, endpointWarning(hostId, 'Connecting to Runtime', error))
+        this.endpointWarnings.set(hostId, endpointWarning(hostId, RUNTIME_CONNECTION_STEP, error))
       }
       throw error
     }
@@ -3829,7 +3829,7 @@ export class RuntimeController {
       if (warning) this.observationWarnings.set(key, warning)
       else this.observationWarnings.delete(key)
       endpointObservation = { step, warning }
-      if (event.observation.state === 'ready' && this.endpointWarnings.get(hostId)?.step === 'Connecting to Runtime') {
+      if (event.observation.state === 'ready' && this.endpointWarnings.get(hostId)?.step === RUNTIME_CONNECTION_STEP) {
         this.endpointWarnings.delete(hostId); warningChange = null
       }
     }

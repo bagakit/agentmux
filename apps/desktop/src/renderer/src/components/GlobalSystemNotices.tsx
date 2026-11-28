@@ -18,7 +18,7 @@ import { runServiceProjection, useRunServiceHealthChanges } from '../lib/run-ser
 import { agentLifecycleFailureNotice } from '../lib/agent-lifecycle-feedback'
 import { SettingsNavigation } from './SettingsNavigation'
 import { executorsForHost, hostExecutorInventoryMatches } from '../lib/executors'
-import { runtimeEndpointNotice } from '../lib/runtime-endpoint-notice'
+import { RUNTIME_ENDPOINT_INBOX, runtimeEndpointNotice } from '../lib/runtime-endpoint-notice'
 import { notificationPreview } from '../lib/notification-preview'
 import { compactNotificationIdentity } from '../lib/notification-read-identity'
 import { registerNotificationReader, type ObservedNotificationEntry, type NotificationProjection, type NotificationProjectionSection } from '../lib/notification-observation'
@@ -213,7 +213,8 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
   const endpoints: ServiceNoticeItem[] = (endpointWarnings ?? []).map((warning) => runtimeEndpointNotice(warning,
     config?.hosts.find((host) => host.id === warning.hostId)?.label ?? warning.hostId,
     hostId => settings?.openHost(hostId)))
-  const endpointInbox = useServiceNotices('global:runtime-endpoints', endpoints, endpointWarnings !== undefined)
+  // Each event confirms only its own Host and step. The Store settles that receipt before React batches renders.
+  const endpointInbox = useServiceNotices(RUNTIME_ENDPOINT_INBOX, endpoints, endpointWarnings !== undefined, false)
   // An unresolved connection remains visible even after its notification is read.
   // The existing owner observation controls its lifetime, not a second UI timer.
   const connectionWarnings = (endpointWarnings ?? []).filter(item => item.observationOrigin !== undefined)
@@ -359,7 +360,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
       if (scope === 'global:sessions') return sessionIdentity(sessionOwners.get(item.id))
       if (scope === 'global:displaced-agents') return sessionIdentity(sessions.find(session => session.id === item.id))
       if (scope === 'global:startup-agent-availability') return { kind: 'host', hostId: item.id }
-      if (scope === 'global:runtime-endpoints') return { kind: 'host', hostId: endpointWarnings![endpoints.findIndex(source => source.id === item.id)]!.hostId }
+      if (scope === RUNTIME_ENDPOINT_INBOX) return { kind: 'host', hostId: endpointWarnings![endpoints.findIndex(source => source.id === item.id)]!.hostId }
       return { kind: 'application' }
     }
     const sources = ['startup-agent-availability', 'environment', 'runtime-ownership', 'session-names', 'runtime-endpoints',

@@ -1226,6 +1226,7 @@ export const RUNTIME_BINDING_SAVE_STEP = 'Saving Runtime binding'
 export const RUNTIME_MEMBERSHIP_READ_STEP = 'Reading Runtime state'
 export const SAVED_TERMINAL_READ_STEP = 'Reading saved Terminal references'
 
+export const RUNTIME_CONNECTION_STEP = 'Connecting to Runtime'
 export const CONTROL_ENDPOINT_PUBLICATION_STEP = 'Publishing control endpoint'
 
 export const CONNECTION_OBSERVATION_SOURCE_STEP = 'Connection observation source unconfirmed' as const
