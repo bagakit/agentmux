@@ -3,6 +3,7 @@ import { fixtureIso } from '../../../test/fixture-values.mjs'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { renderAgentMuxMessageEnvelope } from '@agentmux/core/agent-message-render'
 import { AgentMarkdown } from '../src/components/AgentMarkdown.js'
 import { ConversationMessage } from '../src/components/ConversationMessage.js'
 import { StaticConversationView as ConversationView } from '../../../apps/desktop/test/helpers/conversation-static-fixture'
@@ -50,20 +51,24 @@ describe('incoming Markdown in the shared conversation caller', () => {
     expect(copy).toHaveBeenCalledExactlyOnceWith(content, expect.any(Function))
   })
 
-  it('uses complete grammar for standalone autolinks and indented code only in incoming messages', async () => {
+  it('opens the incoming link preview, reads indented code and copies the original reply', async () => {
     await render(<>
       <ConversationMessage messageId="incoming-link" content="<https://example.com/review>" speaker={{ role: 'unknown', id: 'unknown' }} openHttpLink={openLink} />
       <ConversationMessage messageId="incoming-code" content="    # literal code" speaker={{ role: 'human', id: 'human' }} />
       <ConversationMessage messageId="reply" content="<https://example.com/review>" speaker={{ role: 'agent', id: 'execution' }} conversationSessionId="execution" />
     </>)
     const input = element('[data-message-id="incoming-link"]')
-    expect(element('.md-input button.md-link', input).textContent).toBe('https://example.com/review')
-    await click(element('button.md-link', input))
+    const preview = element('.md-input button[aria-label="Open example.com"]', input)
+    expect(preview.getAttribute('title')).toBe('https://example.com/review')
+    expect(element('.md-link-card__destination', preview).textContent).toBe('https://example.com/review')
+    await click(preview)
     expect(openLink).toHaveBeenCalledExactlyOnceWith('https://example.com/review', expect.objectContaining({ metaKey: false, ctrlKey: false }))
     expect(element('[data-message-id="incoming-code"] pre code').textContent).toBe('# literal code')
     const reply = element('[data-message-id="reply"]')
     expect(reply.querySelector('.md-input')).toBeNull()
-    expect(reply.textContent).toContain('<https://example.com/review>')
+    expect(element('[title="https://example.com/review"]', reply).textContent).toBe('https://example.com/review')
+    await click(element('[aria-label="Copy message"]', reply))
+    expect(copy).toHaveBeenCalledExactlyOnceWith('<https://example.com/review>', expect.any(Function))
   })
 
   it('preserves full GFM structure, raw HTML, exact original copying and selectable rendered text', async () => {
@@ -87,7 +92,10 @@ describe('incoming Markdown in the shared conversation caller', () => {
   })
 
   it('uses the same input mode for incoming packet and citation while execution and document headings remain unchanged', async () => {
-    const content = ("[Message from Agent peer]\n<bagakit-msg type=\"agent-v1\" name=\"Peer\" time=\"" + fixtureIso() + "\"># Packet\n<cite from=\"User\">## Cited</cite></bagakit-msg>")
+    const packet = `<bagakit-msg type="agent-v1" name="Peer" time="${fixtureIso()}"># Packet\n<cite from="User">## Cited</cite></bagakit-msg>`
+    const content = renderAgentMuxMessageEnvelope({
+      sender: { kind: 'agent-session', agentSessionId: 'peer' }, senderSessionId: 'peer', messageId: 'original-peer-letter', body: packet
+    })
     await render(<>
       <ConversationMessage messageId="peer" content={content} conversationSessionId="execution" speaker={{ role: 'agent', id: 'peer' }} />
       <ConversationMessage messageId="reply" content="# Reply" conversationSessionId="execution" speaker={{ role: 'agent', id: 'execution' }} />
