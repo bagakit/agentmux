@@ -109,6 +109,32 @@ it('a stale new-domain CAS never registers an owner or hides a later original co
   expect(await f.rpc.call('settings.mesh.inspect', { domain })).toMatchObject({ domain, revision: saved.settings.revision })
 })
 
+it('an original admission that becomes pending during domain discovery keeps the original CAS slot', async () => {
+  const f = await fixture(), manager = await fixture({ http: true })
+  const domainA = 'original-pending-during-read', domainB = 'attempted-original-reassignment'
+  const entry = { endpoint: '127.0.0.1:' + manager.server.httpAddress!.port, useTls: false }
+  const created = await manager.rpc.call('mesh.group.create', { operationId: 'create-original-group', expectedRevision: manager.settings.revision,
+    configuration: { ...manager.settings.configuration, role: 'gateway', networkId: domainA, advertisedIngress: [entry] }, validUntil: Date.now() + 60_000 })
+  await vi.waitFor(async () => expect((await manager.rpc.call('mesh.inspect', {})).apply.state).toBe('active'))
+  const reading = deferred(), release = deferred()
+  readControl.path = join(meshDir(f.root, domainB), 'domain.json')
+  readControl.wait = () => { reading.resolve(); return release.promise }
+  const reassignment = f.rpc.call('settings.mesh.configure', { expectedRevision: f.settings.revision, operationId: 'would-overwrite-pending',
+    configuration: f.config({ networkId: domainB }) }).then(value => ({ value }), error => ({ error }))
+  try {
+    await reading.promise
+    const sameCore = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.server.path } }); cleanup.push(() => sameCore.dispose())
+    const pending = await sameCore.call('mesh.group.join', { expectedRevision: f.settings.revision, operationId: 'admit-original-while-read-held',
+      configuration: { ...f.settings.configuration, networkId: domainA, role: 'participant' },
+      invitation: { authorityPublicKey: created.group!.authorityPublicKey, entryPeerId: manager.settings.identity!.peerId, entry } })
+    expect(pending.receipt.state).toBe('pending')
+    release.resolve()
+    expect(await reassignment).toMatchObject({ error: { code: 'MESH_DOMAIN_MISMATCH', controlFailure: { disposition: 'not_applied' } } })
+    expect(await sameCore.call('mesh.group.inspect', { domain: domainA })).toMatchObject({ localJoin: { status: 'pending', operationId: pending.receipt.operationId } })
+    expect((await sameCore.call('settings.mesh.inspect', {})).revision).toBe(f.settings.revision)
+  } finally { release.resolve() }
+})
+
 it('an unreadable original Mesh cannot acquire a guessed second owner while a known other domain remains usable', async () => {
   const f = await fixture(), domainA = 'existing-original', domainB = 'existing-independent'
   const original = f.config({ networkId: domainA })
