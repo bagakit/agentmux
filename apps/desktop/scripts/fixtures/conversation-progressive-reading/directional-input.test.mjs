@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'vitest'
 import { runInNewContext } from 'node:vm'
+import { visiblePassage } from './directional-reading.mjs'
 import { adjacentOriginalReply, directionEdge, directionalPageReceipt, withDirectionWitness } from './directional-input.mjs'
 
 const expected = { hostId: 'local', agentSessionId: 'original-session', id: 'original-view', revision: 2, readIndex: 0,
@@ -56,6 +57,9 @@ test('each direction exposes its adjacent original when one gesture admits sever
   const before = replies(8, 9, 10)
   assert.equal(adjacentOriginalReply('dense', 'older', before, replies(4, 5, 6, 7, 8, 9)), 'dense-answer-7')
   assert.equal(adjacentOriginalReply('dense', 'newer', before, replies(9, 10, 11, 12, 13)), 'dense-answer-11')
+  for (const incorrect of [replies(7, 9, 10), replies(8, 7, 9), replies(7, 7, 8)]) {
+    assert.throws(() => adjacentOriginalReply('dense', 'older', before, incorrect), /source order/)
+  }
   for (const [direction, skipped, wrongSide] of [['older', 6, 11], ['newer', 12, 7]]) {
     assert.throws(() => adjacentOriginalReply('dense', direction, before, replies(skipped, 8, 9, 10)), /adjacent original/)
     assert.throws(() => adjacentOriginalReply('dense', direction, before, replies(8, 9, 10, wrongSide)), /adjacent original/)
@@ -94,4 +98,29 @@ test('the trusted wheel may reach the Renderer after CDP acknowledges the dispat
   assert.equal(gesture, event)
   assert.deepEqual(witness, { near: true, top: 7306 })
   assert.equal(listening, false)
+})
+
+test('a prepared answer must expose an original text fragment inside the unobstructed reading viewport', () => {
+  const evaluate = runInNewContext('(' + visiblePassage + ')', { NodeFilter: { SHOW_TEXT: 4 } })
+  const original = '段落 12。相邻的原文。'
+  const inspect = ({ top = 30, left = 20, visible = true, text = original, occluded, color = 'rgb(255, 255, 255)' } = {}) => {
+    const bounds = { top: 20, left: 10, right: 300, bottom: 500 }
+    const rect = { top, bottom: top + 16, left, right: left + 150, width: 150, height: 16 }
+    const parent = { checkVisibility: options => visible && options.checkOpacity && options.checkVisibilityCSS }
+    const body = { data: text, parentElement: parent }
+    const doc = {
+      defaultView: { getComputedStyle: () => ({ color }) },
+      createTreeWalker: root => { const nodes = [root]; return { nextNode: () => nodes.pop() } },
+      createRange: () => ({ selectNodeContents: node => assert.equal(node, body),
+        getBoundingClientRect: () => ({ ...rect, toJSON: () => rect }) }),
+      elementFromPoint: x => occluded && x === left + rect.width / 2 ? {} : parent
+    }
+    const feed = { ownerDocument: doc, getBoundingClientRect: () => ({ ...bounds, toJSON: () => bounds }) }
+    return evaluate(feed, body, [original])?.passage ?? null
+  }
+  assert.equal(inspect().text, original)
+  for (const mutation of [{ top: 503 }, { left: -220 }, { top: 499 }, { text: '另一段原文' },
+    { visible: false }, { color: 'rgba(255, 255, 255, 0)' }, { occluded: true }]) {
+    assert.equal(inspect(mutation), null, JSON.stringify(mutation))
+  }
 })
