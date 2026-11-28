@@ -64,7 +64,12 @@
     "terminal-grid-recovery": "apps/desktop/test/terminal-viewport-sync.test.ts",
     "terminal-refresh-continuity": "apps/desktop/test/terminal-reconnect-reading.test.tsx",
     "runtime-handoff-inventory": "apps/desktop/test/package-runtime-upgrade-owner.test.ts",
-    "workbench-observation-budget": "apps/desktop/test/package-ui-observation-rpc.test.ts"
+    "workbench-observation-budget": "apps/desktop/test/package-ui-observation-rpc.test.ts",
+    "original-source-reopen": "apps/desktop/test/original-source-occurrence-recovery.test.ts",
+    "source-member-rebind": "apps/desktop/test/ordinary-space-readers.test.tsx",
+    "toolkit-reconnect": "apps/desktop/test/toolkit-tui-owner.test.ts",
+    "toolkit-original-run": "apps/desktop/test/toolkit-tui-runtime.test.ts",
+    "window-ipc-lifetime": "apps/desktop/test/ipc-sender-trust.test.ts"
   },
   "coverage": {
     "performance": [
@@ -97,7 +102,9 @@
       "terminal-history-batches",
       "terminal-grid-recovery",
       "runtime-handoff-inventory",
-      "workbench-observation-budget"
+      "workbench-observation-budget",
+      "original-source-reopen",
+      "toolkit-reconnect"
     ],
     "fluency": [
       "normal-install-quit",
@@ -143,7 +150,9 @@
       "message-tool-workspace",
       "original-input-difference",
       "terminal-grid-recovery",
-      "terminal-refresh-continuity"
+      "terminal-refresh-continuity",
+      "source-member-rebind",
+      "toolkit-original-run"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -152,8 +161,10 @@
       "resource-lifetime",
       "composer-image-preparation",
       "timeline-return-cost",
-      "terminal-history-batches"
+      "terminal-history-batches",
+      "original-source-reopen",
+      "window-ipc-lifetime"
     ]
   },
-  "revision": "db9476d44789cdefef609c1853671560cac6fb09f12edb01568962f8a9252519"
+  "revision": "bf7bf193d306e2838b4e1c1d326f2451077027bec1f70d6a236f8e7985e83edf"
 }

@@ -20,7 +20,11 @@
     "signing-owner-continuity": "packages/core/test/agent-signing-recovery.test.ts",
     "native-mesh-space-directory": "apps/desktop/test/mesh-native-space.test.ts",
     "cold-startup-predecessor-recheck": "packages/core/test/startup-recovery-start-capacity.test.ts",
-    "revision-explanation-cli": "apps/host/test/goal-plan-revision-product.test.ts"
+    "revision-explanation-cli": "apps/host/test/goal-plan-revision-product.test.ts",
+    "native-receipt-lifetime": "packages/core/test/ctxmux-cold-start-readiness.test.ts",
+    "native-owner-restart": "packages/core/test/ctxmux-activation-public.integration.test.ts",
+    "reconnect-observation": "packages/core/test/client-connection-lost.test.ts",
+    "source-member-identity": "packages/core/test/space-sessions.test.ts"
   },
   "coverage": {
     "performance": [
@@ -33,7 +37,9 @@
       "independent-live-conversation",
       "conversation-opening-under-load",
       "native-mesh-space-directory",
-      "cold-startup-predecessor-recheck"
+      "cold-startup-predecessor-recheck",
+      "reconnect-observation",
+      "source-member-identity"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -43,17 +49,20 @@
       "conversation-opening-under-load",
       "signing-owner-continuity",
       "cold-startup-same-native-turn",
-      "cold-startup-predecessor-recheck"
+      "cold-startup-predecessor-recheck",
+      "native-receipt-lifetime"
     ],
     "disk": [
       "persistent-write-cost",
       "mesh-domain-adoption-and-recovery",
-      "cold-startup-predecessor-recheck"
+      "cold-startup-predecessor-recheck",
+      "native-owner-restart"
     ],
     "memory": [
       "reader-release",
-      "independent-live-conversation"
+      "independent-live-conversation",
+      "native-receipt-lifetime"
     ]
   },
-  "revision": "42b9ca993c36d3a06a76676162915e5fb5695301910dc6eefd6d54a4cb09a5a0"
+  "revision": "b6ae928be362ef7bf7774f717ec67be92fddb87a8301592144966f0598758841"
 }
