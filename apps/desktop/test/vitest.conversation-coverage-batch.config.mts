@@ -14,7 +14,9 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-coverage-b
       'apps/desktop/src/renderer/src/components/ActivityView.tsx', 'apps/desktop/src/renderer/src/components/ConversationReadingRuler.tsx'].includes(path)) return
     const mutation = process.env.AGENTMUX_COVERAGE_BATCH_MUTATION
     const edits: Record<string, [string, string]> = {
-      'ignore-flat-reserve': ['reserve.distance <= previous.distance + 1 &&\n        (reserve.extent ?? 0) <= (previous.extent ?? 0) + 1', 'false'],
+      'ignore-flat-reserve': ['reserve.distance <= previous.distance + 1 &&\n        reserve.extent <= previous.extent + 1', 'false'],
+      'ignore-folded-coverage-time': ['for (const row of snapshot?.outline ?? [])', 'for (const row of [])'],
+      'count-process-completion-as-coverage': ['include(row.group.startedAt)', 'include(row.group.startedAt); include(row.group.updatedAt)'],
       'trim-prefetch-window': ['const preserveCurrent = !allowWindowShift', 'const preserveCurrent = false'],
       'trim-newer-prefetch': ['const preserveCurrent = !allowWindowShift', "const preserveCurrent = direction === 'earlier' && !allowWindowShift"],
       'before-coverage-paint': ['frame = owner.requestAnimationFrame(() => {\n        const current = view.inspect()',

@@ -1,6 +1,6 @@
-import { processNativeRecordIds } from './helpers/conversation-process-members'
 import { DatabaseSync } from 'node:sqlite'
-import { commitCapturedMutation, readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
+import { commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory } from '../../../packages/core/src/captured-history'
+import { rebuildCapturedOrder } from '../../../packages/core/src/captured-history-order'
 import { holdSourceOpening } from '../../../packages/core/test/helpers/settled-conversation-opening'
 import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
 // @vitest-environment happy-dom
@@ -32,15 +32,20 @@ const HOUR = 3_600_000
 const pause = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 const wait = (assertion: () => void) => vi.waitFor(async () => { await pause(); assertion() }, { timeout: 10000, interval: 20 })
 
-async function fixture(options: { total?: number; timed?: boolean; step?: number; pageSize?: number; bodySize?: number; initialShort?: number; process?: boolean; messageIndices?: readonly number[]; renderMessageActions?: () => null } = {}) {
+async function fixture(options: { total?: number; timed?: boolean; step?: number; pageSize?: number; bodySize?: number; initialShort?: number;
+  process?: boolean; processTurnSize?: number; processDuration?: number; messageIndices?: readonly number[]; renderMessageActions?: () => null } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   const total = options.total ?? 1000, reference = { hostId: 'local', agentSessionId: 'original-coverage-batch' }
   const source = { providerId: 'claude', nativeSessionId: 'original-native' }
-  const items: AgentSessionHistoryPage['items'] = Array.from({ length: total }, (_, index) => ({ id: `original-${index}`, kind: options.process && !options.messageIndices?.includes(index) ? 'activity' : 'assistant-message',
-    ...(options.timed === false ? {} : { startedAt: 1 + index * (options.step ?? 1000) }),
-    contentParts: [{ kind: 'text', text: `Original body ${index}.` + 'x'.repeat(options.bodySize ?? 0) }] }))
+  const items: AgentSessionHistoryPage['items'] = Array.from({ length: total }, (_, index) => {
+    const startedAt = 1 + index * (options.step ?? 1000)
+    return { id: `original-${index}`, kind: options.process && !options.messageIndices?.includes(index) ? 'activity' : 'assistant-message',
+      ...(options.timed === false ? {} : { startedAt, ...(options.processDuration === undefined ? {} : { completedAt: startedAt + options.processDuration }) }),
+      ...(options.processTurnSize === undefined ? {} : { turnId: `turn-${Math.floor(index / options.processTurnSize)}` }),
+      contentParts: [{ kind: 'text', text: `Original body ${index}.` + 'x'.repeat(options.bodySize ?? 0) }] }
+  })
   const calls: Array<{ cursor?: string; limit: number }> = []
   const gates: Array<() => void> = []
   let holdAt = -1, blocked = false
@@ -85,6 +90,23 @@ async function fixture(options: { total?: number; timed?: boolean; step?: number
     block: (at: number) => { holdAt = at; blocked = false }, blocked: () => blocked,
     release: () => { for (const release of gates.splice(0)) release() },
     fragment: (bytes: number) => { wireBytes = bytes }, replay: (view: string) => { openingView = view } }
+}
+
+async function seedCaptured(f: Awaited<ReturnType<typeof fixture>>, count: number,
+  item: (index: number) => Omit<AgentTimelineItem, 'id' | 'agentSessionId' | 'createdAt' | 'updatedAt'>) {
+  const { agentSessionId } = f.reference
+  await f.store.readCapturedHistory(agentSessionId, { limit: 1 })
+  const db = new DatabaseSync(f.store.path)
+  try {
+    db.exec('BEGIN IMMEDIATE')
+    for (let index = 0; index < count; index++) {
+      commitCapturedMutation(db, { type: 'append', agentSessionId, item: {
+        ...item(index), id: `captured-${index}`, agentSessionId, createdAt: index + 1, updatedAt: index + 1
+      } })
+    }
+    db.exec('COMMIT')
+    rebuildCapturedOrder(db, agentSessionId)
+  } finally { db.close() }
 }
 
 it('actual Activity stops its initial batch at three source pages and changes or repaint cannot refill it', async () => {
@@ -365,6 +387,21 @@ async function openBeforeRangeCoverage(f: Awaited<ReturnType<typeof fixture>>) {
   })
   return paint
 }
+
+it.each([
+  { case: 'without original times', timed: false, step: 1000 },
+  { case: 'whose known span already covers the range', timed: true, step: HOUR }
+])('a folded native process $case stays explicitly continuable', async ({ timed, step }) => {
+  const f = await fixture({ total: 250, process: true, processTurnSize: 40, timed, step })
+  const paint = await openBeforeRangeCoverage(f)
+  expect(f.host.querySelector('[data-conversation-process-members]')).not.toBeNull()
+  await paint(); await paint()
+  expect(f.calls).toEqual([{ limit: 100 }])
+  const earlier = f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-action')
+  expect(earlier?.disabled).toBe(false)
+  await act(async () => earlier!.click())
+  await wait(() => expect(f.calls[1]).toEqual({ cursor: 'original-page:150', limit: 100 }))
+})
 
 it.each(['earlier', 'newer'] as const)('a real %s gesture has priority before optional ruler coverage', async direction => {
   const f = await fixture({ total: 150 }), paint = controlledPaint()
@@ -819,7 +856,7 @@ it.each(['downward wheel', 'first downward wheel at the edge', 'latest button'] 
 })
 
 it('a light upward gesture stops when folding adds no readable space and explicit Earlier still reaches the original boundary', async () => {
-  const f = await fixture({ total: 1000, process: true })
+  const f = await fixture({ total: 1000, process: true, processDuration: 48 * HOUR })
   await f.activity()
   const reading = () => inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]
   await wait(() => { expect(f.calls).toHaveLength(3); expect(reading()?.loading).toBe(false) })
@@ -830,11 +867,10 @@ it('a light upward gesture stops when folding adds no readable space and explici
   await f.activity(); await pause()
   expect(f.calls).toHaveLength(4)
   await act(async () => f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!.click())
-  await wait(() => { expect(f.calls).toHaveLength(10); expect(reading()?.loading).toBe(false) })
-  const loaded = [...f.host.querySelectorAll('[data-conversation-process-members]')].flatMap(node => processNativeRecordIds(node))
-  expect(loaded).toHaveLength(1000)
-  expect(loaded).toContain('original-0')
-  expect(loaded).toContain('original-999')
+  await wait(() => expect(reading()).toMatchObject({ accepted: { recordCount: 1000 }, loading: false }))
+  expect(f.calls.map(call => call.cursor)).toEqual([undefined, ...Array.from({ length: 9 }, (_, index) => `original-page:${900 - index * 100}`)])
+  expect(reading()?.accepted?.coverage.find(source => source.source.kind === 'native')?.readExtent.through).toBe('source-page-end')
+  expect(f.host.querySelector('button[title="Read earlier conversation and process records in the original sequence"]')).toBeNull()
 })
 
 it.each(['wheel', 'Earlier'] as const)('a %s demand fills three actual screens even when each source page folds to a short strip', async action => {
@@ -860,19 +896,8 @@ it.each(['wheel', 'Earlier'] as const)('a %s demand fills three actual screens e
 
 it('a full window preserves the visible messages on light scrolling and can explicitly read older captured records', async () => {
   const f = await fixture({ total: 0 })
-  const { agentSessionId } = f.reference
-  await f.store.readCapturedHistory(agentSessionId, { limit: 1 })
-  // Populate the original captured stream before the reader opens it.
-  const seed = new DatabaseSync(f.store.path)
-  try {
-    seed.exec('BEGIN')
-    for (let n = 0; n < 1500; n++) {
-      commitCapturedMutation(seed, { type: 'append', agentSessionId,
-        item: { id: `captured-${n}`, agentSessionId, kind: 'user_message', source: 'user', authorHuman: true,
-          title: 'Original input', content: `Captured original input ${n}`, status: 'complete', createdAt: n + 1, updatedAt: n + 1 } })
-    }
-    seed.exec('COMMIT')
-  } finally { seed.close() }
+  await seedCaptured(f, 1500, index => ({ kind: 'user_message', source: 'user', authorHuman: true,
+    title: 'Original input', content: `Captured original input ${index}`, status: 'complete' }))
   await f.activity()
   const sample = () => inspectConversationConsumers({ ...f.reference, records: [] }).consumers[0]!
   const button = () => f.host.querySelector<HTMLButtonElement>('button[title="Read earlier conversation and process records in the original sequence"]')
@@ -885,23 +910,28 @@ it('a full window preserves the visible messages on light scrolling and can expl
     await act(async () => button()!.click())
   }
   await wait(() => { expect(sample().accepted?.recordCount).toBe(1200); expect(sample().loading).toBe(false) })
+  const original = sample().accepted!
   const feed = f.host.querySelector<HTMLElement>('.activity-feed')!
   const anchor = f.host.querySelector<HTMLElement>('[data-segment-key]')!
   expect(anchor.textContent).toContain('Captured original input 300')
   const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 600, width: 600, height, x: 0, y: top, toJSON() {} })
   Object.defineProperties(feed, { clientHeight: { configurable: true, value: 200 }, scrollHeight: { configurable: true, value: 5000 } })
+  feed.scrollTop = 40
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this === feed) return rect(0, 200)
     if (this === anchor) return rect(50, 30)
-    if (this.matches('.activity-feed__reading')) return rect(0, 20)
+    if (this.matches('.activity-feed__reading')) return rect(-feed.scrollTop, 20)
     return rect(600, 30)
   })
-  const before = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
+  const requests = vi.mocked(api.conversation.readAgentConversation).mock.calls
+  const before = requests.length
   await act(async () => anchor.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -4 })))
   await wait(() => {
-    expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.length).toBeGreaterThan(before)
+    expect(requests[before]?.[0].preserveCurrent).toBe(true)
     expect(sample().loading).toBe(false)
   })
+  expect(sample().error?.code).toBe('AGENT_CONVERSATION_WINDOW_FULL')
+  expect(sample().accepted).toMatchObject({ id: original.id, revision: original.revision })
   expect(f.host.textContent).toContain('Captured original input 1499')
   expect(f.host.textContent).not.toContain('Captured original input 0')
   for (const [page, id] of [200, 100, 0].entries()) {
@@ -1012,14 +1042,13 @@ it('a retained hook discards hidden demand before a new frame arrives and does n
 })
 
 async function seedRetained(f: Awaited<ReturnType<typeof fixture>>, captured: number) {
-  for (let index = 0; index < captured; index++) await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.reference.agentSessionId,
-    item: { id: `captured-${index}`, agentSessionId: f.reference.agentSessionId, kind: 'assistant_message', source: 'native-hook',
-      status: 'complete', title: 'Original captured answer', content: 'Original captured contribution', createdAt: index + 1, updatedAt: index + 1 } })
+  await seedCaptured(f, captured, () => ({ kind: 'assistant_message', source: 'native-hook',
+    status: 'complete', title: 'Original captured answer', content: 'Original captured contribution' }))
   async function readFrame(cursor?: string): Promise<ConversationWindowSnapshot> {
     let assembly: ConversationWindowAssembly | undefined
     for (;;) {
-      const packet = await api.conversation.readAgentConversation({ ...f.reference, processDetails: 'deferred', inputProjection: 'committed',
-        limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : {}) })
+      const packet = await api.conversation.readAgentConversation({ ...f.reference, processDetails: 'outline', inputProjection: 'committed',
+        limit: 100, maxBytes: 4 * 1024 * 1024, ...(cursor ? { cursor } : { retainLatest: true }) })
       const result = consumeConversationWindowPage(packet, assembly)
       if (result.kind === 'complete') return result.snapshot
       assembly = result.pending; cursor = packet.nextCursor!
@@ -1046,7 +1075,9 @@ it.each([2, 1])('a real two-source retained window with %i slots protects both o
   const seeded = await seedRetained(f, 601)
   expect(seeded.units.reduce((count, unit) => count + unit.records.length, 0)).toBe(1200 - remaining)
   expect(seeded.scope.sources.filter(source => source.kind === 'native' || source.kind === 'captured')).toHaveLength(2)
-  const sourceRead = vi.spyOn(f.store, 'readCapturedHistory')
+  const sourceRead = vi.spyOn(f.store, readCapturedProcessHistory)
+  const capturedEarlierLimits = () => sourceRead.mock.calls.flatMap(([_id, input]) =>
+    input && (input.beforeFirstSequence !== undefined || input.order?.before.length) ? [input.limit] : [])
   const before = f.calls.length, firstPacket = f.packets.length
   const completed = f.packets.filter(packet => packet.complete).length
   const read = f.client.readAgentConversation.bind(f.client)
@@ -1090,9 +1121,9 @@ it.each([2, 1])('a real two-source retained window with %i slots protects both o
     expect(entries.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.original.item.id) : []).sort())
       .toEqual(['captured-0', 'original-2'])
     expect(entries).toHaveLength(4)
-    expect(sourceRead.mock.calls.filter(([_id, input]) => input?.beforeFirstSequence !== undefined).map(([_id, input]) => input!.limit)).toEqual([1])
+    expect(capturedEarlierLimits()).toEqual([1])
   } else {
-    expect(f.calls).toHaveLength(before); expect(sourceRead.mock.calls.filter(([_id, input]) => input?.beforeFirstSequence !== undefined)).toHaveLength(0)
+    expect(f.calls).toHaveLength(before); expect(capturedEarlierLimits()).toHaveLength(0)
     await act(async () => f.current().readEarlier())
     await wait(() => { expect(f.calls).toHaveLength(before + 1); expect(f.current().loading).toBe(false) })
     expect(f.calls.at(-1)!.limit).toBe(100)
