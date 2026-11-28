@@ -134,6 +134,7 @@ Browser 的协作者选择、创建 Agent、网页输入控制和程序执行分
 
 ### 从 Browser 创建 Agent
 
+- 在 Survey 的 Browser 分屏中，后续输入和排队沿用户操作的 Agent Region 对应的原 Host／Session 与草稿。共用工作区或后台保留的 Mote 不提供这里的主对话、角色版本或输入资格。用户明确进入[主对话](motes-and-coordination.md#主对话工作-thread-与事件历史)时继续按原角色来源和版本核对，未发输入不跨目标转交。
 - 人工控制的 Browser 明确没有关联 Agent 时，在[协作者选择](#browser-协作者选择与交接)中独立保留“在右侧创建 Agent”。默认一次点击在该 Browser 展示所在的同一 Tab 中、相邻右侧新建 Region 并创建一个 Agent；可明确选择其他分割方向。Survey 从准确网页进入时，创建后显示该准确原 Tab 内的 Browser／新 Agent 分栏，并能聚焦新 Agent；不扩大到来源 Zone 的其他 Tab，也不另建 Tab／Zone 掩盖分栏。创建前能查看实际 Executor／执行 Host 与目录，并可附加本次用户任务；缺省仍按原初始观察指令。落点选择不改变执行 cwd，不能按页面文案猜任务或按候选数量暗开新 Tab。保留原 Browser、页面、地址、输入及其他 Region，不覆盖已有内容；单独关闭该 Browser 只作用其准确 Region，沿原确认合同保留或停止关联 Agent，不能连带关闭整个混合 Tab。后来本人导航优先；空间身份、布局持久化与 Agent 生命周期沿原 Core 公共能力，创建后的原 Browser 与新 Agent 组合在真实重启后仍可见并按原身份恢复。
 - **独立 Survey 新 Agent 使用专用执行目录。** 普通网页按准确 Browser 已确认的稳定 Profile 身份使用 Survey 根下的目录；本地 Host 默认为 `~/.agentmux/survey/<Profile稳定ID>`，默认环境也使用自己的真实 Profile ID。创建前以实际 Profile 名称和真实 Host／path 说明执行目标，不用名称、顶部筛选器、当前 Work 项目或展示所在 Zone 推导目录。目录由实际执行 Host 的原资源 owner 确认；原本已明确的项目执行目标继续沿原合同，不因展示在 Survey 就改写。Profile 改名或切换默认环境不改变原目录，后续选择不迁移、重建或改写已有 Agent、原 Session／Run 及待确认创建请求的 Host／cwd。
 - **匿名页的 Agent 目录与临时网站数据分开。** 匿名 Browser 没有普通 Profile，按准确 Browser 的稳定身份在 Survey 根下独立隔离，不落到普通默认 Profile，也不以一次性网站 session、URL 或标题作为目录键。网站临时数据的结束仍沿[匿名 Browser](#匿名-browser)；明确创建的 Agent、文件、成果和操作回执保留原 owner，不因关闭匿名页、清理网站数据或回收 Profile 而自动删除、迁移或停止。
