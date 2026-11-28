@@ -272,6 +272,8 @@ live daemon `SIGKILL` 发生在 Run 与 Attachment 仍活跃时；fixture 证明
 
 行为测试从实际入口触发操作，断言业务结果、协议回执或相关成本。禁止用生产源码中的局部变量名、私有调用写法、分支顺序或具体语句作为行为通过条件。等价重构应继续通过。以重试为例，验证原输入和操作身份能否保全、是否重复写入，并确认故障确实在该输入路径上触发。
 
+`pnpm lint:test-source-assertions` 在当前 Git 改动的测试和验证脚本中提示源码断言候选。`--base <ref>` 可检查包含已提交内容的改动，`--all` 用于全量巡检。告警只提示复核，按[源码断言审查 Skill](../../.agents/skills/review-test-source-assertions/SKILL.md)核对原约束、等价重构和行为反例。
+
 当约束本身就是静态事实（例如包依赖方向、导出边界或受管样式结构）时，可以扫描该约束的权威来源。扫描式契约测试必须先证明扫描有收获（如 `expect(found.size).toBeGreaterThan(0)`），再从来源反推约束，不维护与来源一起漂移的手写清单。豁免按具体选择器点名，不能全局放行某个数值。静态约束和相应行为各自提供证据，以失败对实际结果的影响定级。
 
 切片扫描还须证明起止锚点都存在（各自 `expect(index).toBeGreaterThan(-1)`），并断言切出来的内容确实是目标片段。`indexOf` 返回 `-1` 时，`slice` 可能产出空串，让每条 `not.toContain` 恒真。守护来源：[sliced-scan-surface-not-empty.test.ts](../../apps/desktop/test/sliced-scan-surface-not-empty.test.ts)。
