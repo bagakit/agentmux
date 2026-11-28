@@ -137,6 +137,23 @@
 .goals-row.goals-ticket-row:hover { background: var(--surface-1); }
 .goals-ticket-row + .goals-ticket-row::before { left: var(--sp-5); }
 .goals-service.goals-ticket-service { margin: 0 var(--sp-6); }
+.goals-ticket-sources { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-7); align-items: center; padding: var(--sp-4) var(--sp-6); border-bottom: 1px solid var(--line-soft); }
+.goals-ticket-source, .goals-ticket-sources > .goals-ticket-service { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.goals-ticket-source { color: var(--text-2); }
+.goals-ticket-sources > .goals-ticket-service { margin: 0; flex: 1 0 min(100%, 360px); }
+.goals-ticket-sources > .goals-ticket-service strong { color: var(--amber-text); }
+.goals-ticket-sources .small-button { min-height: 24px; flex: none; }
+.goals-ticket-row[aria-expanded="true"], .goals-ticket-detail { background: var(--surface-1); }
+.goals-ticket-row[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
+.goals-ticket-detail { border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.goals-ticket-row[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.goals-ticket-detail { padding: 0 var(--sp-5) var(--sp-4); display: grid; gap: var(--sp-3); min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-body); line-height: 1.5; color: var(--text-2); }
+.goals-ticket-detail__heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-5); }
+.goals-ticket-detail p, .goals-ticket-detail dl, .goals-ticket-detail dd { margin: 0; }
+.goals-ticket-detail p { white-space: pre-wrap; color: var(--text); }
+.goals-ticket-detail dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-1) var(--sp-4); }
+.goals-ticket-detail dt, .goals-ticket-detail details { color: var(--text-3); font-size: var(--fs-meta); }
+.goals-ticket-detail code { white-space: pre-wrap; user-select: text; }
 .goals-list { display: grid; gap: var(--sp-5); padding: var(--sp-5) var(--sp-5) var(--sp-7); }
 .goals-group { min-width: 0; }
 .goals-group__heading { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-2); padding: 0 var(--sp-5); color: var(--text-2); font: 600 var(--fs-meta)/24px var(--font-sans); letter-spacing: .02em; }
