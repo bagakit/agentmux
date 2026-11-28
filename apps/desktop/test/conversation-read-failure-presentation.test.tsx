@@ -171,10 +171,14 @@ it('the actual Workbench presents one floating initial reading failure and retri
   await h.unchanged()
 })
 
-it('accepted conversation text and selection survive two source failures behind one compact disclosure', async () => {
+it('accepted conversation text and selection survive failed catch-up behind one compact disclosure', async () => {
   const h = await fixture()
   await h.render()
-  await until(() => { expect(h.reader()?.querySelector('.log-turn__body strong')).not.toBeNull(); expect(h.sample()?.loading).toBe(false) })
+  await until(() => {
+    expect(h.reader()?.querySelector('.log-turn__body strong')).not.toBeNull()
+    expect(h.sample()).toMatchObject({ accepted: expect.anything(), inFlight: false, dirty: false, watch: { bound: true, binding: false } })
+  })
+  const checkpoint = h.sample()!.accepted!.checkpoint
   if (process.env['AGENTMUX_READING_VISUAL_FRAME']) {
     const frame = await h.port.readAgentConversation({ hostId: 'local', agentSessionId: h.agent.id, limit: 100 })
     expect(frame.window.complete).toBe(true)
@@ -182,16 +186,27 @@ it('accepted conversation text and selection survive two source failures behind 
   }
   const selected = h.reader().querySelector('.log-turn__body strong')!, range = document.createRange()
   range.selectNodeContents(selected); getSelection()!.addRange(range)
-  let failed = true
-  vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (...args) => {
-    if (failed) throw new Error('Original source read temporarily unavailable')
-    return h.port.readAgentConversation(...args)
-  })
-  // Cover and re-open the same retained current surface: both original reader
-  // consumers replay their accepted views and independently retain failures.
   await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'terminal'))
+  expect(h.host.querySelector('[data-agent-surface-mode="terminal"]')).not.toBeNull()
+  let failed = true
+  const changes = vi.mocked(api.conversation.readConversationChanges)
+  const original = (input: Parameters<typeof changes>[0]) =>
+    input.hostId === 'local' && input.agentSessionId === h.agent.id && input.processDetails === 'outline'
+  changes.mockClear().mockImplementation(async (...args) => {
+    if (failed && original(args[0])) throw new Error('Original source read temporarily unavailable')
+    return h.port.readConversationChanges(...args)
+  })
+  // Reopening the retained surface checks for changes after its accepted cut.
   await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'activity'))
-  await until(() => expect(h.reader()?.querySelectorAll('[aria-label="View service notice: Conversation reading interrupted"]')).toHaveLength(1))
+  await until(() => {
+    expect(h.reader()?.querySelectorAll('[aria-label="View service notice: Conversation reading interrupted"]')).toHaveLength(1)
+    expect(h.sample()?.inFlight).toBe(false)
+    expect(button(h.reader(), 'Retry reading')?.disabled).toBe(false)
+  })
+  const failedCount = changes.mock.calls.length
+  const failures = changes.mock.calls.map(([input]) => input).filter(original)
+  expect(failures.length).toBeGreaterThan(0)
+  expect(failures[0]).toMatchObject({ view: expect.any(String), checkpoint })
   expect(h.reader().querySelector('.full-page-loading--failed')).toBeNull()
   expect(h.reader().querySelectorAll('.activity-feed__read-notice')).toHaveLength(0)
   expect(selected.isConnected).toBe(true); expect(getSelection()!.getRangeAt(0)).toBe(range); expect(getSelection()!.toString()).toBe('selected words')
@@ -199,6 +214,9 @@ it('accepted conversation text and selection survive two source failures behind 
   failed = false
   await act(async () => button(h.reader(), 'Retry reading').click())
   await until(() => expect(h.reader().querySelector('[aria-label="View service notice: Conversation reading interrupted"]')).toBeNull())
+  const retries = changes.mock.calls.slice(failedCount).map(([input]) => input).filter(original)
+  expect(retries.length).toBeGreaterThan(0)
+  for (const input of retries) expect(failures).toContainEqual(input)
   expect(selected.isConnected).toBe(true); expect(getSelection()!.toString()).toBe('selected words')
   await h.unchanged()
 })
