@@ -113,14 +113,26 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
     if (!ready.has(name)) throw new Error('Original ' + name + ' data is not yet readable. Current input and original bytes are retained.')
     return fragments()[name] as DesktopFragmentValues[N]
   }
-  const hydrate = async () => {
-    if (document) return
+  const hydrate = async (readOriginal = false) => {
+    if (readOriginal) {
+      // Let an earlier load settle before rereading the confirmed native owner.
+      // Recovery requires the existing document and may not create/import one.
+      await hydration?.catch(() => {})
+    } else if (document) return
     if (!hydration) hydration = (async () => {
-      const raw = await root.getItem(WORKBENCH_USER_STATE_KEY)
+      const raw = readOriginal ? await port.readWorkbenchState() : await root.getItem(WORKBENCH_USER_STATE_KEY)
+      if (readOriginal && raw === null) throw new Error('The original Desktop document is still missing.')
       const value = raw === null ? { state: {}, version: 1 } : JSON.parse(raw)
       if (!object(value) || !object(value.state) || typeof value.version !== 'number') throw new Error('Original Desktop document is invalid. Its bytes are retained.')
-      document = value as Document
-      if (object(value.state.agentSteerQueues)) confirmedQueues = value.state.agentSteerQueues
+      const original = value as Document
+      // Individually loaded fragments already own their current edits. Refresh
+      // the root and unread members without disturbing those independent owners.
+      const loaded = document?.desktopFragments
+      document = loaded && object(loaded) && ready.size && (original.desktopFragments === undefined || object(original.desktopFragments))
+        ? { ...original, desktopFragments: { ...original.desktopFragments,
+            ...Object.fromEntries([...ready].map(name => [name, loaded[name]])) } }
+        : original
+      confirmedQueues = object(original.state.agentSteerQueues) ? original.state.agentSteerQueues : missingQueues
     })().finally(() => { hydration = undefined })
     await hydration
   }
@@ -226,6 +238,7 @@ export function createWorkbenchUserDocument(port: UserStatePort, original: () =>
   }
   return {
     hydrate, read, checkpoint,
+    rereadFencedRoot: () => hydrate(true),
     /** The last exact native ACK, interpreted together with pending current input. */
     confirmedProjectionDigest: () => confirmedDigest,
     subscribeInputQueueCommits(listener: (owners: ReadonlySet<string> | null) => void) {

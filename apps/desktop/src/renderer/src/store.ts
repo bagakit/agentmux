@@ -5821,7 +5821,7 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence): () => void
   }
   const offRemote = spatial.connect(apply, applyNameAcknowledgement)
   const offLocal = useAppStore.subscribe((state, previous) => {
-    if (coreSpatialPersistence !== spatial || state.loading ||
+    if (coreSpatialPersistence !== spatial || state.loading || (!spatial.ready && adoptingOriginalWorkbench) ||
       (state.topicCategories === previous.topicCategories && state.projectGroups === previous.projectGroups &&
        sameOrdinaryWorkbench(state, previous) &&
        state.spaceZoneBindings === previous.spaceZoneBindings && state.config === previous.config)) return
@@ -6652,6 +6652,64 @@ function mergeFencedRootEdit(original: unknown, before: unknown, after: unknown)
   // Exact authored-vs-original conflict, not an Agent health gate. Neither copy may be overwritten.
   throw new Error('The original saved input differs from an edit made while storage was unreadable. Original bytes and current input are retained; reconcile that input before saving or Quit.')
 }
+
+function deferRestoredWorkbenchInput(original: AgentSteerQueueEntry): AgentSteerQueueEntry {
+  const { preparationWait: _wait, ...entry } = upgradeUnsentMainQuestion(original)
+  return { ...entry, status: entry.status === 'restoring' ? 'restoring' : 'deferred', awaitingExplicitSend: true }
+}
+
+function mergeOriginalWorkbenchInput(local: Partial<PersistedAppState>, current: AppState): Partial<PersistedAppState> {
+  const baseline = partializeAppState(useAppStore.getInitialState())
+  const live = partializeAppState(current)
+  const additionalFields = new Set(['restoredWorkbench', 'sshFileTargets', 'projectGroups', 'spaceZoneBindings',
+    'selectedSpaceMount', 'surveyNotebookId', 'surveyNoteId', 'spaceObjectIcons', 'demandPmoTabIds'])
+  const merged = Object.fromEntries(Object.entries(local).filter(([key]) => Object.hasOwn(baseline, key) || additionalFields.has(key)))
+  const originalQueues = local.agentSteerQueues
+  if (originalQueues && typeof originalQueues === 'object') merged.agentSteerQueues = Object.fromEntries(Object.entries(originalQueues)
+    .map(([owner, entries]) => [owner, Array.isArray(entries) ? entries.map(entry => entry && deferRestoredWorkbenchInput(entry)) : entries]))
+  for (const key of Object.keys(live) as (keyof PersistedAppState)[]) {
+    if (key === 'restoredWorkbench' || key === 'activeWorkspaceId' || key === 'mainSurface' || key === 'workbenchSpaceSelection' ||
+      key === 'projectGroups' || key === 'spaceZoneBindings' || fencedRootEdits.has(key) || !Object.hasOwn(merged, key)) continue
+    try { merged[key] = mergeFencedRootEdit(merged[key], baseline[key], live[key]) }
+    catch (cause) { throw new Error(`Current edits conflict with the saved ${key} record. Both copies are retained and workbench writes remain unavailable.`, { cause }) }
+  }
+  return merged
+}
+
+function adoptOriginalWorkbench(hydrated: AppState, current: AppState): AppState {
+  const config = current.config!
+  const graph = currentCoreSpatialGraph()
+  let persisted = hydrated.restoredWorkbench
+  if (graph) {
+    const original = desktopWorkbenchFromSpatial(graph)
+    persisted = persisted ? preserveOriginalSourceProjection(persisted, original) : original
+  }
+  const restored = restorePersistedWorkbench({ config, sessions: current.sessions, persisted,
+    createTabGroupId: newTabGroupId, preserveEntityIds: graph ? new Set(graph.tabs.map(tab => tab.tabId)) : undefined })
+  const originalTabs = restorePendingAgentLaunchWorkfaces(restored.tabs, hydrated.pendingAgentLaunches, config)
+  const files = projectFileSourceWorkspaces({ ...originalTabs, ...current.tabs }, hydrated.sourceFilesInputs, hydrated.documents)
+  const layouts = { ...restored.layouts }
+  for (const [workspaceId, layout] of Object.entries(current.layouts)) {
+    if (graph && !isOriginalSourceWorkspaceProjection(workspaceId) || !persisted?.layouts[workspaceId]) layouts[workspaceId] = layout
+    else if (layout !== unreadWorkbenchLayouts?.[workspaceId]) {
+      try { layouts[workspaceId] = mergeFencedRootEdit(layouts[workspaceId], unreadWorkbenchLayouts?.[workspaceId], layout) as WorkspaceLayout }
+      catch (cause) { throw new Error('A current workbench layout conflicts with its original saved layout. Both workfaces are retained and workbench writes remain unavailable.', { cause }) }
+    }
+  }
+  const ui = restorePersistedUiState(config, hydrated, graph)
+  const currentLocation = current.workbenchSpaceSelection || current.mainSurface !== 'workbench' ||
+    current.activeWorkspaceId !== reseatActiveWorkspaceId(config, null)
+  const repairNotice = describePersistedTabRepairs(restored.repairs)
+  const fileState = restoreFileSourceDocuments(hydrated, files.scopes) ?? hydrated
+  return { ...hydrated, ...ui, ...currentLocation && { workbenchSpaceSelection: current.workbenchSpaceSelection,
+    activeWorkspaceId: current.activeWorkspaceId, mainSurface: current.mainSurface },
+    ...graph && { projectGroups: current.projectGroups, spaceZoneBindings: current.spaceZoneBindings },
+    tabs: files.tabs, layouts, restoredWorkbench: null,
+    documents: { ...current.documents, ...fileState.documents }, documentIssues: { ...current.documentIssues, ...fileState.documentIssues },
+    retainedDocumentDrafts: fileState.retainedDocumentDrafts, dirtyDocuments: fileState.dirtyDocuments,
+    ...repairNotice && projectErrorObservation(current, new Error(repairNotice), { kind: 'indeterminate' }) }
+}
+
 let workbenchStorageCommit: Promise<void> = Promise.resolve()
 async function checkpointWorkbenchUserState(): Promise<void> {
   if (launcherUnreadEditsPending()) await checkpointLauncherState()
@@ -6765,7 +6823,7 @@ async function flushMessageWorkbench(explicitlyBound: boolean): Promise<void> {
 }
 const workbenchWriteFence = createWriteFencedStorage(persistentWorkbenchStorage.storage)
 
-/** 放行持久化写入。启动路径上的两个开启点都只走这一处。 */
+/** Admit the installed workbench projection to its existing writer. */
 function openPersistWrites(): void {
   workbenchWriteFence.openWrites()
   // Startup installed the restored state while writes were fenced. Admit that state now, rather than
@@ -6787,6 +6845,51 @@ if (typeof window !== 'undefined') {
 
 let persistHydrationPromise: Promise<void> | null = null
 let persistHydrationError: unknown | null = null
+let originalWorkbenchRetry: Promise<void> | null = null
+let adoptingOriginalWorkbench = false
+let unreadWorkbenchLayouts: AppState['layouts'] | undefined
+let unreadWorkbenchWarning: unknown
+
+/** A native restore receipt does not establish this window's write admission. */
+export function retryOriginalWorkbenchStorage(): Promise<void> {
+  if (originalWorkbenchRetry) return originalWorkbenchRetry
+  originalWorkbenchRetry = (async () => {
+    if (!workbenchWriteFence.isOpen()) {
+      try {
+        const state = useAppStore.getState()
+        if (!state.config || state.loading) throw new Error('The original workbench configuration is unavailable. Current work is retained.')
+        if (!__AGENTMUX_WEB_PREVIEW__) await desktopUserDocument.rereadFencedRoot()
+        adoptingOriginalWorkbench = true
+        const warning = await ensurePersistHydrated()
+        if (warning) throw warning
+        openPersistWrites()
+        unreadWorkbenchLayouts = undefined
+        settleUserDocumentSaveFailure(unreadWorkbenchWarning)
+        unreadWorkbenchWarning = undefined
+        const spatial = coreSpatialPersistence
+        if (spatial && !spatial.ready) {
+          // The last unread legacy layout was a possible seed. Its exact
+          // projection can now join the ordinary Core layout writer.
+          void spatial.bootstrap(captureSpatialWorkbench(spatial)).catch(cause => {
+            if (spatial === coreSpatialPersistence) useAppStore.getState().reportWorkbenchSaveFailure(cause)
+          })
+        }
+      } catch (error) {
+        reportUnreadWorkbench(error)
+        throw error
+      } finally { adoptingOriginalWorkbench = false }
+    }
+    // These readers have separate local notices and cannot veto the adopted root.
+    void initializeLauncherState().catch(() => {})
+    void agentBookmarks.retry()
+  })().finally(() => { originalWorkbenchRetry = null })
+  return originalWorkbenchRetry
+}
+
+function reportUnreadWorkbench(error: unknown): void {
+  unreadWorkbenchWarning = new Error('Saved workbench could not be read and adopted. Current work is kept in this window. ' + presentError(error))
+  reportUserDocumentSaveFailure(unreadWorkbenchWarning)
+}
 
 /**
  * Persist hydration is an input to startup recovery, not a background UI nicety. Zustand starts
@@ -8456,10 +8559,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // Restored intent is readable evidence. Only an explicit Send can authorize its execution.
       set((state) => state.loading ? ({ agentSteerQueues: Object.fromEntries(Object.entries(state.agentSteerQueues)
         .map(([sessionId, entries]) => [sessionId, entries.map((original, index) => {
-          const { preparationWait: _wait, ...entry } = upgradeUnsentMainQuestion(original)
+          const entry = deferRestoredWorkbenchInput(original)
           if (entry.mainThread && !original.mainThread) locateThreadInput(sessionId, entry, index)
-          return { ...entry, status: entry.status === 'restoring' ? 'restoring' as const : 'deferred' as const,
-            awaitingExplicitSend: true as const }
+          return entry
         })])) }) : state)
       set({ startupProgress: { step: 'runtime' } })
       // Keep the write fence closed until the restored Workbench has been projected into the live
@@ -8518,13 +8620,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       )
       // 抢救过的持久化 Tab 必须响亮：静默修好等于用户下次发现某一格不见了却无从查证。
       const repairNotice = describePersistedTabRepairs(workbench.repairs)
-      const otherStartupError = [
-        ...(persistWarning
-          ? [`Saved workspace state could not be restored: ${presentError(persistWarning)}`]
-          : []),
-        ...(repairNotice ? [repairNotice] : [])
-      ].join(' ')
+      const otherStartupError = repairNotice || ''
       const startupError = [otherStartupError, emptySessionSnapshotWarning].filter(Boolean).join(' ')
+      if (persistWarning) {
+        unreadWorkbenchLayouts = workbench.layouts
+        reportUnreadWorkbench(persistWarning)
+      }
       // Check the original visible workface's execution Host, rather than every saved remote.
       const restoredSelection = mainRegionReference(restoredUi.workbenchSpaceSelection)
       const selectedRegion = restoredSelection?.displayWorkspaceId === restoredUi.activeWorkspaceId ? restoredSelection : null
@@ -8673,10 +8774,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       })
       // Keep observing and saving through the original Core spatial owner. A failed first
       // read retains the original preference projection until Core can confirm its document.
-      if (ownedSpatial && coreSpatialPersistence === ownedSpatial) {
+      observeOwnedSpatial()
+      // An absent Core graph leaves Desktop's legacy layout as a possible
+      // source. An unread document cannot confirm that the shell is its seed.
+      if (ownedSpatial && coreSpatialPersistence === ownedSpatial && (!persistWarning || ownedSpatial.current)) {
         const spatial = ownedSpatial
         const capture = () => captureSpatialWorkbench(spatial)
-        observeOwnedSpatial()
         try {
           await spatial.bootstrap(capture())
           const closed = get().config?.workspaces.filter(workspace => workspace.closeout) ?? []
@@ -8759,10 +8862,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         try {
           const graph = captureSpatialWorkbench(ownedSpatial)
           if (ownedSpatial.ready) ownedSpatial.stage(graph)
-          else await ownedSpatial.bootstrap(graph)
+          else if (!persistHydrationError || ownedSpatial.current) await ownedSpatial.bootstrap(graph)
         } catch (saveError) { get().reportWorkbenchSaveFailure(saveError) }
       }
       if (!persistHydrationError) openPersistWrites()
+      else if (!unreadWorkbenchWarning) reportUnreadWorkbench(persistHydrationError)
       return () => {
         disposeRuntimeSubscriptions()
         disposeOwnedSpatial()
@@ -16813,13 +16917,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   merge: (persisted, current) => {
     let local = (persisted ?? {}) as Partial<PersistedAppState>
+    if (adoptingOriginalWorkbench) local = mergeOriginalWorkbenchInput(local, current)
     if (fencedRootEdits.size) {
       local = { ...local }
       for (const [key, edit] of fencedRootEdits) (local as Record<string, unknown>)[key] = mergeFencedRootEdit((local as Record<string, unknown>)[key], edit.before, edit.after)
-      persisted = local
     }
     if (!Object.hasOwn(current.config?.appearance ?? {}, 'spaceObjectIcons') && Object.hasOwn(local, 'spaceObjectIcons')) retainedSpaceIconHandoff = local.spaceObjectIcons
-    const state = { ...current, ...persisted as Partial<AppState> }
+    const state = { ...current, ...local as Partial<AppState> }
     if (typeof state.compactGoals !== 'boolean') state.compactGoals = current.compactGoals
     state.pendingAgentLaunches = { ...restoredPendingAgentLaunches(local.pendingAgentLaunches), ...current.pendingAgentLaunches }
     state.nodePublicationDrafts = restoredNodePublicationDrafts(state.nodePublicationDrafts)
@@ -16827,13 +16931,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     state.mountedSpaceObservations = current.mountedSpaceObservations
     state.mountedSpaceSessions = current.mountedSpaceSessions
     if (state.agentSteerQueues) {
-      threadQueueLocations.clear()
-      pendingThreadOperations.clear()
       let changed = false
       const queues = Object.entries(state.agentSteerQueues).map(([sessionId, entries]) => {
         if (!Array.isArray(entries)) return [sessionId, entries] as const
-        const projected = entries.map((entry, index) => {
-          if (entry) locateThreadInput(sessionId, entry, index)
+        const projected = entries.map(entry => {
           if (!entry?.inputReceipt) return entry
           const inputReceipt = retainInputReceipt(undefined, entry.inputReceipt)
           return inputReceipt === entry.inputReceipt ? entry : { ...entry, inputReceipt }
@@ -16844,8 +16945,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       })
       if (changed) state.agentSteerQueues = Object.fromEntries(queues)
     }
-    state.documents = Object.fromEntries(Object.entries(state.documents).map(([key, document]) => [key, document.noteEditing?.attempt?.phase === 'sending'
-      ? { ...document, noteEditing: { ...document.noteEditing, attempt: { ...document.noteEditing.attempt, phase: 'unknown' as const } } } : document]))
+    state.documents = Object.fromEntries(Object.entries(state.documents).map(([key, document]) => {
+      const live = current.documents[key]
+      if (adoptingOriginalWorkbench && live && configValuesEqual(live, document)) return [key, live]
+      return [key, document.noteEditing?.attempt?.phase === 'sending'
+        ? { ...document, noteEditing: { ...document.noteEditing, attempt: { ...document.noteEditing.attempt, phase: 'unknown' as const } } } : document]
+    }))
     state.agentOperations = restoredAgentOperations(state.agentOperations)
     state.noticeReadReceipts = normalizeNotificationReadReceipts(state.noticeReadReceipts)
     // Old Chromium reads never overwrite acknowledged names or clear tombstones.
@@ -16859,8 +16964,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ? current.config!.appearance.spaceObjectIcons : retainedSpaceIconHandoff)
     state.botTaskSelections = restoredBotTaskSelections(state.botTaskSelections)
     const surveyPages = readSurveyPagePreferences(state.surveyPageReferences)
-    return { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), moteChatHosting: restoredMoteChatHosting(state.moteChatHosting), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
-      agentComposerHistoryNavigation: {}, ...restoreSurveyPinPreferences(restoredPinnedItems(state.pinnedItems), state.pinnedItems), surveyProfileView: readSurveyProfileView(state.surveyProfileView).view, surveyProfileViewReadRecovery: readSurveyProfileView(state.surveyProfileView).recovery, surveyPageReferences: surveyPages.references, surveyPageAddedAt: surveyPageTimes(state.surveyPageAddedAt, surveyPages.references), surveyPageReadRecovery: surveyPages.recovery, surveyOrganization: restoreSurveyOrganization(state.surveyOrganization), surveyZoneSelection: restoredSurveySelection(state.surveyZoneSelection), recallZoneSelection: restoredSurveyZoneSelection(state.recallZoneSelection) }
+    const restored = { ...state, recallCardIntents: restoreRecallCardIntents(state.recallCardIntents), moteMainCreationReferences: restoredMoteMainCreationReferences(state.moteMainCreationReferences), agentLearningReviewDrafts: restoredLearningReviewDrafts(state.agentLearningReviewDrafts), manualConnectionIntents: restoredManualConnectionIntents(state.manualConnectionIntents), manualConnectionSelections: restoredManualConnectionSelections(state.manualConnectionSelections), workspaceAgentOrder: restoreWorkspaceAgentOrder(state.workspaceAgentOrder), moteBotRequests: restoredMoteBotRequests(state.moteBotRequests), connectorRoomIntents: restoredConnectorRoomIntents(state.connectorRoomIntents), connectorRoomDrafts: restoredConnectorRoomDrafts(state.connectorRoomDrafts), connectorServiceIntents: restoredConnectorServiceIntents(state.connectorServiceIntents), mailboxNotificationIntents: restoredMailboxNotificationIntents(state.mailboxNotificationIntents), mailboxNotificationFeedback: current.mailboxNotificationFeedback, mailboxNotificationHistory: current.mailboxNotificationHistory, moteConnectionSaveIntents: restoredMoteConnectionSaveIntents(state.moteConnectionSaveIntents), moteChatIntents: restoredMoteChatIntents(state.moteChatIntents), moteChatHosting: restoredMoteChatHosting(state.moteChatHosting), noteCanvasLayouts: restoreNoteCanvasLayouts(state.noteCanvasLayouts), recentMoteAgents: restoredRecentMoteAgents(state.recentMoteAgents), questionReplies: restoredQuestionReplies(state.questionReplies), capsuleQuestionEditors: restoredCapsuleQuestionEditors(state.capsuleQuestionEditors), goalAgentSelectionDrafts: restoredGoalAgentSelectionDrafts(state.goalAgentSelectionDrafts), goalAgentCreationDrafts: restoredGoalAgentCreationDrafts(state.goalAgentCreationDrafts), goalFiniteStartIntents: restoredGoalFiniteStartIntents(state.goalFiniteStartIntents), agentComposerHistory: restoreComposerHistory(state.agentComposerHistory),
+      agentComposerHistoryNavigation: adoptingOriginalWorkbench ? current.agentComposerHistoryNavigation : {}, ...restoreSurveyPinPreferences(restoredPinnedItems(state.pinnedItems), state.pinnedItems), surveyProfileView: readSurveyProfileView(state.surveyProfileView).view, surveyProfileViewReadRecovery: readSurveyProfileView(state.surveyProfileView).recovery, surveyPageReferences: surveyPages.references, surveyPageAddedAt: surveyPageTimes(state.surveyPageAddedAt, surveyPages.references), surveyPageReadRecovery: surveyPages.recovery, surveyOrganization: restoreSurveyOrganization(state.surveyOrganization), surveyZoneSelection: restoredSurveySelection(state.surveyZoneSelection), recallZoneSelection: restoredSurveyZoneSelection(state.recallZoneSelection) }
+    const next = adoptingOriginalWorkbench ? adoptOriginalWorkbench(restored, current) : restored
+    if (next.agentSteerQueues) {
+      threadQueueLocations.clear()
+      if (!adoptingOriginalWorkbench) pendingThreadOperations.clear()
+      for (const [sessionId, entries] of Object.entries(next.agentSteerQueues)) {
+        if (Array.isArray(entries)) entries.forEach((entry, index) => { if (entry) locateThreadInput(sessionId, entry, index) })
+      }
+    }
+    return next
   },
   partialize: partializeAppState
 })(setState, getState, store)
