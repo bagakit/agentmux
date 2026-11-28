@@ -7,38 +7,48 @@ when: "Understand your task and role, refine a materially changed task, or inspe
 # name
 
 <!-- amux:content -->
-The original object owner holds displayName, source and nameRevision; names never
-authenticate identity, ownership or execution. Read name history for the exact Agent/Tab
-before a confirmation. Keep object identity, name source, operation and revision separate.
+## When to name
 
-## Name your task early
+Name your own Session once early, as soon as you understand the task and your role (a clear
+first request is enough; otherwise clarify first). Refine only after a substantial task
+change when the current name no longer fits. Self-naming never renames a Tab or another
+Agent; coordinating main Agents naming entrusted Sessions follow `amux mote playbook pmo`.
 
-Once you understand the task and your role, give your own Session a concise name describing
-the current task and phase. A clear first request is enough; otherwise clarify the task first.
-Do not wait for completion, use a fixed turn count, or claim planned work is already done.
-Name once after understanding the task; refine only after a substantial task change and only
-when the current name needs to change. Self-naming never renames a Tab or another Agent. A
-coordinating main Agent that names the Sessions explicitly entrusted to its work follows the
-naming section of amux mote playbook pmo instead.
+## Choose a high-signal name
 
-Use the full Session ID from whoami, then agent inspect to read displayName availability,
-source and nameRevision. Read agent rename --help and use agent rename --derived with that
-observed revision. If availability is unavailable or the revision is unknown, do not guess
-revision zero or an identity. A Tab's nameRevision comes from space inspect. --clear also needs
-the observed revision, and --name=--help is valid name text. On a revision conflict, read the
-target again and let the caller confirm the new intent; never overwrite a concurrent rename
-automatically. A save failure keeps the applied value, returns partial and exits nonzero. A
-null override says nothing about whether a Session exists, is retired or is healthy, and
-readable Core facts are still reported while the client is unavailable.
-Preserve manual names, manual clears, launch names and retained
-names with unknown provenance; the original naming owner enforces their priority.
-If the name is protected, naming is unavailable, or the edit fails, continue the main task.
-Do not loop on renaming, send naming reminders, or make naming a prerequisite for useful work.
+Optimize for fast human scanning across many parallel Agents:
 
-Use agent rename or space rename for the original object's edit. Autonomous suggestions use
-the supported derived mode, preserving manual names and manual clears. name confirm asks the
-original owner to confirm one original name operation on disk without replaying its edit;
-it is not a human naming approval. A derived label is not human approval either.
-After an unknown edit/confirmation, read the same operation and current revision before any
-further change. Current names cannot certify a lost response. Naming failures retain the
-original Session, Run and user working surface; do not replace an object to obtain a name.
+- **Front-load the anchor**: put the distinguishing topic, module or workstream in the first
+  few words so related Sessions cluster and unrelated ones stand apart. Avoid leading with
+  generic verbs ("fix", "check", "update") or repeating the current project name unless
+  disambiguating across projects.
+- **Keep it short and factual**: describe the current task and phase concisely; never copy
+  a full prompt or claim planned work is already done.
+- **Optional peer style check**: when aligning with nearby peers helps, read your current
+  Zone first (`space inspect --zone ZONE --presentation-status`), or your current Space
+  (`--space SPACE --presentation-status`) if needed—never scan global `space state` or
+  unrelated Spaces. Keep only peers whose `nameSource` is `manual`, `launch`, `derived` or
+  `retained` (skip `fallback`, `prompt`, unconfirmed placeholders and noisy one-word or
+  timestamp labels), and match the language and clean format (such as `[Area] task` or
+  `Topic action`) of clear named peers. If unavailable or no clear style appears, name
+  directly without retrying.
+
+## Apply safely and recover
+
+1. Get your full Session ID from `whoami`, then run `agent inspect` to read `displayName`
+   availability, `source` and `nameRevision` (a `null` override only means no saved label,
+   not that the Session is missing or retired).
+2. Read `agent rename --help`, then submit `agent rename --derived` with that observed
+   `nameRevision`. If availability is unavailable or the revision is unknown, never guess
+   revision zero; `--clear` and Tab `space rename` (revision from `space inspect`) follow
+   the same observed-revision rule, and `--name=--help` is valid name text.
+3. The original owner protects `manual` names, manual `clear`, `launch` names and `retained`
+   names with unknown provenance, and rejects stale revisions—never overwrite a concurrent
+   rename automatically.
+4. Names never authenticate identity, ownership, execution or human approval (a derived
+   label is not human approval either). After an unknown or partial result (a save failure
+   keeps the applied value), inspect `name history` for the exact object and check the same
+   operation and current revision before acting; `name confirm` confirms one original
+   operation on disk without replaying its edit.
+5. If protected, unavailable or failed, keep the original Session, Run and working surface
+   and continue the main task—never loop on renaming or replace an object to obtain a name.

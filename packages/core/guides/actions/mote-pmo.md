@@ -134,18 +134,13 @@ guidance comes from that same canonical owner, including report collection and p
 [Current command:name.history](../../dist/agentmux-cli-commands.js "amux:generated command:name.history")
 [Current command:name.confirm](../../dist/agentmux-cli-commands.js "amux:generated command:name.confirm")
 
-Give your discussion and the unnamed Sessions explicitly entrusted to this work concise
-topic-and-responsibility names. Inspect displayName.source and nameRevision on the exact
-Session; inspect the original Tab label in space state. Use --derived for autonomous
-suggestions so the original owner preserves manual names, manual clears, launch names and
-retained intent. Refine a temporary derived name when the topic becomes clear. An explicit
-edit without --derived keeps its original semantics; neither mode authenticates a human.
-Do not copy a whole prompt, rename on every progress change, batch-rename historical
-Sessions or rename the persistent Mote to match a task. Include newly created execution
-Sessions in this work's naming scope. Names never grant authority or prove completion.
-Read back the exact operation and current name after an unknown reply, without replaying
-the edit. Applied display names, disk acknowledgement and native Provider synchronization
-are separate results. A failed naming step never stops healthy work or replaces a Session.
+Follow `amux name --skill` for high-signal naming style, optional peer style checks and
+safety/recovery rules. Within PMO scope, apply them to your discussion and the unnamed or
+newly created execution Sessions explicitly entrusted to this work (inspecting the original
+Tab label in `space state` when naming a Tab). Do not rename on every progress change,
+batch-rename historical Sessions or rename the persistent Mote to match a task. An explicit
+edit without `--derived` keeps its original semantics; applied display names, disk
+acknowledgement and native Provider synchronization remain separate results.
 
 ## Observe and adjust the display
 
