@@ -763,6 +763,85 @@ it('preserves existing cold state across protocols with identical handoff names 
   expect(f.signal).not.toHaveBeenCalled()
 })
 
+function directionalVersion(fields = {}) {
+  return 'ctxmuxd 0.1.0 (protocol 19, handoff opaque-public-declaration)\n' + JSON.stringify({
+    schema: 'ctxmux.handoff-contract.v1', protocol: 19, stateSchema: 12, writes: 'next',
+    accepts: [{ protocol: 19, handoff: 'next' }, { protocol: 18, handoff: 'opaque-public-declaration' }],
+    ...fields,
+  }) + '\n'
+}
+
+it('prepares a declared cross-protocol transfer and checks the selected reader again before signaling', async () => {
+  const f = await withDifferentProtocol()
+  f.versionResponse(directionalVersion())
+  const plan = await f.prepare()
+  expect(plan.before.runtime.runtimeId).toBe(f.runtime.runtimeId)
+  f.versionResponse(directionalVersion({ accepts: [{ protocol: 19, handoff: 'next' }] }))
+  const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate)
+  expect(outcome.signalSent).toBe(false)
+  expect(outcome.error).toMatch(/handoff/i)
+  expect(f.signal).not.toHaveBeenCalled()
+  await expect(lstat(f.receiptPath + '.handoff')).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it.each([
+  { schema: 'unknown' }, { protocol: 18 }, { stateSchema: 0 }, { writes: 'unreadable' },
+  { accepts: [{ protocol: 19, handoff: 'next' }, { protocol: 20, handoff: 'opaque-public-declaration' }] },
+  { accepts: [{ protocol: 19, handoff: 'next' }, { protocol: 18, handoff: 'another' }] },
+])('rejects an unqualified directional handoff %j before extraction', async fields => {
+  const f = await withDifferentProtocol()
+  f.versionResponse(directionalVersion(fields))
+  await expect(f.prepare()).rejects.toThrow(/handoff/i)
+  expect(hooks.exec.mock.calls.some(([command]) => command === '/usr/bin/tar')).toBe(false)
+  expect(f.signal).not.toHaveBeenCalled()
+})
+
+it('uses the declared writer and store schema for a directional handoff even when both headers match', async () => {
+  const f = await withDifferentProtocol()
+  const source = { schema: 'ctxmux.handoff-contract.v1', protocol: 18, stateSchema: 12, writes: 'source',
+    accepts: [{ protocol: 18, handoff: 'source' }] }
+  f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff opaque-public-declaration)\n' + JSON.stringify(source))
+  await expect(f.prepare()).rejects.toThrow(/handoff/i)
+  f.versionResponse(directionalVersion())
+  await expect(f.prepare()).rejects.toThrow(/handoff/i)
+  const accepts = [{ protocol: 18, handoff: 'source' }, { protocol: 19, handoff: 'next' }]
+  f.versionResponse(directionalVersion({ accepts, stateSchema: 7 }))
+  await expect(f.prepare()).rejects.toThrow(/handoff/i)
+  f.versionResponse(directionalVersion({ accepts }))
+  await expect(f.prepare()).resolves.toHaveProperty('before.runtime.runtimeId', f.runtime.runtimeId)
+})
+
+it('checks the persistent schema of the actual stopped source before a directional handoff', async () => {
+  const f = await withDifferentProtocol()
+  hooks.live.mockResolvedValue('dead')
+  await mkdir(f.configured, { recursive: true })
+  await writeFile(join(f.configured, 'state.lock'), '')
+  const path = join(f.configured, 'state.sqlite3')
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`PRAGMA user_version=12;
+      CREATE TABLE runtime_meta (singleton INTEGER PRIMARY KEY, runtime_id TEXT, schema_version INTEGER);
+      INSERT INTO runtime_meta VALUES (1, 'original', 12)`)
+  } finally { db.close() }
+  const original = await readFile(path)
+  f.versionResponse(directionalVersion({ stateSchema: 7 }))
+  await expect(f.prepare()).rejects.toThrow('existing state schema')
+  await expect(installer.prepareUiRuntime(f.old, f.candidate, null)).rejects.toThrow('existing state schema')
+  f.versionResponse(directionalVersion())
+  await expect(f.prepare()).resolves.toBeNull()
+  expect(await readFile(path)).toEqual(original)
+  expect(f.signal).not.toHaveBeenCalled()
+})
+
+it('requires a coordinated client update before a directional handoff changes the live protocol', async () => {
+  const f = await withDifferentProtocol()
+  f.versionResponse(directionalVersion())
+  expect(await installer.alignInstalledRuntime(f.candidate, {})).toMatchObject({ status: 'incompatible' })
+  expect(f.signal).not.toHaveBeenCalled()
+  await expect(f.prepare()).resolves.toHaveProperty('before.runtime.runtimeId', f.runtime.runtimeId)
+})
+
 it('refuses unequal public handoff declarations before SDK extraction, signal or application cutover', async () => {
   const f = await fixture(), receipt = await readFile(f.receiptPath)
   f.outgoingVersionResponse('ctxmuxd 0.1.0 (protocol 18, handoff source-generation)\n')
