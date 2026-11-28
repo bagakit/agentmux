@@ -13,9 +13,9 @@ import { expect, it } from 'vitest'
  */
 const dist = fileURLToPath(new URL('../dist/', import.meta.url))
 const entry = join(dist, 'agentmux.js')
-const forbidden = ['client.js', 'runtime-client.js', 'agent-session-recovery/service.js', 'providers/index.js', 'ctxmux-run-adapter.js']
+const forbidden = ['client.js', 'runtime-client.js', 'agent-session-recovery/service.js', 'providers/index.js', 'ctxmux-run-adapter.js', 'remote-core-upgrade.js']
 
-function loadedCoreModules(args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; core: string[] } {
+function loadedCoreModules(args: string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; core: string[]; sqlite: boolean } {
   const dir = mkdtempSync(join(tmpdir(), 'amux-cli-graph-'))
   try {
     const hook = join(dir, 'record.mjs'), out = join(dir, 'loaded.json')
@@ -24,7 +24,8 @@ function loadedCoreModules(args: string[], env: NodeJS.ProcessEnv = {}): { statu
       `process.on('exit', () => writeFileSync(${JSON.stringify(out)}, JSON.stringify(loaded)))\n`)
     const run = spawnSync(process.execPath, ['--import', hook, entry, ...args], { encoding: 'utf8', env: { ...process.env, ...env }, timeout: 30_000 })
     const loaded: string[] = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : []
-    return { status: run.status, stdout: run.stdout, core: loaded.filter(url => url.startsWith('file://' + dist)).map(url => url.slice(('file://' + dist).length)) }
+    return { status: run.status, stdout: run.stdout, sqlite: loaded.includes('node:sqlite'),
+      core: loaded.filter(url => url.startsWith('file://' + dist)).map(url => url.slice(('file://' + dist).length)) }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
@@ -37,6 +38,7 @@ it('amux --help loads no in-process Core client, Provider or Runtime adapter mod
   expect(run.status).toBe(0)
   expect(run.stdout).toContain('amux')
   expect(run.core, 'the recorder saw the CLI entry itself').toContain('agentmux.js')
+  expect(run.sqlite).toBe(false)
   expect(run.core.filter(name => forbidden.includes(name))).toEqual([])
 })
 
@@ -47,6 +49,7 @@ it('an ordinary RPC command to an absent endpoint loads none of them either', ()
     const run = loadedCoreModules(['--endpoint', `unix:${join(dir, 'absent.sock')}`, 'whoami'], { AGENTMUX_AGENT_SESSION_ID: '', AGENTMUX_AGENT_CAPABILITY: '' })
     expect(run.status).not.toBe(0)
     expect(run.core).toContain('agentmux.js')
+    expect(run.sqlite).toBe(false)
     expect(run.core.filter(name => forbidden.includes(name))).toEqual([])
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

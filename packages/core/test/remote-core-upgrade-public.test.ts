@@ -165,7 +165,7 @@ it('actual compiled CLI keeps inspect pure and explicitly reconnects the origina
   expect(save).toHaveBeenCalledOnce(); expect(check).toHaveBeenCalledOnce(); expect(inspect).toHaveBeenCalledTimes(2); expect(deploy).not.toHaveBeenCalled()
 })
 
-it('maintenance write authority is preserved before the original forward owner and cannot be forged by managed Agents', async () => {
+it('maintenance writes preserve an authenticated local Agent only on the original user operator transport', async () => {
   const f = await rpcOwnerFixture()
   const forward = vi.fn(async () => ({ receipt: null }))
   const service = new AgentMuxRpcService({ coreClients: f.coreClients, forwardControl: forward as never })
@@ -173,7 +173,7 @@ it('maintenance write authority is preserved before the original forward owner a
     const input = { id: 'remote', operationId: 'original-operation' }
     for (const method of ['settings.hosts.upgrade', 'settings.hosts.upgrade-reconnect'] as const) {
       const params = method === 'settings.hosts.upgrade' ? { ...input, expected } : input
-      await expect(service.call(method, params, { caller: f.credentials, principal: { kind: 'user', id: 'local-user' }, transport: 'unix' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+      await expect(service.call(method, params, { caller: f.credentials, principal: { kind: 'device', id: 'other-device' }, transport: 'relay' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
       await expect(service.call(method, params, {})).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     }
     expect(forward).not.toHaveBeenCalled()
@@ -181,8 +181,14 @@ it('maintenance write authority is preserved before the original forward owner a
       await service.call('settings.hosts.upgrade-reconnect', input, { principal: { kind, id: 'approved-' + kind }, transport: kind === 'user' ? 'unix' : 'relay' })
     }
     expect(forward).toHaveBeenCalledTimes(2)
+    const operator = { caller: f.credentials, principal: { kind: 'user', id: 'local-user' }, transport: 'unix' } as const
+    for (const method of ['settings.hosts.upgrade', 'settings.hosts.upgrade-reconnect'] as const) {
+      const params = method === 'settings.hosts.upgrade' ? { ...input, expected } : input
+      await service.call(method, params, operator)
+      expect(forward).toHaveBeenLastCalledWith(method, params, expect.objectContaining(operator))
+    }
     await service.call('settings.hosts.upgrade-inspect', input, { caller: f.credentials, transport: 'unix' })
-    expect(forward).toHaveBeenCalledTimes(3)
+    expect(forward).toHaveBeenCalledTimes(5)
     expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   } finally { await service.dispose(); await f.close() }
 })

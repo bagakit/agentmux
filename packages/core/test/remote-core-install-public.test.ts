@@ -43,7 +43,7 @@ it('compiled CLI discovers and calls the real saved Host install adapter, then r
   }
   const guide = await runCompiledObjectCli(['settings', '--skill'], env)
   expect(guide.code).toBe(0); expect(guide.stdout).toContain('First install on a saved Linux SSH Host')
-  expect(guide.stdout).toContain('managed Agent cannot grant it')
+  expect(guide.stdout).toMatch(/local managed Agent on that original user operator transport\s+can perform the user-authorized installation/)
   expect(seen).toEqual([])
   const check = await runCompiledObjectCli(['settings', 'hosts', 'install-check', host.id], env)
   expect(check.code, check.stderr).toBe(0); expect(JSON.parse(check.stdout).result.check).toMatchObject({ input: host, eligible: false })
@@ -67,7 +67,7 @@ it('strict public parsing binds target, admission and original operation identit
     expect(() => parseRpcControlResult('settings.hosts.install', { receipt: changed }, params)).toThrow()
   }
 })
-it('public service refuses managed Agents before the install owner is called', async () => {
+it('public service refuses a managed caller on a device transport and an anonymous caller before installation', async () => {
   const f = await rpcOwnerFixture(), forward = vi.fn(async () => ({ receipt: original }))
   const service = new AgentMuxRpcService({ coreClients: f.coreClients, forwardControl: forward as never })
   try {
