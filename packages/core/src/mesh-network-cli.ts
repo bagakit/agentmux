@@ -11,7 +11,7 @@ const meshCommands: readonly AgentMuxCliCommand[] = ([
   ['mesh.networks', '[--input FILE|-]', 'List the Mesh domains owned by this Core.'],
   ['mesh.inspect', '[--peer PEER_ID] [--device-access] [--input FILE|-]', 'Read this Core’s network and optionally verified device access candidates or the selected peer’s last outbound connection failure.'],
   ['mesh.group.link', '--input FILE|-', 'Resolve a signed group publisher to the exact original endpoint and current route.'],
-  ['mesh.group.inspect', '', 'Inspect the original group directory and pending admission requests.'],
+  ['mesh.group.inspect', '[--input FILE|-]', 'Inspect the original group directory and pending admission requests.'],
   ['mesh.group.create', '--input FILE|-', 'Establish the group from this original Core and sign its first directory.'],
   ['mesh.group.join', '--input FILE|-', 'Submit or resume the original admission at a chosen group entry.'],
   ['mesh.group.approve', '--input FILE|-', 'Approve a pending applicant by its original operation and peer.'],
@@ -23,7 +23,7 @@ const meshCommands: readonly AgentMuxCliCommand[] = ([
   flags: { '--host': 'value', '--expected-runtime': 'value', '--input': 'data', ...(method === 'mesh.networks' ? {} : { '--domain': 'value' as const }), ...(method === 'settings.mesh.inspect' ? { '--operation-id': 'data' as const } : {}), ...(method === 'mesh.inspect' ? { '--peer': 'value' as const, '--device-access': 'boolean' as const } : {}) },
   details: 'All JSON inputs accept optional target:{hostId,expectedRuntimeId}. Select a saved operator Host with paired --host/--expected-runtime or JSON target, never both. The entry validates its original caller; the selected Core independently authorizes its saved operator carrier. Device/delegated access grants no remote operator permission. ' + (isMeshGroupMethod(method) ? ({
     'mesh.group.link': 'JSON {networkId,peerId,runtimeId,serverId,daemonPublicKeyB64}. Select the exact descriptor from mesh inspect and keep the original target after route failure.',
-    'mesh.group.inspect': 'Report the original Core, signed group directory, and pending requests for the operator.',
+    'mesh.group.inspect': 'Optional JSON {target?,domain?}. Select the domain once, with --domain or JSON domain. Returns the original Core, signed group directory and pending requests for the operator.',
     'mesh.group.create': 'JSON {operationId,expectedRevision,configuration,validUntil}. Supply gateway settings with empty members and peers. Validity is an explicit absolute Unix time in milliseconds.',
     'mesh.group.join': 'JSON {operationId,expectedRevision,configuration,invitation:{authorityPublicKey,entryPeerId,entry:{endpoint,useTls},issuer?}}. Supply the original group name, empty members and peers. A gateway joining as an entry also requires the original management ingress in issuer.',
     'mesh.group.approve': 'JSON {operationId,peerId}. Use the original request shown by mesh group inspect.',
