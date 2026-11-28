@@ -10,5 +10,4 @@
 .receipt-gallery__preferences select { min-height: 28px; max-width: 100%; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); color: var(--text-2); background: var(--surface-1); font: inherit; }
 .receipt-gallery__preferences :is(input, select):focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
 .receipt-gallery__conversation { min-width: 0; min-height: 104px; padding: var(--sp-3); border-radius: var(--radius); background: var(--surface-0); }
-.receipt-gallery__boundary { margin: var(--sp-3) 0 0; color: var(--text-3); font-size: var(--fs-meta); }
 @media (pointer: coarse) { .receipt-gallery__preferences label, .receipt-gallery__preferences select { min-height: 44px; } }

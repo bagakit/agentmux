@@ -18,6 +18,7 @@ export type CapturedMessagePresentation = Pick<ConversationMessageProps, 'detail
   expandedContent: boolean
   inputReadPending: boolean
   renderSubmissionOriginal: NonNullable<ConversationMessageProps['renderSubmissionOriginal']>
+  receiptOriginals?: ConversationMessageProps['receiptOriginals']
   bodyExpanded?: boolean
   onBodyExpandedChange(open: boolean): void
   expandedOriginals: ReadonlySet<string>

@@ -129,10 +129,10 @@ export function conversationSourcePresenter(timeline: ConversationTimeline) {
     if (primary?.original.kind === 'captured') for (const field of ['content', 'toolInput', 'toolOutput'] as const) if (primary.original.item[field] !== undefined)
       fields[field] = slotDisplay({ recordId: primary.id, recordRevision: primary.revision, selector: { kind: 'captured-field', field }, placement: 'body' })
     const main = display(originals)
-    // Membership is already decided by Core. Only expose original submission facts
-    // beside a readable native canonical body; never search another event for a match.
+    // A captured contribution that already supplies the body owns its own receipt.
+    const bodyOwner = slots[0]?.recordId
     const submissions = primary?.original.kind === 'native' && record.event
-      ? originals.filter(source => source.original.kind === 'captured' && source.original.item.kind === 'user_message' && source.original.item.source === 'user') : []
+      ? originals.filter(source => source.id !== bodyOwner && source.original.kind === 'captured' && source.original.item.kind === 'user_message' && source.original.item.source === 'user') : []
     const unreadTarget = originals.some(original => [...(targetRelations.get(original.id) ?? [])].some(target => {
       const codes = gapCodes.get(target)
       return codes?.has('CONVERSATION_ANCHOR_UNREAD') || codes?.has('CONVERSATION_OBSERVED_TARGET_UNREAD')

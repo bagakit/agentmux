@@ -49,7 +49,7 @@ import type { ConversationTraceDisclosure } from '../lib/conversation-trace-disc
 import { ConversationDirectReceipt, ConversationDirectReceiptInspector, ConversationDirectSource, type DirectReceiptReading } from './ConversationDirectReceipt.js'
 import { SubmissionPopoverReading } from './ConversationLinkedReceipt.js'
 import { ConversationPersonIdentity } from './ConversationPersonIdentity.js'
-import { ConversationPrimaryReceipt, ConversationSubmissionMetadata, ConversationSubmissionSummary } from './ConversationSubmissionMetadata.js'
+import { ConversationPrimaryReceipt, ConversationSubmissionMetadata, ConversationSubmissionSummary, type ConversationReceiptOriginals } from './ConversationSubmissionMetadata.js'
 import { ConversationSourceLabels } from './ConversationSourceLabels.js'
 import type { ConversationSources } from '../lib/conversation-sources.js'
 
@@ -99,6 +99,7 @@ export type ConversationMessageProps = {
   contextInDetails?: boolean
   /** The owning conversation supplies the same original reader for an exact submission contribution. */
   renderSubmissionOriginal?(record: ConversationSourceRecord): ReactNode
+  receiptOriginals?: ConversationReceiptOriginals | undefined
   readNativeSubmissionText?: (() => string | undefined) | undefined
   /** Independent host actions; the shared reader remains the only message body. */
   messageActions?: ReactNode
@@ -230,7 +231,7 @@ function ConversationCollaborationOriginal({ parts, identity, hasResources }: {
 /** A readable message, shared by Activity, native history and Gallery. The host owns identity
  * resolution, timeline ordering, file destinations and continuation; this component owns display. */
 export function ConversationMessage({
-  active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
+  active = true, sendReceipt = false, primarySubmission, capturedAgentSubmission, compact: compactLayout = false, processContent = false, continuation = false, expandedContent = false, bodyExpanded, onBodyExpandedChange, expandedOriginals, onOriginalExpandedChange, detailsOnlyMetadata = false, sourceLabelsInDetails = false, recordTitle, messagePhase, recordedIdentity = false, nativeCollaboration: explicitNativeCollaboration, revealDetailsSourceKey, messageDetails, messageStatus, renderSubmissionOriginal, receiptOriginals, readNativeSubmissionText, messageActions, located = false, copyText, onCopy, copyInParent = false,
   speaker: recordedSpeaker, conversationEvent, originalRole, sources, conversationSessionId, itemRef, inputSource, publicContent, declaredTrigger, inputContext, inputContextSource, showInputSource = true, executionHostId, describeSpeaker, name, providerId, content, contentBoundary = 'wire', referenceEvidence, a2aNotificationId, notificationRecords, locatedSourceKey, messageTiming, messageHeaderTime, messageBadge, directMessage, contextInDetails, questionAnswers, questionDiagnostic, status, createdAt, timeFormatter, origin, workspaceRoot = '', homeDir = '', messageId = '',
   openWorkspaceFile, readPastedImage, adoptedImageRecords, readHistoryResource, nativeResourceRecord, openHttpLink, onContinue, selectionAction = 'annotate', onSelectAnnotation, expandedTraces: controlledTraces, onToggleTrace: controlledToggle, traceDisclosure
 }: ConversationMessageProps) {
@@ -311,7 +312,7 @@ export function ConversationMessage({
         : readPastedImage?.(path) ?? null
     }
     return { read, indices: new Set(Array.from(images.values(), image => image.index)) }
-  }, [Boolean(prefix), adoptedImageRecords, readHistoryResource, nativeResourceRecord?.recordId, nativeResourceRecord?.turnId,
+  }, [adoptedImageBody, adoptedImageRecords, readHistoryResource, nativeResourceRecord?.recordId, nativeResourceRecord?.turnId,
     nativeResourceRecord?.source.providerId, nativeResourceRecord?.source.nativeSessionId, content, readPastedImage])
   const directEnvelope = directMessage && recordedSpeaker?.role === 'agent' && recordedSpeaker.id === directMessage.senderSessionId &&
     prefix?.kind === 'content' && prefix.declaredMessageId === directMessage.messageId && prefix.declaredAgentSessionId === directMessage.senderSessionId ? prefix : null
@@ -456,13 +457,13 @@ export function ConversationMessage({
   const inspector = directOwner && directMessage && itemRef ? { owner: directOwner, direct: directMessage, scope: itemRef,
     message: journal, onRead: setDirectReading, timeFormatter } : undefined
   const submissionMetadata = sources?.submissions?.length ? <ConversationSubmissionMetadata records={sources.submissions} renderClock={renderClock}
-          eventHeader={Boolean(eventFace)}
+          originals={receiptOriginals}
           readNativeText={!prefix && !inputContext && !declaredTrigger && !hasQuestionAnswers ? readNativeSubmissionText : undefined} nativeReadable={inputSource?.kind === 'native' && hasContent}
           {...(expandedOriginals ? { expandedRecords: expandedOriginals } : {})} {...(onOriginalExpandedChange ? { onOpenChange: onOriginalExpandedChange } : {})}
           {...(locatedSourceKey ? { locatedSourceKey } : {})} {...(renderSubmissionOriginal ? { renderOriginal: renderSubmissionOriginal } : {})} /> : null
   // Only the original submission or the already-associated native body owns the visible receipt.
   const primaryReceipt = primarySubmission
-    ? <ConversationPrimaryReceipt {...primarySubmission} active={active} renderClock={renderClock} /> : null
+    ? <ConversationPrimaryReceipt {...primarySubmission} active={active} renderClock={renderClock} originals={receiptOriginals} /> : null
   const nativeBubble = inputSource?.kind === 'native' && hasContent && !compact && !embeddedContent && !isTraceOnly &&
     (eventFace || speaker?.role === 'human' || speaker?.role === 'external') ? submissionMetadata : null
   const bubbleSubmissions = primaryReceipt ?? (journal ? <ConversationDirectReceipt message={journal} timeFormatter={timeFormatter} /> : nativeBubble)

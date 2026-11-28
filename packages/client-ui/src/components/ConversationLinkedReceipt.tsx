@@ -1,22 +1,13 @@
-import { Activity, createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Activity, createContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '../theme/icons.js'
 import { ConversationReceiptMarkContent, conversationReceiptMarkAttributes, type ConversationReceiptMark } from './ConversationReceiptMark.js'
 import { ConversationDetailPopover } from './ConversationDetailPopover.js'
 
 export const SubmissionPopoverReading = createContext(false)
 
-/** An explicit Keep reader stays in place until its existing focus and selection are released. */
-function holdsReading(node: HTMLElement | null) {
-  if (!node) return false
-  const doc = node.ownerDocument
-  if (node.contains(doc.activeElement)) return true
-  const selection = doc.defaultView?.getSelection()
-  return Boolean(selection && !selection.isCollapsed && selection.rangeCount && selection.getRangeAt(0).intersectsNode(node))
-}
-
 /** The receipt and its original share an anchor, one dialog and the exact captured reader. */
-export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, repeatsBody, recordDetails, openOriginal, onOpenChange, children }: {
-  mark: ConversationReceiptMark; clock: string; compact: boolean; hide: boolean; reveal: boolean
+export function ConversationLinkedReceipt({ mark, clock, hide, reveal, revealRecord, repeatsBody, recordDetails, openOriginal, onOpenChange, children }: {
+  mark: ConversationReceiptMark; clock: string; hide: boolean; reveal: boolean; revealRecord?: string | undefined
   repeatsBody?(): boolean
   recordDetails: ReactNode
   openOriginal?: boolean | undefined
@@ -25,22 +16,12 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
 }) {
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
-  const inline = useRef<HTMLDetailsElement>(null)
   const [page, setPage] = useState<'status' | 'record' | 'original' | null>(null)
   const [read, setRead] = useState(false)
-  const [, refreshFocus] = useState(0)
-  const refresh = () => refreshFocus(previous => previous + 1)
-  const readingInline = holdsReading(inline.current)
-  const showInline = !page && (!compact || readingInline)
-  const visible = !hide || Boolean(page || reveal || openOriginal) || holdsReading(trigger.current)
+  const [focused, setFocused] = useState(false)
+  const visible = !hide || Boolean(page || reveal || revealRecord || openOriginal) || focused
   const showRecordLink = page === 'status' && (children == null || repeatsBody?.())
   const previousPage = useRef(page)
-  useEffect(() => {
-    const doc = inline.current?.ownerDocument
-    if (!readingInline || !doc) return
-    doc.addEventListener('selectionchange', refresh)
-    return () => doc.removeEventListener('selectionchange', refresh)
-  }, [readingInline])
   useLayoutEffect(() => {
     if (!reveal) return
     onOpenChange?.(true)
@@ -50,11 +31,16 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
     setPage('original')
   }, [reveal])
   useLayoutEffect(() => {
-    if (openOriginal && !showInline) {
+    if (openOriginal) {
       setRead(true)
       setPage('original')
     }
-  }, [openOriginal, showInline])
+  }, [openOriginal])
+  useLayoutEffect(() => {
+    if (!revealRecord) return
+    trigger.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    setPage('record')
+  }, [revealRecord])
   useLayoutEffect(() => {
     if (page && previousPage.current && page !== previousPage.current) {
       trigger.current?.ownerDocument.getElementById(id)?.focus({ preventScroll: true })
@@ -70,15 +56,9 @@ export function ConversationLinkedReceipt({ mark, clock, compact, hide, reveal, 
     setPage('original')
     onOpenChange?.(true)
   }
-  if (showInline) return <details ref={inline} open className="message-disclosure" data-submission
-    onFocusCapture={refresh} onBlurCapture={refresh}>
-    <summary hidden>原提交</summary>
-    <div className="message-disclosure__body">{children}</div>
-  </details>
-
   const title = mark.label + ' · 原提交 ' + clock
   return <><button ref={trigger} type="button" {...conversationReceiptMarkAttributes(mark, title)} hidden={!visible} aria-haspopup="dialog"
-    aria-expanded={Boolean(page)} aria-controls={page ? id : undefined} onFocus={refresh} onBlur={refresh}
+    aria-expanded={Boolean(page)} aria-controls={page ? id : undefined} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
     onClick={() => page ? close() : setPage('status')}>
     <ConversationReceiptMarkContent mark={mark} /><time>{clock}</time>
   </button>{(page || read) && trigger.current && <Activity mode={page ? 'visible' : 'hidden'}>
