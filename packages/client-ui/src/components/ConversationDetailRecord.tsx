@@ -3,6 +3,32 @@ import { conversationRangeIntersects } from '../lib/use-conversation-reading-sel
 
 const recordSelector = '[data-conversation-layout-key]'
 
+function rangeEdgeChild(parent: Element, container: Node, offset: number, edge: 'start' | 'end'): ChildNode | null {
+  if (parent === container) return parent.childNodes.item(edge === 'start' ? offset : offset - 1)
+  if (!parent.contains(container)) return edge === 'start' ? parent.firstChild : parent.lastChild
+  let child = container
+  while (child.parentNode !== parent) child = child.parentNode!
+  return child as ChildNode
+}
+
+function visitSelectedRecords(branch: Element, range: Range, visit: (node: HTMLElement, range?: Range) => void): void {
+  const first = rangeEdgeChild(branch, range.startContainer, range.startOffset, 'start')
+  const last = rangeEdgeChild(branch, range.endContainer, range.endOffset, 'end')
+  if (!first || !last) return
+  // Only the two endpoint branches can be partially selected. Whole interior
+  // branches can use the browser's selector without a range test per record.
+  for (let node: ChildNode | null = first; node; node = node.nextSibling) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const element = node as HTMLElement
+      const endpoint = node.contains(range.startContainer) || node.contains(range.endContainer)
+      if (element.matches(recordSelector)) visit(element, endpoint ? range : undefined)
+      if (endpoint) visitSelectedRecords(element, range, visit)
+      else for (const record of element.querySelectorAll<HTMLElement>(recordSelector)) visit(record)
+    }
+    if (node === last) break
+  }
+}
+
 /** A presentation choice retains the original component and body state. */
 export function ConversationDetailRecord({ visible, children }: { visible: boolean; children: ReactNode }) {
   return <div className="conversation-detail-record" hidden={!visible} inert={!visible}>{children}</div>
@@ -31,7 +57,7 @@ export function protectedConversationDetailRecords(reader: HTMLElement | null, r
     const local = reader.contains(common)
     if (local) protectAncestors(commonElement ?? common.parentElement)
     const branch = local ? commonElement : reader
-    for (const node of branch?.querySelectorAll<HTMLElement>(recordSelector) ?? []) protect(node, range)
+    if (branch) visitSelectedRecords(branch, range, protect)
   }
   return protectedKeys
 }
