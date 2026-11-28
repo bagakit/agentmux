@@ -4,7 +4,7 @@ import { act, type ReactNode } from 'react'
 import { type Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { beforeEach, afterEach, describe, it, expect, vi, type MockInstance } from 'vitest'
-import type { AgentMuxClient, AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
+import type { AgentSessionHistoryPage, AgentTimelineSnapshot } from '@agentmux/core'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import type { SessionSnapshot, AppConfig, AgentSessionControl } from '../src/shared/contracts'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
@@ -32,7 +32,7 @@ const control: AgentSessionControl={kind:'agent',hostId:'local',agentSessionId:I
 const config:AppConfig={version:9,hosts:[{id:'local',kind:'local',label:'Private host'}],executors:{claude:{label:'Claude',providerId:'claude',command:'claude',args:[],env:{},injectAgentMuxGuide:true}},workspaces:[{id:'ws',name:'Private project',hostId:'local',path:_hygiene_fixturePath("fixture"),kind:'folder'}],appearance:{terminalTheme:'graphite'},browser:{toolbar:{selectElement:true,screenshot:true,devTools:true,viewport:true,saveBookmark:true,more:true}}}
 function session(c=control):Extract<SessionSnapshot,{kind:'agent'}>{return {id:c.agentSessionId,kind:'agent',hostId:c.hostId,workspacePath:_hygiene_fixturePath("fixture"),label:'Execution Agent',providerId:'claude',executorId:'claude',agentSessionUpdatedAt:1,promptSubmissionPredecessor:null,createdAt:1,updatedAt:1,processState:'running',status:{state:'done',source:'native-hook',observedAt:1},latestOutputBytes:0,capabilities:{terminal:true,timeline:'complete-events',permission:'observe',providerResume:true,replyCorrelation:'none'},control:c}}
 function timeline(id=ID):AgentTimelineSnapshot{return {agentSessionId:id,revision:1,items:[{id:'answer-hook',agentSessionId:id,kind:'assistant_message',source:'native-hook',status:'complete',createdAt:100,updatedAt:100,title:'Assistant response',content:'A real answer appears once in the primary conversation.'}]}}
-function seed(c=control){useAppStore.setState({config,sessions:[session(c)],pendingAgentLaunches:{},recoveryCandidates:[],runtimeOwnershipWarnings:[],viewModes:{[c.agentSessionId]:'activity'},timelines:{[c.agentSessionId]:timeline(c.agentSessionId)},agentNames:{},agentComposerDrafts:{[c.agentSessionId]:DRAFT},agentSteerQueues:{}})}
+function seed(snapshot:AgentTimelineSnapshot){useAppStore.setState({config,sessions:[session()],pendingAgentLaunches:{},recoveryCandidates:[],runtimeOwnershipWarnings:[],viewModes:{[ID]:'activity'},timelines:{[ID]:snapshot},agentNames:{},agentComposerDrafts:{[ID]:DRAFT},agentSteerQueues:{}})}
 function pane(visible=true,c=control){return <SessionPane sessionId={c.agentSessionId} surfaceKind="agent" interactiveResize={false} visible={visible} linkOrigin={{workspaceId:'ws',tabGroupId:'group',tabId:'tab',regionId:'region'}} />}
 function Witness({enabled=true,c=control}:{enabled?:boolean;c?:AgentSessionControl}){observed.hook=useSessionUserMessages(c,{enabled});return null}
 const record=(uuid:string,type:string,content:unknown)=>({sessionId:'native-main',uuid,type,message:{role:type,content},timestamp:_hygiene_fixtureIso(23846400000)})
@@ -44,21 +44,43 @@ const nativeRecords=[
 ]
 function typedPage(c=control,items:AgentSessionHistoryPage['items']=[]):AgentSessionHistoryPage{return {agentSessionId:c.agentSessionId,source:{providerId:'claude',nativeSessionId:'native-main'},items,nextCursor:null}}
 const bridgeCloses:Array<()=>unknown|Promise<unknown>>=[]
-const initial=useAppStore.getState();let host:HTMLDivElement;let root:Root;let fixture:Awaited<ReturnType<typeof nativeHistoryFixture>>;let read:MockInstance<AgentMuxClient['sessionHistoryPage']>;let writes:MockInstance[]=[]
-beforeEach(async()=>{
+const initial=useAppStore.getState();let host:HTMLDivElement;let root:Root;let fixture:Awaited<ReturnType<typeof nativeHistoryFixture>>|undefined;let writes:MockInstance[]=[]
+beforeEach(()=>{
  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true);vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});vi.stubGlobal('IntersectionObserver',class{observe(){}unobserve(){}disconnect(){}})
  localStorage.clear();host=document.createElement('div');document.body.append(host);root=createRoot(host);observed.hook=null
- fixture=await nativeHistoryFixture('claude',jsonl(nativeRecords));for(const item of timeline().items)await fixture.store.applyTimelineMutation({type:'append',agentSessionId:ID,item});seed()
- read=vi.spyOn(fixture.client,'sessionHistoryPage');await desktopConversationReadBridge(fixture,bridgeCloses)
+ fixture=undefined
  writes=[vi.spyOn(api.sessions,'submitPrompt'),vi.spyOn(api.sessions,'write'),vi.spyOn(api.sessions,'resume'),vi.spyOn(api.sessions,'recover'),vi.spyOn(api.sessions,'stop')]
 })
+async function prepareConversation(records=nativeRecords,snapshot=timeline()){
+ fixture=await nativeHistoryFixture('claude',jsonl(records))
+ for(const item of snapshot.items)await fixture.store.applyTimelineMutation({type:'append',agentSessionId:ID,item})
+ seed(snapshot)
+ await desktopConversationReadBridge(fixture,bridgeCloses)
+}
+const readCalls=()=>vi.mocked(api.conversation.readAgentConversation).mock.calls
 afterEach(async()=>{
  await act(async()=>root.unmount());host.remove()
- const bytes=await fixture.bytes();expect(bytes.native).toEqual(fixture.before.native);expect(await fixture.store.readMetadata(ID)).toEqual(fixture.session)
- expect(fixture.controls.map(c=>c.mock.calls.length)).toEqual([0,0,0,0,0,0]);expect(writes.map(w=>w.mock.calls.length)).toEqual([0,0,0,0,0])
- for(const close of bridgeCloses.splice(0).reverse())await close();await fixture.close();useAppStore.setState(initial,true);vi.restoreAllMocks();localStorage.clear()
+ try {
+  if(fixture){
+   expect((await fixture.bytes()).native).toEqual(fixture.before.native)
+   expect(await fixture.store.readMetadata(ID)).toEqual(fixture.session)
+   expect(fixture.controls.map(c=>c.mock.calls.length)).toEqual([0,0,0,0,0,0])
+  }
+  expect(writes.map(w=>w.mock.calls.length)).toEqual([0,0,0,0,0])
+ } finally {
+  for(const close of bridgeCloses.splice(0).reverse())await close()
+  await fixture?.close()
+  useAppStore.setState(initial,true);vi.restoreAllMocks();localStorage.clear()
+ }
 })
-async function openProcesses(){for(const button of host.querySelectorAll<HTMLButtonElement>('[data-captured-reply-observation] [aria-expanded="false"]'))await act(async()=>button.click());for(const button of host.querySelectorAll<HTMLButtonElement>('.conversation-record-process .wf-head[aria-expanded="false"]'))await act(async()=>button.click());for(const button of host.querySelectorAll<HTMLButtonElement>('.wf-native-process button[aria-expanded="false"]'))await act(async()=>button.click())}
+async function openProcesses(){
+ const scopes=['[data-conversation-process-index] .wf-head','[data-conversation-process-key] .wf-head','[data-captured-reply-observation] button','.wf-native-process button']
+ for(const scope of scopes){
+  for(const toggle of host.querySelectorAll<HTMLButtonElement>(`${scope}[aria-expanded="false"]`)){
+   if(!toggle.closest('[hidden], [inert]'))await click(toggle)
+  }
+ }
+}
 async function render(node:ReactNode){await act(async()=>root.render(node));await openProcesses()}
 async function waitFor(check:()=>void){await vi.waitFor(async()=>{await act(async()=>{});await openProcesses();check()},{timeout:2000})}
 function nativeRegion(){const el=host.querySelector<HTMLElement>('.conversation-native-thread');expect(el).not.toBeNull();return el!}
@@ -71,9 +93,11 @@ function selectText(el:Element){const text=el.querySelector('p')!.firstChild!;co
 
 describe('Provider reasoning from the already observed native page',()=>{
  it('turns the real public Claude/FileStore→hook→SessionPane→Activity missing-reasoning counterexample GREEN',async()=>{
+  await prepareConversation()
   await render(<>{pane()}<Witness /></>);await waitFor(()=>expect(host.querySelectorAll('.conversation-native-thread details[data-trace-kind="reasoning"]')).toHaveLength(3))
-  expect(read).toHaveBeenCalled();expect(read.mock.calls.every(([id,options])=>id===ID&&options?.limit===100)).toBe(true)
-  expect(observed.hook!.nativeHistoryPage!.items.map(x=>x.id)).toEqual(['u','r','a','text-only'])
+  expect(readCalls().some(([input])=>!input.view&&!input.cursor&&input.limit===100)).toBe(true)
+  expect(readCalls().every(([input])=>input.hostId===control.hostId&&input.agentSessionId===ID)).toBe(true)
+  expect(observed.hook!.nativeHistoryPage!.source).toEqual({providerId:'claude',nativeSessionId:'native-main'})
   expect(observed.hook!.messages.map(x=>x.rawId)).toEqual(['u'])
   expect(nativeRegion().getAttribute('aria-label')).toBe('Conversation')
   expect([...nativeRegion().querySelectorAll('[data-native-record-id]')].map(x=>x.getAttribute('data-native-record-id'))).toEqual(['u','r','a','text-only'])
@@ -83,14 +107,18 @@ describe('Provider reasoning from the already observed native page',()=>{
   await open(detail('r'));expect(nativeRegion().textContent).toContain('Exposed reasoning-only record.');healthy()
  })
  it('uses the same Reasoning component and exact mixed parts while answers stay readable without another read',async()=>{
+  await prepareConversation()
   await render(pane());await waitFor(()=>expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(4))
   const record=host.querySelector('[data-native-record-id="a"]')!
-  expect([...record.querySelector('.log-turn__body')!.children].map(x=>x.classList.contains('log-turn__text')?'text':x.classList.contains('log-turn__resource')?'resource':x.getAttribute('data-trace-kind'))).toEqual(['reasoning','text','tool-call','reasoning','resource'])
+  const body=record.querySelector('.log-turn__body')!
+  await click(button('显示正文',body))
+  await waitFor(()=>expect(body.lastElementChild?.querySelector('.log-turn__resource--image')).not.toBeNull())
+  expect([...body.children].map(part=>part.matches('.log-turn__text')?'text':part.querySelector('.log-turn__resource--image')?'resource':part.getAttribute('data-trace-kind'))).toEqual(['reasoning','text','tool-call','reasoning','resource'])
   expect(record.textContent).toContain('A real answer appears once in the primary conversation.')
   expect(record.querySelector('.log-turn__trace-body')).toBeNull()
-  const before=read.mock.calls.length;await open(detail('a'));expect(detail('a').querySelector('strong')?.textContent).toBe('First thought');expect(detail('a').querySelectorAll('li')).toHaveLength(1)
+  const before=readCalls().length;await open(detail('a'));expect(detail('a').querySelector('strong')?.textContent).toBe('First thought');expect(detail('a').querySelectorAll('li')).toHaveLength(1)
   await open(detail('a'),false);await open(detail('a'));expect(detail('a').open).toBe(true)
-  expect(read.mock.calls.length).toBe(before);healthy()
+  expect(readCalls()).toHaveLength(before);healthy()
  })
  it('keeps real empty/redacted summaries readable without signatures or concealed text',async()=>{
   const page=typedPage(control,[{id:'empty',kind:'activity',contentParts:[{kind:'reasoning',text:'',signature:'opaque-signature'}]},{id:'redacted',kind:'activity',contentParts:[{kind:'reasoning',text:'concealed-thought',redacted:true,signature:'opaque-signature'}]}])
@@ -109,10 +137,10 @@ describe('Provider reasoning from the already observed native page',()=>{
   await open(traces[1]!);expect(traces.map(x=>x.open)).toEqual([false,true,false])
  })
  it('renders a genuine reasoning-only latest window instead of an empty feed or fake working state',async()=>{
-  const page=typedPage(control,[{id:'only',kind:'activity',contentParts:[{kind:'reasoning',text:'Only recorded thinking.'}]}])
-  useAppStore.setState({timelines:{[ID]:{agentSessionId:ID,revision:1,items:[]}}});read.mockResolvedValue(page)
+  await prepareConversation([record('only','assistant',[{type:'thinking',thinking:'Only recorded thinking.'}])],{...timeline(),items:[]})
   await render(pane());await waitFor(()=>expect(host.querySelectorAll('[data-native-record-id="only"]')).toHaveLength(1))
   expect(host.querySelector('.activity-feed__empty')).toBeNull();expect(host.querySelector('.activity-working')).toBeNull()
+  await open(detail('only'));expect(nativeRegion().textContent).toContain('Only recorded thinking.')
  })
  it('keeps text-only answers visible and adds no section for an empty or foreign page',async()=>{
   const page=typedPage(control,[{id:'plain',kind:'assistant-message',contentParts:[{kind:'text',text:'Text-only native answer.'}]}])
@@ -123,18 +151,20 @@ describe('Provider reasoning from the already observed native page',()=>{
   expect(host.querySelector('[data-native-record-id]')).toBeNull()
  })
  it('preserves expanded reasoning nodes, Range, scroll and draft under actual History cover and Return',async()=>{
+  await prepareConversation()
   await render(pane());await waitFor(()=>expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(4));await open(detail('r'))
   const original=detail('r'),payload=original.querySelector('.log-turn__trace-body')!,selected=selectText(payload),feed=host.querySelector<HTMLElement>('.activity-feed')!
-  feed.scrollTop=219;const before=read.mock.calls.length
+  feed.scrollTop=219;const before=readCalls().length
   await click(button('History',host.querySelector('[data-leaf="header"]')!))
   await waitFor(()=>expect(detail('r')).toBe(original))
   expect(original.isConnected).toBe(true);expect(selected.selection.toString()).toBe('Exposed');expect(feed.scrollTop).toBe(219)
   await click(host.querySelector<HTMLButtonElement>('[aria-label="Return to Activity"]')!)
   expect(detail('r')).toBe(original);expect(detail('r').open).toBe(true);expect(detail('r').querySelector('.log-turn__trace-body')).toBe(payload)
   expect(selected.range.startContainer).toBe(selected.text);expect(selected.selection.toString()).toBe('Exposed');expect(feed.scrollTop).toBe(219)
-  expect(read.mock.calls.length).toBeLessThanOrEqual(before+2);healthy()
+  expect(readCalls().length).toBeLessThanOrEqual(before+2);healthy()
  })
  it('retains same-record disclosure and exact selected node on explicit current-page refresh',async()=>{
+  await prepareConversation()
   await render(<>{pane()}<Witness /></>);await waitFor(()=>expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(4));await open(detail('r'))
   const original=detail('r'),payload=original.querySelector('.log-turn__trace-body')!,selected=selectText(payload)
   await act(async()=>{await observed.hook!.refresh()})
@@ -142,8 +172,9 @@ describe('Provider reasoning from the already observed native page',()=>{
   expect(selected.range.startContainer).toBe(selected.text);expect(selected.selection.toString()).toBe('Exposed');healthy()
  })
  it('does no additional page read or reasoning remount on an unrelated Session output publication',async()=>{
-  await render(pane());await waitFor(()=>expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(4));const original=detail('r'),before=read.mock.calls.length
+  await prepareConversation()
+  await render(pane());await waitFor(()=>expect(host.querySelectorAll('[data-native-record-id]')).toHaveLength(4));const original=detail('r'),before=readCalls().length
   await act(async()=>useAppStore.setState({timelines:{...useAppStore.getState().timelines,other:timeline('other')}}))
-  expect(detail('r')).toBe(original);expect(read.mock.calls.length).toBe(before)
+  expect(detail('r')).toBe(original);expect(readCalls()).toHaveLength(before)
  })
 })
