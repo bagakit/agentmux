@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
@@ -285,6 +285,22 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64' && vers
       expect(Buffer.concat(attachment.snapshot.replay.chunks.map((chunk: { data: Uint8Array }) => Buffer.from(chunk.data))).toString()).toBe('original')
     } finally { attachment.close() }
   }
+
+  it('preserves managed Hook receipts and relative framework links across the real exchange', async () => {
+    const f = await fixture()
+    const hooks = (root: string) => join(root, 'hooks')
+    const versions = (root: string) => join(hooks(root), 'hook-runtime/interpreters/Test.framework/Versions')
+    await mkdir(join(versions(f.state), 'A'), { recursive: true })
+    await symlink('A', join(versions(f.state), 'Current'))
+    await writeFile(join(hooks(f.state), 'receipt'), 'original hook')
+    f.review.coldConversion.source.stateSha256 = await sealColdRuntimeDirectory(f.state)
+    expect((await f.install()).native.status).toBe('committed')
+    for (const root of [f.state, f.converted]) {
+      expect(await readlink(join(versions(root), 'Current'))).toBe('A')
+      expect(await readFile(join(hooks(root), 'receipt'), 'utf8')).toBe('original hook')
+    }
+    await expectReplay(new f.next.CtxmuxClient({ socketPath: f.socket }), f.run.id)
+  }, 30_000)
 
   it('cold-starts the exact installed candidate over the converted original Runtime', async () => {
     const f = await fixture({ exitCode: 7 })

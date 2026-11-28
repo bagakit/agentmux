@@ -76,6 +76,7 @@
     "terminal-history-batches": "apps/desktop/test/terminal-retained-history-recovery.test.ts",
     "terminal-grid-recovery": "apps/desktop/test/terminal-viewport-sync.test.ts",
     "terminal-refresh-continuity": "apps/desktop/test/terminal-reconnect-reading.test.tsx",
+    "cold-runtime-preservation": "apps/desktop/test/package-install-cold-conversion.test.ts",
     "runtime-handoff-inventory": "apps/desktop/test/package-runtime-upgrade-owner.test.ts",
     "workbench-observation-budget": "apps/desktop/test/package-ui-observation-rpc.test.ts",
     "original-source-reopen": "apps/desktop/test/original-source-occurrence-recovery.test.ts",
@@ -200,6 +201,7 @@
       "retained-session-notification-cost",
       "terminal-history-batches",
       "terminal-grid-recovery",
+      "cold-runtime-preservation",
       "runtime-handoff-inventory",
       "workbench-observation-budget",
       "original-source-reopen",
@@ -379,5 +381,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "efce1569f66b64360807bdce7ec14468a7f6229eb5f8522250e71b6eaaf7e60b"
+  "revision": "210a5c33d72b50ee59d82efa617ad900a201f60fa8ed96c248010c2ba9e37e99"
 }
