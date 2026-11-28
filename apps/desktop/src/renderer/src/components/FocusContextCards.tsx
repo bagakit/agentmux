@@ -90,6 +90,8 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
 
 /** Slots stay in the natural CSS grid. Actual intersection controls only a
  * body's first creation; visited bodies retain their original React parent. */
+const emptyGroupChangeSlot = <span className="focus-context__group-change-slot" aria-hidden="true" />
+
 export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, pinPlacement, layoutReady = true, replyLines = 2, selectedId, selectedKey, activeSearchKey, activeSearchId, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, interactionTimes,
   creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated, deriveSelection, onToggleDerive, groupChanges }: {
   groupChanges?: { forCard(context: FocusContext): FocusGroupChange | undefined; acknowledge(change: FocusGroupChange): void }
@@ -266,6 +268,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const primary = !shortcut
     const change = groupChanges?.forCard(context)
     const changedGroup = change ? 'Moved to this group' : undefined
+    const groupChangeSlot = change
+      ? <span className="focus-context__group-change-slot" aria-hidden="true"><span key={change.order} className="focus-context__group-change" /></span>
+      : groupChanges ? emptyGroupChangeSlot : null
     const select = pinPlacement ? (_id: string, click?: WorkfaceClickTiming) => pinPlacement.onOpen(context, click)
       : change ? (id: string, click?: WorkfaceClickTiming) => {
         groupChanges?.acknowledge(change)
@@ -297,7 +302,6 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
       data-focus-presentation-session={context.id} data-focus-agent-selected={primary && selected ? 'true' : undefined}
       data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
-      {change ? <span key={change.order} className="focus-context__group-change" aria-hidden="true" /> : null}
       {primary && context.kind === 'agent' && deriveSelection && onToggleDerive ? <label className="focus-derive-selection">
         <input type="checkbox" aria-label={`Select ${context.name} for Derive`} checked={deriveSelection.has(key)} onChange={() => onToggleDerive(context)} />
         <span className="focus-derive-selection__mark" aria-hidden="true"><SelectedIcon size={11} /></span>
@@ -305,7 +309,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       {full ? <FocusContextCardBody context={context} compact={shortcut} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
         menuSelection={deriveSelection && deriveSelection.size > 1 && deriveSelection.has(key) ? deriveSelection : undefined}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} searchActive={isSearchActive} searchOptionId={isSearchActive ? activeSearchId : undefined} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} listCreationPorts={listCreationPorts}
-        pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} changedGroup={changedGroup} />
+        pinControl={pinControl} onUnpin={pinPlacement?.onUnpin} onSelect={select} changedGroup={changedGroup} groupChangeSlot={groupChangeSlot} />
         : <button type="button" id={isSearchActive ? activeSearchId : undefined} data-search-active={isSearchActive || undefined} className={`focus-context focus-context--card${shortcut ? ' focus-context--compact' : ''}${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
           data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, changedGroup, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
@@ -318,9 +322,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
             {shortcut ? <FocusShortcutHeading context={context} /> : list ? <FocusTaskListContent context={context} interactionAt={interactionAt} visible={false} placeholder
-              creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy">
+              creationLabel={listCreationMark ? createdBy : undefined} groupChangeSlot={groupChangeSlot} /> : <span className="focus-context__copy">
                 <span className="focus-context__pending-heading"><AgentContextAvatar context={context} placeholder /><strong title={context.name}>{context.name}</strong>
-                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} /></span>
+                  <span className="focus-context__scan-meta"><FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} active={false} />{groupChangeSlot}</span>
                 </span>
               </span>}
           </button>}

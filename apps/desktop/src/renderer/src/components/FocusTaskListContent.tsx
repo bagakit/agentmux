@@ -28,12 +28,13 @@ export function focusTaskListDescription(context: FocusContext): string | undefi
 }
 
 /** The same presentation in a lightweight slot and in the original task button. */
-export function FocusTaskListContent({ context, identity, title, detailAction, device, placeholder = false, interactionAt, creationLabel, createdAgents, visible = true }: {
+export function FocusTaskListContent({ context, identity, title, detailAction, device, placeholder = false, interactionAt, creationLabel, createdAgents, visible = true, groupChangeSlot }: {
   createdAgents?: string | undefined
   creationLabel?: string | undefined
   interactionAt?: number | undefined
   context: FocusContext
   title?: ReactNode
+  groupChangeSlot?: ReactNode
   detailAction?: ReactNode
   identity?: ReactNode
   device?: ReactNode
@@ -60,6 +61,7 @@ export function FocusTaskListContent({ context, identity, title, detailAction, d
     </span> : null}
     {context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}
     <span className="focus-task-list__clock"><FocusCardAge activityAt={placeholder ? null : activity} interactionAt={interactionAt} active={visible} /></span>
+    {groupChangeSlot}
   </>
   const excerpt = recap ? <MarkdownExcerpt content={launcherRecapExcerpt(recap)} /> : summary
   return <>
