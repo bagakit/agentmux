@@ -5,6 +5,7 @@ import { MeshSpaceNavigation } from '../src/renderer/src/components/MeshSpaceNav
 import { useSourceFolderNavigation } from '../src/renderer/src/components/SourceFolderNavigation'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import { meshSpaceSourceId } from '../src/shared/mesh-space-source'
 import { mountedSpaceTarget } from '../src/renderer/src/lib/space-mount-view'
 import { spaceMountKey } from '../src/shared/space-mount'
@@ -39,13 +40,14 @@ function Rail() {
 
 it('reads only the selected device, mounts its original Tab and preserves the current work on a failed read', async () => {
   let offline = false
+  let networks = [domain, 'other-domain']
   const mesh = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
     if (offline) throw new Error('Original Mesh observation is unavailable.')
-    if (method === 'mesh.networks') return { owner, networks: [domain, 'other-domain'].map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never
+    if (method === 'mesh.networks') return { owner, networks: networks.map(domain => ({ domain, mode: 'signed', apply: { state: 'active' } })) } as never
     const selected = (params as { domain: string }).domain
     return { owner, domain: selected, apply: { state: selected === domain ? 'active' : 'unavailable' }, network: {
       identity: { peerId: own, epoch: 1 }, records: [], peers: [], circuits: [], membership: { members: [peerId, own] },
-      routes: [selected === domain ? route : { ...route, path: [own, 'another-relay', peerId] }], publishedNodes: [{ displayName: 'Studio Node', peerId }]
+      routes: [selected === domain ? route : { ...route, path: [own, 'another-relay', peerId] }], publishedNodes: [{ displayName: 'Studio Node', peerId, runtimeId }]
     } } as never
   })
   const mount = vi.spyOn(api.spaceMounts, 'call').mockImplementation(async (method, input) => {
@@ -79,6 +81,14 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   expect(mountedSpaceTarget(state.mountedSpaceInputs, spaceMountKey(reference))).toEqual(target)
   expect(state.workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
   expect(Object.values(state.tabs)).toContainEqual(expect.objectContaining({ name: 'Retained Studio Node Tab', source: expect.objectContaining({ reference, tabId: 'held-tab' }) }))
+  networks = [domain]
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Refresh Mesh devices"]')!.click())
+  expect(mount).toHaveBeenCalledTimes(3)
+  const refreshed = useAppStore.getState()
+  expect(refreshed.workbenchSpaceSelection).toBe(state.workbenchSpaceSelection)
+  expect(refreshed.agentComposerDrafts['agent-1']).toBe('Keep my draft')
+  expect(refreshed.tabs).toBe(state.tabs)
+  expect(refreshed.mountedSpaceInputs).toBe(state.mountedSpaceInputs)
   await act(async () => useAppStore.setState({ workbenchSpaceSelection: before, activeWorkspaceId: 'this-mac' }))
   await click('Mesh devices')
   offline = true
@@ -87,4 +97,62 @@ it('reads only the selected device, mounts its original Tab and preserves the cu
   await click('Original project', opened)
   expect(mount).toHaveBeenCalledTimes(3)
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ sourceRuntimeId: runtimeId, spaceId: reference.spaceId, zoneId })
+})
+
+it('keeps a signed device without a path, then refreshes that device without probing other members', async () => {
+  const gateway = 'c'.repeat(64), outsider = 'd'.repeat(64)
+  let observedAt = Date.now()
+  let state: 'unrouted' | 'routed' | 'failed' = 'unrouted'
+  const mesh = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.networks') return { owner, networks: [{ domain, mode: 'signed', apply: { state: 'active' } }] } as never
+    if (state === 'failed') throw new Error('Mesh observation interrupted')
+    const neighbors = [{ peerId: gateway, transport: { dialerPeerId: peerId } }]
+    const publishers = [{ serverId: route.serverId, endpoint }]
+    const other = Array.from({ length: 32 }, (_, index) => ({
+      originPeerId: String(index).padStart(64, '0'), serverId: 'member-' + index,
+      endpoint: { ...endpoint, runtimeId: 'runtime-' + index }, path: [own, gateway, String(index).padStart(64, '0')]
+    }))
+    return { owner, domain, observedAt, apply: { state: 'active' }, network: {
+      identity: { peerId: own, epoch: 1 }, peers: [], circuits: [],
+      membership: { members: [own, peerId, gateway, ...other.map(item => item.originPeerId)] },
+      records: [{ originPeerId: peerId, neighbors, publishers, advertisedIngress: [] },
+        { originPeerId: outsider, neighbors: [], publishers: [{ serverId: 'removed', endpoint: { ...endpoint, runtimeId: 'removed' } }], advertisedIngress: [] }],
+      routes: state === 'routed' ? [...other, { ...route, path: [own, gateway, peerId] }] : other,
+      publishedNodes: [{ peerId: gateway, displayName: 'CN1' }]
+    } } as never
+  })
+  const mount = vi.spyOn(api.spaceMounts, 'call').mockResolvedValue([] as never)
+  useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [], bindings: {
+    [meshDeviceMapId({ ...endpoint, serverId: route.serverId })]: { runtimeId, displayName: 'Studio Node', alias: 'studio-node' }
+  } } })
+  await dom.render(<Rail />)
+  const press = async (selector: string) => {
+    const button = dom.container.querySelector<HTMLButtonElement>(selector)
+    expect(button, selector).toBeTruthy()
+    await act(async () => button!.click())
+  }
+  await press('[data-space-nav="space:mesh-devices"]')
+  const device = () => [...dom.container.querySelectorAll('.mesh-space-device')].find(row => row.textContent?.includes('Studio Node'))
+  expect(dom.container.querySelectorAll('.mesh-space-device')).toHaveLength(33)
+  expect(device()?.textContent).toContain('No path')
+  await act(async () => device()!.querySelector<HTMLButtonElement>('.space-section-label')!.click())
+  expect(device()?.textContent).toContain('Last reported neighbor')
+  expect(device()?.textContent).toContain('CN1')
+  expect(mount).not.toHaveBeenCalled()
+  const checkAgain = () => act(async () => device()!.querySelector<HTMLButtonElement>('.mesh-space-status button')!.click())
+  observedAt += 60_000
+  await checkAgain()
+  expect(device()?.textContent).toContain(new Date(observedAt).toLocaleTimeString())
+  expect(mount).not.toHaveBeenCalled()
+  state = 'routed'
+  await checkAgain()
+  expect(device()?.textContent).toContain('Via CN1')
+  expect(device()?.textContent).not.toContain('Last reported neighbor')
+  expect(mount.mock.calls.map(([method, input]) => [method, input])).toEqual([['meshFolders', { hostId }]])
+  state = 'failed'
+  await press('[aria-label="Refresh Mesh devices"]')
+  expect(device()?.textContent).toContain('Unconfirmed')
+  expect(dom.container.textContent).toContain('Mesh observation interrupted')
+  expect(mount).toHaveBeenCalledTimes(1)
+  expect(mesh).toHaveBeenCalledTimes(8)
 })
