@@ -40,8 +40,16 @@ module.exports = async ({ window, read, until, settle, frame, keyboardActivate, 
   await keyboardActivate('.reading-find__trigger')
   await read(() => document.querySelector('.reading-find__field input').select())
   await window.webContents.insertText('保留')
+  const reads = await read(() => window.readingDensityPreview.reads.length)
   await keyboardActivate('.conversation-history-find__start')
   await until(() => document.querySelectorAll('.conversation-history-find__hit').length >= 7)
+  const answer = await read(() => {
+    const excerpt = document.querySelector('.conversation-history-find__hit[title="original-answers"] .conversation-history-find__excerpt')
+    excerpt?.scrollIntoView({ block: 'nearest' })
+    return { text: excerpt?.textContent, marked: excerpt?.querySelector('mark')?.textContent,
+      reads: window.readingDensityPreview.reads.length, calls: window.readingDensityPreview.searchCalls.length }
+  })
+  assert.deepEqual(answer, { text: '继续当前分支\n\n保留原配置', marked: '保留', reads, calls: 2 })
   assert.ok(await read(() => {
     const list = document.querySelector('.conversation-history-find__body')
     const feed = document.querySelector('.activity-feed'), draft = document.querySelector('textarea')
@@ -54,5 +62,5 @@ module.exports = async ({ window, read, until, settle, frame, keyboardActivate, 
   }))
   await frame('history-find-many.png')
   window.webContents.debugger.detach()
-  return { ids, query: ' 构建失败 ', exactQueryCalls: 1, draftPreserved: true, denseListScrolls: true }
+  return { ids, query: ' 构建失败 ', exactQueryCalls: 1, draftPreserved: true, denseListScrolls: true, answer }
 }

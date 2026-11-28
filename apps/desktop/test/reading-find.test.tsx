@@ -7,6 +7,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { SourceFilePreview } from '../src/renderer/src/components/file-preview/SourceFilePreview'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
+import { renderHumanQuestionReply } from '@agentmux/core/agent-message-render'
 import { readingMatches } from '@agentmux/client-ui/reading-find'
 import { api } from '../src/renderer/src/lib/api'
 import { activityReadingProps } from './helpers/activity-reading-props'
@@ -295,4 +296,36 @@ it('continues in exact recorded history only on demand and retains the last conf
   await act(async () => unexpected.resolve(result('late-after-edit', null))); await tick()
   expect(section().querySelectorAll('li')).toHaveLength(0)
   expect(read).toHaveBeenCalledTimes(5)
+})
+
+it('shows the submitted answers in exact history across sources without reading originals or interpreting pasted replies', async () => {
+  const term = ' 保留 '
+  const answers = [{ questionId: 'first', answer: '当前分支' }, { questionId: 'second', answer: '保留两天后， 保留 原配置' }]
+  const wire = renderHumanQuestionReply('original-answer', answers)
+  const captured = { ...item('same', wire), source: 'user' as const, kind: 'user_message' as const, questionReply: true as const }
+  const page = { ...reference, revision: 'original', availability: 'available' as const, order: 'newest-first' as const, budgetBytes: 8192, nextCursor: null }
+  const read = vi.spyOn(api.search, 'query').mockResolvedValue({
+    mode: 'history', query: term, scope: reference, budgetBytes: 1024 * 1024, nextCursor: null,
+    hits: [
+      { kind: 'history', reference: { ...reference, sourceHostId: 'original-store', source: 'native' }, page: {
+        ...page, source: 'native', nativeSource: source, items: [{ kind: 'item', item: { id: 'same', kind: 'user-message',
+          contentParts: [{ kind: 'text', text: 'Native wrapper' }], questionAnswers: answers } }] } },
+      { kind: 'history', reference: { ...reference, sourceHostId: 'original-store', source: 'captured' }, page: {
+        ...page, source: 'captured', items: [{ kind: 'item', item: captured },
+          { kind: 'item', item: { ...item('pasted', wire), kind: 'user_message' } }] } }
+    ],
+    coverage: { complete: true, examined: 3, totalSources: 2, completedSources: 2, remainingSources: 0, unavailableCount: 0, unavailable: [] }
+  })
+  const resource = vi.spyOn(api.sessions, 'historyResource')
+  await render(activity())
+  await click(button('Find in loaded conversation'))
+  await query(term)
+  await click(host.querySelector<HTMLButtonElement>('.conversation-history-find__start')!)
+  const excerpts = [...host.querySelectorAll('.conversation-history-find__hit[title="same"] .conversation-history-find__excerpt')]
+  expect(excerpts.map(node => node.textContent)).toEqual(['当前分支\n\n保留两天后， 保留 原配置', '当前分支\n\n保留两天后， 保留 原配置'])
+  for (const excerpt of excerpts) expect([...excerpt.querySelectorAll('mark')].map(node => node.textContent)).toEqual([term])
+  expect(host.querySelector('.conversation-history-find__hit[title="pasted"] .conversation-history-find__excerpt')?.textContent).toContain('</')
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls[0]![0].query).toBe(term)
+  expect(resource).not.toHaveBeenCalled()
 })

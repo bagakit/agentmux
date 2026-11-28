@@ -22,7 +22,10 @@ const edits: Record<string, [string, string, string]> = {
   'activity-keeps-preview-active': ['ActivityView.tsx', 'active={readingEnabled}\n          item={entry.item}', 'active={true}\n          item={entry.item}'],
   'repeat-unknown-status': ['WorkflowObservation.tsx', "!observation.metrics && !compact ?", "!observation.metrics ?"],
 }
-export default defineConfig({ ...base, resolve: { ...base.resolve, alias: [...sharedAliases, ...base.resolve!.alias as []] }, cacheDir: '.tmp/conversation-reading-density/cache/' + (process.env.AGENTMUX_READING_DENSITY_MUTATION ?? 'baseline'),
+export default defineConfig({ ...base, resolve: { ...base.resolve, alias: [
+    { find: '@agentmux/host/mote-model', replacement: resolve(root, 'apps/host/src/mote-model.ts') },
+    ...sharedAliases, ...base.resolve!.alias as []
+  ] }, cacheDir: '.tmp/conversation-reading-density/cache/' + (process.env.AGENTMUX_READING_DENSITY_MUTATION ?? 'baseline'),
   plugins: [{ name: 'reading-density-source', enforce: 'pre', transform(source, id) {
     const file = id.split('?')[0]!, mutation = process.env.AGENTMUX_READING_DENSITY_MUTATION, edit = mutation ? edits[mutation] : undefined
     if (!file.startsWith(process.cwd() + '/') || file.includes('/node_modules/') || !/\.[cm]?[jt]sx?$/u.test(file)) return

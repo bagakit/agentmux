@@ -14,12 +14,19 @@ try {
   const baseline = spawnSync('pnpm', args, { cwd: root, encoding: 'utf8' })
   assert.equal(baseline.status, 0, baseline.stderr + baseline.stdout)
   assert.match(baseline.stdout, /reading-find\.test\.tsx.*\([1-9]\d* tests\)/)
-  const hits = join(temp, 'mutation-loads')
-  const mutation = spawnSync('pnpm', [...args, '-t', 'continues in exact recorded history'], {
-    cwd: root, env: { ...process.env, READING_FIND_MUTATION: 'history-scope', READING_FIND_HITS: hits }, encoding: 'utf8' })
-  assert.notEqual(mutation.status, 0)
-  assert.match(mutation.stdout + mutation.stderr, /continues in exact recorded history/)
-  assert.match(mutation.stdout + mutation.stderr, /expected .*no local match|no local match ["']/s)
-  assert.match(await readFile(hits, 'utf8'), /use-focus-history-search\.ts/)
+  for (const [name, test, module, failure] of [
+    ['history-scope', 'continues in exact recorded history', 'use-focus-history-search.ts', /expected .*no local match|no local match ["']/s],
+    ['history-answer', 'shows the submitted answers', 'history-hit-excerpt.ts', /expected .*原记录中的文字匹配.*当前分支/s]
+  ]) {
+    const hits = join(temp, name)
+    const mutation = spawnSync('pnpm', [...args, '-t', test], {
+      cwd: root, env: { ...process.env, READING_FIND_MUTATION: name, READING_FIND_HITS: hits }, encoding: 'utf8' })
+    const report = mutation.stdout + mutation.stderr
+    assert.notEqual(mutation.status, 0)
+    assert.ok(report.includes(test))
+    assert.match(report, failure)
+    assert.ok((await readFile(hits, 'utf8')).includes(module))
+    console.log('Detected mutation', name, module)
+  }
   await captureReadingDensity(evidence, { historyFind: true })
 } finally { await rm(temp, { recursive: true, force: true }) }

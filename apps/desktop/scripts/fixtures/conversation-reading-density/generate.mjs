@@ -38,6 +38,14 @@ const rows = originalRows(directory, historyFind || roundtrip || process.argv.in
 if (historyFind) for (const row of rows.filter(row => ['earlier-1', 'earlier-2'].includes(row.payload?.id))) {
   row.payload.content[0].text = '上一次 构建失败 的原因已经记录，可以回到这个版本逐项核对。'
 }
+if (historyFind) {
+  const reply = rows.find(row => row.payload?.id === 'earlier-29')
+  reply.payload = { id: 'original-answers', type: 'message', role: 'user', content: [{ type: 'input_text',
+    text: '<send_user_message_question_reply>\n' + JSON.stringify([
+      { questionItemId: 'branch', question: '要继续哪个分支？', answer: '继续当前分支' },
+      { questionItemId: 'settings', question: '如何处理本地设置？', answer: '保留原配置' }
+    ]) + '\n</send_user_message_question_reply>' }] }
+}
 await writeFile(nativePath, jsonl(rows))
 const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite'))
 const session = { kind: 'agent', agentSessionId: sessionId, providerId: source.providerId, executorId: source.providerId, hostId: 'local', workspacePath: directory,
