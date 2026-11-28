@@ -98,11 +98,16 @@ it.each([4, 64])('does not reindex %i unrelated originals when opening local det
   expect(indexReads, 'Local details must not rebuild the accepted original index').toBe(0)
 
   const next = item('next', { kind: 'assistant-message', messagePhase: 'final' })
-  const updated = frame([system, answer, ...history, next], [])
-  const nextOriginal = updated.originalRecords.find(original => original.rawId === next.id)!
-  await draw('simple', { ...updated, originalRecords: [...originalRecords, nextOriginal] })
+  const linked = { ...snapshot('next-hook'), content: 'Original linked snapshot',
+    conversation: { sameEvent: { hostId: 'local', agentSessionId: sid, source: { kind: 'native' as const, ...source, recordId: next.id } } } }
+  const updated = frame([system, answer, ...history, next], [linked])
+  const nextOriginals = updated.originalRecords.filter(original => original.rawId === next.id || original.rawId === linked.id)
+  await draw('simple', { ...updated, originalRecords: [...originalRecords, ...nextOriginals] })
   expect(indexReads).toBeGreaterThanOrEqual(historySize)
-  expect(node('next').textContent).toContain('Original next')
+  const original = host.querySelector<HTMLDetailsElement>('[data-original-contribution]')
+  expect(original, 'The accepted frame must expose its new linked contribution').not.toBeNull()
+  await act(async () => { original!.open = true; original!.dispatchEvent(new Event('toggle')) })
+  expect(original!.querySelector('.log-turn__body')?.textContent).toBe(linked.content)
   expect(node('answer')).toBe(answerRow)
   expect(getSelection()!.getRangeAt(0)).toBe(range)
 })
