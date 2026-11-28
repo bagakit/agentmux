@@ -206,7 +206,8 @@ async function proveFaultAndRollback() {
     const second = await capture(store, 'after-fault', 200)
     assert(second.changed, 'a derived write must not block the original capture')
     const failed = await complete(client, committed)
-    assert(failed.coverage.some(row => row.source.kind === 'captured' && row.current === 'unavailable' &&
+    assert.deepEqual(ids(failed), ['after-fault', newest])
+    assert(failed.coverage.some(row => row.source.kind === 'captured' && row.current === 'partial' &&
       row.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')))
     const original = originalRows(db)
     assert.throws(() => prepare(db), /derived write failure/)
@@ -674,6 +675,8 @@ function withOrderSelectorFixture(members, proof) {
   const epoch = 'same-original-epoch'
   const through = members.length
   try {
+    db.exec('CREATE TABLE captured_streams (session_id TEXT PRIMARY KEY)')
+    db.prepare('INSERT INTO captured_streams VALUES (?)').run(session)
     db.exec(capturedOrderTreeSchema)
     db.exec(`CREATE TABLE captured_order_cuts (
       session_id TEXT NOT NULL,epoch TEXT NOT NULL,baseline INTEGER NOT NULL,indexed_through INTEGER NOT NULL,
@@ -807,7 +810,7 @@ async function proveUnconfirmedRoots() {
     db.exec('UPDATE captured_order_roots SET root_id=NULL')
     assert.throws(() => select(through, through, [], 1), unavailable)
   })
-  await withIsolatedStore(async ({ store, db }) => {
+  await withIsolatedStore(async ({ client, store, db }) => {
     await capture(store, 'certified-prefix', 1)
     prepare(db)
     let original = capturedStream(db, agentSessionId)
@@ -824,9 +827,19 @@ async function proveUnconfirmedRoots() {
       original = capturedStream(db, agentSessionId)
       assert.equal(selectCapturedOrder(db, agentSessionId, original, original.sequence, [], 2).records[0].record_id, table)
     }
+    const request = { ...reference, inputProjection: 'committed', limit: 1 }
+    const ordered = await complete(client, request)
     db.prepare('DELETE FROM captured_order_roots WHERE session_id=? AND epoch=? AND through_sequence=?')
       .run(agentSessionId, original.epoch, original.sequence)
     assert.throws(() => selectCapturedOrder(db, agentSessionId, original, original.sequence, [], 2), unavailable)
+    const fresh = await complete(client, request)
+    assert.deepEqual(lastSource(fresh), lastSource(ordered))
+    assert.deepEqual(ids(fresh), ids(ordered))
+    assert(fresh.coverage.some(source => source.source.kind === 'captured' && source.current === 'partial' &&
+      source.gaps.some(gap => gap.code === unavailable.code)))
+    const frozen = await complete(client, { ...request, cursor: ordered.window.navigation.older })
+    assert.deepEqual(lastSource(frozen), lastSource(ordered))
+    assert(frozen.coverage.some(source => source.source.kind === 'captured' && source.current === 'unavailable'))
   })
   await withIsolatedStore(async ({ store, db }) => {
     await capture(store, 'head-with-missing-version', 1)
@@ -978,9 +991,10 @@ async function proveHistoricalCoverage(processDetails) {
       const exact = await store.readCapturedHistory(agentSessionId, { epoch: newer.stream.epoch,
         throughSequence: newer.stream.sequence, recordId: newer.position.id, recordRevision: newer.position.revision, limit: 1 })
       assert.deepEqual(exact.records.map(capturedSelection), [{ ...newer.position, retired: false }])
-      const unavailable = await read()
-      assert.deepEqual(lastSource(unavailable), { ...originalCut, sequence: newer.stream.sequence })
-      assert(unavailable.coverage.some(source => source.source.kind === 'captured' && source.current === 'unavailable' &&
+      const partial = await read()
+      assert.deepEqual(lastSource(partial), { ...originalCut, sequence: newer.stream.sequence })
+      assert(capturedWireMembers(partial).some(member => member.id === 'captured-while-order-stalled'))
+      assert(partial.coverage.some(source => source.source.kind === 'captured' && source.current === 'partial' &&
         source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')), 'fresh current order must report the actual derived fault')
       await verifyOlder(cursors[1], 'during fault')
     } finally { db.exec('DROP TRIGGER historical_order_failure') }
@@ -1098,9 +1112,9 @@ async function proveHistoricalReturn() {
       .find(member => member.record_id === base.item.id)
     assert.deepEqual([select(initial.sequence).position, select(middle.position.sequence).position, select(later.position.sequence).position],
       [initial.sequence, 3, 4])
-    const retired = await store.readCapturedHistory(agentSessionId, { epoch: initial.epoch, throughSequence: middle.position.sequence,
+    const preserved = await store.readCapturedHistory(agentSessionId, { epoch: initial.epoch, throughSequence: middle.position.sequence,
       recordId: middle.position.id, recordRevision: middle.position.revision, limit: 1 })
-    assert.deepEqual(retired.records.map(capturedSelection), [{ ...middle.position, retired: true }])
+    assert.deepEqual(preserved.records.map(capturedSelection), [{ ...middle.position, retired: false }])
     const beforeRollback = capturedStream(db, agentSessionId)
     const originalBeforeRollback = originalRows(db)
     db.exec(`CREATE TRIGGER cannot_record_original AFTER INSERT ON captured_record_versions
@@ -1111,7 +1125,7 @@ async function proveHistoricalReturn() {
     db.exec('DROP TRIGGER cannot_record_original')
     db.exec('DROP TABLE captured_order_tree_nodes')
     assert.throws(() => prepare(db), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
-    console.log(JSON.stringify({ proof: 'retired-order-fact-catch-up', original: initial.sequence,
+    console.log(JSON.stringify({ proof: 'retained-order-fact-catch-up', original: initial.sequence,
       middle: middle.position.sequence, latest: later.position.sequence, originalTransactionRollbackPreserved: true, missingPrefixReported: true }))
   })
 }
@@ -1440,6 +1454,45 @@ async function proveWriterOwner() {
     assert.equal(capturedIndexCut(db, baseline.stream.epoch), second.position.sequence)
     assert.equal(versionCount(db, baseline.stream.epoch, second.position.id), 1)
     console.log(JSON.stringify({ proof: 'writer-bounded-order-recovery', original: baseline.stream.sequence, indexed, recovered: second.position.sequence }))
+  })
+}
+
+async function proveRetirementWitness() {
+  await withWriterFixture(async ({ store, db, baseline }) => {
+    const original = appendWriterRecord(newest, 100)
+    const edit = (content, updatedAt) => ({ ...original, type: 'upsert', item: { ...original.item, content, updatedAt } })
+    const version = sequence => db.prepare('SELECT item_json FROM captured_record_versions WHERE session_id=? AND epoch=? AND sequence=?')
+      .get(agentSessionId, baseline.stream.epoch, sequence).item_json
+    db.exec(`CREATE TRIGGER reject_retirement_witness BEFORE INSERT ON captured_order_witnesses
+      BEGIN SELECT RAISE(ROLLBACK, 'test independent retirement witness rollback'); END`)
+    const first = await store.applyTimelineMutation(edit('first new commit', 101))
+    const second = await store.applyTimelineMutation(edit('second new commit', 102))
+    assert(first.changed && second.changed)
+    assert.equal(version(baseline.position.sequence), 'null')
+    assert.equal(JSON.parse(version(first.position.sequence)).content, 'first new commit')
+    db.exec('DROP TRIGGER reject_retirement_witness')
+    const replay = await store.applyTimelineMutation(edit('second new commit', 102))
+    assert(!replay.changed)
+    assert.deepEqual(replay.position, second.position)
+    db.prepare('UPDATE captured_order_witnesses SET recorded_at=recorded_at+1 WHERE session_id=? AND epoch=? AND sequence=?')
+      .run(agentSessionId, baseline.stream.epoch, second.position.sequence)
+    assert.deepEqual((await store.applyTimelineMutation(edit('second new commit', 102))).position, second.position)
+    await store.applyTimelineMutation(edit('final confirmed commit', 103))
+    assert.equal(version(second.position.sequence), 'null')
+    assert.equal(JSON.parse(version(first.position.sequence)).content, 'first new commit')
+  })
+  await withWriterFixture(async ({ client, store, db }) => {
+    db.exec('DELETE FROM captured_order_cuts')
+    const original = appendWriterRecord(newest, 100)
+    const replaced = await store.applyTimelineMutation({ ...original, type: 'upsert',
+      item: { ...original.item, content: 'body accepted with an orphaned root', updatedAt: 102 } })
+    assert(replaced.changed)
+    const previous = await store.readCapturedHistory(agentSessionId, { recordId: newest, throughSequence: 1 })
+    assert.equal(previous.records[0].item.content, original.item.content)
+    const fresh = await complete(client, writerOwnerRead)
+    assert(fresh.coverage.find(source => source.source.kind === 'captured').gaps
+      .some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE'))
+    assert.deepEqual(ids(fresh), [newest])
   })
 }
 
@@ -1967,6 +2020,7 @@ const scenarios = new Map([
   }],
   ['unprepared-retirement-owner', proveUnpreparedRetirementOwner],
   ['writer-owner', proveWriterOwner],
+  ['retirement-witness', proveRetirementWitness],
   ['historical-coverage', proveHistoricalReturn],
   ['legacy-unknown-order', proveUncoveredLegacyOrder],
   ['root-integrity', proveUnconfirmedRoots],

@@ -6,11 +6,12 @@ import{DatabaseSync,type SQLInputValue}from'node:sqlite'
 import{execFileSync}from'node:child_process'
 import{AgentMuxFileAgentSessionStore}from'../src/agent-session-store.js'
 import{commitCapturedMutation}from'../src/captured-history.js'
+import{rebuildCapturedOrder}from'../src/captured-history-order.js'
 import{capturedStorageSession}from'./helpers/captured-history-fixture.js'
 const closes:Array<()=>Promise<void>|void>=[]
 afterEach(async()=>{vi.restoreAllMocks();for(const close of closes.splice(0).reverse())await close()})
 
-it('reuses overflow pages on a committed large replacement while preserving original versions and positions', async () => {
+it.each([false, true])('reuses overflow pages on a committed large replacement (prepared order: %s)', async prepared => {
  const root = await mkdtemp(join(tmpdir(), 'captured-overflow-reuse-'))
  closes.push(() => rm(root, { recursive: true, force: true }))
  const store = new AgentMuxFileAgentSessionStore(join(root, 'sessions.sqlite'))
@@ -27,6 +28,11 @@ it('reuses overflow pages on a committed large replacement while preserving orig
   finally { db.close() }
  }
  const first = await write('original result\n' + 'a'.repeat(64 * 1024), 1)
+ if (prepared) {
+  const db = new DatabaseSync(store.path)
+  try { rebuildCapturedOrder(db, session.agentSessionId) }
+  finally { db.close() }
+ }
  const pagesBefore = pageCount()
  const replacement = 'changed result 中🙂\n' + 'b'.repeat(64 * 1024)
  const latest = await write(replacement, 2)
@@ -55,7 +61,7 @@ it('actual retirement and unavailable exact-version seeks remain indexed as reta
  const db=new DatabaseSync(store.path);closes.push(()=>db.close())
  const observed:Array<{kind:string;sql:string;parameters:SQLInputValue[]}>=[],prepare=DatabaseSync.prototype.prepare
  vi.spyOn(DatabaseSync.prototype,'prepare').mockImplementation(function(this:DatabaseSync,sql:string){
-  const statement=prepare.call(this,sql),kind=sql.startsWith('UPDATE captured_record_versions SET item_json=?')?'retirement':sql.includes('INDEXED BY captured_exact_version')?'exact':undefined
+  const statement=prepare.call(this,sql),kind=sql.startsWith("UPDATE captured_record_versions SET item_json='null'")?'retirement':sql.includes('INDEXED BY captured_exact_version')?'exact':undefined
   if(kind){
    if(kind==='retirement'){const run=statement.run.bind(statement);statement.run=(...args)=>{observed.push({kind,sql,parameters:args as SQLInputValue[]});return Reflect.apply(run,statement,args) as ReturnType<typeof run>}}
    else{const all=statement.all.bind(statement);statement.all=(...args)=>{observed.push({kind,sql,parameters:args as SQLInputValue[]});return Reflect.apply(all,statement,args) as ReturnType<typeof all>}}
@@ -77,13 +83,12 @@ for query in x['queries']:
   return 0
  # EXPLAIN is the exact selected UPDATE plan, without applying any mutation.
  if query['kind']=='retirement':
-  parameters=[bytes(value['data']) if isinstance(value,dict) and value.get('type')=='Buffer' else value for value in query['parameters']]
-  plan=c.execute('EXPLAIN QUERY PLAN '+query['sql'],parameters).fetchall();costs.append({'kind':query['kind'],'plan':plan});continue
+  plan=c.execute('EXPLAIN QUERY PLAN '+query['sql'],query['parameters']).fetchall();costs.append({'kind':query['kind'],'plan':plan});continue
  c.set_progress_handler(tick,1);rows=c.execute(query['sql'],query['parameters']).fetchall();c.set_progress_handler(None,0)
  costs.append({'kind':query['kind'],'steps':n[0],'rows':len(rows),'plan':c.execute('EXPLAIN QUERY PLAN '+query['sql'],query['parameters']).fetchall()})
  print('',end='')
 print(json.dumps(costs));c.close()`],{input:JSON.stringify({path:store.path,queries}),encoding:'utf8'}))
-  const bodies=prepare.call(db,"SELECT COUNT(*) AS versions,SUM(typeof(item_json)='text' AND item_json!='null') AS bodies,SUM(CASE WHEN typeof(item_json)='blob' OR item_json='null' THEN 0 ELSE octet_length(item_json) END) AS logicalBodyBytes FROM captured_record_versions WHERE session_id=? AND epoch=?").get(session.agentSessionId,first.stream.epoch)!
+  const bodies=prepare.call(db,"SELECT COUNT(*) AS versions,SUM(typeof(item_json)='text' AND item_json!='null') AS bodies,SUM(CASE WHEN item_json='null' THEN 0 ELSE octet_length(item_json) END) AS logicalBodyBytes FROM captured_record_versions WHERE session_id=? AND epoch=?").get(session.agentSessionId,first.stream.epoch)!
   expect(bodies.versions).toBe(revision+1);expect(bodies.bodies).toBe(1)
   expect(sample.find((row:{kind:string})=>row.kind==='retirement').plan.some((row:unknown[])=>String(row[3]).includes('(session_id=? AND epoch=? AND sequence=?)'))).toBe(true)
   expect(sample.find((row:{kind:string})=>row.kind==='exact').plan.some((row:unknown[])=>String(row[3]).includes('captured_exact_version'))).toBe(true)
