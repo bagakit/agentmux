@@ -7,7 +7,7 @@ import { readConversationProcessDetail, type ConversationProcessDetailReader } f
 import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { conversationOpeningRefinesScope, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_SOURCE_OPENING_READY,
+import { conversationOpeningRefinesScope, conversationFrontierHasSource, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, CONVERSATION_SOURCE_OPENING_READY, CONVERSATION_BACKGROUND_DEFERRED,
   type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
@@ -35,7 +35,8 @@ export type ConversationReadProgress = (sourceRead: ConversationSourceRead | nul
 type LiveSource = NonNullable<ConversationChangesInput['source']>
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'> & { latestOfAcceptedSource?: true; liveSource?: LiveSource }
 type ReadIntent = { kind: Operation; selection?: Selection | undefined; recoverObservation?: boolean; directional?: boolean | undefined }
-type ViewReadOptions = ConversationReadOptions & { background?: boolean; explicit?: boolean; directional?: boolean; yieldLiveSource?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
+type BackfillOptions = { background?: boolean; onDeferred?(): void }
+type ViewReadOptions = ConversationReadOptions & BackfillOptions & { explicit?: boolean; directional?: boolean; yieldLiveSource?: true; reactivating?: true; progress?: ConversationReadProgress; sourceSupplement?: {
   source: CurrentSourceObservation; capturedKey: string; recoverNativeCut: boolean; transfer(): void
 } }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
@@ -627,8 +628,17 @@ export function useConversationView(client: ConversationViewClient | null, refer
           }
           while (!complete) {
             let result: Awaited<ReturnType<typeof readFrame>>
+            const backfill = attempt.background
             try { result = await readFrame() }
-            catch (error) { recoverBase(error); continue }
+            catch (error) {
+              if (backfill && isCurrent() && (error as { code?: string } | null)?.code === CONVERSATION_BACKGROUND_DEFERRED) {
+                deferred(kind, 'in-flight')
+                // Only an adopted, unissued page can now spend the same cursor as a user read.
+                if (attempt.background) { readOptions.onDeferred?.(); return }
+                continue
+              }
+              recoverBase(error); continue
+            }
             if (!isCurrent()) return
             const { page } = result
             if (page.update === 'unchanged') {
@@ -888,9 +898,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
         'frontier' in target && target.frontier.hostId !== reference.hostId) return Promise.reject(new Error('The original process detail belongs to another reading scope.'))
     return readConversationProcessDetail(client, target, signal, reference.hostId)
   }, [client, reference?.hostId, reference?.agentSessionId])
-  const earlier = useCallback(async (limit?: number, options: Pick<ConversationTimelineReadInput, 'preserveCurrent'> & { background?: boolean } = {}) => {
-    const { background, ...selection } = options
-    await operation.current('older', { ...selection, ...(limit === undefined ? {} : { limit }) }, false, { ...(background === undefined ? {} : { background }) }); return owner.current?.snapshot ?? null
+  const earlier = useCallback(async (limit?: number, options: Pick<ConversationTimelineReadInput, 'preserveCurrent'> & BackfillOptions = {}) => {
+    const { preserveCurrent, ...readOptions } = options
+    await operation.current('older', { ...(preserveCurrent === undefined ? {} : { preserveCurrent }), ...(limit === undefined ? {} : { limit }) }, false, readOptions)
+    return owner.current?.snapshot ?? null
   }, [])
   const newer = useCallback(async () => { await operation.current('newer'); return owner.current?.snapshot ?? null }, [])
   const selectSource = useCallback((nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']>) => operation.current('latest', { nativeSource }), [])

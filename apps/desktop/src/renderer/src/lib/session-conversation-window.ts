@@ -215,7 +215,8 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
         if (demand.openingContext) demand.openingContext--
         if (needsTime) demand.remaining--
         intent.current = 'coverage'
-        void view.earlier(limit, { preserveCurrent: true, background: true })
+        void view.earlier(limit, { preserveCurrent: true, background: true,
+          onDeferred: () => { if (coverageDemand.current === demand) cancelCoverage() } })
       })
     })
     return () => owner.cancelAnimationFrame(frame)
