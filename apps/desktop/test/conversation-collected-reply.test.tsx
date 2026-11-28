@@ -75,6 +75,35 @@ it('uses the linked original disclosure itself to read the captured reply', asyn
   expect(host.querySelectorAll('.log-turn__sender')).toHaveLength(1)
 })
 
+it('preserves the original focus and body when a later snapshot joins, without hiding a failure', async () => {
+  const first = hook()
+  const second = { ...hook(), id: 'second', createdAt: first.createdAt + 1 }
+  const failure: AgentTimelineItem = { ...hook(), id: 'failure', status: 'failed', createdAt: first.createdAt + 2 }
+  const third = { ...hook(), id: 'third', createdAt: first.createdAt + 3 }
+  const draw = async (items: AgentTimelineItem[]) => {
+    await act(async () => root.render(<ClientUiProvider platform={platform}>
+      <ConversationView sessionId={sid} executionHostId="remote-route" page={page(true)}
+        timeline={{ agentSessionId: sid, sourceHostId: 'local', revision: items.length, items }} />
+    </ClientUiProvider>))
+  }
+  await draw([first])
+  const firstButton = host.querySelector<HTMLButtonElement>('[data-captured-reply-observation="hook"] button')!
+  await act(async () => { firstButton.focus(); firstButton.click() })
+  const body = host.querySelector('[data-captured-reply-observation="hook"] .log-turn__body')!
+  await draw([first, second, failure, third])
+  const summary = host.querySelector<HTMLButtonElement>('[data-conversation-reply-snapshot-summary]')!
+  expect(summary.textContent).toContain('2 条')
+  expect(summary.getAttribute('aria-expanded')).toBe('true')
+  expect(host.querySelector('[data-captured-reply-observation="hook"] .log-turn__body')).toBe(body)
+  expect(document.activeElement).toBe(firstButton)
+
+  await act(async () => { summary.focus(); summary.click() })
+  expect(body.closest('[hidden]')).not.toBeNull()
+  expect(host.querySelector('[data-captured-reply-observation="second"]')?.closest('[hidden]')).not.toBeNull()
+  expect(host.querySelector('[data-captured-reply-observation="failure"]')?.closest('[hidden]')).toBeNull()
+  expect(host.querySelector('[data-captured-reply-observation="third"]')?.closest('[hidden]')).toBeNull()
+})
+
 it('preserves explicit Agent authors without promoting an unrecorded snapshot author', async () => {
   await render({ ...hook(), authorAgentSessionId: 'recorded-agent' }, true)
   expect(host.querySelector('[data-captured-reply-observation]')).toBeNull()

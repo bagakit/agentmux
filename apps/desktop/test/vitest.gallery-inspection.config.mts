@@ -15,7 +15,9 @@ const changes = {
  reading: [gallery, 'className="wf-gallery__examples"', 'key={previewWidth} className="wf-gallery__examples"'],
  observation: [gallery, '<div id="existing-surfaces"><ObservationSurfaceGallery /></div>', '{null}'],
  'hidden-process-boundary': [sequence, "if (row.kind === 'record') return recordVisible(row.record) ? undefined : 'hidden'", "if (row.kind === 'record') return undefined"],
- 'loaded-process-boundary': [sequence, 'return { id: row.id, count: visible.length, recordCount: visible.length, loaded: true }', 'return undefined']
+ 'loaded-process-boundary': [sequence, 'return { id: row.id, count: visible.length, recordCount: visible.length, loaded: true }', 'return undefined'],
+ 'snapshots-expanded': ['packages/client-ui/src/components/ConversationReplyObservationRows.tsx',
+   'const expanded = members?.some(member => openRecords.has(member)) ?? true', 'const expanded = true']
 } as const
 export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }, resolve: { conditions: ['browser'], alias: coreAliases },
   plugins: [{ name: 'actual-reference-surface-mutation', enforce: 'pre', transform(source,id) {

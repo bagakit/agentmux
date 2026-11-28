@@ -36,8 +36,7 @@ it('one confirmed multi-source card shows every contributing label and retains o
  await act(async()=>main.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click());expect(copy.mock.calls.at(-1)?.[0]).toBe('Original native body')
  const detail=host.querySelector<HTMLDetailsElement>('[data-original-contribution]')!;await act(async()=>{detail.open=true;detail.dispatchEvent(new Event('toggle'))})
  expect(detail.textContent).toContain('Original Hook body')
- const observed=detail.querySelector<HTMLButtonElement>('[data-captured-reply-observation] button[aria-expanded]')!
- expect(observed).not.toBeNull();await act(async()=>observed.click())
+ expect(detail.querySelector('[data-captured-reply-observation]')).toBeNull()
  expect(labels(detail.querySelector('.log-turn__meta')!)).toEqual(['native-hook'])
  await act(async()=>detail.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')!.click());expect(copy.mock.calls.at(-1)?.[0]).toBe('Original Hook body')
 })
