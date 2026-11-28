@@ -33,11 +33,13 @@ const cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource, contents: ScratchTopics
 let main: Awaited<ReturnType<typeof owningBridge>>
 let automation: ContinuousProgressLoopManager
+let automationStore: ContinuousProgressLoopStore
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client }) {
-    automation = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(root, 'automation.sqlite')), async () => {
+    automationStore = new ContinuousProgressLoopStore(join(root, 'automation.sqlite'))
+    automation = new ContinuousProgressLoopManager(automationStore, async () => {
       throw Error('No Automation has reached its due time')
     }, undefined, undefined, { saveFutureIntent: async () => { throw Error('The test schedule has a confirmed Thread') } })
     automation.setMoteScheduleThreads(createMoteScheduleThreads({ path: join(root, 'threads.sqlite'), client: () => client,
@@ -169,6 +171,15 @@ it('transfers the original automation through Derive and confirms the separate S
   const { schedule: paused } = await f.rpc.call('schedule.pause', { operationId: 'original-pause', scheduleId: schedule.loopId, expectedRevision: 1 })
   const progress = await automation.create({ ...target, intervalMs: 10_800_000, prompt: 'Original progress instruction', operationId: 'retained-progress' })
   expect(progress.targetAgentId).toBe(schedule.targetAgentId)
+  const save = automationStore.save.bind(automationStore)
+  const lostAcknowledgement = vi.fn()
+  vi.spyOn(automationStore, 'save').mockImplementation(async (records, edits, transfer) => {
+    await save(records, edits, transfer)
+    if (transfer) {
+      lostAcknowledgement()
+      throw Error('Lost acknowledgement after the original transfer was committed')
+    }
+  })
   await chooseTargetAndAgent(true, true)
   await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained().report?.issues)).toBe('succeeded'), { timeout: 10_000 })
   const operation = retained(), report = operation.report!, recipientSessionId = report.agent!.agentSessionId
@@ -187,6 +198,34 @@ it('transfers the original automation through Derive and confirms the separate S
   const replay = await f.rpc.call('agent.open', operation.takeoverSource.coreRequest!)
   expect(replay.automationTransfer).toEqual(report.automationTransfer)
   expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule).toEqual(moved)
+  expect(lostAcknowledgement).toHaveBeenCalledOnce()
+})
+
+it('releases Automation after a proven rollback and continues the same Derive request', async () => {
+  const target = { hostId: 'local', agentSessionId: f.source.agentSessionId, providerId: f.source.providerId, workspacePath: f.source.workspacePath }
+  const { schedule } = await f.rpc.call('schedule.create', { operationId: 'source-schedule-before-rollback', target, everyMs: 10_800_000, prompt: 'Original schedule' })
+  const save = automationStore.save.bind(automationStore)
+  vi.spyOn(automationStore, 'save').mockImplementation(async (records, edits, transfer) => {
+    if (transfer) throw Error('The original transfer did not commit')
+    await save(records, edits)
+  })
+  await chooseTargetAndAgent(true, true)
+  await vi.waitFor(() => expect(retained().phase).toBe('partial'))
+  const original = retained()
+  expect(original.report?.issues).toEqual(expect.arrayContaining([expect.objectContaining({ step: 'automation-transfer' })]))
+  expect(original.report?.sourceStop).toBeUndefined()
+  const inspection = await f.rpc.call('space.inspect', { target: { operationId: original.operationId } })
+  expect(inspection.request?.report?.automationTransfer).toBeUndefined()
+  expect(await f.client.readAgentSession(target.agentSessionId)).not.toBeNull()
+  const { schedule: paused } = await f.rpc.call('schedule.pause',
+    { scheduleId: schedule.loopId, expectedRevision: schedule.revision!, operationId: 'pause-after-confirmed-rollback' })
+  expect(paused).toMatchObject({ loopId: schedule.loopId, status: 'paused', agentSessionId: target.agentSessionId })
+  vi.mocked(automationStore.save).mockRestore()
+  const continued = await f.rpc.call('agent.open', original.takeoverSource.coreRequest!)
+  expect(continued.automationTransfer?.arrangementIds).toEqual([schedule.loopId])
+  expect(continued.sourceStop?.agentSessionId).toBe(target.agentSessionId)
+  expect((await f.rpc.call('schedule.inspect', { scheduleId: schedule.loopId })).schedule)
+    .toMatchObject({ loopId: schedule.loopId, status: 'paused', nextCheckAt: schedule.nextCheckAt, agentSessionId: continued.agent!.agentSessionId })
 })
 async function press(text: string) {
   const target = [...document.querySelectorAll<HTMLButtonElement>('.session-takeover button')].find(item => item.textContent?.trim() === text)
