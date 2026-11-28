@@ -1815,6 +1815,9 @@ export async function registerIpc(args: {
   handleWithEvent('ui:readObjectAvatarRequests', (_event, target: import('@agentmux/core/object-avatar').SpaceObjectImageTarget) => ipcResult(() => workbenchUserState.readObjectAvatarRequests(target)))
   handleWithEvent('ui:keepObjectAvatarRequest', (_event, request: import('../shared/object-avatar-request').ObjectAvatarAssetRequest) => ipcResult(() => workbenchUserState.keepObjectAvatarRequest(request)))
   handleWithEvent('ui:retireObjectAvatarRequest', (_event, request: import('../shared/object-avatar-request').ObjectAvatarAssetRequest) => ipcResult(() => workbenchUserState.retireObjectAvatarRequest(request)))
+  handleWithEvent('ui:readTerminalRegionReading', (_event, regionId: string) => ipcResult(() => workbenchUserState.readTerminalRegionReading(regionId)))
+  handleWithEvent('ui:writeTerminalRegionReading', (_event, regionId: string, value: import('../shared/workbench-user-state').TerminalRegionReadingRecord | null) =>
+    ipcResult(() => workbenchUserState.writeTerminalRegionReading(regionId, value)))
   handleWithEvent('ui:readFileViewReading', (_event, owner: import('../shared/workbench-user-state').FileViewReadingOwner) => ipcResult(() => {
     return workbenchUserState.readFileViewReading(owner)
   }))

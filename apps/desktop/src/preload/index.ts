@@ -532,6 +532,9 @@ const api: AgentMuxPreloadApi = {
     readObjectAvatarRequests: target => ipcRenderer.invoke('ui:readObjectAvatarRequests', target).then(unwrapIpcResult<import('../shared/object-avatar-request').ObjectAvatarRequestRecord[]>),
     keepObjectAvatarRequest: request => ipcRenderer.invoke('ui:keepObjectAvatarRequest', request).then(unwrapIpcResult<void>),
     retireObjectAvatarRequest: request => ipcRenderer.invoke('ui:retireObjectAvatarRequest', request).then(unwrapIpcResult<void>),
+    readTerminalRegionReading: regionId => ipcRenderer.invoke('ui:readTerminalRegionReading', regionId)
+      .then(unwrapIpcResult<import('../shared/workbench-user-state').TerminalRegionReadingRecord | null>),
+    writeTerminalRegionReading: (regionId, value) => ipcRenderer.invoke('ui:writeTerminalRegionReading', regionId, value).then(unwrapIpcResult<void>),
     readFileViewReading: owner => ipcRenderer.invoke('ui:readFileViewReading', owner).then(unwrapIpcResult<import('../shared/workbench-user-state').FileViewReadingRecord | null>),
     writeFileViewReading: record => ipcRenderer.invoke('ui:writeFileViewReading', record).then(unwrapIpcResult<import('../shared/workbench-user-state').FileViewReadingReceipt | null>),
     readWorkbenchState: () => ipcRenderer.invoke('ui:readWorkbenchState'),

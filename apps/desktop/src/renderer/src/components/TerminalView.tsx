@@ -1,4 +1,5 @@
 import { applyTerminalCheckpoint, terminalGridMatches } from '@agentmux/terminal-semantics'
+import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user-state'
 import type { TerminalSessionSnapshot } from '../../../shared/contracts'
 import { observeResolvedTheme } from '@agentmux/client-ui/theme'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -18,7 +19,7 @@ import type { AgentMuxRunAttachment, AgentMuxTerminalResize } from '@agentmux/co
 import { observeRead } from '@agentmux/core/observation-read'
 import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@agentmux/core/terminal-continuation'
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
-import { attachTerminalReading, hasTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
+import { attachTerminalReading, loadTerminalRegionReading, rememberTerminalRegionReading, takeTerminalRegionReading, terminalRegionReadPosition, trackTerminalReadingSelection, type TerminalReadingPlacement } from '../lib/terminal-region-reading'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import type { WebglAddon } from '@xterm/addon-webgl'
@@ -307,6 +308,7 @@ function TerminalViewOwner({
   const terminalDocumentRef = useRef<Document | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const terminalRef = useRef<Terminal | null>(null)
+  const checkpointReadingRef = useRef<(() => Promise<void>) | null>(null)
   const observationReaderRef = useRef<(() => AgentMuxTerminalViewObservation | undefined) | null>(null)
   const switchReaderRef = useRef<(() => RendererTabSwitchTerminal | null) | null>(null)
   const presentation = useWorkbenchBrowserPresentation()
@@ -414,6 +416,7 @@ function TerminalViewOwner({
   const [replayGap, setReplayGap] = useState(false)
   const [runtimeHistoryGap, setRuntimeHistoryGap] = useState(false)
   const [historyReadFailure, setHistoryReadFailure] = useState(false)
+  const [readingPositionUnavailable, setReadingPositionUnavailable] = useState(false)
   const [historyPolicyFailure, setHistoryPolicyFailure] = useState<string | null>(null)
   const [historyBoundary, setHistoryBoundary] = useState<string | null>(null)
   const observingHistoryBoundary = useRef(false)
@@ -738,6 +741,7 @@ function TerminalViewOwner({
     setReplayGap(false)
     setRuntimeHistoryGap(false)
     setHistoryReadFailure(false)
+    setReadingPositionUnavailable(false)
     setHistoryPolicyFailure(null)
     setHistoryBoundary(null)
     setReplaySizeUnknown(false)
@@ -1209,10 +1213,18 @@ function TerminalViewOwner({
     let parserAppliedBytes: number | undefined
     let unconfirmedLiveWriteThrough: number | null = null
     let readingCutKnown = false
+    let savedReading: TerminalRegionReadingRecord | null = null
+    let readingUnconfirmed = false
     let newReadingIntent = false
     const caretAtMount = revealedCaretNonceRef.current
-    const stopReadingIntent = readingRegionId && hasTerminalRegionReading(readingRegionId)
-      ? observeTerminalReadingIntent(root, () => { newReadingIntent = true })
+    const stopReadingIntent = readingRegionId
+      ? observeTerminalReadingIntent(root, () => {
+        newReadingIntent = true
+        if (readyForLiveOutput && readingUnconfirmed) {
+          setReadingPositionUnavailable(false)
+          stopReadingIntent?.()
+        }
+      })
       : undefined
     const readingSource = { hostId: session.control.hostId, sessionId: session.id,
       runId: session.control.run.runId, runtimeId: readingRuntimeId }
@@ -2028,7 +2040,10 @@ function TerminalViewOwner({
       if (clearNotice) setRevealOverdue(forced)
     }
     const revealStartedAtMs = Date.now()
+    let releaseReadingWait!: () => void
+    const readingDeadline = new Promise<undefined>(resolve => { releaseReadingWait = () => resolve(undefined) })
     const revealDeadline = setTimeout(() => {
+      releaseReadingWait()
       if (disposed) return
       const decision = terminalRevealDecision({
         revealed,
@@ -2075,13 +2090,28 @@ function TerminalViewOwner({
         }
         observationPending = refresh
         const region = readingRegion()
+        if (!refresh && region) {
+          // A reading preference is optional. The existing reveal deadline also
+          // releases its observation, so it cannot hold the original attachment.
+          let reading = true
+          try {
+            const position = await observeRead(Promise.race([
+              loadTerminalRegionReading(region, readingSource, () => reading && !disposed), readingDeadline
+            ]), observationLifetime.signal)
+            savedReading = position ?? null
+            if (position === undefined) setReadingPositionUnavailable(true)
+          } catch { if (!disposed) setReadingPositionUnavailable(true) }
+          finally { reading = false }
+          if (disposed) return
+        }
         const requestedPosition = region ? terminalRegionReadPosition(region, readingSource) : undefined
         const readingRequest = !refresh && region ? { kind: 'terminal-read' as const, ...(requestedPosition ? { position: requestedPosition } : {}) } : undefined
         const observeAttachment = (request: typeof readingRequest) => observeTerminalAttachment(refresh
           ? sessions.refreshAttachment(session.control, attachmentId, cursor)
           : request ? sessions.attach(session.control, 0, request) : sessions.attach(session.control, 0),
         observationLifetime.signal, attachmentId, sessions.detach.bind(sessions))
-        const result = await attachTerminalReading(readingRequest, observeAttachment, () => disposed)
+        let readingUnavailable = false
+        const result = await attachTerminalReading(readingRequest, observeAttachment, () => disposed, () => { readingUnavailable = true })
         if (disposed) {
           if (attachmentId === null) await sessions.detach(result.attachmentId)
           return
@@ -2115,6 +2145,7 @@ function TerminalViewOwner({
         }
         if (hasReplay) observeOutput()
         applyingReplay = true
+        let readingRestored = false
         const restoreReading = () => {
           const regionId = readingRegion()
           if (!regionId || !stopReadingIntent || newReadingIntent || revealedCaretNonceRef.current !== caretAtMount) return false
@@ -2124,6 +2155,7 @@ function TerminalViewOwner({
           restoreRememberedViewport(terminal)
           rememberViewport(terminal)
           if (reading.selection) terminal.restoreSelection(reading.selection)
+          readingRestored = true
           return true
         }
         const continued = await applyContinuation({
@@ -2146,8 +2178,10 @@ function TerminalViewOwner({
           return
         }
         refreshHistoryBoundary(terminal)
-        if (continued) stopReadingIntent?.()
-        if (continued) restoreReading()
+        if (continued && !readingRestored) restoreReading()
+        readingUnconfirmed = Boolean(savedReading && !newReadingIntent && (readingUnavailable || !readingRestored))
+        if (readingUnconfirmed) setReadingPositionUnavailable(true)
+        else stopReadingIntent?.()
         // Only the first hidden frame belongs to initial positioning. The reveal deadline may
         // already have made this buffer readable; a late replay must preserve the user's scroll.
         if (!revealed && visibleRef.current) restoreRememberedViewport(terminal)
@@ -2258,6 +2292,20 @@ function TerminalViewOwner({
     const focusFrame = focusWindow.requestAnimationFrame(() => {
       if (!disposed) focusUnclaimedTerminal(terminal)
     })
+    const checkpointReading = async (): Promise<void> => {
+      const regionId = readingRegion()
+      if (!regionId || !readingCutKnown || !readyForLiveOutput || linkPreviewWrites !== 0) return
+      const record = rememberTerminalRegionReading(regionId, readingSource, {
+        throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
+      }, terminal)
+      if (readingUnconfirmed && !newReadingIntent && !record) return
+      if (JSON.stringify(record) === JSON.stringify(savedReading)) return
+      try {
+        await api.ui.writeTerminalRegionReading(regionId, record)
+        savedReading = record
+      } catch (error) { reportError(error) }
+    }
+    checkpointReadingRef.current = checkpointReading
     return () => {
       disposed = true
       // Pending requests retain this marker; an Error created here would also retain its old effect stack.
@@ -2267,12 +2315,8 @@ function TerminalViewOwner({
         try { release() } catch (error) { disposalFailure ??= { error } }
       }
       if (stopReadingIntent) cleanup(stopReadingIntent)
-      const regionId = readingRegion()
-      if (regionId && readingCutKnown && readyForLiveOutput && linkPreviewWrites === 0) cleanup(() => {
-        rememberTerminalRegionReading(regionId, readingSource, {
-          throughByte: cursor, resizeRevision, ...(readingSeedId ? { seedId: readingSeedId } : {})
-        }, terminal)
-      })
+      if (checkpointReadingRef.current === checkpointReading) checkpointReadingRef.current = null
+      cleanup(() => { void checkpointReading() })
       cleanup(() => focusWindow.cancelAnimationFrame(focusFrame))
       cleanup(() => incidents?.mark('observation-unavailable'))
       cleanup(() => initialRecovery.dispose())
@@ -2354,7 +2398,7 @@ function TerminalViewOwner({
     }, () => observationReaderRef.current?.(), {
       readOverlapTop: popup => inputGeometryRef.current?.readOverlapTop(popup),
       subscribe: onChange => inputGeometryRef.current?.subscribe(onChange) ?? (() => {})
-    })
+    }, async () => { await checkpointReadingRef.current?.() })
   }, [linkOrigin?.regionId, session.id, session.control.run.runId, sessionSource])
 
   async function redrawCurrentScreen(): Promise<boolean> {
@@ -2554,6 +2598,12 @@ function TerminalViewOwner({
     } }
   } : replayGap || runtimeHistoryGap ? {
     id: 'history-gap', cause: replayGap ? 'attachment-replay-gap' : 'runtime-retained-history-gap', notice: TERMINAL_GAP_NOTICE
+  } : readingPositionUnavailable ? {
+    id: 'reading-position', cause: 'original-reading-position-unavailable', notice: { kind: 'indeterminate' as const, notice: {
+      step: 'Original terminal reading position unavailable',
+      mode: 'Available history is shown. The saved line could not be confirmed on this terminal.',
+      restore: 'Scroll to continue reading the retained history.'
+    } }
   } : null
 
   return (

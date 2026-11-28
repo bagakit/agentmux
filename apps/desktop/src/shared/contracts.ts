@@ -2096,6 +2096,8 @@ export type AgentMuxDesktopApi = {
     readObjectAvatarRequests(target: import('@agentmux/core/object-avatar').SpaceObjectImageTarget): Promise<import('./object-avatar-request').ObjectAvatarRequestRecord[]>
     keepObjectAvatarRequest(request: import('./object-avatar-request').ObjectAvatarAssetRequest): Promise<void>
     retireObjectAvatarRequest(request: import('./object-avatar-request').ObjectAvatarAssetRequest): Promise<void>
+    readTerminalRegionReading(regionId: string): Promise<import('./workbench-user-state').TerminalRegionReadingRecord | null>
+    writeTerminalRegionReading(regionId: string, value: import('./workbench-user-state').TerminalRegionReadingRecord | null): Promise<void>
     readFileViewReading(owner: import('./workbench-user-state').FileViewReadingOwner): Promise<import('./workbench-user-state').FileViewReadingRecord | null>
     writeFileViewReading(record: import('./workbench-user-state').FileViewReadingRecord): Promise<import('./workbench-user-state').FileViewReadingReceipt | null>
     readWorkbenchState(): Promise<string | null>

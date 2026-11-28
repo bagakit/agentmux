@@ -6,7 +6,7 @@ export type TerminalInputGeometry = {
   readOverlapTop(popup: DOMRect): number | undefined
   subscribe(onChange: () => void): () => void
 }
-type Reader = { observation: ObservationReader; inputGeometry?: TerminalInputGeometry }
+type Reader = { observation: ObservationReader; inputGeometry?: TerminalInputGeometry; checkpointReading?: () => Promise<void> }
 type Region = { reader?: Reader; consumers: Set<() => void> }
 
 // This client owns callbacks only. Buffer, mode and input facts remain in the mounted terminal.
@@ -28,7 +28,7 @@ function releaseEmptyRegion(regionId: string, region: Region) {
 export function registerTerminalViewObservation(
   identity: TerminalViewIdentity,
   read: () => AgentMuxTerminalViewObservation | undefined,
-  inputGeometry?: TerminalInputGeometry
+  inputGeometry?: TerminalInputGeometry, checkpointReading?: () => Promise<void>
 ): () => void {
   const { regionId, sessionId, runId } = identity
   const region = regionOwner(regionId)
@@ -37,7 +37,7 @@ export function registerTerminalViewObservation(
     const observed = read()
     return observed?.runId === runId ? observed : undefined
   }
-  const reader: Reader = { observation, ...(inputGeometry ? { inputGeometry: {
+  const reader: Reader = { observation, ...(checkpointReading ? { checkpointReading } : {}), ...(inputGeometry ? { inputGeometry: {
     readOverlapTop: popup => read()?.runId === runId ? inputGeometry.readOverlapTop(popup) : undefined,
     subscribe: onChange => read()?.runId === runId
       ? inputGeometry.subscribe(() => { if (region.reader === reader && read()?.runId === runId) onChange() })
@@ -51,6 +51,11 @@ export function registerTerminalViewObservation(
     notifyConsumers(region)
     releaseEmptyRegion(regionId, region)
   }
+}
+
+/** A controlled Desktop transition captures only its mounted terminal Regions. */
+export async function checkpointTerminalViewReadings(): Promise<void> {
+  await Promise.all([...readers.values()].map(({ reader }) => reader?.checkpointReading?.()))
 }
 
 export function readTerminalViewObservation(identity: TerminalViewIdentity): AgentMuxTerminalViewObservation | undefined {

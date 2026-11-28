@@ -336,6 +336,27 @@ export class WorkbenchUserDatabase {
     })
   }
 
+  /** Region preferences stay outside the root projection and its full-document writes. */
+  async readRegionReading(regionId: string): Promise<unknown> {
+    if (await this.presence() !== 'database') return null
+    return this.use(database => {
+      const value = database.prepare("SELECT body FROM document_rows WHERE scope = 'terminalReading' AND name = ?").get(regionId)?.body
+      return typeof value === 'string' ? JSON.parse(value) : null
+    }, true)
+  }
+
+  async writeRegionReading(regionId: string, value: string | null, expectedFile?: string): Promise<string> {
+    return this.use(database => {
+      transaction(database, () => {
+        if (expectedFile !== undefined && this.fileStamp() !== expectedFile) throw recoveryUnavailable('WORKBENCH_USER_DATABASE_CHANGED')
+        if (value === null) database.prepare("DELETE FROM document_rows WHERE scope = 'terminalReading' AND name = ?").run(regionId)
+        else database.prepare(`INSERT INTO document_rows VALUES ('terminalReading', ?, ?)
+          ON CONFLICT(scope, name) DO UPDATE SET body = excluded.body WHERE body <> excluded.body`).run(regionId, value)
+      })
+      return this.fileStamp()
+    })
+  }
+
   /** Read the requested Cluster settings without loading drafts or opening a writer. */
   private async readSavedMeshFields(names: readonly ('meshGatewayRuntimeId' | 'meshDeviceLinks')[]) {
     const presence = await this.presence()

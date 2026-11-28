@@ -517,6 +517,7 @@ import {
   type WorkbenchTab,
   fileDocumentKey, fileDocumentWorkspace
 } from './lib/workbench-tabs'
+import { checkpointTerminalViewReadings } from './lib/terminal-view-observation'
 import { pruneTerminalRegionReading } from './lib/terminal-region-reading'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
@@ -16944,7 +16945,7 @@ export async function prepareRendererUpdate(intent: 'reload' | 'quit' = 'reload'
   }
   if (useAppStore.getState().loading) throw new Error('The interface is still loading; retry the update when ready.')
   if (Object.values(useAppStore.getState().savingDocuments).some(Boolean)) throw new Error('A file save is in progress; retry the update after it completes.')
-  await checkpointFileViewReading()
+  await Promise.all([checkpointFileViewReading(), checkpointTerminalViewReadings()])
   await requestWorkbenchStorageFlush(true, true)
 }
 

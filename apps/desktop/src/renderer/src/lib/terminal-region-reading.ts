@@ -1,6 +1,8 @@
 import type { ISelectionSnapshot, Terminal } from '@xterm/xterm'
 import type { AgentMuxTerminalReadPosition } from '@agentmux/core'
 import type { TerminalReadingRequest } from '../../../shared/contracts'
+import { api } from './api'
+import type { TerminalRegionReadingRecord } from '../../../shared/workbench-user-state'
 import { rememberTerminalViewport, type TerminalViewportMemory } from './terminal-viewport-memory'
 
 export type TerminalReadingPlacement = { tabId: string; regionId: string; workbenchSessionId: string; runtimeId: string }
@@ -24,6 +26,19 @@ function sameSource(a: ReadingSource, b: ReadingSource): boolean {
   return a.hostId === b.hostId && a.sessionId === b.sessionId && a.runtimeId === b.runtimeId && a.runId === b.runId
 }
 
+export async function loadTerminalRegionReading(regionId: string, source: ReadingSource, current: () => boolean): Promise<TerminalRegionReadingRecord | null> {
+  const saved = await api.ui.readTerminalRegionReading(regionId)
+  if (!current() || !saved || !sameSource(saved.source, source)) return null
+  if (!checkpoints.has(regionId)) {
+    const { source, seedId, throughByte, resizeRevision, cols, rows, historyRows, line } = saved
+    checkpoints.set(regionId, {
+      source, seedId, throughByte, resizeRevision, cols, rows, historyRows,
+      viewport: { kind: 'line', line }, selection: undefined
+    })
+  }
+  return saved
+}
+
 export function terminalRegionReadPosition(regionId: string, source: ReadingSource): AgentMuxTerminalReadPosition | undefined {
   const checkpoint = checkpoints.get(regionId)
   if (checkpoint?.seedId && sameSource(checkpoint.source, source)) {
@@ -33,11 +48,13 @@ export function terminalRegionReadPosition(regionId: string, source: ReadingSour
 
 /** A missing old position still leaves the original current screen readable. */
 export async function attachTerminalReading<T>(request: TerminalReadingRequest | undefined,
-  attach: (reading?: TerminalReadingRequest) => Promise<T>, interrupted?: () => boolean): Promise<T> {
+  attach: (reading?: TerminalReadingRequest) => Promise<T>, interrupted?: () => boolean,
+  onUnavailable?: () => void): Promise<T> {
   try { return await attach(request) }
   catch (error) {
     const code = (error as { code?: string })?.code
     if (!request || interrupted?.() || code !== 'TERMINAL_READ_POSITION_UNAVAILABLE') throw error
+    onUnavailable?.()
     return await attach()
   }
 }
@@ -46,10 +63,10 @@ export function rememberTerminalRegionReading(
   source: ReadingSource,
   cursor: ReadingCursor,
   terminal: Terminal
-): void {
+): TerminalRegionReadingRecord | null {
   checkpoints.delete(regionId)
   const buffer = terminal.buffer.active
-  if (buffer.type !== 'normal') return
+  if (buffer.type !== 'normal') return null
   const viewport = rememberTerminalViewport(buffer.viewportY, buffer.baseY)
   let selection = terminal.getSelectionSnapshot()
   if (selection?.selectAll) {
@@ -57,12 +74,15 @@ export function rememberTerminalRegionReading(
     const selected = terminal.getSelectionPosition()!
     selection = { anchor: selected.start, active: selected.end, mode: 'normal', selectAll: false }
   }
-  if (viewport.kind === 'latest' && !selection) return
+  if (viewport.kind === 'latest' && !selection) return null
 
   checkpoints.set(regionId, {
     source, ...cursor, viewport, selection, cols: terminal.cols, rows: terminal.rows,
     historyRows: buffer.baseY
   })
+  if (viewport.kind !== 'line' || !cursor.seedId) return null
+  return { source, ...cursor, seedId: cursor.seedId,
+    cols: terminal.cols, rows: terminal.rows, historyRows: buffer.baseY, line: viewport.line }
 }
 
 export function takeTerminalRegionReading(

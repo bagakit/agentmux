@@ -1,3 +1,4 @@
+import { parseTerminalAttachmentRequest } from '@agentmux/core/terminal-continuation'
 export type WorkbenchUserStateFailure = {
   operation: 'read' | 'write'
   phase: 'request' | 'before-replace' | 'after-replace' | null
@@ -161,4 +162,34 @@ export function encodeFileViewReading(record: FileViewReadingRecord): string {
   if (!isFileViewReadingPosition(record?.position)) throw Object.assign(new Error('The reading position is invalid. The previous position is retained.'), { code: 'FILE_VIEW_READING_POSITION_INVALID' })
   const { section, sectionId, progress } = record.position
   return JSON.stringify({ schema: 'agentmux.file-view-reading.v1', owner, position: { section, sectionId, progress } }) + '\n'
+}
+
+/** Display-only anchor for one original terminal Region at a verified Runtime cut. */
+export type TerminalRegionReadingOwner = { hostId: string; sessionId: string; runId: string; runtimeId?: string | undefined }
+export type TerminalRegionReadingRecord = {
+  source: TerminalRegionReadingOwner
+  seedId: string
+  throughByte: number
+  resizeRevision: number
+  cols: number
+  rows: number
+  historyRows: number
+  line: number
+}
+
+export function terminalRegionReadingRecord(value: unknown): TerminalRegionReadingRecord {
+  const record = value as Partial<TerminalRegionReadingRecord> | undefined
+  const source = record?.source
+  const identity = (id: unknown) => typeof id === 'string' && id.length > 0 && id.length <= 512
+  const number = (n: unknown, min = 0): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= min
+  if (!record || !source || ![source.hostId, source.sessionId, source.runId].every(identity) ||
+      (source.runtimeId !== undefined && !identity(source.runtimeId)) ||
+      !number(record.cols, 1) || !number(record.rows, 1) ||
+      !number(record.historyRows, 1) || !number(record.line) || record.line >= record.historyRows) {
+    throw new Error('The original terminal reading position is invalid.')
+  }
+  const { hostId, sessionId, runtimeId, runId } = source
+  const { seedId, throughByte, resizeRevision, cols, rows, historyRows, line } = record as TerminalRegionReadingRecord
+  parseTerminalAttachmentRequest({ kind: 'terminal-read', position: { seedId, throughByte, resizeRevision } })
+  return { source: { hostId, sessionId, runId, ...(runtimeId === undefined ? {} : { runtimeId }) }, seedId, throughByte, resizeRevision, cols, rows, historyRows, line }
 }

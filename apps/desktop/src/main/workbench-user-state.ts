@@ -14,6 +14,7 @@ import type { WorkbenchInputArchivePage, WorkbenchInputArchiveQuery, WorkbenchUs
   WorkbenchUserStateReceipt, WorkbenchUserStateObservation } from '../shared/workbench-user-state.js'
 import type { WorkbenchUserStateWrite, WorkbenchUserStateWriteReceipt } from '../shared/workbench-user-state.js'
 export type { WorkbenchUserStateFailure, WorkbenchUserStateReceipt, WorkbenchUserStateObservation } from '../shared/workbench-user-state.js'
+import { terminalRegionReadingRecord, type TerminalRegionReadingRecord } from '../shared/workbench-user-state.js'
 import { captureFileViewReadingOwner, encodeFileViewReading, fileViewReadingOwnerKey, isFileViewReadingPosition, parseWorkbenchInputArchiveQuery,
   type FileViewReadingOwner, type FileViewReadingRecord, type FileViewReadingReceipt } from '../shared/workbench-user-state.js'
 
@@ -238,6 +239,20 @@ export class WorkbenchUserStateStore {
       if (!original) return
       if (avatarSeriesCanonical(original.request) !== avatarSeriesCanonical(request)) throw new Error('The original avatar request differs. Its bytes are retained.')
       await this.writeAvatarRequests(key, records.filter(value => value !== original))
+    })
+  }
+
+  async readTerminalRegionReading(regionId: string): Promise<TerminalRegionReadingRecord | null> {
+    if (typeof regionId !== 'string' || !regionId || regionId.length > 512) throw new Error('An exact terminal Region is required.')
+    const value = await this.database.readRegionReading(regionId)
+    return value === null ? null : terminalRegionReadingRecord(value)
+  }
+
+  writeTerminalRegionReading(regionId: string, value: TerminalRegionReadingRecord | null): Promise<void> {
+    return this.queue(async () => {
+      if (typeof regionId !== 'string' || !regionId || regionId.length > 512) throw new Error('An exact terminal Region is required.')
+      this.confirmedDatabaseFile = await this.database.writeRegionReading(
+        regionId, value === null ? null : JSON.stringify(terminalRegionReadingRecord(value)), this.confirmedDatabaseFile)
     })
   }
 
