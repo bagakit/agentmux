@@ -312,6 +312,25 @@ it('the paired mobile healthy reader gets a fresh same-stream check after one lo
   } finally { await unmount() }
 })
 
+it('a single-address paired mobile foreground uses a fresh reader on its original address', async () => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const unmount = await mountConnection({ ...offer, alternateRelays: [] })
+  try {
+    await wait(() => expect(ports.clients[0]?.sessionObservation().state).toBe('ready'))
+    const original = f.requests.find(request => request.frame.method === 'runtime.events')!
+    f.reply(async (frame, connection, send) => { if (connection !== original.connection) await send(frame) })
+    const client = ports.clients[0]!, recheck = vi.spyOn(client, 'recheckRelayReader')
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await expect(recheck.mock.results[0]!.value).resolves.toBe('moved')
+    const readers = f.requests.filter(request => request.frame.method === 'runtime.events')
+    expect(readers).toHaveLength(2)
+    expect(readers[1]!.connection).not.toBe(original.connection)
+    expect(readers[1]!.frame.params?.consumerId).toBe(original.frame.params?.consumerId)
+    expect(client.sessionObservation().state).toBe('ready')
+  } finally { await unmount() }
+})
+
 it('the paired mobile healthy original reader cancels the standby when its response arrives', async () => {
   const f = await actualRelayOwner(), { keyPair, offer } = f.options
   ports.pair = keyPair
