@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
+import { build, preview } from 'vite'
+
+const root = resolve(import.meta.dirname, '../../../../..')
+const output = resolve(process.argv[2] ?? join(root, '.tmp/composer-image-preparation'))
+const privateRoot = await mkdtemp(join(tmpdir(), 'composer-images-'))
+const puppeteer = createRequire(join(root, 'packages/browser/package.json'))('puppeteer-core').default
+const aliases = []
+for (const name of ['core', 'host', 'identity']) {
+  const directory = join(root, name === 'host' ? 'apps' : 'packages', name)
+  const { exports } = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+  for (const [key, spec] of Object.entries(exports)) {
+    const source = spec.browser ?? spec.import
+    if (typeof source !== 'string' || key.includes('*') || name === 'identity' && key !== '.') continue
+    const target = source.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts')
+    const find = '@agentmux/' + name + (key === '.' ? '' : key.slice(1))
+    aliases.push({ find: new RegExp('^' + find + '$'), replacement: resolve(directory, target) })
+  }
+}
+const hashes = {}
+const base = { configFile: false, root: import.meta.dirname, base: './', logLevel: 'error', worker: { format: 'es' },
+  esbuild: { jsx: 'automatic' }, resolve: { alias: aliases, dedupe: ['react', 'react-dom'] },
+  define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
+  plugins: [{ name: 'identify-composer-source', enforce: 'pre', transform(code, id) {
+    if (/\/(?:use-composer-attachments\.ts|composer-image-preparation\.ts|composer-insertion\.ts|InlineComposer\.tsx|AgentSessionComposer\.tsx|composer-editor\.css)$/u.test(id)) {
+      hashes[id.slice(root.length + 1)] = createHash('sha256').update(code).digest('hex')
+    }
+  } }],
+  build: { target: 'esnext', outDir: join(privateRoot, 'site'), emptyOutDir: true, minify: false } }
+let browser, server
+try {
+  await mkdir(output, { recursive: true })
+  await build(base)
+  server = await preview({ ...base, preview: { host: '127.0.0.1', port: 0 } })
+  browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    userDataDir: join(privateRoot, 'profile'), headless: true })
+  const inputs = await Promise.all(['focus-workframe', 'survey-prism', 'recall-fold'].map(async name => (await readFile(join(root, 'docs/assets/readme/art-' + name + '.webp'))).toString('base64')))
+  const receipt = { hashes, scenes: [], simulated: ['selected preview Session', 'native image save, upload receipt and read'] }
+  for (const [scene, width, reduced] of [['wide', 1040, false], ['narrow', 412, false], ['reduced', 650, true]]) {
+    const page = await browser.newPage()
+    page.on('pageerror', error => console.error(String(error)))
+    await page.setViewport({ width, height: 540, deviceScaleFactor: 2 })
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: reduced ? 'reduce' : 'no-preference' }])
+    await page.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => window.imagePreparationScene && document.querySelector('.tiptap[contenteditable=true]'))
+    await page.waitForFunction(() => document.body.innerText.includes('Which references should I compare?')).catch(async error => {
+      throw new Error('Private conversation failed to present its original reading page: ' + await page.evaluate(() => document.body.innerText), { cause: error })
+    })
+    assert.ok(!await page.evaluate(() => document.body.innerText.includes('Conversation reading interrupted')))
+    await page.evaluate(inputs => window.imagePreparationScene.paste(inputs), inputs)
+    const selector = '.composer-image-preparation'
+    await page.waitForFunction(selector => document.querySelectorAll(selector + '[data-preview]').length === 3, {}, selector)
+    const snap = async suffix => {
+      await page.screenshot({ path: join(output, scene + '-' + suffix + '.png') })
+      await (await page.$('.composer')).screenshot({ path: join(output, scene + '-' + suffix + '-input.png') })
+    }
+    await snap('preparing')
+    const frame = await page.evaluate(async () => {
+      window.imagePreparationScene.finish(1)
+      await new Promise(requestAnimationFrame)
+      const tile = document.querySelectorAll('.composer-image-preparation')[1]
+      void tile.offsetWidth
+      const animations = tile.getAnimations({ subtree: true })
+      for (const animation of animations) { animation.pause(); animation.currentTime = 70 }
+      return { state: tile.dataset.state, animations: animations.map(a => a.effect.getTiming().duration), opacity: getComputedStyle(tile.querySelector('img')).opacity }
+    })
+    assert.equal(frame.state, 'ready')
+    if (reduced) assert.deepEqual(frame.animations, [])
+    else assert.ok(frame.animations.length && Number(frame.opacity) > .65 && Number(frame.opacity) < 1, JSON.stringify(frame))
+    await snap('second-ready-frame')
+    await page.evaluate(() => document.getAnimations().forEach(animation => animation.play()))
+    await page.focus('button[aria-label="Cancel Recall.webp"]')
+    const glyphs = await page.evaluate(() => {
+      const tiles = [...document.querySelectorAll('.composer-image-preparation')]
+      const glyph = svg => {
+        const use = svg.querySelector('use'), symbol = document.getElementById(use.getAttribute('href').slice(1))
+        const box = use.getBBox(), bounds = svg.getBoundingClientRect()
+        return { name: svg.dataset.semanticIcon, shapes: symbol?.childElementCount ?? 0, drawn: box.width > 0 && box.height > 0,
+          width: bounds.width, color: getComputedStyle(svg).color }
+      }
+      return { status: tiles.map(tile => glyph(tile.querySelector('.composer-image-preparation__state svg'))),
+        cancel: glyph(document.activeElement.querySelector('svg')), cancelOpacity: getComputedStyle(document.activeElement).opacity }
+    })
+    assert.deepEqual(glyphs.status.map(glyph => glyph.name), ['status.waiting', 'status.saved', 'status.waiting'])
+    assert.equal(glyphs.cancel.name, 'action.close')
+    assert.equal(glyphs.cancelOpacity, '1')
+    assert.ok([...glyphs.status, glyphs.cancel].every(glyph => glyph.drawn && glyph.width > 0 && glyph.shapes > 0))
+    await snap('cancel-focus')
+    await page.evaluate(() => {
+      document.querySelector('button[aria-label="Cancel Recall.webp"]').click()
+      window.imagePreparationScene.finish(0)
+    })
+    await page.waitForFunction(() => !document.querySelector('.composer-image-preparation') && [...document.querySelectorAll('.composer-image img')].filter(i => i.naturalWidth).length === 2)
+    await snap('finished')
+    receipt.scenes.push({ scene, width, reduced, frame, glyphs, facts: await page.evaluate(() => window.imagePreparationScene.facts()) })
+    await page.close()
+  }
+  // Vite folds this imported stylesheet into its parent before the source transform hook.
+  const css = 'packages/client-ui/src/styles/composer-editor.css'
+  hashes[css] = createHash('sha256').update(await readFile(join(root, css))).digest('hex')
+  assert.equal(Object.keys(hashes).length, 6)
+  await writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2))
+} finally {
+  await browser?.close()
+  await server?.close()
+  await rm(privateRoot, { recursive: true, force: true })
+}

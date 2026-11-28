@@ -1,0 +1,5 @@
+# 共享输入器的逐张图片准备反馈
+
+场景复用原 Workbench、SessionPane 和 AgentSessionComposer，使用仓库中三张设计图片触发真实的多项粘贴。在原草稿编辑位置等待，先确认第二张的保存，采集中间帧后取消第三张并确认第一张。宽、窄、减少动态效果分别检查原工作面和完成后的缩略图。受控的是本机保存回执的先后、图片 reader 和 Session 上传回执。真实剪贴板 OS 权限及远端网络由各自 owner 验证。
+
+目标见[输入框图片](../../../../../docs/design/presentation/conversation-input.md#输入框图片)与[粘贴和草稿](../../../../../docs/design/behavior/conversation-input.md#message-tool-粘贴保持光标与草稿)。
