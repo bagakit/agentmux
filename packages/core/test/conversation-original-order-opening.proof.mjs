@@ -802,6 +802,31 @@ function proveEmptyLane() {
   })
 }
 
+async function proveProcessGapSurvivesLaterCapture() {
+  for (const prepared of [false, true]) await withIsolatedStore(async ({ client, store, db }) => {
+    const step = { ...reply('unread-process', 2).item, kind: 'tool_call', toolOutput: 'x'.repeat(96 * 1024) }
+    const original = await store.applyTimelineMutation({ type: 'append', agentSessionId, item: step })
+    if (prepared) prepare(db)
+    db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(step.id)
+    const input = { ...reference, processDetails: 'outline', inputProjection: 'committed', maxBytes: 64 * 1024 }
+    const first = await complete(client, input)
+    const gap = page => page.coverage.find(source => source.source.kind === 'captured')?.gaps.find(entry => entry.record?.source.recordId === step.id)
+    assert.deepEqual(first.items, [])
+    assert(gap(first)?.continuation)
+    await capture(store, 'later-independent-observation', 3)
+    const change = page => complete(client, { ...input, checkpoint: page.window.checkpoint, view: page.window.view }, 'readConversationChanges')
+    const next = await change(first)
+    assert.deepEqual(ids(next), ['later-independent-observation'])
+    assert(gap(next), 'an unrelated captured update keeps the gap from a page with no readable peers')
+    assert.deepEqual(gap(next), gap(first))
+    const exact = await complete(client, { ...reference, cursor: gap(next).continuation })
+    assert.equal(exact.window.anchor.revision, original.position.revision)
+    await store.applyTimelineMutation({ type: 'update', agentSessionId, itemId: step.id, updatedAt: 4, toolOutput: 'small current output' })
+    assert.equal(gap(await change(next)), undefined, 'a selected replacement for the same record clears its old outline gap')
+    console.log(JSON.stringify({ proof: 'unrelated-update-keeps-process-gap', prepared, sameVersion: true, clearsOnRevisit: true }))
+  })
+}
+
 async function proveUnconfirmedRoots() {
   const unavailable = { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' }
   withOrderSelectorFixture([selectorMember('', 1, 1, 'original-root', 1)], ({ db, root, through, select }) => {
@@ -2024,6 +2049,7 @@ const scenarios = new Map([
   ['historical-coverage', proveHistoricalReturn],
   ['legacy-unknown-order', proveUncoveredLegacyOrder],
   ['root-integrity', proveUnconfirmedRoots],
+  ['process-gap-retention', proveProcessGapSurvivesLaterCapture],
   ['existing', () => proveOpening(2, false)], ['incremental', () => proveOpening(100, true)],
   ['existing-outline', () => proveOpening(2, false, 'outline')], ['incremental-outline', () => proveOpening(100, true, 'outline')],
   ['reclassification', proveReclassification], ['fault', proveFaultAndRollback],
