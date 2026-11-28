@@ -56,6 +56,7 @@ it.each([0, 18])('previews only the exact occurrence with %i extra Browser workf
   const navigate = vi.spyOn(api.browser, 'navigate')
   const events = vi.spyOn(api.browser, 'onPresentationEvent')
   const commits = vi.fn()
+  const ownerCommits = vi.fn()
   const reference = { displayWorkspaceId: workspace.id, groupId: 'group', tabId: 'tab', regionId: original.regionId }
   const presentation = (label: 'space' | 'survey'): WorkbenchBrowserPresentation => ({
     occurrence: { presentationId: label + '-preview', location: reference }, stageHostId: label + '-preview-host',
@@ -69,8 +70,8 @@ it.each([0, 18])('previews only the exact occurrence with %i extra Browser workf
   try {
     useAppStore.setState({ config: before.owner.current })
     await dom.render(<>
-      <section data-owner="original"><BrowserPane tab={original} visible presentations={[presentation('space'), presentation('survey')]}
-        presentationTargetId="space-host" renderPresentationFrame={content => <Profiler id="same-original" onRender={commits}>{content}</Profiler>} /></section>
+      <section data-owner="original"><Profiler id="edited" onRender={ownerCommits}><BrowserPane tab={original} visible presentations={[presentation('space'), presentation('survey')]}
+        presentationTargetId="space-host" renderPresentationFrame={content => <Profiler id="same-original" onRender={commits}>{content}</Profiler>} /></Profiler></section>
       <Profiler id="siblings" onRender={commits}><section data-owner="siblings">{Array.from({ length: extra }, (_, index) => {
         const id = `neighbor-${index}`
         return <BrowserPane key={id} tab={{ ...original, id, browserId: id, regionId: id }} visible />
@@ -84,8 +85,10 @@ it.each([0, 18])('previews only the exact occurrence with %i extra Browser workf
     expect(alias.querySelector('.browser-management-rail')).toBeNull()
     for (const spy of [saved, read, history, create, navigate, events, commits, updates]) spy.mockClear()
 
+    ownerCommits.mockClear()
     await click(checkbox(owner))
     expect(screenshot(owner)).toBeNull()
+    expect(ownerCommits.mock.calls.map(([, phase]) => phase)).toEqual(['update'])
     expect(screenshot(alias)).not.toBeNull()
     expect(dom.container.querySelectorAll('[data-owner="siblings"] .browser-toolbar [aria-label="Screenshot"]')).toHaveLength(extra)
     await press(checkbox(owner), 'Escape')
@@ -121,6 +124,37 @@ it.each([0, 18])('previews only the exact occurrence with %i extra Browser workf
   }
 })
 
+it('keeps the controls and preview together when an unedited field changes during Save', async () => {
+  const f = await configOwnerFixture({ workspaces: [workspace] })
+  useAppStore.setState({ config: f.owner.current })
+  let rejectSave!: (reason: Error) => void
+  const save = vi.spyOn(api.config, 'save').mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    .mockImplementation((next, expected) => f.owner.edit(expected, next))
+  await dom.render(<BrowserPane tab={original} visible />)
+  const scope = dom.container
+  const viewport = () => scope.querySelector('.browser-toolbar [aria-label="Viewport"]')
+  await open(scope)
+  await click(checkbox(scope))
+  expect(viewport()).not.toBeNull()
+  await click(editorButton(scope, 'Save Browser bar'))
+  expect(save).toHaveBeenCalledOnce()
+  await act(async () => {
+    await f.owner.update(config => ({ ...config, browser: { ...config.browser, toolbar: { ...config.browser.toolbar, viewport: false } } }))
+    useAppStore.setState({ config: f.owner.current })
+  })
+  expect(viewport()).toBeNull()
+  expect(checkbox(scope, 'Viewport').checked).toBe(false)
+  expect(screenshot(scope)).toBeNull()
+  expect(save.mock.calls[0]![0].browser.toolbar).toMatchObject({ screenshot: false, viewport: true })
+  await act(async () => rejectSave(Object.assign(new Error('Concurrent change'), { code: 'CONFIG_CONFLICT' })))
+  await click(editorButton(scope, 'Keep mine'))
+  expect(checkbox(scope, 'Viewport').checked).toBe(false)
+  await click(editorButton(scope, 'Save Browser bar'))
+  await act(async () => { await save.mock.results.at(-1)!.value })
+  expect(save.mock.calls[1]![1].browser.toolbar).toMatchObject({ screenshot: true, viewport: false })
+  expect((await f.disk()).browser.toolbar).toMatchObject({ screenshot: false, viewport: false })
+})
+
 it('suspends preview when leaving a workface and reopens through the restored More', async () => {
   const f = await configOwnerFixture({ workspaces: [workspace] })
   useAppStore.setState({ config: f.owner.current })
@@ -145,6 +179,37 @@ it('suspends preview when leaving a workface and reopens through the restored Mo
   expect(more(scope).classList.contains(optionalMore)).toBe(true)
   await press(checkbox(scope, 'More'), 'Escape')
   expect(more(scope).classList.contains(optionalMore)).toBe(false)
+})
+
+it('keeps the original save and retry available when workspace tools temporarily disappear', async () => {
+  const f = await configOwnerFixture({ workspaces: [workspace] })
+  useAppStore.setState({ config: f.owner.current })
+  let rejectSave!: (reason: Error) => void
+  const save = vi.spyOn(api.config, 'save').mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSave = reject }))
+    .mockImplementation((next, expected) => f.owner.edit(expected, next))
+  await dom.render(<BrowserPane tab={original} visible />)
+  const scope = dom.container
+  await open(scope)
+  await click(checkbox(scope))
+  const retry = editorButton(scope, 'Save Browser bar')
+  retry.focus()
+  await click(retry)
+  expect(scope.querySelector('.browser-profiles')).not.toBeNull()
+  await act(async () => useAppStore.setState({ config: { ...f.owner.current, workspaces: [] } }))
+  expect(scope.querySelector('.browser-profiles')).toBeNull()
+  expect(document.activeElement).toBe(retry)
+  await click(retry)
+  expect(save).toHaveBeenCalledOnce()
+  await act(async () => rejectSave(new Error('Write interrupted')))
+  await act(async () => useAppStore.setState({ config: f.owner.current }))
+  expect(scope.querySelector('.browser-profiles')).not.toBeNull()
+  expect(editorButton(scope, 'Save Browser bar')).toBe(retry)
+  expect(scope.querySelector('.browser-tools-preferences [role="alert"]')?.textContent).toContain('Write interrupted')
+  expect(checkbox(scope).checked).toBe(false)
+  await click(retry)
+  await act(async () => { await save.mock.results.at(-1)!.value })
+  expect(save).toHaveBeenCalledTimes(2)
+  expect((await f.disk()).browser.toolbar.screenshot).toBe(false)
 })
 
 it('retains the exact failed edit for retry, then applies the confirmed save to all workfaces', async () => {
