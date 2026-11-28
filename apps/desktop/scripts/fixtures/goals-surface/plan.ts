@@ -227,7 +227,7 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
         : originalDelegation(operation, input)
       flushSync(() => { useAppStore.setState({ demands: { [goal.id]: { ...saved, responsibility } } }); render() })
     },
-    activeTickets(unavailable = false) {
+    activeTickets(unavailable = false, discovery = false) {
       seed('many')
       const { demands } = useAppStore.getState()
       const [first, second] = Object.values(demands)
@@ -245,12 +245,34 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
           node('E', 'Record reproducible performance measurements', 'working'),
         ] },
       ]
+      const remote = { runtimeId: 'preview-build-runtime', namespace: 'preview-release-store' }
+      const remoteNode = node('A', 'Check the release on the build machine', 'review')
+      const plan = { revision: 2, alignmentRevision: 1, history: [], reviews: [], nodes: [
+        { id: remoteNode.nodeId, title: remoteNode.title, outcome: 'Verify that the signed build opens the original workspace and restores the unsent draft.',
+          check: 'pnpm test -- workspace-recovery', criterionIds: ['recovery'], dependsOn: [], executor: { hostId: 'local', agentSessionId: 'build-agent' } },
+      ] }
+      let retry = false
       api.demands.delegation = (async (operation, input) => {
+        if (discovery && 'hostId' in input && input.hostId === 'studio' && operation === 'goal.plan.active') {
+          if (!retry) { retry = true; throw Error('The saved connection is unavailable.') }
+          return { owner: { runtimeId: 'preview-studio-runtime', namespace: 'preview-studio-store' }, view: 'manage', goals: [] }
+        }
+        if (discovery && 'hostId' in input && input.hostId === 'build') {
+          if (operation === 'goal.plan.active') return { owner: remote, view: 'manage', goals: [{ ...goals[0], nodes: [remoteNode] }] }
+          if (operation === 'goal.plan') return { goalId: first!.id, goalUpdatedAt: first!.updatedAt, plan, diskDurability: 'confirmed',
+            address: formatGoalAddress(first!.id, remote.runtimeId, remote.namespace), delegations: [],
+            planState: { revision: 2, total: 1, done: 0, next: [], nodes: [{ id: remoteNode.nodeId, state: 'review', unknown: [], attempt: null, column: 0, attempts: 0 }] } }
+        }
         if (operation !== 'goal.plan.active') return originalDelegation(operation, input)
         if (unavailable) throw Error('The original active Goal index is unconfirmed.')
         return { owner, view: 'manage', goals }
       }) as typeof originalDelegation
       flushSync(() => {
+        if (discovery) useAppStore.setState(state => ({ config: { ...state.config!, hosts: [
+          { id: 'local', kind: 'local', label: 'This device' },
+          { id: 'build', kind: 'ssh', label: 'Build Mac', hostname: 'build', runtimeId: remote.runtimeId },
+          { id: 'studio', kind: 'ssh', label: 'Studio', hostname: 'studio', runtimeId: 'preview-studio-runtime' }
+        ] } }))
         useAppStore.setState({ demands: Object.fromEntries([first!, second!].map(goal => [goal.id,
           { ...goal, address: formatGoalAddress(goal.id, owner.runtimeId, owner.namespace) }])) })
         render()

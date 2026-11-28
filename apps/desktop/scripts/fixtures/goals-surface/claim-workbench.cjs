@@ -271,6 +271,32 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     }
     return
   }
+  if (process.env.AGENTMUX_GOAL_TICKET_DISCOVERY_CAPTURE === '1') {
+    const region = query('[aria-label="Active tickets"]')
+    const detail = query('[data-ticket-detail]')
+    for (const [width, theme] of [[1260, 'dark'], [620, 'light']]) {
+      await size(width)
+      await evaluate(`goalsPlan.activeTickets(false, true); goalsVisual.appearance(${JSON.stringify(theme)})`)
+      await waitFor(`Boolean(${query('[data-surface-mode="tickets"]')})`)
+      await click(query('[data-surface-mode="tickets"]'))
+      await waitFor(`${region}?.querySelectorAll('[data-active-ticket]').length === 6 && ${region}.innerText.includes('The saved connection is unavailable')`)
+      await paint()
+      await capture(`${width}-${theme}-ticket-discovery-partial`, width)
+      await click(query('[aria-label="Refresh tickets from Studio"]'))
+      await waitFor(`${query('[data-ticket-source="studio"]')}.innerText.includes('0 tickets')`)
+      await click(query('[data-ticket-host="build"]'))
+      await waitFor(`${detail}?.innerText.includes('pnpm test -- workspace-recovery')`)
+      assert.match(await evaluate(`${detail}.innerText`), /build-agent · Build Mac/)
+      await click(query('[data-ticket-detail] summary'))
+      await waitFor(`${detail}?.innerText.includes('preview-release-store')`)
+      await evaluate(`${detail}.scrollIntoView({block:'nearest'})`)
+      await paint()
+      assert.equal(await evaluate(`${region}.scrollWidth <= ${region}.clientWidth && ${detail}.scrollWidth <= ${detail}.clientWidth`), true)
+      await capture(`${width}-${theme}-ticket-discovery-plan`, width)
+      result.observations.push({ width, theme, independentRetry: true, originalPlan: true })
+    }
+    return
+  }
   if (process.env.AGENTMUX_GOAL_WORKFLOW_REVIEW_CAPTURE === '1') {
     const attempt = query('[data-goal-delivery="attempt:outline"]')
     const view = query('[data-goal-review-delivery="outline"]')
