@@ -175,7 +175,8 @@
     "focus-former-names": "apps/desktop/test/focus-context-card-interaction.test.tsx",
     "visible-next-screen": "apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs",
     "continuous-direction": "apps/desktop/scripts/fixtures/conversation-progressive-reading/directional-input.test.mjs",
-    "history-text-anchor": "apps/desktop/test/conversation-earlier-anchor.test.ts"
+    "history-text-anchor": "apps/desktop/test/conversation-earlier-anchor.test.ts",
+    "timeline-visible-range": "apps/desktop/test/activity-ruler-reading-follow.integration.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -388,7 +389,8 @@
       "focus-former-names",
       "visible-next-screen",
       "continuous-direction",
-      "history-text-anchor"
+      "history-text-anchor",
+      "timeline-visible-range"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -404,5 +406,5 @@
       "focus-former-names"
     ]
   },
-  "revision": "b43f24cb6b893fc0feab9dddc4c4b2d1df8024505e080db9902066fb9407ca54"
+  "revision": "e30bd68805ba02f96615a807be3f5f461fcd736d87ea3d7d5295c28f7397d5dd"
 }
