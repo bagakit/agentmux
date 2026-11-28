@@ -72,6 +72,55 @@ async function fixture() {
 }
 const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)!
 
+it('measures original records only while reading away from the current tail', async () => {
+  const h = await fixture()
+  await h.render()
+  await until(() => {
+    expect(h.reader().querySelector('[data-native-record-id="original-answer"]')).not.toBeNull()
+    expect(h.sample()?.loading).toBe(false)
+  })
+  const viewport = h.reader().querySelector<HTMLElement>('.activity-feed')!
+  const row = viewport.querySelector<HTMLElement>('[data-native-record-id="original-answer"]')!
+  const end = viewport.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+  Object.defineProperties(viewport, { clientHeight: { value: 400 }, scrollHeight: { value: 1200 } })
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 400))
+  vi.spyOn(end, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 1200 - viewport.scrollTop, 500, 0))
+  let rowPosition = 330
+  const readRow = vi.spyOn(row, 'getBoundingClientRect')
+    .mockImplementation(() => new DOMRect(0, rowPosition - viewport.scrollTop, 500, 80))
+  const scroll = async (top: number) => act(async () => {
+    viewport.scrollTop = top
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  await scroll(800)
+  readRow.mockClear()
+  await act(async () => {
+    for (let index = 0; index < 12; index++) row.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 60 }))
+    row.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'End' }))
+    row.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }))
+  })
+  expect(readRow).not.toHaveBeenCalled()
+  await scroll(300)
+  expect(readRow).toHaveBeenCalled()
+  readRow.mockClear()
+  await scroll(800)
+  expect(readRow).not.toHaveBeenCalled()
+  expect(viewport.scrollTop).toBe(800)
+  expect(row.isConnected).toBe(true)
+  await scroll(300)
+  const selected = row.querySelector('strong')!
+  const range = document.createRange()
+  range.selectNodeContents(selected)
+  document.getSelection()!.addRange(range)
+  await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'terminal'))
+  rowPosition += 80
+  await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'activity'))
+  expect(viewport.scrollTop).toBe(380)
+  expect(selected.isConnected).toBe(true)
+  expect(document.getSelection()!.getRangeAt(0)).toBe(range)
+  await h.unchanged()
+})
+
 it('the actual Workbench presents one floating initial reading failure and retries every failed original read owner without touching input or Run', async () => {
   const h = await fixture(), raw = 'RPC connection failed; its business outcome is unconfirmed.'
   let failed = true, attempts = 0
