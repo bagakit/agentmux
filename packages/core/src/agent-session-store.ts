@@ -48,7 +48,7 @@ import { lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import { openSessionDatabase, initializeLegacyClosedCreationSchema, promptAdmissionSchema, scheduledOccurrenceIndexSchema, promptSubmissionIndexSchema, retiredCreationIndexSchema, readCurrentSessionDatabase, syncSessionDatabase,
   hasLegacySessionDatabaseName, inspectSessionRuntimeBinding, logicalSessionDatabasePath, migrateSessionDatabaseFile, sessionDatabaseRestoreFile, sessionRuntimeAddress,
   type SessionRuntimeAddress } from './agent-session-database.js'
@@ -65,6 +65,7 @@ import { conversationRevision } from './conversation-stream.js'
 import { beginCapturedStream, capturedHistorySchema, capturedStream, capturedBodyGaps, commitCapturedMutation, hasCapturedActivity, readCapturedPage, readRecentCaptured, readyCapturedStream, readCapturedInputProjection, writeCapturedInputProjection,
   readCapturedProcessPage, readCapturedProcessHistory, readCommittedCapturedRecord, readCapturedHistoryOpening, readConversationDuringCapturedWrite, readCapturedOpening, type CapturedHistoryOpening } from './captured-history.js'
 import { archiveCapturedOriginal, capturedFileWitness, importCapturedFile } from './captured-history-import.js'
+import { advanceCapturedOrder, type CapturedOrderMaintenance } from './captured-history-order.js'
 import {
   normalizeAgentTimelineMutation
 } from './session-timeline.js'
@@ -3228,6 +3229,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
   } | undefined
   private readonly capturedPreparations = new Map<string, Promise<void>>()
   private pendingLockRelease: (() => Promise<void>) | null = null
+  private capturedOrderProjection: DatabaseSync | undefined
   /** 已报过的抢救事件（键是隔离文件的内容寻址路径），防同一份坏字节在一次加载里刷多条告警。 */
   private readonly reportedSalvages = new Set<string>()
 
@@ -3652,7 +3654,7 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
             this.db.exec('SAVEPOINT hook_history')
             if (!await this.timelineMutationAllowed(canonical, signal))
               throw new AgentMuxError(`Unknown Agent Session: ${id}`, 'UNKNOWN_AGENT_SESSION')
-            let maintainOrder: (() => void) | undefined
+            let maintainOrder: CapturedOrderMaintenance | undefined
             const commit = structuredClone(commitCapturedMutation(this.db, canonical, false, work => { maintainOrder = work }))
             this.dirty = true
             this.db.exec('RELEASE hook_history')
@@ -5048,12 +5050,39 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
     return join(dirname(this.path), 'agent-timelines', `${filename}.jsonl`);
   }
 
-  private async enqueue(operation: (afterCommit: (maintainOrder: () => void) => void) => Promise<void>,
+  private releaseCapturedOrderProjection(): void {
+    const projection = this.capturedOrderProjection
+    if (!projection) return
+    try {
+      if (projection.isOpen && projection.isTransaction) projection.exec('ROLLBACK')
+    } finally {
+      try { if (projection.isOpen) projection.close() }
+      finally { if (!projection.isOpen) this.capturedOrderProjection = undefined }
+    }
+  }
+
+  private withCapturedOrderProjection(write: (projection: DatabaseSync) => void): void {
+    if (this.capturedOrderProjection)
+      throw new AgentMuxError('The original ordering projection connection still awaits release.',
+        'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')
+    const projection = new DatabaseSync(this.path)
+    this.capturedOrderProjection = projection
+    try { write(projection) } finally { this.releaseCapturedOrderProjection() }
+  }
+
+  private async enqueue(operation: (afterCommit: (maintainOrder: CapturedOrderMaintenance) => void) => Promise<void>,
     signal?: AbortSignal, sessionId?: string | typeof CROSS_SESSION_WRITE,
     settlement?: MetadataTimelineSettlement, initializeCreationSchema = true, capturedTimelineWrite?: Promise<void>): Promise<void> {
     const precedingCrossSession = this.crossSessionWriteTail
     const current: Promise<void> = this.tail.then(async () => {
       signal?.throwIfAborted()
+      // A failed derived connection can hold a SQLite lock after the writer lease
+      // was released. Retire the exact handle before competing for that lease.
+      try { this.releaseCapturedOrderProjection() }
+      catch (cause) {
+        process.emitWarning('Captured ordering connection release failed: ' + String(cause),
+          { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+      }
       if (this.pendingLockRelease) {
         // Retry cleanup of the same owned handle in-band. A prior close error is not a permanent
         // sentence for a healthy Store, nor permission to unlock another writer's inode.
@@ -5086,14 +5115,14 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
         }
         if (!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_streams'").get()) { this.db.exec(capturedHistorySchema); this.dirty=true }
         stage = 'mutation'
-        let maintainOrder: (() => void) | undefined
+        let maintainOrder: CapturedOrderMaintenance | undefined
         await operation(work => { maintainOrder = work })
         signal?.throwIfAborted()
         stage = 'commit'; await this.commit(signal, () => { commitAttempted = true }); committed = true
         this.activeCapturedWrite = undefined
         if (this.dirty) {
           try { await syncSessionDatabase(this.path) } catch (error) { throw new AgentMuxSessionDurabilityError(error) }
-          maintainOrder?.()
+          if (maintainOrder) advanceCapturedOrder(this.db, maintainOrder, work => this.withCapturedOrderProjection(work))
           for (const changed of this.durableChangeObservers) queueMicrotask(() => { try { changed() } catch { /* Maintenance cannot revoke the original commit. */ } })
           // Existing stores can build this read accelerator after the original write is durable.
           // A full disk during index construction cannot roll back an unrelated receipt.

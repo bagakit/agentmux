@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError } from './errors.js'
 import { capturedOrderLane, conversationOrderTime, conversationTailTimeComesAfter, mergeConversationOrderStreams } from './conversation-stream.js'
 import { CapturedOrderTree, capturedOrderTreeSchema, type CapturedOrderMember, type CapturedOrderRoot } from './captured-order-tree.js'
@@ -129,6 +129,42 @@ function seedCurrentOrder(db: DatabaseSync, tree: CapturedOrderTree, id: string,
   if (Number(written.changes) !== 1) throw failure()
 }
 
+// Replay only the original versions between the last confirmed root and this operation's cut.
+function catchUpCapturedOrder(db: DatabaseSync, id: string, stream: Capture, existing: IndexCut,
+  tree: CapturedOrderTree, root: CapturedOrderRoot): boolean {
+  db.exec(retiredOrderSchema)
+  const missing = db.prepare(`SELECT v.sequence,v.record_id,v.item_json,h.first_sequence,f.lane,f.position,f.recorded_at
+    FROM captured_record_versions v LEFT JOIN captured_record_heads h
+      ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
+    LEFT JOIN captured_retired_order f ON f.session_id=v.session_id AND f.epoch=v.epoch AND f.sequence=v.sequence
+    WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
+    .iterate(id, stream.epoch, existing.indexed_through, stream.sequence)
+  const priorVersion = db.prepare(`SELECT v.record_id,v.item_json,f.lane,f.position,f.recorded_at
+    FROM captured_record_versions v LEFT JOIN captured_retired_order f
+      ON f.session_id=v.session_id AND f.epoch=v.epoch AND f.sequence=v.sequence
+    WHERE v.session_id=? AND v.epoch=? AND v.record_id=? AND v.sequence<? ORDER BY v.sequence DESC LIMIT 1`)
+  let confirmed = existing.indexed_through
+  let unknownOrder = false
+  for (const version of missing) {
+    const sequence = confirmed + 1
+    if (version.sequence !== sequence) throw failure()
+    const first = version.first_sequence, recordId = String(version.record_id)
+    if (typeof first !== 'number' || !Number.isSafeInteger(first) || first <= 0 || first > sequence) throw failure()
+    const order = orderOfVersion(version, id, first)
+    const prior = first === sequence ? undefined : priorVersion.get(id, stream.epoch, recordId, sequence)
+    if (first !== sequence && !prior) throw failure()
+    const previous = prior && orderOfVersion(prior, id, first)
+    if (!order || (prior && !previous)) { unknownOrder = true; break }
+    const next = changeMember(tree, root, recordId, first, order, previous)
+    publishRoot(db, id, stream.epoch, sequence, next)
+    root = next
+    confirmed = sequence
+  }
+  if (!unknownOrder && confirmed !== stream.sequence) throw failure()
+  advanceCoverage(db, id, stream.epoch, existing, confirmed)
+  return unknownOrder
+}
+
 /** Restore exact covered history from the original versions. A legacy body without
  * ordering evidence leaves an uncovered interval; a current head seed cannot fill it. */
 export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
@@ -145,41 +181,11 @@ export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
         AND name IN ('captured_order_tree_nodes','captured_order_roots')`).get()
       if (tables?.present !== 2) throw failure()
       const tree = new CapturedOrderTree(db, id, stream.epoch)
-      let root = rootAt(db, id, stream.epoch, existing.indexed_through)
+      const root = rootAt(db, id, stream.epoch, existing.indexed_through)
       if (root !== null && !db.prepare('SELECT 1 FROM captured_order_tree_nodes WHERE node_id=? AND session_id=? AND epoch=?')
         .get(root, id, stream.epoch)) throw failure()
       if (existing.indexed_through < stream.sequence) {
-        db.exec(retiredOrderSchema)
-        const missing = db.prepare(`SELECT v.sequence,v.record_id,v.item_json,h.first_sequence,f.lane,f.position,f.recorded_at
-          FROM captured_record_versions v LEFT JOIN captured_record_heads h
-            ON h.session_id=v.session_id AND h.epoch=v.epoch AND h.record_id=v.record_id
-          LEFT JOIN captured_retired_order f ON f.session_id=v.session_id AND f.epoch=v.epoch AND f.sequence=v.sequence
-          WHERE v.session_id=? AND v.epoch=? AND v.sequence>? AND v.sequence<=? ORDER BY v.sequence`)
-          .iterate(id, stream.epoch, existing.indexed_through, stream.sequence)
-        const priorVersion = db.prepare(`SELECT v.record_id,v.item_json,f.lane,f.position,f.recorded_at
-          FROM captured_record_versions v LEFT JOIN captured_retired_order f
-            ON f.session_id=v.session_id AND f.epoch=v.epoch AND f.sequence=v.sequence
-          WHERE v.session_id=? AND v.epoch=? AND v.record_id=? AND v.sequence<? ORDER BY v.sequence DESC LIMIT 1`)
-        let confirmed = existing.indexed_through
-        let unknownOrder = false
-        for (const version of missing) {
-          const sequence = confirmed + 1
-          if (version.sequence !== sequence) throw failure()
-          const first = version.first_sequence, recordId = String(version.record_id)
-          if (typeof first !== 'number' || !Number.isSafeInteger(first) || first <= 0 || first > sequence) throw failure()
-          const order = orderOfVersion(version, id, first)
-          const prior = first === sequence ? undefined : priorVersion.get(id, stream.epoch, recordId, sequence)
-          if (first !== sequence && !prior) throw failure()
-          const previous = prior && orderOfVersion(prior, id, first)
-          if (!order || (prior && !previous)) { unknownOrder = true; break }
-          const next = changeMember(tree, root, recordId, first, order, previous)
-          publishRoot(db, id, stream.epoch, sequence, next)
-          root = next
-          confirmed = sequence
-        }
-        advanceCoverage(db, id, stream.epoch, existing, confirmed)
-        if (unknownOrder) seedCurrentOrder(db, tree, id, stream)
-        else if (confirmed !== stream.sequence) throw failure()
+        if (catchUpCapturedOrder(db, id, stream, existing, tree, root)) seedCurrentOrder(db, tree, id, stream)
       } else if (existing.indexed_through !== stream.sequence) throw failure()
     }
     db.exec('RELEASE rebuild_captured_order')
@@ -189,32 +195,42 @@ export function rebuildCapturedOrder(db: DatabaseSync, id: string): void {
   }
 }
 
+export type CapturedOrderMaintenance = {
+  id: string
+  stream: Capture
+  change?: { first: number; item: AgentTimelineItem; previous?: AgentTimelineItem }
+}
+
+// A hot append can advance by one known delta. A missed append joins the same original
+// suffix proof, bounded per write so a large backlog cannot occupy the writer indefinitely.
+const MAX_ORDER_CATCH_UP = 64
+
 /** The original writer calls this under its lock, after the captured write is durable. */
-export function advanceCapturedOrder(db: DatabaseSync, id: string, stream: Capture, first: number, item: AgentTimelineItem,
-  previous?: AgentTimelineItem): void {
-  const next = stream.sequence + 1
+export function advanceCapturedOrder(db: DatabaseSync, { id, stream, change }: CapturedOrderMaintenance,
+  withProjection: (write: (projection: DatabaseSync) => void) => void): void {
+  const through = stream.sequence + (change ? 1 : 0)
   try {
     const cut = capturedOrderCut(db, id, stream)
-    if (!cut || cut.indexed_through !== stream.sequence) return
-    const location = db.location()
-    if (!location) throw failure()
-    // Independent connection: even a failed projection transaction cannot touch the original.
-    const projection = new DatabaseSync(location)
-    try {
+    if (!cut || cut.indexed_through === through) return
+    if (cut.indexed_through > through) throw failure()
+    withProjection(projection => {
       projection.exec('SAVEPOINT advance_captured_order')
       const tree = new CapturedOrderTree(projection, id, stream.epoch)
-      const root = rootAt(projection, id, stream.epoch, stream.sequence)
-      const updated = changeMember(tree, root, item.id, first, orderOf(item, first), previous && orderOf(previous, first))
-      publishRoot(projection, id, stream.epoch, next, updated)
-      advanceCoverage(projection, id, stream.epoch, cut, next)
+      const root = rootAt(projection, id, stream.epoch, cut.indexed_through)
+      if (change && cut.indexed_through === stream.sequence) {
+        const { first, item, previous } = change
+        const updated = changeMember(tree, root, item.id, first, orderOf(item, first), previous && orderOf(previous, first))
+        publishRoot(projection, id, stream.epoch, through, updated)
+        advanceCoverage(projection, id, stream.epoch, cut, through)
+      } else {
+        const sequence = Math.min(through, cut.indexed_through + MAX_ORDER_CATCH_UP)
+        if (catchUpCapturedOrder(projection, id, { epoch: stream.epoch, sequence }, cut, tree, root)) throw failure()
+      }
       projection.exec('RELEASE advance_captured_order')
-    } finally {
-      try { if (projection.isTransaction) projection.exec('ROLLBACK') }
-      finally { projection.close() }
-    }
+    })
   } catch (cause) {
     const detail = cause instanceof AgentMuxError && cause.detail ? cause.detail : String(cause)
-    process.emitWarning(`Captured ordering maintenance failed for ${id} at ${stream.epoch}/${next}: ${detail}`,
+    process.emitWarning(`Captured ordering maintenance failed for ${id} at ${stream.epoch}/${through}: ${detail}`,
       { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
   }
 }

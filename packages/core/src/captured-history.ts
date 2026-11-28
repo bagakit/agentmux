@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { AgentMuxError } from './errors.js';
 import { conversationRevision } from './conversation-stream.js';
 import { canReadCapturedProcessHeader, capturedConversationProcessHeader, type CapturedConversationProcessHeader } from './conversation-process-detail.js'
-import { advanceCapturedOrder, capturedOrderCut, retainCapturedOrderFact, selectCapturedOrder, type CapturedOrderPosition } from './captured-history-order.js'
+import { capturedOrderCut, retainCapturedOrderFact, selectCapturedOrder, type CapturedOrderMaintenance, type CapturedOrderPosition } from './captured-history-order.js'
 import { normalizeAgentTimelineItem } from './session-timeline.js';
 import { applyNormalizedTimelineMutation, MAX_TIMELINE_ITEMS_PER_WINDOW, TIMELINE_ACTIVITY_STATE_KIND, timelineItemKinds } from './session-timeline-reducer.js';
 import { parseAgentInputJournalCut, type AgentInputJournalCut } from './agent-input-conversation.js'
@@ -136,7 +136,7 @@ export function capturedStreamMetadata(db: DatabaseSync, id: string, cut?: numbe
   return { epoch: row.epoch, sequence, revision: version, origin: row.origin, gaps: JSON.parse(row.gaps_json) };
 }
 export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimelineMutation, preparing = false,
-  afterCommit?: (maintainOrder: () => void) => void): AgentTimelineCommit {
+  afterCommit?: (maintainOrder: CapturedOrderMaintenance) => void): AgentTimelineCommit {
   const id = mutation.agentSessionId, stream = preparing ? capturedStream(db, id)! : accepted(db, id);
   const recordId = mutation.type === 'update' ? mutation.itemId : mutation.item.id;
   const head = capturedHead(db, id, stream.epoch, recordId);
@@ -145,9 +145,11 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
   const next = applyNormalizedTimelineMutation(items, mutation);
   const changed = next !== items;
   const header = { epoch: stream.epoch, sequence: stream.sequence, revision: stream.revision, origin: stream.origin, gaps: JSON.parse(stream.gaps_json) };
-  if (!changed)
+  if (!changed) {
+    afterCommit?.({ id, stream })
     return { agentSessionId: id, revision: stream.revision, changed: false, mutation, stream: header,
       position: { id: recordId, firstSequence: head!.firstSequence, sequence: head!.sequence, revision: head!.revision } };
+  }
   if (!Number.isSafeInteger(stream.sequence + 1) || !Number.isSafeInteger(stream.revision + 1))
     throw new AgentMuxError('Captured stream sequence limit reached.', 'AGENT_TIMELINE_REVISION_LIMIT');
   const item = next[0]!, sequence = stream.sequence + 1, revision = stream.revision + 1, itemRevision = conversationRevision(item);
@@ -187,7 +189,7 @@ export function commitCapturedMutation(db: DatabaseSync, mutation: AgentTimeline
     .run(id, stream.epoch, recordId, sequence, sequence, item.kind, Number(item.activityState !== undefined));
   db.prepare('UPDATE captured_streams SET sequence=?,revision=? WHERE session_id=?').run(sequence, revision, id);
   if (!preparing) writeProcessHeader(db, id, stream.epoch, sequence, itemRevision, item, retire ? head.sequence : undefined)
-  afterCommit?.(() => advanceCapturedOrder(db, id, stream, head?.firstSequence ?? sequence, item, previous))
+  afterCommit?.({ id, stream, change: { first: head?.firstSequence ?? sequence, item, previous } })
   return { agentSessionId: id, revision, changed: true, mutation, stream: { ...header, sequence, revision },
     position: { id: recordId, firstSequence: head?.firstSequence ?? sequence, sequence, revision: itemRevision } };
 }
