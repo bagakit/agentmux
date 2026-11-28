@@ -209,7 +209,8 @@ test('a hung owned observer is closed before unknown returns and the completed a
 }))
 
 const macPath = process.env.AGENTMUX_ARTIFACT_MAC_SOURCE ?? fileURLToPath(new URL('../apps/desktop/scripts/package-macos.mjs', import.meta.url))
-const linuxPath = process.env.AGENTMUX_ARTIFACT_LINUX_SOURCE ?? fileURLToPath(new URL('../packages/core/scripts/linux-release/build.mjs', import.meta.url))
+const linuxRelease = new URL('../packages/core/scripts/linux-release/', import.meta.url)
+const linuxPath = process.env.AGENTMUX_ARTIFACT_LINUX_SOURCE ?? fileURLToPath(new URL('build.mjs', linuxRelease))
 const macSource = await readFile(macPath, 'utf8'), linuxSource = await readFile(linuxPath, 'utf8')
 const astFor = text => ts.createSourceFile('package.mjs', text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS)
 const functionBody = (text, name) => { const ast = astFor(text), found = ast.statements.filter(ts.isFunctionDeclaration).filter(node => node.name?.text === name); assert.equal(found.length, 1); assert(found[0].body.statements.length); return found[0].getText(ast) }
@@ -251,45 +252,103 @@ test('original Mac main publishes only its fenced DMG before installation, and p
   result = await macConsumer(root, { fenceFailure: true }); assert(result.error); assert.equal(result.published, undefined)
 }))
 
-test('original Linux CLI publishes its build result; the reusable build owns its scratch partial and never publishes', async () => fixture(async root => {
-  const ast = astFor(linuxSource), entry = ast.statements.filter(ts.isIfStatement).at(-1)
-  assert(entry); const body = entry.thenStatement.getText(ast), input = await source(root), outputs = []
-  let publications = 0
-  const ports = { process: { argv: ['node', 'build.mjs', '--out', root], stdout: { write: value => outputs.push(value) } }, parse: () => ({ out: root }), isAbsolute: () => true,
-    buildLinuxRelease: async () => ({ archive: input.archive, archiveSha256: input.sha256, version: 'fixture' }), resolve, packageRoot: join(root, 'packages/core'),
-    publishPackageArtifact: async value => { publications++; return publishPackageArtifact(value, { observeOccupancy: free }) } }
-  const originalWrite = process.stdout.write
-  try {
-    // Capture both the original CLI write port and any shared publisher global write in one stream.
-    process.stdout.write = value => { outputs.push(String(value)); return true }
-    await new Function(...Object.keys(ports), `return (async()=>${body})()`)(...Object.values(ports))
-  } finally { process.stdout.write = originalWrite }
-  assert.equal(publications, 1); assert.equal((await payloads(root)).length, 1)
-  const result = JSON.parse(outputs.join(''))
-  assert.equal(result.archive, input.archive); assert.equal(result.archiveSha256, input.sha256); assert.equal(result.version, 'fixture')
-  assert.equal(result.artifacts.publication.status, 'published'); assert.equal(result.artifacts.publication.sha256, input.sha256)
-  assert.equal(hash(await readFile(result.artifacts.publication.path)), input.sha256)
-  assert.equal(JSON.parse(await readFile(result.artifacts.publication.receiptPath, 'utf8')).sha256, input.sha256)
-  // Execute the entire original build function until its controlled tar producer fails, proving its scratch cleanup and private consumer boundary.
-  let scratch, partial, published = false
-  const buildSource = functionBody(linuxSource, 'buildLinuxRelease').replace(/^export /, '')
-    .replace(/await import\(new URL\('\.\.\/\.\.\/dist\/portable-core-artifact\.js', import\.meta\.url\)\.href\)/, 'await ports.artifact()')
-    .replace(/await import\(new URL\('\.\.\/\.\.\/dist\/remote-core-upgrade-programs\.js', import\.meta\.url\)\.href\)/, 'await ports.programs()')
-    .replace(/await import\(new URL\('\.\.\/\.\.\/\.\.\/\.\.\/scripts\/package-dependencies\.mjs', import\.meta\.url\)\.href\)/, 'await ports.runtime()')
-  assert(!buildSource.includes('import.meta'), 'All expensive build import leaves explicitly controlled')
-  const noop = async () => {}
-  const leafs = { ports: { artifact: async () => ({ createPortableCoreArtifact: async () => ({ archivePath: join(root, 'portable.tar.gz'), files: [] }) }), programs: async () => ({ STAGE_CORE: 'Fixture stage', SELECT_CORE_RELEASE: 'Fixture select' }), runtime: async () => ({ materializeRuntimeCore: noop }) },
-    readFile: async () => '{"version":"fixture"}', join, resolve, packageRoot: root, mkdir, mkdtemp: async prefix => { scratch = await mkdtemp(prefix); return scratch },
-    sourceRelease: async () => ({}), rename: noop, writeFile, cp: noop, chmod: noop, here: root, nodeArchive: async () => input.archive, NODE_VERSION: 'fixture', process,
-    exec: async (_command, args) => { if (args.includes('-czf')) { partial = args[args.indexOf('-czf') + 1]; await writeFile(partial, 'Interrupted tar bytes'); throw new Error('Original tar failure') } },
-    rm, sha: hash, publishPackageArtifact: async () => { published = true } }
-  const build = new Function(...Object.keys(leafs), `return (${buildSource})`)(...Object.values(leafs))
-  await assert.rejects(build({ out: join(root, 'private-out') }), /Original tar failure/)
-  assert(partial.startsWith(scratch + '/')); assert.equal(await exists(scratch), false); assert.equal(await exists(partial), false); assert.equal(published, false)
+async function linuxFixture(root) {
+  const core = join(root, 'packages/core')
+  const build = join(core, 'scripts/linux-release/build.mjs')
+  const nodeTree = 'node-v24.0.0-linux-x64'
+  const nodeArchive = join(root, `${nodeTree}.tar.gz`)
+  await mkdir(join(root, nodeTree, 'bin'), { recursive: true })
+  await writeFile(join(root, nodeTree, 'bin/node'), 'Fixture Node binary')
+  await exec('tar', ['-czf', nodeArchive, '-C', root, nodeTree])
+  const sources = {
+    'packages/core/package.json': '{"type":"module","version":"1.2.3"}',
+    'packages/core/scripts/linux-release/build.mjs': linuxSource,
+    'packages/core/dist/linux-node.js': `
+      export const LINUX_NODE_VERSION = 'v24.0.0'
+      export const LINUX_NODE_ARCHIVE = '${nodeTree}.tar.gz'
+      export const LINUX_NODE_X64_SHA256 = '${hash(await readFile(nodeArchive))}'
+    `,
+    'packages/core/dist/portable-core-artifact.js': `
+      import { writeFile } from 'node:fs/promises'
+      export async function createPortableCoreArtifact(archivePath) {
+        await writeFile(archivePath, 'Fixture Core artifact')
+        return { archivePath, files: [] }
+      }
+    `,
+    'packages/core/dist/remote-core-upgrade-programs.js': `
+      export const STAGE_CORE = 'Fixture Core stage'
+      export const SELECT_CORE_RELEASE = 'Fixture release selector'
+    `,
+    'scripts/package-dependencies.mjs': 'export async function materializeRuntimeCore() {}'
+  }
+  for (const [path, contents] of Object.entries(sources)) {
+    const destination = join(root, path)
+    await mkdir(dirname(destination), { recursive: true })
+    await writeFile(destination, contents)
+  }
+  for (const name of ['install.sh', 'stage.mjs']) {
+    await copyFile(new URL(name, linuxRelease), join(dirname(build), name))
+  }
+  await copyFile(modulePath, join(root, 'scripts/package-artifact-publisher.mjs'))
+  return { build, nodeArchive, out: join(root, 'out') }
+}
+
+test('Linux reusable build returns a qualified archive without publishing it', async () => fixture(async root => {
+  const { build, nodeArchive, out } = await linuxFixture(root)
+  const { buildLinuxRelease } = await import(pathToFileURL(build).href)
+  const result = await buildLinuxRelease({ out, nodeArchive })
+  const name = 'agentmux-core-1.2.3-linux-x64.tar.gz'
+  assert.equal(result.archive, join(out, name))
+  assert.equal(result.archiveSha256, hash(await readFile(result.archive)))
+  assert.equal(await readFile(result.archive + '.sha256', 'utf8'), `${result.archiveSha256}  ${name}\n`)
+  assert.deepEqual((await readdir(out)).sort(), [name, name + '.sha256'])
+  assert.equal(await exists(join(root, '.local/package-delivery')), false)
+}))
+
+test('Linux CLI publishes the qualified archive and reports its exact receipt', async () => fixture(async root => {
+  const { build, nodeArchive, out } = await linuxFixture(root)
+  const { stdout } = await exec(process.execPath, [build, '--out', out, '--node-archive', nodeArchive])
+  const result = JSON.parse(stdout)
+  const publication = result.artifacts.publication
+  assert.equal(result.archive, join(out, 'agentmux-core-1.2.3-linux-x64.tar.gz'))
+  assert.equal(result.version, '1.2.3')
+  assert.equal(publication.status, 'published')
+  assert.equal(publication.sha256, result.archiveSha256)
+  assert.deepEqual(await payloads(root), [publication.path])
+  assert.equal(hash(await readFile(publication.path)), result.archiveSha256)
+  assert.equal(JSON.parse(await readFile(publication.receiptPath, 'utf8')).sha256, result.archiveSha256)
+}))
+
+test('Linux tar failure removes the partial archive and leaves publication untouched', async () => fixture(async root => {
+  const { build, nodeArchive, out } = await linuxFixture(root)
+  const bin = join(root, 'failing-bin')
+  await mkdir(bin)
+  await writeFile(join(bin, 'tar'), `#!/bin/sh
+previous=
+for argument do
+  if [ "$previous" = '-czf' ]; then
+    printf 'Interrupted tar bytes' > "$argument" || exit 72
+    printf 'Injected tar failure\\n' >&2
+    exit 71
+  fi
+  previous="$argument"
+done
+export PATH="$FIXTURE_ORIGINAL_PATH"
+exec tar "$@"
+`, { mode: 0o755 })
+  await assert.rejects(exec(process.execPath, [build, '--out', out, '--node-archive', nodeArchive], {
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, FIXTURE_ORIGINAL_PATH: process.env.PATH }
+  }), { code: 1, stderr: /Injected tar failure/ })
+  assert.deepEqual(await readdir(out), [])
+  assert.equal(await exists(join(root, '.local/package-delivery')), false)
 }))
 
 const evidence = process.env.AGENTMUX_ARTIFACT_EVIDENCE
 if (evidence) {
   await mkdir(evidence, { recursive: true })
-  await writeFile(join(evidence, 'source-inputs.json'), JSON.stringify({ publisher: { path: modulePath, sha256: hash(await readFile(modulePath)) }, mac: { path: macPath, sha256: hash(macSource), main: hash(macMain) }, linux: { path: linuxPath, sha256: hash(linuxSource), build: hash(functionBody(linuxSource, 'buildLinuxRelease')) } }, null, 2))
+  await writeFile(join(evidence, 'source-inputs.json'), JSON.stringify({
+    publisher: { path: modulePath, sha256: hash(await readFile(modulePath)) },
+    mac: { path: macPath, sha256: hash(macSource), main: hash(functionBody(macSource, 'main')) },
+    linux: { path: linuxPath, sha256: hash(linuxSource) }
+  }, null, 2))
 }
