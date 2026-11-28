@@ -7,6 +7,7 @@ import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
+import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 import * as inputProjection from '@agentmux/core/session-user-messages'
 import { conversationRevision } from '@agentmux/core/conversation'
@@ -102,6 +103,232 @@ beforeEach(() => {
     timelines: { [sid]: timeline() }, agentComposerHistory: {}, agentComposerHistoryNavigation: {},
     agentComposerDrafts: { [sid]: draft, 'history-neighbor': 'Neighbor unfinished draft' }, agentSteerQueues: {} })
 })
+
+const arrow = async (key: string, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+  await act(async () => { editor().dispatchEvent(event) })
+  return event
+}
+
+it.each(['focus', 'space'] as const)('defers %s input readers through focus, typing and surface switches until real recall or search', async surface => {
+  const read = vi.mocked(api.sessions.readHistory)
+  useAppStore.setState({ timelines: {} })
+  read.mockImplementation(async (ref, input) => page(ref, input.source,
+    input.source === 'captured' ? [queryMessage('latest', tagged + '1')] : []))
+  const views = vi.spyOn(api.conversation, 'readAgentConversation')
+  const input = (surface: 'focus' | 'space') => <WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, surface }}>
+    <AgentSessionComposer sessionId={sid} />
+  </WorkbenchPresentationContext.Provider>
+  for (const current of [surface, surface === 'space' ? 'focus' : 'space', surface] as const) {
+    await dom.render(input(current))
+    await act(async () => { editor().focus(); editor().editor.commands.insertContent('!') })
+    await arrow('ArrowUp', { isComposing: true })
+    await arrow('ArrowDown')
+    await act(async () => { editor().blur() })
+  }
+  expect(dom.draft(sid)?.match(/!/g)).toHaveLength(3)
+  expect(read.mock.calls.map(([, query]) => query.source)).toEqual([])
+  expect(views).not.toHaveBeenCalled()
+  const saved = dom.draft(sid)
+  await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+  await arrow('ArrowUp')
+  await wait(() => expect(dom.draft(sid)).toBe(tagged + '1'))
+  expect(read.mock.calls.map(([ref, query]) => [ref.hostId, ref.agentSessionId, query.source])).toEqual([
+    ['local', sid, 'captured'], ['local', sid, 'native']
+  ])
+  expect(views).toHaveBeenCalled()
+  await arrow('ArrowDown')
+  expect(dom.draft(sid)).toBe(saved)
+  await openInputs()
+  await search('original')
+  expect(read.mock.calls.filter(([, query]) => query.query === 'original').map(([, query]) => query.source)).toEqual(['captured', 'native'])
+  expect(dom.draft(sid)).toBe(saved)
+})
+
+function deferredHistory() {
+  let release!: () => void
+  const pending = new Promise<void>(done => { release = done })
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (reference, input) => {
+    await pending
+    return page(reference, input.source, input.source === 'captured' ? [{ ...queryMessage('older', 'Earlier input'), recordedAt: 0 }] : [])
+  })
+  useAppStore.setState({ timelines: {} })
+  return { reads, finish: () => act(async () => { release(); await Promise.all(reads.mock.results.map(result => result.value)) }) }
+}
+
+it('leaves a soft-wrapped second line to the editor after reflow without a selection transaction', async () => {
+  const { reads, finish } = deferredHistory()
+  const value = 'One paragraph '.repeat(25)
+  useAppStore.setState({ agentComposerDrafts: { [sid]: value } })
+  await render(0, true)
+  await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(90) })
+  // happy-dom has no layout. Feed the real ProseMirror boundary check its two line rectangles.
+  let narrow = false
+  const first = new DOMRect(0, 0, 300, 20), second = new DOMRect(0, 20, 240, 20)
+  vi.spyOn(Range.prototype, 'getClientRects').mockImplementation(function (this: Range) {
+    if (!narrow) return [first] as unknown as DOMRectList
+    return (this.endOffset - this.startOffset > 1 ? [first, second] : [this.startOffset > 60 ? second : first]) as unknown as DOMRectList
+  })
+  const selection = editor().editor.state.selection
+  expect((await arrow('ArrowUp')).defaultPrevented).toBe(true)
+  expect(reads).toHaveBeenCalledTimes(2)
+  narrow = true
+  expect(editor().editor.state.selection).toBe(selection)
+  expect((await arrow('ArrowUp')).defaultPrevented).toBe(false)
+  await finish()
+  expect(dom.draft(sid)).toBe(value)
+  expect(reads).toHaveBeenCalledTimes(2)
+  await act(async () => { editor().editor.commands.setTextSelection(10) })
+  expect((await arrow('ArrowUp')).defaultPrevented).toBe(true)
+  expect(dom.draft(sid)).toBe('Earlier input')
+})
+
+it('recalls current captured entries immediately and queries only beyond their original boundary', async () => {
+  const { reads, finish } = deferredHistory()
+  useAppStore.setState({ timelines: { [sid]: timeline() } })
+  await render(0, true)
+  await act(async () => { editor().focus() })
+  expect((await arrow('ArrowUp')).defaultPrevented).toBe(true)
+  expect(dom.draft(sid)).toBe(tagged + '1')
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe(tagged + '0')
+  expect(reads).not.toHaveBeenCalled()
+  await arrow('ArrowUp')
+  expect(reads).toHaveBeenCalledTimes(2)
+  await finish()
+  expect(dom.draft(sid)).toBe('Earlier input')
+  for (const expected of [tagged + '0', tagged + '1', draft]) {
+    await arrow('ArrowDown')
+    expect(dom.draft(sid)).toBe(expected)
+  }
+})
+
+it('recalls unfiltered original inputs after a closed search with no matches', async () => {
+  useAppStore.setState({ timelines: {} })
+  const reads = vi.mocked(api.sessions.readHistory).mockImplementation(async (ref, input) => page(ref, input.source,
+    input.source === 'captured' && !input.query ? [queryMessage('latest', 'Latest input')] : []))
+  await render(0, true)
+  await openInputs()
+  await search('nomatch')
+  const event = new Event('toggle')
+  Object.defineProperty(event, 'newState', { value: 'closed' })
+  reads.mockClear()
+  await act(async () => { panel().dispatchEvent(event); editor().focus() })
+  expect(reads).not.toHaveBeenCalled()
+  await arrow('ArrowUp')
+  expect(reads.mock.calls.map(([, input]) => input.query)).toEqual(['', ''])
+  expect(dom.draft(sid)).toBe('Latest input')
+})
+
+it('retries an empty first read, coalesces pending arrows and reads the current result once', async () => {
+  useAppStore.setState({ timelines: {} })
+  await render(0, true)
+  await act(async () => { editor().focus() })
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe(draft)
+  expect(api.sessions.readHistory).toHaveBeenCalledTimes(2)
+  const { reads, finish } = deferredHistory()
+  expect((await arrow('ArrowUp')).defaultPrevented).toBe(false)
+  await arrow('ArrowUp')
+  expect(reads).toHaveBeenCalledTimes(4)
+  expect(dom.draft(sid)).toBe(draft)
+  await finish()
+  expect(dom.draft(sid)).toBe('Earlier input')
+  await arrow('ArrowDown')
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it.each(['repeat', 'reentry', 'retry', 'open reader'])('keeps the empty source boundary within the current browse: %s', async scenario => {
+  useAppStore.setState({ timelines: {} })
+  useAppStore.getState().recordAgentComposerHistory(sid, 'Local saved')
+  const read = vi.mocked(api.sessions.readHistory)
+  if (scenario === 'retry') read.mockRejectedValueOnce(new Error('Original input source unavailable'))
+  await render(0, true)
+  if (scenario === 'open reader') await openInputs()
+  await act(async () => { editor().focus() })
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe('Local saved')
+  await arrow('ArrowUp')
+  expect(read).toHaveBeenCalledTimes(2)
+  if (scenario === 'repeat' || scenario === 'open reader') {
+    for (let i = 0; i < 3; i++) await arrow('ArrowUp', { repeat: true })
+    expect(read).toHaveBeenCalledTimes(2)
+  } else {
+    if (scenario === 'reentry') {
+      await arrow('ArrowDown')
+      expect(dom.draft(sid)).toBe(draft)
+      await arrow('ArrowUp')
+    }
+    read.mockImplementation(async (ref, input) => page(ref, input.source,
+      input.source === 'captured' ? [queryMessage('added', 'Newly available input')] : []))
+    await arrow('ArrowUp')
+    expect(read).toHaveBeenCalledTimes(4)
+    expect(dom.draft(sid)).toBe('Newly available input')
+    await arrow('ArrowDown')
+  }
+  expect(dom.draft(sid)).toBe('Local saved')
+  await arrow('ArrowDown')
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it('recalls local entries immediately, extends once past the oldest, and restores the typed draft and its undo', async () => {
+  const { reads, finish } = deferredHistory()
+  useAppStore.getState().recordAgentComposerHistory(sid, 'Local oldest')
+  useAppStore.getState().recordAgentComposerHistory(sid, 'Local newest')
+  await render(0, true)
+  await act(async () => { editor().focus(); editor().editor.commands.insertContent('!') })
+  const typed = dom.draft(sid)
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe('Local newest')
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe('Local oldest')
+  await arrow('ArrowUp')
+  expect(reads).toHaveBeenCalledTimes(2)
+  expect(dom.draft(sid)).toBe('Local oldest')
+  await finish()
+  expect(dom.draft(sid)).toBe('Earlier input')
+  for (const text of ['Local oldest', 'Local newest', typed]) {
+    await arrow('ArrowDown')
+    expect(dom.draft(sid)).toBe(text)
+  }
+  await act(async () => { expect(editor().editor.commands.undo()).toBe(true) })
+  expect(dom.draft(sid)).toBe(draft)
+  expect(reads).toHaveBeenCalledTimes(2)
+})
+
+it.each(['edit', 'selection', 'caret', 'external restore', 'composition', 'down', 'blur', 'hidden', 'read-only', 'host', 'session'] as const)(
+  'keeps late arrow results out of both drafts after %s', async boundary => {
+    const { reads, finish } = deferredHistory()
+    await render(0, true)
+    await act(async () => { editor().focus() })
+    const up = await arrow('ArrowUp')
+    expect(reads).toHaveBeenCalledTimes(2)
+    if (boundary === 'selection') await act(async () => { editor().editor.commands.setTextSelection({ from: 3, to: 9 }) })
+    if (boundary === 'caret') await act(async () => { editor().editor.commands.setTextSelection(4) })
+    if (boundary === 'external restore') await act(async () => {
+      useAppStore.getState().setAgentComposerDraft(sid, 'temporary')
+      useAppStore.getState().setAgentComposerDraft(sid, draft)
+    })
+    if (boundary === 'edit') await act(async () => { editor().editor.commands.insertContent('!') })
+    if (boundary === 'composition') await act(async () => { editor().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
+    if (boundary === 'down') await arrow('ArrowDown')
+    if (boundary === 'blur') await act(async () => { editor().blur() })
+    if (boundary === 'hidden') await render(1, false)
+    if (boundary === 'read-only') await dom.render(<AgentSessionComposer sessionId={sid} readOnly />)
+    if (boundary === 'host') await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session =>
+      session.id === sid && session.kind === 'agent' ? { ...session, hostId: 'different-host', control: { ...session.control, hostId: 'different-host' } } : session) })))
+    if (boundary === 'session') await render(1, true, 'history-neighbor')
+    const aborted = reads.mock.calls.map(([, , options]) => options?.signal?.aborted)
+    const saved = dom.draft(sid)
+    await finish()
+    if (boundary === 'selection') expect(editor().editor.state.selection).toMatchObject({ from: 3, to: 9 })
+    if (boundary === 'caret') expect(editor().editor.state.selection).toMatchObject({ from: 4, to: 4 })
+    expect(dom.draft(sid)).toBe(saved)
+    expect(dom.draft('history-neighbor')).toBe('Neighbor unfinished draft')
+    expect(useAppStore.getState().agentComposerHistoryNavigation).toEqual({})
+    expect(aborted).toEqual([true, true])
+    expect(up.defaultPrevented).toBe(true)
+  })
 
 it('defers original history merging through hidden parent, draft, status and captured input updates', async () => {
   const originalSort = Array.prototype.sort

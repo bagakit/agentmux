@@ -70,7 +70,7 @@ it('the actual Composer history hook keeps two original seeds beside one canonic
     return <output>{history.entries.join('|')}</output>
   }
   const { root } = mount(); await act(async () => root.render(<Consumer />))
-  await act(async () => history.setFocused(true))
+  await act(async () => history.setMailboxOpen(true))
   await wait(() => { expect(history.history.complete).toBe(true); expect(api.conversation.readAgentConversation).toHaveBeenCalled() })
   const read = vi.mocked(api.conversation.readAgentConversation).mock.results[0]!.value
   await act(async () => { await read })

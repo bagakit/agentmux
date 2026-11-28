@@ -64,10 +64,10 @@ it('rejected Send and queue leave both draft and history unchanged',async()=>{
  await key('Enter',{metaKey:true});await key('Enter')
  expect(useAppStore.getState().agentComposerHistory).toEqual({});expect(dom.draft()).toBe('refused original')
 })
-it('IME and empty-history arrows fall through and Sessions never share recalled bodies',async()=>{
+it('IME stays editor-owned while the first unfiltered arrow preserves the caret and Sessions never share recalled bodies',async()=>{
  useAppStore.getState().recordAgentComposerHistory('agent-2','neighbor only')
  await dom.render(<AgentSessionComposer sessionId="agent-1" />)
- expect((await key('ArrowUp')).defaultPrevented).toBe(false);expect(dom.draft()).toBe('Keep my draft')
+ expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('Keep my draft')
  useAppStore.getState().recordAgentComposerHistory('agent-1','own body')
  expect((await key('ArrowUp',{isComposing:true})).defaultPrevented).toBe(false);expect(dom.draft()).toBe('Keep my draft')
  expect((await key('ArrowUp')).defaultPrevented).toBe(true);expect(dom.draft()).toBe('own body')
@@ -84,10 +84,9 @@ it('DOM line boundaries and open suggestions retain their original keyboard owne
  expect((await key('ArrowUp')).defaultPrevented).toBe(false);expect(dom.draft()).toBe('first\nmiddle\nlast')
  expect((await key('ArrowDown')).defaultPrevented).toBe(false);expect(dom.draft()).toBe('first\nmiddle\nlast')
  await draft('/');await act(async()=>new Promise(resolve=>setTimeout(resolve,0)))
- const candidates=dom.container.querySelectorAll('.composer__suggestions button')
  // This preview catalog may have no commands; install a real configured shortcut for the same consumer.
  await act(async()=>useAppStore.setState(s=>({config:{...s.config!,composerShortcuts:[{id:'own',keyword:'history-action',label:'History action',body:'Action body'}]}})))
- expect(dom.container.querySelectorAll('.composer__suggestions button').length).toBeGreaterThan(0)
+ expect(document.querySelectorAll('.composer__suggestions button').length).toBeGreaterThan(0)
  const historyBefore=structuredClone(useAppStore.getState().agentComposerHistoryNavigation)
  await key('ArrowDown');expect(document.activeElement?.closest('.composer__suggestions')).not.toBeNull()
  expect(dom.draft()).toBe('/');expect(useAppStore.getState().agentComposerHistoryNavigation).toEqual(historyBefore)
@@ -186,7 +185,7 @@ it('suggestions keep arrows and Enter at their real focused button, and Escape r
  ]}})))
  await draft('/');await dom.render(<AgentSessionComposer sessionId="agent-1" />);editor().focus()
  const send=vi.spyOn(useAppStore.getState(),'send'),enqueue=vi.spyOn(useAppStore.getState(),'enqueueAgentSteer')
- const buttons=()=>[...dom.container.querySelectorAll<HTMLButtonElement>('.composer__suggestions button')]
+ const buttons=()=>[...document.querySelectorAll<HTMLButtonElement>('.composer__suggestions button')]
  async function focusedKey(name:string){const event=new KeyboardEvent('keydown',{key:name,bubbles:true,cancelable:true});await act(async()=>document.activeElement!.dispatchEvent(event));return event}
  await focusedKey('ArrowDown');expect(document.activeElement).toBe(buttons()[0])
  await focusedKey('ArrowDown');expect(document.activeElement).toBe(buttons()[1])

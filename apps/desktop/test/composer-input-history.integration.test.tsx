@@ -21,7 +21,7 @@ const clickText = async (text: string, root: ParentNode = list()) => {
 async function open() {
  const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' })
  await act(async () => panel().dispatchEvent(event))
- await dom.click('[role="tab"][id$="-outbox-tab"]')
+ await dom.click('[role="tab"][id$="-user-tab"]')
 }
 async function search(query: string) {
  const input = list().querySelector<HTMLInputElement>('input')!
@@ -49,11 +49,11 @@ it('actual Composer → Unix Hosted SDK → Core Provider reads older native inp
  await wait(() => expect(list().textContent).toContain('原生对话 · 入口未记录'))
  await search('needle')
  await wait(() => expect(list().textContent).toContain('继续查找原生记录'))
- expect(list().textContent).toContain('No recorded messages')
+ expect(list().textContent).toContain('No matching records in this window')
  expect([...list().querySelectorAll<HTMLElement>('.composer-mailbox__row')].filter(row => !row.dataset.recordKey?.startsWith('queue:'))).toHaveLength(0)
  await clickText('继续查找原生记录')
  await wait(() => expect(list().textContent).toContain('needle older than three hundred records'))
- expect(list().textContent).toContain('已查完可用记录')
+ expect(list().textContent).toContain('Available history checked for this read.')
  const originalRow = [...list().querySelectorAll<HTMLElement>('.composer-mailbox__row')].find(row => row.textContent?.includes('needle older than three hundred records'))!.closest('li')!
  await clickText('复制全文', originalRow); await wait(() => expect(api.ui.writeClipboardText).toHaveBeenCalledWith('needle older than three hundred records'))
  await act(async () => editor().editor.commands.setTextSelection('unfinished'.length + 1))
@@ -64,15 +64,17 @@ it('actual Composer → Unix Hosted SDK → Core Provider reads older native inp
  await f.noControls()
 })
 
-it('arrows consume native records after focused reading and restore the current Agent draft', async () => {
+it('the first arrow loads native records on demand and restores the current Agent draft', async () => {
  const f = await createHostedHistoryFixture('pi', 3); cleanups.push(() => f.dispose())
  const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((reference, input, context) => f.client.readAgentSessionHistory({ ...input, ...reference }, context))
  await dom.render(<AgentSessionComposer sessionId={sid} />)
  await act(async () => editor().focus())
- await wait(() => expect(api.sessions.readHistory).toHaveBeenCalledTimes(2))
- await act(async () => { await Promise.all(read.mock.results.map(result => result.value)); editor().editor.commands.setTextSelection(1) })
+ expect(read).not.toHaveBeenCalled()
+ await act(async () => { editor().editor.commands.setTextSelection(1) })
  const key = async (name: string) => { await act(async () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))) }
- await key('ArrowUp'); expect(dom.draft(sid)).toBe('input 2')
+ await key('ArrowUp')
+ await wait(() => expect(dom.draft(sid)).toBe('input 2'))
+ expect(read.mock.calls.map(([, input]) => input.source)).toEqual(['captured', 'native'])
  await key('ArrowDown'); expect(dom.draft(sid)).toBe('unfinished original')
  await f.noControls()
 })
@@ -84,7 +86,8 @@ it('a foreign receipt is a local reading failure and never disables ordinary Sen
  await wait(() => expect(list().textContent).toContain('历史结果不属于当前 Agent'))
  expect(dom.draft(sid)).toBe('unfinished original')
  await act(async () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })))
- expect(send).toHaveBeenCalledWith(sid, 'unfinished original', expect.any(Function), 'manual')
+ expect(send).toHaveBeenCalledExactlyOnceWith(sid, 'unfinished original', expect.any(Function), 'manual', undefined,
+   expect.objectContaining({ originalSession: expect.objectContaining({ id: sid, hostId: 'local' }) }))
 })
 
 it('actual Inbox Agent mail uses the same original Hosted captured record for plain copy and caret insertion without leaking into Outbox or changing its receipt', async () => {
