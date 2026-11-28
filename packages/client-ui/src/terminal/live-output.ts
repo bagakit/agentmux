@@ -220,7 +220,7 @@ export function joinTerminalByteSpans(parts: readonly Uint8Array[], bytes: numbe
 }
 
 /**
- * 把一批已取出的块拼成一次终端写入，并给出写完后的 cursor。
+ * 取出尚未解析的有序字节视图，并给出写完后的 cursor。
  *
  * 三种重叠关系各有正确处理，缺一个就是一类可见缺陷：
  * - **整块已有**（`endByte <= cursor`）：整块跳过。
@@ -234,11 +234,11 @@ export function joinTerminalByteSpans(parts: readonly Uint8Array[], bytes: numbe
  *
  * 与 CLI 侧的 follow 流同形（core 的 session-output-follow 做的是同样三分），两边不许只有一边对。
  */
-export function composeTerminalLiveOutputWrite(
+export function selectTerminalOutputSpans(
   batch: readonly TerminalLiveOutputChunk[],
   cursor: number,
   throughByte = Infinity
-): { dataBytes: Uint8Array; cursor: number; gap: boolean } {
+) {
   const parts: Uint8Array[] = []
   let bytes = 0
   let nextCursor = cursor
@@ -255,6 +255,15 @@ export function composeTerminalLiveOutputWrite(
     bytes += data.byteLength
     nextCursor = endByte
   }
-  return { dataBytes: joinTerminalByteSpans(parts, bytes), cursor: nextCursor, gap }
+  return { parts, bytes, cursor: nextCursor, gap }
+}
+
+export function composeTerminalLiveOutputWrite(
+  batch: readonly TerminalLiveOutputChunk[],
+  cursor: number,
+  throughByte = Infinity
+): { dataBytes: Uint8Array; cursor: number; gap: boolean } {
+  const selected = selectTerminalOutputSpans(batch, cursor, throughByte)
+  return { dataBytes: joinTerminalByteSpans(selected.parts, selected.bytes), cursor: selected.cursor, gap: selected.gap }
 }
 

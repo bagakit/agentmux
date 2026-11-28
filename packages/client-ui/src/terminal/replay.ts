@@ -1,6 +1,6 @@
 import type { AgentMuxRunAttachment } from '@agentmux/core'
 import type { AgentMuxTerminalContinuationStep } from '@agentmux/core/terminal-continuation'
-import { composeTerminalLiveOutputWrite, joinTerminalByteSpans } from './live-output.js'
+import { joinTerminalByteSpans, selectTerminalOutputSpans } from './live-output.js'
 
 export type TerminalReplayResult = Pick<AgentMuxRunAttachment, 'replay' | 'gap'>
 
@@ -74,7 +74,7 @@ export function yieldTerminalWork(): Promise<void> {
 
 /** Restores retained terminal bytes without turning a large replay into one uninterruptible write. */
 async function writeTerminalBytes(
-  chunks: readonly { dataBytes: Uint8Array }[],
+  chunks: Iterable<Uint8Array>,
   write: (data: Uint8Array) => Promise<void>,
   yieldWork: () => Promise<void> = yieldTerminalWork
 ): Promise<void> {
@@ -87,7 +87,7 @@ async function writeTerminalBytes(
     await write(current)
     await yieldWork()
   }
-  for (const { dataBytes } of chunks) {
+  for (const dataBytes of chunks) {
     // Split oversized daemon chunks as well as aggregating many small chunks. Terminal control
     // sequences remain ordered across writes, while the host gets a scheduling point at the
     // configured upper bound instead of waiting for the entire scrollback to parse.
@@ -110,7 +110,11 @@ export async function restoreTerminalCheckpoint(
   write: (data: Uint8Array) => Promise<void>,
   yieldWork: () => Promise<void> = yieldTerminalWork
 ): Promise<void> {
-  await writeTerminalBytes([{ dataBytes: restoreBytes }], write, yieldWork)
+  await writeTerminalBytes([restoreBytes], write, yieldWork)
+}
+
+function* replayBytes(chunks: readonly TerminalReplayChunk[]): Generator<Uint8Array> {
+  for (const chunk of chunks) yield chunk.dataBytes
 }
 
 /** Restores original output, returning its raw byte cursor rather than the parser write size. */
@@ -120,7 +124,7 @@ export async function hydrateTerminalReplay(
   yieldWork: () => Promise<void> = yieldTerminalWork
 ): Promise<number | null> {
   if (chunks.length === 0) return null
-  await writeTerminalBytes(chunks, write, yieldWork)
+  await writeTerminalBytes(replayBytes(chunks), write, yieldWork)
   return chunks.at(-1)!.endByte
 }
 
@@ -133,17 +137,11 @@ export async function recoverTerminalRetainedOutput(options: {
   write(data: Uint8Array): Promise<void>
 }): Promise<{ cursor: number; gap: boolean; incomplete: boolean }> {
   const result = await options.read(options.cursor)
-  const composed = composeTerminalLiveOutputWrite(result.replay, options.cursor, options.throughByte)
-  if (composed.gap && !result.gap) throw new Error('Retained history did not provide a continuous byte range.')
-  // Use the byte composer's original byte suffix: an overlapping replay must never write
-  // already-parsed bytes again. The hydration owner still yields between bounded parser writes.
-  const cursor = await hydrateTerminalReplay(composed.dataBytes.byteLength
-    ? [{ dataBytes: composed.dataBytes, endByte: composed.cursor }] : [], options.write)
-  return {
-    cursor: Math.max(options.cursor, cursor ?? options.cursor),
-    gap: result.gap !== null,
-    incomplete: result.gap === null && composed.cursor < options.throughByte
-  }
+  // Validate continuity before the first write, then join only within a parser batch.
+  const { parts, cursor, gap } = selectTerminalOutputSpans(result.replay, options.cursor, options.throughByte)
+  if (gap && !result.gap) throw new Error('Retained history did not provide a continuous byte range.')
+  await writeTerminalBytes(parts, options.write)
+  return { cursor, gap: result.gap !== null, incomplete: result.gap === null && cursor < options.throughByte }
 }
 
 /** Public parser facts; neither an alternate repaint nor a row cache is an output archive. */
