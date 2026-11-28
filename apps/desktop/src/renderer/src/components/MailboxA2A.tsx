@@ -211,11 +211,14 @@ export function MailboxA2A(props: Props) {
   // contain recipient receipts outside the list projection, so keep its record while reading.
   const selectedNotice = selected?.notification
   const selectedDelivery = selected?.delivery
+  // A released automatic attempt can change only the reason between two pending snapshots.
+  // Sent reads its own detail. Inbox already displays the observed list receipt directly.
+  const sentPendingReason = direction === 'outgoing' && selectedNotice?.state === 'pending' ? selectedNotice.reason : undefined
   useEffect(() => {
     if (active && selectedId) void loadDetail()
     return () => { ++generation.current }
   }, [active, scope, selectedId, props.readMessage, selectedDelivery?.state, selectedDelivery?.at, selectedDelivery?.reason,
-    selectedNotice?.state, selectedNotice?.notificationId, selectedNotice?.resultRecordedAt])
+    selectedNotice?.state, selectedNotice?.notificationId, selectedNotice?.resultRecordedAt, sentPendingReason])
   const current = detail?.scope === scope && detail.messageId === selectedId ? detail : undefined
   const record = current?.record
   const detailNotice = record?.notification, listNotice = selected?.notification
