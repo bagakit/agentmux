@@ -29,7 +29,7 @@ import { CapturedConversationMessage, type CapturedMessagePresentation } from '.
 import { ConversationToolPayload } from './ConversationToolPayload.js'
 import { ConversationMessage, conversationMessageHasContent, type ConversationMessageProps } from './ConversationMessage.js'
 import { ConversationRecordSequence, type ConversationProcessProps, type ConversationProcessRenderer, type ConversationRecordRenderer, type ConversationRecordBoundary, type ConversationRecordInsertion } from './ConversationRecordSequence.js'
-import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
+import { conversationMessageSourceKey, type ConversationLocateRequest } from '../lib/conversation-message-location.js'
 import { AgentAsyncQuestionCard, type QuestionNoticeRenderer } from './AgentAsyncQuestionCard.js'
 import type { ConversationQuestionInput, ConversationQuestionTarget, QuestionReplyState } from '../lib/conversation-question-reply.js'
 import { projectConversationQuestions } from '@agentmux/core/conversation'
@@ -85,6 +85,7 @@ type Props = ReadingProps & {
   describeSpeaker?: DescribeSpeaker
   onContinue?: (prompt: string) => void
   locatedMessageKey?: string | null
+  locateRequest?: ConversationLocateRequest | null
   recordBoundary?: ConversationRecordBoundary
   renderProcess?: ConversationProcessRenderer
   renderRecordActions?: (reference: ConversationItemRef, active: boolean, routeHostId?: string) => ReactNode
@@ -99,8 +100,9 @@ export type ConversationReadingSequence = { sequence: ConversationSequence; reco
 
 /** Continuous source-order reading over the committed page; no reader or independent body cache. */
 export const ConversationView = memo(function ConversationView({
-  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageDetail, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
+  presentation, readingGeometry, outline, openProcessGroup, groupTargets, registerGroup, onReadingSequence, groupPinned, readProcessDetail, page: acceptedPage, timeline, records: acceptedRecords, originalRecords: acceptedOriginals, coverage, coverageSummary, coverageDetail, onLocateRecord, renderCapturedRecord, readActivity, questionAnswerContext, sessionId, describeSpeaker: describeCurrentSpeaker, onContinue, locatedMessageKey: highlightedSource, locateRequest, renderProcess, recordBoundary: acceptedBoundary, renderMessageActions, renderRecordActions, messageIdForRecord, showSource = false, insertions: acceptedInsertions, questionReplyRoute, questionReplyTarget, questionReplyContext, questionDraftNotice, onOpenQuestionTerminal, questionReplyState, questionReplyDraft, onQuestionDraftChange, onQuestionReply, renderQuestionNotice, ...reading
 }: Props) {
+  const locatedMessageKey = locateRequest?.sourceKey ?? highlightedSource
   const scopedSpeaker = useContext(ConversationSpeakerScope)
   const describeSpeaker = describeCurrentSpeaker ?? (scopedSpeaker?.sessionId === sessionId ? scopedSpeaker.describeSpeaker : undefined)
   const detailLevel = resolveConversationDetailLevel(useClientUiPlatform().conversationDetailLevel)
@@ -391,7 +393,7 @@ export const ConversationView = memo(function ConversationView({
     </div> : null}
     <ConversationRecordSequence records={describedRecords} sequence={layout.sequence} sourceKey={sourceKey} openProcessGroup={openProcessGroup} groupTargets={groupTargets} registerGroup={registerGroup} groupPinned={groupPinned} active={reading.active !== false}
       groupVisible={id => { const key = JSON.stringify(['anchor', id]); return showAdditional || !additionalKeys.has(key) || protectedRecords.has(key) }} isRecordVisible={isRecordVisible}
-      locatedRecordId={locatedRecord ? locatedRecord.presentationKey ?? locatedRecord.id : undefined}
+      locatedRecordId={locatedRecord ? locatedRecord.presentationKey ?? locatedRecord.id : undefined} locateRequest={locateRequest}
       {...(page ? { nativeSourceKey: JSON.stringify([page.source.providerId, page.source.nativeSessionId]) } : {})}
       {...(insertions ? { insertions } : {})}
       renderRecord={renderRecord} renderProcess={renderProcess ?? (props => <NativeProcessObservation {...props} compact />)} {...(recordBoundary ? { recordBoundary } : {})} />

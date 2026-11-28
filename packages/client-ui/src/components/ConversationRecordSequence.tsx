@@ -1,5 +1,6 @@
 import { ConversationOutlineGroup } from './ConversationOutlineGroup.js'
 import type { ConversationGroupTargets, OpenConversationGroup, RegisterConversationGroup } from '../lib/read-conversation-group.js'
+import type { ConversationLocateRequest } from '../lib/conversation-message-location.js'
 import type { ConversationProcessGroup } from '@agentmux/core/conversation'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { conversationPresentationKey, conversationProcessPeer, indexConversationProcessGroups, type ConversationProcessIndex, type ConversationSequence, type ConversationSequenceInsertion } from '../lib/conversation-record-sequence.js'
@@ -44,7 +45,7 @@ export type ConversationRecordInsertion = ConversationSequenceInsertion & { cont
 
 /** Only accepted rows enter this renderer. Disclosure uses one presentation identity. */
 export function ConversationRecordSequence({ records, sequence, sourceKey, renderRecord, renderProcess, recordBoundary,
-  insertions = [], nativeSourceKey, locatedRecordId, isRecordVisible, openProcessGroup, groupTargets, registerGroup, groupVisible, groupPinned, active = true
+  insertions = [], nativeSourceKey, locatedRecordId, locateRequest, isRecordVisible, openProcessGroup, groupTargets, registerGroup, groupVisible, groupPinned, active = true
 }: {
   records: readonly ConversationRecord[]
   sequence: ConversationSequence
@@ -61,6 +62,7 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
   active?: boolean
   nativeSourceKey?: string
   locatedRecordId?: string | undefined
+  locateRequest?: ConversationLocateRequest | null | undefined
   isRecordVisible?: (record: ConversationRecord) => boolean
 }) {
   const [disclosure, setDisclosure] = useState<{ source: string; groups: ReadonlyMap<string, boolean>; steps: ReadonlyMap<string, boolean> }>({ source: sourceKey, groups: new Map(), steps: new Map() })
@@ -141,17 +143,18 @@ export function ConversationRecordSequence({ records, sequence, sourceKey, rende
       onStepExpandedChange: (id, open) => disclose([id], open, 'steps'),
       onStepsPresented: ids => disclose(ids, false, 'steps', true) }
   }
-  const located = useRef('')
+  const located = useRef<{ key: string; request: typeof locateRequest } | null>(null)
   useEffect(() => {
+    if (!locatedRecordId) { located.current = null; return }
     const key = JSON.stringify([sourceKey, locatedRecordId])
-    if (!locatedRecordId || key === located.current) return
+    if (key === located.current?.key && locateRequest === located.current.request) return
     const row = sequence.rows.find(row => row.kind === 'process' && row.records.some(record => conversationPresentationKey(record) === locatedRecordId))
     if (!row || row.kind !== 'process') return
-    located.current = key
+    located.current = { key, request: locateRequest }
     revealIndex(row.id)
     disclose(row.records.map(conversationPresentationKey), true, 'groups')
     disclose([locatedRecordId], true, 'steps')
-  }, [locatedRecordId, sourceKey, sequence])
+  }, [locatedRecordId, locateRequest, sourceKey, sequence])
   useLayoutEffect(() => {
     const ids = new Set(records.map(conversationPresentationKey))
     setDisclosure(previous => {

@@ -52,7 +52,7 @@ import { renderConversationQuestionNotice } from './ConversationQuestionNotice'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
 import { SemanticIcon } from './semantic-icons'
 import { ConversationProcessObservation } from './ConversationProcessSurface'
-import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
+import { conversationMessageSourceKey, type ConversationLocateRequest } from '@agentmux/client-ui/conversation-message-location'
 import { conversationObservationKind, conversationReadingAnchor, restoreConversationAnchor, useSessionConversationWindow, type ConversationReading } from '../lib/session-conversation-window'
 import type { ConversationRevealRequest, RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { registerConversationConsumer, conversationFrameObservation, conversationRenderedObservation, conversationInspectionError } from '../lib/conversation-consumer-observation'
@@ -518,13 +518,14 @@ export function ActivityView({
   const selectedIndex = selectedRecord?.target.kind === 'observed' ? selectedRecord.target.index : null
 
 
-  const [locatedMessageKey, setLocatedMessageKey] = useState<string | null>(null)
+  const [locateRequest, setLocateRequest] = useState<ConversationLocateRequest | null>(null)
+  const locatedMessageKey = locateRequest?.sourceKey
   useEffect(() => {
-    if (!locatedMessageKey) return
-    const timer = window.setTimeout(() => setLocatedMessageKey(null), 2200)
+    if (!locateRequest) return
+    const timer = window.setTimeout(() => setLocateRequest(null), 2200)
     return () => window.clearTimeout(timer)
-  }, [locatedMessageKey])
-  useEffect(() => { setLocatedMessageKey(null) }, [sessionId])
+  }, [locateRequest])
+  useEffect(() => { setLocateRequest(null) }, [sessionId])
   // 跟随状态是一个**值**，判定全在 lib 里；组件只负责把几何量喂进去、把决定执行掉。
   // 这样"什么时候该贴底"能被断言，而不是埋在一个 effect 里——本仓库测试不跑 effect。
   const lastSessionIdRef = useRef<string | null>(null)
@@ -709,11 +710,11 @@ export function ActivityView({
     if (focus) focusTarget.focus({ preventScroll: true })
     const r = head.getBoundingClientRect(), viewport = feedEl.getBoundingClientRect()
     const inView = r.width > 0 && r.height > 0 && r.bottom > viewport.top && r.top < viewport.bottom
-    if (inView) setLocatedMessageKey(sourceKey)
+    if (inView) setLocateRequest(current => current?.sourceKey === sourceKey ? current : { sourceKey })
     return inView
   }
   function revealSource(sourceKey: string) {
-    setLocatedMessageKey(sourceKey)
+    setLocateRequest({ sourceKey })
     if (sourceKey !== locatedMessageKey || !feedEl) return
     // The same target may have been closed while its position is still highlighted.
     // Reopen its retained native disclosures before measuring and focusing the original.
@@ -952,7 +953,7 @@ export function ActivityView({
     const toggle = group?.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')
     toggle?.click()
     const sourceKey = conversationMessageSourceKey(accepted.agentSessionId, accepted.source)
-    if (sourceKey) setLocatedMessageKey(sourceKey)
+    if (sourceKey) setLocateRequest({ sourceKey })
     const findNode = (): HTMLElement | undefined => {
       const host = target.kind === 'observed' ? segmentForIndex(target.index) : undefined
       const node = target.kind === 'observed' ? host && segmentEls.current.get(host.key)
@@ -1285,7 +1286,7 @@ export function ActivityView({
           selected={pinnedProcess} onSelect={setPinnedProcess} onLocate={revealLoadedRecord} active={readingEnabled && documentVisible} />}
         sessionId={sessionId}
         {...(executionHostId ? { executionHostId } : {})}
-        locatedMessageKey={locatedMessageKey}
+        locateRequest={locateRequest}
         {...(onContinue ? { onContinue } : {})}
         workspaceRoot={workspaceRoot}
         homeDir={homeDir}
