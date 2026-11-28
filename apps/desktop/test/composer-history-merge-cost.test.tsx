@@ -14,6 +14,8 @@ import { conversationRevision } from '@agentmux/core/conversation'
 import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import type { AgentTimelineMutation } from '@agentmux/core'
 import { appendFileSync } from 'node:fs'
+import { useSessionTimelineObservation } from '../src/renderer/src/lib/use-session-timeline-observation'
+import { compactCapturedTimeline } from '../src/renderer/src/lib/captured-timeline-presentation'
 import * as capturedInput from '../src/renderer/src/lib/session-captured-inputs'
 import { createMailboxMessagesSelector } from '../src/renderer/src/lib/session-mailbox-messages'
 
@@ -38,13 +40,12 @@ function originalStream(items: AgentTimelineItem[]): AgentTimelineSnapshot {
     stream: { epoch: 'original-captured-inputs', sequence: items.length, revision: items.length, origin: 'beginning', gaps: [],
       positions: items.map((item, index) => ({ id: item.id, firstSequence: index + 1, sequence: index + 1, revision: conversationRevision(item) })) } }
 }
-async function commitInput(mutation: AgentTimelineMutation) {
+async function commitInput(mutation: AgentTimelineMutation, postimage?: AgentTimelineItem) {
   const previous = useAppStore.getState().timelines[sid]!
-  const next = applyAgentTimelineMutation(previous.items, mutation)
   const id = mutation.type === 'update' ? mutation.itemId : mutation.item.id
   const sequence = previous.stream!.sequence + 1, revision = previous.revision + 1
   const position = { id, firstSequence: previous.stream!.positions.find(item => item.id === id)?.firstSequence ?? sequence,
-    sequence, revision: conversationRevision(next.find(item => item.id === id)!) }
+    sequence, revision: conversationRevision(postimage ?? applyAgentTimelineMutation(previous.items, mutation).find(item => item.id === id)!) }
   await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
     type: 'agent-timeline', agentSessionId: sid, sourceHostId: 'local', revision, mutation, position,
     stream: { epoch: previous.stream!.epoch, sequence, revision, origin: 'beginning', gaps: [] },
@@ -73,10 +74,21 @@ async function render(revision: number, visible = false, sessionId = sid, disabl
   await dom.render(<div data-parent-revision={revision}><AgentSessionComposer sessionId={sessionId} visible={visible} disabled={disabled} /></div>)
   await settle()
 }
+function OriginalReader() {
+  useSessionTimelineObservation(sid, { hostId: 'local', agentSessionId: sid }, true)
+  return null
+}
+async function renderReading(visible: boolean) {
+  await dom.render(<><OriginalReader /><AgentSessionComposer sessionId={sid} visible={visible} /></>)
+  await settle()
+}
 async function openInputs() {
-  const event = new Event('toggle')
-  Object.defineProperty(event, 'newState', { value: 'open' })
-  await act(async () => panel().dispatchEvent(event))
+  for (const type of ['beforetoggle', 'toggle']) {
+    const event = new Event(type)
+    Object.defineProperty(event, 'newState', { value: 'open' })
+    await act(async () => panel().dispatchEvent(event))
+  }
+  expect(panel().dataset.state).toBe('open')
   await dom.click('[role="tab"][id$="-user-tab"]')
   await settle()
 }
@@ -95,8 +107,7 @@ async function search(value: string) {
 beforeEach(() => {
   vi.spyOn(api.continuousProgress, 'list').mockResolvedValue([])
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
-  vi.spyOn(api.sessions, 'observeHistory').mockResolvedValue({ source, dispose() {} })
-  vi.spyOn(api.sessions, 'historyPage').mockImplementation(async reference => ({ agentSessionId: reference.agentSessionId, source, items: [], nextCursor: null }))
+  vi.spyOn(api.conversation, 'readAgentConversation')
   vi.spyOn(api.sessions, 'readHistory').mockImplementation(async (reference, input) => page(reference, input.source))
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value() {} })
   useAppStore.setState({ sessions: [composerSession(sid, 'claude'), composerSession('history-neighbor', 'claude')],
@@ -115,7 +126,7 @@ it.each(['focus', 'space'] as const)('defers %s input readers through focus, typ
   useAppStore.setState({ timelines: {} })
   read.mockImplementation(async (ref, input) => page(ref, input.source,
     input.source === 'captured' ? [queryMessage('latest', tagged + '1')] : []))
-  const views = vi.spyOn(api.conversation, 'readAgentConversation')
+  const views = vi.mocked(api.conversation.readAgentConversation)
   const input = (surface: 'focus' | 'space') => <WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, surface }}>
     <AgentSessionComposer sessionId={sid} />
   </WorkbenchPresentationContext.Provider>
@@ -353,7 +364,7 @@ it('defers original history merging through hidden parent, draft, status and cap
   await settle()
   expect(historySorts, 'Status-only renders do not change original input history').toBe(initial)
   expect(api.sessions.readHistory).not.toHaveBeenCalled()
-  expect(api.sessions.observeHistory).not.toHaveBeenCalled()
+  expect(api.conversation.readAgentConversation).not.toHaveBeenCalled()
   expect(dom.draft(sid)).toBe('Later unfinished draft')
 
   await act(async () => useAppStore.setState(state => ({ timelines: { ...state.timelines, [sid]: {
@@ -390,7 +401,7 @@ it('keeps captured records readable without a current control and never grants t
 
 it('preserves the selected captured record, Range and scroll when its Composer leaves and returns', async () => {
   useAppStore.setState({ timelines: { [sid]: originalStream([captured(0), captured(1)]) } })
-  await render(0, true)
+  await renderReading(true)
   const mailbox = panel(), originalEditor = editor()
   let nativeOpen = false
   const matches = mailbox.matches.bind(mailbox)
@@ -413,13 +424,13 @@ it('preserves the selected captured record, Range and scroll when its Composer l
   const outside = document.createElement('button')
   document.body.append(outside); outside.focus()
   try {
-    await render(1, false)
+    await renderReading(false)
     expect(nativeOpen).toBe(false)
     await commitInput({ type: 'append', agentSessionId: sid, item: captured(2) })
     expect(mailbox.querySelector('.log-turn__body')).toBe(detail)
     expect(selection.getRangeAt(0)).toBe(range)
     expect(viewport.scrollTop).toBe(31)
-    await render(2, true)
+    await renderReading(true)
     expect(nativeOpen).toBe(true)
     expect(panel()).toBe(mailbox)
     expect(mailbox.querySelector('.log-turn__body')).toBe(detail)
@@ -483,7 +494,7 @@ it('reuses the original queue projection across hidden output and refreshes orig
   expect(useAppStore.getState().agentSteerQueues[sid]?.find(entry => entry.operationId === controlledId)?.inputReceipt).toEqual(waiting)
   await render(2, true)
   expect(card(editableId)?.textContent).toContain('Edited original input')
-  expect(label(controlledId)).toBe('已保存 · 等待确认')
+  expect(label(controlledId)).toBe('已保存 · 等待确认，投递详情')
   await act(async () => useAppStore.setState({ agentSteerInFlight: { [sid]: editableId }, agentSteerInFlightPhase: { [sid]: 'submitting' } }))
   expect(label(editableId)).toBe('发送中')
   await act(async () => useAppStore.setState({ agentSteerInFlight: {}, agentSteerInFlightPhase: {} }))
@@ -491,8 +502,8 @@ it('reuses the original queue projection across hidden output and refreshes orig
     type: 'process-state', agentSessionId: sid, run: session.control.run, state: 'exited',
     evidence: { source: 'run-process', observedAt: 100 }
   } }))
-  expect(label(editableId)).toBe('原 Run 不可投递')
-  expect(label(controlledId)).toBe('已保存 · 等待确认')
+  expect(label(editableId)).toBe('原 Run 不可投递，投递详情')
+  expect(label(controlledId)).toBe('已保存 · 等待确认，投递详情')
   expect(projectedIds()).toEqual(activeIds)
   expect(editor()).toBe(originalEditor)
   expect(dom.draft(sid)).toBe(draft)
@@ -546,9 +557,21 @@ it('rejects a late query from an old Host reader and an old Session without chan
   expect(dom.draft('history-neighbor')).toBe('Neighbor unfinished draft')
 })
 
-it.each([2, 64, 200])('keeps %s original inputs stable through process-only publications in the mounted Composer and Mailbox', async count => {
-  const items = Array.from({ length: count }, (_, index) => captured(index))
-  useAppStore.setState({ timelines: { [sid]: originalStream(items) } })
+it.each(['hidden', 'composer', 'mailbox', 'compact'].flatMap(surface => [2, 64, 200].map(count => ({ surface, count }))))(
+  'keeps $count original inputs stable through process-only publications in the mounted $surface', async ({ count, surface }) => {
+  const stream = originalStream(Array.from({ length: count }, (_, index) => captured(index)))
+  const compact = surface === 'compact'
+  const reading = compact ? compactCapturedTimeline(stream, '') : stream
+  // Count real accesses on the original records. A selector invocation with a compact
+  // timeline is not itself a scan. Retention in the reducer still reads each kind once.
+  let inSelector = false, kindReads = 0, selectorReads = 0
+  for (const item of reading.items) {
+    const kind = item.kind
+    Object.defineProperty(item, 'kind', { get() { kindReads++; if (inSelector) selectorReads++; return kind } })
+  }
+  useAppStore.setState({ timelines: { [sid]: reading } })
+  if (compact) vi.mocked(api.sessions.readHistory).mockImplementation(async (ref, input) => page(ref, input.source,
+    input.source === 'captured' ? [queryMessage('latest', tagged + (count - 1))] : []))
   const project = vi.spyOn(inputProjection, 'projectSessionUserMessages')
   const createSelector = capturedInput.createCapturedInputSelector
   const timelineReads = vi.fn<(items: number) => void>()
@@ -556,7 +579,8 @@ it.each([2, 64, 200])('keeps %s original inputs stable through process-only publ
     const selectCaptured = createSelector()
     return (...args) => {
       if (args[0] === sid && args[1]?.items.length) timelineReads(args[1].items.length)
-      return selectCaptured(...args)
+      inSelector = true
+      try { return selectCaptured(...args) } finally { inSelector = false }
     }
   })
   const originalSort = Array.prototype.sort
@@ -566,39 +590,129 @@ it.each([2, 64, 200])('keeps %s original inputs stable through process-only publ
       'content' in item && typeof item.content === 'string' && item.content.startsWith(tagged))) sorts++
     return originalSort.call(this, compare)
   })
-  await render(0, true)
+  if (compact) await render(0, true)
+  else await renderReading(true)
+  if (surface === 'mailbox') await openInputs()
   const originalEditor = editor(), text = originalEditor.querySelector('p')!.firstChild!
   const range = document.createRange(); range.setStart(text, 1); range.setEnd(text, 5)
   document.getSelection()!.removeAllRanges(); document.getSelection()!.addRange(range)
-  await render(1, false)
-  expect(project).toHaveBeenCalled()
+  if (surface === 'hidden') await renderReading(false)
+  expect(timelineReads).toHaveBeenCalled()
+  if (!compact) {
+    expect(project).toHaveBeenCalled()
+    expect(selectorReads).toBeGreaterThanOrEqual(count)
+  }
+  kindReads = selectorReads = 0
   const queryReads = vi.mocked(api.sessions.readHistory).mock.calls.length
   project.mockClear(); timelineReads.mockClear(); sorts = 0
   const started = performance.now()
-  for (let index = 0; index < 20; index++) {
-    await commitInput({ type: 'upsert', agentSessionId: sid, item: {
-        id: 'current-process', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'streaming',
-        title: 'Current process', content: `Process observation ${index}`, createdAt: 1, updatedAt: index + 2
-    } })
+  const updates = surface === 'hidden' ? 20 : 4
+  for (let index = 0; index < updates; index++) {
+    const item: AgentTimelineItem = { id: 'current-process', agentSessionId: sid, kind: 'assistant_message',
+      source: 'native-hook', status: 'streaming', title: 'Current process', content: `Process observation ${index}`,
+      createdAt: 1, updatedAt: index + 2 }
+    await commitInput({ type: 'upsert', agentSessionId: sid, item }, item)
   }
-  const sample = { inputs: count, updates: 20, projections: project.mock.calls.length,
+  const sample = { surface, inputs: count, updates, kindReads, selectorReads, projections: project.mock.calls.length,
     materializedInputs: project.mock.results.reduce((sum, result) => sum + (result.type === 'return' ? result.value.length : 0), 0), sorts,
-    timelineReads: timelineReads.mock.calls.length, itemVisits: timelineReads.mock.calls.reduce((sum, [items]) => sum + items, 0),
+    timelineReads: timelineReads.mock.calls.length, itemsOffered: timelineReads.mock.calls.reduce((sum, [items]) => sum + items, 0),
     elapsedMs: performance.now() - started, queryReads: vi.mocked(api.sessions.readHistory).mock.calls.length - queryReads }
   if (process.env.AGENTMUX_CAPTURED_INPUT_SAMPLE) appendFileSync(process.env.AGENTMUX_CAPTURED_INPUT_SAMPLE, JSON.stringify(sample) + '\n')
   expect(sample.timelineReads, JSON.stringify(sample)).toBe(0)
+  expect(sample.selectorReads).toBe(0)
+  expect(sample.kindReads, JSON.stringify(sample)).toBeLessThanOrEqual(updates * count)
   expect(sample.projections, 'Process-only output must not materialize unchanged inputs in either original consumer').toBe(0)
   expect(sample.materializedInputs).toBe(0)
   expect(sample.sorts, 'Process-only output must not repeat the original input merge').toBe(0)
   expect(sample.queryReads).toBe(0)
-  await render(2, true)
+  if (surface === 'hidden') await renderReading(true)
   expect(editor()).toBe(originalEditor)
   expect(dom.draft(sid)).toBe(draft)
   expect([range.startContainer, range.startOffset, range.endContainer, range.endOffset]).toEqual([text, 1, text, 5])
   expect(document.getSelection()!.toString()).toBe('rigi')
   expect(useAppStore.getState().sessions.find(item => item.id === sid)?.control.run.runId).toBe(`run-${sid}`)
+  if (surface !== 'mailbox') await openInputs()
+  await wait(() => expect(panel().textContent).toContain(`${tagged}${count - 1}`))
+  await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe(tagged + (count - 1))
+  await arrow('ArrowDown')
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it('drops original bodies on compaction and recalls the full source without using an excerpt', async () => {
+  const { reads, finish } = deferredHistory()
+  const input = { ...captured(0), content: 'Display only '.repeat(90) }
+  useAppStore.setState({ timelines: { [sid]: originalStream([input]) } })
+  await render(0, true)
+  await commitInput({ type: 'append', agentSessionId: sid, item: {
+    id: 'activity', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
+    status: 'complete', title: 'Process', createdAt: 2, updatedAt: 2
+  } })
+  const current = useAppStore.getState().timelines[sid]!
+  expect(current.bodyAvailable).toBe(false)
+  expect(current.items[0]!.content).toBeUndefined()
+  expect(current.items[0]!.displayExcerpt).toContain('Display only')
+  expect(reads).not.toHaveBeenCalled()
+  await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+  await arrow('ArrowUp')
+  expect(reads).toHaveBeenCalledTimes(2)
+  expect(dom.draft(sid)).toBe(draft)
+  await finish()
+  expect(dom.draft(sid)).toBe('Earlier input')
+  await arrow('ArrowDown')
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it('reuses original inputs on parent renders after process deltas, then reads a replacement at the same revision', async () => {
+  const stream = originalStream([captured(0), captured(1)])
+  useAppStore.setState({ timelines: { [sid]: stream } })
+  await renderReading(true)
   await openInputs()
-  expect(panel().textContent).toContain(`${tagged}${count - 1}`)
+  await commitInput({ type: 'append', agentSessionId: sid, item: {
+    id: 'output', agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
+    status: 'complete', title: 'Process', createdAt: 3, updatedAt: 3
+  } })
+  const current = useAppStore.getState().timelines[sid]!
+  const filter = vi.spyOn(current.items, 'filter')
+  await renderReading(true)
+  expect(filter).not.toHaveBeenCalled()
+  filter.mockRestore()
+  const replacement = originalStream([captured(0), captured(1), { ...captured(2), content: 'Replacement source input' }])
+  replacement.stream!.epoch = 'new-source-epoch'
+  expect(replacement.revision).toBe(current.revision)
+  await act(async () => useAppStore.setState({ timelines: { [sid]: replacement } }))
+  expect(panel().textContent).toContain('Replacement source input')
+  expect(dom.draft(sid)).toBe(draft)
+})
+
+it('keeps input and activity windows independent and drops a user replaced by a process under the same ID', async () => {
+  const inputs = Array.from({ length: 200 }, (_, i) => captured(i))
+  const process = Array.from({ length: 200 }, (_, i): AgentTimelineItem => ({
+    id: `process-${i}`, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook',
+    status: 'complete', title: 'Process', createdAt: 201 + i, updatedAt: 201 + i
+  }))
+  useAppStore.setState({ timelines: { [sid]: originalStream([...inputs, ...process]) } })
+  await renderReading(true)
+  await openInputs()
+  const project = vi.spyOn(inputProjection, 'projectSessionUserMessages')
+  await commitInput({ type: 'append', agentSessionId: sid, item: { ...process[0]!, id: 'another-process' } })
+  await commitInput({ type: 'append', agentSessionId: sid, item: { ...process[0]!, kind: 'lifecycle', id: 'working',
+    activityState: { run: { runId: `run-${sid}` }, state: 'working' } } })
+  expect(project).not.toHaveBeenCalled()
+  const current = () => useAppStore.getState().timelines[sid]!.items
+  expect(current().includes(inputs[0]!)).toBe(true)
+  expect(current().includes(process[0]!)).toBe(false)
+  await commitInput({ type: 'append', agentSessionId: sid, item: captured(200) })
+  expect(current().includes(inputs[0]!)).toBe(false)
+  expect(panel().textContent).toContain(tagged + '200')
+  await commitInput({ type: 'upsert', agentSessionId: sid, item: { ...process[1]!, id: captured(200).id, updatedAt: 402 } })
+  expect(panel().textContent).not.toContain(tagged + '200')
+  await act(async () => { editor().focus(); editor().editor.commands.setTextSelection(1) })
+  await arrow('ArrowUp')
+  expect(dom.draft(sid)).toBe(tagged + '199')
+  await arrow('ArrowDown')
+  expect(dom.draft(sid)).toBe(draft)
 })
 
 it('refreshes original input records when an in-place revision appends or corrects an existing captured input', async () => {
@@ -634,7 +748,7 @@ it('refreshes original input records when an in-place revision appends or correc
 it('keeps exact author, context and correction facts through original Core mutations and source changes', async () => {
   useAppStore.setState({ timelines: { [sid]: originalStream([captured(0), captured(1)]) } })
   const project = vi.spyOn(inputProjection, 'projectSessionUserMessages')
-  await render(0, true)
+  await renderReading(true)
   const originalEditor = editor()
   await openInputs()
   expect(panel().textContent).toContain(`${tagged}1`)
