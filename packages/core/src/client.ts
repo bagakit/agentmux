@@ -5,7 +5,7 @@ import { parseAgentCreationCancellation, type AgentCreationCancellationInput, ty
 import { goalApprovalObservation, parseGoalApprovalAttribution } from './goal-approval.js'
 import { parseCreationResolveInput, type AgentMuxCreationResolveInput } from './agent-creation-resolution.js'
 import { assertPreparedAgentBinding } from './agent-prepared-resume.js'
-import { snapshotRecoveryFile, snapshotRecoverySqlite, recoveryDigest, type RecoverySource, type RecoverySourceMember, type RecoveryGap } from './storage-recovery.js'
+import { captureRecoveryFile, recoveryDigest, recoverySourceCapture, type RecoverySource, type RecoveryCaptureMember, type RecoveryGap } from './storage-recovery.js'
 import { coreJournalRecoverySource } from './storage-recovery-sources.js'
 import { parseInputInitialization } from './agent-initialization.js'
 import { invalidateSubagentSource, agentHasActiveSubagents, agentSubagentActivityUnconfirmed, subagentScopeMatches } from './agent-subagent-state.js'
@@ -4217,8 +4217,8 @@ export class AgentMuxClient {
       this.messageQueue.storageRecoverySource(),
       { id: 'provider.native', subscribe: changed => this.publisher.onStatusEvent(event => {
           if (event.type === 'agent-session' || event.type === 'agent-session-record-deleted' || event.type === 'run-removed') changed()
-        }), capture: async directory => {
-        const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = []
+        }), ...recoverySourceCapture(async (directory, reuseFile) => {
+        const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
         for (const descriptor of await this.sessionHistorySources()) {
           if (descriptor.state === 'deleted') continue
           const id = descriptor.agentSessionId, history = descriptor.history, handle = history?.nativeHandle
@@ -4236,9 +4236,7 @@ export class AgentMuxClient {
             for (const native of cohort.files) {
               const memberId = JSON.stringify([id, native.id]), file = join(directory, recoveryDigest(memberId))
               try {
-                if (native.format === 'sqlite') await snapshotRecoverySqlite(native.path, file)
-                const revision = native.format === 'sqlite' ? undefined : await snapshotRecoveryFile(native.path, file)
-                members.push({ id: memberId, target: native.path, file, kind: 'file', capturedAt: Date.now(), ...(revision ? { revision } : {}) })
+                members.push(await captureRecoveryFile({ id: memberId, target: native.path, kind: 'file' }, file, native.format, reuseFile))
               } catch (error) { gaps.push({ sourceId: 'provider.native', memberId, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
             }
             try { await cohort.assertCurrent?.() }
@@ -4249,7 +4247,7 @@ export class AgentMuxClient {
           } catch (error) { gaps.push({ sourceId: 'provider.native', memberId: id, code: (error as NodeJS.ErrnoException).code ?? 'RECOVERY_NATIVE_SOURCE_UNAVAILABLE' }) }
         }
         return { revision: recoveryDigest(JSON.stringify(members.map(member => [member.id, member.capturedAt]))), members, gaps }
-      } }]
+      }) }]
   }
 
   /** Discover native persisted conversations without requiring a Run, installing hooks or starting input. */

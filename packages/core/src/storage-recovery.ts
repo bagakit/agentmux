@@ -9,7 +9,7 @@ import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { readProtectedIdentityFile } from './immutable-identity-file.js'
 import { isObjectId, mintObjectId } from './object-id.js'
-import { cloneNativeFile } from './native-file-clone.js'
+import { cloneNativeFile, nativeDataGeneration } from './native-file-clone.js'
 import { createRequire } from 'node:module'
 import { StorageRestoreOperations, type RestorePreflight, type RestoreObservation } from './storage-restore.js'
 import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProviderCoverage, type RetainedProviderCoverageOrigin } from './storage-recovery-coverage.js'
@@ -17,12 +17,17 @@ import { planRecoveryCoverage, retainedProviderCoverageGap, validRetainedProvide
 export type RecoveryGap = { sourceId: string; memberId?: string; code: string }
 export type RecoverySourceMember = { id: string; file: string; target: string; kind: 'file' | 'session-database'; capturedAt: number; revision?: string }
 export type RecoveryRestoreMember = RecoverySourceMember & { sha256: string; operationId: string; originalSHA256?: string }
+type RecoveryCaptureIdentity = Pick<RecoverySourceMember, 'id' | 'target' | 'kind'>
+type RecoveryFileReuse = (member: RecoveryCaptureIdentity, revision: string) => Promise<Pick<RecoveryMember, 'sha256' | 'bytes'> | undefined>
+export type RecoveryCaptureMember = RecoverySourceMember | RecoveryMember
+type RecoverySourceCapture<Member = RecoverySourceMember> = { revision: string; members: Member[]; gaps: RecoveryGap[] }
 /** Private composition port. Neither source paths nor bytes are accepted as an RPC snapshot. */
 export type RecoverySource = {
   id: string
   /** Exact owner roots for composition; never a public registration or restore grant. */
   readonly ownedPaths?: readonly string[]
-  capture(directory: string): Promise<{ revision: string; members: RecoverySourceMember[]; gaps: RecoveryGap[] }>
+  capture(directory: string): Promise<RecoverySourceCapture>
+  captureIncremental?(directory: string, reuseFile: RecoveryFileReuse): Promise<RecoverySourceCapture<RecoveryCaptureMember>>
   prepareRestore?(members: RecoveryRestoreMember[], directory: string, context?: RecoveryRestoreContext): Promise<RecoveryPreparation>
   /** Restoring this owner's controls invalidates pre-cut business eligibility, never healthy Runs. */
   readonly requiresInputCut?: boolean
@@ -40,6 +45,7 @@ export type RecoveryInputSelector = { agentSessionId: string; runId: string; sub
 export type RecoveryPreparation = { state: 'prepared'; members: RecoveryRestoreMember[]; metadata?: Record<string, string | number | boolean> } |
   { state: 'unavailable'; selectors: Array<{ memberId?: string; agentSessionId?: string; reason: string }> }
 export type RecoveryMember = Omit<RecoverySourceMember, 'file'> & { sha256: string; bytes: number }
+type RecoveryObjectCheck = { stamp: string; bytes: number; published?: true }
 export type RecoveryManifest = {
   schema: 'agentmux.recovery-generation.v1'; generationId: string; namespace: string; createdAt: number
   sources: { id: string; revision: string; capturedAt: number; members: RecoveryMember[] }[]
@@ -129,7 +135,7 @@ export async function confirmRecoveryDirectory(directory: string): Promise<void>
   }
 }
 const confirmDirectoryAncestry = confirmRecoveryDirectory
-async function cloneRecoveryFile(source: string, destination: string): Promise<{ origin?: BigIntStats } | undefined> {
+async function cloneRecoveryFile(source: string, destination: string): Promise<{ origin?: BigIntStats; dataGeneration?: number } | undefined> {
   if (process.platform !== 'darwin') {
     try { await copyFile(source, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE_FORCE); return {} }
     catch (error) {
@@ -165,7 +171,8 @@ export async function snapshotRecoveryFile(source: string, destination: string):
     if ((cloned?.origin && stamp(cloned.origin) !== stamp(before)) || stamp(before) !== stamp(after))
       throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
     await syncFile(destination)
-    return stamp(before)
+    const original = stamp(before)
+    return cloned?.dataGeneration === undefined ? original : `${original}:${cloned.dataGeneration}`
   } catch (error) {
     await rm(destination, { force: true })
     throw error
@@ -272,11 +279,60 @@ async function isSqliteFile(path: string): Promise<boolean> {
   finally { await file.close() }
 }
 
+async function recoveryFileRevision(path: string): Promise<string | undefined> {
+  const attributes = await lstat(path, { bigint: true })
+  if (!attributes.isFile()) invalid('The original recovery member is not a regular file.')
+  const original = stamp(attributes)
+  if (process.platform !== 'darwin') return original
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const generation = nativeDataGeneration(file)
+    if (stamp(await file.stat({ bigint: true })) !== original) return undefined
+    return generation === undefined ? undefined : `${original}:${generation}`
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE') throw error
+  } finally { await file.close() }
+}
+
+/** Capture the original file through its owner, reusing confirmed regular-file versions only. */
+export async function captureRecoveryFile(member: RecoveryCaptureIdentity, file: string, format: 'file' | 'sqlite' | 'detect',
+  reuse?: RecoveryFileReuse): Promise<RecoveryCaptureMember> {
+  if (reuse && format !== 'sqlite') {
+    const revision = await recoveryFileRevision(member.target)
+    const retained = revision === undefined ? undefined : await reuse(member, revision)
+    if (retained && revision !== undefined) {
+      if (await recoveryFileRevision(member.target) !== revision)
+        throw new AgentMuxError('This original source changed during capture. Retry its exact owner.', 'RECOVERY_SOURCE_CHANGED')
+      return { ...member, ...retained, revision, capturedAt: Date.now() }
+    }
+  }
+  if (format === 'sqlite' || format === 'detect' && await isSqliteFile(member.target)) {
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    await snapshotRecoverySqlite(member.target, file)
+    return { ...member, file, capturedAt: Date.now() }
+  }
+  const revision = await snapshotRecoveryFile(member.target, file)
+  return { ...member, file, revision, capturedAt: Date.now() }
+}
+
+/** A regular export owns staged files. The local backup owner can also reuse its confirmed objects. */
+export function recoverySourceCapture(capture: (output: string, reuseFile?: RecoveryFileReuse) => Promise<RecoverySourceCapture<RecoveryCaptureMember>>):
+  Pick<RecoverySource, 'capture' | 'captureIncremental'> {
+  return { captureIncremental: capture, async capture(output) {
+    const cut = await capture(output)
+    const members = cut.members.map(member => {
+      if (!('file' in member)) invalid('An original source export did not stage its member.')
+      return member
+    })
+    return { ...cut, members }
+  } }
+}
+
 /** An original namespace owner may contribute its own files without interpreting their business fields. */
 export function recoveryDirectorySource(id: string, directory: string, options: { exclude?: (path: string) => boolean; watchPaths?: readonly string[]; recursive?: boolean; restoreInertFiles?: boolean } = {}): RecoverySource {
   return { id, ownedPaths: [directory],
-    async capture(output) {
-      const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = []
+    ...recoverySourceCapture(async (output, reuseFile) => {
+      const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
       const visit = async (path: string): Promise<void> => {
         if (options.exclude?.(path)) return
         let attributes
@@ -290,16 +346,14 @@ export function recoveryDirectorySource(id: string, directory: string, options: 
           try {
             const sidecar = path.match(/^(.*)-(?:wal|shm|journal)$/u)
             if (sidecar && await isSqliteFile(sidecar[1]!).catch(() => false)) return
-            const sqlite = await isSqliteFile(path)
-            const revision = sqlite ? (await snapshotRecoverySqlite(path, file), undefined) : await snapshotRecoveryFile(path, file)
-            members.push({ id: memberId, file, target: path, kind: 'file', capturedAt: Date.now(), ...(revision ? { revision } : {}) })
+            members.push(await captureRecoveryFile({ id: memberId, target: path, kind: 'file' }, file, 'detect', reuseFile))
           }
           catch (error) { gaps.push({ sourceId: id, memberId, code: issueCode(error) }) }
         } else gaps.push({ sourceId: id, memberId: relative(directory, path), code: 'RECOVERY_NON_FILE_UNSUPPORTED' })
       }
       try { await visit(directory) } catch (error) { gaps.push({ sourceId: id, code: issueCode(error) }) }
       return { revision: recoveryDigest(JSON.stringify(members.map(value => [value.id, value.capturedAt]))), members, gaps }
-    },
+    }),
     ...(options.restoreInertFiles ? { async restoreMissing(member: RecoveryRestoreMember) {
       if (!isAbsolute(member.target) || relative(directory, member.target).startsWith('..') || options.exclude?.(member.target)) invalid('The recovery target is outside its original owner.')
       // A validated retained manifest is the original enrollment. No arbitrary RPC path enters here.
@@ -376,8 +430,7 @@ export class AgentMuxStorageRecovery {
   private disposed = false
   private readonly dirtySources = new Set<string>()
   private activeAllSources = false
-  private readonly objectChecks = new Map<string, { stamp: string; bytes: number }>()
-  private readonly memberChecks = new Map<string, { revision: string; target: string; sha256: string; bytes: number }>()
+  private readonly objectChecks = new Map<string, RecoveryObjectCheck>()
   constructor(readonly directory: string, readonly namespace: string, sources: readonly RecoverySource[], private readonly defaultRetention = defaultOrdinaryGenerations,
     readonly inputCuts?: RecoveryInputCuts) {
     if (!isAbsolute(directory) || !namespace || !isOrdinaryGenerationCount(defaultRetention)) invalid('Recovery requires its original namespace and a positive ordinary generation count.')
@@ -617,13 +670,17 @@ export class AgentMuxStorageRecovery {
   }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
-  private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false): Promise<void> {
+  private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false): Promise<RecoveryObjectCheck> {
     const path = this.blobPath(member.sha256), before = await lstat(path, { bigint: true }), checked = this.objectChecks.get(member.sha256)
     if (!before.isFile() || (before.mode & 0o077n) !== 0n) invalid('A recovery object is not a protected regular file.')
-    if (!force && checked?.stamp === stamp(before) && checked.bytes === member.bytes) return
+    const observed = stamp(before), unchanged = checked?.stamp === observed && checked.bytes === member.bytes
+    if (!force && unchanged) return checked
     const actual = await hashRecoveryFile(path), after = await lstat(path, { bigint: true })
-    if (stamp(before) !== stamp(after) || actual.sha256 !== member.sha256 || actual.bytes !== member.bytes) invalid('A retained recovery member is corrupt or incomplete.')
-    this.objectChecks.set(member.sha256, { stamp: stamp(after), bytes: actual.bytes })
+    if (observed !== stamp(after) || actual.sha256 !== member.sha256 || actual.bytes !== member.bytes) invalid('A retained recovery member is corrupt or incomplete.')
+    if (unchanged) return checked
+    const verified = { stamp: observed, bytes: actual.bytes }
+    this.objectChecks.set(member.sha256, verified)
+    return verified
   }
   private async captureGeneration(selected?: ReadonlySet<string>): Promise<RecoveryGeneration> {
     await this.requireCaptureSpace()
@@ -632,21 +689,30 @@ export class AgentMuxStorageRecovery {
     const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(), sources: [], gaps: [] }
     for (const [sourceId, code] of this.failedSubscriptions) manifest.gaps.push({ sourceId, code })
     const targets = new Set<string>()
+    const acknowledged = new Map<string, RecoveryObjectCheck>()
+    const objectDirectory = join(this.directory, 'objects')
     try {
       let previous: RecoveryManifest | undefined
-      if (selected && this.latest) {
-        try { previous = (await this.readManifest(this.latest.generationId)).manifest }
+      if (this.latest) {
+        try {
+          const retained = await this.readManifest(this.latest.generationId, false, new Set())
+          if (retained.hash !== this.latest.manifestHash) invalid('The original recovery manifest changed after publication.')
+          previous = retained.manifest
+        }
         catch (error) { this.maintenanceIssue = issueCode(error) /* The current live owners can still produce a new cut. */ }
       }
       for (const source of this.sources.values()) {
         const retainedSource = previous?.sources.find(value => value.id === source.id)
         if (selected && !selected.has(source.id) && previous && (retainedSource || this.sourceRetries.has(source.id))) {
-          if (retainedSource) {
-            manifest.sources.push(retainedSource)
-            for (const member of retainedSource.members) targets.add(member.target)
-          }
-          manifest.gaps.push(...previous.gaps.filter(gap => gap.sourceId === source.id))
-          continue
+          try {
+            if (retainedSource) {
+              for (const member of retainedSource.members) await this.verifyObject(member)
+              manifest.sources.push(retainedSource)
+              for (const member of retainedSource.members) targets.add(member.target)
+            }
+            manifest.gaps.push(...previous.gaps.filter(gap => gap.sourceId === source.id))
+            continue
+          } catch (error) { this.maintenanceIssue = issueCode(error) }
         }
         const sourceOutput = join(output, recoveryDigest(source.id))
         try {
@@ -654,21 +720,41 @@ export class AgentMuxStorageRecovery {
           await mkdir(sourceOutput, { mode: 0o700 })
           let revision: string
           const members: RecoveryMember[] = []
+          const priorMembers = new Map(retainedSource?.members.map(member => [member.id, member]))
+          const priorVersion = (member: RecoveryCaptureIdentity, revision: string | undefined) => {
+            const prior = priorMembers.get(member.id)
+            return revision && prior?.revision === revision && prior.target === member.target && prior.kind === member.kind ? prior : undefined
+          }
           try {
-            const capture = await source.capture(sourceOutput)
+            const capture = priorMembers.size && source.captureIncremental ? await source.captureIncremental(sourceOutput, async (member, revision) => {
+              const prior = priorVersion(member, revision)
+              if (!prior) return
+              try {
+                await this.verifyObject(prior)
+                return { sha256: prior.sha256, bytes: prior.bytes }
+              } catch (error) { if (!absent(error)) throw error }
+            }) : await source.capture(sourceOutput)
             revision = capture.revision
             manifest.gaps.push(...capture.gaps)
             for (const member of capture.members) {
-              if (!isAbsolute(member.target) || relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
+              if (!isAbsolute(member.target)) invalid('A recovery source target is not absolute.')
               if (targets.has(member.target)) { manifest.gaps.push({ sourceId: source.id, memberId: member.id, code: 'RECOVERY_OWNER_OVERLAP' }); continue }
               targets.add(member.target)
-              const cached = this.memberChecks.get(JSON.stringify([source.id, member.id]))
-              const reused = !!member.revision && cached?.revision === member.revision && cached.target === member.target
-              const hashed = reused ? { sha256: cached.sha256, bytes: cached.bytes } : await hashRecoveryFile(member.file)
+              const prior = priorVersion(member, member.revision)
+              if (!('file' in member)) {
+                if (prior?.sha256 !== member.sha256 || prior.bytes !== member.bytes) invalid('A source did not capture or reuse its original member.')
+                members.push(member)
+                continue
+              }
+              if (relative(sourceOutput, member.file).startsWith('..') || !isAbsolute(member.file)) invalid('A source export escaped its private snapshot.')
+              const hashed = await hashRecoveryFile(member.file)
               const blob = this.blobPath(hashed.sha256)
-              await mkdir(dirname(blob), { recursive: true, mode: 0o700 })
-              // A cached digest still applies when another owner collected the old object.
-              try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+              try { await lstat(blob) }
+              catch (error) {
+                if (!absent(error)) throw error
+                await mkdir(objectDirectory, { recursive: true, mode: 0o700 })
+                try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+              }
               const { file: _file, ...retained } = member
               members.push({ ...retained, ...hashed })
             }
@@ -677,12 +763,18 @@ export class AgentMuxStorageRecovery {
             // opening the next source, and verify objects after the link count changes.
             await this.releaseCaptureStage(sourceOutput)
           }
+          const sourceObjects = new Map<string, RecoveryObjectCheck>()
           for (const member of members) {
-            await this.verifyObject(member)
-            await syncFile(this.blobPath(member.sha256))
-            if (member.revision) this.memberChecks.set(JSON.stringify([source.id, member.id]), {
-              revision: member.revision, target: member.target, sha256: member.sha256, bytes: member.bytes
-            })
+            const checked = await this.verifyObject(member)
+            // Valid bytes alone cannot prove that this object version was durably published.
+            if (checked.published || acknowledged.get(member.sha256) === checked || sourceObjects.get(member.sha256) === checked) continue
+            await syncPath(this.blobPath(member.sha256))
+            if (await this.verifyObject(member) !== checked) invalid('A recovery object changed during publication.')
+            sourceObjects.set(member.sha256, checked)
+          }
+          if (sourceObjects.size) {
+            await syncPath(objectDirectory)
+            for (const [digest, checked] of sourceObjects) acknowledged.set(digest, checked)
           }
           manifest.sources.push({ id: source.id, revision, capturedAt: Date.now(), members })
         } catch (error) { manifest.gaps.push({ sourceId: source.id, code: issueCode(error) }) }
@@ -692,6 +784,7 @@ export class AgentMuxStorageRecovery {
       await confirmDirectoryAncestry(this.directory)
       await durableWriteFile(this.manifestPath(generationId), JSON.stringify(manifest) + '\n', { mode: 0o600, requireDirectorySync: true })
       const verified = await this.describe(generationId)
+      for (const [digest, checked] of acknowledged) if (this.objectChecks.get(digest) === checked) checked.published = true
       this.maintenanceIssue = null
       await this.prune(generationId).catch(error => { this.maintenanceIssue = issueCode(error) })
       return verified

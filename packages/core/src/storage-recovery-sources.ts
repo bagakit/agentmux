@@ -8,7 +8,7 @@ import { canonicalSessionFile } from './agent-session-database.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import type { RecoveryInputSelector, RecoveryRestoreMember } from './storage-recovery.js'
-import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, recoveryDirectorySource, recoveryDigest, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js'
+import { snapshotRecoveryFile, snapshotRecoverySqlite, hashRecoveryFile, recoveryDirectorySource, recoveryDigest, recoverySourceCapture, type RecoveryCaptureMember, type RecoveryGap, type RecoverySource, type RecoverySourceMember } from './storage-recovery.js'
 
 /** Exact file contribution from its composing owner, without a second business parser. */
 export function recoveryFileSource(id: string, path: string, format: 'file' | 'sqlite' = 'file'): RecoverySource {
@@ -168,22 +168,24 @@ export function coreJournalRecoverySource(id: string, paths: readonly string[]):
   const directorySources = paths.map((path, index) => recoveryDirectorySource(id + ':' + index, path))
   return { id, ownedPaths: paths,
     subscribe(changed, unavailable) { const stops = directorySources.map(source => source.subscribe?.(changed, gap => unavailable?.({ ...gap, sourceId: id }))); return () => { for (const stop of stops) stop?.() } },
-    async capture(directory) {
-      const members: RecoverySourceMember[] = [], gaps: RecoveryGap[] = []
+    ...recoverySourceCapture(async (directory, reuseFile) => {
+      const members: RecoveryCaptureMember[] = [], gaps: RecoveryGap[] = []
       for (let index = 0; index < directorySources.length; index++) {
-        const source = directorySources[index]!, output = join(directory, String(index)); await mkdir(output, { mode: 0o700 })
+        const source = directorySources[index]!, output = join(directory, String(index)), prefix = `${index}/`
         // Missing optional owner namespaces are explicit not-created coverage,
         // rather than empty snapshots masquerading as retained originals.
         try { await lstat(paths[index]!) } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') { gaps.push({ sourceId: id, memberId: String(index), code: 'RECOVERY_OWNER_NOT_CREATED' }); continue }
           throw error
         }
-        const capture = await source.capture(output)
-        for (const member of capture.members) members.push({ ...member, id: `${index}/${member.id}` })
+        const capture = reuseFile && source.captureIncremental
+          ? await source.captureIncremental(output, (member, revision) => reuseFile({ ...member, id: prefix + member.id }, revision))
+          : await source.capture(output)
+        for (const member of capture.members) members.push({ ...member, id: prefix + member.id })
         gaps.push(...capture.gaps.map(gap => ({ ...gap, sourceId: id })))
       }
       return { revision: recoveryDigest(JSON.stringify(members.map(member => [member.id, member.capturedAt]))), members, gaps }
-    }
+    })
   }
 }
 

@@ -27,7 +27,7 @@
     "native-owner-restart": "packages/core/test/ctxmux-activation-public.integration.test.ts",
     "reconnect-observation": "packages/core/test/client-connection-lost.test.ts",
     "source-member-identity": "packages/core/test/space-sessions.test.ts",
-    "backup-integrity-isolation": "packages/core/test/storage-recovery-capture.test.ts",
+    "backup-integrity-and-incremental-cost": "packages/core/test/storage-recovery-capture.test.ts",
     "amux-catalog": "packages/core/test/amux-protocol-catalog.test.ts",
     "permission-owner": "packages/core/test/permission-hook-core.test.ts",
     "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts"
@@ -48,7 +48,7 @@
       "reconnect-observation",
       "source-member-identity",
       "local-input-reader-isolation",
-      "backup-integrity-isolation",
+      "backup-integrity-and-incremental-cost",
       "pending-interaction-metadata"
     ],
     "fluency": [
@@ -61,7 +61,7 @@
       "cold-startup-same-native-turn",
       "cold-startup-predecessor-recheck",
       "native-receipt-lifetime",
-      "backup-integrity-isolation",
+      "backup-integrity-and-incremental-cost",
       "permission-owner"
     ],
     "disk": [
@@ -71,7 +71,7 @@
       "mesh-domain-adoption-and-recovery",
       "cold-startup-predecessor-recheck",
       "native-owner-restart",
-      "backup-integrity-isolation",
+      "backup-integrity-and-incremental-cost",
       "pending-interaction-metadata"
     ],
     "memory": [
@@ -81,5 +81,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "49cab00b369045d280b09411adae92e956994eb5a68a7dc8c4700c4d0291b644"
+  "revision": "84c65aeacc94051503999adfeb9fa591ed449c89f8ebd7e5dfcd0a10e0d04aa6"
 }
