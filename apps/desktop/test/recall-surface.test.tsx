@@ -425,7 +425,19 @@ async function archiveCurrentNotebookPage() {
 
 
 
-async function requestDeleteNotebook() { await dom.click('[aria-label="Delete notebook"]'); await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')).not.toBeNull()) }
+async function openNotebookActions() {
+  const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Notebook actions"]')!
+  expect(trigger).not.toBeNull()
+  await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+  await vi.waitFor(() => expect(document.querySelector('.recall-notebook-actions-menu')).not.toBeNull())
+  return document.querySelector<HTMLElement>('.recall-notebook-actions-menu')!
+}
+async function requestDeleteNotebook() {
+  expect(document.querySelector('[aria-label="Delete notebook"]')).toBeNull()
+  const menu = await openNotebookActions()
+  await act(async () => menu.querySelector<HTMLElement>('[aria-label="Delete notebook"]')!.click())
+  await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')).not.toBeNull())
+}
 async function confirmDeleteNotebook() { await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog [data-confirm-label]')!.click()) }
 
 it('defaults only first Recall entry and keeps the current Notebook tree through product switching', async () => {
@@ -493,12 +505,59 @@ it('keeps the collapsed rail for navigation and distinguishes capture from writi
   expect(collapsed.querySelector('[aria-label="Show notebook directory"]')).not.toBeNull()
   expect(collapsed.querySelector('[aria-label="Save notebook to Topic"], [aria-label="New page"]')).toBeNull()
   await dom.click('[aria-label="Show Recall items"]')
-  const capture = dom.container.querySelector('[aria-label="Recall items"]:not([hidden]) [aria-label="Save notebook to Topic"]')
+  const actions = await openNotebookActions()
+  expect(actions.querySelector('[aria-label="Delete notebook"]')).toBeNull()
+  const capture = actions.querySelector<HTMLElement>('[aria-label="Save notebook to Topic"]')
   expect(capture?.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.collect-sources')
   const create = dom.container.querySelectorAll('.global-recall-surface :is(.notebook-create-page, .survey-notebook-new-page)')
   expect(create).toHaveLength(1)
   expect(create[0]?.textContent).toBe('Write first page')
   expect(create[0]?.querySelector('[data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.create-note')
+  await act(async () => capture!.click())
+  expect(document.querySelector('.topic-dialog')?.textContent).toContain('随手记')
+  healthy()
+})
+
+it('keeps notebook management out of the page row and dismisses it without changing the selected book', async () => {
+  await renderApp(); await enterSurvey(); await createNotebook('Current research')
+  const id = useAppStore.getState().recallNotebookId
+  const original = await api.notebooks.read()
+  const selector = dom.container.querySelector<HTMLButtonElement>('[aria-label="Switch notebook"]')!
+  const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Notebook actions"]')!
+  expect(selector.title).toBe('Current research')
+  expect(document.querySelector('[aria-label="Delete notebook"]')).toBeNull()
+  const menu = await openNotebookActions()
+  expect(menu.getAttribute('aria-label')).toBe('Actions for Current research')
+  expect([...menu.querySelectorAll('[role="menuitem"]')].map(item => item.getAttribute('aria-label'))).toEqual(['Save notebook to Topic', 'Delete notebook'])
+  await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+  expect(document.querySelector('.confirmation-dialog')).toBeNull()
+  expect(useAppStore.getState().recallNotebookId).toBe(id)
+  await openNotebookActions()
+  await act(async () => useAppStore.getState().setRecallSidebarCollapsed(true))
+  expect(document.querySelector('.recall-notebook-actions-menu')).toBeNull()
+  expect(await api.notebooks.read()).toEqual(original)
+  healthy()
+})
+
+it('does not switch notebooks when a resize puts the selector under the dismissed actions pointer', async () => {
+  await renderApp(); await enterSurvey(); await createNotebook('Reading')
+  const id = useAppStore.getState().recallNotebookId
+  const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Notebook actions"]')!
+  const selector = dom.container.querySelector<HTMLButtonElement>('[aria-label="Switch notebook"]')!
+  const point = { pointerType: 'mouse', bubbles: true, cancelable: true, clientX: 198, clientY: 56 }
+  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerdown', { ...point, buttons: 1, button: 0 })))
+  const menu = document.querySelector<HTMLElement>('.recall-notebook-actions-menu')!
+  expect(menu).not.toBeNull()
+  await act(async () => menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await vi.waitFor(() => expect(document.activeElement === trigger).toBe(true))
+  // Chromium dispatches a boundary crossing without a pointermove when the trigger expands.
+  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerout', { ...point, relatedTarget: selector })))
+  expect(document.querySelector('[aria-label="Choose notebook"]')).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  await act(async () => trigger.dispatchEvent(new PointerEvent('pointerout', { ...point, clientX: 150, relatedTarget: selector })))
+  expect(document.querySelector('[aria-label="Choose notebook"]')).not.toBeNull()
+  expect(useAppStore.getState().recallNotebookId).toBe(id)
   healthy()
 })
 
@@ -902,8 +961,26 @@ it('reconciles the same Notebook deletion after a lost reply without removing la
   expect(first.change).toEqual({ kind: 'delete', notebookId: id })
   await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
   expect(dom.container.querySelector('.notebook-change-issue')?.textContent).toContain('Disposable book')
+  await switchNotebook('随手记')
+  const defaultMenu = await openNotebookActions()
+  expect(defaultMenu.getAttribute('aria-label')).toBe('Actions for 随手记')
+  expect(defaultMenu.querySelector('[aria-label="Delete notebook"]')).toBeNull()
+  const check = defaultMenu.querySelector<HTMLElement>('[aria-label="Check deletion of Disposable book"]')
+  expect(check).not.toBeNull()
+  await act(async () => check!.click())
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Disposable book')
+  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
+  expect(vi.mocked(api.notebooks.apply).mock.calls.at(-1)![0]).toEqual(first)
   const { changeNotebook } = await import('../src/renderer/src/lib/notebook-library')
   await act(async () => { await changeNotebook({ kind: 'create', notebookId: 'later-book', name: 'Later choice' }, 'later-book-create'); useAppStore.getState().setRecallNotebook('later-book') })
+  const actions = await openNotebookActions()
+  expect(actions.getAttribute('aria-label')).toBe('Actions for Later choice')
+  expect(actions.querySelector('[aria-label="Delete notebook"]')).toBeNull()
+  const retained = actions.querySelector<HTMLElement>('[aria-label="Check deletion of Disposable book"]')!
+  expect(retained.textContent).toContain('Disposable book')
+  await act(async () => retained.click())
+  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Disposable book')
+  await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click())
   await dom.click('[aria-label="Hide Recall items"]')
   await dom.click('[aria-label="Check notebook deletion"]')
   expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Disposable book')

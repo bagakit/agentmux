@@ -143,12 +143,12 @@ it('searches bounded batches of actual Files input, skips unconfirmed sources, a
   const body = (item: NotebookPage, text: string, anchor: string) => writeFile(join(root, item.resource.path),
     serializeNoteDocument({ ...newNoteDocument(text, item.noteId, anchor, item.title), ...(item.journalDay ? { journalDay: item.journalDay } : {}) }))
 
-  const pages = Array.from({ length: 13 }, (_, index) => saved('page-' + index, 'Trip report ' + index))
+  const pages = Array.from({ length: 13 }, (_, index) => saved('page-' + index, index === 1 || index === 12 ? 'Field review' : 'Trip report ' + index))
   const daily = saved('daily-note', 'Daily · 2025-03-07', { notebookId: dailyBook.notebookId, journalDay: '2025-03-07' })
   const card = serializeNoteDocument({ ...newNoteDocument('Journal introduction', daily.noteId, 'journal-intro', daily.title), journalDay: daily.journalDay! }) +
     '\n:::card{#original-card}\n\nNight reading mode\n\n:::\n'
   await writeFile(join(root, daily.resource.path), card)
-  await Promise.all(pages.slice(1).map((note, index) => body(note, index === 11 ? 'Night reading mode feedback' : 'Other observations', 'saved-block')))
+  await Promise.all(pages.slice(1).map((note, index) => body(note, index === 11 || index === 0 ? 'Night reading mode feedback' : 'Other observations', 'saved-block')))
   const zoneId = originalCatalog.zones.find(zone => zone.workspaceId === notes.id)!.zoneId
   const { path, ...expectedResource } = pages[1]!.resource
   const probe = await original.read({ zoneId, path, expectedResource, maxBytes: 128 * 1024 })
@@ -176,9 +176,16 @@ it('searches bounded batches of actual Files input, skips unconfirmed sources, a
     expect(projections).toHaveBeenCalledTimes(1)
     expect(read.mock.calls.map(([, path]) => path)).toEqual(pages.slice(0, 12).map(page => page.resource.path))
     expect(read.mock.calls.reduce((total, [, , budget]) => total + (budget?.maxFileBytes ?? Infinity), 0)).toBe(12 * 128 * 1024)
+    expect(dom.container.querySelector('.recall-find-saved-list')?.textContent).toContain('Night reading mode feedback')
     await action('Search more pages')
-    await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('.recall-find-saved-list')?.textContent).toContain('Night reading mode feedback') }, { timeout: 30000 })
+    await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelectorAll('.recall-find-saved-result')).toHaveLength(2) }, { timeout: 30000 })
     expect(read.mock.calls.at(-1)?.[1]).toBe(pages[12]!.resource.path)
+    expect([...dom.container.querySelectorAll('.recall-find-saved-result .recall-find-path')].map(item => item.textContent))
+      .toEqual(['page-1.recall.md', 'page-12.recall.md'])
+    await key('ArrowUp')
+    expect(dom.container.querySelector('.recall-find-scope-description[role="status"]')?.textContent).toBe('Field review · page-12.recall.md')
+    await key('Enter', { keyCode: 13 })
+    expect(open).toHaveBeenLastCalledWith(pages[12], 'saved-block')
     await action('Search Daily in Journal notebook')
     await vi.waitFor(async () => {
       await act(async () => {})

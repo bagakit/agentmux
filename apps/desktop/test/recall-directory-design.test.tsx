@@ -91,6 +91,29 @@ it('uses the shortest distinguishable paths in both Notebook views and opens the
   expect(read).not.toHaveBeenCalled()
 })
 
+it('distinguishes sidebar names even when only the main directory shows their different metadata', async () => {
+  const open = vi.fn(), createChild = vi.fn()
+  const readNote = vi.spyOn(api.notebooks, 'content'), readFile = vi.spyOn(api.files, 'readPublic')
+  const second = { ...interviews[1]!, sources: [{ sourceId: 'reference', title: 'Fieldwork', url: 'https://example.test', recordedAt: fixtureEpoch(4) }] }
+  const other = { ...duplicate('other'), notebookId: 'other-book', parentNoteId: null }
+  for (const query of ['', 'Interview']) {
+    await dom.render(<NotebookNavigation notebooks={[notebook]} pages={[parent, interviews[0]!, second, daily, other]}
+      selectedId={notebook.notebookId} selectedNoteId={second.noteId} onSelect={vi.fn()} onOpen={open}
+      onCreateChild={createChild} query={query} onQuery={vi.fn()} onCreate={vi.fn()} pending={false} actions={null}
+      archived={false} onArchivedChange={vi.fn()} />)
+    const names = [...dom.container.querySelectorAll('.survey-notebook-page small')].map(item => item.textContent)
+    expect(names).toEqual(['pointer/fieldwork/interview.recall.md', 'zoom/fieldwork/interview.recall.md'])
+    const selected = dom.container.querySelector<HTMLButtonElement>('[aria-current="page"]')!
+    expect(selected.title).toBe('Interview · zoom/fieldwork/interview.recall.md')
+    await dom.click('[aria-current="page"]')
+    expect(open).toHaveBeenLastCalledWith(second)
+    await dom.click('[aria-label="Add subpage to Interview · zoom/fieldwork/interview.recall.md"]')
+    expect(createChild).toHaveBeenLastCalledWith(second)
+  }
+  expect(readFile).not.toHaveBeenCalled()
+  expect(readNote).not.toHaveBeenCalled()
+})
+
 it('keeps file review on demand and signals an unresolved check when details are closed', async () => {
   const graph = vi.spyOn(api.notebooks, 'graph').mockRejectedValue(new Error('Original file locations could not be confirmed'))
   await dom.render(<RecallLocationReview />)
