@@ -63,6 +63,8 @@ import { mobileInteractionLabels } from '../presentation/interaction'
 import { readMobileConversationSession } from './mobile-conversation-session'
 import type { MobileConversationStatus } from './MobileConversationStatus'
 import { MobileComposerSource, mobileSessionComposerSource, useMobileMoteComposer } from './mote-composer'
+import { getDeviceWorkface } from '../recovery/device-workface'
+import { mobilePostureIntentKey, mobilePostureSelectionKey } from '../recovery/posture-intents'
 
 const inShellSlot = (target: HTMLElement | null | undefined, node: ReactNode) =>
   target === undefined ? node : target && node ? createPortal(node, target) : null
@@ -91,8 +93,7 @@ function retainFocusedMessageActions(reading: HTMLElement, target: EventTarget) 
 }
 
 export type { MobileConnection } from './use-hosted-conversation'
-// Closing a reader leaves the same live connection and its original receipts available.
-const postureAttemptsByConnection = new WeakMap<MobileConversationClient, Map<string, { operationId: string; pending: boolean }>>()
+const postureInFlight = new WeakMap<MobileConversationClient, Set<string>>()
 
 export type MobileConversationSurfaceProps = Pick<ConversationMessageProps,
   'openWorkspaceFile' | 'readPastedImage' | 'openHttpLink'> & {
@@ -348,38 +349,51 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
         showResult('对话已变化，没有切换模式。')
         return
       }
-      const key = JSON.stringify([agentSessionId, originalSession.run.runId, providerId, choice])
-      let attempts = postureAttemptsByConnection.get(client)
-      if (!attempts) { attempts = new Map(); postureAttemptsByConnection.set(client, attempts) }
-      const prior = attempts.get(key)
-      const attempt = prior ?? { operationId: mintObjectId(), pending: false }
-      if (attempt.pending) return
+      const runtimeId = client.runtimeOwnerIdentity?.()?.runtimeId
+      if (!runtimeId) throw new Error('原 Host 身份尚未确认，重新连接后可核对原模式操作。')
+      const key = mobilePostureSelectionKey(runtimeId, 'local', agentSessionId, originalSession.run.runId, { providerId, ...choice })
+      let pending = postureInFlight.get(client)
+      if (!pending) { pending = new Set(); postureInFlight.set(client, pending) }
+      if (pending.has(key)) return
+      pending.add(key)
       version = ++postureFeedbackVersion.current
-      attempts.set(key, attempt); attempt.pending = true
+      const device = getDeviceWorkface()
+      let operationId: string | undefined, recordId: string | null = null, applying = false
       try {
-        let receipt: import('@agentmux/core').PostureReceipt | null
-        if (prior) {
-          const original = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, operationId: attempt.operationId })
-          receipt = original.kind === 'operation' ? original.operation : null
-        } else {
+        const { record } = device.snapshot()
+        recordId = record.recordId ?? null
+        let intent = record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)
+        if (!intent) {
           const declaration = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: { ...originalSession.run } })
           if (declaration.kind !== 'declaration') throw new Error('The original Provider declares no addressable posture control.')
-          receipt = await mobileCapability(client, 'setAgentPosture')({
+          const request = {
             target: { hostId: 'local', runtimeId: declaration.target.runtimeId, agentSessionId, expectedRun: originalSession.run, providerId },
-            operationId: attempt.operationId, ...choice
-          })
+            operationId: mintObjectId(), ...choice
+          }
+          const retained = await device.retainPostureIntent({ runtimeId, request }, recordId)
+          intent = retained.intent
+          recordId = retained.recordId
+          applying = intent.request.operationId === request.operationId
+        }
+        operationId = intent.request.operationId
+        if (client.runtimeOwnerIdentity?.()?.runtimeId !== runtimeId) throw new Error('原 Host 连接已变化，请在原工作面查询这条操作。')
+        let receipt: import('@agentmux/core').PostureReceipt | null
+        if (applying) receipt = await mobileCapability(client, 'setAgentPosture')(intent.request)
+        else {
+          const original = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, operationId })
+          receipt = original.kind === 'operation' ? original.operation : null
         }
         if (!receipt) throw new Error('原模式切换回执未确认。再次选择同一模式可查询。')
-        if (!postureReceiptMatches(receipt, attempt.operationId, agentSessionId, originalSession.run.runId, { providerId, ...choice })) {
+        if (receipt.target.runtimeId !== intent.request.target.runtimeId || !postureReceiptMatches(receipt, operationId, agentSessionId, originalSession.run.runId, { providerId, ...choice })) {
           throw new Error('返回了另一项操作的回执。请查询原回执。')
         }
-        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') attempts.delete(key)
+        if (receipt.phase === 'settled' && receipt.diskDurability === 'confirmed' && receipt.outcome !== 'unknown') await device.forgetPostureIntent(operationId, recordId)
         if (receipt.outcome !== 'applied' || receipt.diskDurability !== 'confirmed') {
           throw new Error(`原模式操作 ${receipt.outcome}，回执存储 ${receipt.diskDurability}。${receipt.issue ?? ''}`)
         }
       } catch (error) {
-        if (!prior && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
-          attempts.delete(key)
+        if (applying && operationId && error instanceof Error && 'code' in error && error.code === 'STALE_POSTURE_CONTROL') {
+          await device.forgetPostureIntent(operationId, recordId)
           const latest = await mobileCapability(client, 'inspectAgentPosture')({ hostId: 'local', agentSessionId, expectedRun: originalSession.run }).catch(() => null)
           const target = current.current
           if (latest?.kind === 'declaration' && latest.target.agentSessionId === agentSessionId && latest.target.providerId === providerId &&
@@ -390,8 +404,9 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           }
           throw new Error('原 Provider 的权限选项已变化，当前选项未能读取。再次选择可重新核对。')
         }
-        throw new Error(`原操作 ${attempt.operationId} · ${errorMessage(error)}`)
-      } finally { attempt.pending = false }
+        if (operationId) throw new Error(`原操作 ${operationId} · ${errorMessage(error)}`)
+        throw error
+      } finally { pending.delete(key) }
       showResult(null)
     } catch (error) {
       showResult(`模式切换未完成：${errorMessage(error)}`)

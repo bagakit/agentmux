@@ -25,6 +25,7 @@ import { knowledgeDraftIdentity, mobileKnowledgeDraftKey, parseMobileKnowledgeDr
 import { moteFileDraftKey, parseMoteFileDraft, parseMoteFileDrafts, parseMoteFileDraftConflicts,
   MoteFileDraftInvalidError, MoteFileDraftCapacityError, type MoteFileDraft, type MoteFileDraftCommit } from './mote-file-drafts'
 import { organizationDraftScopeKey, parseTopicOrganizationDraft, parseTopicOrganizationDrafts, type MobileTopicOrganizationDraft } from './topic-organization-drafts'
+import { mobilePostureIntentKey, parseMobilePostureIntent, type MobilePostureIntent } from './posture-intents'
 
 export { DEVICE_WORKFACE_KEY } from './device-storage-lock'
 export type MobilePanel = 'conversation' | 'sessions' | 'terminal'
@@ -76,7 +77,7 @@ function sameGoalOperation(a: MobileGoalOperation, b: MobileGoalOperation): bool
 export type DeviceWorkface = Navigation & { version: 1;
   agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: { origin: string; hostId: string } | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
   moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
-  topicOrganizationDrafts?: MobileTopicOrganizationDraft[] }
+  topicOrganizationDrafts?: MobileTopicOrganizationDraft[]; postureIntents?: MobilePostureIntent[] }
 type StorageGetter = () => DeviceStorage
 const defaultStorage: StorageGetter = () => localStorage
 const MAX_BYTES = 2 * 1024 * 1024
@@ -266,7 +267,17 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   if (value && typeof value === 'object' && Object.hasOwn(value, 'moteQuickDraftConflicts')) keys.push('moteQuickDraftConflicts')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'agentResumes')) keys.push('agentResumes')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'agentCreates')) keys.push('agentCreates')
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'postureIntents')) keys.push('postureIntents')
   const v = record(value, keys)
+  if (v.postureIntents !== undefined) {
+    if (!Array.isArray(v.postureIntents)) throw invalid()
+    const selections = new Set<string>()
+    for (const raw of v.postureIntents) {
+      const key = mobilePostureIntentKey(parseMobilePostureIntent(raw))
+      if (selections.has(key)) throw invalid()
+      selections.add(key)
+    }
+  }
   if (v.agentCreates !== undefined) {
     if (!Array.isArray(v.agentCreates) || v.agentCreates.length > MAX_ENTRIES) throw invalid()
     const operations = new Set<string>()
@@ -758,6 +769,16 @@ export class DeviceWorkfaceStore {
     // Cancelling this one wait must not let later writes overtake an earlier write.
     this.tail = previous.then(() => work.catch(() => {}))
     return work
+  }
+  retainPostureIntent(intent: MobilePostureIntent, expectedRecordId: string | null) {
+    const captured = parseMobilePostureIntent(intent), key = mobilePostureIntentKey(captured)
+    const find = (record: DeviceWorkface) => record.postureIntents?.find(item => mobilePostureIntentKey(item) === key)
+    return this.update(record => find(record) ? record : { ...record, postureIntents: [...record.postureIntents ?? [], captured] }, expectedRecordId,
+      record => ({ intent: find(record)!, recordId: record.recordId ?? null }))
+  }
+  forgetPostureIntent(operationId: string, expectedRecordId: string | null): Promise<void> {
+    return this.update(record => ({ ...record,
+      postureIntents: record.postureIntents?.filter(item => item.request.operationId !== operationId) ?? [] }), expectedRecordId)
   }
   /** Preserve other tabs and refuse a replacement device record or changed original packet. */
   retainAgentResume(intent: MobileAgentResumeIntent, expectedRecordId: string | null): Promise<void> {
