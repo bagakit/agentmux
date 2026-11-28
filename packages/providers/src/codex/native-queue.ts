@@ -65,11 +65,11 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
     if (!sameFile(await fileObject(file.path), file)) throw unavailable()
   }
 
-  async function stores(files: NativeProcessFile[], observingOwner = false): Promise<{ queue: NativeProcessFile; state: FileObject }> {
+  async function stores(files: NativeProcessFile[], source: 'owner' | 'helper'): Promise<{ queue: NativeProcessFile; state: FileObject }> {
     const exact = (name: string) => {
       const candidates = files.filter(file => basename(file.path) === name && (file.access === 'w' || file.access === 'u'))
       const unique = [...new Map(candidates.map(file => [JSON.stringify(identity(file)), file])).values()]
-      if (unique.length === 0 && observingOwner) throw sourceUnconfirmed()
+      if (unique.length === 0 && source === 'owner') throw sourceUnconfirmed()
       if (unique.length !== 1) throw unavailable()
       return unique[0]!
     }
@@ -161,14 +161,15 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
     const owner = original.file.processId, ownerBirth = await nativeProcessBirth(owner, signal)
     const executable = await nativeProcessExecutable(owner, signal)
     await assertFile(executable)
-    const storage = await stores(await nativeProcessFiles(owner, signal, 'process'), true)
+    const ownerStores = async () => stores(await nativeProcessFiles(owner, signal, 'process'), 'owner')
+    const storage = await ownerStores()
     await assertFile(storage.queue); await assertFile(storage.state)
     const helper = await openQueueHelper(executable.path, dirname(storage.queue.path), context.workspacePath, signal)
     try {
       const helperBirth = await nativeProcessBirth(helper.processId, signal)
       const assertStorage = async (): Promise<void> => {
-        const sourceStores = await stores(await nativeProcessFiles(owner, signal, 'process'))
-        const helperStores = await stores(await nativeProcessFiles(helper.processId, signal, 'process'))
+        const sourceStores = await ownerStores()
+        const helperStores = await stores(await nativeProcessFiles(helper.processId, signal, 'process'), 'helper')
         if (!sameFile(sourceStores.queue, storage.queue) || !sameFile(sourceStores.state, storage.state) ||
             !sameFile(helperStores.queue, storage.queue) || !sameFile(helperStores.state, storage.state)) throw unavailable()
         await assertFile(storage.queue); await assertFile(storage.state)
@@ -178,7 +179,8 @@ export function createCodexDurableQueueInput<ControlFailure>({ AgentMuxError, na
         if (await nativeProcessBirth(processId, signal) !== rootBirth || await nativeProcessBirth(owner, signal) !== ownerBirth ||
             await nativeProcessBirth(helper.processId, signal) !== helperBirth) throw unavailable()
         const current = await locateAppServerNativeSession(context, codexMainNativeRecord, 'run-group', { id: original.id, path: original.file.path })
-        if (!current || current.id !== original.id || current.file.processId !== owner || !sameFile(current.file, original.file) || current.file.path !== original.file.path) throw unavailable()
+        if (!current) throw sourceUnconfirmed()
+        if (current.id !== original.id || current.file.processId !== owner || !sameFile(current.file, original.file) || current.file.path !== original.file.path) throw unavailable()
         await assertStorage(); await assertFile(executable)
         const read = await helper.request('thread/read', { threadId: original.id, includeTurns: false }), thread = read?.thread
         // The helper reads this saved object without loading a second writer. Null
