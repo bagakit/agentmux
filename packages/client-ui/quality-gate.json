@@ -8,19 +8,22 @@
     "reading-activation-cost": "packages/client-ui/test/conversation-progressive-content.test.tsx",
     "original-attachment-reader": "apps/desktop/test/conversation-send-receipts.test.tsx",
     "visible-conversation-latest": "apps/desktop/test/conversation-latest-auto.integration.test.tsx",
-    "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx"
+    "focus-task-and-resume-presentation": "apps/desktop/test/focus-recovery-classification.test.tsx",
+    "retained-reading-layout": "apps/desktop/test/conversation-read-failure-presentation.test.tsx"
   },
   "coverage": {
     "performance": [
       "detail-projection-cost",
       "reading-activation-cost",
-      "original-attachment-reader"
+      "original-attachment-reader",
+      "retained-reading-layout"
     ],
     "fluency": [
       "conversation-frames",
       "folded-message-markdown",
       "conversation-fluency-gate",
-      "visible-conversation-latest"
+      "visible-conversation-latest",
+      "retained-reading-layout"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -29,5 +32,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "09e8bb91164e55d9772ee44c2302de01c0d49f0a53a0a3c2db02442e8653d820"
+  "revision": "32464d5ba7cdee9cc434dc05c31895b98e5407943efb5f2685658bb4038aefc1"
 }
