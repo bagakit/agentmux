@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
-import original from '../../../../../vitest.config'
+import original from '../../../test/vitest.mote-context.config.mts'
 
 const root = resolve(import.meta.dirname, '../../../../..')
 export default defineConfig({
@@ -19,6 +19,8 @@ export default defineConfig({
       const before = code
       const mutation = process.env.AGENTMUX_CONVERSATION_ANNOTATION_MUTATION
       const changes: Record<string, { file: string; from: string; to: string }> = {
+        'alphabetical-recipients': { file: 'conversation-annotation-delivery.ts', from: '(ranks.get(left.id) ?? Infinity) - (ranks.get(right.id) ?? Infinity)', to: '0' },
+        'rebound-recipient': { file: 'ConversationAnnotationDelivery.tsx', from: "current?.kind !== 'agent' || workspaceAgentOrderKey(current) !== recipient.subject", to: "current?.kind !== 'agent'" },
         'auto-editor': { file: 'ConversationAnnotationNote.tsx', from: 'setOpened(false); setCopied(false);', to: 'setEdit({ key: crypto.randomUUID(), target, sessionId: sourceSessionId }); setOpened(true); setSelection(null); setCopied(false);' },
         'copy-note': { file: 'ConversationAnnotationNote.tsx', from: 'platform.copyText(original.target.quote,', to: "platform.copyText('wrong selection'," },
         'retarget-draft': { file: 'ConversationAnnotationNote.tsx', from: 'if (edit && note.trim() && !sameTarget(edit, next))', to: 'if (false && edit && note.trim() && !sameTarget(edit, next))' },

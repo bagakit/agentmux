@@ -107,10 +107,10 @@ function button(label: string) { const found = document.querySelector<HTMLButton
 async function click(node: HTMLElement) { await act(async () => node.click()); await flush() }
 async function openRecipients() {
   await act(async () => { const trigger = button('选择批注接收者'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
-  await flush(); expect(document.querySelector('[role="menuitemradio"]')).not.toBeNull()
+  await flush(); expect(document.querySelector('[role="option"]')).not.toBeNull()
 }
 async function chooseNew() {
-  await openRecipients(); const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(item => item.textContent?.includes('新建 Agent'))!
+  await openRecipients(); const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent?.includes('新建 Agent'))!
   await click(option)
   // Let the recipient menu return focus before opening the Executor list.
   await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
@@ -142,9 +142,54 @@ it('groups exact execution Project before Motes and Other, preserving current na
   expect(projected.workspace?.id).toBe('repo')
   expect(projected.recipients.map(item => [item.id, item.group])).toEqual([['source', 'project'], ['mote', 'mote'], ['other', 'other'], ['peer', 'project']])
   await mount(); expect(button('选择批注接收者').textContent).toContain('Current named Agent'); await openRecipients()
-  expect([...document.querySelectorAll('.conversation-annotation-delivery__group')].map(item => item.textContent)).toEqual(['本项目', 'Mote', '其他'])
-  expect([...document.querySelectorAll('[data-annotation-recipient]')].map(item => item.getAttribute('data-annotation-recipient'))).toEqual(['source', 'peer', 'mote', 'other'])
-  expect(document.querySelector('[data-annotation-recipient="peer"] [data-project-workspace-id]')).not.toBeNull()
+  expect([...document.querySelectorAll('.selection-field__group')].map(item => item.textContent)).toEqual(['本项目', 'Mote', '其他'])
+  expect([...document.querySelectorAll('[role="option"][data-value^="agent:"]')].map(item => item.getAttribute('data-value')?.slice(6))).toEqual(['source', 'peer', 'mote', 'other'])
+  expect(document.querySelector('[role="option"][data-value="agent:peer"] [data-project-workspace-id]')).not.toBeNull()
+})
+it('keeps the displayed Agent order through search and binds the chosen exact recipient', async () => {
+  const peers = Array.from({ length: 12 }, (_, index) => ({ ...source, id: 'peer-' + index,
+    control: { ...source.control, agentSessionId: 'peer-' + index } }))
+  useAppStore.setState({ sessions: [source, ...peers], agentNames: Object.fromEntries(peers.map(p => [p.id, 'Team ' + p.id])) })
+  const list = document.createElement('section')
+  list.dataset.agentListWorkspace = origin.workspaceId
+  for (const id of ['peer-9', 'peer-2', 'peer-4']) {
+    const row = document.createElement('div')
+    row.dataset.agentKey = JSON.stringify([source.control.hostId, id]); list.append(row)
+  }
+  container.before(list)
+  try {
+    await mount(); await openRecipients()
+    const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-value^="agent:"]')]
+    expect(options().slice(0, 4).map(item => item.dataset.value)).toEqual(['agent:source', 'agent:peer-9', 'agent:peer-2', 'agent:peer-4'])
+    await act(async () => {
+      list.append(list.firstElementChild!)
+      useAppStore.setState({ workspaceAgentOrder: { [origin.workspaceId]: [JSON.stringify([source.control.hostId, 'peer-4'])] } })
+    })
+    const search = document.querySelector<HTMLInputElement>('input[placeholder="查找接收者"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Team')
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(options()).toHaveLength(12)
+    expect(options().slice(0, 3).map(item => item.dataset.value)).toEqual(['agent:peer-9', 'agent:peer-2', 'agent:peer-4'])
+    await click(options()[0]!)
+    expect(button('选择批注接收者').dataset.value).toBe('agent:peer-9')
+  } finally { list.remove() }
+})
+it('prepares only the selected recipient while the chooser is closed', async () => {
+  let reads = 0
+  const peers = Array.from({ length: 600 }, (_, index) => ({ ...source, id: 'extra-' + index,
+    control: { ...source.control, agentSessionId: 'extra-' + index } }))
+  const names = new Proxy({ source: 'Original' }, { get(target, key, receiver) {
+    if (String(key).startsWith('extra-')) reads++
+    return Reflect.get(target, key, receiver)
+  } })
+  useAppStore.setState({ sessions: [source, ...peers], agentNames: names })
+  await mount()
+  expect(button('选择批注接收者').textContent).toContain('Original')
+  expect(reads).toBe(0)
+  await openRecipients()
+  expect(reads).toBeGreaterThanOrEqual(peers.length)
 })
 it('sends exactly to the default current Agent through real queue admission, without touching either draft', async () => {
   const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(holdInput)
@@ -199,8 +244,8 @@ it('sends a selected actual SessionPane passage through Note and Delivery into t
   expect(input).not.toBeNull()
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '  Review the exact selected passage\n  '); input.dispatchEvent(new Event('input', { bubbles: true })) }); await flush()
   await openRecipients()
-  expect([...document.querySelectorAll('.conversation-annotation-delivery__group')].map(item => item.textContent)).toEqual(['本项目'])
-  await click(document.querySelector<HTMLElement>('[data-annotation-recipient="source"]')!)
+  expect([...document.querySelectorAll('.selection-field__group')].map(item => item.textContent)).toEqual(['本项目'])
+  await click(document.querySelector<HTMLElement>('[role="option"][data-value="agent:source"]')!)
   expect(button('发送批注').disabled).toBe(false)
   await click(button('发送批注'))
   expect(useAppStore.getState().agentSteerQueues.source, document.querySelector('[role="alert"]')?.textContent ?? 'Actual queue admission').toHaveLength(1)
@@ -220,10 +265,31 @@ it('sends a selected actual SessionPane passage through Note and Delivery into t
 it('keeps an exact selected other receiver instead of sending to the current Agent', async () => {
   useAppStore.setState({ sessions: [{ ...source, control: { ...source.control, agentSessionId: 'original-source-session' } }, { ...source, id: 'peer', control: { ...source.control, agentSessionId: 'peer' } }] })
   vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(holdInput)
-  await mount(); await openRecipients(); await click(document.querySelector<HTMLElement>('[data-annotation-recipient="peer"]')!); await click(button('发送批注'))
+  await mount(); await openRecipients(); await click(document.querySelector<HTMLElement>('[role="option"][data-value="agent:peer"]')!); await click(button('发送批注'))
   expect(useAppStore.getState().agentSteerQueues.source).toBeUndefined()
   expect(parseConversationQuote(useAppStore.getState().agentSteerQueues.peer![0]!.text)).toEqual({ ...annotation, sourceSessionId: 'original-source-session' })
   expect(accepted).toHaveBeenCalledExactlyOnceWith('已加入发送队列')
+})
+it('retains the exact recipient when the opened row is rebound to another original Agent', async () => {
+  const peer = { ...source, id: 'peer', label: 'First peer', control: { ...source.control, agentSessionId: 'peer' } }
+  useAppStore.setState({ sessions: [source, peer] })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(holdInput)
+  await mount()
+  await openRecipients()
+  await act(async () => useAppStore.setState({ sessions: [source, { ...peer, hostId: 'other-host', label: 'Another peer',
+    control: { ...peer.control, hostId: 'other-host', agentSessionId: 'other-peer' } }] }))
+  await click(document.querySelector<HTMLElement>('[role="option"][data-value="agent:peer"]')!)
+  expect(button('选择批注接收者').textContent).toContain('First peer')
+  await click(button('发送批注'))
+  expect(error).toHaveBeenCalledWith(expect.stringContaining('原身份尚未确认'))
+  expect(accepted).not.toHaveBeenCalled()
+  expect(submit).not.toHaveBeenCalled()
+  expect(useAppStore.getState().agentSteerQueues).toEqual({})
+  await act(async () => useAppStore.setState({ sessions: [source, peer] }))
+  await click(button('发送批注'))
+  await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+  expect(submit.mock.calls[0]![0].agentSessionId).toBe('peer')
+  expect(parseConversationQuote(useAppStore.getState().agentSteerQueues.peer![0]!.text)).toEqual({ ...annotation, sourceSessionId: 'source' })
 })
 it('retains the annotation on real queue refusal, and keeps an empty note unsendable', async () => {
   useAppStore.setState({ agentSteerQueues: { source: Array.from({ length: MAX_AGENT_STEER_QUEUE_ENTRIES }, (_, i) => ({ operationId: `old-${i}`, text: `old ${i}`, status: 'queued' as const, runId: source.control.run.runId, enqueuedAt: i, promptCondition: null })) } })
@@ -298,30 +364,30 @@ it('suspends hidden recipient updates and actions while preserving an unknown cr
   await mount(annotation.note, false)
   const target = button('选择批注接收者'), count = execute.mock.calls.length
   await act(async () => useAppStore.setState({ agentNames: { source: 'Changed while hidden' }, sessions: [...useAppStore.getState().sessions, { ...source, id: 'unrelated' }] }))
-  expect(button('选择批注接收者')).toBe(target); expect(document.querySelector('.selection-field')).toBeNull()
+  expect(button('选择批注接收者')).toBe(target); expect(document.querySelector('[aria-label="新 Agent 配置"]')).toBeNull()
   await click(button('检查原批注请求')); expect(execute.mock.calls).toHaveLength(count)
   expect(document.querySelector('.conversation-annotation-delivery__request code')!.textContent).toBe(request)
   await mount(); await click(button('检查原批注请求'))
-  expect(document.querySelector<HTMLButtonElement>('.selection-field')!.getAttribute('data-value')).toBe('fixture')
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="新 Agent 配置"]')!.getAttribute('data-value')).toBe('fixture')
   expect(execute.mock.calls).toHaveLength(count + 1); expect(launch).toHaveBeenCalledTimes(1)
 })
 it('closes the global recipient portal when its retained editor becomes inactive', async () => {
-  await mount(); expect(document.querySelector('[role="menu"]')).toBeNull(); await openRecipients()
+  await mount(); expect(document.querySelector('[role="listbox"][aria-label="选择批注接收者"]')).toBeNull(); await openRecipients()
   const target = button('选择批注接收者')
-  expect(document.querySelector('[role="menu"]')).not.toBeNull()
+  expect(document.querySelector('[role="listbox"][aria-label="选择批注接收者"]')).not.toBeNull()
   await mount(annotation.note, false)
   expect(button('选择批注接收者')).toBe(target)
-  expect(document.querySelector('[role="menu"]')).toBeNull()
+  expect(document.querySelector('[role="listbox"][aria-label="选择批注接收者"]')).toBeNull()
   // Radix closes its portal synchronously and restores focus on the next task.
   // Let that original close finish before issuing a fresh keyboard action.
   await act(async () => new Promise<void>(resolve => setTimeout(resolve, 0)))
-  await mount(); expect(document.querySelector('[role="menu"]')).toBeNull(); await openRecipients()
-  expect(document.querySelector('[role="menu"]')).not.toBeNull()
+  await mount(); expect(document.querySelector('[role="listbox"][aria-label="选择批注接收者"]')).toBeNull(); await openRecipients()
+  expect(document.querySelector('[role="listbox"][aria-label="选择批注接收者"]')).not.toBeNull()
   expect(button('选择批注接收者').textContent).toContain('Current named Agent')
 })
 it('closes the new Agent configuration portal on inactivity without losing its selected Executor', async () => {
   await mount(); await chooseNew()
-  const picker = document.querySelector<HTMLButtonElement>('.selection-field')!
+  const picker = document.querySelector<HTMLButtonElement>('button[aria-label="新 Agent 配置"]')!
   expect(picker.getAttribute('data-value')).toBe('fixture')
   await act(async () => picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))); await flush()
   expect(document.querySelector('[role="listbox"][aria-label="新 Agent 配置"]')).not.toBeNull()
@@ -329,7 +395,7 @@ it('closes the new Agent configuration portal on inactivity without losing its s
   expect(document.querySelector('[role="listbox"][aria-label="新 Agent 配置"]')).toBeNull()
   expect(button('发送批注').disabled).toBe(true)
   await mount()
-  expect(document.querySelector<HTMLButtonElement>('.selection-field')!.getAttribute('data-value')).toBe('fixture')
+  expect(document.querySelector<HTMLButtonElement>('button[aria-label="新 Agent 配置"]')!.getAttribute('data-value')).toBe('fixture')
   expect(document.querySelector('[role="listbox"][aria-label="新 Agent 配置"]')).toBeNull()
   expect(button('发送批注').disabled).toBe(false)
 })

@@ -7,7 +7,7 @@ export function providerCatalogReader(catalog: ProviderCatalogObservation['catal
   async function read(): Promise<ProviderCatalogObservation['catalog']>
   async function read(options?: { observation: true }): Promise<ProviderCatalogObservation | ProviderCatalogObservation['catalog']> {
     beforeRead?.()
-    return options ? { catalog, warnings } : catalog
+    return options ? { catalog, catalogsByHost: { local: catalog }, warnings } : catalog
   }
   return read
 }
