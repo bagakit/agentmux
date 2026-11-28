@@ -9,6 +9,7 @@ import { consumeConversationWindowPage, type ConversationWindowSnapshot, type Co
 import { conversationMessageSourceKey } from '../src/lib/conversation-message-location.js'
 import { projectConversationWindow } from '../src/lib/conversation-records'
 import { readConversationProcessDetail } from '../src/lib/read-conversation-process-detail'
+import type { ConversationGroupTargets, OpenConversationGroup } from '../src/lib/read-conversation-group'
 import type { ConversationPresentationController } from '../src/lib/use-conversation-record-layout.js'
 import { ConversationView } from '../src/components/ConversationView'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation'
@@ -226,6 +227,72 @@ it('retains the original peer and its selected text at the recorded step positio
     expect(peer.closest('[hidden], [inert]')).toBeNull()
     expect(range.startContainer).toBe(body); expect(selected.toString()).toBe('original report')
   } finally { selected.removeAllRanges() }
+})
+
+it('indexes nine original process groups without opening their readers and reveals an exact indexed step', async () => {
+  const sid = 'outline-index-session', counts = [1, 4, 4, 3, 4, 3, 4, 3, 3]
+  const events = counts.flatMap((count, group) => Array.from({ length: count }, (_, step) => ({
+    timestamp: new Date(1000 * (10 * (group + 1) + step)).toISOString(),
+    type: 'response_item', payload: { id: `original-${group}-${step}`, type: 'reasoning', turn_id: `turn-${group}`,
+      summary: [{ type: 'summary_text', text: `Original step ${group}.${step}` }] }
+  })))
+  const f = await nativeHistoryFixture('codex', root => jsonl([{ type: 'session_meta', payload: { id: 'native-main', cwd: root } }, ...events]), { agentSessionId: sid })
+  closes.push(f.close)
+  const ref = { hostId: 'local', agentSessionId: sid }, { host, render } = surface()
+  const targets: ConversationGroupTargets = new Map(), read = vi.spyOn(f.client, 'readAgentConversation')
+  const release = vi.spyOn(f.client, 'releaseConversationView')
+  let snapshot: ConversationWindowSnapshot | undefined, openProcessGroup: OpenConversationGroup | undefined
+  function Owner({ pinned }: { pinned?: string }) {
+    const owner = useConversationView(f.client, ref, true, { processDetails: 'outline', limit: 100 })
+    snapshot = owner.snapshot ?? undefined; openProcessGroup = owner.openProcessGroup
+    if (!snapshot) return null
+    const projection = projectConversationWindow(snapshot)
+    return <><input aria-label="原草稿" defaultValue="继续保留原草稿" /><ConversationView sessionId={sid} executionHostId="local"
+      records={projection.records} originalRecords={projection.originalRecords} page={projection.historyPage} timeline={projection.captured}
+      outline={snapshot.outline} groupPinned={id => id === pinned} groupTargets={targets} openProcessGroup={openProcessGroup}
+      readProcessDetail={owner.readProcessDetail} /></>
+  }
+  const selector = '[data-conversation-process-index] button'
+  const shells = () => [...host.querySelectorAll<HTMLElement>('[data-conversation-process-group]')]
+  const reads = () => read.mock.calls.filter(([input]) => input.processDetails === 'deferred' && input.cursor)
+  await render(<Owner />)
+  await eventually(() => expect(host.querySelector(selector)?.textContent).toContain('9 段 · 29 步'))
+  const originals = shells()
+  expect(originals).toHaveLength(9)
+  expect(originals.every(node => node.hidden && node.inert)).toBe(true)
+  expect(reads()).toHaveLength(0)
+  const draft = host.querySelector('input')!
+  draft.value = '原草稿仍在'
+  await click(host, selector)
+  expect(shells()).toEqual(originals)
+  expect(originals.every(node => !node.hidden)).toBe(true)
+  expect(reads()).toHaveLength(0)
+  await click(host, selector)
+  const stepRef = { ...ref, source: { kind: 'native' as const, providerId: 'codex', nativeSessionId: 'native-main', recordId: 'original-7-2' } }
+  const child = openProcessGroup!()
+  try {
+    const found = await child.locate(snapshot!.window.view!, stepRef, new AbortController().signal)
+    const group = found.window.group!, record = projectConversationWindow(found).records[0]!
+    expect(group.id).toBe(originals[7]!.dataset.conversationProcessGroup)
+    expect(group.offset).toBe(0)
+    await act(async () => { expect(targets.get(group.id)?.(group.revision, group.offset, record)).toBe(true) })
+  } finally { child.close() }
+  expect(host.querySelector(selector)?.getAttribute('aria-expanded')).toBe('true')
+  expect(shells()).toEqual(originals)
+  expect(host.querySelector('[data-deferred-process-id="original-7-2"]')?.closest('[hidden]')).toBeNull()
+  expect(reads()).toHaveLength(0)
+  const groupId = originals[1]!.dataset.conversationProcessGroup!
+  await click(host, `[data-conversation-process-group="${CSS.escape(groupId)}"] .wf-head`)
+  await eventually(() => expect(originals[1]!.querySelectorAll('[data-deferred-process-id]')).toHaveLength(4))
+  expect(reads()).toHaveLength(1)
+  await render(<Owner pinned={groupId} />)
+  expect(shells()).toEqual(originals)
+  expect(originals[1]!.hidden).toBe(false)
+  expect(host.querySelector('input')).toBe(draft)
+  expect(draft.value).toBe('原草稿仍在')
+  for (const control of f.controls) expect(control).not.toHaveBeenCalled()
+  await render(null)
+  await Promise.all(release.mock.results.map(result => result.value))
 })
 
 it.each(['available', 'retired'] as const)('unrelated frame changes retain an in-flight exact anchor; retry reads its %s original version and inactive disclosure cancels', async availability => {

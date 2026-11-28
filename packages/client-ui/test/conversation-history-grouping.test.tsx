@@ -3,7 +3,7 @@ import { act, useState, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentSessionHistoryItem, AgentSessionHistoryPage } from '@agentmux/core'
-import { consumeConversationWindowPage } from '@agentmux/core/conversation'
+import { consumeConversationWindowPage, type ConversationProcessGroup } from '@agentmux/core/conversation'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session.js'
 import { settledConversationOpening } from '../../core/test/helpers/settled-conversation-opening.js'
 import { ClientUiProvider, type ClientUiPlatform } from '../src/platform.js'
@@ -11,7 +11,7 @@ import { ConversationView } from '../src/components/ConversationView.js'
 import { ConversationRecordSequence } from '../src/components/ConversationRecordSequence.js'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation.js'
 import { projectConversationReading, projectConversationWindow, type ConversationRecord } from '../src/lib/conversation-records.js'
-import { conversationPresentationKey as key, projectConversationRecordSequence as project } from '../src/lib/conversation-record-sequence.js'
+import { conversationPresentationKey as key, indexConversationProcessGroups, projectConversationRecordSequence as project, type ConversationRecordSequenceRow } from '../src/lib/conversation-record-sequence.js'
 import type { ConversationPresentationController } from '../src/lib/use-conversation-record-layout.js'
 import { ConversationProcessDockSlot, ConversationProcessObservation, ConversationProcessSurface } from '../../../apps/desktop/src/renderer/src/components/ConversationProcessSurface.js'
 
@@ -43,6 +43,20 @@ async function draw(value: ReadingFrame, extra: Partial<ComponentProps<typeof Co
 }
 async function click(selector: string) { const button = host.querySelector<HTMLButtonElement>(selector); expect(button, selector).not.toBeNull(); await act(async () => button!.click()) }
 function select(node: Node) { const range = document.createRange(); range.selectNodeContents(node); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); return range }
+
+it('keeps the index anchor across prepends and cuts at original messages, failures and pinned groups', () => {
+  const row = (id: string, status?: ConversationProcessGroup['status']): ConversationRecordSequenceRow => ({ kind: 'anchor', insertion: { key: id, group: {
+    id, revision: id, count: 1, recordCount: 1, failureCount: Number(status === 'failed'), systemOnly: false, sources: ['native'], read: id, ...(status ? { status } : {})
+  } } })
+  const first = indexConversationProcessGroups([row('a'), row('b')], new Map(), () => true)
+  const separated: ConversationRecordSequenceRow[] = [row('earlier'), row('a'), row('b'), { kind: 'boundary' },
+    row('pinned'), row('before-error'), row('error', 'failed'), row('after-error'),
+    { kind: 'record', record: frame([peer('original-report')]).records[0]! }, row('c'), row('d')]
+  const indexed = indexConversationProcessGroups(separated, first, (_insertion, group) => group.id !== 'pinned')
+  expect(indexed.get('earlier')).toEqual({ first: 'earlier', head: 'a', groups: ['earlier', 'a', 'b'], steps: 3 })
+  expect(indexed.get('c')?.groups).toEqual(['c', 'd'])
+  expect([...indexed.keys()]).toEqual(['earlier', 'a', 'b', 'c', 'd'])
+})
 
 it('keeps a history cut inside one compatible process without changing original source order or roles', () => {
   const records = frame([step('a'), peer('report'), step('b')]).records, original = structuredClone(records)
