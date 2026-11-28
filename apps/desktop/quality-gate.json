@@ -14,7 +14,9 @@
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mesh-device-entry": "apps/desktop/scripts/fixtures/mesh-settings/capture.cjs",
     "workbench-diagnostics": "apps/desktop/test/workbench-diagnostics.test.tsx",
-    "workbench-reading-cost": "apps/desktop/scripts/verify-terminal-retained-cost.mjs"
+    "workbench-reading-cost": "apps/desktop/scripts/verify-terminal-retained-cost.mjs",
+    "conversation-tail-intent": "apps/desktop/test/conversation-read-failure-presentation.test.tsx",
+    "ruler-preview-cost": "apps/desktop/test/conversation-keyframes.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -23,7 +25,9 @@
       "focus-ticket-reading",
       "focus-message-reading",
       "workbench-diagnostics",
-      "workbench-reading-cost"
+      "workbench-reading-cost",
+      "conversation-tail-intent",
+      "ruler-preview-cost"
     ],
     "fluency": [
       "conversation-frames",
@@ -33,7 +37,8 @@
       "focus-ticket-reading",
       "mote-quick-settings",
       "mesh-device-entry",
-      "workbench-diagnostics"
+      "workbench-diagnostics",
+      "conversation-tail-intent"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -42,5 +47,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "d62f392b709660a724b0b7f1643bdcdce68a589a9aa78c731e8ccb200d4506cd"
+  "revision": "c60bba6bcae283ddaf3a45ba99d611d29239db6c7bf38eb5e49bc83e8c11abf4"
 }
