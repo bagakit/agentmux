@@ -412,7 +412,7 @@ if (process.env.AGENTMUX_FAKE_OMIT_HANDLE !== '1') {
     await request({
       receiptId: `permission-${agentSessionId}`,
       eventName: 'PermissionRequest',
-      payload: { session_id: `native-${agentSessionId}`, tool_name: 'request_user_input' }
+      payload: { session_id: `native-${agentSessionId}`, tool_name: 'Bash' }
     })
     await permission
   }

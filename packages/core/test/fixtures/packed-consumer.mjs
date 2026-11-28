@@ -607,8 +607,8 @@ assert.equal(initialTimeline.items.some((item) => (
   item.kind === 'user_message' && item.source === 'user' && item.content === 'first'
 )), true)
 assert.equal(initialTimeline.items.some((item) => (
-  item.kind === 'permission' && item.source === 'native-hook' &&
-  item.toolName === 'request_user_input'
+  item.id === `${codex.run.runId}:${initialInteraction.id}:0` && item.source === 'native-hook' &&
+  item.kind === 'tool_call' && item.eventName === 'PermissionRequest' && item.toolName === 'Bash'
 )), true)
 for (const publication of await Promise.all(codexTimelinePublicationSnapshots)) {
   assert.equal(publication.snapshot.agentSessionId, publication.event.agentSessionId)
