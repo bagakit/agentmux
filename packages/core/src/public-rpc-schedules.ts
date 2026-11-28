@@ -8,7 +8,7 @@ import { rpcRecord } from './rpc-data.js'
 import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
 import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
-import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousProgressPause, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
+import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, sameContinuousProgressTarget, validateContinuousProgressPause, type AutomationAgentScope, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
 import { supportsScheduleOccurrenceOverrides } from './schedule-calendar.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { moteScheduleInputOperationId, parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
@@ -190,7 +190,7 @@ export type MoteScheduleScope =
   | { status: 'confirmed'; moteId: string; directoryPaths: string[] }
   | { status: 'unconfirmed'; reason: string }
 
-export function matchesScheduleList(schedule: ContinuousProgressLoop, query: ExplicitScheduleList, moteScope?: MoteScheduleScope): boolean {
+export function matchesScheduleList(schedule: ContinuousProgressLoop, query: ExplicitScheduleList, moteScope?: MoteScheduleScope, agentScope?: AutomationAgentScope): boolean {
   if (!isAgentSchedule(schedule)) return false
   if (query.mote) {
     if (schedule.moteWork) return sameMotePreferencesTarget(schedule.moteWork.mote, query.mote)
@@ -199,10 +199,9 @@ export function matchesScheduleList(schedule: ContinuousProgressLoop, query: Exp
     if (schedule.managedSource) return schedule.managedSource.sourceId === motePresenceSourceId({ hostId, moteId: moteScope.moteId })
     return schedule.hostId === hostId && moteScope.directoryPaths.includes(schedule.workspacePath)
   }
-  const exact = query.target ?? query.scope
-  return !exact || schedule.moteWork?.kind !== 'internal' &&
-    schedule.hostId === exact.hostId && schedule.workspacePath === exact.workspacePath &&
-    (!query.target || schedule.agentSessionId === query.target.agentSessionId && schedule.providerId === query.target.providerId)
+  if (query.target) return schedule.moteWork?.kind !== 'internal' && matchesAutomationTarget(schedule, query.target, agentScope)
+  return !query.scope || schedule.moteWork?.kind !== 'internal' &&
+    schedule.hostId === query.scope.hostId && schedule.workspacePath === query.scope.workspacePath
 }
 
 function parseMoteScheduleScope(value: unknown, code: string): MoteScheduleScope {
@@ -227,7 +226,7 @@ export type ScheduleResultMap = {
   'schedule.result.publish': { record: ScheduleResultRecord; diskDurability: 'confirmed' }
   'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
   'schedule.subscribe': ScheduleReceipt
-  'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host'; moteScope?: MoteScheduleScope; selfScope?: ScheduleSelfScope; nextCursor?: string }
+  'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host'; moteScope?: MoteScheduleScope; selfScope?: ScheduleSelfScope; agentScope?: AutomationAgentScope; nextCursor?: string }
   'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading; occurrenceEdit?: ScheduleOccurrenceEdit }
   'schedule.history': ScheduleHistoryPage
   'schedule.create': ScheduleReceipt
@@ -302,6 +301,15 @@ export function parseScheduleTarget(value: unknown, code = 'INVALID_CONTROL_REQU
   const p = rpcRecord(value, ['hostId','agentSessionId','providerId','workspacePath'], code)
   for (const key of ['hostId','agentSessionId','providerId','workspacePath']) string(p[key], code)
   return p as ContinuousProgressTarget
+}
+
+export function parseAutomationAgentScope(value: unknown, expected?: ContinuousProgressTarget): AutomationAgentScope {
+  const code = 'CONTROL_PROTOCOL_ERROR'
+  const scope = rpcRecord(value, ['agentId', 'target'], code)
+  const target = parseScheduleTarget(scope.target, code)
+  if (expected && !sameContinuousProgressTarget(target, expected)) invalid('Automation scope belongs to another requested Agent address.', code)
+  string(scope.agentId, code)
+  return { agentId: scope.agentId, target }
 }
 function parseScheduleDestination(p: Record<string, unknown>, code: 'INVALID_CONTROL_REQUEST'): void {
   if (p.mote === undefined) { parseScheduleTarget(p.target); optionalInputEpoch(p.inputEpoch); return }
@@ -581,10 +589,11 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     catalog.issues.forEach(issue => string(issue, code))
     return { ...catalog, definitions } as ScheduleResultMap[M]
   }
-  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope','nextCursor'] : method === 'schedule.inspect' ? ['schedule','executionScope','input','occurrenceEdit'] :
+  const p = { ...rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope','selfScope','agentScope','nextCursor'] : method === 'schedule.inspect' ? ['schedule','executionScope','input','occurrenceEdit'] :
     method === 'schedule.occurrence.edit' ? ['schedule','executionScope','diskDurability','occurrenceEdit'] : ['schedule','executionScope','diskDurability'], code) }
   if (p.executionScope !== 'connected-host') invalid('The schedule execution scope is unconfirmed.', code)
   let moteScope: MoteScheduleScope | undefined
+  let agentScope: AutomationAgentScope | undefined
   let listScope: ExplicitScheduleList | undefined
   if (method === 'schedule.list') {
     const query = params as ScheduleParamsMap['schedule.list'] | undefined
@@ -592,11 +601,16 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
       if (query && !query.self) invalid('Schedule list returned an unexpected self scope.', code)
       const self = rpcRecord(p.selfScope, ['target','mote','issue'], code)
       const target = parseScheduleTarget(self.target, code)
-      if (expectedViewer && (['hostId', 'agentSessionId', 'providerId', 'workspacePath'] as const).some(key => target[key] !== expectedViewer[key]))
+      if (expectedViewer && !sameContinuousProgressTarget(target, expectedViewer))
         invalid('Schedule self does not match the authenticated Agent.', code)
       if (self.issue !== undefined) string(self.issue, code)
       listScope = self.mote === undefined ? { target } : { mote: parseMotePreferencesTarget(self.mote, code) }
     } else listScope = query
+    if (p.agentScope !== undefined) {
+      if ((query || listScope) && !listScope?.target) invalid('Schedule list returned an unexpected Agent scope.', code)
+      agentScope = parseAutomationAgentScope(p.agentScope, listScope?.target)
+      listScope ??= { target: agentScope.target }
+    }
     if (listScope?.mote || p.moteScope !== undefined) {
       if (listScope && !listScope.mote) invalid('Schedule list returned an unexpected Mote scope.', code)
       moteScope = parseMoteScheduleScope(p.moteScope, code)
@@ -627,7 +641,7 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
   for (const schedule of records) {
     if (!isAgentSchedule(schedule) || !schedule.revision || !(schedule.futureIntentId || schedule.moteWork || schedule.threadSpace) || !schedule.creationOperationId) invalid('Schedule identity or admission is unconfirmed.', code)
     if (method === 'schedule.list') {
-      if (listScope && !matchesScheduleList(schedule, listScope, moteScope))
+      if (listScope && !matchesScheduleList(schedule, listScope, moteScope, agentScope))
         invalid('Schedule list returned an arrangement outside its original scope.', code)
     } else if (params) {
       if (method === 'schedule.create') {

@@ -7,7 +7,8 @@ import { awaitUntilCancelled } from './await-until-cancelled.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
-import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, mintObjectId, progressCreationMatches, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
+import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideFutureProgress, matchesAutomationTarget, mintObjectId, progressCreationMatches, sameContinuousProgressTarget, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
+import type { createAutomationAgentOwner } from './automation-owner.js'
 import { parseScheduleRecord, parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence, editedScheduleOccurrence, isRegularScheduleOccurrence, nextRegularScheduleOccurrence, scheduleOccurrenceTimeReserved, supportsScheduleOccurrenceOverrides } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
@@ -112,8 +113,7 @@ function endedScheduleRun(observed: ContinuousProgressObservation): string {
 
 const officialSchedulePlugins = createDefaultAgentMuxPluginRegistry()
 const SCHEDULE_CATALOG_REFRESH_MS = 60_000
-type ScheduleThreads = Omit<ReturnType<typeof createMoteScheduleThreads>, 'retainAgentIdentity'> &
-  Partial<Pick<ReturnType<typeof createMoteScheduleThreads>, 'retainAgentIdentity'>>
+type ScheduleThreads = ReturnType<typeof createMoteScheduleThreads>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
@@ -133,10 +133,8 @@ export class ContinuousProgressLoopManager {
   setOriginalScheduleSpaceReader(resolve: NonNullable<ContinuousProgressLoopManager['resolveThreadSpace']>): void {
     this.resolveThreadSpace = resolve
   }
-  private resolveAutomationAgent: ((sessionId: string, agentId?: string) => Promise<{
-    agentId: string; target: ContinuousProgressTarget; inputEpoch?: string; retired?: true
-  }>) | undefined
-  setAutomationAgentResolver(resolve: NonNullable<ContinuousProgressLoopManager['resolveAutomationAgent']>): void { this.resolveAutomationAgent = resolve }
+  private automationAgents: ReturnType<typeof createAutomationAgentOwner> | undefined
+  setAutomationAgentOwner(owner: ReturnType<typeof createAutomationAgentOwner>): void { this.automationAgents = owner }
   private readonly automationTransferWrites = new Map<string, PreparedAutomationTransfer>()
 
   private releaseAutomationTransfer({ receipt, candidates }: PreparedAutomationTransfer): void {
@@ -177,22 +175,25 @@ export class ContinuousProgressLoopManager {
         // Original store confirms the earlier transaction did not commit.
         this.releaseAutomationTransfer(prepared)
       }
-      const resolveAgent = this.resolveAutomationAgent
+      const resolveAgent = this.automationAgents?.resolve
       if (!resolveAgent) throw new AgentMuxError('The original Automation Agent owner is unavailable.', 'CONTROL_UNAVAILABLE')
-      const [source, recipient] = await Promise.all([resolveAgent(input.sourceSessionId), resolveAgent(input.recipientSessionId)])
+      const [source, recipient] = await Promise.all([resolveAgent({ sessionId: input.sourceSessionId }), resolveAgent({ sessionId: input.recipientSessionId })])
       if (source.agentId === recipient.agentId || recipient.retired || recipient.target.agentSessionId !== input.recipientSessionId ||
           source.target.hostId !== recipient.target.hostId ||
           source.target.workspacePath !== recipient.target.workspacePath)
         throw new AgentMuxError('Transfer requires two confirmed Agents in the original authorized execution directory.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       await advance.assertCurrent()
-      const owned = this.list({ hostId: source.target.hostId, workspacePath: source.target.workspacePath }).filter(loop => loop.status !== 'stopped' && !loop.managedSource && !loop.subscription &&
+      const related = this.scheduler.scheduleCandidates({ target: { hostId: source.target.hostId, agentSessionId: input.sourceSessionId },
+        targetAgentId: source.agentId }, -1, this.scheduler.lastSavedOrdinal())
+      const owned = Array.from(related, ({ record }) => record).filter(loop =>
+        loop.workspacePath === source.target.workspacePath && loop.status !== 'stopped' && !loop.managedSource && !loop.subscription &&
         (!loop.moteWork || loop.threadMigration) && loop.taskSource?.kind !== 'goal' &&
         (loop.targetAgentId ? loop.targetAgentId === source.agentId : loop.agentSessionId === input.sourceSessionId))
       if (owned.some(loop => loop.checkIn))
         throw new AgentMuxError('An original Check-in uses its Session-specific quiet boundary and cannot be transferred.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       if (owned.some(loop => !loop.threadSpace && !loop.threadMigration && isAgentSchedule(loop)))
         throw new AgentMuxError('A direct schedule still uses its original Session input store. Move its future work to a Thread before transferring.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
-      if (owned.some(loop => !isAgentSchedule(loop)) && this.list(recipient.target).some(loop => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' && loop.status !== 'stopped'))
+      if (owned.some(loop => !isAgentSchedule(loop)) && this.scheduler.listAutomationTarget(recipient.target, recipient).some(loop => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' && loop.status !== 'stopped'))
         throw new AgentMuxError('The receiving Agent already has an ordinary continuous-progress loop.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       const receipt: AutomationTransfer = { ...input, sourceAgentId: source.agentId, recipientAgentId: recipient.agentId,
         arrangementIds: owned.map(loop => loop.loopId) }
@@ -997,6 +998,7 @@ export class ContinuousProgressLoopManager {
   private async readScheduleList(query: Exclude<ScheduleParamsMap['schedule.list'], { self: true }>,
     caller?: AgentMuxRpcCallContext['caller'], viewer?: ContinuousProgressTarget): Promise<ScheduleResultMap['schedule.list']> {
     const { target, scope: directory, mote, cursor } = query
+    const agentScope = target ? await this.automationAgents?.readScope(target) : undefined
     let moteScope: MoteScheduleScope | undefined
     if (mote) {
       const reason = 'The original Mote execution directories are unconfirmed.'
@@ -1014,11 +1016,12 @@ export class ContinuousProgressLoopManager {
     const position = cursor && decodeScheduleListCursor(cursor)
     const through = position ? position.through : this.scheduler.lastSavedOrdinal()
     const original = this.scheduler.savedLoopIdAt(through)
-    const scopeKey = continuousProgressRequestDigest([target, directory, mote, selectedScope, viewer, caller?.agentSessionId, original])
+    const scopeKey = continuousProgressRequestDigest([target, directory, mote, selectedScope, agentScope, viewer, caller?.agentSessionId, original])
     if (cursor && (!position || !original || position.scope !== scopeKey))
       throw new AgentMuxError('The schedule list scope changed. Restart the original query.', 'SCHEDULE_LIST_SCOPE_CHANGED')
     const ordinals = this.scheduler.scheduleCandidates({
       ...(target ? { target } : {}), ...(directory ? { directory } : {}),
+      ...(agentScope ? { targetAgentId: agentScope.agentId } : {}),
       ...(mote ? { mote: { target: mote, ...(moteScope?.status === 'confirmed' ? {
         managedSourceId: motePresenceSourceId({ hostId: mote.expectedResource.hostId, moteId: moteScope.moteId }),
         directoryPaths: moteScope.directoryPaths
@@ -1029,7 +1032,7 @@ export class ContinuousProgressLoopManager {
     let after = -1, bytes = 0, nextCursor: string | undefined
     const roles = new Map<string, boolean>()
     for (const { ordinal, record } of ordinals) {
-      if (!matchesScheduleList(record, query, moteScope)) continue
+      if (!matchesScheduleList(record, query, moteScope, agentScope)) continue
       if (!mote && caller && record.moteWork) {
         const key = continuousProgressRequestDigest(record.moteWork.mote)
         let owns = roles.get(key)
@@ -1048,7 +1051,8 @@ export class ContinuousProgressLoopManager {
       bytes += size
       after = ordinal
     }
-    return { executionScope: 'connected-host', schedules, ...(moteScope ? { moteScope } : {}), ...(nextCursor ? { nextCursor } : {}) }
+    return { executionScope: 'connected-host', schedules, ...(moteScope ? { moteScope } : {}), ...(agentScope ? { agentScope } : {}),
+      ...(nextCursor ? { nextCursor } : {}) }
   }
 
   private async readOwnSchedules(window: ScheduleListWindow, context?: ScheduleOwnerContext): Promise<ScheduleResultMap['schedule.list']> {
@@ -1153,15 +1157,15 @@ export class ContinuousProgressLoopManager {
       if (nextDue === null) throw new AgentMuxError('This one-time civil occurrence is past or falls in a skipped DST gap. Choose a valid future time.', 'SCHEDULE_NO_FUTURE_OCCURRENCE')
       const threadSpace = p.managedSource || p.checkIn || context?.moteWork || p.target.hostId !== 'local'
         ? undefined : await this.resolveThreadSpace?.(p.target)
+      const binding = threadSpace ? await this.bindAutomationTarget(p.target) : undefined
       if (threadSpace) {
         await this.moteThreads?.resource({ kind: 'workspace', thread: 'reuse', space: threadSpace })
-        await this.authorizeCaller(p.target, context)
+        await this.authorizeCaller({ ...p.target, ...(binding ? { targetAgentId: binding.agentId } : {}) }, context)
         context?.signal?.throwIfAborted()
         await context?.assertCurrent?.()
       }
-      const targetAgentId = threadSpace && await this.moteThreads?.retainAgentIdentity?.(p.target)
       await context?.assertCurrent?.()
-      const loop = this.scheduler.createSchedule({ ...p.target, ...(threadSpace ? { threadSpace } : {}), ...(targetAgentId ? { targetAgentId } : {}), ...optionalInputEpoch(p.inputEpoch), prompt: p.prompt, nextDue, operationId: p.operationId, creationRequestDigest: continuousProgressRequestDigest(p), ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}), ...(subscription ? { subscription } : {}), ...(context?.moteWork ? { moteWork: context.moteWork } : {}), ...(p.managedSource && context?.managedScheduleNote ? { managedScheduleNote: context.managedScheduleNote } : {}), ...(p.managedSource ? { managedSource: p.managedSource } : {}), ...(p.calendar ? { calendar: p.calendar, ...(p.checkIn ? { checkIn: p.checkIn } : {}) } : p.afterMs !== undefined ? { afterMs: p.afterMs } : { everyMs: p.everyMs! }) })
+      const loop = this.scheduler.createSchedule({ ...p.target, ...(threadSpace ? { threadSpace } : {}), ...(binding ? { targetAgentId: binding.agentId } : {}), ...optionalInputEpoch(p.inputEpoch), prompt: p.prompt, nextDue, operationId: p.operationId, creationRequestDigest: continuousProgressRequestDigest(p), ...(context?.scheduleCreator ? { createdByAgent: context.scheduleCreator } : {}), ...(subscription ? { subscription } : {}), ...(context?.moteWork ? { moteWork: context.moteWork } : {}), ...(p.managedSource && context?.managedScheduleNote ? { managedScheduleNote: context.managedScheduleNote } : {}), ...(p.managedSource ? { managedSource: p.managedSource } : {}), ...(p.calendar ? { calendar: p.calendar, ...(p.checkIn ? { checkIn: p.checkIn } : {}) } : p.afterMs !== undefined ? { afterMs: p.afterMs } : { everyMs: p.everyMs! }) })
       if (loop.moteWork || loop.threadSpace) return { ...scope, schedule: await this.confirmScheduleSnapshot(loop.loopId), diskDurability: 'confirmed' } as ScheduleResultMap[M]
       this.pauseWithReason(loop.loopId, 'preparation')
       return { ...scope, schedule: await this.finishScheduleCreation(loop.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
@@ -1424,14 +1428,19 @@ export class ContinuousProgressLoopManager {
     return { ...scope, schedule: await this.confirmScheduleSnapshot(saved.loopId) }
   }
 
-  private async authorizeCaller(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'moteWork'>, context?: AgentMuxRpcCallContext): Promise<void> {
+  private async authorizeCaller(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'moteWork' | 'targetAgentId'>, context?: AgentMuxRpcCallContext): Promise<void> {
     if (!context?.caller) return
     if (target.moteWork) {
       if (await this.moteWorkOwner?.owns(target.moteWork.mote, context.caller)) return
       throw new AgentMuxError('Only the coordinating Mote Main can access this assignment arrangement.', 'CONTROL_PERMISSION_DENIED')
     }
     if (!this.futureInputs?.authorizeFutureIntent) throw new AgentMuxError('The original target authorization owner is unavailable; the arrangement and manual Agent input are retained.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')
-    await this.futureInputs.authorizeFutureIntent(target, context)
+    if (target.targetAgentId === undefined) return await this.futureInputs.authorizeFutureIntent(target, context)
+    const current = await this.currentAutomationExecution(target, target.targetAgentId)
+    if (context.caller.agentSessionId !== current.target.agentSessionId &&
+      (await this.automationAgents?.readIdentity(context.caller.agentSessionId))?.agentId === current.agentId)
+      throw new AgentMuxError('A predecessor Session cannot manage the Agent’s current Automation.', 'CONTROL_PERMISSION_DENIED')
+    await this.futureInputs.authorizeFutureIntent(current.target, context)
   }
   private async editOccurrence(edit: ScheduleOccurrenceEdit, context?: ScheduleOwnerContext): Promise<ContinuousProgressLoop> {
     const { scheduleId, originalAt, change, expectedRevision, operationId } = edit
@@ -1566,22 +1575,30 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError('Continuous progress activation requires the original person or device arrangement. Agent message authority does not authorize Host automatic input or task-source scripts; reading, cancellation and normal Agent messages remain available.', 'CONTROL_PERMISSION_DENIED')
     }
     if (method === 'agent.progress.create' || method === 'agent.progress.update' || method === 'agent.progress.action' && 'action' in input && (input.action === 'resume' || input.action === 'check')) activationAuthority()
-    const matches = (loop: ContinuousProgressLoop) => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' &&
-      ['hostId','agentSessionId','providerId','workspacePath'].every(key => loop[key as keyof ContinuousProgressTarget] === target[key as keyof ContinuousProgressTarget])
     const value = await this.serialize(this.progressMutationKey(target), async () => {
       await this.start(); await this.authorizeCaller(target, context)
+      const scope = await this.automationAgents?.readScope(target)
+      const resultScope = scope ? { agentScope: scope } : {}
+      const matches = (loop: ContinuousProgressLoop) => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' &&
+        matchesAutomationTarget(loop, target, scope)
+      const assertCurrentScope = async () => {
+        context.signal?.throwIfAborted()
+        await context.assertCurrent?.()
+        if (scope && (await this.automationAgents?.readScope(target))?.agentId !== scope.agentId)
+          throw new AgentMuxError('This Session no longer represents the Agent whose progress is being changed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      }
       if (method === 'agent.progress.list') {
         const query = input as import('@agentmux/core').AgentProgressParams['agent.progress.list']
         // Only an explicit original-operation query reads durable evidence.
         // Ordinary polling keeps the live scheduler's current state.
-        const records = query.operationId === undefined ? this.list(target) : await this.store.load()
+        const selected = this.scheduler.listAutomationTarget(target, scope).filter(loop => !isAgentSchedule(loop))
+        const records = query.operationId === undefined ? selected : await this.store.load(selected.map(loop => loop.loopId))
         return { loops: records.filter(loop => !isAgentSchedule(loop) &&
-          (matches(loop) || loop.taskSource?.kind === 'goal' && loop.status !== 'stopped' &&
-           ['hostId','agentSessionId','providerId','workspacePath'].every(key => loop[key as keyof ContinuousProgressTarget] === target[key as keyof ContinuousProgressTarget])) &&
+          (matches(loop) || loop.taskSource?.kind === 'goal' && loop.status !== 'stopped' && sameContinuousProgressTarget(loop, target)) &&
           (query.operationId === undefined ||
-          loop.creationOperationId === query.operationId || loop.lastMutation?.operationId === query.operationId)) }
+          loop.creationOperationId === query.operationId || loop.lastMutation?.operationId === query.operationId)), ...resultScope }
       }
-      context.signal?.throwIfAborted(); await context.assertCurrent?.()
+      await assertCurrentScope()
       if (method === 'agent.progress.update') {
         const update = input as import('@agentmux/core').AgentProgressParams['agent.progress.update']
         const loop = this.require(update.loopId)
@@ -1600,11 +1617,11 @@ export class ContinuousProgressLoopManager {
         // A matching explicit retry only persists the same current record.
         try { await this.saveLoop(loop.loopId) }
         finally { for (const listener of this.listeners) listener(this.require(loop.loopId)) }
-        return { loop: this.require(loop.loopId), diskDurability: 'confirmed' as const }
+        return { loop: this.require(loop.loopId), diskDurability: 'confirmed' as const, ...resultScope }
       }
       if (method === 'agent.progress.create') return this.activation(this.targetKey(target), async assertCurrent => {
         const p = input as import('@agentmux/core').AgentProgressParams['agent.progress.create']
-        const original = this.list().find(loop => loop.creationOperationId === p.operationId)
+        const original = this.scheduler.findCreation(p.operationId)
         if (original) {
           if (!progressCreationMatches(original, p)) throw new AgentMuxError('The original progress creation belongs to another exact intent.', 'CONTROL_REQUEST_CONFLICT')
           await this.persist(original.loopId)
@@ -1626,12 +1643,12 @@ export class ContinuousProgressLoopManager {
         if (loop.lastMutation.action !== p.action || loop.lastMutation.requestDigest !== requestDigest || loop.lastMutation.expectedRevision !== expectedRevision)
           throw new AgentMuxError('The original progress action changed target or content.', 'CONTROL_REQUEST_CONFLICT')
         if (loop.lastMutation.phase === 'prepared') await this.persist(loop.loopId)
-        return { loop: this.require(loop.loopId), diskDurability: 'confirmed' as const }
+        return { loop: this.require(loop.loopId), diskDurability: 'confirmed' as const, ...resultScope }
       }
       const mutate = async (assertCurrent: () => void) => {
         if (!Number.isSafeInteger(expectedRevision + 1)) throw new AgentMuxError('The original loop revision is unconfirmed.', 'CONTROL_REQUEST_CONFLICT')
         if (!isDeepStrictEqual(actionBasis(this.require(loop.loopId)), actionBasis(p.expectedLoop))) throw new AgentMuxError('The original loop changed. Read its current record before another explicit action.', 'CONTROL_REQUEST_CONFLICT')
-        context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        await assertCurrentScope()
         assertCurrent()
         if (!isDeepStrictEqual(actionBasis(this.require(loop.loopId)), actionBasis(p.expectedLoop))) throw new AgentMuxError('The original loop changed during action preparation. Read its current record before another explicit action.', 'CONTROL_REQUEST_CONFLICT')
         this.patch(loop.loopId, { revision: expectedRevision + 1, lastMutation: { operationId: p.operationId, action: p.action,
@@ -1655,7 +1672,8 @@ export class ContinuousProgressLoopManager {
         await persistAction()
         return this.require(loop.loopId)
       }
-      return { loop: await (p.action === 'resume' || p.action === 'check' ? this.activation(loop.loopId, mutate) : mutate(() => {})), diskDurability: 'confirmed' as const }
+      return { loop: await (p.action === 'resume' || p.action === 'check' ? this.activation(loop.loopId, mutate) : mutate(() => {})),
+        diskDurability: 'confirmed' as const, ...resultScope }
     })
     return value as import('@agentmux/core').AgentProgressResults[M]
   }
@@ -1663,11 +1681,7 @@ export class ContinuousProgressLoopManager {
     inputEpoch?: string; creationRequestDigest?: string }, assertCurrent?: () => void): Promise<ContinuousProgressLoop> {
     await this.start()
     if (input.taskSource !== undefined) validateContinuousProgressTaskSource(input.taskSource)
-    const binding = input.hostId === 'local' && input.taskSource?.kind !== 'goal'
-      ? await this.resolveAutomationAgent?.(input.agentSessionId) : undefined
-    if (binding && (binding.retired || binding.target.agentSessionId !== input.agentSessionId || binding.target.workspacePath !== input.workspacePath ||
-      binding.target.providerId !== input.providerId || binding.target.hostId !== input.hostId))
-      throw new AgentMuxError('The current execution for this Agent is unconfirmed. Inspect the original Agent before creating progress.', 'AGENT_IDENTITY_UNCONFIRMED')
+    const binding = input.hostId === 'local' && input.taskSource?.kind !== 'goal' ? await this.bindAutomationTarget(input) : undefined
     assertCurrent?.()
     const loop = this.scheduler.create({ ...input, ...(binding ? { targetAgentId: binding.agentId } : {}) })
     this.indexGoalLoop(loop)
@@ -1916,12 +1930,9 @@ export class ContinuousProgressLoopManager {
   private async resolveProgressExecution(loop: ContinuousProgressLoop, targetAgentId: string, checkAt: number, signal: AbortSignal): Promise<ContinuousProgressLoop | null> {
     const { loopId } = loop
     const preparingCurrent = () => this.running && !signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
-    let current: Awaited<ReturnType<NonNullable<ContinuousProgressLoopManager['resolveAutomationAgent']>>>
+    let current: Awaited<ReturnType<ContinuousProgressLoopManager['currentAutomationExecution']>>
     try {
-      if (!this.resolveAutomationAgent) throw new AgentMuxError('The original Agent identity owner is unavailable.', 'CONTROL_UNAVAILABLE')
-      current = await this.resolveAutomationAgent(loop.agentSessionId, targetAgentId)
-      if (current.retired || current.agentId !== loop.targetAgentId || current.target.hostId !== loop.hostId || current.target.workspacePath !== loop.workspacePath)
-        throw new AgentMuxError('The Agent’s current authorized execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      current = await this.currentAutomationExecution(loop, targetAgentId)
     } catch (error) {
       if (preparingCurrent()) {
         this.deferCheck(loopId, checkAt)
@@ -1935,7 +1946,7 @@ export class ContinuousProgressLoopManager {
     }
     if (!preparingCurrent()) return null
     if (current.target.agentSessionId !== loop.agentSessionId) {
-      if (this.list(current.target).some(record => record.loopId !== loopId && !isAgentSchedule(record) && record.taskSource?.kind !== 'goal' && record.status !== 'stopped')) {
+      if (this.scheduler.listAutomationTarget(current.target, current).some(record => record.loopId !== loopId && !isAgentSchedule(record) && record.taskSource?.kind !== 'goal' && record.status !== 'stopped')) {
         this.deferCheck(loopId, checkAt)
         return null
       }
@@ -1948,6 +1959,20 @@ export class ContinuousProgressLoopManager {
       return updated
     }
     return loop
+  }
+
+  private async currentAutomationExecution(original: ContinuousProgressTarget, agentId: string) {
+    const current = await this.automationAgents?.resolve({ agentId })
+    if (!current || current.retired || current.target.hostId !== original.hostId || current.target.workspacePath !== original.workspacePath)
+      throw new AgentMuxError('The Agent’s current authorized execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return current
+  }
+
+  private async bindAutomationTarget(target: ContinuousProgressTarget) {
+    const binding = await this.automationAgents?.resolve({ sessionId: target.agentSessionId })
+    if (binding && (binding.retired || !sameContinuousProgressTarget(binding.target, target)))
+      throw new AgentMuxError('The current execution for this Agent is unconfirmed. Inspect its current Session before creating Automation.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return binding
   }
 
   private async runLoop(loopId: string, checkAt: number, now: number | undefined, deliveryState: { controller: AbortController; inputStarted: boolean }): Promise<void> {
@@ -2279,8 +2304,11 @@ export class ContinuousProgressLoopManager {
     try {
       await assertCurrent()
       let targetAgentId = loop.targetAgentId
-      if (!targetAgentId && (loop.threadMigration || loop.threadSpace) && threads?.retainAgentIdentity) {
-        targetAgentId = await threads.retainAgentIdentity(loop)
+      if (!targetAgentId && (loop.threadMigration || loop.threadSpace) && this.automationAgents) {
+        const current = await this.automationAgents.resolve({ sessionId: loop.agentSessionId })
+        if (current.target.hostId !== loop.hostId || current.target.workspacePath !== loop.workspacePath)
+          throw new AgentMuxError('The original schedule execution scope is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+        targetAgentId = current.agentId
         await assertCurrent()
         this.patch(loopId, { targetAgentId })
         await this.saveLoop(loopId)

@@ -193,19 +193,26 @@ export class ContinuousProgressLoopStore {
     } finally { await file.close() }
   }
 
-  async load(): Promise<ContinuousProgressLoop[]> {
+  /** A live scope supplies IDs for durable lookups; startup reads the whole original store. */
+  async load(loopIds?: readonly string[]): Promise<ContinuousProgressLoop[]> {
+    if (loopIds?.length === 0) return []
     const identity = await this.readIdentity()
     const original = await this.readOriginal()
     if (original !== 'sqlite') {
       if (identity !== null) throw new Error('The original arrangement database is missing or was replaced. Its recovery materials are retained.')
       const loops = original ? originalLoops(original) : []
       this.observeLegacy(original)
-      return loops
+      return loopIds ? loops.filter(loop => loopIds.includes(loop.loopId)) : loops
     }
     const db = new DatabaseSync(this.path, { readOnly: true })
     try {
       this.verifyDatabase(db, identity)
-      return db.prepare('SELECT id, body FROM arrangements ORDER BY position').all().map(row => {
+      const lookup = db.prepare(loopIds ? 'SELECT id, body FROM arrangements WHERE id=?' : 'SELECT id, body FROM arrangements ORDER BY position')
+      const rows = loopIds ? loopIds.flatMap(id => {
+        const row = lookup.get(id)
+        return row ? [row] : []
+      }) : lookup.all()
+      return rows.map(row => {
         const loop = parseLoop(JSON.parse(String(row.body)))
         if (loop.loopId !== row.id) throw new Error('A saved arrangement does not match its original identity.')
         return loop

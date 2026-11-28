@@ -1,5 +1,5 @@
 import { homeZoneId } from './mote-model.js'
-import { createHostAutomation } from './automation-owner.js'
+import { createAutomationAgentOwner, createHostAutomation } from './automation-owner.js'
 import { createMoteScheduleThreads, type InternalScheduleThread } from './mote-schedule-threads.js'
 import { moteExecutorPriority } from '@agentmux/core/mote-preferences'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
@@ -279,20 +279,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   }
   const spatialAgentControl = configurationPath ? createHostSpatialAgentControl({ configurationPath, spatial: spatialState, runtime: originalRuntime,
     agentMuxContext: async request => await goals?.contextForSpatialOpen(request) }) : undefined
-  if (automation && options.store instanceof AgentMuxFileAgentSessionStore) {
-    automation.progress.setAutomationAgentResolver(async (sessionId, agentId) => {
-      const client = originalRuntime().client
-      const identity = agentId ? await client.readAgentIdentity(agentId) : await client.retainAgentIdentity(sessionId)
-      if (!identity) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
-      const selected = await client.inspectAgentCreation(identity.currentSessionId)
-      const scope = selected.kind === 'agent' ? selected : selected.kind === 'retired-agent' && !selected.recordDeletion ? selected.history : undefined
-      if (!scope || selected.agentSessionId !== identity.currentSessionId || selected.hostId !== 'local')
-        throw new AgentMuxError('The Agent’s current transfer scope is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
-      return { agentId: identity.agentId, target: { agentSessionId: selected.agentSessionId, hostId: selected.hostId,
-        providerId: scope.providerId, workspacePath: scope.workspacePath }, ...(scope.inputEpoch === undefined ? {} : { inputEpoch: scope.inputEpoch }),
-        ...(selected.kind === 'retired-agent' ? { retired: true as const } : {}) }
-    })
-  }
+  if (automation && options.store instanceof AgentMuxFileAgentSessionStore)
+    automation.progress.setAutomationAgentOwner(createAutomationAgentOwner(() => originalRuntime().client))
   if (automation && moteMain && content?.files && spatialAgentControl && options.store instanceof AgentMuxFileAgentSessionStore) {
     const files = content.files
     const resourceForSchedule = async (work: InternalScheduleThread) => {

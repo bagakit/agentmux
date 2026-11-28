@@ -11,7 +11,7 @@ type Claim = { threadId: string; sessionId: string; run: AgentMuxRunRef; inputEp
   recap: { text: string; truncated: boolean }; accepted?: { runId: string; delivery: 'native-admitted' | 'terminal-confirmed' } }
 type Client = Pick<AgentMuxClient, 'ensureAgentContinuity' | 'inspectAgentCreation' | 'inspectAgentInput' |
   'submitAgentPrompt' | 'rejoinAgentInputWaiting' | 'listHostExecutors' | 'readAgentInputEpoch' |
-  'retainAgentIdentity' | 'readAgentIdentity' | 'adoptAgentIdentitySession'>
+  'readAgentIdentity' | 'adoptAgentIdentitySession'>
 export type WorkspaceScheduleThread = { kind: 'workspace'; thread: 'reuse'; space: NonNullable<import('@agentmux/core').ContinuousProgressLoop['threadSpace']> }
 export type InternalScheduleThread = MoteInternalSchedule | WorkspaceScheduleThread
 type Options = {
@@ -142,13 +142,6 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
 
   return {
     resource,
-    async retainAgentIdentity(target: { agentSessionId: string; hostId: string; providerId: string; workspacePath: string }) {
-      const source = await client().inspectAgentCreation(target.agentSessionId)
-      if (source.kind !== 'agent' || source.agentSessionId !== target.agentSessionId || source.hostId !== target.hostId ||
-          source.providerId !== target.providerId || source.workspacePath !== target.workspacePath)
-        return unconfirmed('The original Agent identity could not be confirmed on this Host.')
-      return (await client().retainAgentIdentity(source.agentSessionId)).agentId
-    },
     hasUnpreparedOccurrence(work: InternalScheduleThread, scheduleId: string, at: number, previous?: MoteWorkPublication) {
       try {
         if (claimAt(scheduleId, at)) return false
@@ -181,6 +174,8 @@ export function createMoteScheduleThreads({ path, client, resource, launch }: Op
         const session = await prepareThread(work, threadId, occurrenceAt, original.executors, assertDispatchAllowed,
           targetSessionId ? { sessionId: targetSessionId, path: expectedPath, ...(agentId ? { agentId } : {}) } : undefined)
         if (session.workspacePath !== original.path) return unconfirmed('The Thread execution directory differs from its original execution resource.')
+        if (agentId && (await client().readAgentIdentity(agentId))?.currentSessionId !== session.agentSessionId)
+          return unconfirmed('The Agent changed its current Session before this occurrence was claimed.')
         claim = { threadId, sessionId: session.agentSessionId, run: session.run, ...(session.inputEpoch ? { inputEpoch: session.inputEpoch } : {}),
           recap: { text: body.slice(0, scheduleEventRecapLimit), truncated: body.length > scheduleEventRecapLimit } }
         await assertCurrent()

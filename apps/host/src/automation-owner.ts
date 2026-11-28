@@ -1,5 +1,6 @@
 import { dirname } from 'node:path'
-import { AgentMuxError, type AgentMuxHeadlessRuntime } from '@agentmux/core'
+import { AgentMuxError, sameContinuousProgressTarget, type AgentIdentityBinding, type AgentMuxClient,
+  type AgentMuxHeadlessRuntime, type AutomationAgentScope, type ContinuousProgressTarget } from '@agentmux/core'
 import { openGoalFiniteInput, openGoalFiniteInspection } from './goal-finite-runtime.js'
 import { createGoalRuntime, type GoalExecutionClient } from './goal-runtime.js'
 import { ContinuousProgressLoopManager } from './continuous-progress-loop-manager.js'
@@ -8,6 +9,36 @@ import { deliverContinuousProgress } from './continuous-progress-delivery.js'
 import { readSchedulePlugins } from './schedule-plugins.js'
 import { checkInHumanObservation } from './agent-schedule-check-in.js'
 import { createGoalAutomationPause } from './goal-automation-pause.js'
+
+/** Map the Core binding to its exact execution address once for Automation callers. */
+export function createAutomationAgentOwner(client: () => AgentMuxClient) {
+  async function execution(owner: AgentMuxClient, binding: AgentIdentityBinding) {
+    const selected = await owner.inspectAgentCreation(binding.currentSessionId)
+    const scope = selected.kind === 'agent' ? selected : selected.kind === 'retired-agent' && !selected.recordDeletion ? selected.history : undefined
+    if (!scope || selected.agentSessionId !== binding.currentSessionId || selected.hostId !== 'local')
+      throw new AgentMuxError('The Agent’s current Automation execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return { agentId: binding.agentId, target: {
+      agentSessionId: selected.agentSessionId, hostId: selected.hostId, providerId: scope.providerId, workspacePath: scope.workspacePath
+    }, ...(scope.inputEpoch === undefined ? {} : { inputEpoch: scope.inputEpoch }),
+    ...(selected.kind === 'retired-agent' ? { retired: true as const } : {}) }
+  }
+  return {
+    readIdentity(sessionId: string) { return client().readAgentIdentityForSession(sessionId) },
+    async resolve(identity: { agentId: string } | { sessionId: string }) {
+      const owner = client()
+      const binding = 'agentId' in identity ? await owner.readAgentIdentity(identity.agentId) : await owner.retainAgentIdentity(identity.sessionId)
+      if (!binding) throw new AgentMuxError('The original Automation Agent is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      return await execution(owner, binding)
+    },
+    async readScope(target: ContinuousProgressTarget): Promise<AutomationAgentScope | undefined> {
+      if (target.hostId !== 'local') return undefined
+      const binding = await client().readAgentIdentityForSession(target.agentSessionId)
+      if (binding?.currentSessionId !== target.agentSessionId) return undefined
+      if (!binding.currentTarget) throw new AgentMuxError('The Agent’s current Automation execution is unconfirmed.', 'AGENT_IDENTITY_UNCONFIRMED')
+      return sameContinuousProgressTarget(binding.currentTarget, target) ? { agentId: binding.agentId, target: binding.currentTarget } : undefined
+    }
+  }
+}
 
 export type HostAutomationOptions = {
   configurationPath: string

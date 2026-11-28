@@ -3170,6 +3170,11 @@ export class AgentMuxClient {
     return await this.store.readAgentIdentity(safeId(agentId, 'Agent identity'))
   }
 
+  async readAgentIdentityForSession(agentSessionId: string) {
+    if (!this.store.readAgentIdentityForSession) throw new AgentMuxError('The original durable Agent identity owner is unavailable.', 'AGENT_IDENTITY_UNCONFIRMED')
+    return await this.store.readAgentIdentityForSession(safeId(agentSessionId, 'Session identity'))
+  }
+
   /** Host-owned continuation of the same Agent. Derivation uses a separate Agent identity. */
   async adoptAgentIdentitySession(change: import('./agent-session-store.js').AgentIdentitySessionChange, signal?: AbortSignal) {
     if (!this.store.adoptAgentIdentitySession) throw new AgentMuxError('The original durable Agent identity owner is unavailable.', 'AGENT_IDENTITY_UNCONFIRMED')

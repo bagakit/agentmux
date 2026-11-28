@@ -1,8 +1,9 @@
 import { optionalInputEpoch } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
-import { parseScheduleTarget, parseScheduleRecord, parseProgressTaskSource } from './public-rpc-schedules.js'
-import { continuousProgressRequestDigest, isAgentSchedule, parseGoalContinuationLoop, type ContinuousProgressLoop, type ContinuousProgressTarget, type ContinuousProgressTaskSource } from './continuous-progress-scheduler.js'
+import { parseScheduleTarget, parseScheduleRecord, parseProgressTaskSource, parseAutomationAgentScope } from './public-rpc-schedules.js'
+import { continuousProgressRequestDigest, isAgentSchedule, matchesAutomationTarget, parseGoalContinuationLoop, sameContinuousProgressTarget,
+  type AutomationAgentScope, type ContinuousProgressLoop, type ContinuousProgressTarget, type ContinuousProgressTaskSource } from './continuous-progress-scheduler.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 export type AgentProgressParams = {
   'agent.progress.list': { target: ContinuousProgressTarget; operationId?: string }
@@ -12,17 +13,16 @@ export type AgentProgressParams = {
   'agent.progress.update': { target: ContinuousProgressTarget; loopId: string; expectedLoop: ContinuousProgressLoop; intervalMs: number; prompt: string; operationId: string }
 }
 export type AgentProgressMethod = keyof AgentProgressParams
-export type AgentProgressResults = { 'agent.progress.list': { loops: ContinuousProgressLoop[] }; 'agent.progress.create': { loop: ContinuousProgressLoop; diskDurability: 'confirmed' }; 'agent.progress.action': { loop: ContinuousProgressLoop; diskDurability: 'confirmed' }; 'agent.progress.update': { loop: ContinuousProgressLoop; diskDurability: 'confirmed' } }
+type ProgressReceipt = { loop: ContinuousProgressLoop; diskDurability: 'confirmed'; agentScope?: AutomationAgentScope }
+export type AgentProgressResults = { 'agent.progress.list': { loops: ContinuousProgressLoop[]; agentScope?: AutomationAgentScope };
+  'agent.progress.create': ProgressReceipt; 'agent.progress.action': ProgressReceipt; 'agent.progress.update': ProgressReceipt }
 export type AgentProgressOwner = { call<M extends AgentProgressMethod>(method: M, input: AgentProgressParams[M], context: AgentMuxRpcCallContext): Promise<AgentProgressResults[M]> }
 export const AGENT_PROGRESS_METHODS = { 'agent.progress.list': 'short', 'agent.progress.create': 'long', 'agent.progress.action': 'long', 'agent.progress.update': 'long' } as const
 export const isAgentProgressMethod = (value: string): value is AgentProgressMethod => Object.hasOwn(AGENT_PROGRESS_METHODS, value)
 const id = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && !/[\0\r\n]/u.test(v)
-const sameTarget = (left: ContinuousProgressTarget, right: ContinuousProgressTarget) =>
-  left.hostId === right.hostId && left.agentSessionId === right.agentSessionId && left.providerId === right.providerId && left.workspacePath === right.workspacePath
-
 export function progressCreationMatches(loop: ContinuousProgressLoop, request: AgentProgressParams['agent.progress.create']): boolean {
   if (isAgentSchedule(loop) || loop.taskSource?.kind === 'goal' || loop.creationOperationId !== request.operationId ||
-    !sameTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt || loop.intervalMs !== request.intervalMs)
+    !sameContinuousProgressTarget(loop.originalAutomationTarget ?? loop, request.target) || loop.prompt !== request.prompt || loop.intervalMs !== request.intervalMs)
     return false
   if (loop.creationRequestDigest !== undefined) return loop.creationRequestDigest === continuousProgressRequestDigest(request)
   return !loop.originalAutomationTarget && loop.inputEpoch === request.inputEpoch && JSON.stringify(loop.taskSource) === JSON.stringify(request.taskSource)
@@ -44,13 +44,16 @@ export function parseAgentProgressParams<M extends AgentProgressMethod>(method: 
   return p as AgentProgressParams[M]
 }
 export function parseAgentProgressResult<M extends AgentProgressMethod>(method: M, result: unknown, input: AgentProgressParams[M]): AgentProgressResults[M] {
-  const p = rpcRecord(result, method === 'agent.progress.list' ? ['loops'] : ['loop','diskDurability'], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(result, method === 'agent.progress.list' ? ['loops', 'agentScope'] : ['loop','diskDurability','agentScope'], 'CONTROL_PROTOCOL_ERROR')
+  const scope = p.agentScope === undefined ? undefined : parseAutomationAgentScope(p.agentScope, input.target)
   if (method === 'agent.progress.list' && !Array.isArray(p.loops) || method !== 'agent.progress.list' && p.diskDurability !== 'confirmed') throw new AgentMuxError('Continuous progress observation is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
   const loops = method === 'agent.progress.list' ? p.loops as unknown[] : [p.loop]
   for (const value of loops) {
     const goal = method === 'agent.progress.list' && (value as ContinuousProgressLoop | null)?.taskSource?.kind === 'goal'
     const loop = goal ? parseGoalContinuationLoop(value) : parseScheduleRecord(value)
-    if (isAgentSchedule(loop) || !goal && loop.taskSource?.kind === 'goal' || method !== 'agent.progress.create' && !sameTarget(loop, input.target)) throw new AgentMuxError('Continuous progress returned another exact target.', 'CONTROL_PROTOCOL_ERROR')
+    if (isAgentSchedule(loop) || !goal && loop.taskSource?.kind === 'goal' ||
+      method !== 'agent.progress.create' && !matchesAutomationTarget(loop, input.target, goal ? undefined : scope))
+      throw new AgentMuxError('Continuous progress returned another exact target.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.list' && input.operationId !== undefined && loop.creationOperationId !== input.operationId && loop.lastMutation?.operationId !== input.operationId) throw new AgentMuxError('Continuous progress returned another original operation.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.create' && !progressCreationMatches(loop, input as AgentProgressParams['agent.progress.create'])) throw new AgentMuxError('Continuous progress returned another original creation.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.action') {

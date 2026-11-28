@@ -24,6 +24,20 @@ export type ContinuousProgressTarget = {
   workspacePath: string
 }
 
+/** The original owner confirmed this execution address currently represents the Agent. */
+export type AutomationAgentScope = { agentId: string; target: ContinuousProgressTarget }
+
+export function sameContinuousProgressTarget(left: ContinuousProgressTarget, right: ContinuousProgressTarget): boolean {
+  return left.hostId === right.hostId && left.agentSessionId === right.agentSessionId &&
+    left.providerId === right.providerId && left.workspacePath === right.workspacePath
+}
+
+export function matchesAutomationTarget(loop: ContinuousProgressLoop, target: ContinuousProgressTarget, scope?: AutomationAgentScope): boolean {
+  if (loop.targetAgentId === undefined) return sameContinuousProgressTarget(loop, target)
+  return scope?.agentId === loop.targetAgentId && sameContinuousProgressTarget(scope.target, target) &&
+    loop.hostId === target.hostId && loop.workspacePath === target.workspacePath
+}
+
 /** Host-selected read-only source locator; Core does not interpret its business lifecycle. */
 export type ContinuousProgressGoalSource = { kind: 'goal'; goalId: string; alignmentRevision: number; workRound?: number }
 export type ContinuousProgressTaskSource = { kind?: 'feature'; root: string; ownerId: string; readerPath: string } | ContinuousProgressGoalSource
@@ -149,6 +163,7 @@ type SchedulePosition = readonly [id: string, ordinal: number]
 
 export type ContinuousProgressScheduleScope = {
   target?: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>
+  targetAgentId?: string
   directory?: Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>
   mote?: { target: MotePreferencesTarget; managedSourceId?: string; directoryPaths?: readonly string[] }
 }
@@ -214,6 +229,14 @@ export class ContinuousProgressScheduler {
     return selected.map(loop => structuredClone(loop))
   }
 
+  listAutomationTarget(target: ContinuousProgressTarget, scope?: AutomationAgentScope): ContinuousProgressLoop[] {
+    const records: ContinuousProgressLoop[] = []
+    for (const { record } of this.scheduleCandidates({ target, ...(scope ? { targetAgentId: scope.agentId } : {}) }, -1, this.lastSavedOrdinal())) {
+      if (matchesAutomationTarget(record, target, scope)) records.push(structuredClone(record))
+    }
+    return records
+  }
+
   /** Original IDs only; a source observation never clones unrelated prompt bodies. */
   listManaged(sourceId: string): ContinuousProgressLoop[] {
     return this.indexedRecords(this.sourceLoops.get(sourceId)).map(loop => structuredClone(loop))
@@ -250,7 +273,10 @@ export class ContinuousProgressScheduler {
       ...(mote.managedSourceId ? [this.sourceLoops.get(mote.managedSourceId)] : []),
       ...(mote.directoryPaths ?? []).map(workspacePath =>
         this.directoryLoops.get(this.directoryKey({ hostId: mote.target.expectedResource.hostId, workspacePath }))),
-    ] : scope.target ? [this.targetLoops.get(this.targetKey(scope.target))]
+    ] : scope.target ? [
+      this.targetLoops.get(this.targetKey(scope.target)),
+      ...(scope.targetAgentId ? [this.targetLoops.get(this.agentKey(scope.target.hostId, scope.targetAgentId))] : [])
+    ]
       : scope.directory ? [this.directoryLoops.get(this.directoryKey(scope.directory))]
       : [this.order]
     const cursors = indexes.map(index => {
@@ -297,6 +323,10 @@ export class ContinuousProgressScheduler {
     return JSON.stringify([target.hostId, target.agentSessionId])
   }
 
+  private agentKey(hostId: string, agentId: string): string {
+    return JSON.stringify(['agent', hostId, agentId])
+  }
+
   private directoryKey(target: Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>): string {
     return JSON.stringify([target.hostId, target.workspacePath])
   }
@@ -327,6 +357,7 @@ export class ContinuousProgressScheduler {
     if (loop.status === 'stopped') this.scheduledLoops.delete(loop.loopId)
     else this.scheduledLoops.add(loop.loopId)
     this.addIndex(this.targetLoops, this.targetKey(loop), loop.loopId, ordinal)
+    if (loop.targetAgentId) this.addIndex(this.targetLoops, this.agentKey(loop.hostId, loop.targetAgentId), loop.loopId, ordinal)
     this.addIndex(this.directoryLoops, this.directoryKey(loop), loop.loopId, ordinal)
     if (loop.moteWork) this.addIndex(this.moteLoops, this.moteKey(loop.moteWork.mote), loop.loopId, ordinal)
     if (loop.managedSource) this.addIndex(this.sourceLoops, loop.managedSource.sourceId, loop.loopId, ordinal)
@@ -339,6 +370,8 @@ export class ContinuousProgressScheduler {
     } else {
       const oldKey = this.targetKey(previous)
       if (oldKey !== this.targetKey(loop)) this.removeIndex(this.targetLoops, oldKey, loop.loopId)
+      if (previous.targetAgentId && (previous.hostId !== loop.hostId || previous.targetAgentId !== loop.targetAgentId))
+        this.removeIndex(this.targetLoops, this.agentKey(previous.hostId, previous.targetAgentId), loop.loopId)
       const oldDirectory = this.directoryKey(previous)
       if (oldDirectory !== this.directoryKey(loop)) this.removeIndex(this.directoryLoops, oldDirectory, loop.loopId)
       const oldMote = previous.moteWork && this.moteKey(previous.moteWork.mote)
@@ -354,7 +387,10 @@ export class ContinuousProgressScheduler {
     if (!input.hostId || !input.agentSessionId || !input.providerId || !input.workspacePath || !input.prompt.trim()) throw new Error('Continuous progress needs an exact target and a nonempty prompt.')
     if (!Number.isFinite(input.intervalMs) || input.intervalMs <= 0) throw new Error('Loop interval must be positive.')
     const goalId = input.taskSource?.kind === 'goal' ? input.taskSource.goalId : undefined
-    if (this.list({ hostId: input.hostId, agentSessionId: input.agentSessionId }).some(loop => !isAgentSchedule(loop) && loop.status !== 'stopped'
+    const owned = input.targetAgentId
+      ? this.listAutomationTarget(input, { agentId: input.targetAgentId, target: input })
+      : this.list({ hostId: input.hostId, agentSessionId: input.agentSessionId })
+    if (owned.some(loop => !isAgentSchedule(loop) && loop.status !== 'stopped'
       && (loop.taskSource?.kind === 'goal' ? loop.taskSource.goalId : undefined) === goalId)) {
       throw new Error(`A loop already exists for Agent ${input.agentSessionId}.`)
     }

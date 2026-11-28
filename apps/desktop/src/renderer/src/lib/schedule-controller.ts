@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { dequal } from 'dequal'
-import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import type { AutomationAgentScope, ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
 import { matchesScheduleList, type MoteScheduleScope, type ScheduleOccurrenceEdit, scheduleMatchesCreation, scheduleMatchesOccurrenceEdit, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -30,6 +30,7 @@ type ScheduleProjection = {
   key: string
   records: readonly ContinuousProgressLoop[]
   confirmedScope?: Extract<MoteScheduleScope, { status: 'confirmed' }> | undefined
+  agentScope?: AutomationAgentScope | undefined
   observed?: boolean
   directoryIssue?: string | undefined
   readError?: string
@@ -42,12 +43,20 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
   const [held, setHeld] = useState<ScheduleProjection>()
   const projection = held?.key === key ? held : undefined
   const confirmedScope = useRef(projection?.confirmedScope); confirmedScope.current = projection?.confirmedScope
+  const agentScope = useRef(projection?.agentScope); agentScope.current = projection?.agentScope
   const [refresh, setRefresh] = useState(0)
   const accept = useCallback((record: ContinuousProgressLoop) => {
     if (!key || current.current !== key) return
     const exact = JSON.parse(key) as ScheduleQuery
-    if (!matchesScheduleList(record, exact, confirmedScope.current))
+    if (!matchesScheduleList(record, exact, confirmedScope.current, agentScope.current)) {
+      if (exact.target && record.targetAgentId) {
+        // A creation can establish this Agent binding after the last list receipt.
+        // Read the current scope before applying the already confirmed arrangement.
+        setRefresh(value => value + 1)
+        return
+      }
       throw new Error('The Host returned another arrangement target. Original input is kept.')
+    }
     const pending = reading.current.get(key)
     if (pending) pending.concurrent = mergeSchedules(pending.concurrent, [record])
     setHeld(previous => previous?.key === key
@@ -75,8 +84,9 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
         if (!isCurrent()) return
         const schedules: ContinuousProgressLoop[] = []
         let moteScope: MoteScheduleScope | undefined
+        let selectedAgentScope: AutomationAgentScope | undefined
         const publish = (finished: boolean, readError?: string) => {
-          const incoming = schedules.slice(), observedScope = moteScope
+          const incoming = schedules.slice(), observedScope = moteScope, observedAgent = selectedAgentScope
           setHeld(previous => {
             const prior = previous?.key === key ? previous : undefined
             if (!finished && !readError && prior?.observed) return prior
@@ -86,9 +96,10 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
             const selected = ids ? retained?.filter(record => ids.has(record.loopId) || partial && !record.moteWork) : retained
             const preserved = selected?.length === retained?.length ? retained ?? [] : selected ?? []
             const confirmed = observedScope?.status === 'confirmed' ? observedScope : prior?.confirmedScope
-            const concurrent = flight.concurrent.filter(record => matchesScheduleList(record, exact, confirmed))
+            const confirmedAgent = finished ? observedAgent : observedAgent ?? prior?.agentScope
+            const concurrent = flight.concurrent.filter(record => matchesScheduleList(record, exact, confirmed, confirmedAgent))
             return { key, records: mergeSchedules(mergeSchedules(preserved, incoming), concurrent),
-              observed: finished, confirmedScope: confirmed, directoryIssue: partial ? observedScope?.reason : undefined,
+              observed: finished, confirmedScope: confirmed, agentScope: confirmedAgent, directoryIssue: partial ? observedScope?.reason : undefined,
               ...(readError ? { readError } : {}) }
           })
         }
@@ -98,6 +109,7 @@ export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: bo
             const page = await api.schedule.list(cursor ? { ...exact, cursor } : exact)
             if (!isCurrent()) return
             moteScope = page.moteScope
+            selectedAgentScope = page.agentScope
             schedules.push(...page.schedules)
             if (!cursor && page.nextCursor) publish(false)
             cursor = page.nextCursor

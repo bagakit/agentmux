@@ -347,10 +347,12 @@ function retainedExecutionDirectories(sessions: readonly AgentMuxStoredAgentSess
 export type AgentRunOwner = { kind: 'current'; agentSessionId: string } | { kind: 'retired' }
 
 export type AgentIdentityBinding = { agentId: string; currentSessionId: string }
+export type AgentIdentitySessionLookup = AgentIdentityBinding & { currentTarget?: import('./continuous-progress-scheduler.js').ContinuousProgressTarget }
 export type AgentIdentitySessionChange = { agentId: string; previousSessionId: string; successorSessionId: string; creationOperationId: string }
 
 export type AgentMuxAgentSessionStore = {
   readAgentIdentity?(agentId: string): Promise<AgentIdentityBinding | null>
+  readAgentIdentityForSession?(agentSessionId: string): Promise<AgentIdentitySessionLookup | null>
   retainAgentIdentity?(agentSessionId: string): Promise<AgentIdentityBinding>
   adoptAgentIdentitySession?(change: AgentIdentitySessionChange, signal?: AbortSignal): Promise<AgentIdentityBinding>
   /** Original namespace cut, independent of whether a new SID already exists. */
@@ -3080,15 +3082,38 @@ export class AgentMuxFileAgentSessionStore implements AgentMuxAgentSessionStore 
 
   private identityBinding(db: DatabaseSync, by: 'session_id' | 'agent_id', id: string): AgentIdentityBinding | null {
     if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_identity_sessions'").get()) return null
-    const row = db.prepare(`SELECT member.agent_id, current.session_id FROM agent_identity_sessions member
-      JOIN agent_identity_sessions current ON current.agent_id=member.agent_id AND current.is_current=1
-      WHERE member.${by}=? LIMIT 1`).get(id)
+    const row = by === 'agent_id'
+      ? db.prepare('SELECT agent_id, session_id FROM agent_identity_sessions WHERE is_current=1 AND agent_id=?').get(id)
+      : db.prepare(`SELECT member.agent_id, current.session_id FROM agent_identity_sessions member
+        JOIN agent_identity_sessions current ON current.agent_id=member.agent_id AND current.is_current=1
+        WHERE member.session_id=?`).get(id)
     return row ? { agentId: String(row.agent_id), currentSessionId: String(row.session_id) } : null
   }
 
   async readAgentIdentity(agentId: string): Promise<AgentIdentityBinding | null> {
     await this.tail
     return await this.withReadDatabase(db => this.identityBinding(db, 'agent_id', agentId), () => null)
+  }
+
+  async readAgentIdentityForSession(agentSessionId: string): Promise<AgentIdentitySessionLookup | null> {
+    await this.tail
+    return await this.withReadDatabase(db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_identity_sessions'").get()) return null
+      // Read the binding and execution metadata in one snapshot. A lookup
+      // can identify a predecessor without granting it the current scope.
+      const row = db.prepare(`SELECT member.agent_id, current.session_id,
+        coalesce(json_extract(active.json,'$.hostId'), json_extract(retired.json,'$.hostId')) AS host,
+        coalesce(json_extract(active.json,'$.providerId'), json_extract(retired.json,'$.history.providerId')) AS provider,
+        coalesce(json_extract(active.json,'$.workspacePath'), json_extract(retired.json,'$.history.workspacePath')) AS path
+        FROM agent_identity_sessions member JOIN agent_identity_sessions current ON current.agent_id=member.agent_id AND current.is_current=1
+        LEFT JOIN sessions active ON active.id=current.session_id
+        LEFT JOIN retired_sessions retired ON retired.id=current.session_id AND json_type(retired.json,'$.recordDeletion') IS NULL
+        WHERE member.session_id=?`).get(agentSessionId)
+      if (!row) return null
+      const binding = { agentId: String(row.agent_id), currentSessionId: String(row.session_id) }
+      if (typeof row.host !== 'string' || typeof row.provider !== 'string' || typeof row.path !== 'string') return binding
+      return { ...binding, currentTarget: { hostId: row.host, providerId: row.provider, workspacePath: row.path, agentSessionId: binding.currentSessionId } }
+    }, () => null)
   }
 
   async retainAgentIdentity(agentSessionId: string): Promise<AgentIdentityBinding> {
