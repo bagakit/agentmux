@@ -145,6 +145,7 @@ it('measures the actual existing Workspace consumers without unrelated workspace
 })
 
 it('retains this workspace durable orphan Tab outside the current layout membership', async () => {
+  const sessions = useAppStore.getState().sessions
   const active = createWorkbenchTab('active-launcher', { kind: 'launcher', regionId: 'active-region', workspaceId: 'related-workspace' })
   const orphan = createWorkbenchTab('durable-orphan', { kind: 'launcher', regionId: 'orphan-region', workspaceId: 'related-workspace' })
   const foreign = createWorkbenchTab('foreign-orphan', { kind: 'launcher', regionId: 'foreign-region', workspaceId: 'foreign-workspace' })
@@ -152,8 +153,23 @@ it('retains this workspace durable orphan Tab outside the current layout members
     layouts: { 'related-workspace': createWorkspaceLayout('group', [active.id]) } })
   await act(async () => root.render(createElement(WorkspaceWorkbench, { workspaceId: 'related-workspace', viewHostPrefix: 'orphan-source' })))
   expect(container.querySelectorAll('.retained-workbench-view')).toHaveLength(2)
-  expect(container.textContent).toContain('Restoring Tab layout')
-  expect(useAppStore.getState().tabs).toEqual({ [active.id]: active, [orphan.id]: orphan, [foreign.id]: foreign })
+  const originalRegion = () => container.querySelector('[data-workbench-region-id="orphan-region"]')
+  const retained = originalRegion()
+  expect(retained).not.toBeNull()
+  expect(retained!.textContent).toContain('Group placement is not confirmed')
+  expect(retained!.textContent).toContain('original Group in Space')
+  expect(retained!.querySelector('.launcher-agents-head')).toBeNull()
+  expect(container.querySelector('[data-workbench-region-id="foreign-region"]')).toBeNull()
+  const originalTabs = { [active.id]: active, [orphan.id]: orphan, [foreign.id]: foreign }
+  expect(useAppStore.getState().tabs).toEqual(originalTabs)
+  await act(async () => useAppStore.setState({ layouts: {
+    'related-workspace': createWorkspaceLayout('group', [orphan.id, active.id])
+  } }))
+  expect(originalRegion()).toBe(retained)
+  expect(retained!.textContent).not.toContain('Group placement is not confirmed')
+  expect(retained!.querySelector('.launcher-agents-head')).not.toBeNull()
+  expect(useAppStore.getState().tabs).toEqual(originalTabs)
+  expect(useAppStore.getState().sessions).toBe(sessions)
 })
 
 it('reads the latest global Tab facts at Close and preserves a same Session view added in another workspace', async () => {
