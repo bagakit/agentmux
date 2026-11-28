@@ -1,7 +1,7 @@
 import { agentTakeoverInput } from '@agentmux/core/mote-dialogue'
 import { moteQuickBaseline } from '@agentmux/core/mote-preferences'
 import { moteMainBaseline, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
-import { composeAgentDerivedAction, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
+import { composeAgentDerivedAction, requireAgentDerivedExecutor, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseAgentMuxCreationFailure, type AgentMuxCreationFailure, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import type { AgentNativeResumeSource, AgentSessionHistoryDescriptor, AgentMuxRunRef, AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
@@ -42,7 +42,7 @@ type TakeoverSourceDetails = {
   /** The full original Core request is retained only for this client intent and its recovery. */
   coreRequest?: AgentMuxRpcParams<'agent.open'> & { operationId: string }
   /** A user's custom derived action retains its own instruction and creation contract. */
-  derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId'>
+  derived?: Pick<AgentDerivedAction, 'id' | 'label' | 'instruction' | 'executorId' | 'allowedExecutorIds' | 'skipDerivePage'>
 }
 
 export type TakeoverSource = TakeoverSourceDetails & (
@@ -310,6 +310,7 @@ export function focusTakeoverResult(source: TakeoverSource, report: AgentMuxSpac
 export async function takeOverSession(source: TakeoverSource, executorId: string, current: () => boolean, previousRequestId?: string,
   onSubmitted?: (operation: AgentOperationFeedback) => void): Promise<AgentMuxSpaceMutationReport> {
   if (!source.derived) return takeOverAtDestination(source, executorId, current, previousRequestId, onSubmitted)
+  requireAgentDerivedExecutor(source.derived, executorId)
   if (!current() || !ownsTakeoverRegion(source)) throw new Error('The original Region or Session changed. No replacement source was used; its work is kept.')
   source = await exactTakeoverSource(source)
   const expectedRegion = source.kind !== 'saved' && source.kind !== 'session' && source.expectedControl
@@ -377,16 +378,21 @@ export async function takeOverSession(source: TakeoverSource, executorId: string
     return submit({ schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
       destination, content })
   }
+  const regionTarget = derivedRegionDestination(source, catalog)
+  if (!regionTarget || source.destination && source.destination.zoneId !== regionTarget.zoneId)
+    throw new Error('The original execution location is unconfirmed. Re-read its Project; the original Session and draft are kept.')
+  // The display may have moved to another Host. Execution stays at the source
+  // Zone; the new Tab may still appear beside the original in this display.
+  return submit({ schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
+    destination: regionTarget, content })
+}
+
+export function derivedRegionDestination(source: TakeoverSource, catalog: ReturnType<typeof spatialCatalog>): AgentNewTabDestination | undefined {
   const location = catalog.locations.find(item => item.tabId === source.origin.tabId && item.regionId === source.origin.regionId &&
     item.displayWorkspaceId === source.origin.workspaceId && item.groupId === source.origin.tabGroupId)
   const zones = catalog.zones.filter(zone => zone.hostId === source.hostId && zone.directoryPath === source.cwd)
   const zone = zones.find(item => item.zoneId === location?.zoneId) ?? (zones.length === 1 ? zones[0] : undefined)
-  if (!zone || !location) throw new Error('The original execution location is unconfirmed. Re-read its Project; the original Session and draft are kept.')
-  // The display may have moved to another Host. Execution stays at the source
-  // Zone; the new Tab may still appear beside the original in this display.
-  return submit({ schemaVersion: 5, requestId, operation: 'agent.open', focus: false,
-    destination: { zoneId: zone.zoneId, displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId, newTab: true },
-    content })
+  if (zone && location) return { zoneId: zone.zoneId, displayWorkspaceId: location.displayWorkspaceId, groupId: location.groupId, newTab: true }
 }
 
 export function takeoverPromotionRefusal(error: unknown): 'MOTE_ARCHIVED' | 'PROMOTION_DISABLED' | null {

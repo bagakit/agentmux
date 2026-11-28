@@ -4,13 +4,13 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import { isLocalTakeoverResource, type AgentMuxSpaceDestination, type AgentMuxSpaceMutationReport } from '@agentmux/core/control'
-import { agentDeriveHandoffChoices, type AgentDeriveHandoffChoiceId } from '@agentmux/core/agent-derived-actions'
+import { agentDeriveHandoffChoices, allowsAgentDerivedExecutor, type AgentDeriveHandoffChoiceId } from '@agentmux/core/agent-derived-actions'
 import { groupIds } from '@agentmux/layout'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
-import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
+import { derivedRegionDestination, focusTakeoverResult, inspectTakeover, inspectTakeoverClub, observedTakeoverNature, takeoverNatureLabel, takeoverPromotionRefusal, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
 import { agentOperationKey, takeoverCreationNotApplied, type AgentOperationFeedback } from '../lib/agent-operation'
 import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
@@ -211,9 +211,18 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const host = config?.hosts.find(item => item.id === targetHostId)
   const hostInventory = hostExecutorInventoryMatches(inventory, host) ? inventory : undefined
   const hostExecutorsUnconfirmed = host?.kind === 'ssh' && hostInventory?.state !== 'ready'
-  // A derived action's default Agent comes first and takes the initial focus; choosing still submits once.
   const preferred = source.derived?.executorId
-  const executors = useMemo(() => targetHostId ? executorsForHost(config, targetHostId, detections, inventory) : [], [config?.executors, detections, inventory, host, targetHostId])
+  const executors = useMemo(() => targetHostId ? executorsForHost(config, targetHostId, detections, inventory)
+    .filter(executor => !source.derived || allowsAgentDerivedExecutor(source.derived, executor.id)) : [],
+  [config?.executors, detections, inventory, host, targetHostId, source.derived])
+  const [directLaunch] = useState(() => {
+    if (!active || !source.derived?.skipDerivePage || source.coreRequest || !preferred ||
+      !executors.some(executor => executor.id === preferred && executor.detection?.state === 'ready')) return null
+    const target = source.kind === 'session' ? source.destination && destination
+      : source.kind !== 'saved' && source.expectedControl ? derivedRegionDestination(source, catalog) : undefined
+    return target ? { executorId: preferred, destination: target } : null
+  })
+  const directLaunchStarted = useRef(false)
   const scratch = source.destinationKind === 'club' ? config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID) : undefined
   const remoteNewMote = promotion && Boolean(scratch?.hostId && !isLocalTakeoverResource(scratch))
   const clubInventory = useAppStore(state => scratch ? state.hostExecutorInventories[scratch.hostId] : undefined)
@@ -254,6 +263,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const completion = result?.presentation === 'celebration' ? result.report : null
   const reviewedResult = result?.presentation === 'review' ? result.report : null
   const [openIssue, setOpenIssue] = useState<string | null>(null)
+  const showReview = !directLaunch || Boolean(issue || result || closedRequest)
   const completionHeading = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
     if (completion && active) {
@@ -303,7 +313,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       node.querySelector<HTMLButtonElement>('[data-takeover-close]'))?.focus({ preventScroll: true })
   }
   useLayoutEffect(() => {
-    if (!active || closing || !surface.current) return
+    if (!active || closing || !showReview || !surface.current) return
     const node = surface.current, parent = node.parentElement
     const previous = originalInvoker(node)
     returnFocus.current = previous
@@ -317,7 +327,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       const target = previous?.isConnected ? previous : parent?.querySelector<HTMLElement>('.agent-region-header__more')
       if (visibleRef.current) restoreDerivedFocus(node, target)
     }
-  }, [active, closing])
+  }, [active, closing, showReview])
   async function accept(report: AgentMuxSpaceMutationReport, observed?: AgentOperationFeedback, submittedHere = false, afterSubmit = false) {
     if (!mounted.current || submitted.current) return
     if (observed && !afterSubmit) settleAgentCreation(observed, report)
@@ -374,7 +384,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       if (mounted.current && activeRef.current) setOpenIssue(presentError(error))
     } finally { if (mounted.current) setBusy(false) }
   }
-  async function choose(id: string, intent = workingSource, target = destination) {
+  async function choose(id: string, intent = workingSource, target = needsDestination ? destination : undefined) {
     if (admitted.current || !activeRef.current) return
     admitted.current = true
     // A focused choice becomes disabled while submitting. Keep keyboard cancel
@@ -429,6 +439,14 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       }
     } finally { if (mounted.current) setBusy(false) }
   }
+  useEffect(() => {
+    if (!active || !directLaunch || directLaunchStarted.current) return
+    directLaunchStarted.current = true
+    if (returnTrigger?.isConnected && returnTrigger.ownerDocument.activeElement === returnTrigger.ownerDocument.body)
+      returnTrigger.focus({ preventScroll: true })
+    void choose(directLaunch.executorId, source, directLaunch.destination)
+  }, [active, directLaunch])
+
   async function createClub(continuing = false) {
     if (creatingClub || busy || admitted.current || !activeRef.current) return
     const launch = workingSource.clubPreparation?.launch ?? (!continuing && placement && clubExecutor
@@ -587,6 +605,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     : <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}>
       <summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>{placementPicker}
     </details>
+  const actionHasNoExecutor = Boolean(source.derived?.allowedExecutorIds && !executors.length)
   const executorPicker = !needsDestination || destination && !remotePromotion && !remoteTakeover || workingSource.coreRequest
     ? <>{hostExecutorsUnconfirmed && host
       ? <Notice role="status" tone="unknown" heading="Executor inventory is unconfirmed">
@@ -595,10 +614,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           {hostInventory?.state === 'checking' ? 'Checking…' : 'Check this Host again'}
         </Button>
       </Notice> : null}
-      {!hostExecutorsUnconfirmed || executors.length ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || needsDestination && !destination || newPromotionDisabled && !workingSource.coreRequest}
+      {actionHasNoExecutor && !hostExecutorsUnconfirmed ? <Notice role="status" tone="warning" heading="No allowed Executor is configured on this Host">
+        <p>Review the action’s Executor range in Settings.</p>
+        {settings ? <Button type="button" onClick={() => settings.open('derived-actions')}>Open Derived actions</Button> : null}
+      </Notice> : null}
+      {!actionHasNoExecutor && (!hostExecutorsUnconfirmed || executors.length > 0) ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || needsDestination && !destination || newPromotionDisabled && !workingSource.coreRequest}
         onSelect={id => { void choose(id) }}
         onConfigure={host?.kind === 'ssh' && settings ? () => settings.openHostExecutors
           ? settings.openHostExecutors(host.id) : settings.openHost(host.id) : undefined} /> : null}</> : null
+  if (!showReview) return null
   return <DerivedActionPage surfaceRef={surface} active={active} closing={closing} className={promotion ? 'session-takeover--promotion' : ordinary ? 'session-takeover--handoff' : ''}
     aria-label={source.derived ? `${source.derived.label}: choose an Executor` : promotion ? 'Agent Promotion' : 'Take over this work'}
     data-derived-action={source.derived?.id} data-promotion-review={promotionReview || undefined} data-promotion-complete={completion ? '' : undefined}
