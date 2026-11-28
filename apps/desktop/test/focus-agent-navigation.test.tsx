@@ -18,6 +18,7 @@ import * as appStore from '../src/renderer/src/store'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchNavigationCatalog, workbenchSessionCatalog } from '../src/renderer/src/lib/workbench-navigation-catalog'
+import { resolveWorkbenchOccurrenceSelection } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { createCollaborationSessionSelector } from '../src/renderer/src/lib/collaboration-map-presentation'
 import { replaceSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { reduceAgentMembershipSnapshot } from '../src/renderer/src/lib/session-state'
@@ -96,42 +97,86 @@ it('records Focus card and Space Tab clicks against the same original workface w
   target: { ...focus.target, presentationId: 'space' }, terminalMs: null, inputReadyMs: null })
  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
 })
-it.each([1, 256])('reuses the live directory on first Focus card selection with %i unrelated Tabs', count => {
+it.each([
+ { count: 1, conflict: 'none' }, { count: 256, conflict: 'none' },
+ { count: 2, conflict: 'region' }, { count: 256, conflict: 'region' },
+ { count: 2, conflict: 'tab' }, { count: 256, conflict: 'tab' }
+])('reuses the live directory on first Focus card selection with $count unrelated Tabs (conflict: $conflict)', ({ count, conflict }) => {
  let regionReads = 0
  const unrelated = Array.from({ length: count }, (_, index) => {
-  const tab = createWorkbenchTab(`unrelated-tab-${index}`,
-   { kind: 'agent', phase: 'attached', regionId: `unrelated-region-${index}`, workspaceId: workspace.id, sessionId: 'target' })
-  return { ...tab, get regions() { regionReads++; return tab.regions } }
+  const key = `unrelated-tab-${index}`
+  const tabId = conflict === 'tab' && index === 1 ? 'unrelated-tab-0' : key
+  const regionId = conflict === 'region' && index === 1 ? 'unrelated-region-0' : `unrelated-region-${index}`
+  const tab = createWorkbenchTab(tabId, { kind: 'agent', phase: 'attached', regionId, workspaceId: workspace.id, sessionId: 'target' })
+  return [key, { ...tab, get regions() { regionReads++; return tab.regions } }] as const
  })
- const tabs = { ...useAppStore.getState().tabs, ...Object.fromEntries(unrelated.map(tab => [tab.id, tab])) }
+ const tabs = { ...Object.fromEntries(unrelated), ...useAppStore.getState().tabs }
  useAppStore.setState({ tabs, layouts: { [workspace.id]: createWorkspaceLayout('original-group', Object.keys(tabs)) } })
  const state = useAppStore.getState()
  const structural = workbenchNavigationCatalog(state)
  const live = workbenchSessionCatalog(state, null)
  expect(live.regions).toHaveLength(count + 1)
- expect(live.regions[0]?.runId).toBe(state.sessions[0]!.control.run.runId)
- expect(structural.regions[0]?.runId).toBeNull()
+ expect(live.regions.at(-1)?.runId).toBe(state.sessions[0]!.control.run.runId)
+ expect(structural.regions.at(-1)).toMatchObject({ regionId: 'original-region', runId: null })
  expect(regionReads).toBeGreaterThanOrEqual(count)
- let directoryReads = 0
- const countRows = <T,>(rows: T[]) => new Proxy(rows, { get(target, key, receiver) {
-  if (typeof key === 'string' && /^\d+$/.test(key)) directoryReads++
+ const counts = { live: 0, tabs: 0, regions: 0, locations: 0 }
+ const countRows = <T,>(rows: T[], table: keyof typeof counts) => new Proxy(rows, { get(target, key, receiver) {
+  if (typeof key === 'string' && /^\d+$/.test(key)) counts[table]++
   return Reflect.get(target, key, receiver)
  } })
- live.regions = countRows(live.regions)
- live.locations = countRows(live.locations)
- expect([...live.regions, ...live.locations]).toHaveLength(2 * (count + 1))
- expect(directoryReads).toBe(2 * (count + 1))
- directoryReads = 0
+ live.regions = countRows(live.regions, 'live')
+ live.locations = countRows(live.locations, 'live')
+ structural.tabs = countRows(structural.tabs, 'tabs')
+ structural.regions = countRows(structural.regions, 'regions')
+ structural.locations = countRows(structural.locations, 'locations')
+ // A duplicate Tab identity leaves one layout key without an occurrence.
+ const locations = conflict === 'tab' ? count : count + 1
+ expect([...live.regions, ...live.locations, ...structural.tabs, ...structural.regions, ...structural.locations]).toHaveLength(3 * (count + 1) + 2 * locations)
+ expect(counts).toEqual({ live: count + 1 + locations, tabs: count + 1, regions: count + 1, locations })
+ counts.live = counts.tabs = counts.regions = counts.locations = 0
  regionReads = 0
  const project = vi.spyOn(spatial, 'spatialCatalog')
  expect(state.focusExecutionSession('original', undefined, { placeRunning: true })).toBe(true)
  expect(regionReads).toBe(0)
- expect(directoryReads).toBe(0)
+ expect(counts).toEqual({ live: 0, tabs: 0, regions: 0, locations: 0 })
  expect(project).not.toHaveBeenCalled()
  const selected = useAppStore.getState()
  expect(selected.workbenchSpaceSelection).toMatchObject({ groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' })
  expect(selected.sessions).toBe(state.sessions)
  expect(selected.agentComposerDrafts.original).toBe('Original unsent draft')
+ // Measure the selection up to publication. Space also persists the layout after notifying subscribers.
+ let readsAtPublication: number | undefined
+ const unsubscribe = useAppStore.subscribe(() => { readsAtPublication = regionReads })
+ try { selected.activateTab(workspace.id, 'original-group', 'original-tab', 'local') }
+ finally { unsubscribe() }
+ expect(readsAtPublication).toBe(0)
+ expect(counts).toEqual({ live: 0, tabs: 0, regions: 0, locations: 0 })
+ expect(project).not.toHaveBeenCalled()
+ const activated = useAppStore.getState()
+ expect(activated.mainSurface).toBe('workbench')
+ expect(activated.workbenchSpaceSelection).toEqual(selected.workbenchSpaceSelection)
+})
+it('keeps every structural occurrence and the original Core target errors on Tab selection', () => {
+ const sibling = createWorkbenchTab('sibling-tab',
+  { kind: 'agent', phase: 'attached', regionId: 'sibling-region', workspaceId: workspace.id, sessionId: 'target' })
+ const state = { ...useAppStore.getState(), tabs: { [sibling.id]: sibling, ...useAppStore.getState().tabs },
+  layouts: { [workspace.id]: createWorkspaceLayout('original-group', ['sibling-tab', 'original-tab']),
+   second: createWorkspaceLayout('second-group', ['original-tab']) } }
+ const directory = workbenchNavigationCatalog(state)
+ const address = { workspaceId: 'second', groupId: 'second-group', tabId: 'original-tab', regionId: 'original-region' }
+ const select = (patch: Partial<typeof address>) => resolveWorkbenchOccurrenceSelection(state, directory, { ...address, ...patch }, 'navigation')
+ expect(select({})).toMatchObject(address)
+ const first = { workspaceId: workspace.id, groupId: 'original-group' }
+ expect(select(first)).toMatchObject({ ...address, ...first })
+ expect(() => select({ groupId: 'original-group' })).toThrow(expect.objectContaining({ code: 'SPACE_LOCATION_UNKNOWN' }))
+ expect(() => select({ tabId: 'absent' })).toThrow(expect.objectContaining({ code: 'SPACE_TARGET_UNKNOWN' }))
+ expect(() => select({ regionId: 'absent' })).toThrow(expect.objectContaining({ code: 'SPACE_TARGET_UNKNOWN' }))
+ expect(() => select({ regionId: 'sibling-region' })).toThrow(expect.objectContaining({ code: 'SPACE_PARENT_MISMATCH' }))
+ const duplicate = createWorkbenchTab('sibling-tab',
+  { kind: 'agent', phase: 'attached', regionId: 'original-region', workspaceId: workspace.id, sessionId: 'target' })
+ const conflict = { ...state, tabs: { ...state.tabs, [sibling.id]: duplicate } }
+ expect(() => resolveWorkbenchOccurrenceSelection(conflict, workbenchNavigationCatalog(conflict), address, 'navigation'))
+  .toThrow(expect.objectContaining({ code: 'SPACE_PARENT_MISMATCH' }))
 })
 it('checks current Session and placement facts before reusing a Focus card directory', () => {
  const state = useAppStore.getState()
@@ -163,7 +208,7 @@ it('projects only the chosen Tab when Focus already has an exact occurrence', ()
  const reference = { displayWorkspaceId: workspace.id, groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }
  const project = vi.spyOn(spatial, 'spatialCatalog')
  expect(useAppStore.getState().focusExecutionSession('original', reference)).toBe(true)
- expect(project.mock.results[0]?.value.regions.map(region => region.regionId)).toEqual(['original-region'])
+ expect(project).toHaveNthReturnedWith(1, expect.objectContaining({ regions: [expect.objectContaining({ regionId: 'original-region' })] }))
  expect(useAppStore.getState().agentFocus.execution.reference).toEqual(reference)
  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
 })
