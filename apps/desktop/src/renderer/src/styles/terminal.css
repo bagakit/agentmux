@@ -298,3 +298,22 @@
 
 /* Text operations stay recognizable before the contextual Agent actions. */
 .terminal-menu-tools__text { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-1); }
+
+/* Keep the left corner free for attachment notices and the grid unchanged. */
+.terminal-recovery-notice {
+  position: absolute;
+  z-index: 35;
+  inset: 32px var(--sp-3) auto auto;
+  max-width: calc(100% - 2 * var(--sp-3));
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  box-shadow: var(--elev-1);
+}
+.terminal-recovery-notice .service-disclosure__summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.terminal-recovery-notice .service-disclosure__trigger { height: auto; min-height: 26px; }

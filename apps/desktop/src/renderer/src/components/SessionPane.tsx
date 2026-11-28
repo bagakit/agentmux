@@ -53,6 +53,7 @@ import { ExecutionConnectingSurface, useLegacyExecutionRecovery } from './Pendin
 import { SourceCoordinatorRequests } from './SourceCoordinatorRequests'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { ContinuitySupervisionNotice } from './ContinuitySupervisionNotice'
+import { TerminalRecoveryNotice } from './TerminalRecoveryNotice'
 import { SessionRecoveryActions } from './SessionRecoveryActions'
 import { NativeRuntimeRepairAction } from './NativeRuntimeRepairAction'
 import { unobservedRecoveryReference, rereadUnobservedSession, type RecoverySource } from '../lib/session-recovery-actions'
@@ -953,7 +954,7 @@ export function SessionPane({
 
   const unobservedActions = unobservedActionsAt()
 
-  async function recover(trigger: 'manual' | 'startup' = 'manual'): Promise<void> {
+  async function recover(trigger: 'manual' | 'startup' = 'manual', inspectTerminal = false): Promise<void> {
     if (recovering) return
     setRecovering(true)
     let operationId: string | undefined
@@ -963,7 +964,7 @@ export function SessionPane({
         if (frontendRecoveryIntent.current?.scope !== scope) frontendRecoveryIntent.current = { scope, operationId: originalFrontendRecovery(session)?.operationId ?? mintObjectId() }
         operationId = frontendRecoveryIntent.current.operationId
         await recoverSession(sessionId, operationId)
-      } else await recoverSession(sessionId, undefined, { trigger })
+      } else await recoverSession(sessionId, undefined, { trigger, inspectTerminal })
     } catch (error) {
       useAppStore.getState().reportError(error, session?.kind === 'agent' ? { kind: 'indeterminate', subject: session.control,
         ...(frontendSurface ? { lifecycle: { step: 'resume', subject: session.control, lastProcessState: session.processState,
@@ -1543,7 +1544,11 @@ export function SessionPane({
             )
             }</div>
           ) : null}
-          {(disconnected || missing || exited || recoverableFrontendNotice) && (!needsSessionSurface || readingRetainedOutput) ? (
+          {session.kind === 'terminal' && session.terminalRecovery ? <TerminalRecoveryNotice
+            session={session} recovery={session.terminalRecovery} visible={visible} busy={recovering}
+            onRecover={projectionPolicy.allowsRecovery ? inspect => void recover('manual', inspect) : undefined} /> : null}
+          {(disconnected || missing || exited || recoverableFrontendNotice) && (!needsSessionSurface || readingRetainedOutput) &&
+            !(session.kind === 'terminal' && session.terminalRecovery?.kind === 'pending' && !disconnected) ? (
             <div className={sessionRecoveryClassName(sessionRecoveryState({ disconnected: disconnected || Boolean(frontendNotice), exited: exited || runEndedByRuntimeRestart(session), failed: !frontendNotice && session.status.state === 'error' }))} role="status" aria-live="polite">
               <span className="terminal-recovery__icon">
                 {refreshing || recovering ? <ThemeStatusLoadingIcon animation="spin" size={16} /> : !frontendNotice && session.status.state === 'error' ? <ThemeStatusWarningIcon size={16} /> : disconnected || missing || frontendNotice ? <ThemeStatusHostUnavailableIcon size={16} /> : <ThemeActionStopIcon size={16} />}

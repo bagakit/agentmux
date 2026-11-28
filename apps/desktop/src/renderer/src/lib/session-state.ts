@@ -817,8 +817,12 @@ export function reduceTerminalMembershipSnapshot(
   const canonical = new Map(snapshot.sessions.filter(exactTerminal)
     .filter(session => !runtimeSnapshotHostUnavailable(snapshot, session.hostId))
     .map(session => [key(session.hostId, session.control.run.runId), session]))
-  const sessions = state.sessions.map(session => exactTerminal(session)
-    ? canonical.get(key(session.control.hostId, session.control.run.runId)) ?? session : session)
+  const sessions = state.sessions.map(session => {
+    if (!exactTerminal(session)) return session
+    const incoming = canonical.get(key(session.control.hostId, session.control.run.runId))
+    // A catalogue read cannot settle the recovery operation for this Run.
+    return incoming && session.terminalRecovery ? { ...incoming, terminalRecovery: session.terminalRecovery } : incoming ?? session
+  })
   // Saved Regions can precede their first verified endpoint read. Adopt only their
   // exact execution references from Core. Display placement cannot select a Host.
   if (savedTerminalHosts.size) {

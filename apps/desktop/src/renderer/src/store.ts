@@ -2126,7 +2126,7 @@ export type AppState = GitReadingActions & {
   reopenRetiredSession(source: SessionHistoryDescriptor, operationId?: string, observeOnly?: boolean, reveal?: () => boolean): Promise<SessionSnapshot | undefined>
   projectCurrentSavedSession(source: SessionHistoryDescriptor, stillCurrent: () => boolean): Promise<SessionSnapshot | undefined>
   resumeNativeSession(input: import('../../shared/contracts').AgentLaunchInput, source: import('@agentmux/core').AgentNativeSessionCandidate, capabilities: AgentCapabilities, reveal?: () => boolean, retry?: boolean): Promise<SessionSnapshot | undefined>
-  recoverSession(sessionId: string, operationId?: string, options?: { inputEpoch?: string; moteMain?: MoteMainInputSelection; focusTask?: AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]; preserveView?: boolean; stillCurrent?: () => boolean; trigger?: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityTrigger; timingOverride?: 'startup' | 'on-open'; input?: NonNullable<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput['input']>; inputControl?: Extract<SessionSnapshot, { kind: 'agent' }>['control'] }): Promise<SessionSnapshot | undefined>
+  recoverSession(sessionId: string, operationId?: string, options?: { inspectTerminal?: boolean; inputEpoch?: string; moteMain?: MoteMainInputSelection; focusTask?: AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]; preserveView?: boolean; stillCurrent?: () => boolean; trigger?: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityTrigger; timingOverride?: 'startup' | 'on-open'; input?: NonNullable<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput['input']>; inputControl?: Extract<SessionSnapshot, { kind: 'agent' }>['control'] }): Promise<SessionSnapshot | undefined>
   restartSession(control: AgentSessionControl, operationId: string, observeOnly?: boolean): Promise<import('../../shared/contracts').SessionRestartResult>
   /** Never silent: every result other than `stopped` names what happened and the action that works. */
   stopSession(sessionId: string): Promise<SessionStopOutcome>
@@ -16261,6 +16261,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             if (!workbenchViewCloseAllowsSession(state.closingWorkbenchViews, sessionId) ||
               !live || !sessionOwnsControl(live, control) || !ownsOriginalView(state)) return state
             let refreshed = retainTimelineObservation(live, session)
+            if (live.kind === 'terminal' && live.terminalRecovery && refreshed.kind === 'terminal')
+              refreshed = { ...refreshed, terminalRecovery: live.terminalRecovery }
             // A metadata read alone does not settle this original Run's refused identity check.
             if (live.kind === 'agent' && refreshed.kind === 'agent' && live.control.run.runId === refreshed.control.run.runId &&
               live.status.continuityReason === 'native-handle-unavailable' && !refreshed.status.continuity &&
@@ -16438,8 +16440,22 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       current.kind === 'agent' && current.continuity?.agentSessionId === current.control.agentSessionId &&
       current.continuity.previousRun.runId === current.control.run.runId && resolution?.outcome === 'pending'
       ? resolution.operationId : undefined
-    const recoveryOperationId = operationId ?? retryResolution ?? mintObjectId()
-    const request = { trigger: options?.trigger ?? 'manual' as const, ...(options?.timingOverride ? { timingOverride: options.timingOverride } : {}),
+    const terminal = current.kind === 'terminal' && current.terminalRecovery?.kind === 'pending' ? current.terminalRecovery : undefined
+    // Reopening a pending operation can only inspect it. Continue is a new, explicit authorization.
+    const inspectTerminal = options?.inspectTerminal || (terminal && options?.trigger === 'startup')
+    const recoveryOperationId = (inspectTerminal ? terminal?.operationId : undefined) ?? operationId ?? retryResolution ?? mintObjectId()
+    const showPending = (observation: Extract<import('../../shared/contracts').TerminalRecoveryNotice, { kind: 'pending' }>) => {
+      set(state => {
+        const live = uniqueSessionPresentation(state.sessions, sessionId)
+        if (current.kind !== 'terminal' || live?.kind !== 'terminal' || !sessionOwnsControl(live, recoveryControl) || live.terminalRecovery !== current.terminalRecovery ||
+          !hasAttachedSessionView(state.tabs, sessionId)) return state
+        return { sessions: replaceSessionPresentation(state.sessions, live, { ...live, terminalRecovery: observation }) }
+      })
+    }
+    const request = { trigger: options?.trigger ?? 'manual' as const,
+      ...(terminal || inspectTerminal ? { terminal: { action: inspectTerminal ? 'inspect' as const : 'continue' as const,
+        ...(terminal?.receipt ? { runtimeId: terminal.receipt.runtimeId } : {}) } } : {}),
+      ...(options?.timingOverride ? { timingOverride: options.timingOverride } : {}),
       ...(options?.input ? { input: structuredClone(options.input), ...(options.inputEpoch === undefined ? {} : { inputEpoch: options.inputEpoch }) } : {}), ...(options?.moteMain ? { moteMain: structuredClone(options.moteMain) } : {}), ...(options?.focusTask ? { focusTask: structuredClone(options.focusTask) } : {}), ...(options?.inputImages?.length ? { inputImages: structuredClone(options.inputImages) } : {}) }
     const recoverOriginal = () => api.sessions.recover(structuredClone(recoveryControl), current.workspacePath,
       recoveryOperationId, structuredClone(request))
@@ -16457,7 +16473,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       if (options?.stillCurrent && !options.stillCurrent()) return
       if (recovery.kind === 'terminal-pending') {
-        get().reportError(new Error(`${recovery.recovery.message} Original recovery operation: ${recovery.recovery.operationId}${recovery.recovery.replacementRun ? ` Replacement Run: ${recovery.recovery.replacementRun.runId}` : ''}`), { kind: 'indeterminate' })
+        showPending({ kind: 'pending', operationId: recovery.recovery.operationId, receipt: recovery.recovery })
         return
       }
       if (current.kind === 'agent' && 'agentSessionId' in recovery &&
@@ -16524,6 +16540,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (current.kind === 'agent' && (recovery.session.kind !== 'agent' || recovery.session.control.hostId !== current.control.hostId || recovery.session.control.agentSessionId !== current.control.agentSessionId))
         throw new Error('Recovery response belongs to another Agent Session. The original conversation is kept.')
       const session = options?.preserveView || current.kind === 'agent' ? { ...recovery.session, id: sessionId } : recovery.session
+      if (current.kind === 'terminal' && session.kind === 'terminal' && recovery.kind === 'terminal-restarted' &&
+        session.control.run.runId !== current.control.run.runId) {
+        session.terminalRecovery = { kind: 'replaced', originalRunId: current.control.run.runId,
+          interrupted: current.processState === 'interrupted' && current.interruptionReason === 'daemon_restart' && !current.runUnobserved }
+      }
       const after = get()
       const live = after.sessions.find((item) => item.id === sessionId)
       const ownerStillCurrent = live !== undefined &&
@@ -16544,6 +16565,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // A late view result ends only observation; it never authorizes Stop.
       return
     } catch (error) {
+      if (current.kind === 'terminal') {
+        showPending({ kind: 'pending', operationId: terminal?.operationId ?? recoveryOperationId,
+          ...(terminal?.receipt ? { receipt: terminal.receipt } : {}), error: presentError(error) })
+        return
+      }
       if (operationId && !options?.preserveView) throw error
       if (options?.stillCurrent && !options.stillCurrent()) return
       const live = get().sessions.find(item => item.id === sessionId)

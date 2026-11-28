@@ -85,6 +85,7 @@ import type {
   SessionAttachResult,
   SessionReplayResult,
   SessionControl,
+  SessionRecoveryRequest,
   SessionRecoveryResult,
   SessionSnapshot,
   SessionHistoryPageOptions,
@@ -2634,7 +2635,7 @@ export class RuntimeController {
     config: AppConfig,
     workspacePath?: string,
     operationId: string = mintObjectId(),
-    request?: (Pick<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput, 'trigger' | 'timingOverride' | 'input' | 'inputEpoch'> & { moteMain?: Pick<import('@agentmux/core/mote-dialogue').MoteDialogueInputSubmit, 'target' | 'expectedRoleRevision'>; focusTask?: import('@agentmux/core/focus-control').AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[] })
+    request?: SessionRecoveryRequest
   ): Promise<SessionRecoveryResult> {
     return await this.trackHostOperation(
       control.hostId,
@@ -2647,7 +2648,7 @@ export class RuntimeController {
     config: AppConfig,
     workspacePath: string | undefined,
     operationId: string,
-    request?: (Pick<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput, 'trigger' | 'timingOverride' | 'input' | 'inputEpoch'> & { moteMain?: Pick<import('@agentmux/core/mote-dialogue').MoteDialogueInputSubmit, 'target' | 'expectedRoleRevision'>; focusTask?: import('@agentmux/core/focus-control').AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[] })
+    request?: SessionRecoveryRequest
   ): Promise<SessionRecoveryResult> {
     const client = await this.connectedClient(control.hostId, 'runtime')
     if (request?.moteMain) {
@@ -2693,12 +2694,12 @@ export class RuntimeController {
         config
       )).workspacePath
       const recovery = await client.recoverTerminal({ expectedRun: control.run, operationId, workspacePath: cwd,
-        runtimeId: (await client.terminalCreationRuntimeIdentity()).runtimeId,
-        action: request?.trigger === 'startup' || request?.trigger === 'attachment' ? 'recover' : 'continue' })
+        runtimeId: request?.terminal?.runtimeId ?? (await client.terminalCreationRuntimeIdentity()).runtimeId,
+        action: request?.terminal?.action ?? (request?.trigger === 'startup' || request?.trigger === 'attachment' ? 'recover' : 'continue') })
       if (recovery.kind === 'pending') return { kind: 'terminal-pending', recovery }
       const run = recovery.run
       return {
-        kind: 'terminal-restarted',
+        kind: recovery.kind === 'reattachable' ? 'terminal-reattached' : 'terminal-restarted',
         session: await this.sessionByTarget(
           client,
           { kind: 'terminal-run', runId: run.runId },
