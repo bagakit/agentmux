@@ -33,7 +33,8 @@ const pause = () => act(async () => { await new Promise(resolve => setTimeout(re
 const wait = (assertion: () => void) => vi.waitFor(async () => { await pause(); assertion() }, { timeout: 10000, interval: 20 })
 
 async function fixture(options: { total?: number; timed?: boolean; step?: number; pageSize?: number; bodySize?: number; initialShort?: number;
-  process?: boolean; processTurnSize?: number; processDuration?: number; messageIndices?: readonly number[]; renderMessageActions?: () => null } = {}) {
+  process?: boolean; processTurnSize?: number; processDuration?: number; messageIndices?: readonly number[];
+  userIndex?: number; renderMessageActions?: () => null } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -41,7 +42,8 @@ async function fixture(options: { total?: number; timed?: boolean; step?: number
   const source = { providerId: 'claude', nativeSessionId: 'original-native' }
   const items: AgentSessionHistoryPage['items'] = Array.from({ length: total }, (_, index) => {
     const startedAt = 1 + index * (options.step ?? 1000)
-    return { id: `original-${index}`, kind: options.process && !options.messageIndices?.includes(index) ? 'activity' : 'assistant-message',
+    const kind = index === options.userIndex ? 'user-message' : options.process && !options.messageIndices?.includes(index) ? 'activity' : 'assistant-message'
+    return { id: `original-${index}`, kind,
       ...(options.timed === false ? {} : { startedAt, ...(options.processDuration === undefined ? {} : { completedAt: startedAt + options.processDuration }) }),
       ...(options.processTurnSize === undefined ? {} : { turnId: `turn-${Math.floor(index / options.processTurnSize)}` }),
       contentParts: [{ kind: 'text', text: `Original body ${index}.` + 'x'.repeat(options.bodySize ?? 0) }] }
@@ -376,17 +378,64 @@ it('resumes unspent coverage when an unchanged catch-up starts and settles withi
   await wait(() => expect(f.calls.map(call => call.cursor)).toEqual([undefined, 'original-page:130']))
 })
 
-async function openBeforeRangeCoverage(f: Awaited<ReturnType<typeof fixture>>) {
+async function openBeforeRangeCoverage(f: Awaited<ReturnType<typeof fixture>>, recordCount = 100) {
   const paint = controlledPaint()
   await f.activity()
   await wait(() => {
     const reader = inspectConversationConsumers(f.reference).consumers[0]
-    expect(reader).toMatchObject({ accepted: { recordCount: 100 }, watch: { bound: true }, inFlight: false, dirty: false })
+    expect(reader).toMatchObject({ accepted: { recordCount }, watch: { bound: true }, inFlight: false, dirty: false })
     expect(reader?.accepted?.checkpoint.frontier.cuts.map(cut => cut.kind).sort()).toEqual(['captured', 'native'])
     expect(f.calls).toEqual([{ limit: 100 }])
   })
   return paint
 }
+
+it.each(['native', 'captured'] as const)('a short opening keeps its visible tail and reaches the %s user beyond the time coverage batch', async source => {
+  const f = await fixture({ total: 550, process: true, processTurnSize: 45, step: HOUR,
+    ...(source === 'native' ? { userIndex: 125 } : {}), messageIndices: [549] })
+  if (source === 'captured') await seedCaptured(f, 550, index => index === 125
+    ? { kind: 'user_message', source: 'user', authorHuman: true, title: 'Original input', content: 'Original body 125.', status: 'complete' }
+    : { kind: 'tool_call', source: 'native-hook', toolName: 'original-tool', title: 'Captured process', status: 'complete' })
+  const paint = await openBeforeRangeCoverage(f, source === 'captured' ? 200 : 100)
+  foldedReadingGeometry(f.host)
+  const tail = f.host.querySelector('[data-native-record-id="original-549"]')!
+  expect(tail).not.toBeNull()
+  expect(f.host.textContent).not.toContain('Original body 125.')
+  for (const pages of [2, 3, 4, 5]) {
+    await paint(); await paint()
+    await wait(() => {
+      expect(f.calls).toHaveLength(pages)
+      expect(inspectConversationConsumers(f.reference).consumers[0]?.inFlight).toBe(false)
+    })
+  }
+  await wait(() => expect(f.host.textContent).toContain('Original body 125.'))
+  expect(f.host.querySelector('[data-native-record-id="original-549"]')).toBe(tail)
+  expect(f.host.querySelector('.activity-feed__history-divider')).toBeNull()
+  await paint(); await paint()
+  expect(f.calls.map(call => call.cursor)).toEqual([undefined, 'original-page:450', 'original-page:350', 'original-page:250', 'original-page:150'])
+})
+
+it('a short opening stops its original demand when small pages contain only folded process records', async () => {
+  const f = await fixture({ total: 251, pageSize: 4, process: true, processTurnSize: 12, timed: false })
+  const paint = controlledPaint()
+  await f.activity()
+  await wait(() => expect(inspectConversationConsumers(f.reference).consumers[0]).toMatchObject({
+    accepted: { recordCount: 4 }, watch: { bound: true }, inFlight: false, dirty: false
+  }))
+  foldedReadingGeometry(f.host)
+  const earlier = f.host.querySelector<HTMLButtonElement>('.activity-feed__reading-action')!
+  for (let pages = 2; pages <= 12; pages++) {
+    await paint(); await paint()
+    await wait(() => {
+      expect(f.calls).toHaveLength(pages)
+      expect(inspectConversationConsumers(f.reference).consumers[0]?.inFlight).toBe(false)
+    })
+  }
+  await paint(); await paint(); await pause()
+  expect(f.calls).toHaveLength(12)
+  expect(earlier.disabled).toBe(false)
+  expect(f.host.querySelector('.activity-feed__history-divider')).toBeNull()
+})
 
 it.each([
   { case: 'without original times', timed: false, step: 1000 },
