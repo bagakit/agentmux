@@ -10,10 +10,11 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { TerminalView } from '../src/renderer/src/components/TerminalView'
-import { readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
+import { checkpointTerminalViewReadings, readTerminalViewObservation } from '../src/renderer/src/lib/terminal-view-observation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { createRunServiceProjection } from '../src/renderer/src/lib/run-service-projection'
-import type { TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
+import { pruneTerminalRegionReading, type TerminalReadingPlacement } from '../src/renderer/src/lib/terminal-region-reading'
+import type { TerminalRegionReadingRecord } from '../src/shared/workbench-user-state'
 
 // Actual xterm.open/parser/selection and viewport owner; only transport and font/paint are fixture seams.
 const fixture = vi.hoisted(() => ({ terminals: [] as BrowserTerminal[] }))
@@ -366,4 +367,52 @@ it('live reconnect does not erase an earlier missing resize after a later comple
   expect(terminal.buffer.active.getLine(terminal.buffer.active.viewportY)?.translateToString(true)).toBe('ROW300')
   expect(terminal.getSelection()).toBe('ROW300')
   expect(api.sessions.write).not.toHaveBeenCalled()
+})
+
+
+it('restores the persisted original viewport after the Renderer forgets its Region cache', async () => {
+  let saved: TerminalRegionReadingRecord | null = null
+  const read = vi.spyOn(api.ui, 'readTerminalRegionReading').mockImplementation(async () => saved)
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockImplementation(async (_id, value) => { saved = value })
+  const initial = attachment(history)
+  if (initial.terminal.type !== 'basic-vt') throw new Error('Expected the original terminal seed')
+  const position = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+  initial.terminal.checkpoint.readPosition = position
+  const before = await ready(initial)
+  await act(() => before.scrollToLine(290))
+  await checkpointTerminalViewReadings()
+  expect(write).toHaveBeenCalledWith(origin.regionId, expect.objectContaining({
+    source: { hostId: session.hostId, sessionId: session.id, runId: session.id }, line: 290, ...position
+  }))
+  await act(async () => root.unmount())
+  pruneTerminalRegionReading(new Set())
+  root = createRoot(container)
+  fixture.terminals.length = 0
+  const after = await ready(initial)
+  expect(after.buffer.normal.viewportY).toBe(290)
+  expect(after.buffer.normal.getLine(290)?.translateToString(true)).toBe('ROW290')
+  expect(read).toHaveBeenLastCalledWith(origin.regionId)
+  expect(api.sessions.attach).toHaveBeenLastCalledWith(session.control, 0, { kind: 'terminal-read', position })
+  await act(() => after.scrollToLine(after.buffer.normal.baseY))
+  expect(after.buffer.normal.viewportY).toBe(after.buffer.normal.baseY)
+  await checkpointTerminalViewReadings()
+  expect(write).toHaveBeenLastCalledWith(origin.regionId, null)
+})
+
+
+it('keeps the old reading preference and live input when its durable checkpoint is unavailable', async () => {
+  const position = { seedId: '63d53437-6c5b-47a8-9f5f-d59c90577a32', throughByte: fence, resizeRevision: 3 }
+  vi.spyOn(api.ui, 'readTerminalRegionReading').mockResolvedValue({
+    source: { hostId: session.hostId, sessionId: session.id, runId: session.id }, line: 290,
+    ...position, cols: 80, rows: 24, historyRows: 776
+  })
+  const write = vi.spyOn(api.ui, 'writeTerminalRegionReading').mockResolvedValue()
+  const expired = Object.assign(new Error('Original terminal read expired'), { code: 'TERMINAL_READ_POSITION_UNAVAILABLE' })
+  const view = await ready(attachment(history), undefined, expired)
+  expect(view.buffer.normal.viewportY).toBe(view.buffer.normal.baseY)
+  expect(readTerminalViewObservation({ regionId: origin.regionId, sessionId: session.id, runId: session.id }))
+    .toMatchObject({ acceptsInput: true, liveReady: true })
+  expect(container.textContent).toContain('Original terminal reading position unavailable')
+  await checkpointTerminalViewReadings()
+  expect(write).not.toHaveBeenCalled()
 })

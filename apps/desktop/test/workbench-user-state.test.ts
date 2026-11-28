@@ -431,3 +431,56 @@ describe('Main-owned Desktop user state', () => {
   })
 
 })
+
+
+it('preserves an exact terminal Region reading across new Main owners and ordinary document saves', async () => {
+  const { path } = await fixture()
+  const owner = new WorkbenchUserStateStore(path)
+  await owner.write(value('Original draft'))
+  const record = { source: { hostId: 'local', sessionId: 'source-session', runId: 'source-run' },
+    seedId: '617c341f-60e8-4558-95b4-ed5fccf1e2ab', throughByte: 4096, resizeRevision: 3, cols: 80, rows: 24, historyRows: 500, line: 301 }
+  await owner.writeTerminalRegionReading('original-terminal-region', record)
+  await owner.write(value('Updated draft'))
+  const reopened = new WorkbenchUserStateStore(path)
+  expect(await reopened.readTerminalRegionReading('original-terminal-region')).toEqual(record)
+  expect(await reopened.readTerminalRegionReading('another-region')).toBeNull()
+  expect(await readDocument(reopened)).toEqual(decoded(value('Updated draft')))
+  await expect(reopened.writeTerminalRegionReading('original-terminal-region', { ...record, line: 500 })).rejects.toThrow()
+  expect(await reopened.readTerminalRegionReading('original-terminal-region')).toEqual(record)
+  await reopened.writeTerminalRegionReading('original-terminal-region', null)
+  expect(await owner.readTerminalRegionReading('original-terminal-region')).toBeNull()
+})
+
+
+it('changes one bounded terminal row regardless of unrelated workbench state and skips repeated writes', async () => {
+  const { path } = await fixture()
+  const started = new WorkbenchUserStateStore(path)
+  const draft = value('Original draft')
+  await started.write(draft)
+  const database = new DatabaseSync(started.databasePath)
+  const record = { source: { hostId: 'local', sessionId: 'source-session', runId: 'source-run' },
+    seedId: '617c341f-60e8-4558-95b4-ed5fccf1e2ab', throughByte: 4096, resizeRevision: 3, cols: 80, rows: 24, historyRows: 500, line: 301 }
+  try {
+    database.exec('BEGIN')
+    const insert = database.prepare("INSERT INTO document_rows VALUES ('terminalReading', ?, ?)")
+    const serialized = JSON.stringify(record)
+    for (let index = 0; index < 1024; index++) insert.run('unrelated-' + index, serialized)
+    database.exec(`COMMIT;
+      CREATE TABLE read_test_changes (name TEXT);
+      CREATE TRIGGER read_test_insert AFTER INSERT ON document_rows BEGIN INSERT INTO read_test_changes VALUES (NEW.name); END;
+      CREATE TRIGGER read_test_update AFTER UPDATE ON document_rows BEGIN INSERT INTO read_test_changes VALUES (NEW.name); END;`)
+  } finally { database.close() }
+  const owner = new WorkbenchUserStateStore(path)
+  await owner.writeTerminalRegionReading('target', record)
+  const databaseOwner = new WorkbenchUserDatabase(path), stamp = databaseOwner.fileStamp()
+  await owner.writeTerminalRegionReading('target', record)
+  expect(databaseOwner.fileStamp()).toBe(stamp)
+  expect(await owner.readTerminalRegionReading('target')).toEqual(record)
+  const observer = new DatabaseSync(owner.databasePath, { readOnly: true })
+  try {
+    expect(observer.prepare('SELECT name FROM read_test_changes').all()).toEqual([{ name: 'target' }])
+    expect(observer.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'terminalReading'").get()?.count).toBe(1025)
+    expect(observer.prepare("SELECT length(body) AS bytes FROM document_rows WHERE scope = 'terminalReading' AND name = 'target'").get()?.bytes).toBeLessThan(400)
+  } finally { observer.close() }
+  expect(await readDocument(owner)).toEqual(decoded(draft))
+})
