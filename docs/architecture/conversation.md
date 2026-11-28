@@ -162,6 +162,7 @@ Codex 保存的 rollout 由首条 `session_meta` 中的 `history_mode` 声明格
 - `history_mode` 为 `paginated` 时，canonical 用户发言是同一 thread、带 turn 的 `event_msg`／`item_completed` 中的 `UserMessage` TurnItem；`response_item` 中 role 为 user 的消息只作为「Model context」过程记录保留原文，内容资格为 private。typed MCP 工具结果中的文件 part 也只在这种格式下提取。
 - 同格式下，已由 `retained_source` 确认自身身份的助手模型记录，若前序有同一原 thread 和回合的完整可读 `AgentMessage` 完成记录且原 ID 不同，则沿原 ID 作为 Model context 保留。实际发言由完成记录提供。分页、精确读取和增量共用该判定，正文及两条各自身份均保留，不产生跨 ID 关联。
 - 其他格式保留各自原有的合同：`response_item` 的用户消息仍是用户发言。
+- 异步 `AgentMessage` 的 `delivery` 表达交付方式。普通通知按原 `content` 呈现并保留消息阶段，问答控件需要经 Provider 核验的原 `questions` 数据。
 - 有界的 app-server indexed history（[app-server-native-history.ts](../../packages/providers/src/app-server/native-history.ts)）要求 `thread/read` 返回的 `historyMode` 为 `paginated`，否则页读取报告 `AGENT_SESSION_HISTORY_UNSUPPORTED`，精确记录读取报告记录不受支持；保存的 JSONL 读取不依赖这个 helper。
 
 原生协作回报由 Provider 的历史适配解释，沿 `collaboration.kind = message` 保留 source、发送者、接收者、记录与回合；[`session-history`](../../packages/core/src/session-history.ts) 核对其原生命名空间，[对话语义流](../../packages/conversation/src/conversation-stream.ts) 把它当作真实的消息边界，不借用父 Session 的作者。共同的 `ConversationView` 显示原生参与者与正文，不以 actor 字符串查询 AgentMux 身份或补头像。没有消息关联的 Hook 快照仍是独立的观察；[`conversation-reply-preview`](../../packages/client-ui/src/lib/conversation-reply-preview.ts) 只生成有界的阅读摘要，不持有关联或正文事实。
