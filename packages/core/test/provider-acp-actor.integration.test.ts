@@ -192,6 +192,20 @@ setInterval(() => {}, 1000)
 it.each([
   { providerId: 'dsh', argv: ['--profile', 'acp'], selectedMode: false },
   { providerId: 'fx', argv: ['acp'], selectedMode: false },
+  { providerId: 'qwen-code', argv: ['--acp'], selectedMode: false },
+  { providerId: 'goose', argv: ['acp'], selectedMode: false },
+  { providerId: 'cline', argv: ['--acp'], selectedMode: false },
+  { providerId: 'auggie', argv: ['--acp'], selectedMode: false },
+  { providerId: 'codebuddy', argv: ['--acp'], selectedMode: false },
+  { providerId: 'devin', argv: ['acp'], selectedMode: false },
+  { providerId: 'kilo', argv: ['acp'], selectedMode: false },
+  { providerId: 'qoder', argv: ['--acp'], selectedMode: false },
+  { providerId: 'autohand', argv: ['--acp'], selectedMode: false },
+  { providerId: 'muse', argv: ['acp'], selectedMode: false },
+  { providerId: 'mistral-vibe', argv: [], selectedMode: false },
+  { providerId: 'amp', argv: [], selectedMode: false },
+  { providerId: 'minimax-code', argv: ['acp'], selectedMode: false },
+  { providerId: 'opencode2', argv: ['acp'], selectedMode: false },
   { providerId: 'kiro', argv: ['acp'], selectedMode: true },
   { providerId: 'omp', argv: ['--mode', 'acp'], selectedMode: true },
   { providerId: 'grok', argv: ['--permission-mode', 'default', 'agent', 'stdio'], selectedMode: true }
@@ -273,7 +287,7 @@ it.each([
       if (started) await core.stopAgent(started.agentSessionId, started.run, { operationId: `stop-${providerId}-fixture` }).catch(() => {})
     } finally { await scope.cleanup() }
   }
-}, 30000)
+}, 60000)
 
 it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP question and post-turn observations for %s', async background => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),

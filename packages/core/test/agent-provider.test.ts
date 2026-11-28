@@ -129,12 +129,36 @@ describe('built-in agent providers', () => {
         hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'none',
         replyCorrelation: 'none'
       },
-      ...[['dsh', 'dsh'], ['fx', 'fx'], ['kiro', 'kiro-cli'], ['omp', 'omp']].map(([id, executable]) => ({
+      ...[['dsh', 'dsh'], ['fx', 'fx'], ['kiro', 'kiro-cli'], ['omp', 'omp'],
+        ['qwen-code', 'qwen'], ['goose', 'goose'], ['cline', 'cline'],
+        ['auggie', 'auggie'], ['codebuddy', 'codebuddy'], ['devin', 'devin'],
+        ['kilo', 'kilo'], ['qoder', 'qodercli'], ['autohand', 'autohand'],
+        ['muse', 'muse'], ['mistral-vibe', 'vibe-acp'], ['amp', 'amp-acp'],
+        ['minimax-code', 'code-acp'], ['opencode2', 'opencode2']
+      ].map(([id, executable]) => ({
         id, executable, expectedProcess: executable, promptDelivery: 'post-launch-only',
         readySignal: 'foreground-process', hook: 'none', permission: 'none',
         resume: 'provider-native', acp: 'adapter', replyCorrelation: 'none'
       }))
     ])
+  })
+
+  it('keeps the original executor arguments, keeping launch variables local to the selected ACP process', async () => {
+    const env = { TEST_EXECUTOR: 'private' }
+    const cwd = fixturePath('tmp/acp profiles')
+    const args = ['--profile', 'work space']
+    for (const [id, prefix] of [['muse', ['acp']], ['amp', []], ['qwen-code', ['--acp']]] as const) {
+      const provider = providers.get(id)
+      const command = join(cwd, provider.executable)
+      const prepared = await provider.prepareManagedLaunch!({ command, args, env }, 'launch-operation', {
+        kind: 'create', workspacePath: cwd, invocationArgs: args, prompt: 'original draft'
+      })
+      expect(prepared.nativeActor?.launch).toEqual({ command, args })
+      expect(JSON.parse(prepared.plan.args[1]!)).toEqual({ command, cwd, args: [...prefix, ...args] })
+      expect(prepared.plan.env.TEST_EXECUTOR).toBe('private')
+      expect(prepared.plan.env.MUSE_EXPERIMENTAL_ACP).toBe(id === 'muse' ? 'on' : undefined)
+      expect(env).toEqual({ TEST_EXECUTOR: 'private' })
+    }
   })
 
   it('publishes each Provider timeline capability through the catalog', () => {

@@ -216,7 +216,21 @@ describe('explicit managed Hook installation', () => {
         dsh: { kind: 'none' },
         fx: { kind: 'none' },
         kiro: { kind: 'none' },
-        omp: { kind: 'none' }
+        omp: { kind: 'none' },
+        'qwen-code': { kind: 'none' },
+        'goose': { kind: 'none' },
+        'cline': { kind: 'none' },
+        'auggie': { kind: 'none' },
+        'codebuddy': { kind: 'none' },
+        'devin': { kind: 'none' },
+        'kilo': { kind: 'none' },
+        'qoder': { kind: 'none' },
+        'autohand': { kind: 'none' },
+        'muse': { kind: 'none' },
+        'mistral-vibe': { kind: 'none' },
+        'amp': { kind: 'none' },
+        'minimax-code': { kind: 'none' },
+        'opencode2': { kind: 'none' }
       })
     expect(managed).toHaveLength(10)
 

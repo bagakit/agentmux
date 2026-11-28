@@ -135,7 +135,12 @@ describe('built-in Provider conformance', () => {
         const context = resumeContext(provider)
         const launch = provider.buildResumeLaunch(context)
         expect(launch.command).toBe(provider.executable)
-        expect(launch.args.length).toBeGreaterThan(0)
+        // Dedicated ACP binaries use no subcommand. Only the actor transmits the native handle.
+        if (provider.managedStructured?.selects(undefined)) {
+          const extra = ['--profile-name', 'client choice']
+          expect(provider.buildResumeLaunch({ ...context, args: extra }).args).toEqual([...launch.args, ...extra])
+          expect(launch.args).not.toContain(context.nativeHandle.sessionId)
+        } else expect(launch.args.length).toBeGreaterThan(0)
         expect(launch.env).toMatchObject(context.env)
       }
     }

@@ -1648,9 +1648,14 @@ describe('DEFAULT_CONFIG built-in Provider coverage', () => {
     //     还原成出厂值」那条：用户改过的内置 Executor 会被还原；自建的与偏好不受影响）；
     //   - 确定不需要送到存量用户手上（例如只是重命名一个内部 id）⇒ 不 bump，但要在这里写明为什么。
     // 两种情况都要把下面的清单与版本号同步到当前值。
+    // Keep v9. Existing installations can register the new commands without resetting edited executors.
     const ANCHORED_EXECUTOR_IDS = [
-      'antigravity', 'claude', 'codex', 'copilot', 'cursor', 'droid',
-      'gemini', 'grok', 'hermes', 'kimi', 'opencode', 'pi', 'traex'
+      'amp', 'antigravity', 'auggie', 'autohand', 'claude', 'cline',
+      'codebuddy', 'codex', 'copilot', 'cursor', 'devin', 'droid',
+      'dsh', 'fx', 'gemini', 'goose', 'grok', 'hermes',
+      'kilo', 'kimi', 'kiro', 'minimax-code', 'mistral-vibe', 'muse',
+      'omp', 'opencode', 'opencode2', 'pi', 'qoder', 'qwen-code',
+      'traex'
     ]
     const ANCHORED_AT_VERSION = 9
 
