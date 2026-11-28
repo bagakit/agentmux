@@ -8,6 +8,7 @@ import { focusLaneForSession } from './agent-focus'
 import { scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { topicIdForSession, workspaceForSession } from './workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
+import { shallow } from 'zustand/shallow'
 import type { AgentTimelineSnapshot } from '../../../shared/contracts'
 import type { SessionViewMode } from './session-state'
 
@@ -61,13 +62,19 @@ export function uniqueSessionPresentation(sessions: readonly SessionSnapshot[], 
   return duplicates.has(id) ? null : byId.get(id)
 }
 
-/** A captured item can advance the recency clock independently of every control fact. */
+/** Captured activity and a repeated working observation can update only presentation clocks. */
 export function onlyAgentActivityTimeChanged(previous: SessionSnapshot | undefined, next: SessionSnapshot | undefined): boolean {
-  if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.updatedAt === next.updatedAt ||
-    previous.status !== next.status || previous.control !== next.control) return false
+  if (previous?.kind !== 'agent' || next?.kind !== 'agent' || previous.control !== next.control) return false
+  if (previous.status !== next.status) {
+    // Completion and diagnostics consume observation time as part of their result.
+    if (previous.status.state !== 'working' || next.status.state !== 'working' || previous.status.failure || next.status.failure) return false
+    const { observedAt: previousAt, ...previousFacts } = previous.status
+    const { observedAt: nextAt, ...nextFacts } = next.status
+    if (previousAt === nextAt && previous.updatedAt === next.updatedAt || !shallow(previousFacts, nextFacts)) return false
+  } else if (previous.updatedAt === next.updatedAt) return false
   const keys = Object.keys(previous) as (keyof AgentSessionSnapshot)[]
   return keys.length === Object.keys(next).length && keys.every(key =>
-    key === 'updatedAt' || Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
+    key === 'updatedAt' || key === 'status' || Object.hasOwn(next, key) && Object.is(previous[key], next[key]))
 }
 
 /** Hidden workfaces hold a stable display result across clock-only changes. Reveal reads the current row. */
