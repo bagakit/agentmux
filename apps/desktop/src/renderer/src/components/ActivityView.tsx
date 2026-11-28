@@ -1,7 +1,7 @@
 import { ConversationLandmarkScope } from './ConversationLandmarks'
 import { MoteActivityConversation } from './MoteActivityConversation'
 import { CapturedProcessRecord } from '@agentmux/client-ui/components/CapturedProcessRecord'
-import { conversationItemRef, conversationRecordId } from '@agentmux/core/conversation'
+import { conversationItemRef, conversationRecordId, isCapturedProcessDetailGap } from '@agentmux/core/conversation'
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import type { ConversationPresentationController } from '@agentmux/client-ui/use-conversation-record-layout'
@@ -929,12 +929,13 @@ export function ActivityView({
     })
   }
 
-  const hasRecords = Boolean(readingWindow.snapshot?.outline?.length) || conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
+  const hasConversationContent = Boolean(readingWindow.snapshot?.outline?.length) || conversationRecords.length > 0 || Boolean(readingWindow.projection?.inputs.length)
     || nativeHistoryPage?.agentSessionId === sessionId && nativeHistoryPage.items.length > 0
+    || conversationCoverage.some(source => source.gaps.some(isCapturedProcessDetailGap))
   const readPending = readingEnabled && readingWindow.loading
   const initialReadPending = readPending && !hasAcceptedFrame || readingEnabled && conversationAwaitingFirstContent(readingWindow.snapshot)
   const earlierReadPending = readingWindow.loadingEarlier || readingWindow.coverageLoading
-  const hasReadContent = hasRecords || rulerRecords.length > 0
+  const hasReadContent = hasConversationContent || rulerRecords.length > 0
   const readingIssues: ConversationReadIssue[] = []
   const savedInputIssue = hasReadContent && readingWindow.issue?.kind === 'saved-input' ? readingWindow.issue : null
   const coverageDetail = savedInputIssue ? <div>
@@ -1081,7 +1082,7 @@ export function ActivityView({
     return <div className="activity-feed--compact-unavailable">{readFailure}</div>
   }
 
-  if (!hasRecords) {
+  if (!hasConversationContent) {
     let emptyBody: ReactNode = null
     if (!initialReading && !emptyInterruption) {
       if (capability === 'unavailable') emptyBody = <div className="activity-feed__empty">This executor does not provide structured activity. Terminal remains available.</div>
