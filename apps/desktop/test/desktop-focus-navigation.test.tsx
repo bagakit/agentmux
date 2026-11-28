@@ -966,6 +966,156 @@ describe('actual Desktop navigation and content-free observation owners', () => 
       outcome: 'transferred', after: { scope: 'main', ownerKind: 'composer', tabId: targetTab.id, regionId: 'target-region', sessionId: target.id }
     } })
   })
+  it('lets a later native input cancel the original Activity handoff before its editor becomes editable', async () => {
+    const selector = '[data-workbench-region-id="target-region"] .composer__editor [contenteditable="true"]'
+    await act(async () => {
+      useAppStore.getState().setViewMode(target.id, 'activity')
+      useAppStore.setState({ sessions: [source], agentComposerDrafts: { [target.id]: 'Exact retained draft' } })
+    })
+    const later = document.createElement('textarea')
+    later.value = 'Later input'
+    document.body.append(later)
+    let pending: Promise<AgentMuxControlResult> | undefined
+    try {
+      await act(async () => {
+        pending = useAppStore.getState().executeControl(parseAgentMuxControlRequest({ schemaVersion: 5,
+          requestId: crypto.randomUUID(), operation: 'focus', target: { kind: 'space', regionId: 'target-region' }, inputPolicy: 'target' }))
+        await Promise.resolve()
+      })
+      await vi.waitFor(() => expect(useAppStore.getState().regionCaretFocus?.regionId).toBe('target-region'))
+      expect(document.querySelector(selector)).toBeNull()
+      await act(async () => later.focus())
+      expect(useAppStore.getState().regionCaretFocus).toBeNull()
+      await act(async () => useAppStore.setState({ sessions: [source, target] }))
+      const editor = await vi.waitFor(() => {
+        const input = document.querySelector<HTMLElement>(selector)
+        expect(input).toBeTruthy()
+        return input!
+      })
+      const result = await pending
+      expect(result).toMatchObject({ operation: 'focus', input: { policy: 'target', outcome: 'unavailable' }, partial: true })
+      expect(document.activeElement).toBe(later)
+      expect(later.value).toBe('Later input')
+      expect(editor.textContent).toBe('Exact retained draft')
+      expect(useAppStore.getState().tabs[targetTab.id]?.regions['target-region']).toEqual(targetTab.regions['target-region'])
+    } finally {
+      if (pending) await act(async () => { await pending })
+      later.remove()
+    }
+  })
+  it('does not retry a pending Activity input for mutations inside an unrelated terminal', async () => {
+    await act(async () => useAppStore.getState().setViewMode(target.id, 'activity')); await settle()
+    await control({ kind: 'space', regionId: 'target-region' })
+    const editor = document.querySelector<HTMLElement>('[data-workbench-region-id="target-region"] .composer__editor [role="textbox"]')!
+    const heldRegion = editor.closest<HTMLElement>('[data-workbench-region-id]')!
+    const sourceTerminal = document.querySelector<HTMLElement>('[data-workbench-region-id="source-region"] .xterm')!
+    expect(sourceTerminal).toBeTruthy()
+    const noise = document.createElement('div')
+    await act(async () => { sourceTerminal.append(noise); heldRegion.setAttribute('inert', '') })
+    const visibility = vi.spyOn(editor, 'closest')
+    let pending: Promise<AgentMuxControlResult> | undefined
+    try {
+      await act(async () => {
+        pending = useAppStore.getState().executeControl(parseAgentMuxControlRequest({ schemaVersion: 5,
+          requestId: crypto.randomUUID(), operation: 'focus', target: { kind: 'space', regionId: 'target-region' }, inputPolicy: 'target' }))
+        await Promise.resolve()
+      })
+      await vi.waitFor(() => expect(visibility.mock.calls.some(([selector]) => selector.includes('[inert]'))).toBe(true))
+      const nonce = useAppStore.getState().regionCaretFocus
+      expect(nonce?.regionId).toBe('target-region')
+      for (const count of [1, 64]) {
+        visibility.mockClear()
+        await act(async () => {
+          for (let i = 0; i < count; i++) noise.append(document.createElement('span'))
+          await Promise.resolve()
+        })
+        expect(visibility.mock.calls.filter(([selector]) => selector.includes('[inert]'))).toHaveLength(0)
+        expect(useAppStore.getState().regionCaretFocus).toBe(nonce)
+      }
+      await act(async () => { heldRegion.removeAttribute('inert') })
+      const result = await pending
+      expect(result).toMatchObject({ operation: 'focus', input: {
+        outcome: 'transferred', after: { ownerKind: 'composer', regionId: 'target-region', sessionId: target.id }
+      } })
+      expect(document.activeElement).toBe(editor)
+    } finally {
+      heldRegion.removeAttribute('inert')
+      noise.remove()
+      if (pending) await act(async () => { await pending })
+    }
+  })
+  it('waits for the exact primary Activity editor while the floating copy of the same Region can accept input', async () => {
+    const { tab, mote, floating } = await arrangePrimaryInputMote()
+    await control({ kind: 'space', regionId: 'primary-input-region' }, 'target')
+    const selector = '[data-workbench-region-id="primary-input-region"] .composer__editor [role="textbox"]'
+    const primary = document.querySelector<HTMLElement>('[data-workbench-primary-tab-id="primary-input-tab"] ' + selector)!
+    const secondary = floating.querySelector<HTMLElement>(selector)!
+    expect(primary).toBeTruthy(); expect(secondary).toBeTruthy(); expect(secondary).not.toBe(primary)
+    await act(async () => outside.focus())
+    const region = primary.closest<HTMLElement>('[data-workbench-region-id]')!
+    region.setAttribute('inert', '')
+    const wrongFocus = vi.fn()
+    secondary.addEventListener('focus', wrongFocus)
+    let pending: Promise<AgentMuxControlResult> | undefined
+    try {
+      await act(async () => {
+        pending = useAppStore.getState().executeControl(parseAgentMuxControlRequest({ schemaVersion: 5,
+          requestId: crypto.randomUUID(), operation: 'focus', target: { kind: 'space', regionId: 'primary-input-region' }, inputPolicy: 'target' }))
+        await Promise.resolve()
+      })
+      await settle()
+      expect(useAppStore.getState().regionCaretFocus?.regionId).toBe('primary-input-region')
+      expect(document.activeElement).toBe(outside)
+      expect(wrongFocus).not.toHaveBeenCalled()
+      await act(async () => region.removeAttribute('inert'))
+      const result = await pending
+      expect(result).toMatchObject({ operation: 'focus', input: { outcome: 'transferred', after: {
+        ownerKind: 'composer', scope: 'main', tabId: tab.id, regionId: 'primary-input-region', sessionId: mote.id
+      } } })
+      expect(document.activeElement).toBe(primary)
+      expect(wrongFocus).not.toHaveBeenCalled()
+    } finally {
+      secondary.removeEventListener('focus', wrongFocus)
+      region.removeAttribute('inert')
+      if (pending) await act(async () => { await pending })
+    }
+  })
+  it('keeps an aborted Activity handoff closed through the original checkpoint ACK', async () => {
+    await act(async () => useAppStore.getState().setViewMode(target.id, 'activity')); await settle()
+    await control({ kind: 'space', regionId: 'target-region' })
+    const editor = document.querySelector<HTMLElement>('[data-workbench-region-id="target-region"] .composer__editor [role="textbox"]')!
+    const region = editor.closest<HTMLElement>('[data-workbench-region-id]')!
+    region.setAttribute('inert', '')
+    const abort = new AbortController()
+    let entered!: () => void, release!: () => void
+    const saving = new Promise<void>(resolve => { entered = resolve })
+    const checkpoint = new Promise<void>(resolve => { release = resolve })
+    vi.mocked(api.ui.requestStorageFlush).mockImplementation(async () => { entered(); await checkpoint })
+    let pending: Promise<AgentMuxControlResult> | undefined
+    try {
+      await act(async () => {
+        pending = useAppStore.getState().executeControl(parseAgentMuxControlRequest({ schemaVersion: 5,
+          requestId: crypto.randomUUID(), operation: 'focus', target: { kind: 'space', regionId: 'target-region' }, inputPolicy: 'target' }), abort.signal)
+        await Promise.resolve()
+      })
+      await vi.waitFor(() => expect(useAppStore.getState().regionCaretFocus?.regionId).toBe('target-region'))
+      abort.abort()
+      expect(useAppStore.getState().regionCaretFocus).toBeNull()
+      await saving
+      await act(async () => region.removeAttribute('inert'))
+      await settle()
+      expect(document.activeElement).toBe(outside)
+      expect(useAppStore.getState().regionCaretFocus).toBeNull()
+      release()
+      expect(await pending).toMatchObject({ operation: 'focus', navigation: { state: 'unconfirmed' },
+        input: { policy: 'target', outcome: 'unavailable' }, save: { clientStateWritten: true, storageFlushRequested: true } })
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      release()
+      region.removeAttribute('inert')
+      if (pending) await act(async () => { await pending })
+    }
+  })
   it('keeps the original borrowed Mote Composer, draft and composition through Space/Goal/Surface navigation', async () => {
     const mote = { ...agent('mote-agent', 'scratch'), workspacePath: _hygiene_fixturePath("scratch/topic--launcher--leader") }
     const tab = { ...createWorkbenchTab('mote-tab', { kind: 'agent', phase: 'attached', workspaceId: SCRATCH_WORKSPACE_ID,
