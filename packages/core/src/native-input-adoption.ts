@@ -118,27 +118,40 @@ export async function confirmNativeInputAdoptions(items: readonly AgentSessionHi
   }, signal)))
 }
 
-/** Read only the locator recorded by the original dispatch, including after a Run change. */
+/** Read adoption for the frozen Native source, including after a Run change. */
 export async function inspectOriginalNativeAdoption(record: AgentPromptSubmissionRecord | null,
   descriptor: () => Promise<AgentSessionHistoryDescriptor>, providerFor: (id: string) => AgentProvider,
   signal: AbortSignal): Promise<AgentInputNativeAdoption> {
   const claim = record?.admission, original = record?.nativeSource
-  if (claim?.transport !== 'native' || !original?.nativeHandle.transcriptPath || !claim.intent) return { state: 'unavailable' }
-  const { nativeHandle, actorId } = original, { plan } = claim.native
+  if (claim?.transport !== 'native' || !original || !claim.intent) return { state: 'unavailable' }
+  const { nativeHandle, actorId } = original, { plan } = claim.native, { inputKey } = claim
   const source = { providerId: nativeHandle.providerId, nativeSessionId: nativeHandle.sessionId }
-  if (!plan.clientCorrelation || actorId !== plan.actorId || nativeInputSourceId(source) !== plan.sourceId || source.nativeSessionId !== plan.threadId ||
-      !isDeepStrictEqual(nativeInputCorrelationKey(plan.clientCorrelation), claim.inputKey)) return { state: 'unconfirmed' }
+  if (!inputKey || !plan.clientCorrelation || actorId !== plan.actorId || nativeInputSourceId(source) !== plan.sourceId || source.nativeSessionId !== plan.threadId ||
+      !isDeepStrictEqual(nativeInputCorrelationKey(plan.clientCorrelation), inputKey)) return { state: 'unconfirmed' }
   const { hostId, agentSessionId, history } = await descriptor()
   const provider = providerFor(source.providerId)
-  if (!history || history.providerId !== source.providerId || !provider.readNativeInputCandidates) return { state: 'unavailable' }
-  const candidates = await provider.readNativeInputCandidates({ source, agentSessionId, transcriptPath: original.nativeHandle.transcriptPath,
+  if (agentSessionId !== inputKey.agentSessionId || !history || history.providerId !== source.providerId ||
+      !provider.readNativeInputCandidates) return { state: 'unavailable' }
+  let transcriptPath = nativeHandle.transcriptPath
+  if (!transcriptPath) {
+    // The first input can materialize this transcript after its claim is frozen.
+    const locations = new Set<string>()
+    for (const locator of [history.nativeHandle, history.previousNativeHandle]) {
+      if (locator?.kind === 'provider' && locator.providerId === source.providerId &&
+          locator.sessionId === source.nativeSessionId && locator.transcriptPath) locations.add(locator.transcriptPath)
+    }
+    const [location] = locations
+    if (!location || locations.size !== 1) return { state: 'unavailable' }
+    transcriptPath = location
+  }
+  const candidates = await provider.readNativeInputCandidates({ source, agentSessionId, transcriptPath,
     clientCorrelation: plan.clientCorrelation, workspacePath: history.workspacePath, command: provider.executable, args: [], env: {}, limit: 2, signal })
   if (candidates.length > 1) return { state: 'ambiguous' }
   const item = candidates[0]
   if (!item || item.contentParts[0]?.kind !== 'text' || item.contentParts[0].text !== claim.intent.prompt ||
     !item.conversation?.nativeInput?.images?.length && item.contentParts.length !== 1) return { state: 'unconfirmed' }
   const checked = await confirmNativeInputAdoption(item, { hostId, agentSessionId }, source, async key =>
-    isDeepStrictEqual(key, claim.inputKey) ? record : null, signal)
+    isDeepStrictEqual(key, inputKey) ? record : null, signal)
   if (!checked.conversation?.adoptedInput) return { state: 'unconfirmed' }
   const recordId = checked.conversation.nativeInput?.userMessageRecordId ?? item.id
   return { state: 'observed', recordId, ...(item.turnId ? { turnId: item.turnId } : {}) }
