@@ -33,7 +33,8 @@
     "permission-owner": "packages/core/test/permission-hook-core.test.ts",
     "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts",
     "cli-imports": "packages/core/test/cli-module-graph.test.ts",
-    "cold-cli-history": "packages/core/test/cli-native-history-import-boundary.test.ts"
+    "cold-cli-history": "packages/core/test/cli-native-history-import-boundary.test.ts",
+    "conversation-background-admission": "packages/core/test/conversation-background-reading.test.ts"
   },
   "coverage": {
     "performance": [
@@ -54,7 +55,8 @@
       "local-input-reader-isolation",
       "backup-integrity-and-incremental-cost",
       "pending-interaction-metadata",
-      "cli-imports"
+      "cli-imports",
+      "conversation-background-admission"
     ],
     "fluency": [
       "foreground-human-input-receipts",
@@ -69,7 +71,8 @@
       "native-receipt-lifetime",
       "backup-integrity-and-incremental-cost",
       "permission-owner",
-      "cold-cli-history"
+      "cold-cli-history",
+      "conversation-background-admission"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -91,5 +94,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "09801d8f59b2d0489c4c41e530264f294178517236722e1eeae0278d0e29c617"
+  "revision": "bec733261d06e9fe234a719d100fed7445b11b047fb842522369e6d9c3d0f576"
 }
