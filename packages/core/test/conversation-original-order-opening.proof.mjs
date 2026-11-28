@@ -19,7 +19,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 } })
 const { AgentMuxClient } = await import('../src/client.ts')
 const { AgentMuxFileAgentSessionStore } = await import('../src/agent-session-store.ts')
-const { capturedStream, commitCapturedMutation } = await import('../src/captured-history.ts')
+const { capturedStream, commitCapturedMutation, readCapturedHistoryOpening, readCapturedProcessHistory, readCapturedProcessPage } = await import('../src/captured-history.ts')
 const { rebuildCapturedOrder, selectCapturedOrder } = await import('../src/captured-history-order.ts')
 
 const reference = { hostId: 'local', agentSessionId: 'original-conversation' }
@@ -99,12 +99,13 @@ async function complete(client, input) {
   return { ...page, items }
 }
 
-async function proveOpening(limit, preparedBeforeReplay) {
+async function proveOpening(limit, preparedBeforeReplay, processDetails) {
   await withIsolatedStore(async ({ client, store, db }) => {
     const count = limit + 5
     const recordedAt = await saveInputs(client, count)
     const latestPosition = (await capture(store, newest, recordedAt + 10, 'The original latest reply')).position
-    const committed = { ...reference, limit, inputProjection: 'committed', retainLatest: true, maxBytes: 4 * 1024 * 1024 }
+    const committed = { ...reference, limit, inputProjection: 'committed', retainLatest: true, maxBytes: 4 * 1024 * 1024,
+      ...(processDetails ? { processDetails } : {}) }
     const before = await complete(client, committed)
     assert.deepEqual(ids(before), [newest])
     if (preparedBeforeReplay) prepare(db)
@@ -144,7 +145,7 @@ async function proveOpening(limit, preparedBeforeReplay) {
     assert.deepEqual(originalVersion.items[0].item.records[0], record)
     const reopened = await complete(client, committed)
     assert.equal(ids(reopened)[0], 'new-live-reply')
-    console.log(JSON.stringify({ proof: 'sdk-opening', limit, delayed: count, preparedBeforeReplay,
+    console.log(JSON.stringify({ proof: 'sdk-opening', limit, details: processDetails ?? 'plain', delayed: count, preparedBeforeReplay,
       originalCut: lastSource(before).sequence, frozenCut: lastSource(head).sequence, rangeCount: ids(older).length }))
   })
 }
@@ -216,7 +217,7 @@ async function proveFaultAndRollback() {
   })
 }
 
-async function proveSparseNavigation() {
+async function proveSparseNavigation(processDetails) {
   await withIsolatedStore(async ({ client, store, db }) => {
     await capture(store, 'reply-1', 1)
     db.exec('BEGIN IMMEDIATE')
@@ -226,7 +227,8 @@ async function proveSparseNavigation() {
     await capture(store, newest, recordedAt + 10)
     await complete(client, { ...reference, limit: 100 })
     prepare(db)
-    const options = { ...reference, limit: 100, maxBytes: 4 * 1024 * 1024, inputProjection: 'committed', retainLatest: true }
+    const options = { ...reference, limit: 100, maxBytes: 4 * 1024 * 1024, inputProjection: 'committed', retainLatest: true,
+      ...(processDetails ? { processDetails } : {}) }
     const start = async () => {
       const head = await complete(client, options)
       assert.equal(ids(head)[0], newest)
@@ -245,25 +247,63 @@ async function proveSparseNavigation() {
     db.exec('UPDATE captured_order_cuts SET indexed_through = indexed_through - 1')
     const attempted = await complete(client, options)
     assert(attempted.coverage.some(source => source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')))
-    const captureRead = store.readCapturedHistory.bind(store)
+    const readStarted = Promise.withResolvers(), release = Promise.withResolvers()
     let physicalReads = 0
-    store.readCapturedHistory = (...args) => { physicalReads++; return captureRead(...args) }
-    assert(scroll.page.window.navigation.newer)
-    assert(click.page.window.navigation.latest)
-    let adjacent = scroll.page
-    for (let attempt = 0; adjacent.window.navigation.newer && attempt < 3; attempt++) {
-      adjacent = await complete(client, { ...options, cursor: adjacent.window.navigation.newer })
+    const hold = async () => {
+      physicalReads++
+      readStarted.resolve()
+      await release.promise
+      throw Error('The original captured source is still unavailable')
     }
-    const retained = await complete(client, { ...options, cursor: click.page.window.navigation.latest })
-    assert(ids(adjacent).includes(newest), JSON.stringify({ edge: adjacent.window.outside.newer?.record.source.recordId,
-      coverage: adjacent.coverage.map(source => [source.source.kind, source.gaps.map(gap => gap.code)]),
-      first: ids(adjacent).slice(0, 2) }))
-    assert.deepEqual(ids(retained).slice(0, 100), ids(click.head))
-    assert.deepEqual(lastSource(adjacent), lastSource(scroll.head))
-    assert.deepEqual(lastSource(retained), lastSource(click.head))
-    assert.equal(physicalReads, 0)
-    console.log(JSON.stringify({ proof: 'sparse-navigation', sourceRecords: 1_306, windowRecords: 1_200,
-      indexUnavailable: true, newerRecovered: true, latestCacheRecovered: true, physicalReads }))
+    store.readCapturedHistory = hold
+    store[readCapturedProcessHistory] = hold
+    store[readCapturedHistoryOpening] = hold
+    const cached = cursor => Promise.race([
+      complete(client, { ...options, cursor }),
+      readStarted.promise.then(() => assert.fail('A retained return must not wait for its original source'))
+    ])
+    try {
+      assert(scroll.page.window.navigation.newer)
+      assert(click.page.window.navigation.latest)
+      let adjacent = scroll.page
+      for (let attempt = 0; adjacent.window.navigation.newer && attempt < 3; attempt++) {
+        adjacent = await cached(adjacent.window.navigation.newer)
+      }
+      const retained = await cached(click.page.window.navigation.latest)
+      assert(ids(adjacent).includes(newest))
+      assert.deepEqual(ids(retained).slice(0, 100), ids(click.head))
+      assert.deepEqual(lastSource(adjacent), lastSource(scroll.head))
+      assert.deepEqual(lastSource(retained), lastSource(click.head))
+      assert.equal(physicalReads, 0)
+      console.log(JSON.stringify({ proof: 'sparse-navigation', details: processDetails ?? 'plain', sourceRecords: 1_306, windowRecords: 1_200,
+        sourceCannotComplete: true, newerRecovered: true, latestCacheRecovered: true, physicalReads }))
+    } finally { release.resolve() }
+  })
+}
+
+async function proveOrderedProcessHeader() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    await capture(store, 'original-reply', 1)
+    const toolInput = 'original process argument'.repeat(4_000)
+    await store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: 'original-process', agentSessionId, kind: 'tool_call', source: 'agentmux', status: 'complete',
+      title: 'Original process', toolName: 'tool', toolInput, createdAt: 2, updatedAt: 2
+    } })
+    prepare(db)
+    const cut = capturedStream(db, agentSessionId)
+    const detail = await store.readCapturedHistory(agentSessionId, { recordId: 'original-process', limit: 1 })
+    assert.equal(detail.records[0].item.toolInput, toolInput)
+    // The selected process is still valid through its separately signed header.
+    // Make JSON decoding fail to detect an accidental full-body read in outline.
+    db.prepare("UPDATE captured_record_versions SET item_json='invalid json' WHERE session_id=? AND record_id=?")
+      .run(agentSessionId, 'original-process')
+    const selected = readCapturedProcessPage(db, agentSessionId, { limit: 2, order: { through: cut.sequence, before: [] } })
+    assert.equal(selected.records[0].processHeader.item.id, 'original-process')
+    assert(!Object.hasOwn(selected.records[0].processHeader.item, 'toolInput'))
+    const outline = await complete(client, { ...reference, inputProjection: 'committed', processDetails: 'outline', limit: 2 })
+    assert(outline.items.some(entry => entry.kind === 'group' && entry.group.recordCount === 1))
+    assert(outline.items.some(entry => entry.kind === 'item' && entry.item.event.reference.source.recordId === 'original-reply'))
+    console.log(JSON.stringify({ proof: 'ordered-process-header', processOriginal: 'original-process', group: true, bodyDecodeAvoided: true }))
   })
 }
 
@@ -311,8 +351,10 @@ async function proveScale() {
 
 const scenarios = new Map([
   ['existing', () => proveOpening(2, false)], ['incremental', () => proveOpening(100, true)],
+  ['existing-outline', () => proveOpening(2, false, 'outline')], ['incremental-outline', () => proveOpening(100, true, 'outline')],
   ['reclassification', proveReclassification], ['fault', proveFaultAndRollback],
-  ['navigation', proveSparseNavigation], ['scale', proveScale]
+  ['navigation', proveSparseNavigation], ['navigation-outline', () => proveSparseNavigation('outline')],
+  ['ordered-process', proveOrderedProcessHeader], ['scale', proveScale]
 ])
 const selected = process.argv[2] ? [scenarios.get(process.argv[2])] : [...scenarios.values()]
 for (const runScenario of selected) {
