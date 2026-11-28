@@ -24,7 +24,7 @@ import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
 const DisclosureIcon = semanticIconComponent('navigation.disclosure')
-const SelectedIcon = semanticIconComponent('status.selected')
+const SelectedIcon = semanticIconComponent('control.checkbox-checked')
 const contextKey = (context: FocusContext) => JSON.stringify([context.hostId, context.id])
 
 type CardIntersection = { observedAt: number; enter: () => void }
