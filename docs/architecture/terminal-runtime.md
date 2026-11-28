@@ -155,6 +155,8 @@ Agent 的 `writeAgent`／`pasteAgent` 与普通 Terminal 的 `writeTerminalBytes
 
 寿命与失败：输入通道复用 ctxmux 的 FIFO 接纳、命令关联、预算与结果机制，独立于输出 Attachment；detach、换 View 或观察失败不关闭健康输入。Run 终局、真实连接关闭或 adapter 连接被替换时，释放对应的 handle 与 opening，晚到的 opening 不得覆盖新 owner。Native 复用 Run 终局通知收束没有输出 reader 的通道，不新增轮询。SDK 只保留未完成的命令，Core 只保留未完成的交易。未发送即取消为 `not_applied`；已发送但结果丢失保持 unknown，不自动回放，也不关闭健康 Run。下一次独立输入可以打开新连接，但它不是对旧 unknown 的重试。
 
+一次性 Terminal 控制在 Core 先保存原操作，再将字节交给 Native。[`terminal operation inspect`](../../packages/core/guides/modules/terminal.md#terminal) 沿原 Host、Runtime、Run 和操作 ID 查询。要补确认丢失的回执，须由同一 Native 世代按原操作键和输入起点返还该笔字节区间，Core 再核对原长度。后续输入可以推进共享游标，即使原请求从未写入。查不到原证据时保留 unknown，后续正常输入仍可用。
+
 输入诊断的阶段定义在 [performance-diagnostics.ts](../../packages/core/src/performance-diagnostics.ts) 的 `INPUT_PERFORMANCE_STAGES`，区分准备、`input-order`、`input-capacity`、原生写入与 `input-completion-order`。Hosted discovery、Host 事件循环与呈现分别归属各自的消费者；入队时刻的 `blockedBy` 快照只描述那一刻，不能用来解释整段等待。
 
 ## 2. 所有权矩阵
