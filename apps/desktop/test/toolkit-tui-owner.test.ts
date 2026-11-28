@@ -127,7 +127,7 @@ describe('Toolkit TUI lifecycle on the existing admission owner', () => {
     const original = (await f.snapshot()).admission!
     await f.reopen()
     const run = f.runs.get(original.run!.runId)!
-    f.runs.set(run.runId, { ...run, state: 'interrupted', exitReason: 'daemon_restart' })
+    f.runs.set(run.runId, { ...run, state: 'interrupted', exitReason: 'unknown' })
     await f.custom.loadConfigured()
     const restored = await f.snapshot()
     expect(restored.state).toBe('running')

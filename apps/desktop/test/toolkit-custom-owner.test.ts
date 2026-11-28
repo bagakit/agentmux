@@ -897,17 +897,20 @@ describe('saved Toolkit actions share captured admission and Raw execution', () 
     const f = fixture('main', 'exited', { ...tool, actions: [refresh] })
     await f.custom.loadConfigured()
     const first = await f.custom.get('quota')
+    if (first.kind !== 'script') throw Error('Expected the configured script')
     const request = input(f.config.toolkit.tools[0]!, first.latestConfirmed!.executionId)
     await f.custom.run('quota', f.input(first.latestConfirmed!.executionId), new AbortController().signal)
     await expect(f.custom.action('quota', 'refresh', request, new AbortController().signal)).rejects.toMatchObject({ code: 'CONFIG_CONFLICT' })
-    const latest = (await f.custom.get('quota')).latestConfirmed!
+    const refreshed = await f.custom.get('quota')
+    if (refreshed.kind !== 'script') throw Error('Expected the original script')
+    const latest = refreshed.latestConfirmed!
     const beforeEdit = input(f.config.toolkit.tools[0]!, latest.executionId)
     await f.owner.update(current => ({ ...current, toolkit: { ...current.toolkit,
       tools: [{ ...current.toolkit!.tools![0]!, workspacePath: _hygiene_fixturePath("different-target") }] } }))
     const staleTarget = await f.custom.action('quota', 'refresh', beforeEdit, new AbortController().signal).then(() => null, error => error)
     expect(staleTarget).toMatchObject({ code: 'CONFIG_CONFLICT' })
     expect(f.port.create).toHaveBeenCalledTimes(2)
-    expect((await f.custom.get('quota')).admission).toBeNull()
+    expect(await f.custom.get('quota')).toMatchObject({ kind: 'script', admission: null })
   })
   it('never turns result text into an action program', async () => {
     const f = fixture(JSON.stringify({ actions: [refresh] }))
@@ -939,7 +942,9 @@ describe('explicit original Toolkit creation continuation', () => {
   it('settles only the original unapplied script Start after its failure is durable, with no dispatch from a read', async () => {
     const f = fixture(), input = f.input()
     vi.mocked(f.port.create).mockRejectedValueOnce(Error('Lost Start reply'))
-    const original = (await f.custom.run(tool.id, input, new AbortController().signal)).admission!
+    const pending = await f.custom.run(tool.id, input, new AbortController().signal)
+    if (pending.kind !== 'script' || !pending.admission) throw Error('Expected the original pending script')
+    const original = pending.admission
     const operationId = original.executionId
     const runtime = { runtimeId: 'persistent-runtime', instanceId: 'initial', buildIdentity: 'build', protocolVersion: 1 }
     const admission: NonNullable<TerminalCreationInspection['admission']> = {
