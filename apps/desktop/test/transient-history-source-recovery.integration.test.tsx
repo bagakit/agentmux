@@ -168,9 +168,10 @@ it('keeps the accepted saved frame live when current discovery finishes on anoth
     expect(f.reading()?.accepted?.id).toBe(accepted.id)
     expect(f.reading()?.observationError?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED')
     expect(f.released).toHaveBeenCalledOnce()
-    const current = f.host.querySelector<HTMLButtonElement>('button[data-message-tool-control="jump-to-latest"]')
-    expect(current).not.toBeNull()
-    await act(async () => current!.click())
+    const sourceAction = f.host.querySelector<HTMLButtonElement>('button[aria-label="Open current source"]')
+    expect(sourceAction).not.toBeNull()
+    expect(sourceAction?.disabled).toBe(false)
+    await act(async () => sourceAction!.click())
     await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
     await waitOriginal(() => expect(f.reading()?.observationError).toBeNull())
     const original = f.host.querySelector('[data-native-record-id="original"]')!
