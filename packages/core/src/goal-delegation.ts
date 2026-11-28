@@ -51,7 +51,11 @@ export function parseGoalDiscoveryQuery(value: unknown): Pick<GoalActivePlanQuer
 
 export function parseGoalPlanDiscovery(value: unknown, input: unknown): GoalPlanDiscovery {
   const query = parseGoalDiscoveryQuery(input)
-  const p = record(value, ['view', 'sources'])
+  const p = record(value, ['view', 'sources', 'configurationIssue'])
+  const parseIssue = (value: unknown) => {
+    const issue = record(value, ['code', 'message'])
+    return { code: id(issue.code), message: id(issue.message) }
+  }
   const invalid = (): never => { throw new AgentMuxError('Ticket discovery did not confirm each original source.', 'CONTROL_PROTOCOL_ERROR') }
   if (p.view !== query.view || !Array.isArray(p.sources) || !p.sources.length) return invalid()
   const seen = new Set<string>()
@@ -61,11 +65,10 @@ export function parseGoalPlanDiscovery(value: unknown, input: unknown): GoalPlan
     if (seen.has(hostId) || (source.result === undefined) === (source.issue === undefined)) return invalid()
     seen.add(hostId)
     if (source.result !== undefined) return { hostId, result: parseGoalActivePlanResult(source.result, query) }
-    const issue = record(source.issue, ['code', 'message'])
-    return { hostId, issue: { code: id(issue.code), message: id(issue.message) } }
+    return { hostId, issue: parseIssue(source.issue) }
   })
   if (!seen.has('local')) return invalid()
-  return { ...query, sources }
+  return { ...query, sources, ...(p.configurationIssue === undefined ? {} : { configurationIssue: parseIssue(p.configurationIssue) }) }
 }
 
 type GoalPlanNodeWrite = GoalPlanTarget & { nodeId: string; operationId: string }
@@ -108,8 +111,13 @@ export type GoalReportSubmissionResult = { kind: 'report-submission'; goalId: st
 export type GoalReportResult = GoalDelegationResult | GoalReportSubmissionResult
 export type GoalDelegationResultMap = { [M in GoalDelegationMethod]: M extends 'goal.plan.active' ? GoalActivePlanResult : M extends 'goal.report' ? GoalReportResult : M extends 'goal.closeout' ? GoalCloseoutResult : GoalDelegationResult }
 /** Supplied after transport/Core caller admission, never from an editable business payload. */
-export type GoalDelegationAuthority = { actor: { kind: 'agent' | 'user' | 'device'; id: string }; hostId?: string; runId?: string; runtimeId?: string }
+export type GoalDelegationAuthority = { actor: { kind: 'agent' | 'user' | 'device'; id: string }; hostId?: string; runId?: string; runtimeId?: string
+  /** Receiver-verified return aliases for the same signer and live owner instance. */
+  verifiedHostIds?: readonly string[]
+}
 export interface GoalDelegationsOwner {
+  /** Assemble the initial configured handles, independent of any remote connection. */
+  preparePlanSources?(): Promise<string | undefined>
   call<M extends GoalDelegationMethod>(method: M, input: GoalDelegationParamsMap[M], context: AgentMuxRpcCallContext,
     authority: GoalDelegationAuthority): Promise<GoalDelegationResultMap[M]>
 }

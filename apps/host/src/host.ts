@@ -70,6 +70,7 @@ export type AgentMuxHostOptions = {
   executionHosts?: {
     clients: NonNullable<HostConnectionOptions['clients']>
     ready?(): Promise<void>
+    configurationIssue?(): string | undefined
     subscribeClients?(listener: () => void): () => void
   }
   /** Reference to the original client configuration, never a Host configuration copy. */
@@ -359,7 +360,12 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     ...(configurationPath ? { settingsResources: createHostSettingsResourceRead(configurationPath), appearance: createHostAppearanceObservation(configurationPath) } : {}),
     ...content,
     ...(automation ? { progress: { call: automation.progress.callProgress.bind(automation.progress) }, schedules: automation.progress, automaticInput: automation.automaticInput } : {}),
-    ...(goals ? { goalControl: goals.execute, goalInputEpoch: goals.inputEpoch, goalParticipation: goals.participation, goalApproval: goals.approval, nameHistory: goals.nameHistory, goalChanges: goals.goalChanges, goalDelegations: goals.goalDelegations } : {}),
+    ...(goals ? { goalControl: goals.execute, goalInputEpoch: goals.inputEpoch, goalParticipation: goals.participation, goalApproval: goals.approval, nameHistory: goals.nameHistory, goalChanges: goals.goalChanges,
+      goalDelegations: { call: goals.goalDelegations.call.bind(goals.goalDelegations),
+        ...(executionHosts?.ready ? { preparePlanSources: async () => {
+          await executionHosts.ready!()
+          return executionHosts.configurationIssue?.()
+        } } : {}) } } : {}),
     snapshot: createHostSnapshotObservation(configurationPath, () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])],workspaceResources),
     spatialPresentation: createHostSpatialPresentation({ ...(configurationPath ? { configurationPath } : {}), clients: () => [...(runtime ? [{ hostId: 'local', client: runtime.client }] : []), ...(executionHosts?.clients() ?? [])] }),
     mobileAssets,

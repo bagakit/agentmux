@@ -145,6 +145,8 @@ export function configuredHostClients(path: string | undefined) {
     start() { if (!initialReady && !closed) void ready().catch(() => issue('Initial Host configuration assembly failed.')) },
     /** One original configuration/handle cut; no remote readiness requirement. */
     ready,
+    /** A retained lease can remain usable even when the configuration could not be enumerated. */
+    configurationIssue: () => lastIssue,
     subscribeClients(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     clients: (hostId?: string) => {
       if (hostId === undefined) return [...leases].map(([hostId, lease]) => ({ hostId, client: lease.client }))

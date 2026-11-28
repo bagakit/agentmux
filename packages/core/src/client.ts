@@ -581,7 +581,10 @@ export class AgentMuxClient {
     return this.creationAuthority
   }
 
-  async agentCreationAuthority() { return await this.requireCreationAuthority().identity() }
+  async agentCreationAuthority(read?: { signal?: AbortSignal }) {
+    read?.signal?.throwIfAborted()
+    return await this.requireCreationAuthority().identity()
+  }
   semanticRuntimeAddress(): string | undefined { return this.creationAuthority?.runtimeId }
   /** Host composition only. The Runtime key and signing capability do not cross RPC. */
   async prepareGoalTicketSigner(owner: { runtimeId: string; namespace: string }): Promise<GoalTicketSigner> {

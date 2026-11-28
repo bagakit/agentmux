@@ -59,7 +59,7 @@ export interface GoalRuntimePort {
   agentCreation(hostId: string, agentSessionId: string): Promise<AgentMuxAgentCreationInspection>
   observeGoalAgent(hostId: string, agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus>
   goalHostRuntimeId(hostId: string): Promise<string>
-  locateGoalAgentHost(agentSessionId: string, expectedHostId?: string): string
+  locateGoalAgentHost(agentSessionId: string, expectedHostId?: string, verifiedHostIds?: readonly string[]): string
   resolveGoalAgent(agentSessionId: string, expectedHostId?: string): Promise<{ hostId: string; status: AgentMuxAgentRuntimeStatus }>
   observeOriginalRun(hostId: string, runId: string): Promise<Pick<AgentMuxRun, 'runId' | 'state'>>
   observeCoreEvents(types: readonly AgentMuxClientEvent['type'][], listener: (hostId: string, event: AgentMuxClientEvent) => void, selectedHost?: string): () => void
@@ -109,11 +109,21 @@ export function createGoalRuntime(options: {
     if (matches.length !== 1) throw new AgentMuxError('The original Goal execution Host is unavailable or ambiguous. Original input and healthy Agents are retained.', 'CONTROL_UNAVAILABLE')
     return matches[0]!.client
   }
-  const locateGoalAgentHost = (sessionId: string, expectedHostId?: string) => {
+  const locateGoalAgentHost = (sessionId: string, expectedHostId?: string, verifiedHostIds?: readonly string[]) => {
+    const aliases = verifiedHostIds && new Set(verifiedHostIds)
+    const seen = new Set<GoalExecutionClient>()
     const matches = options.clients().filter(entry => {
       if (expectedHostId !== undefined && entry.hostId !== expectedHostId) return false
+      if (aliases?.has(entry.hostId)) {
+        if (seen.has(entry.client)) return false
+        seen.add(entry.client)
+      }
       try { return entry.client.agentSession(sessionId).agentSessionId === sessionId } catch { return false }
     })
+    // Only a signed operation can collapse exact return aliases. A namesake
+    // Session at any other owner still makes an unqualified role ambiguous.
+    if (aliases && matches.length && matches.every(match => aliases.has(match.hostId)))
+      return matches[0]!.hostId
     if (matches.length !== 1) throw new AgentMuxError('The exact Goal Agent has no unique retained Host binding. Reconnect its original owner; no unrelated Host was probed.', 'CONTROL_UNAVAILABLE')
     return matches[0]!.hostId
   }

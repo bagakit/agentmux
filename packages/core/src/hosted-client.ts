@@ -248,7 +248,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     if (disposed) throw new AgentMuxError('Hosted consumer is disposed.', 'CONTROL_CANCELLED')
     const scheduledInputRead = method === 'readScheduledPromptHistory' || method === 'supersededScheduledInputWasUnclaimed'
     const sourceSignal = scheduledInputRead ? (args[1] as { signal?: AbortSignal } | undefined)?.signal
-      : method === 'sessionHistorySources' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
+      : method === 'sessionHistorySources' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot'
         ? (args[0] as { signal?: AbortSignal } | undefined)?.signal : undefined
     if (sourceSignal !== undefined && !isAbortSignal(sourceSignal)) throw new AgentMuxError('Source observation requires an AbortSignal.', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS')
     sourceSignal?.throwIfAborted()
@@ -298,7 +298,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       if (isAbortSignal(cancellation)) signal = cancellation
       wireArgs = [scope, ...args.slice(1)]
     }
-    if (method === 'clientPerformanceDiagnostics' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot') {
+    if (method === 'clientPerformanceDiagnostics' || method === 'agentCreationAuthority' || method === 'runtimeDiagnostics' || method === 'runtimeResourceSnapshot' || method === 'agentSessionResourceSnapshot' || method === 'runningSavedAgentResourceSnapshot') {
       const options = args[0] as { signal?: AbortSignal } | undefined
       if (isAbortSignal(options?.signal)) { signal = options.signal; wireArgs = [] }
     }
