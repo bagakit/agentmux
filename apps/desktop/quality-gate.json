@@ -176,7 +176,8 @@
     "visible-next-screen": "apps/desktop/scripts/verify-conversation-continuity-costs.node-test.mjs",
     "continuous-direction": "apps/desktop/scripts/fixtures/conversation-progressive-reading/directional-input.test.mjs",
     "history-text-anchor": "apps/desktop/test/conversation-earlier-anchor.test.ts",
-    "timeline-visible-range": "apps/desktop/test/activity-ruler-reading-follow.integration.test.tsx"
+    "timeline-visible-range": "apps/desktop/test/activity-ruler-reading-follow.integration.test.tsx",
+    "cli-reference": "apps/desktop/test/cli-reference.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -258,7 +259,8 @@
       "review-submission",
       "history-passage",
       "draft-image-identity",
-      "focus-former-names"
+      "focus-former-names",
+      "cli-reference"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -390,7 +392,8 @@
       "visible-next-screen",
       "continuous-direction",
       "history-text-anchor",
-      "timeline-visible-range"
+      "timeline-visible-range",
+      "cli-reference"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -403,8 +406,9 @@
       "original-source-reopen",
       "window-ipc-lifetime",
       "file-thumbnail-lifetime",
-      "focus-former-names"
+      "focus-former-names",
+      "cli-reference"
     ]
   },
-  "revision": "e30bd68805ba02f96615a807be3f5f461fcd736d87ea3d7d5295c28f7397d5dd"
+  "revision": "4d5ab18686e820cfd475d73de77e6505a2dfbe85d3028bbdb54610d926806c8a"
 }

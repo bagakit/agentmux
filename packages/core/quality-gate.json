@@ -62,7 +62,9 @@
     "exact-name-history": "packages/core/test/spatial-name-history.test.ts",
     "ticket-placement": "apps/host/test/goal-work-progression.test.ts",
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
-    "outline-window-reuse": "packages/core/test/conversation-outline-window.test.ts"
+    "outline-window-reuse": "packages/core/test/conversation-outline-window.test.ts",
+    "takeover-cli-receipt": "packages/core/test/agent-takeover-cli.test.ts",
+    "cli-usage-modes": "packages/core/test/cli-help-modes.test.ts"
   },
   "coverage": {
     "performance": [
@@ -113,7 +115,9 @@
       "manual-signalled-frontend-reconnect",
       "hosted-frontend-reconnect",
       "cli-help-navigation",
-      "a2a-native-reconnect"
+      "a2a-native-reconnect",
+      "takeover-cli-receipt",
+      "cli-usage-modes"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -138,8 +142,9 @@
       "independent-live-conversation",
       "native-receipt-lifetime",
       "local-input-reader-isolation",
-      "exact-name-history"
+      "exact-name-history",
+      "cli-help-navigation"
     ]
   },
-  "revision": "1cb16a01dac72f68ad93f9d89e59162391118613cabaeb0bd51e8bdafb7e075e"
+  "revision": "461b6149b45e59ee27fa786d25b9c8457474a6089ae75d2af49536c42e7a7e65"
 }
