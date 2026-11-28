@@ -68,7 +68,6 @@ import {
   terminalSelectionForCopy
 } from '../lib/terminal-shortcuts'
 import { matchShortcut } from '../lib/shortcut-registry'
-import { installTerminalKittyInputMode } from '../lib/terminal-kitty-keyboard'
 import {
   DEFAULT_TERMINAL_SEARCH_TOGGLES,
   searchTerminalFromSurface,
@@ -754,10 +753,10 @@ function TerminalViewOwner({
     const writes = { live: writeCost(), history: writeCost(), checkpoint: writeCost() }
     const terminal = new Terminal({
       ...terminalOptions(themeId, fontSizeRef.current),
+      vtExtensions: { kittyKeyboard: 'state-only' },
       renderRowsEnabled: visibleRef.current,
       scrollback: 5_000
     })
-    const kittyInputMode = installTerminalKittyInputMode(terminal)
     const fit = new FitAddon()
     function activateFileLink(match: TerminalPathLink, context: SessionProjectFileContext): void {
       const displayOrigin = displayOriginRef.current
@@ -1966,7 +1965,7 @@ function TerminalViewOwner({
         matchTerminalShortcut: (event) => matchShortcut(event, isMac, { scope: 'terminal' }),
         hasSelection: () => terminal.hasSelection(),
         sendInput,
-        kittyKeyboardActive: kittyInputMode.isActive,
+        kittyKeyboardActive: () => terminal.modes.kittyKeyboardFlags > 0,
         setSearchOpen,
         readSelection: () => terminal.getSelection(),
         rememberSelection: (text) => {
@@ -2276,7 +2275,6 @@ function TerminalViewOwner({
       cleanup(cancelWebglLoad)
       cleanup(releaseWebgl)
       cleanup(() => oscHandlers.dispose())
-      cleanup(() => kittyInputMode.dispose())
       cleanup(searchOwner.release)
       cleanup(() => selection.dispose())
       cleanup(() => linkPreviewScroll.dispose())

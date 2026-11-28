@@ -1,29 +1,4 @@
-// xterm 键盘旁路策略——faithful port of the reference project's xterm-bypass-policy.ts。
-//
-// 为什么需要它：当某个 CLI 启用 kitty progressive enhancement（`CSI > N u`）后，xterm 的
-// KittyKeyboard 编码器会把每一个带修饰键的和弦——**包括** Cmd+C、Cmd+V——都编成一条 CSI-u
-// 序列，并且带 `cancel: true`，也就是在 keydown 上调 `preventDefault()`。那次 preventDefault 把
-// Chromium 原生的 `copy` / `paste` 事件一并压掉，于是 xterm 挂在容器上的原生 `copy` 监听器
-// （5.5.0 里 `addDisposableDomListener(this.element, "copy", …)`，仅在 `hasSelection()` 时写剪贴板）
-// 根本不触发，原生 Edit→Paste 也送不到 textarea。
-//
-// 修法与参考项目一致、且结构上更简单：**不自己实现剪贴板**，而是对剪贴板和弦让 xterm 提前
-// 出让——从 `attachCustomKeyEventHandler` 返回 `false`。返回 false 会让 xterm 在跑 kitty 编码器
-// **之前**就 bail，于是浏览器的 copy/paste 管线与 OS 级键位都照常触发。
-//
-// 与参考项目之间两处已知差异，显式记录而不是默默吞掉：
-//   (a) 版本差异：我们用 @xterm/xterm ^5.5.0；参考项目用 6.1.0-beta.287，且带一份 1055 行的源码
-//       补丁。`kittyKeyboardFlags` 在参考实现里就已经是 `XtermBypassOptions` 的字段但函数体从不
-//       读它（它是给 6.x 的其它决策留的钩子）——这里原样保留字段与调用形状，但同样不消费它，
-//       以免与参考实现的选项形状漂移。5.5.0 上原生 `copy` 监听器在场（见上），故 copy 分支可用。
-//   (b) 和弦来源：参考项目在本文件里硬编码字符串和弦（'Mod+C' 等），靠它自己的 `keybindingMatchesInput`
-//       原语匹配。本仓有 `shortcut-registry.ts`，本仓也一再吃过「手抄常量表漂移」的亏，所以
-//       **copy 和弦从注册表取**（`terminal.copy`：mac 是 Cmd+C、其余是 Ctrl+Shift+C，一次查表同时
-//       覆盖参考项目 mac 分支的 `Mod+C` 与非 mac 分支的 `Ctrl+Shift+C`）。paste / Shift+Insert /
-//       带选区的裸 Ctrl+C 这几条**注册表里刻意没有**（paste 的所有者是原生 Edit→Paste，见
-//       terminal-shortcuts.ts 的工厂注释），所以它们在本文件就地定义为 `Chord`，用注册表同一个
-//       匹配原语 `chordMatches` 判——它们没有第二个 SSOT 可漂移。
-
+// Let the host handle native clipboard chords before xterm encodes the key.
 import { bindingById, chordForPlatform, chordMatches, type Chord } from './shortcut-registry'
 
 /** attachCustomKeyEventHandler 回调看到的键盘事件里，本策略读到的那些字段。 */
@@ -43,8 +18,6 @@ export type XtermBypassEvent = {
 
 export type XtermBypassOptions = {
   isMac: boolean
-  /** 版本钩子（见文件头 (a)）：参考实现留着它给 6.x 用，本函数体不消费。 */
-  kittyKeyboardFlags?: number
   /** 终端此刻有没有文本选区——非 mac 上 Ctrl+C 只在有选区时才让给剪贴板，否则它是 SIGINT，
    *  必须原样到达 shell。 */
   hasSelection: boolean

@@ -29,8 +29,7 @@ export function terminalSelectionForCopy(liveSelection: string, rememberedSelect
  * - 没协商过：退回 `ESC CR`。这是许多 TUI 沿用已久的"Alt/Meta+Enter 换行"约定，在没有协议
  *   支持时它是最可能被正确理解的一种。
  *
- * 没协商过却送 CSI-u 会让那个程序收到一串它不认识的字节，因此协议状态只能探测、不能假定，
- * 见 `terminal-kitty-keyboard.ts`。
+ * TerminalView 读取 xterm 从下游输出恢复出的活动缓冲区标志。
  */
 export const SHIFT_ENTER_CSI_U = '[13;2u'
 export const SHIFT_ENTER_ESC_CR = '\r'
