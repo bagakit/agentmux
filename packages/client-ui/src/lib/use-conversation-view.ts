@@ -220,6 +220,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
     const pendingLiveSources = new Map<string, LiveSource>()
     let resumeInterruptedCatchUp = false
+    const retirePriorDemand = () => {
+      pendingLiveSources.clear()
+      resumeInterruptedCatchUp = false
+      current.dirty = false
+    }
     const reportObservationError = (observationError: Error | null) => setState(value => ({ ...value, observationError: observationError ?? sourceNotice }))
     let publishedDeferral: { reason: ReadingDiagnosticReason; operation: Operation; attemptId: string | null; watchId: string | null; windowId: string | undefined; revision: number | undefined } | null = null
     const deferred = (operation: Operation, reason: ReadingDiagnosticReason) => {
@@ -518,6 +523,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
+        // A candidate can fail to replace the displayed window. Its interrupted
+        // catch-up still belongs to that window until a replacement takes over.
+        if (kind === 'latest' && current.attempt.operation === 'changes') current.dirty = true
         current.attempt.superseded = true
         note({ phase: 'read-superseded', attemptId: current.attempt.id, operation: current.attempt.operation, reason: 'navigation' })
       }
@@ -596,7 +604,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
         attempt.localProgress = { loading: true, operation: kind, sourceRead }
         requestSignal.addEventListener('abort', finishProgress, { once: true })
       } else setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
-      if (kind === 'latest') { pendingLiveSources.clear(); resumeInterruptedCatchUp = false; current.dirty = false }
       if (change) current.dirty = pendingLiveSources.size > 0 || resumeInterruptedCatchUp
       if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
       const pending = (async () => {
@@ -759,6 +766,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // that gap would remove records the reader already had.
           if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
           const cancellable = Boolean((selection.record || supplement) && readOptions.signal)
+          // Retire prior-source demand only after the new frame qualifies, before
+          // binding its watch. The new handoff catches up from its own checkpoint.
+          if (kind === 'latest' && !cancellable) retirePriorDemand()
           // Rebuilding the same current source already passed scope and coverage checks.
           // Its new view can use the first-page handoff and catch up from this cut.
           const publishBeforeWatch = kind === 'reopen' && !priorHistorical ||
@@ -798,6 +808,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             admission = {
               accept: () => {
                 if (resolved) return
+                retirePriorDemand()
                 finishAdmission(); prepared?.install(); prepared = undefined
                 // A held first binding cannot replace the displayed view's
                 // observation until presentation actually accepts that frame.
