@@ -11,6 +11,8 @@ import { NoteReferenceScope, ReadOnlyBlock } from './NoteBlockEditor'
 import { useRecallSourceNavigation } from './RecallOriginalRecord'
 
 const EditNoteIcon = semanticIconComponent('action.edit-note')
+const NotebookIcon = semanticIconComponent('object.notebook')
+const UpIcon = semanticIconComponent('navigation.up')
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'long' })
 const estimatedDayHeight = 240
 type Days = ReturnType<typeof recallDailyPages>
@@ -27,6 +29,8 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
   returnToNote: ReactNode; active: boolean; onOpenPage: OpenPage
 }) {
   const scroller = useRef<HTMLDivElement>(null)
+  const todayButton = useRef<HTMLButtonElement>(null)
+  const [showBackToToday, setShowBackToToday] = useState(false)
   const position = useRef<ReadingPosition | null>(null)
   const pendingBlock = useRef<ReadingPosition | null>(null)
   const [positionIssue, setPositionIssue] = useState<string | null>(null)
@@ -41,6 +45,15 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
   })
   // Growing the visible article keeps the same intra-day offset. Compensate for changes above it.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => item.end <= (instance.scrollOffset ?? 0)
+  const updateTodayAction = useCallback(() => {
+    const viewport = scroller.current
+    if (!viewport) return
+    const scrolled = viewport.scrollTop > 0
+    if (scrolled !== showBackToToday) {
+      if (!scrolled && todayButton.current === viewport.ownerDocument.activeElement) viewport.focus({ preventScroll: true })
+      setShowBackToToday(scrolled)
+    }
+  }, [showBackToToday])
   const rememberPosition = useCallback((rememberBlock = false) => {
     const viewport = scroller.current
     if (!viewport) return
@@ -52,10 +65,11 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
     if (rememberBlock) {
       const article = viewport.querySelector<HTMLElement>(`article[data-index="${item.index}"]`)
       const { top, bottom } = viewport.getBoundingClientRect()
+      const readingTop = Math.max(top, article?.querySelector('header')?.getBoundingClientRect().bottom ?? top)
       for (const block of article ? originalBlocks(article) : []) {
         const rect = block.getBoundingClientRect()
-        if (!block.dataset.blockId || rect.height === 0 || rect.bottom <= top || rect.top >= bottom) continue
-        if (rect.top > top && next.block) continue
+        if (!block.dataset.blockId || rect.height === 0 || rect.bottom <= readingTop || rect.top >= bottom) continue
+        if (rect.top > readingTop && next.block) continue
         next.block = { id: block.dataset.blockId, offset: rect.top - top }
       }
     }
@@ -73,8 +87,9 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
     const offset = index < 0 ? undefined : virtualizer.getOffsetForIndex(index, 'start')
     pendingBlock.current = index >= 0 && saved.block ? saved : null
     virtualizer.scrollToOffset(offset ? offset[0] + saved.offset : 0)
+    updateTodayAction()
     setPositionIssue(index < 0 ? 'Your previous Daily is outside this journal. Showing today.' : null)
-  }, [active, days, getItemKey, virtualizer])
+  }, [active, days, getItemKey, updateTodayAction, virtualizer])
   const restoreBlock = useCallback((article: HTMLElement, noteId: string) => {
     const saved = pendingBlock.current, viewport = scroller.current
     if (!saved?.block || saved.key !== 'note:' + noteId || !viewport) return
@@ -94,6 +109,7 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
     position.current = null
     setPositionIssue(null)
     virtualizer.scrollToOffset(0)
+    updateTodayAction()
   }
   const source = useRecallSourceNavigation('daily-stream', active)
   const links = useNoteLinkNavigation(openPage, undefined, active)
@@ -102,19 +118,26 @@ export function DailyRecallStream({ today, pages, todayAction, notebookName, onO
 
   return <>
     <div className="recall-daily-toolbar">
-      <div>Daily <span aria-hidden="true">·</span> <button type="button" className="note-text-button" onClick={onOpenNotebook}>{notebookName}</button></div>
-      <button type="button" className="note-text-button" onClick={goToToday}>Back to today</button>
+      <div className="recall-daily-location">Daily <span aria-hidden="true">·</span>
+        <button type="button" className="note-text-button" onClick={onOpenNotebook}
+          title={notebookName} aria-label={`Open notebook directory: ${notebookName}`}>
+          <NotebookIcon size={14} /><span>{notebookName}</span>
+        </button>
+      </div>
+      {showBackToToday ? <button ref={todayButton} type="button" className="note-text-button recall-daily-today" onClick={goToToday}>
+        <UpIcon size={14} /> Back to today
+      </button> : null}
       {returnToNote}
     </div>
     {positionIssue ? <p className="survey-relation-notice" role="status">{positionIssue}</p> : null}
     <div className="recall-daily-stream" ref={scroller} role="region" aria-label={`Daily journal · ${notebookName}`} tabIndex={0}
-      onScroll={() => rememberPosition()} onWheelCapture={cancelBlockRestore} onPointerDownCapture={cancelBlockRestore} onKeyDownCapture={cancelBlockRestore}>
+      onScroll={() => { rememberPosition(); updateTodayAction() }} onWheelCapture={cancelBlockRestore} onPointerDownCapture={cancelBlockRestore} onKeyDownCapture={cancelBlockRestore}>
       <div className="recall-daily-days" style={{ height: virtualizer.getTotalSize() }}>
         {virtualizer.getVirtualItems().map(item => {
           const { date, page } = days[item.index]!
           const label = dateFormat.format(new Date(date + 'T00:00:00'))
           return <article className="recall-daily-day" key={item.key} data-index={item.index}
-            ref={virtualizer.measureElement} style={{ transform: `translateY(${item.start}px)` }}>
+            ref={virtualizer.measureElement} style={{ top: item.start }}>
             <header className="recall-daily-heading">
               <h2>{date === today ? <span>Today</span> : null}<time dateTime={date}>{label}</time></h2>
               {page ? <button type="button" className="note-text-button" onClick={() => void openPage(page)}

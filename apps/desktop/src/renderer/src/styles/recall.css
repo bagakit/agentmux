@@ -171,17 +171,54 @@
 .recall-preserved-workbench[hidden] { display: none; }
 .recall-daily-tab { display: flex; align-items: center; gap: var(--sp-3); text-align: start; }
 .recall-daily-tab[aria-current="page"] { background: var(--wash-2); color: var(--text); }
-.recall-daily-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-5); padding: var(--sp-4) var(--sp-6); border-bottom: 1px solid var(--line-soft); color: var(--text-2); }
-.recall-daily-toolbar > div:first-child { min-width: 0; color: var(--text); font-weight: 600; font-size: var(--fs-prose); }
-.recall-daily-toolbar .recall-return-note { margin: 0; }
-.recall-daily-stream { flex: 1; min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable; container: recall-journal / inline-size; }
+.recall-daily-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-4);
+  padding: var(--sp-4) var(--sp-6);
+  border-bottom: 1px solid var(--line-soft);
+  container: daily-tools / inline-size;
+}
+.recall-daily-location { display: flex; flex: 1; align-items: center; gap: var(--sp-3); min-width: 0; color: var(--text); font-size: var(--fs-prose); font-weight: 600; }
+.recall-daily-location > span { color: var(--text-3); }
+.recall-daily-location button, .recall-daily-today { min-width: 0; min-height: 28px; padding: var(--sp-2) var(--sp-3); font: var(--fs-body)/1.5 var(--font-sans); }
+.recall-daily-location button svg, .recall-daily-today { flex: none; }
+.recall-daily-location button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recall-daily-toolbar .recall-return-note { margin: 0; min-width: 0; max-width: 45%; padding: var(--sp-2) var(--sp-3); }
+@container daily-tools (max-width: 430px) {
+  .recall-daily-toolbar .recall-return-note { flex-basis: 100%; max-width: 100%; }
+}
+.recall-daily-stream {
+  --daily-heading-height: 40px;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block-start: calc(var(--daily-heading-height) + var(--sp-2));
+  container: recall-journal / inline-size;
+}
 .recall-daily-stream:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .recall-daily-days { position: relative; max-width: var(--note-content-width, 760px); margin-inline: auto; }
-.recall-daily-day { position: absolute; inset: 0 0 auto; box-sizing: border-box; padding: var(--sp-7) clamp(16px, 4vw, 36px); }
-.recall-daily-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-3); padding-bottom: var(--sp-3); margin-bottom: var(--sp-6); border-bottom: 1px solid var(--line-soft); }
-.recall-daily-heading h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-3); margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; line-height: 1.4; }
+.recall-daily-day { position: absolute; inset-inline: 0; box-sizing: border-box; padding: var(--sp-6) clamp(16px, 4vw, 36px) var(--sp-7); }
+.recall-daily-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  min-height: var(--daily-heading-height);
+  margin-bottom: var(--sp-6);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface-0);
+}
+.recall-daily-heading h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-3); min-width: 0; margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 600; line-height: 1.4; }
 .recall-daily-heading h2 span + time { color: var(--text-3); font-size: var(--fs-meta); font-weight: 500; }
-.recall-daily-heading button { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-meta); }
+.recall-daily-heading button { flex: none; gap: var(--sp-2); min-height: 28px; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-meta); }
 .recall-daily-status, .recall-daily-action { color: var(--text-3); font-size: var(--fs-body); }
 .recall-daily-status { margin: 0; }
 .survey-page-content > .recall-daily-action { padding: var(--sp-3) var(--sp-5); }
