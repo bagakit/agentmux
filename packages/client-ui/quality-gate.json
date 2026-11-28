@@ -37,7 +37,9 @@
     "draft-image-identity": "apps/desktop/test/composer-original-image-port.test.tsx",
     "edit-preview-budget": "packages/client-ui/test/conversation-tool-diff.test.ts",
     "history-passage": "apps/desktop/test/reading-find.test.tsx",
-    "expired-view-catch-up": "apps/desktop/test/conversation-expired-window.test.tsx"
+    "expired-view-catch-up": "apps/desktop/test/conversation-expired-window.test.tsx",
+    "original-input-projection": "apps/desktop/test/composer-history-merge-cost.test.tsx",
+    "terminal-live-ownership": "apps/desktop/test/terminal-live-output.test.ts"
   },
   "coverage": {
     "performance": [
@@ -58,7 +60,9 @@
       "terminal-live-queue",
       "edit-preview-budget",
       "history-passage",
-      "draft-image-identity"
+      "draft-image-identity",
+      "original-input-projection",
+      "terminal-live-ownership"
     ],
     "fluency": [
       "conversation-frames",
@@ -98,5 +102,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "39174a1764cd1d1687fcbe31a2981d5e153df4d18a707527f0ffb3d5c25c94c7"
+  "revision": "0f66ab585f15e1def315acd4b2e23962b3dd2f527a67084c9a61a0089cff1ff3"
 }

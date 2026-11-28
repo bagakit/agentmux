@@ -177,7 +177,13 @@
     "continuous-direction": "apps/desktop/scripts/fixtures/conversation-progressive-reading/directional-input.test.mjs",
     "history-text-anchor": "apps/desktop/test/conversation-earlier-anchor.test.ts",
     "timeline-visible-range": "apps/desktop/test/activity-ruler-reading-follow.integration.test.tsx",
-    "cli-reference": "apps/desktop/test/cli-reference.test.tsx"
+    "cli-reference": "apps/desktop/test/cli-reference.test.tsx",
+    "original-input-projection": "apps/desktop/test/composer-history-merge-cost.test.tsx",
+    "terminal-live-ownership": "apps/desktop/test/terminal-live-output.test.ts",
+    "expired-window-repair": "apps/desktop/test/conversation-expired-window.test.tsx",
+    "representative-resource-evidence": "apps/desktop/scripts/verify-representative-resource-gate.mjs",
+    "composer-recall": "apps/desktop/test/composer-history-recall.integration.test.tsx",
+    "original-input-sources": "apps/desktop/test/composer-history-live-seed.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -260,7 +266,10 @@
       "history-passage",
       "draft-image-identity",
       "focus-former-names",
-      "cli-reference"
+      "cli-reference",
+      "original-input-projection",
+      "terminal-live-ownership",
+      "terminal-refresh-pty"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -393,7 +402,9 @@
       "continuous-direction",
       "history-text-anchor",
       "timeline-visible-range",
-      "cli-reference"
+      "cli-reference",
+      "expired-window-repair",
+      "composer-recall"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -407,8 +418,10 @@
       "window-ipc-lifetime",
       "file-thumbnail-lifetime",
       "focus-former-names",
-      "cli-reference"
+      "cli-reference",
+      "original-input-projection",
+      "representative-resource-evidence"
     ]
   },
-  "revision": "4d5ab18686e820cfd475d73de77e6505a2dfbe85d3028bbdb54610d926806c8a"
+  "revision": "1d2f921a305e8062555901559d9e643b0a84cd758d81ed0aeceb26f836890c6b"
 }

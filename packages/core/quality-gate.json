@@ -64,7 +64,10 @@
     "ticket-workflow-review": "apps/host/test/goal-remote-review.test.ts",
     "outline-window-reuse": "packages/core/test/conversation-outline-window.test.ts",
     "takeover-cli-receipt": "packages/core/test/agent-takeover-cli.test.ts",
-    "cli-usage-modes": "packages/core/test/cli-help-modes.test.ts"
+    "cli-usage-modes": "packages/core/test/cli-help-modes.test.ts",
+    "original-creation-receipts": "packages/core/test/durable-local-creation.test.ts",
+    "timeline-input-deltas": "packages/core/test/timeline-commit-metadata.test.ts",
+    "retained-backup-references": "packages/core/test/storage-recovery-retention.test.ts"
   },
   "coverage": {
     "performance": [
@@ -134,7 +137,8 @@
       "a2a-pending-receipt",
       "browser-export-identity",
       "exact-name-history",
-      "ticket-workflow-review"
+      "ticket-workflow-review",
+      "retained-backup-references"
     ],
     "memory": [
       "foreground-human-input-receipts",
@@ -146,5 +150,5 @@
       "cli-help-navigation"
     ]
   },
-  "revision": "461b6149b45e59ee27fa786d25b9c8457474a6089ae75d2af49536c42e7a7e65"
+  "revision": "e2084191c1f4df2e91053d4ec77dc925d7ad041673b793fc26c955ece19798d7"
 }
