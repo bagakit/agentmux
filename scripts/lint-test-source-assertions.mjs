@@ -7,7 +7,7 @@ import ts from 'typescript'
 
 const scriptExtension = /\.[cm]?[jt]sx?$/
 const testOrFixture = /(?:^|\/)(?:tests?|__tests__|fixtures|__fixtures__)\/|\.(?:node-test|test|spec)\./
-const verificationScript = /(?:^|\/)scripts\/(?:.*\/)?(?:audit|verify)-[^/]+$/
+const verificationScript = /(?:^|\/)scripts\/(?:.*\/)?(?:audit|verify|prepare)-[^/]+$/
 const repositorySource = /^(?:scripts|(?:apps|packages)\/[^/]+\/(?:src|scripts))\//
 const sourceReaders = new Set(['readFile', 'readFileSync'])
 const fsModules = new Set(['node:fs', 'node:fs/promises', 'fs', 'fs/promises'])
