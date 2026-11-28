@@ -597,7 +597,9 @@ async function proveFrozenProcessRange() {
     db.prepare('DELETE FROM captured_process_headers WHERE record_id=?').run(item.id)
     const page = await complete(client, { ...reference, processDetails:'outline', maxBytes: 24*1024, checkpoint:lower, through }, 'readConversationChanges')
     assert.deepEqual(ids(page), ['healthy-in-range'])
-    const gaps = page.coverage.find(source => source.source.kind === 'captured').gaps
+    const coverage = page.coverage.find(source => source.source.kind === 'captured')
+    assert.equal(coverage.current, 'partial')
+    const gaps = coverage.gaps
     assert(gaps.some(gap => gap.code === 'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED'))
     assert(!gaps.some(gap => gap.record?.source.recordId === item.id || gap.continuation))
     console.log(JSON.stringify({ proof:'frozen-process-range', originalInputMembership:'unknown', healthyPeer:true, detailGranted:false }))
