@@ -144,7 +144,7 @@ A 的三种触发共用选区这一个数据源，所以它们同时失效时，
 1. **原生菜单加速键**（L4/L5）。AppKit 在 webContents 之前处理它，Renderer 的 `preventDefault()` 取消不了。危险加速键（Cmd+W、Cmd+R、Cmd+Shift+R）只能通过「不把对应 role 放进菜单模板」处置。
 2. **窗口级捕获监听**：[App.tsx](../../apps/desktop/src/renderer/src/App.tsx) 的 `keydown`（`{ capture: true }`）→ [shortcut-registry.ts](../../apps/desktop/src/renderer/src/lib/shortcut-registry.ts): `routeWindowShortcut`，在 xterm 的 textarea 之前运行。
 3. **xterm 自定义键处理器**：[terminal-shortcuts.ts](../../apps/desktop/src/renderer/src/lib/terminal-shortcuts.ts): `terminalKeyEventHandler`，内部顺序为裸 Ctrl+C → 注册表匹配 → 未匹配则交给 bypass 策略。
-4. **kitty 编码器与 bypass 策略**：[xterm-bypass-policy.ts](../../apps/desktop/src/renderer/src/lib/xterm-bypass-policy.ts): `shouldBypassXtermKeyboardEvent`。
+4. **系统快捷键的旁路策略**：[xterm-bypass-policy.ts](../../apps/desktop/src/renderer/src/lib/xterm-bypass-policy.ts) 的 `shouldBypassXtermKeyboardEvent`。
 
 ### 3.1 终端聚焦时，所有窗口级绑定都会拿到按键
 
@@ -156,15 +156,13 @@ A 的三种触发共用选区这一个数据源，所以它们同时失效时，
 
 **守卫**：[shortcut-registry.test.ts](../../apps/desktop/test/shortcut-registry.test.ts) 的 `an un-gated window binding never collides with a terminal or editor chord — those surfaces do not shield it`（从注册表派生的 scope 列表遍历）；[workbench-shortcuts.test.ts](../../apps/desktop/test/workbench-shortcuts.test.ts) 的 `isEditableChordTarget：非终端可编辑控件放行，终端焦点仍接管`。接线由 [shortcut-scope-wiring.test.tsx](../../apps/desktop/test/shortcut-scope-wiring.test.tsx) 与 [workbench-shortcut-wiring.test.tsx](../../apps/desktop/test/workbench-shortcut-wiring.test.tsx) 按 AST 检查。
 
-### 3.2 kitty 渐进增强会吃掉剪贴板和弦
+### 3.2 Kitty 键盘状态与系统剪贴板
 
-**机制**：CLI 打开 kitty progressive enhancement 后，xterm 的 CSI-u 编码器会对 ⌘C/⌘V 这类和弦调用 `preventDefault()`，原生复制粘贴随之失效。
+Desktop 让 xterm 解析 Kitty 协商并维护正常屏和备用屏的状态栈。`Shift+Enter` 通过 `terminal.modes.kittyKeyboardFlags` 读取当前状态。`state-only` 模式保留普通键编码和协议查询的现有处理边界，恢复阶段也只更新状态。[TerminalView 接线](../../apps/desktop/src/renderer/src/components/TerminalView.tsx)
 
-**当前机制**：`shouldBypassXtermKeyboardEvent` 在编码器运行前返回，让 xterm 提前出让。macOS 出让 ⌘C/⌘V；其他平台出让 Ctrl+Shift+C、Ctrl+V、Ctrl+Shift+V、Shift+Insert，Ctrl+C 只在有选区时出让，没选区时它必须是 SIGINT。
+剪贴板和弦在进入 xterm 键盘编码前交给宿主系统。macOS 出让 ⌘C/⌘V。其他平台出让 Ctrl+Shift+C、Ctrl+V、Ctrl+Shift+V、Shift+Insert，Ctrl+C 有选区时出让，光标处无选区时保留 SIGINT。
 
-**判别**：在开了 kitty progressive enhancement 的 CLI 里按 ⌘C/⌘V，看原生复制粘贴是否失效。
-
-**守卫**：[xterm-bypass-policy.test.ts](../../apps/desktop/test/xterm-bypass-policy.test.ts) 的 `mac 剪贴板和弦` 与 `非 mac 剪贴板和弦` 两组，其中有选区、无选区两条 Ctrl+C 用例成对出现。
+验收以挂载终端核对协商、切屏和重连时的实际输入字节，另验各平台剪贴板和弦及两种选区下的 Ctrl+C。[终端接续测试](../../apps/desktop/test/terminal-checkpoint-continuation.test.tsx) · [剪贴板和弦测试](../../apps/desktop/test/xterm-bypass-policy.test.ts)
 
 ### 3.3 裸 Ctrl+C 的两个互斥语义
 
