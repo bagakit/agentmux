@@ -158,16 +158,28 @@ it('links actual toolbar classes to nonempty narrow-pane rules and the sole styl
   expect(imports.length).toBeGreaterThan(0)
   expect(imports.filter(match => match[1] === 'browser.css')).toHaveLength(1)
   const source = await readFile('apps/desktop/src/renderer/src/styles/browser.css', 'utf8')
-  const scope = source.indexOf('@container browser-pane (max-width: 820px)')
-  const end = source.indexOf('.browser-menu {', scope)
-  expect(scope).toBeGreaterThan(-1)
-  expect(end).toBeGreaterThan(scope)
-  const narrow = source.slice(scope, end)
-  expect(narrow).toContain('.browser-toolbar > .browser-toolbar__secondary { display: none; }')
-  expect(narrow).toContain('.browser-toolbar > .browser-toolbar__more--optional { display: inline-flex; }')
-  expect(narrow).toContain('.browser-toolbar > .browser-toolbar__navigation { display: none; }')
-  expect(narrow).toContain('.browser-toolbar > .browser-toolbar__reload { display: none; }')
-  expect(narrow).toContain('.browser-toolbar > .browser-toolbar__external { display: none; }')
+  // Guard the actual controls matched by each container query. Separate, grouped and
+  // :is() selectors are equivalent. Chromium checks the resulting layout and hit areas.
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(source)
+  function expectDisplay(width: number, selector: string, display: string) {
+    const buttons = [...container.querySelectorAll('.browser-toolbar > ' + selector)]
+    expect(buttons.length).toBeGreaterThan(0)
+    const rules = [...sheet.cssRules].flatMap(rule =>
+      rule instanceof CSSContainerRule && rule.conditionText === `browser-pane (max-width: ${width}px)`
+        ? [...rule.cssRules].filter((entry): entry is CSSStyleRule => entry instanceof CSSStyleRule && Boolean(entry.style.display))
+        : [])
+    expect(rules.length).toBeGreaterThan(0)
+    for (const button of buttons) {
+      expect(rules.findLast(rule => button.matches(rule.selectorText))?.style.display,
+        button.getAttribute('aria-label') ?? selector).toBe(display)
+    }
+  }
+  expectDisplay(720, '.browser-toolbar__secondary', 'none')
+  expectDisplay(820, '.browser-toolbar__more--optional', 'inline-flex')
+  expectDisplay(520, '.browser-toolbar__navigation', 'none')
+  expectDisplay(520, '.browser-toolbar__external', 'none')
+  expectDisplay(380, '.browser-toolbar__reload', 'none')
   const close = container.querySelector('.browser-toolbar > button[aria-label="Close split"]')
   expect(close).not.toBeNull()
   expect(close).toBe(container.querySelector('.browser-toolbar')!.lastElementChild)
