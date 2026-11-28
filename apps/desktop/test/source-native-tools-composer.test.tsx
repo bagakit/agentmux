@@ -57,6 +57,8 @@ it('a real Source Composer paste reaches the original image owner through Main a
   expect(input.text).toContain('[Selected image]'); expect(input.text).not.toContain('/private/observer/image.png')
   expect(upload).toMatchObject({ hostId: 'local', agentSessionId: 'recipient', expectedRun: f.original.run, mimeType: 'image/png', byteLength: bytes.byteLength })
   expect(await f.filesD.inspect(upload)).toMatchObject({ ...upload, status: 'uploaded' })
+  expect(dom.editor().innerHTML).not.toContain(upload.operationId)
+  expect(dom.editor().querySelector('.composer-image__remove')?.getAttribute('aria-label')).toBe(`Remove image 1 from draft · PNG · ${bytes.length} B`)
   expect(f.calls.filter(method => method === 'file.upload')).toHaveLength(1)
   expect(f.observerUpload).not.toHaveBeenCalled(); expect(dom.draft('recipient')).toBe(f.observerDraft)
   expect(f.selected.owner.inner.kernel.input).not.toHaveBeenCalled()

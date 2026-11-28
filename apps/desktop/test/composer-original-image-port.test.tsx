@@ -260,6 +260,44 @@ it.each(['paste', 'capture'] as const)('the actual Source Composer uses its orig
 })
 
 
+it.each([0, 500])('identifies equal-size Source images, removes one and undoes without re-reading or uploading siblings with %i unrelated drafts', async unrelated => {
+  const others = Object.fromEntries(Array.from({ length: unrelated }, (_, i) => ['other-' + i, 'Keep ' + i]))
+  useAppStore.setState(state => ({ agentComposerDrafts: { ...state.agentComposerDrafts, ...others } }))
+  const second = { ...upload, operationId: 'second-original', revision: fileUploadRevision(new Uint8Array([3, 2, 1])) }
+  const retain = vi.fn<Retain>().mockResolvedValueOnce({ upload, observation: 'confirmed' }).mockResolvedValueOnce({ upload: second, observation: 'unavailable' })
+  const remove = () => [...dom.editor().querySelectorAll<HTMLButtonElement>('.composer-image__remove')]
+  const labels = () => remove().map(button => button.getAttribute('aria-label'))
+  const writes = vi.spyOn(useAppStore.getState(), 'setAgentComposerDraft')
+  await dom.render(<SharedAttachments retainImage={retain} />)
+  await paste()
+  await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(1))
+  await paste(new Uint8Array([3, 2, 1]))
+  await vi.waitFor(() => expect(expandComposerInput(dom.draft(owner)!).inputImages).toHaveLength(2))
+  const original = dom.draft(owner)!
+  expect(expandComposerInput(original).inputImages.map(image => image.upload)).toEqual([upload, second])
+  const expected = ['Remove image 1 from draft · PNG · 3 B', 'Remove image 2 from draft · PNG · 3 B']
+  expect(labels()).toEqual(expected)
+  expect(dom.editor().innerHTML).not.toContain('operationId')
+  expect(dom.editor().querySelectorAll('button')).toHaveLength(2)
+  expect(dom.editor().textContent).not.toMatch(/uploaded|confirmed/i)
+  expect(dom.container.textContent).toContain('unconfirmed')
+  await act(async () => remove()[0]!.click())
+  expect(expandComposerInput(dom.draft(owner)!).inputImages.map(image => image.upload)).toEqual([second])
+  expect(labels()).toEqual(expected.slice(0, 1))
+  expect(document.activeElement).toBe(dom.editor())
+  await act(async () => { editor().commands.undo() })
+  expect(dom.draft(owner)).toBe(original)
+  await dom.render(null)
+  await dom.render(<SharedAttachments retainImage={retain} />)
+  expect(labels()).toEqual(expected)
+  expect(dom.draft(owner)).toBe(original)
+  expect(retain).toHaveBeenCalledTimes(2)
+  expect(api.ui.savePastedImage).toHaveBeenCalledTimes(2)
+  expect(api.ui.readPastedImage).not.toHaveBeenCalled()
+  expect(writes).toHaveBeenCalledTimes(4)
+  expect(Object.keys(useAppStore.getState().agentComposerDrafts)).toHaveLength(unrelated + 2)
+})
+
 it('the actual Source Composer keeps selection and later typing when its original upload target rejects before admission', async () => {
   const sourceOwner = originalSourceInputOwnerKey('original-runtime', upload.agentSessionId)
   let reject!: (error: Error) => void
