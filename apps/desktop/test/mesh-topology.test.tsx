@@ -171,15 +171,25 @@ it('positions geographic markers at the new viewport and only scrolls the exact 
   expect(flow.getViewport()).toEqual({ x: 40, y: 20, zoom: 1 })
 })
 
-it('available routes and adopted circuits keep distinct exact paths through the production graph and list', async () => {
-  await act(async () => root.render(<MeshNetworkMap snapshot={observation()} onGateway={() => {}} />))
+it('the production graph and list distinguish a direct route from an adopted path through a named relay', async () => {
+  const snapshot = observation()
+  snapshot.network!.publishedNodes = [{ peerId: ids[1]!, viaPeerId: ids[1]!, runtimeId: 'relay-original-runtime', displayName: 'Relay North', location: null }]
+  await act(async () => root.render(<MeshNetworkMap snapshot={snapshot} onGateway={() => {}} />))
   await click('[aria-label="Advertised gateways"] button')
   expect(container.querySelector('[aria-label="Selected network object"]')?.textContent).toContain('gateway.internal:8444')
   await click('.mesh-explorer__categories button:nth-child(2)'); await click('[data-mesh-object="route"]')
   expect(container.querySelector('[aria-label="Selected endpoint network path"]')!.children).toHaveLength(2)
+  expect(container.querySelector('.mesh-explorer__path h5')?.textContent).toBe('Mesh direct · work-machines')
+  expect(container.querySelector('.mesh-explorer__map-key')?.textContent).toContain('Available · Mesh direct')
+  expect(container.querySelector('[aria-label="Selected endpoint network path"]')?.textContent).not.toContain('Relay North')
   await click('.mesh-explorer__categories button:nth-child(3)'); await click('[data-mesh-object="circuit"]')
   expect(container.querySelector('[aria-label="Selected endpoint network path"]')!.children).toHaveLength(3)
   expect(container.querySelector('[aria-label="Selected network object"]')?.textContent).toContain('ADOPTED CIRCUIT')
+  expect(container.querySelector('.mesh-explorer__path h5')?.textContent).toBe('Mesh via Relay · work-machines')
+  expect(container.querySelector('.mesh-explorer__map-key')?.textContent).toContain('Adopted · Mesh via Relay')
+  expect(container.querySelector('[aria-label="Selected endpoint network path"] li:nth-child(2) strong')?.textContent).toBe('Relay · Relay North')
+  const relayCard = [...container.querySelectorAll('.mesh-explorer-node[data-on-path]')].find(card => card.querySelector('strong')?.textContent === 'Relay North')
+  expect(relayCard?.querySelector('.mesh-explorer-node__kind')?.textContent).toBe('RELAY · ADOPTED')
   await click('[aria-label="Network view"] button:last-child')
   expect(container.querySelector('[data-mesh-object="circuit"]')?.getAttribute('aria-pressed')).toBe('true')
   expect(container.querySelectorAll('.mesh-explorer__directory')).toHaveLength(1)
