@@ -1,0 +1,20 @@
+{
+  "checks": {
+    "geometry-consumer": "packages/layout/test/package-consumer.test.ts"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": {
+      "notApplicable": "布局值由宿主应用，帧与交互验证归实际宿主。"
+    },
+    "disk": {
+      "notApplicable": "本模块没有持久写入或缓存文件。"
+    },
+    "memory": {
+      "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
+    }
+  },
+  "revision": "06235d595d275628231d3983b22f8b6768889236f6bcca754eef8c074c6bf9b2"
+}

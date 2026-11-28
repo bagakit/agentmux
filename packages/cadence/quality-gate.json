@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "schedule-clock": "packages/core/test/continuous-progress-scheduler.test.ts",
+    "queue-targets": "apps/host/test/automation-targets.test.ts"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "notApplicable": "本模块没有持久写入或缓存文件。"
+    },
+    "memory": {
+      "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
+    }
+  },
+  "revision": "80045c71ab0abd9d136847f1cc9af67d15282a8b3d0d7a1f299181bb739c5379"
+}

@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "goal-read-cost": "apps/host/test/goal-active-cost.test.ts",
+    "portable-host": "apps/host/package.json#scripts.test:portable"
+  },
+  "coverage": {
+    "performance": [
+      "goal-read-cost"
+    ],
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "4f1423885bfcd6fc965584116a0430ef96c14c207d8e564c6e9f72092e9ac131"
+}

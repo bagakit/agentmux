@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "package-consumer": "packages/conversation/test/standalone-package.test.ts",
+    "reading-cost": "packages/core/test/conversation-reading-cost.test.ts"
+  },
+  "coverage": {
+    "performance": [
+      "reading-cost"
+    ],
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "notApplicable": "本模块没有持久写入或缓存文件。"
+    },
+    "memory": {
+      "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
+    }
+  },
+  "revision": "03ceeef6a543a02fd1136aff347ac5ba1c7bf47a1fdd3c774828a4f65911dc1a"
+}

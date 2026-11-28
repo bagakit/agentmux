@@ -1,0 +1,22 @@
+{
+  "checks": {
+    "hidden-directory-cost": "apps/mobile/test/mobile-hidden-directory-cost.test.tsx",
+    "navigation-motion": "apps/mobile/test/mobile-navigation-motion.test.tsx",
+    "route-reopen": "apps/mobile/test/mobile-reopen-route.test.tsx"
+  },
+  "coverage": {
+    "performance": [
+      "hidden-directory-cost"
+    ],
+    "fluency": {
+      "gap": "缺少真实设备的帧与交互延迟对照。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "d42924ec1cf13afaef43154a2228d28d43cf5ea01ab079e392598ca9f7968f12"
+}

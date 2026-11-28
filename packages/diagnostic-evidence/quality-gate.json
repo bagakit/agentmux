@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "query-contract": "packages/diagnostic-evidence/test/query.test.ts",
+    "public-consumer": "packages/core/test/diagnostic-evidence.test.ts"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "65eee73e5d59df1e455b74128254b14f06bb7ddec47429e88c61e2c56d4ba0dd"
+}

@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "native-history-cost": "packages/core/test/conversation-reading-cost.test.ts",
+    "native-adapter-contract": "packages/core/test/providers/claude.test.ts"
+  },
+  "coverage": {
+    "performance": [
+      "native-history-cost"
+    ],
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "fc82ec8ba585596a15ba5d46e9489702da193e256ca24dfe9673b68b64e59a7c"
+}

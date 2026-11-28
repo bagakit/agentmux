@@ -1,0 +1,23 @@
+{
+  "checks": {
+    "local-render-work": "apps/desktop/test/browser-store-consumer-costs.test.tsx",
+    "conversation-frames": "apps/desktop/scripts/verify-conversation-progressive-reading.mjs",
+    "resource-lifetime": "package.json#scripts.test:resources",
+    "browser-release-routing": "apps/desktop/test/browser-resource-release-routing.test.ts"
+  },
+  "coverage": {
+    "performance": [
+      "local-render-work"
+    ],
+    "fluency": [
+      "conversation-frames"
+    ],
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": [
+      "resource-lifetime"
+    ]
+  },
+  "revision": "794c46207b73d9bb7f8f3bd71981ec772fccc9e60e567ed3899ba64423f6126c"
+}

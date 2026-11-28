@@ -1,0 +1,20 @@
+{
+  "checks": {
+    "catalog-consumer": "packages/core/test/agent-schedule-plugin.test.ts"
+  },
+  "coverage": {
+    "performance": {
+      "notApplicable": "模块只交付静态目录和默认定义，调度与读写成本归加载方。"
+    },
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "notApplicable": "本模块没有持久写入或缓存文件。"
+    },
+    "memory": {
+      "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
+    }
+  },
+  "revision": "09f3cf8f2f14df29517c063f5ef6a175c50dc0cc07c62a82876909f1eda85d5f"
+}

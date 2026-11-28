@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "terminal-parity": "packages/core/test/terminal-semantics-parity.test.ts",
+    "interactive-response": "apps/desktop/scripts/verify-terminal-product-response.mjs"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": [
+      "interactive-response"
+    ],
+    "disk": {
+      "notApplicable": "本模块没有持久写入或缓存文件。"
+    },
+    "memory": {
+      "notApplicable": "模块只计算当前输入的值，跨操作持有与释放归消费者。"
+    }
+  },
+  "revision": "32593d24abaf0aaddfc0e3290423491dbb05d88abe85d22025b854b45d38e4d4"
+}

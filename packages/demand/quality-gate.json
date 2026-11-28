@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "writer-recovery": "packages/demand/scripts/verify-writer-lock-recovery.mjs",
+    "alignment": "packages/demand/test/demand-alignment.test.ts"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "50b3e39567dfbc772eb889309539890d19377278df351b1c6b104efd31e58fed"
+}

@@ -1,0 +1,20 @@
+{
+  "checks": {
+    "runtime-and-bundle": "packages/identity/package.json#scripts.test"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "ff3ad4abfb609e08dcf2ea9f3d2fd7e6c4f7ce9af9b7afc4dc69a70e5e557729"
+}

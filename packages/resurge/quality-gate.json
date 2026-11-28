@@ -1,0 +1,20 @@
+{
+  "checks": {
+    "recovery-queue": "packages/resurge/test/recovery-queue.test.ts"
+  },
+  "coverage": {
+    "performance": {
+      "gap": "缺少放大无关负载的定向成本断言。"
+    },
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "缺少固定可见负载下的峰值与释放测量。"
+    }
+  },
+  "revision": "db8dcac4d8c422b90117dc29c03b2ec1b7cb332ff254453827bd0e5a35b51f9f"
+}

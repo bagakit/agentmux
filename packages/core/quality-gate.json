@@ -1,0 +1,25 @@
+{
+  "checks": {
+    "bounded-reading": "packages/core/test/conversation-reading-cost.test.ts",
+    "wire-budget": "packages/core/test/conversation-page-budget.test.ts",
+    "persistent-write-cost": "packages/core/test/agent-session-local-persistence.test.ts",
+    "reader-release": "packages/core/test/conversation-reader-lifetime.test.ts",
+    "exact-frontstage-response": "apps/desktop/scripts/verify-terminal-product-response.mjs"
+  },
+  "coverage": {
+    "performance": [
+      "bounded-reading",
+      "wire-budget"
+    ],
+    "fluency": [
+      "exact-frontstage-response"
+    ],
+    "disk": [
+      "persistent-write-cost"
+    ],
+    "memory": [
+      "reader-release"
+    ]
+  },
+  "revision": "cf41e7caf0ff94775df89885f587ce36faf1bc3471b36ec6f4a262cbbc6c29e9"
+}

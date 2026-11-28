@@ -1,0 +1,21 @@
+{
+  "checks": {
+    "backpressure": "packages/relay/test/local-relay-backpressure.test.ts",
+    "mesh-state": "packages/relay/test/mesh-state.test.ts"
+  },
+  "coverage": {
+    "performance": [
+      "backpressure"
+    ],
+    "fluency": {
+      "notApplicable": "本模块没有直接呈现与输入阶段。"
+    },
+    "disk": {
+      "gap": "缺少物理写入量与稳定占用对照。"
+    },
+    "memory": {
+      "gap": "已有背压断言，缺少真实长连接驻留和释放测量。"
+    }
+  },
+  "revision": "1da1d6a8b0264e0688970c274f55394f9f8b2931c1e960f241afbc923f24e77d"
+}
