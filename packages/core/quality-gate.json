@@ -12,6 +12,7 @@
     "cold-startup-same-native-turn": "packages/core/test/startup-recovery-reboot.integration.test.ts",
     "durable-source-fork": "apps/desktop/test/current-agent-fork.test.ts",
     "input-entity-adoption": "packages/core/test/conversation-input-entity.test.ts",
+    "startup-input-adoption": "packages/core/test/launch-input-reading.test.ts",
     "mesh-domain-independent-reads": "packages/core/test/mesh-network.test.ts",
     "mesh-domain-adoption-and-recovery": "packages/core/test/headless-mesh-group.integration.test.ts",
     "independent-live-conversation": "packages/core/test/conversation-source-isolation.test.ts",
@@ -27,6 +28,7 @@
       "wire-budget",
       "input-image-io",
       "input-entity-adoption",
+      "startup-input-adoption",
       "mesh-domain-independent-reads",
       "independent-live-conversation",
       "conversation-opening-under-load",
@@ -53,5 +55,5 @@
       "independent-live-conversation"
     ]
   },
-  "revision": "d99650ae00c08acd86194ce3c8790880b0a8075fbe300be6bc73573c9fab799e"
+  "revision": "8ae8205a18b1895dcd935f818d75db9ed9b692b466fc46a68cd92403f6f9aba5"
 }
