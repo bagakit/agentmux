@@ -9,10 +9,12 @@ import { runScopedHookCommand } from '../src/providers/shared.js'
 import { hookResponseFor } from '../src/hook-passive-response.js'
 import { AgentManagedHookInstaller } from '../src/managed-hook-installer.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
+import { codexManagedHooks } from '../src/providers/codex-hook-services.js'
 
 const worker = fileURLToPath(new URL('../dist/agentmux-hook.mjs', import.meta.url))
 const roots: string[] = []
 const historicalCommand = "ELECTRON_RUN_AS_NODE=1 AGENTMUX_HOOK_PROVIDER='grok' '/private/retired-app/node' '/private/retired-app/agentmux-hook.js'"
+const codexPermissionCommand = codexManagedHooks().PermissionRequest[0]!.hooks[0]!.command
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }); vi.restoreAllMocks() })
 type Body = { receiptId: string; eventName: string; payload: Record<string, unknown> }
 async function sink(mode: 'observer' | 'decision' | 'disconnect' = 'observer', decision: Record<string, unknown> = {}) {
@@ -59,7 +61,8 @@ describe('stable native Hook bridge and original Run environment', () => {
   it.each(['grok', 'codex', 'claude', 'antigravity'])('returns %s native passive output before loading an absent worker outside AgentMux', async provider => {
     const endpoint = await sink()
     try {
-      const response = await invoke(runScopedHookCommand(provider) + ' --event PreToolUse', {
+      const command = provider === 'codex' ? codexPermissionCommand : runScopedHookCommand(provider)
+      const response = await invoke(command + ' --event PreToolUse', {
         ...environment(provider, endpoint), AGENTMUX_ENV: '', AGENTMUX_HOOK_NODE: '/absent/node', AGENTMUX_HOOK_RUNNER: '/absent/worker'
       })
       expect(response).toEqual({ stdout: hookResponseFor(provider, 'PreToolUse'), stderr: '' })
@@ -88,6 +91,17 @@ describe('stable native Hook bridge and original Run environment', () => {
     } finally { await endpoint.close() }
   })
 
+  it('keeps a compact Codex callback passive when the original runner is missing or the Provider differs', async () => {
+    const endpoint = await sink()
+    try {
+      const unavailable = await invoke(codexPermissionCommand, { ...environment('codex', endpoint), AGENTMUX_HOOK_RUNNER: '/absent/worker' })
+      expect(unavailable.stdout).toBe('{}\n')
+      expect(unavailable.stderr).toContain('Hook delivery is unconfirmed')
+      expect(await invoke(codexPermissionCommand, environment('claude', endpoint))).toEqual({ stdout: '{}\n', stderr: '' })
+      expect(endpoint.bodies).toHaveLength(0)
+    } finally { await endpoint.close() }
+  })
+
   it('one shared declaration delivers each exact original Run to its own endpoint', async () => {
     const first = await sink(), second = await sink()
     try {
@@ -109,7 +123,7 @@ describe('stable native Hook bridge and original Run environment', () => {
     }
     const endpoint = await sink('decision', output)
     try {
-      const result = await invoke(runScopedHookCommand('codex'), environment('codex', endpoint), {
+      const result = await invoke(codexPermissionCommand, environment('codex', endpoint), {
         hook_event_name: 'PermissionRequest', session_id: 'native-original', tool_name: 'Bash', tool_use_id: 'original-request'
       })
       expect(JSON.parse(result.stdout)).toEqual(output)

@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse } from 'smol-toml'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
-import { CODEX_HOOK_EVENTS, codexHookTrustBypassed } from '@agentmux/providers/codex/launch-hooks'
-import { withCodexLaunchHooks, inspectCodexHookActivation } from '../src/providers/codex-hook-services.js'
+import { CODEX_HOOK_EVENTS, codexHookTrustBypassed, createCodexLaunchHooks } from '@agentmux/providers/codex/launch-hooks'
+import { withCodexLaunchHooks, inspectCodexHookActivation, isCodexManagedHookConfig } from '../src/providers/codex-hook-services.js'
 import { prepareCodexManagedLaunch } from '../src/providers/codex-native-input.js'
+import { HOOK_COMMAND_TIMEOUT_SECONDS, runScopedHookCommand } from '../src/providers/shared.js'
 
 const roots: string[] = []
 afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
@@ -32,6 +34,28 @@ describe('Codex launch-carried Hook declarations', () => {
       expect(hooks[event][0].matcher).toBe(event === 'SessionStart' ? 'startup|resume|clear|compact' : undefined)
     }
     expect(withCodexLaunchHooks(args).args).toEqual(args)
+  })
+
+  it('makes new launch specifications smaller and keeps retained declarations readable', () => {
+    const retained = createCodexLaunchHooks({ HOOK_COMMAND_TIMEOUT_SECONDS, runScopedHookCommand })
+    const original = retained.withCodexLaunchHooks([]).args
+    const current = withCodexLaunchHooks([]).args
+    const bytes = (args: string[]) => Buffer.byteLength(JSON.stringify(args))
+    // Freeze the installed launch flags so a shared generator change cannot hide historical drift.
+    expect(bytes(original)).toBe(9105)
+    expect(createHash('sha256').update(JSON.stringify(original)).digest('hex'))
+      .toBe('43c3e577e5f42ce272d6d30e15e9e7f093e5cf67c4e42fa44754e62b2b731368')
+    expect(bytes(current)).toBeLessThan(bytes(original) * 0.65)
+    expect(retained.codexManagedHookConfigs().every(isCodexManagedHookConfig)).toBe(true)
+    expect(withCodexLaunchHooks(original).args).toEqual(current)
+
+    const oldStop = retained.codexManagedHookConfigs().find(value => value.startsWith('hooks.Stop='))!
+    const withForeignCallbacks = oldStop.replace('=[', '=[{hooks=[{type="command",command="first"}]},')
+      .replace(/]$/, ',{hooks=[{type="command",command="last"}]}]')
+    const recoveredStop = declarations(withCodexLaunchHooks(['-c', withForeignCallbacks]).args).Stop
+    expect(recoveredStop.map((group: { hooks: Array<{ command: string }> }) => group.hooks[0]!.command)).toEqual([
+      'first', declarations(current).Stop[0].hooks[0].command, 'last'
+    ])
   })
 
   it('preserves the final user callback array across TOML literals, quoted keys and whole-table overrides', () => {
