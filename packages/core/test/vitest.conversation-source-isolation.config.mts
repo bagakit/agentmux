@@ -21,6 +21,7 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-source
       'ignore-position-witness': ['(firstSequence !== undefined && record.firstSequence !== firstSequence)', 'false'],
       'accept-foreign-result': ['page.agentSessionId !== ref.agentSessionId || page.hostId !== ref.hostId ||', 'false || page.hostId !== ref.hostId ||'],
       'wait-for-unselected-source': ['if (state.changeSource && !same(state.changeSource, source)) continue', 'if (false && state.changeSource && !same(state.changeSource, source)) continue'],
+      'serialize-live-sources': ['if (relativeView && !state.changeSource', 'if (false && relativeView && !state.changeSource'],
       'ignore-peer-cut': ['if (!same(otherCuts(input.checkpoint.frontier), otherCuts(checkpoint.frontier)))', 'if (false)']
     }
     let output = source

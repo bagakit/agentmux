@@ -786,6 +786,45 @@ it('discards an actual delayed changes reply while hidden and resumes once throu
   const done = requests.length; await render(); expect(requests).toHaveLength(done)
  } finally { release?.() }
 })
+
+it('shows a committed captured update on reveal while the original Native source waits', async () => {
+ const appendCaptured = async (id: string, ordinal: number) => {
+  const at = Date.parse(record(ordinal).timestamp)
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+   id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+   title: 'Original captured reply', content: 'Captured reply ' + id, createdAt: at, updatedAt: at
+  } })
+  originalStore = await readFile(join(directory, 'sessions.json'))
+ }
+ const reply = (id: string) => container.querySelector(`[data-captured-reply-observation="${id}"]`)
+ await appendCaptured('accepted-before-hide', 57)
+ await render(); await waitReading(() => expect(reply('accepted-before-hide')).not.toBeNull())
+ const before = sample()!.accepted!, originalBody = container.querySelector('[data-native-record-id="original-59"]')
+ expect(originalBody).not.toBeNull()
+ await render(false)
+ await appendCaptured('committed-while-hidden', 61)
+ await appendFile(transcript, JSON.stringify(record(60)) + '\n')
+ expectedTranscript = await readFile(transcript)
+ const provider = client.providers.get('claude'), read = provider.readConversationChanges!.bind(provider)
+ const entered = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>()
+ const native = vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(async input => {
+  entered.resolve(); await unblock.promise; return read(input)
+ })
+ try {
+  await mountReading(true)
+  await entered.promise
+  await vi.waitFor(() => expect(reply('committed-while-hidden')).not.toBeNull(), { timeout: 3000 })
+  expect(sample()!.accepted).toMatchObject({ id: before.id, revision: before.revision + 1 })
+  expect(ids()).not.toContain('original-60')
+  expect(container.querySelector('[data-native-record-id="original-59"]')).toBe(originalBody)
+  await act(async () => unblock.resolve())
+  await waitReading(() => expect(ids()).toContain('original-60'))
+  expect(sample()!.accepted).toMatchObject({ id: before.id, revision: before.revision + 2 })
+  expect(container.querySelectorAll('[data-captured-reply-observation="committed-while-hidden"]')).toHaveLength(1)
+  expect(native).toHaveBeenCalledTimes(1)
+ } finally { unblock.resolve() }
+})
+
 it('interrupted at the current tail, only the original Retry reads and an off-tail return scrolls locally', async () => {
  await render(); await followAt(900)
  const original = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!

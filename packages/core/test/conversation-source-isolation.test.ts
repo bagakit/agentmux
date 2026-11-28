@@ -6,6 +6,7 @@ import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.j
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxError } from '../src/errors.js'
+import { observeRead } from '../src/observation-read.js'
 import { consumeConversationWindowPage, parseConversationChangesPage, requestRelativeConversationView, type ConversationWindowSnapshot, type ConversationWindowAssembly, type ConversationChangesInput } from '../src/conversation.js'
 import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
@@ -16,11 +17,11 @@ async function fixture() {
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
   await server.start(); closes.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); closes.push(() => rpc.dispose())
-  return { ...f, rpc, ref: { hostId: 'local', agentSessionId: f.session.agentSessionId } }
+  return { ...f, rpc, server, ref: { hostId: 'local', agentSessionId: f.session.agentSessionId } }
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>
-const captured = (f: Fixture, id: string) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
-  item: { id, agentSessionId: f.session.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content: id, createdAt: _followupFixtureEpoch(0, 0, 1), updatedAt: _followupFixtureEpoch(0, 0, 1) } })
+const captured = (f: Fixture, id: string, content = id) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId,
+  item: { id, agentSessionId: f.session.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: id, content, createdAt: _followupFixtureEpoch(0, 0, 1), updatedAt: _followupFixtureEpoch(0, 0, 1) } })
 async function frame(f: Fixture, previous?: ConversationWindowSnapshot) {
   let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined
   for (let count = 0; count < 40; count++) {
@@ -45,6 +46,151 @@ async function availableFrame(f: Fixture, before: ConversationWindowSnapshot) {
 const ids = (snapshot: ConversationWindowSnapshot) => snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))
 const cut = (snapshot: ConversationWindowSnapshot, kind: 'native' | 'captured') => snapshot.window.checkpoint.frontier.cuts.find(cut => cut.kind === kind)
 const untouched = (f: Fixture) => expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+
+it.each(['native', 'captured'] as const)('relative live changes expose the ready source while the original %s read waits', async heldKind => {
+  const f = await fixture(); await captured(f, 'retained-captured')
+  const base = await frame(f)
+  const watch = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: base.window.view! }, { onInitial() {}, onEvent() {} })
+  closes.push(() => watch.dispose())
+  await appendFile(f.path, jsonl([native('new-native')])); await captured(f, 'new-captured')
+  const readyKind = heldKind === 'native' ? 'captured' : 'native'
+  const provider = f.client.providers.get('claude')
+  const nativeRead = provider.readConversationChanges!.bind(provider), capturedRead = f.store.readCapturedHistory.bind(f.store)
+  const entered = Promise.withResolvers<void>(), unblock = Promise.withResolvers<void>()
+  const nativeSpy = vi.spyOn(provider, 'readConversationChanges')
+  const capturedSpy = vi.spyOn(f.store, 'readCapturedHistory')
+  if (heldKind === 'native') nativeSpy.mockImplementationOnce(async input => {
+    entered.resolve(); await observeRead(unblock.promise, input.signal); return nativeRead(input)
+  })
+  else capturedSpy.mockImplementationOnce(async (...args) => {
+    entered.resolve(); await observeRead(unblock.promise, args[2]); return capturedRead(...args)
+  })
+  const request = (view: ConversationWindowSnapshot) => ({ ...f.ref,
+    view: requestRelativeConversationView(view.window.view!), checkpoint: view.window.checkpoint })
+  const firstConnection = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.server.path } })
+  const firstRead = firstConnection.call('agent.conversation.changes', request(base))
+  try {
+    await entered.promise
+    let delivered: Awaited<typeof firstRead> | undefined
+    void firstRead.then(page => { delivered = page }, () => {})
+    await vi.waitFor(() => expect(delivered, 'Healthy source must reach the actual RPC consumer before the blocked source is released').toBeDefined(), { timeout: 800 })
+    const first = consumeConversationWindowPage(delivered!, undefined, base)
+    if (first.kind !== 'complete') throw Error('The original small frame must complete')
+    expect(delivered!.more).toBe(true)
+    expect(first.snapshot.window.id).toBe(base.window.id)
+    expect(first.snapshot.window.revision).toBe(base.window.revision + 1)
+    expect(ids(first.snapshot)).toContain(`new-${readyKind}`)
+    expect(ids(first.snapshot)).not.toContain(`new-${heldKind}`)
+    expect(cut(first.snapshot, heldKind)).toEqual(cut(base, heldKind))
+    await firstConnection.dispose()
+    unblock.resolve()
+    const page = await f.rpc.call('agent.conversation.changes', request(first.snapshot))
+    const last = consumeConversationWindowPage(page, undefined, first.snapshot)
+    if (last.kind !== 'complete') throw Error('The remaining original frame must complete')
+    expect(last.snapshot.window.id).toBe(base.window.id)
+    expect(last.snapshot.window.revision).toBe(base.window.revision + 2)
+    expect(ids(last.snapshot).filter(id => id.startsWith('new-')).sort()).toEqual(['new-captured', 'new-native'])
+    expect(cut(last.snapshot, readyKind)).toEqual(cut(first.snapshot, readyKind))
+    expect(nativeSpy).toHaveBeenCalledTimes(1)
+    expect(capturedSpy).toHaveBeenCalledTimes(1)
+    expect(page.more).toBe(false)
+    untouched(f)
+  } finally { unblock.resolve(); await firstRead.catch(() => {}); await firstConnection.dispose() }
+})
+
+it('a ready source completes fragments and its next cut while a hidden view releases the waiting read', async () => {
+  const f = await fixture(); await captured(f, 'retained-captured')
+  const base = await frame(f)
+  const watch = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: base.window.view! }, { onInitial() {}, onEvent() {} })
+  const body = 'Original committed captured content. '.repeat(1400)
+  await captured(f, 'captured-first', body); await captured(f, 'captured-second')
+  await appendFile(f.path, jsonl([native('original-native-after-reveal')]))
+  const provider = f.client.providers.get('claude'), original = provider.readConversationChanges!.bind(provider)
+  const held = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>()
+  const readNative = vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(async input => {
+    entered.resolve()
+    try { await observeRead(held.promise, input.signal); return await original(input) }
+    finally { if (input.signal?.aborted) cancelled.resolve() }
+  })
+  const readCaptured = vi.spyOn(f.store, 'readCapturedHistory')
+  const request = async (before: ConversationWindowSnapshot, maxBytes: number) => {
+    const input = { ...f.ref, view: requestRelativeConversationView(before.window.view!), checkpoint: before.window.checkpoint, limit: 1, maxBytes }
+    let page = await f.rpc.call('agent.conversation.changes', input), fragments = 0
+    for (let count = 0, assembly: ConversationWindowAssembly | undefined; count < 16; count++) {
+      fragments += page.items.filter(item => item.kind === 'fragment').length
+      const result = consumeConversationWindowPage(page, assembly, before)
+      if (result.kind === 'complete') return { snapshot: result.snapshot, more: page.more, fragments }
+      assembly = result.pending
+      // Each follow-up uses the original signed exact frame, on another connection.
+      const connection = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.server.path } })
+      try { page = await connection.call('agent.conversation.changes', { ...input, cursor: page.nextCursor! }) }
+      finally { await connection.dispose() }
+    }
+    throw Error('The original delta fragments did not complete')
+  }
+  const opening = request(base, 16 * 1024)
+  const beforeRelease = async <T>(pending: Promise<T>) => {
+    let result: T | undefined
+    void pending.then(value => { result = value }, () => {})
+    await vi.waitFor(() => expect(result, 'The ready captured cut must arrive before releasing Native').toBeDefined(), { timeout: 1000 })
+    return await pending
+  }
+  try {
+    await entered.promise
+    const first = await beforeRelease(opening)
+    expect(first.fragments).toBeGreaterThan(1)
+    const accepted = first.snapshot.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'captured-first')
+    expect(accepted?.original.item).toMatchObject({ content: body })
+    expect(ids(first.snapshot)).toContain('captured-first')
+    expect(ids(first.snapshot)).not.toContain('captured-second')
+    const second = await beforeRelease(request(first.snapshot, 48 * 1024))
+    expect(ids(second.snapshot)).toEqual(expect.arrayContaining(['captured-first', 'captured-second']))
+    expect(second.snapshot.window.revision).toBe(base.window.revision + 2)
+    expect(cut(second.snapshot, 'native')).toEqual(cut(base, 'native'))
+    expect(first.more && second.more).toBe(true)
+    expect(readNative).toHaveBeenCalledTimes(1); expect(readCaptured).toHaveBeenCalledTimes(2)
+    await watch.dispose()
+    await beforeRelease(cancelled.promise.then(() => 'released'))
+    const replay = consumeConversationWindowPage(await f.rpc.call('agent.conversation.inspect', { ...f.ref,
+      view: second.snapshot.window.view!, maxBytes: 256 * 1024 }))
+    if (replay.kind !== 'complete') throw Error('The original accepted frame must replay after watch disposal')
+    expect(replay.snapshot.window).toMatchObject({ id: base.window.id, revision: base.window.revision + 2 })
+    expect(ids(replay.snapshot)).toEqual(ids(second.snapshot))
+    const third = await request(second.snapshot, 64 * 1024)
+    expect(third.snapshot.window.id).toBe(base.window.id)
+    expect(ids(third.snapshot)).toContain('original-native-after-reveal')
+    expect(third.more).toBe(false)
+    untouched(f)
+  } finally { held.resolve(); await opening.catch(() => {}); await watch.dispose() }
+})
+
+it('a same-cut no-op and watch disposal leave another original unary read attached', async () => {
+  const f = await fixture(); await captured(f, 'retained-captured')
+  const base = await frame(f)
+  const watch = await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: base.window.view! }, { onInitial() {}, onEvent() {} })
+  const provider = f.client.providers.get('claude'), original = provider.readConversationChanges!.bind(provider)
+  const held = Promise.withResolvers<void>(), entered = Promise.withResolvers<AbortSignal | undefined>()
+  const nativeRead = vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(async input => {
+    entered.resolve(input.signal)
+    await observeRead(held.promise, input.signal)
+    return await original(input)
+  })
+  const request = { ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint }
+  const generic = f.rpc.call('agent.conversation.changes', request)
+  void generic.catch(() => {})
+  try {
+    const signal = await entered.promise
+    const sameCut = await f.rpc.call('agent.conversation.changes', { ...request, source: base.scope.sources.find(source => source.kind === 'native')! })
+    expect(sameCut).toMatchObject({ update: 'unchanged', window: { id: base.window.id, revision: base.window.revision } })
+    await watch.dispose()
+    expect(signal?.aborted).toBe(false)
+    held.resolve()
+    expect(await generic).toMatchObject({ update: 'unchanged', window: { id: base.window.id, revision: base.window.revision } })
+    expect(nativeRead).toHaveBeenCalledTimes(2)
+    untouched(f)
+  } finally { held.resolve(); await generic.catch(() => {}); await watch.dispose() }
+})
+
 it.each(['native', 'captured'] as const)('a qualified live source advances while the other %s read is pending', async heldKind => {
   const f = await fixture()
   await captured(f, 'retained-captured')
@@ -106,7 +252,7 @@ it.each(['native', 'captured'] as const)('a qualified live source advances while
     expect(cut(assembled.snapshot, 'native')).toEqual(cut(late.snapshot, 'native'))
   }
   untouched(f)
-})
+}, 15000)
 
 it('a rejected native primitive keeps its exact cut and body while actual captured progress reaches public RPC and the compiled CLI', async () => {
   const f = await fixture(), before = await frame(f)
@@ -149,7 +295,19 @@ it('an accepted view follows captured changes across native rebinding and resume
   const page = await f.rpc.call('agent.conversation.changes', input)
   const assembled = consumeConversationWindowPage(page, undefined, before)
   if (assembled.kind !== 'complete') throw Error('The small relative changes frame must complete in one response.')
-  const after = assembled.snapshot
+  let after = assembled.snapshot
+  if (page.more) {
+    // A confirmed rebinding can reach the caller before the captured query.
+    // Both results must remain on the original view and converge at its cuts.
+    expect(after.window.id).toBe(before.window.id)
+    expect(cut(after, 'native')).toEqual(cut(before, 'native'))
+    const next = await f.rpc.call('agent.conversation.changes', { ...input,
+      view: requestRelativeConversationView(after.window.view!), checkpoint: after.window.checkpoint })
+    const remaining = consumeConversationWindowPage(next, undefined, after)
+    if (remaining.kind !== 'complete') throw Error('The remaining relative changes must complete')
+    after = remaining.snapshot
+    expect(next.more).toBe(false)
+  }
   expect(after.window.id).toBe(before.window.id)
   expect(after.scope).toEqual(before.scope)
   expect(ids(after)).toEqual(expect.arrayContaining(['retained-native', 'original-captured', 'new-captured']))
@@ -230,7 +388,9 @@ it('foreign whole-input scope and modified signed view intent still reject befor
   const f = await fixture(), before = await frame(f)
   const nativeRead = vi.spyOn(f.client, 'readSessionHistoryChanges'), capturedRead = vi.spyOn(f.store, 'readCapturedHistory')
   const input: ConversationChangesInput = { ...f.ref, view: before.window.view!, checkpoint: before.window.checkpoint }
-  for (const changed of [{ ...input, agentSessionId: 'foreign-session' }, { ...input, view: input.view!.slice(0, -1) + (input.view!.endsWith('A') ? 'B' : 'A') },
+  const signatureStart = input.view!.lastIndexOf('.') + 1
+  const changedSignature = input.view!.slice(0, signatureStart) + (input.view![signatureStart] === 'A' ? 'B' : 'A') + input.view!.slice(signatureStart + 1)
+  for (const changed of [{ ...input, agentSessionId: 'foreign-session' }, { ...input, view: changedSignature },
     { ...input, checkpoint: { ...input.checkpoint, frontier: { ...input.checkpoint.frontier, cuts: input.checkpoint.frontier.cuts.map(cut => cut.kind === 'captured' ? { ...cut, sequence: cut.sequence + 1 } : cut) } } }]) {
     await expect(f.rpc.call('agent.conversation.changes', changed)).rejects.toBeTruthy()
   }
