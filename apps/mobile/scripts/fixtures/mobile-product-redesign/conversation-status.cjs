@@ -17,10 +17,12 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await button('返回并重试原读取', '.mobile-session-diagnostic')
     await until(`!document.querySelector('[role=dialog]') && document.querySelector('${header}')?.textContent === '正在重读…'`)
     assert.equal(await read("!!document.querySelector('.mobile-conversation__empty')"), false)
+    const composerTop = new Map()
     for (const [width, height, appearance] of [[390, 844, 'light'], [320, 660, 'dark']]) {
       await resize(width, height)
       await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
       await capture(`first-reread-pending-${width}-${appearance}`)
+      composerTop.set(width, await read("statusOriginalEditor.closest('.mobile-conversation__composer').getBoundingClientRect().top"))
     }
     await read('mobileProductScene.releaseConversationRead()')
     await until(`document.querySelector('${header}')?.textContent === '读取失败'`)
@@ -35,11 +37,41 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await button('较新消息')
     await until(`document.querySelector('${header}')?.textContent === '读取失败'`)
     assert.ok(await read(oldPage))
+    const checkTail = async (width, appearance) => {
+      const layout = await read(`(() => {
+        const feed = document.querySelector('.mobile-conversation__reading')
+        const action = feed.parentElement.querySelector('.mobile-reading-latest')
+        const target = action.getBoundingClientRect()
+        const body = [...feed.querySelectorAll('[data-speaker-role="agent"] > .log-turn__body')].at(-1)
+        const range = document.createRange()
+        range.selectNodeContents(body)
+        return {
+          text: range.toString(), lines: [...range.getClientRects()].filter(r => r.height && r.width).map(r => r.toJSON()),
+          reader: feed.getBoundingClientRect().toJSON(), target: target.toJSON(),
+          composer: statusOriginalEditor.closest('.mobile-conversation__composer').getBoundingClientRect().top,
+          hit: !action.disabled && action.contains(document.elementFromPoint(target.x + target.width / 2, target.y + target.height / 2))
+        }
+      })()`)
+      result.operations.push({ action: 'history-tail', width, appearance, layout })
+      assert.equal(layout.composer, composerTop.get(width))
+      assert.ok(layout.hit && layout.target.height >= 44 && layout.target.width >= 44)
+      assert.ok(layout.target.bottom <= layout.reader.bottom && layout.reader.bottom <= layout.composer)
+      assert.ok(layout.text.includes('再列出需要验证的问题。') && layout.lines.length > 0)
+      for (const line of layout.lines) {
+        assert.ok(line.top >= layout.reader.top && line.bottom <= layout.reader.bottom)
+        assert.ok(line.bottom <= layout.target.top || line.right <= layout.target.left,
+          'The floating latest action must leave every line of the retained reply readable')
+      }
+    }
     const photos = async state => {
-      for (const [width, height, appearance] of [[320, 660, 'dark'], [390, 844, 'light']]) {
+      const sizes = state === 'held'
+        ? [[320, 660, 'dark'], [320, 660, 'light'], [390, 844, 'dark'], [390, 844, 'light']]
+        : [[320, 660, 'dark'], [390, 844, 'light']]
+      for (const [width, height, appearance] of sizes) {
         await resize(width, height)
         await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
         await capture(`expired-history-${state}-${width}-${appearance}`)
+        if (state === 'held') await checkTail(width, appearance)
       }
     }
     await photos('held')
@@ -54,6 +86,7 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await until(`!document.querySelector('[role=dialog]') && document.querySelector('${header}')?.textContent === '正在重读…'`)
     assert.ok(await read(oldPage))
     await capture('expired-history-returning-390-light')
+    await checkTail(390, 'light')
     await read('mobileProductScene.releaseConversationRead()')
     await until(`!document.querySelector('${header}') && document.body.innerText.includes('这两个想法')`)
     assert.equal(await read(oldPage), false)
@@ -65,6 +98,29 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     assert.ok(reads.every(input => !input.cursor && input.view !== 'history-view'))
     result.operations.push({ action: 'expired-history-current-source-restored-with-original-draft', reads })
     await capture('expired-history-current-390-light')
+
+    // A reduced viewport makes these same records scrollable without adding fixture DOM.
+    await resize(320, 340)
+    await read(`window.statusReader = document.querySelector('.mobile-conversation__reading')
+      statusReader.scrollTop = statusReader.scrollHeight
+      new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`)
+    await until('statusReader.scrollHeight > statusReader.clientHeight && !document.querySelector(".mobile-reading-latest")')
+    const selection = await read(`(() => {
+      const range = document.createRange()
+      range.selectNodeContents(statusReader.querySelector('[data-speaker-role="human"] > .log-turn__body'))
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+      statusReader.scrollTop = 0
+      return getSelection().toString()
+    })()`)
+    assert.ok(selection.includes('这两个想法'))
+    await until('!!document.querySelector(".mobile-reading-latest")')
+    await capture('history-scroll-start-320-light')
+    assert.equal(await read('getSelection().toString()'), selection)
+    assert.equal(await read('statusReader.scrollTop'), 0)
+    await tap('.mobile-reading-latest', 'Return to the original current record', { scroll: false })
+    await until('!document.querySelector(".mobile-reading-latest") && Math.abs(statusReader.scrollHeight - statusReader.clientHeight - statusReader.scrollTop) <= 1')
+    assert.ok(await read('statusOriginalEditor.isConnected && statusOriginalEditor.textContent === "保留这份草稿，状态变化不挤动阅读。"'))
     return
   }
   const start = await read('mobileProductScene.facts().calls.length')

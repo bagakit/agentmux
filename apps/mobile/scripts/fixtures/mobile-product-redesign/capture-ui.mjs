@@ -39,6 +39,9 @@ try {
   } }
   const mutationId = process.argv.find(value => value.startsWith('--mutation='))?.slice('--mutation='.length)
   const variants = {
+    'mobile-latest-overlap': { file: 'apps/mobile/src/conversation/conversation.css',
+      before: 'padding-block-end: var(--reading-overlay-clearance);\n  scroll-padding-block-end: var(--reading-overlay-clearance);',
+      after: '' },
     'notice-details-inert': { file: 'packages/client-ui/src/components/feedback/Notice.tsx',
       before: 'return <details className=',
       after: 'return <details onClick={event => event.preventDefault()} className=' },
