@@ -70,13 +70,15 @@ Inputs 的有界搜索与分页由 `agent.history` 与 `agent.input.ls` 提供�
 
 统一的公共读取合同由 `readAgentConversation`、`conversationCheckpoint`、`readConversationChanges` 与 `observeConversation` 持有。Reader 的临时 view 保留已接受的记录、版本、页邻接与切点；`consumeConversationWindowPage` 只校验并重组完整的替换窗口，客户端不做跨批的语义合并。
 
-- watch 核对 view 的来源范围；绑定观察的 `dispose` 只释放订阅。隐藏的展示仍拥有它的阅读窗，不因其他窗口的数量被淘汰。
+- watch 核对 view 的来源范围；最后一个绑定观察结束时，Reader 释放该窗未交付的实时追赶读取。已接纳窗口及源切点继续保留，不因隐藏或其他窗口的数量被淘汰。
 - 只有显式 `releaseConversationView` 或 Core Client 的 dispose 释放临时 view。首个响应未交回就失败的候选由 Reader 清理；客户端释放失败或被取消读取时取得的 fragment replay。外部调用者负责释放自己的 view，未释放的 CLI token 会保留到 owner disposal。
 - deferred part 仍沿资源接口读取。窗口 cursor、耐久 source frontier 与通知各由[协议](../specs/conversation-protocol.md)定义，通知只唤醒读取。
 - `sessionHistoryCheckpoint`／`readSessionHistoryChanges` 保留为原生 primitive，`agent.history` 继续提供来源读取。
 - Store 事务仍返回 stream 与 changed position，经既有事件进入 raw applier 与 Renderer；临时 view 的合同不替代这条路径。
 
 SQLite Store 的普通首窗在一次读事务内核定 captured 的原切点与首批记录，再开始读取原生页。精确切点由同一快照中的最新记录和流元数据确认。后续旧记录解码失败时，Reader 仍能沿已确认的 captured 来源给出签名重试游标，并交付健康的原生页。事务之后提交的新增与版本变化由原 view 的 changes 读取。显式来源、记录定位、翻页及冻结切点沿各自既有读路径。
+
+已有两个原切点的相对实时追赶，自来源资格核对后并行读两路。临时窗口持有每路正在读取的原切点，仍经同一个窗口版本提交入口合并。已推进来源只续读自己的下一页。绑定观察允许同一有界读取跨 RPC 继续，取消向下传至 Provider 或 Store 的等候，切回时沿原窗口已接纳的版本重读。传输分片沿独立的冻结帧游标输送。
 
 声明 `changesCursor` 与 `replayCursor` 的 Provider（字段见 [`AgentSessionHistoryPage`](../../packages/core/src/types.ts)）从同一次冻结读取取得页快照的 changes 边界与页起点，通常经共享的 [`NativeJsonlHistoryReader`](../../packages/core/src/native-jsonl-history-reader.ts)；这避免了另做一次 checkpoint 时，checkpoint 与页读取之间同一 ID 的版本竞态。支持耐久变化读取的 Provider 在 `AgentProvider` 上声明 `readConversationChanges`（[agent-provider.ts](../../packages/core/src/agent-provider.ts)）。Pi 的 [`readPiConversationChanges`](../../packages/providers/src/pi/native-history.ts) 从切点之前的叶记录继续逐项校验 parent 关系；分支改变由 Reader 表达为来源 gap，之后的 Current 读取重新读取选中的分支。
 
