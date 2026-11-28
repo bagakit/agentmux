@@ -1,6 +1,8 @@
 const codec = 'packages/core/test/agent-message-reference-reading.test.ts'
 const reading = 'packages/client-ui/test/a2a-reference-reading.test.tsx'
 export const readingMutations = [
+  { label: 'stale-pending-sent-reason', path: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx', test: 'apps/desktop/test/mailbox-a2a.test.tsx',
+    before: 'selectedNotice?.resultRecordedAt, sentPendingReason])', after: 'selectedNotice?.resultRecordedAt])' },
   { label: 'opaque-body-trimmed', path: 'packages/core/src/agent-message-render.ts', test: codec,
     before: '${envelope.body}\\n${reminderText', after: '${envelope.body.trim()}\\n${reminderText' },
   { label: 'first-reminder-used', path: 'packages/core/src/agent-message-render.ts', test: codec,

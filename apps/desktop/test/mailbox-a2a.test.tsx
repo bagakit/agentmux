@@ -13,6 +13,11 @@ const original: DurableAgentMuxMessage = { sequence: 1, envelope: { schema: 'age
   threadId: 'thread', correlationId: 'correlation', replyTo: null, workspaceId: null,
   body: '  First original line\n\n' + Array.from({ length: 80 }, (_, i) => `Original line ${i + 1}`).join('\n') + '\n  ' },
   delivery: { state: 'queued', at: _tailFixtureEpoch(0, 0, 1), reason: 'Original Input ACK missing' } }
+function letterEnvelope(direction: 'incoming' | 'outgoing'): DurableAgentMuxMessage['envelope'] {
+  return direction === 'incoming' ? original.envelope : { ...original.envelope,
+    sender: { kind: 'agent-session', agentSessionId: 'subject' }, senderSessionId: 'subject', senderRunId: 'subject-run',
+    recipient: { kind: 'agent-session', agentSessionId: 'peer' }, recipientSessionId: 'peer', recipientRunId: 'run-peer' }
+}
 function metadata(record = original): AgentMuxMessageMetadata {
   const { body, ...envelope } = record.envelope
   return { sequence: record.sequence, envelope, delivery: record.delivery,
@@ -53,9 +58,7 @@ it.each(notificationStates.flatMap(state => (['incoming', 'outgoing'] as const).
   'shows $label for reference $direction without confusing notification and body delivery', async ({ label, notification, direction }) => {
     const phase = notification?.key && direction === 'outgoing' ? { ...notification, key: { ...notification.key, agentSessionId: 'peer', expectedRun: { runId: 'run-peer' } } } : notification
     const record: DurableAgentMuxMessage = { ...original, deliveryMode: 'reference', ...(phase ? { notification: phase } : {}),
-      envelope: direction === 'incoming' ? original.envelope : { ...original.envelope,
-        sender: { kind: 'agent-session', agentSessionId: 'subject' }, senderSessionId: 'subject', senderRunId: 'subject-run',
-        recipient: { kind: 'agent-session', agentSessionId: 'peer' }, recipientSessionId: 'peer', recipientRunId: 'run-peer' } }
+      envelope: letterEnvelope(direction) }
     const p = { ...props(), direction, items: [metadata(record)], readMessage: vi.fn(async () => record) }
     await dom.render(<MailboxA2A {...p} />)
     expect(a2aMessageDeliveryLabel(metadata(record))).toBe(label)
@@ -175,6 +178,37 @@ it('rejects a different participant and prevents a late body from filling anothe
   expect(filled).not.toHaveBeenCalled(); expect(p.onCopy).not.toHaveBeenCalled()
 })
 
+it.each(['incoming', 'outgoing'] as const)('refreshes a pending notification reason on an open %s letter without reloading unrelated mail', async direction => {
+  const envelope = letterEnvelope(direction)
+  const letter = (reason?: string): DurableAgentMuxMessage => ({ ...original, envelope, deliveryMode: 'reference',
+    delivery: { state: 'queued', at: original.envelope.createdAt },
+    notification: { state: 'pending', automatic: 'idle-queue', ...(reason ? { reason } : {}) } })
+  let record = letter()
+  const p = { ...props(), direction, selectedKey: a2aMessageKey(metadata(record)), readMessage: vi.fn(async () => record) }
+  const render = (count = 0) => dom.render(<MailboxA2A {...p} items={[metadata(record), ...Array.from({ length: count }, (_, i) =>
+    metadata({ ...record, sequence: 2 + i, envelope: { ...envelope, messageId: 'other-' + i, operationId: 'other-op-' + i } }))]} />)
+  await render()
+  const body = dom.container.querySelector('.log-turn__body')
+  expect(body?.textContent).toContain('Original line 80')
+  await dom.click('.composer-mailbox__receipt > summary')
+  const facts = () => dom.container.querySelector('.conversation-receipt-panel__facts')!.textContent
+  record = letter('First observation failed')
+  await render()
+  expect(facts()).toContain('First observation failed')
+  const reads = p.readMessage.mock.calls.length
+  await render(96)
+  expect(p.readMessage).toHaveBeenCalledTimes(reads)
+  record = letter('Second observation failed')
+  await render(96)
+  expect(facts()).toContain('Second observation failed')
+  expect(facts()).not.toContain('First observation failed')
+  record = letter()
+  await render()
+  expect(facts()).not.toContain('Second observation failed')
+  expect(dom.container.querySelector('.log-turn__body')).toBe(body)
+  expect(p.readMessage).toHaveBeenCalledTimes(direction === 'incoming' ? 1 : 4)
+})
+
 it('retains a selected original while a new bounded page no longer contains its metadata', async () => {
   const p = props(), selectedKey = a2aMessageKey(p.items[0]!)
   await dom.render(<MailboxA2A {...p} selectedKey={selectedKey} />)
@@ -220,9 +254,7 @@ it('orders the bounded window by original message time, preserving equal-time or
 })
 
 it.each(['incoming', 'outgoing'] as const)('keeps a reference letter’s acceptance visible in the %s list and detail when its notification remains unknown', async direction => {
-  const base = metadata(), envelope = direction === 'incoming' ? original.envelope : { ...original.envelope,
-    sender: original.envelope.recipient, senderSessionId: original.envelope.recipientSessionId,
-    recipient: original.envelope.sender, recipientSessionId: original.envelope.senderSessionId }
+  const base = metadata(), envelope = letterEnvelope(direction)
   const record: DurableAgentMuxMessage = { ...original, envelope, deliveryMode: 'reference', delivery: { state: 'accepted', at: base.envelope.createdAt + 2 },
     notification: { state: 'unconfirmed', notificationId: 'notice-input', resultRecordedAt: base.envelope.createdAt + 1, reason: 'Original notice remains uncertain' } }
   const p = { ...props(), direction, items: [metadata(record)], readMessage: vi.fn(async () => record) }
