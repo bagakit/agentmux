@@ -3,15 +3,20 @@ import { act, createElement, Fragment, type ReactNode } from 'react'
 import { createClientUiRoot as createRoot } from '../helpers/client-ui-render'
 import { expect, vi } from 'vitest'
 
+const fixtureOptions = vi.hoisted(() => ({ readAgentConversations: false }))
+
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
-// Keep App, Settings, Workbench, SessionPane, Composer and every UI owner real.
-// Native terminal attachment and Markdown rendering are outside this DOM proof.
+// Keep App, Settings, Workbench, SessionPane and Composer real. Reading tests
+// exercise the original reader too. Native terminal attachment stays isolated.
 vi.mock('../../src/renderer/src/components/TerminalView', () => ({ TerminalView: ({ session, linkOrigin }: {
   session: { id: string }; linkOrigin: { tabGroupId?: string }
 }) => createElement('div', { 'data-terminal-session': session.id, 'data-link-origin-group': linkOrigin.tabGroupId }) }))
-vi.mock('../../src/renderer/src/components/ActivityView', () => ({ ActivityView: ({ sessionId }: { sessionId: string }) =>
-  createElement('div', { 'data-activity-session': sessionId }) }))
+vi.mock('../../src/renderer/src/components/ActivityView', async importOriginal => {
+  const { ActivityView } = await importOriginal<typeof import('../../src/renderer/src/components/ActivityView')>()
+  return { ActivityView: (props: Parameters<typeof ActivityView>[0]) => fixtureOptions.readAgentConversations && props.conversationReading?.opened
+    ? createElement(ActivityView, props) : createElement('div', { 'data-activity-session': props.sessionId }) }
+})
 
 import { App } from '../../src/renderer/src/App'
 import { api } from '../../src/renderer/src/lib/api'
@@ -50,8 +55,9 @@ export async function moteType(input: HTMLElement, text: string): Promise<void> 
   }); await settleMoteApp()
 }
 
-export function createMoteApp() {
+export function createMoteApp({ readAgentConversations = false }: { readAgentConversations?: boolean } = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  fixtureOptions.readAgentConversations = readAgentConversations
   const baseline = useAppStore.getState()
   const restorePopover = installNativePopover()
   window.localStorage.clear(); seedMoteWorkface()
@@ -89,6 +95,7 @@ export function createMoteApp() {
     },
     async dispose() {
       await act(async () => root.unmount()); container.remove(); restorePopover()
+      fixtureOptions.readAgentConversations = false
       window.localStorage.clear(); vi.restoreAllMocks(); useAppStore.setState(baseline, true)
     }
   }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, useContext, type ReactNode, type ComponentProps } from 'react'
+import { act, useContext, useRef, useState, type ReactNode, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -35,6 +35,9 @@ import type { AgentMuxFocusTaskReference } from '@agentmux/core/focus-control'
 import { restoredMoteMainCreationReferences } from '../src/shared/mote-main-action'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
+import { DesktopMotePeriodConversation } from '../src/renderer/src/components/MoteSessionConversation'
+import { ActivityView } from '../src/renderer/src/components/ActivityView'
+import { readConversationFrame } from '../../../packages/client-ui/src/lib/read-conversation-frame'
 import { desktopWorkbenchFromSpatial } from '../src/renderer/src/lib/desktop-spatial-state'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { moteAgent, seedMoteWorkface } from './fixtures/mote-workface'
@@ -687,7 +690,7 @@ it('a closed historical occurrence still opens its exact original Core Session r
   await wait(() => expect(view.element.textContent).toContain(originalText))
   expect(view.element.textContent).toContain('原 Session 全段')
   expect(view.element.querySelector('[data-mote-earlier-source] .mote-conversation__handoff > span')?.textContent).toContain('原 Agent 对话')
-  expect(view.element.querySelector('[data-mote-earlier-source] .mote-conversation__handoff > small')?.textContent).toContain('完整 Session')
+  expect(view.element.querySelector('[data-mote-earlier-source] .mote-conversation__handoff > small')?.textContent).toContain('原 Session 全段')
   await click(view.element, '← 返回这段历史'); await click(view.element, '← 返回对话')
   expect(useLauncherState.getState().drafts[f.key]?.prompt).toBe('Retain this unsent history draft')
   expect(f.open).not.toHaveBeenCalled()
@@ -764,6 +767,65 @@ it('actual shared period reader renders original Core wire frames with fixed aft
       wirePagedPeriod: { link: f.sourceA, calls: f.changes.mock.calls.slice(0, sourceACalls).map(([input]) => input), frames: f.pages.slice(0, sourceAPages) }
     }, null, 2) + '\n', { flag: 'wx' }).catch(error => { if (error.code !== 'EEXIST') throw error })
   }
+})
+
+it('the Desktop frozen period shares Activity with exact boundaries and no Session-wide read', async () => {
+  const f = await originalPeriods()
+  vi.spyOn(api.conversation, 'readConversationChanges').mockImplementation(f.client.readConversationChanges)
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(f.client.releaseConversationView)
+  const latest = vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(f.client.readAgentConversation)
+  const observe = vi.spyOn(api.conversation, 'observeConversation').mockImplementation(f.client.observeConversation)
+  const view = await mounted(<DesktopMotePeriodConversation source={f.sourceB} name="Mote" visible={false} />)
+  expect(f.changes).not.toHaveBeenCalled()
+  await view.render(<DesktopMotePeriodConversation source={f.sourceB} name="Mote" visible />)
+  await wait(() => expect(view.element.querySelector('.activity-feed-frame [data-workbench-reading-scroll]')?.textContent).toContain('period-b-one'))
+  expect(view.element.querySelectorAll('[data-workbench-reading-scroll]')).toHaveLength(1)
+  expect(view.element.textContent).not.toContain('outside-after')
+  expect(view.element.textContent).not.toContain('period-a-two')
+  expect(f.changes).toHaveBeenCalledWith(expect.objectContaining({
+    checkpoint: f.sourceB.period!.range.kind === 'bounded' ? f.sourceB.period!.range.after : null,
+    through: f.sourceB.period!.range.kind === 'bounded' ? f.sourceB.period!.range.through : null
+  }), expect.anything())
+  expect(latest).not.toHaveBeenCalled()
+  expect(observe).not.toHaveBeenCalled()
+})
+
+it('the Desktop period accepts a new presentation frame only after the original selection is released', async () => {
+  const f = await originalPeriods()
+  const source = f.sourceA.period!.range
+  if (source.kind !== 'bounded' || !source.through) throw Error('Expected the fixture’s closed range')
+  const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const frame = await readConversationFrame(cursor => f.changes({ ...reference, checkpoint: source.after, through: source.through!, ...(cursor ? { cursor } : {}) }))
+  const original = frame.snapshot
+  // Reuse the real bounded owner’s frame to exercise a replacement that removes the selected row.
+  const replacement = { ...original, units: [], window: { ...original.window, revision: original.window.revision + 1, itemCount: 0 } }
+  const accept = vi.fn(), read = vi.fn(async () => {}), readProcessDetail = vi.fn()
+  function RangeSurface({ replace }: { replace: boolean }) {
+    const [snapshot, setSnapshot] = useState(original), accepted = useRef(original)
+    const pending = replace && snapshot !== replacement ? { snapshot: replacement, accept: () => {
+      if (accepted.current === replacement) return
+      accepted.current = replacement
+      accept(); setSnapshot(replacement)
+    } } : null
+    return <ActivityView sessionId={reference.agentSessionId} executionHostId={reference.hostId} capability="complete-events"
+      conversationReading={{ reference, identity: 'period-selection', enabled: true, opened: true,
+        range: { snapshot, pending, loading: false, issue: null, hasMore: false, read, readProcessDetail } }} />
+  }
+  const view = await mounted(<RangeSurface replace={false} />)
+  const selected = view.element.querySelector('[data-native-record-id="period-a-two"]')!
+  expect(selected).not.toBeNull()
+  const range = document.createRange(); range.selectNodeContents(selected)
+  await act(async () => { getSelection()!.addRange(range); document.dispatchEvent(new Event('selectionchange')) })
+  try {
+    await view.render(<RangeSurface replace />)
+    expect(accept).not.toHaveBeenCalled()
+    expect(view.element.querySelector('[data-native-record-id="period-a-two"]')).toBe(selected)
+    expect(getSelection()!.getRangeAt(0)).toBe(range)
+  } finally {
+    await act(async () => { getSelection()!.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
+  }
+  await wait(() => expect(accept).toHaveBeenCalledOnce())
+  expect(view.element.querySelector('[data-native-record-id="period-a-two"]')).toBeNull()
 })
 
 it('hidden shared periods do not read, and a cancelled opening retries when the same period becomes visible', async () => {

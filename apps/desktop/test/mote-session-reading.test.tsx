@@ -1,11 +1,10 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
-import { appendFile } from 'node:fs/promises'
+import { appendFile, rm } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { MoteConversationBrowser } from '../src/renderer/src/components/MoteConversationBrowser'
-import { MoteOriginalConversation } from '@agentmux/client-ui/components/MoteConversationThreads'
 import { MoteSessionConversation } from '../src/renderer/src/components/MoteSessionConversation'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { createClientUiRoot } from './helpers/client-ui-render'
@@ -16,13 +15,14 @@ import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scrol
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 let host: HTMLDivElement, root: Root, core: Awaited<ReturnType<typeof nativeHistoryFixture>>, active: boolean
-let height: number, extent: number, rowHeight: number, footerHeight: number, capturedRows: AgentTimelineItem[]
+let height: number, extent: number, rowHeight: number, capturedRows: AgentTimelineItem[]
+const readingClearance = 32
 const observers = new Map<Element, ResizeObserverCallback>()
 const disposedWatches = vi.fn()
 let invalidate: (() => void) | undefined
-const row = (id: number, content = `Original answer ${id}`) => ({ uuid: `message-${id}`, type: id === 0 ? 'user' : 'assistant', sessionId: 'native-main', timestamp: new Date((id + 1) * 1000).toISOString(), message: { role: id === 0 ? 'user' : 'assistant', content } })
-const viewport = () => host.querySelector<HTMLDivElement>('.mote-session-conversation__scroll')!
-const latest = () => host.querySelector<HTMLButtonElement>('.mote-session-conversation__latest')
+const row = (id: number, content = `Original answer ${id}`) => ({ uuid: `message-${id}`, type: id === 0 ? 'user' : 'assistant', sessionId: 'native-main', timestamp: new Date((id + 1) * 3_600_000).toISOString(), message: { role: id === 0 ? 'user' : 'assistant', content } })
+const viewport = () => host.querySelector<HTMLDivElement>('[data-workbench-reading-scroll]')!
+const latest = () => host.querySelector<HTMLButtonElement>('.activity-feed__jump')
 const settle = () => act(async () => { await new Promise(done => setTimeout(done, 20)) })
 const wait = (assert: () => void) => vi.waitFor(async () => { await settle(); assert() }, { timeout: 10000 })
 async function render() {
@@ -39,6 +39,12 @@ async function refresh() {
   const button = [...viewport().querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === '重读原对话')!
   await wait(() => expect(button.disabled).toBe(false)); await act(async () => button.click())
 }
+async function openCaptured(id: number) {
+  const key = `[data-captured-reply-observation="captured-${id}"] button`
+  await wait(() => expect(viewport().querySelector(key)).not.toBeNull())
+  const button = viewport().querySelector<HTMLButtonElement>(key)!
+  if (button.getAttribute('aria-expanded') !== 'true') await act(async () => button.click())
+}
 async function resize(nextHeight: number, nextRowHeight = rowHeight) {
   extent = extent / rowHeight * nextRowHeight; rowHeight = nextRowHeight
   height = nextHeight
@@ -46,14 +52,15 @@ async function resize(nextHeight: number, nextRowHeight = rowHeight) {
 }
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  height = 300; rowHeight = 120; footerHeight = 240; extent = 1440; active = true; invalidate = undefined; observers.clear(); disposedWatches.mockClear()
+  height = 300; rowHeight = 120; extent = 1440; active = true; invalidate = undefined; observers.clear(); disposedWatches.mockClear()
   vi.stubGlobal('ResizeObserver', class { constructor(readonly cb: ResizeObserverCallback) {} observe(node: Element) { observers.set(node, this.cb) } unobserve(node: Element) { observers.delete(node) } disconnect() { for (const [node, cb] of observers) if (cb === this.cb) observers.delete(node) } })
   vi.stubGlobal('IntersectionObserver', class { constructor(readonly cb: IntersectionObserverCallback) {} observe(target: Element) { this.cb([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) } unobserve() {} disconnect() {} })
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('mote-session-conversation__scroll') ? height : 0 })
-  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('mote-session-conversation__scroll') ? extent + footerHeight : 0 })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.hasAttribute('data-workbench-reading-scroll') ? height : 0 })
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.hasAttribute('data-workbench-reading-scroll') ? extent + readingClearance : 0 })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    if (this.classList.contains('mote-session-conversation__scroll')) return new DOMRect(0, 0, 1000, height)
-    if (this.hasAttribute('data-mote-conversation-tail')) return new DOMRect(0, extent - (viewport()?.scrollTop ?? 0), 1000, 0)
+    if (this.hasAttribute('data-workbench-reading-scroll')) return new DOMRect(0, 0, 1000, height)
+    if (this.classList.contains('activity-feed__reading')) return new DOMRect(0, 32 - (viewport()?.scrollTop ?? 0), 1000, 30)
+    if (this.hasAttribute('data-conversation-reading-tail')) return new DOMRect(0, extent - (viewport()?.scrollTop ?? 0), 1000, 0)
     const record = this.closest<HTMLElement>('[data-native-record-id]')
     if (record) return new DOMRect(0, Number(record.dataset.nativeRecordId?.replace('message-', '')) * rowHeight - (viewport()?.scrollTop ?? 0), 1000, rowHeight)
     const layout = this.closest<HTMLElement>('[data-conversation-layout-key]')
@@ -65,7 +72,8 @@ beforeEach(async () => {
 async function mount(kind: 'native' | 'captured' = 'native', count = 12) {
   extent = count * rowHeight
   const rows = Array.from({ length: count }, (_, id) => row(id))
-  core = await nativeHistoryFixture('claude', kind === 'native' ? jsonl(rows) : ''); closes.push(core.close)
+  core = await nativeHistoryFixture('claude', kind === 'native' ? jsonl(rows) : '')
+  closes.push(() => core.close((path, options) => rm(path, { ...options, maxRetries: 3, retryDelay: 30 })))
   capturedRows = []
   if (kind === 'captured') for (let id = 0; id < 12; id++) {
     const item = normalizeAgentTimelineItem({ id: `captured-${id}`, agentSessionId: core.session.agentSessionId, kind: id ? 'assistant_message' : 'user_message', source: id ? 'native-hook' : 'user', status: 'complete', title: id ? 'Original assistant' : 'Original user', content: `Original captured answer ${id}`, ...(id === 0 ? { publicContent: 'confirmed' } : {}), createdAt: id * 1000 + 1, updatedAt: id * 1000 + 1 })
@@ -83,7 +91,9 @@ async function mount(kind: 'native' | 'captured' = 'native', count = 12) {
   })
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
-  await render(); await wait(() => expect(host.textContent).toContain(kind === 'native' ? `Original answer ${count - 1}` : 'Original captured answer 11'))
+  await render()
+  if (kind === 'captured') await openCaptured(11)
+  await wait(() => expect(host.textContent).toContain(kind === 'native' ? `Original answer ${count - 1}` : 'Original captured answer 11'))
   await wait(() => expect(viewport().scrollTop).toBe(extent - height))
 }
 afterEach(async () => { getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -92,6 +102,8 @@ it('uses one actual Session viewport, follows native append, and preserves a det
   await mount()
   expect(host.querySelector('.mote-conversation-browser__reading')?.hasAttribute('data-workbench-reading-scroll')).toBe(false)
   expect(host.querySelectorAll('[data-workbench-reading-scroll]')).toHaveLength(1)
+  expect(viewport().closest('.activity-feed-frame')).not.toBeNull()
+  expect(viewport().tabIndex).toBe(0)
   expect(viewport().scrollTop).toBe(extent - height); expect(latest()).toBeNull()
   await publish(row(12))
   await wait(() => expect(host.textContent).toContain('Original answer 12'))
@@ -106,7 +118,7 @@ it('uses one actual Session viewport, follows native append, and preserves a det
   // A programmatic restore or a layout clamp landing at bottom never grants following.
   await act(async () => { viewport().scrollTop = extent - height; markProgrammaticReadingScroll(viewport()); viewport().dispatchEvent(new Event('scroll')) })
   expect(latest()).toBeNull()
-  await resize(700)
+  await scroll(480)
   expect(latest()).toBeTruthy()
   await scroll(extent - height)
   expect(latest()).toBeNull()
@@ -167,6 +179,7 @@ it('follows a real captured in-place upsert and retains a captured-only anchor w
     capturedRows[id] = item
     await core.store.applyTimelineMutation({ type: 'upsert', agentSessionId: core.session.agentSessionId, item })
     await refresh()
+    await openCaptured(id)
     await wait(() => expect(host.textContent).toContain(text))
   }
   await publishItem(11, 'Original captured answer grew in place')
@@ -232,42 +245,45 @@ it('an explicit latest clears only its own viewport selection and preserves anot
 
 
 it.each(['member', 'previous main'] as const)('%s retries the original earlier page', async surface => {
-  await mount('native', 220)
+  await mount('native', 520)
   if (surface === 'previous main') {
-    const reference = { hostId: 'local', sessionId: core.session.agentSessionId, displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'tab', regionId: 'region' }
-    const resource = { hostId: 'local', workspaceId: 'workspace', workspacePath: core.root, zoneId: 'zone', zonePath: core.root, path: 'MOTE.md' }
-    await act(async () => root.render(<MoteOriginalConversation visible name="Previous main" client={api.conversation}
-      source={{ kind: 'main', sequence: 1, identity: { hostId: 'local', moteId: 'mote' }, operationId: 'handover', associatedAt: 1,
-        roleRevision: 'original-role', reference, range: 'whole-session', file: { resource, revision: 'original-file' } }} />))
+    await act(async () => root.render(<MoteSessionConversation active hostId="local" agentSessionId={core.session.agentSessionId}
+      identity="previous-main" originalSessionName="Previous main" />))
   }
   const button = (label: string) => [...host.querySelectorAll('button')].find(node => node.textContent === label)
   const records = () => [...host.querySelectorAll<HTMLElement>('[data-native-record-id]')].map(node => node.dataset.nativeRecordId)
-  await wait(() => expect(button('更早的消息')?.disabled).toBe(false))
+  await wait(() => expect(button('Earlier')?.disabled).toBe(false))
   const firstVisible = records()[0]!
   const reads = vi.mocked(api.conversation.readAgentConversation)
-  reads.mockClear()
-  reads.mockRejectedValueOnce(new Error('Original earlier page unavailable'))
-  await act(async () => button('更早的消息')!.click())
-  await wait(() => expect(host.textContent).toContain('Original earlier page unavailable'))
-  const failedRequest = reads.mock.calls[0]![0]
-  expect(failedRequest.cursor).toBeTruthy()
-  await act(async () => button('重读原对话')!.click())
-  await wait(() => expect(reads.mock.calls.length).toBeGreaterThan(1))
-  expect(reads.mock.calls[1]![0]).toMatchObject({ hostId: failedRequest.hostId, agentSessionId: failedRequest.agentSessionId, cursor: failedRequest.cursor })
+  const readOriginal = reads.getMockImplementation()!
+  let failedRequest: Parameters<typeof api.conversation.readAgentConversation>[0] | undefined
+  reads.mockImplementation(async (input, ...options) => {
+    if (input.cursor && !failedRequest) {
+      failedRequest = input
+      throw new Error('Original earlier page unavailable')
+    }
+    return readOriginal(input, ...options)
+  })
+  await act(async () => button('Earlier')!.click())
+  await wait(() => expect(button('Retry conversation records')).toBeDefined())
+  expect(failedRequest?.cursor).toBeTruthy()
+  const retryAt = reads.mock.calls.length
+  await act(async () => button('Retry conversation records')!.click())
+  await wait(() => expect(reads.mock.calls.slice(retryAt).map(([input]) => input)).toContainEqual(failedRequest))
   await wait(() => expect(records().indexOf(firstVisible)).toBeGreaterThan(0))
-  expect(host.textContent).not.toContain('Original earlier page unavailable')
+  expect(button('Retry conversation records')).toBeUndefined()
 })
 
 it('an Earlier read detaches and preserves its original row, and a manual return to bottom resumes the current original source', async () => {
-  await mount('native', 320)
-  const original = host.querySelector<HTMLElement>('[data-native-record-id="message-317"]')!, offset = original.getBoundingClientRect().top
+  await mount('native', 520)
+  const original = host.querySelector<HTMLElement>('[data-native-record-id="message-517"]')!, offset = original.getBoundingClientRect().top
   const originalCount = host.querySelectorAll('[data-native-record-id]').length
-  const earlier = [...viewport().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '更早的消息')!
+  const earlier = [...viewport().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Earlier')!
   expect(earlier).toBeTruthy(); await wait(() => expect(earlier.disabled).toBe(false)); await act(async () => earlier.click())
   await wait(() => expect(host.querySelectorAll('[data-native-record-id]').length, JSON.stringify({ disabled: earlier.disabled, notices: [...host.querySelectorAll('[role=status]')].map(node => node.textContent), calls: vi.mocked(api.conversation.readAgentConversation).mock.calls.map(([input]) => input) })).toBeGreaterThan(originalCount))
-  expect(host.querySelector('[data-native-record-id="message-317"]')).toBe(original)
+  expect(host.querySelector('[data-native-record-id="message-517"]')).toBe(original)
   expect(original.getBoundingClientRect().top).toBe(offset)
-  await publish(row(320, 'Original new tail while reading Earlier'))
+  await publish(row(520, 'Original new tail while reading Earlier'))
   await wait(() => expect(host.textContent).toContain('Original new tail while reading Earlier'))
   expect(original.getBoundingClientRect().top).toBe(offset); expect(viewport().scrollTop).not.toBe(extent - height)
   await scroll(480); await scroll(extent - height)
@@ -277,12 +293,9 @@ it('an Earlier read detaches and preserves its original row, and a manual return
 })
 
 
-it('targets the message tail before a tall metadata footer and a programmatic return to that tail never grants following', async () => {
+it('targets the message tail before the shared reading clearance and a programmatic return does not resume following', async () => {
   await mount()
-  footerHeight = 1800
-  const details = [...viewport().querySelectorAll('details')].find(node => node.querySelector('summary')?.textContent === '原会话来源')!
-  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
-  await scroll(extent + footerHeight - height)
+  await scroll(480)
   expect(latest()).toBeTruthy()
   await act(async () => latest()!.click())
   await wait(() => expect(latest()).toBeNull())
@@ -310,11 +323,11 @@ it('a pure resize can reveal the message tail and hide latest without granting f
 })
 
 
-it('a manual physical bottom resumes following when the message tail is still visible above a short footer', async () => {
+it('a manual physical bottom resumes following when the message tail is visible above the reading clearance', async () => {
   await mount()
   await scroll(480)
-  await scroll(extent + footerHeight - height)
-  expect(host.querySelector('[data-mote-conversation-tail]')!.getBoundingClientRect().top).toBeGreaterThan(0)
+  await scroll(extent + readingClearance - height)
+  expect(host.querySelector('[data-conversation-reading-tail]')!.getBoundingClientRect().top).toBeGreaterThan(0)
   expect(latest()).toBeNull()
   await publish(row(12, 'Original answer after a visible-footer return'))
   await wait(() => expect(host.textContent).toContain('Original answer after a visible-footer return'))

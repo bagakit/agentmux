@@ -106,7 +106,7 @@ app.whenReady().then(async () => {
   assert.equal(await read(panel + '.querySelector("[contenteditable=true]")===window.navigationEditor'), true)
   await read('window.moteNavigationCapture.longNames(); window.moteNavigationCapture.working()'); win.setContentSize(760, 720); await capture('06-long-name-narrow-dark')
   await read('window.moteNavigationCapture.theme(true)'); await capture('07-long-name-narrow-light')
-  await click('js:' + button('Threads'))
+  await click('js:' + panel + '.querySelector(\'[role="tab"][data-surface-mode="threads"]\')')
   await until(`[...${panel}.querySelectorAll('button')].filter(node=>node.checkVisibility() && /^(刷新私聊|Refresh conversations)$/.test(node.textContent.trim())).length===1`, 'One readable refresh for the narrow private history')
   await capture('07b-external-narrow-light')
   await click('js:' + button('主对话'))

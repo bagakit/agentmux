@@ -58,6 +58,8 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
     to: '!sameActor(actor, { hostId: link.reference.hostId, agentSessionId: link.reference.sessionId })' },
   'period-upper-dropped': { owner: 'packages/client-ui/src/components/MotePeriodConversation.tsx',
     from: 'checkpoint: current.checkpoint, through,', to: 'checkpoint: current.checkpoint,' },
+  'period-render-without-admission': { owner: 'apps/desktop/src/renderer/src/lib/session-conversation-window.ts',
+    from: "pendingRange && pendingRangeProjection && beforeCommit(pendingRangeProjection, rangeSnapshot ? 'newer' : 'seed')", to: 'pendingRange && pendingRangeProjection' },
   'period-wire-assembly-dropped': { owner: 'packages/client-ui/src/lib/read-conversation-frame.ts',
     from: 'consumeConversationWindowPage(page, assembly, options.base ?? undefined)', to: 'consumeConversationWindowPage(page, undefined, options.base ?? undefined)' },
   'period-source-key-collapsed': { owner: 'packages/client-ui/src/components/MotePeriodConversation.tsx',

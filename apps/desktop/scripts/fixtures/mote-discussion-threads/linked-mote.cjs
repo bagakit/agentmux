@@ -73,7 +73,7 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme }
     if (!thread) return false;
     const message = [...thread.querySelectorAll('.log-turn__body')].find(item => item.innerText.includes('引用和原操作身份已经整理好'));
     if (!message) return false;
-    const reading = thread.querySelector('.mote-session-conversation__scroll').getBoundingClientRect();
+    const reading = thread.querySelector('[data-workbench-reading-scroll]').getBoundingClientRect();
     const record = message.getBoundingClientRect();
     return record.top >= reading.top && record.bottom <= reading.bottom && record.bottom <= window.innerHeight;
   })()`, 'The member’s original record is fully visible in the actual reading viewport')
