@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 import type {
   GitAheadBehind, GitBranchChange, GitBranchCompareInput, GitBranchComparisonResult,
-  GitBranchComparisonSnapshot, GitBranchDiffDescriptor, GitDiffSide, GitFileChange, GitFileDiff,
+  GitBranchComparisonSnapshot, GitBranchDiffDescriptor, GitDiffSide, GitDiscardReview, GitDiscardTarget, GitFileChange, GitFileDiff,
   GitPullStrategy, GitPushOptions, GitProjectIdentityResult, GitRemoteOptions, GitRemoteResult,
   GitStatusResult, GitHistoryCommit, GitHistoryInput, GitHistoryRef, GitHistoryResult, GitHistorySnapshot,
   GitCommitDetailsInput, GitCommitDetails, GitCommitDetailsResult, GitCommitDiffDescriptor
@@ -237,6 +237,39 @@ const GIT_RUN_OPTIONS = {
   timeoutMs: 20_000,
   maxOutputBytes: 2 * 1024 * 1024
 } as const
+
+// Same runner as the worktree reader, including SSH. Inspect just this path and return
+// a small witness, never file bytes. A missing tracked file may also lack a parent.
+// BSD and GNU stat use different formats. Both lstat the final link itself.
+const DISCARD_REVISION = `set -eu
+cd -P "$1"
+file="./$2"
+if stat -c '%d:%i' . >/dev/null 2>&1; then
+  stat -c '%d:%i' .
+  entry() { stat -c '%d:%i:%f:%s:%y:%z' "$file"; }
+else
+  stat -f '%d:%i' .
+  entry() { stat -f '%d:%i:%p:%z:%Fm:%Fc' "$file"; }
+fi
+parent=\${file%/*}
+while [ "$parent" != . ]; do
+  [ ! -L "$parent" ] || exit 1
+  parent=\${parent%/*}
+done
+if [ -L "$file" ]; then
+  entry
+elif [ -f "$file" ]; then
+  before=$(entry)
+  git hash-object --stdin < "$file"
+  [ "$before" = "$(entry)" ] || exit 1
+  echo "$before"
+elif [ ! -e "$file" ] && [ "$3" = deleted ]; then
+  echo missing
+else
+  exit 1
+fi`
+
+const DISCARD_CHANGED = 'The selected change no longer matches. Refresh Changes and select the file again.'
 
 // Same-host filesystem facts are independent of Git's display text. A .git
 // entry or bare repository structure preserves the diagnostic after Git fails.
@@ -1180,32 +1213,49 @@ export class GitRepository {
     this.assertGit(result, 'Could not unstage the file')
   }
 
-  /**
-   * Throw away a file's changes. The two cases are genuinely different git operations:
-   *   - A tracked file is restored to its HEAD content with `restore --worktree --source=HEAD`.
-   *   - An untracked file has never been committed, so there is nothing to restore — it is removed with
-   *     `clean --force`. Before that runs, the path is put through {@link assertInWorktree}: `clean`
-   *     deletes from disk, so a `../` traversal or absolute path must be rejected rather than allowed to
-   *     reach outside the repository root.
-   * Both use `--`/`:(literal)` so the path is never read as a flag.
-   */
-  async discard(path: string, untracked: boolean): Promise<void> {
-    const pathspec = toLiteralPathspec(path)
+  /** Read the selected row on demand, never as part of listing Changes. */
+  async prepareDiscard(target: GitDiscardTarget): Promise<GitDiscardReview> {
+    if (this.location.hostId !== target.hostId) throw new Error(DISCARD_CHANGED)
     const repoPath = await this.requireRepoPath()
-    const host = this.runner
-    if (untracked) {
-      // Reject an escaping path before the one verb that removes files from disk.
-      assertInWorktree(repoPath, path)
-      const result = await host.run('git', ['-C', repoPath, 'clean', '--force', '--', pathspec], GIT_RUN_OPTIONS)
-      this.assertGit(result, 'Could not discard the untracked file')
-      return
+    if (repoPath !== target.repoPath) throw new Error(DISCARD_CHANGED)
+    const { change } = target
+    assertInWorktree(repoPath, change.path)
+    assertComparisonPath(change.path)
+    const paths = [toLiteralPathspec(change.path)]
+    if (change.origPath !== null) {
+      assertComparisonPath(change.origPath)
+      paths.push(toLiteralPathspec(change.origPath))
     }
-    const result = await host.run(
-      'git',
-      ['-C', repoPath, 'restore', '--worktree', '--source=HEAD', '--', pathspec],
-      GIT_RUN_OPTIONS
-    )
-    this.assertGit(result, 'Could not discard the changes')
+    const status = await this.runner.run('git', ['-C', repoPath, 'status', '--porcelain=v1', '-z',
+      '--untracked-files=all', '--', ...paths], GIT_RUN_OPTIONS)
+    this.assertGit(status, 'Could not verify the selected Git change')
+    const current = parseGitStatusPorcelain(status.stdout).changes.find(row => row.path === change.path)
+    if (!current || current.staged || current.origPath !== change.origPath || current.index !== change.index ||
+        current.worktree !== change.worktree || current.untracked !== change.untracked) throw new Error(DISCARD_CHANGED)
+    let source: string | null = null
+    if (!current.untracked) {
+      const head = await this.runner.run('git', ['-C', repoPath, 'rev-parse', '--verify', 'HEAD^{commit}'], GIT_RUN_OPTIONS)
+      this.assertGit(head, 'Could not verify the restore source')
+      source = this.commitOid(head.stdout)
+    }
+    const entry = await this.runner.run('sh', ['-c', DISCARD_REVISION, 'agentmux-discard', repoPath,
+      current.path, current.worktree === 'D' ? 'deleted' : 'present'], GIT_RUN_OPTIONS)
+    if (entry.exitCode !== 0 || !entry.stdout.trim()) {
+      throw new Error('Could not verify this worktree entry. Refresh Changes and review the file again.')
+    }
+    return { hostId: this.location.hostId, repoPath, change: current, source, revision: entry.stdout }
+  }
+
+  /** Recheck the reviewed generation even when the panel has not refreshed. */
+  async discard(review: GitDiscardReview): Promise<void> {
+    const current = await this.prepareDiscard(review)
+    if (current.revision !== review.revision || current.source !== review.source) throw new Error(DISCARD_CHANGED)
+    const pathspec = toLiteralPathspec(current.change.path)
+    const args = current.source === null
+      ? ['clean', '--force', '--', pathspec]
+      : ['restore', '--worktree', `--source=${current.source}`, '--', pathspec]
+    const result = await this.runner.run('git', ['-C', current.repoPath, ...args], GIT_RUN_OPTIONS)
+    this.assertGit(result, 'Could not discard the selected change')
   }
 
   /**

@@ -16,6 +16,10 @@ export type GitFileChange = {
   untracked: boolean
 }
 
+/** One row from Changes, still in the original repository coordinate. */
+export type GitDiscardTarget = { hostId: string; repoPath: string; change: GitFileChange }
+export type GitDiscardReview = GitDiscardTarget & { revision: string; source: string | null }
+
 /**
  * Result of reading source-control status for a workspace. A discriminated union mirroring
  * `WorkspaceBranchesSnapshot`: a plain folder is a first-class, non-error answer, not a thrown
