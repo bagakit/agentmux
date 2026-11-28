@@ -313,19 +313,18 @@ describe('a conflict on one workface item never stalls the actual Store', () => 
     await store.commit({ expectedRevision: 0, graph: desktopSpatialGraph(work, []) })
     useAppStore.setState({ ...work, restoredWorkbench: { tabs: work.tabs, layouts: work.layouts } })
     disposers.push(await useAppStore.getState().initialize())
-    // Another process changes the split after this window read the document and before it commits.
+    // Another process changes the split as the original window's commit reaches Core.
     let raced = false
-    const read = vi.mocked(api.spatial.read).getMockImplementation()!
-    vi.mocked(api.spatial.read).mockImplementation(async () => {
-      const observed = await read()
-      if (!raced && observed) {
+    vi.mocked(api.spatial.commit).mockImplementation(async input => {
+      if (!raced) {
         raced = true
+        const observed = (await store.read())!
         const remote = structuredClone(observed.graph), split = remote.tabLayouts.file!.root
         if (split.type !== 'split') throw new Error('The fixture Tab must be split')
         split.ratio = 0.8
         await store.commit({ expectedRevision: observed.revision, graph: remote })
       }
-      return observed
+      return store.commit(input)
     })
     // The user drags the same split elsewhere and opens a second Tab.
     useAppStore.setState(state => {

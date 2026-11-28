@@ -394,7 +394,7 @@ try {
   })
   ipcMain.handle('sessions:endpointWarnings', () => [])
   ipcMain.handle('spatial:read', () => spatial.readForLayout())
-  ipcMain.handle('spatial:commit', (_event, input) => spatial.commit(input))
+  ipcMain.handle('spatial:commit', (_event, input) => ipcResult(() => spatial.commit(input)))
   ipcMain.handle('spatial:retainLabels', (_event, values) => spatial.retainDisplayLabels(values))
   ipcMain.handle('notesStorage:inspect', () => ({ directory: join(profile, 'notes'), catalogPath: join(profile, 'notes', '.notebooks.json'), resourceChanges: [], directoryChanges: [], operation: null }))
   ipcMain.on('ui:themeBootstrap', event => { event.returnValue = { status: 'unavailable', message: 'The private Renderer mounts the actual theme runtime explicitly.' } })

@@ -50,6 +50,9 @@ import { registerIpc } from '../src/main/ipc'
 import { DEFAULT_CONFIG } from '../src/main/config-store'
 import { reduceAgentMembershipSnapshot, reduceTerminalMembershipSnapshot } from '../src/renderer/src/lib/session-state'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { DesktopSpatialPersistence } from '../src/renderer/src/lib/desktop-spatial-state'
+import { createRendererSpatialApi } from '../src/renderer/src/lib/api'
+import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import '../src/preload/index'
 
 afterAll(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(bridge.directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }) })
@@ -210,4 +213,41 @@ it('actual preload and Main keep healthy Runtime membership available when the s
     expect(merged.sessions.find(session => session.id === sharedRun)).toBe(original)
     expect(merged.tabs[tab.id]).toBe(tab)
   } finally { await rm(path, { force: true }); if (dispose) await dispose(); else await controller.dispose() }
+})
+
+it('commits a confirmed workbench revision without a full read and rebases only after the typed IPC conflict', async () => {
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
+  const file = join(bridge.directory, 'spatial-state.json'), writer = new AgentMuxSpatialStateStore(file)
+  let dispose: (() => Promise<void>) | undefined
+  try {
+    dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+    const graph = { spaces: [], zones: [], tabs: [], regions: [], bindings: [], layouts: {}, tabLayouts: {},
+      resources: { 'original-content': { draft: 'The original edit' } } }
+    await writer.commit({ expectedRevision: 0, graph })
+    const spatial = createRendererSpatialApi(bridge.api!.spatial), commits = vi.spyOn(spatial, 'commit')
+    const workbench = new DesktopSpatialPersistence(spatial, error => { throw error })
+    await workbench.read()
+    bridge.invoke.mockClear()
+    workbench.stage({ ...graph, resources: { ...graph.resources, 'local-content': { draft: 'First local edit' } } })
+    await workbench.flush()
+    expect(bridge.invoke.mock.calls.map(([channel]) => channel)).toEqual(['spatial:commit'])
+    expect(commits).toHaveBeenCalledTimes(1)
+    const saved = (await writer.read())!
+    expect(saved.graph.resources['local-content']).toEqual({ draft: 'First local edit' })
+
+    await writer.commit({ expectedRevision: saved.revision, graph: { ...saved.graph,
+      resources: { ...saved.graph.resources, 'other-writer': { draft: 'Disjoint edit' } } } })
+    bridge.invoke.mockClear()
+    workbench.stage({ ...saved.graph, resources: { ...saved.graph.resources, 'local-content': { draft: 'Latest local edit' } } })
+    await workbench.flush()
+    expect(bridge.invoke.mock.calls.map(([channel]) => channel)).toEqual(['spatial:commit', 'spatial:read', 'spatial:commit'])
+    expect(commits).toHaveBeenCalledTimes(3)
+    await expect(commits.mock.results[1]!.value).rejects.toMatchObject({ code: 'SPATIAL_STATE_CONFLICT' })
+    const reopened = new AgentMuxSpatialStateStore(file)
+    expect((await reopened.read())?.graph.resources).toEqual({ 'original-content': { draft: 'The original edit' },
+      'local-content': { draft: 'Latest local edit' }, 'other-writer': { draft: 'Disjoint edit' } })
+  } finally {
+    if (dispose) await dispose(); else await controller.dispose()
+    await rm(file, { force: true }); await rm(file + '.previous', { force: true })
+  }
 })

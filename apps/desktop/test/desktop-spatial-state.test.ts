@@ -41,6 +41,57 @@ afterEach(async () => { for (const dir of directories.splice(0))
   await rm(dir, { recursive: true, force: true }); });
 async function owner() { const dir = await mkdtemp(join(tmpdir(), 'amux-desktop-spatial-')); directories.push(dir); return new AgentMuxSpatialStateStore(join(dir, 'state.json')); }
 describe('Desktop consumes the Core spatial owner', () => {
+  it.each([16, 256])('projects original Source placement without rescanning Tabs for %i layouts', count => {
+    const original = workbench();
+    const mounted = { ...createWorkbenchTab('mounted-source', { kind: 'file', regionId: 'mounted-file', workspaceId: 'mounted-display', path: 'original.md' }),
+      source: { reference: { runtimeId: 'original-source-runtime', spaceId: 'original-source-space' }, zoneId: 'original-source-zone',
+        workspaceId: 'original-source-workspace', tabId: 'original-source-tab' } };
+    const tabs = { ...original.tabs, [mounted.id]: mounted };
+    const layouts = Object.fromEntries(Array.from({ length: count }, (_, index) => [`extra-${index}`, createWorkspaceLayout(`group-${index}`, [])]));
+    let scans = 0;
+    const graph = desktopSpatialGraph({ ...original, tabs: new Proxy(tabs, { ownKeys(target) { scans++; return Reflect.ownKeys(target); } }),
+      layouts: { ...layouts, ...original.layouts, 'mounted-display': createWorkspaceLayout('source-group', [mounted.id]) } }, []);
+    expect(scans).toBe(1);
+    expect(graph.layouts.resource).toEqual(original.layouts.resource);
+    expect(graph.layouts).not.toHaveProperty('mounted-display');
+    expect(graph.tabs.map(tab => tab.tabId)).toEqual(['tab']);
+    expect(graph.regions.map(region => region.regionId)).toEqual(['agent', 'file']);
+  });
+
+  it.each([16, 256])('checks retained Tab labels under the original commit lock with linear identity reads (%i Tabs)', async count => {
+    const store = await owner(), original = workbench();
+    const tabs = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+      const id = `original-tab-${index}`;
+      return [id, createWorkbenchTab(id, { kind: 'file', regionId: `file-${index}`, workspaceId: 'resource', path: `note-${index}.md` })];
+    }));
+    const graph = desktopSpatialGraph({ ...original, tabs, layouts: { resource: createWorkspaceLayout('original-group', Object.keys(tabs)) } }, []);
+    await store.commit({ expectedRevision: 0, graph });
+    const read = store.read.bind(store);
+    let idReads = 0;
+    const observed = vi.spyOn(store, 'read').mockImplementation(async () => {
+      const state = await read();
+      for (const tab of state?.graph.tabs ?? []) {
+        const id = tab.tabId;
+        Object.defineProperty(tab, 'tabId', { enumerable: true, get: () => { idReads++; return id; } });
+      }
+      return state;
+    });
+    try {
+      const edited = structuredClone(graph);
+      edited.resources['independent-edit'] = { draft: 'retain exact resource' };
+      const saved = await store.commit({ expectedRevision: 1, graph: edited });
+      expect(idReads).toBeGreaterThanOrEqual(count);
+      expect(idReads).toBeLessThanOrEqual(count * 7);
+      expect(saved.graph.tabs).toEqual(graph.tabs);
+      expect(saved.graph.regions).toEqual(graph.regions);
+      expect(saved.graph.resources['independent-edit']).toEqual({ draft: 'retain exact resource' });
+      const wrong = structuredClone(saved.graph);
+      wrong.tabs[count - 1]!.name = 'Unowned rename';
+      await expect(store.commit({ expectedRevision: saved.revision, graph: wrong })).rejects.toMatchObject({ code: 'NAME_AUTHORITY_CONFLICT' });
+      expect((await read())?.revision).toBe(saved.revision);
+    } finally { observed.mockRestore(); }
+  });
+
   it('round-trips the original entity metadata and topology without duplicate workbench snapshots', () => {
     const original = workbench(), graph = desktopSpatialGraph(original, []);
     expect(Object.keys(projectPersistedWorkbench(original).tabs)).toEqual(['tab']);

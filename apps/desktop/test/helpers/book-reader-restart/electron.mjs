@@ -36,7 +36,7 @@ app.whenReady().then(async()=>{
     handleWithEvent('sessions:snapshot',()=>({sessions:[],timelines:{},recoveryCandidates:[],runtimeEndpointWarnings:[],localHome:process.env.HOME}))
     handleWithEvent('sessions:endpointWarnings',()=>[])
     handleWithEvent('spatial:read',()=>spatial.read())
-    handleWithEvent('spatial:commit',(_event,input)=>spatial.commit(input))
+    handleWithEvent('spatial:commit',(_event,input)=>ipcResult(()=>spatial.commit(input)))
     handleWithEvent('spatial:retainLabels',(_event,values)=>spatial.retainDisplayLabels(values))
     handleWithEvent('spatial:confirmNameCommit',(_event,id)=>spatial.confirmNameCommit(id))
     handleWithEvent('ui:spatialLinksReady',()=>true)

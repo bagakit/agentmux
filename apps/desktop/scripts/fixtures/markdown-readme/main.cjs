@@ -70,7 +70,7 @@ async function capture(name) {
 app.whenReady().then(async () => { try {
   const { WorkspaceFiles, AgentMuxSpatialStateStore, CONFIG_CHANGED_CHANNEL, applyConfigEdit } = await import(nativeModule); files = new WorkspaceFiles(() => ({ kind: 'local' }))
   const spatial = new AgentMuxSpatialStateStore(path.join(profile, 'spatial-state.json'))
-  ipcMain.handle('spatial:read', () => spatial.read()); ipcMain.handle('spatial:commit', (_event, input) => spatial.commit(input))
+  ipcMain.handle('spatial:read', () => spatial.read()); ipcMain.handle('spatial:commit', async (_event, input) => ({ ok: true, value: await spatial.commit(input) }))
   ipcMain.on('fixture:boot', event => { event.returnValue = { config, phase: 'capture' } })
   ipcMain.handle('git:status', () => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath }))
   const workspace = id => { const found = config.workspaces.find(item => item.id === id); if (!found) throw Error('Unknown private workspace'); return found }

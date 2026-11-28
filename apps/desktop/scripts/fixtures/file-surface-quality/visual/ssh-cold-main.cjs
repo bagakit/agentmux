@@ -76,7 +76,7 @@ app.whenReady().then(async () => {
     }
     ipcMain.on('fixture:boot', event => { event.returnValue = { config, phase } })
     ipcMain.handle('spatial:read', () => spatial.read())
-    ipcMain.handle('spatial:commit', (_event, input) => spatial.commit(input))
+    ipcMain.handle('spatial:commit', async (_event, input) => ({ ok: true, value: await spatial.commit(input) }))
     ipcMain.handle('spatial:retainLabels', (_event, values) => spatial.retainDisplayLabels(values))
     spatial.subscribe(state => window?.webContents.send('spatial:changed', state))
     ipcMain.handle('ui:readWorkbenchState', () => userState.read())

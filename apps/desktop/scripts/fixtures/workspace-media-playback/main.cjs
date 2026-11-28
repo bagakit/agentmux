@@ -977,7 +977,7 @@ app.whenReady().then(async () => { try {
   const { WorkspaceFiles, WorkspaceMediaStreams, AgentMuxSpatialStateStore, WORKSPACE_FILE_INVALIDATED_CHANNEL } = await import(nativeModule)
   // The real Core spatial owner persists Tabs, Regions and layout across the two processes.
   const spatial = new AgentMuxSpatialStateStore(path.join(profile, 'spatial-state.json'))
-  ipcMain.handle('spatial:read', () => spatial.read()); ipcMain.handle('spatial:commit', (_event, input) => spatial.commit(input))
+  ipcMain.handle('spatial:read', () => spatial.read()); ipcMain.handle('spatial:commit', async (_event, input) => ({ ok: true, value: await spatial.commit(input) }))
   ipcMain.handle('spatial:retainLabels', (_event, values) => spatial.retainDisplayLabels(values))
   spatialSubscription = spatial.subscribe(state => win?.webContents.send('spatial:changed', state))
   files = new WorkspaceFiles(() => ({ kind: 'local' }))

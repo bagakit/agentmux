@@ -260,7 +260,7 @@ app.whenReady().then(async()=>{try{
   files = new WorkspaceFiles(id => id === ssh.id ? ssh : { kind:'local' })
   observers = new FileObservationRegistry()
   spatial = new AgentMuxSpatialStateStore(path.join(profile,'spatial-state.json'))
-  ipcMain.handle('spatial:read',()=>spatial.read());ipcMain.handle('spatial:commit',(_event,input)=>spatial.commit(input))
+  ipcMain.handle('spatial:read',()=>spatial.read());ipcMain.handle('spatial:commit',async (_event,input)=>({ok:true,value:await spatial.commit(input)}))
   disposeSpatial = spatial.subscribe(state=>win?.webContents.send('spatial:changed',state))
   ipcMain.on('fixture:boot',event=>{event.returnValue={config,phase}})
   ipcMain.handle('git:status',()=>({kind:'not-a-git-repository',hostId,workspacePath}))

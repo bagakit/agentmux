@@ -23,16 +23,24 @@ async function originalWorkface(events: boolean, remoteChange = false, unknownWr
   tab.layout.activeRegionId = 'A'
   const graphA = desktopSpatialGraph({ config, sessions: [], tabs: { [tab.id]: tab }, layouts: { project: createWorkspaceLayout('group', [tab.id]) }, spaceZoneBindings: {} }, [])
   await owner.commit({ expectedRevision: 0, graph: graphA })
-  let entered!: () => void, release!: () => void, commits = 0
+  let entered!: () => void, release!: () => void, commits = 0, held = false
   const started = new Promise<void>(resolve => { entered = resolve }), waiting = new Promise<void>(resolve => { release = resolve })
   const applied: string[] = [], appliedNames: (string | null)[] = [], warnings: unknown[] = []
   const client = new DesktopSpatialPersistence({ read: () => owner.readForLayout(), commit: async input => {
-    if (++commits === 1) {
-      if (holdReply) { const saved = await owner.commit(input); entered(); await waiting; return saved }
+    commits++
+    if (holdReply && !held) {
+      const saved = await owner.commit(input)
+      held = true; entered(); await waiting
+      return saved
+    }
+    if (commits === 1) {
       entered(); await waiting
     }
     if (unknownWrites.length) {
-      if (unknownWrites.shift()) await owner.commit(input)
+      // A stale write gets the real CAS refusal. Lose the reply to the next admissible attempt.
+      if ((await owner.readForLayout())?.revision !== input.expectedRevision) return owner.commit(input)
+      if (unknownWrites[0]) await owner.commit(input)
+      unknownWrites.shift()
       throw new Error('The original write response is unavailable')
     }
     return owner.commit(input)
