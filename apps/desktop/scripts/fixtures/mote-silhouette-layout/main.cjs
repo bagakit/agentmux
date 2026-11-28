@@ -54,7 +54,8 @@ async function trace(label, work) {
     }
     let burstStart = 0, previous = -Infinity, maxBurst = 0
     for (const time of batches) {
-      if (time - previous > 50000) burstStart = time
+      // The live-output fixture writes every 40 ms. Count display-rate clusters separately.
+      if (time - previous > 30000) burstStart = time
       maxBurst = Math.max(maxBurst, time - burstStart)
       previous = time
     }
