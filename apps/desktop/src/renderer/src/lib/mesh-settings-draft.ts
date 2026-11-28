@@ -47,6 +47,33 @@ export function removeMeshDeviceKeyFromDraft(form: MeshForm, key: string): MeshF
 }
 export const retainMeshDraft = (edit: MeshSettingsDraft): MeshSettingsDraft | undefined => edit.pending || edit.linkInput || edit.pairingInput || !configValuesEqual(edit.form, meshForm(edit.baseline.configuration, edit.baseline.identity?.peerId)) ? edit : undefined
 
+const deviceKeys = (text: string) => text.split(/\r?\n/u).filter(Boolean)
+
+/** Preserve only local changes when another writer has changed the saved configuration. */
+function applyMeshEdits(original: MeshForm, edited: MeshForm, saved: MeshForm): MeshForm {
+  const next = { ...saved }
+  if (original.role !== edited.role) next.role = edited.role
+  if (original.listen !== edited.listen) next.listen = edited.listen
+  for (const key of fields) if (original[key] !== edited[key]) next[key] = edited[key]
+
+  // Each public key grants access independently. Keeping a draft must not replay an old grant list.
+  if (original.clientKeys !== saved.clientKeys && original.clientKeys !== edited.clientKeys) {
+    const before = new Set(deviceKeys(original.clientKeys))
+    const local = new Set(deviceKeys(edited.clientKeys))
+    const merged = new Set(deviceKeys(saved.clientKeys))
+    for (const key of before) if (!local.has(key)) merged.delete(key)
+    for (const key of local) if (!before.has(key)) merged.add(key)
+    next.clientKeys = [...merged].join('\n')
+  }
+  return next
+}
+
+export function resolveMeshDraft(edit: MeshSettingsDraft, latest: MeshNetworkSettings, keep: boolean) {
+  const saved = meshForm(latest.configuration, latest.identity?.peerId)
+  const form = keep ? applyMeshEdits(meshForm(edit.baseline.configuration, edit.baseline.identity?.peerId), edit.form, saved) : saved
+  return retainMeshDraft({ ...edit, baseline: latest, form })
+}
+
 export function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetworkSettings) {
   const form = meshForm(confirmed.configuration, confirmed.identity?.peerId)
   const pending = edit.pending!
@@ -62,8 +89,8 @@ export function confirmMeshDraft(edit: MeshSettingsDraft, confirmed: MeshNetwork
     if (pending.peerApproval && updated.pairingInput?.trim() === pending.peerApproval) delete updated.pairingInput
     return retainMeshDraft(updated)
   }
-  const later = !configValuesEqual(edit.form, pending.submittedForm) || confirmed.operation && confirmed.operation.revision !== confirmed.revision
-  return retainMeshDraft({ ...edit, pending: undefined, baseline: confirmed, form: later ? edit.form : form })
+  const remaining = applyMeshEdits(pending.submittedForm, edit.form, form)
+  return retainMeshDraft({ ...edit, pending: undefined, baseline: confirmed, form: remaining })
 }
 
 export function restoredMeshDrafts(value: unknown): unknown {
@@ -124,7 +151,7 @@ export function meshConfiguration(form: MeshForm, baseline: MeshNetworkConfigura
     if (!member) configuration.members = [...configuration.members, { peerId: own.peerId, publicKey: own.publicKey }]
     configuration.peers = configuration.peers.filter(peer => peer.peerId !== own.peerId)
   }
-  if (form.clientKeys !== before.clientKeys) configuration.endpointAccess = { allowedClientKeys: form.clientKeys.split(/\r?\n/u).filter(Boolean) }
+  if (form.clientKeys !== before.clientKeys) configuration.endpointAccess = { allowedClientKeys: deviceKeys(form.clientKeys) }
   if (form.ingress !== before.ingress) configuration.advertisedIngress = form.ingress.split(/\r?\n/u).filter(Boolean).map(text => {
     const url = new URL(text)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Use a complete HTTP or HTTPS gateway origin without a path or credentials.')

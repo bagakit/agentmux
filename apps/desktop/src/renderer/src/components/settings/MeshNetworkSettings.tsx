@@ -8,7 +8,7 @@ import type { MeshDeviceApproval, MeshNetworkInspection, MeshNetworkSettings, Me
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench, useAppStore, updateMeshSettingsDraft } from '../../store'
 import { configValuesEqual } from '../../../../shared/config-edit'
-import { confirmMeshDraft, meshConfiguration, meshDraftForRuntime, meshForm, meshPeerCode, meshPeerFormPatch, removeMeshDeviceKeyFromDraft, retainMeshDraft, type MeshForm, type MeshSettingsDraft } from '../../lib/mesh-settings-draft'
+import { confirmMeshDraft, meshConfiguration, meshDraftForRuntime, meshForm, meshPeerCode, meshPeerFormPatch, removeMeshDeviceKeyFromDraft, resolveMeshDraft, retainMeshDraft, type MeshForm, type MeshSettingsDraft } from '../../lib/mesh-settings-draft'
 import { SettingsSaveBar } from './SettingsSaveBar'
 import { MeshAccessLinks } from './MeshAccessLinks'
 import { MeshIncomingDeviceAccess, type MeshDeviceAccessChange } from './MeshIncomingDeviceAccess'
@@ -323,7 +323,7 @@ function MeshNetworkEditor({ active, recoveryInNode, onConnections, join, onAcce
   }
   async function resolveDraft(keep: boolean) {
     if (!newer) return
-    await updateMeshSettingsDraft(newer.owner.runtimeId, value => value ? retainMeshDraft({ ...value, baseline: newer, form: keep ? value.form : meshForm(newer.configuration, newer.identity?.peerId) }) : undefined, true, draftDomain.current)
+    await updateMeshSettingsDraft(newer.owner.runtimeId, value => value && resolveMeshDraft(value, newer, keep), true, draftDomain.current)
     setSettings(newer); setNewer(undefined); setIssue('')
   }
   function approvePeer(code: string, peer: MeshPeerCode) {
