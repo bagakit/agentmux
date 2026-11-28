@@ -81,11 +81,15 @@ export function retainedCurrentForkOperation(session: CurrentForkSession | null,
   return admitted.at(-1)?.[1].requestId ?? null
 }
 
+export function supportsCurrentFork(session: CurrentForkSession): boolean {
+  return session.capabilities.providerFork?.current === true
+}
+
 /** Eligibility describes only this action; it never changes terminal availability. */
 export function currentForkUnavailableReason(session: CurrentForkSession | null, origin: Partial<OpenHttpLinkOrigin>, readOnly: boolean, sessionSource = false): string | null {
   if (readOnly) return 'Fork is unavailable in this read-only view.'
   if (!session) return 'The source Agent Session has not been observed.'
-  if (!session.capabilities.providerFork?.current) return 'This Provider does not support forking its current conversation.'
+  if (!supportsCurrentFork(session)) return 'This Provider does not support forking its current conversation.'
   if (session.nativeSourceObservation) return 'The current native conversation is unconfirmed. Check its source before forking.'
   if (session.nativeHandle?.kind !== 'provider') return 'The current native conversation identity has not been observed.'
   if (origin.sessionId && origin.sessionId !== session.id) return 'The source Agent identity changed.'
@@ -107,7 +111,7 @@ export function currentForkSourceMatches(review: CurrentForkReview, session: Cur
   const handle = session?.nativeHandle, expected = review.source.expectedNativeHandle
   return Boolean(session && session.id === review.origin.sessionId && session.control.agentSessionId === review.source.agentSessionId && session.control.hostId === review.hostId &&
     session.control.run.runId === review.source.expectedRun.runId && !session.nativeSourceObservation &&
-    session.capabilities.providerFork?.current && handle?.kind === 'provider' && handle.providerId === expected.providerId &&
+    supportsCurrentFork(session) && handle?.kind === 'provider' && handle.providerId === expected.providerId &&
     handle.sessionId === expected.sessionId && handle.transcriptPath === expected.transcriptPath)
 }
 

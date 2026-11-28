@@ -8,7 +8,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { currentCoreSpatialGraph, useAppStore } from '../store'
 import { type OpenDestination, type OpenHttpLinkOrigin } from '../lib/open-destination'
-import { CURRENT_FORK_DESTINATIONS, currentForkRequest, currentForkSourceMatches, currentForkUnavailableReason,
+import { CURRENT_FORK_DESTINATIONS, currentForkRequest, currentForkSourceMatches, currentForkUnavailableReason, supportsCurrentFork,
   retainedCoreForkOperation, retainedCurrentForkOperation, reviewCurrentFork, type CurrentForkReview, type CurrentForkSession } from '../lib/agent-current-fork'
 import { deriveTriggerProps } from './DerivePanel'
 import { DerivedActionOrigin, DerivedActionPage, isolateDerivedBackground, originalDerivedRegionTrigger, restoreDerivedFocus } from './DerivedActionPage'
@@ -40,7 +40,7 @@ const retainedRetiredQuestion = (report: AgentMuxSpaceMutationReport | null | un
   report?.outcome === 'retired' && !sideQuestionSettled(report) ? '侧问会话已关闭，首条问题的接纳仍未确认。原问题已保留。' : null
 type Controls = { reason: string | null; readOnly: boolean; unsettled: boolean; state: ForkState; derived?: CurrentForkReview['derived'] | undefined; begin(): void; inspect(): void }
 
-export type CurrentForkMenuAction = { control: ReactNode; reason: string | null }
+export type CurrentForkMenuAction = { control: ReactNode; reason: string | null; unsupported?: boolean }
 export type ConversationSideQuestionControls = {
   available: boolean
   draftOwner?: SideQuestionDraftOwner | undefined
@@ -224,7 +224,9 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
     if (!session) return null
     const reason = currentForkUnavailableReason(session, origin, readOnly, sessionSource)
     const presented = sharedOperation?.report ? { ...state, report: sharedOperation.report } : state
-    return { reason, control: <AgentCurrentForkControls reason={reason} readOnly={readOnly}
+    // The official row also owns inspection of a previously submitted request.
+    const unsupported = !readOnly && !supportsCurrentFork(session) && Boolean(derived || !state.operationId && !state.notice)
+    return { reason, unsupported, control: <AgentCurrentForkControls reason={reason} readOnly={readOnly}
       unsettled={Boolean(state.busy || state.operationId && !state.review && !creationSettled(presented.report))}
       state={derived ? emptyState() : presented} derived={derived} begin={() => {
       if (reason) return

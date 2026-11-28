@@ -18,6 +18,7 @@ const Customize = semanticIconComponent('object.settings')
 const Edit = semanticIconComponent('action.edit')
 const History = semanticIconComponent('object.history')
 const Information = semanticIconComponent('status.info')
+const Next = semanticIconComponent('navigation.submenu')
 const Restart = semanticIconComponent('action.restart-session')
 const Stop = semanticIconComponent('action.stop')
 const Close = semanticIconComponent('action.close')
@@ -114,6 +115,7 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
     return <>
       <DeriveInstruction data-derive-preview-focus="" ref={reading} tabIndex={-1}
         aria-label="Full instruction" role="region">{action.instruction}</DeriveInstruction>
+      {action.skipDerivePage ? <p>Starts with {action.executorId} when all choices are ready. Otherwise, Derive opens for review.</p> : null}
       {reason ? <p role="status">{reason}</p> : null}
       {!sourceChanged ? <>
         {edits.has(action.id) ? <p>Edited for this run</p> : null}
@@ -124,23 +126,41 @@ function AgentMenuDerive({ deriveControl, canControl, onTakeOver, onLearn, onDer
     </>
   }
 
+  // Built-in and custom forks share the original Provider's explanation.
+  const unavailable: string[] = []
+  let forkReason: string | null = null
+  function forkControl(label: string, fork: CurrentForkMenuAction | null | undefined) {
+    if (!fork?.unsupported || !fork.reason) return fork?.control
+    unavailable.push(label)
+    forkReason = fork.reason
+    return null
+  }
   const entries = catalogue.flatMap<DerivePanelEntry>(item => {
     if (item.kind === 'custom') {
       if (!canControl || !supportsAgentDerivedActionSources(item.action, 1)) return []
       const edited = edits.get(item.action.id)
       const action = edited === undefined ? item.action : { ...item.action, instruction: edited }
       const fork = action.base === 'fork' ? forkAction?.(action) : null
-      const control = action.base === 'fork' ? fork?.control : onDerived
+      const control = action.base === 'fork' ? forkControl(action.label, fork) : onDerived
         ? <Menu.Item className="tab-context-menu__item" {...deriveTriggerProps} data-derived-action={action.id} onSelect={() => reviewedControl ? onDerived(action, reviewedControl) : onDerived(action)}>
-          <DeriveActionLabel icon="action.derived-action">{action.label}…</DeriveActionLabel>
+          <DeriveActionLabel icon="action.derived-action">{action.label}{action.skipDerivePage ? '' : '…'}</DeriveActionLabel>
+          {action.skipDerivePage ? <small className="derive-panel__shortcut">Run if ready</small> : null}
         </Menu.Item> : null
       return control ? [{ id: action.id, label: action.label, control, preview: () => previewAction(action, fork?.reason) }] : []
     }
     const onSelect = item.id === 'take-over' ? onTakeOver : onLearn
-    const control = item.id === 'fork' ? controls?.control : canControl && onSelect
+    const control = item.id === 'fork' ? forkControl(item.label, controls) : canControl && onSelect
       ? <Menu.Item className="tab-context-menu__item" {...deriveTriggerProps} onSelect={onSelect}><DeriveActionLabel icon={DERIVE_OFFICIAL_ICONS[item.id]}>{item.label}</DeriveActionLabel></Menu.Item> : null
     return control ? [{ ...item, control, preview: () => describe((item.id === 'fork' ? controls?.reason : null) ?? item.description) }] : []
   })
+  if (unavailable.length) {
+    const label = `Unavailable actions (${unavailable.length})`
+    entries.push({ id: ':availability', label, previewOnly: true, control:
+      <Menu.Item className="tab-context-menu__item tab-context-menu__item--quiet" {...deriveTriggerProps} data-derive-availability="">
+        <DeriveActionLabel icon="status.info">{label}</DeriveActionLabel>
+        <span className="tab-context-menu__chevron"><Next size={12} /></span>
+      </Menu.Item>, preview: () => describe(`${unavailable.join('\n')}\n\n${forkReason}`) })
+  }
   if (!entries.length) return null
 
   return <Menu.Group aria-label="Derived actions" className="agent-menu-derive">

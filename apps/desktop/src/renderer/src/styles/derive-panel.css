@@ -7,6 +7,14 @@
   min-inline-size: 0;
 }
 
+.derive-panel__shortcut {
+  margin-inline-start: auto;
+  flex: none;
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  color: var(--text-2);
+}
+
 .derive-panel[data-derive-sample] .derive-panel__columns {
   display: grid;
   grid-template-columns: minmax(10rem, .9fr) minmax(0, 1.1fr);
