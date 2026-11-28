@@ -1,8 +1,9 @@
-import { appendFile } from 'node:fs/promises'
+import { appendFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
+import { consumeConversationWindowPage } from '../src/conversation.js'
 import { projectConversationQuestions } from '../src/conversation-questions.js'
 import { readCodexSavedSessionHistoryRecord } from '../src/providers/codex-history-reader.js'
 import { readSessionHistoryTextResource } from '../src/session-history-content.js'
@@ -10,8 +11,37 @@ import { savedQuestionFixture as fixture, savedQuestionEvent as event, savedQues
   savedQuestionReply as reply, savedQuestionSource as source, savedQuestionTurn as turn, savedQuestionId as questionId,
   savedQuestionPrompt as prompt, savedQuestionAnswer as answer, savedQuestionAt as questionAt, savedQuestionJsonl as jsonl } from './helpers/codex-saved-question.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { settledConversationOpening } from './helpers/settled-conversation-opening.js'
 const close: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of close.splice(0).reverse()) await dispose(); vi.restoreAllMocks() })
+
+it('reads a saved async notice as its original Markdown across page, exact record, changes and conversation', async () => {
+  const saved = event()
+  const { questions: _questions, ...notice } = saved.payload.item
+  const body = 'The original work is available.\n\n```text\nRead the same record\n```\n'
+  const original = { ...saved, payload: { ...saved.payload, item: { ...notice, content: [{ type: 'Text', text: body }] } } }
+  const f = await fixture([], { unifiedCapturedRead: true }); close.push(f.close)
+  const session = f.session.agentSessionId, id = f.recordId(0)
+  const checkpoint = await f.client.sessionHistoryCheckpoint(session)
+  await appendFile(f.transcriptPath, jsonl([original]))
+  const expected = { id, kind: 'assistant-message', turnId: turn, startedAt: questionAt, messagePhase: 'final',
+    contentParts: [{ kind: 'text', text: body, contentEligibility: 'public' }] }
+
+  const page = await f.client.sessionHistoryPage(session)
+  expect(page.items).toEqual([expected])
+  expect(await readCodexSavedSessionHistoryRecord({ ...f.context, recordId: id, turnId: turn })).toEqual(expected)
+  expect((await f.client.readSessionHistoryChanges(session, { checkpoint })).items).toEqual([expected])
+
+  const ref = { hostId: 'local', agentSessionId: session }
+  const frame = await settledConversationOpening(input => f.client.readAgentConversation(input), ref)
+  const view = consumeConversationWindowPage(frame)
+  expect(view.kind).toBe('complete')
+  if (view.kind !== 'complete') throw Error('Expected a complete conversation window')
+  expect(view.snapshot.units.flatMap(unit => unit.records.map(record => ({ role: unit.event.role, item: record.original.item }))))
+    .toEqual([{ role: 'message', item: expected }])
+  await f.client.releaseConversationView({ ...ref, view: frame.window.view! })
+  expect(await readFile(f.transcriptPath)).toEqual(Buffer.concat([f.nativeBefore, Buffer.from(jsonl([original]))]))
+})
 
 it.each([['options', ['Keep the original work', 'Review the direction']], ['text only', null]] as const)('saved canonical %s question reaches the public page with original record, source, turn and answer identity', async (_name, options) => {
   const f = await fixture([tool(), event(options && [...options]), result(), reply()]); close.push(f.close)
