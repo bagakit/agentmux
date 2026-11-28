@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ipcMain } from 'electron'
-import { exerciseTieredReading } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
+import { exerciseProcessGap, exerciseTieredReading, tierGapScene } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/tiered-reading.mjs'
 import { beginAnchorSample } from '../../../../desktop/scripts/fixtures/conversation-progressive-reading/anchor-sample.mjs'
 import { connectAgentMuxRpc, AgentMuxError } from '@agentmux/core'
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -108,7 +108,8 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     assert.equal(result.draftStorage.confirmed, true, 'The original storage owner acknowledged already-requested saves')
     assert.deepEqual(result.draftStorage.drafts.map(([, text]) => text), [draft])
     if (tiered) {
-      result.tiered = await exerciseTieredReading({ read, ready: until, shot: capture, scene,
+      const exercise = scene === tierGapScene ? exerciseProcessGap : exerciseTieredReading
+      result.tiered = await exercise({ read, ready: until, shot: capture, scene,
         click: tap, feed: '.mobile-conversation__reading', reads: 'mobileReading.facts().conversationReads' })
       assert.equal(await read('document.querySelector(".mobile-conversation [contenteditable=true]").textContent'), draft)
       assert.equal(await read(`(() => {

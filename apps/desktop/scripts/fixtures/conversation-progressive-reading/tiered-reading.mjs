@@ -1,18 +1,48 @@
-import { tierOriginal, tierScenes, tierTool } from './scene.mjs'
+import { tierGapOriginal, tierGapRecord, tierGapScene, tierOriginal, tierScenes, tierTool } from './scene.mjs'
 
-export { tierScenes }
+export { tierScenes, tierGapScene }
 
 /** Sample result shape and serialized weight without retaining full tool output in proof artifacts. */
 export function tierReadingReceipt(input, page, started) {
   const responseMs = performance.now() - started
   const wire = JSON.stringify(page)
   return {
-    mode: input.processDetails, cursor: input.cursor, anchor: input.anchor?.record.source.recordId,
+    mode: input.processDetails, cursor: input.cursor, anchor: page.window.anchor?.record.source.recordId,
     responseMs, windowId: page.window.id, groupPage: page.window.group, older: page.window.navigation.older,
     bytes: new TextEncoder().encode(wire).byteLength,
     groups: page.items.flatMap(entry => entry.kind === 'group' ? [entry.group] : []),
     hasTool: wire.includes(tierTool), hasOriginal: wire.includes(tierOriginal),
+    ...(input.processDetails === 'outline' ? {
+      gap: page.coverage.flatMap(source => source.gaps).find(gap => gap.record?.source.recordId === tierGapRecord),
+      hasGapBody: wire.includes(tierGapOriginal),
+    } : {})
   }
+}
+
+export async function exerciseProcessGap({ read, ready, click, shot, scene, feed, reads }) {
+  const check = (value, description) => { if (!value) throw Error(description) }
+  const query = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
+  const coverage = feed + ' [data-conversation-coverage]'
+  const gapRow = coverage + ' [data-conversation-gap="AGENT_SESSION_HISTORY_BUDGET"]'
+  const original = gapRow + ' button[aria-haspopup="dialog"]'
+  const answer = query(feed + ' [data-native-record-id=' + JSON.stringify(scene + '-answer') + ']')
+  await ready(answer + '?.textContent.includes("原结论先显示")', 'The independent answer is readable')
+  await read('window.originalTierAnswer = ' + answer)
+  const parent = await ready(`(${reads}).find(event => event.tier?.gap)?.tier`, 'The private SQLite source issues the exact gap')
+  check(parent.gap.continuation && !parent.hasGapBody, 'The outline keeps the gap capability without loading the payload')
+  await click(coverage + ' > summary')
+  check(!(await read(`${query(coverage)}.textContent.includes(${JSON.stringify(parent.gap.continuation)})`)), 'The opaque cursor is for the reader')
+  await shot('current')
+  await click(original)
+  const dialog = query('.conversation-detail-popover[aria-label="原文"]')
+  const child = await ready(`(${reads}).find(event => event.tier?.cursor === ${JSON.stringify(parent.gap.continuation)})?.tier`, 'The exact original cursor reaches the public Reader')
+  check(child.windowId !== parent.windowId && child.anchor === tierGapRecord, 'The selected original opens a distinct versioned window')
+  await ready(`${dialog}?.textContent.includes(${JSON.stringify(tierGapOriginal)})`, 'The original payload is readable in the popover')
+  await shot('tier-original')
+  await click('.conversation-detail-popover[aria-label="原文"] button[aria-label="关闭原文"]')
+  await ready(`!${dialog}`, 'Closing the popover returns to the original read')
+  check(await read(`window.originalTierAnswer === ${answer} && document.activeElement === ${query(original)}`), 'Closing preserves the answer node and returns focus')
+  return { parent, child }
 }
 
 export async function exerciseTieredReading({ read, ready, click, shot, scene, feed, reads }) {

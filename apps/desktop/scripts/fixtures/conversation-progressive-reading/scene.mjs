@@ -5,6 +5,9 @@ export const draft = '保留这份尚未发送的阅读反馈。'
 export const integrityCode = 'integrity deferred original'
 export const sceneNames = ['dense', 'longbody', 'surfaces', 'integrity']
 export const tierScenes = ['tier-small', 'tier-large']
+export const tierGapScene = 'tier-gap'
+export const tierGapRecord = 'captured-process-without-summary'
+export const tierGapOriginal = '这是所选版本的完整过程原文。'
 export const tierOriginal = 'tier-original-payload'
 export const tierTool = 'tier_read_tool'
 const record = (id, turn, payload) => ({ timestamp: fixtureIso(turn * 1000), type: 'response_item',
@@ -16,7 +19,7 @@ const longText = turn => `## 阅读结论 ${turn}\n\n` + Array.from({ length: 64
 
 /** Controlled Provider-format input, not output attributed to a vendor model. */
 export function sceneRows(scene) {
-  if (tierScenes.includes(scene)) {
+  if (tierScenes.includes(scene) || scene === tierGapScene) {
     const large = scene === 'tier-large', turn = 1
     const rows = [message(scene + '-question', turn, 'user', '看执行过程时，保留已确认的原文。')]
     for (let step = 0; step < (large ? 80 : 12); step++) {

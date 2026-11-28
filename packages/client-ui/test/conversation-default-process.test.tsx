@@ -3,10 +3,10 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { writeFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { consumeConversationWindowPage, type ConversationVersionedAnchor, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
+import { consumeConversationWindowPage, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '@agentmux/core/conversation'
 import { nativeHistoryFixture, jsonl } from '../../core/test/fixtures/native-history-session'
 import { projectConversationReading, projectConversationWindow } from '../src/lib/conversation-records'
-import { readConversationProcessDetail } from '../src/lib/read-conversation-process-detail'
+import { readConversationProcessDetail, type ConversationProcessDetailTarget } from '../src/lib/read-conversation-process-detail'
 import { ConversationView } from '../src/components/ConversationView'
 import { recordedToolEdit } from '../../core/test/fixtures/recorded-tool-edits'
 import { NativeProcessObservation } from '../src/components/NativeProcessObservation'
@@ -55,7 +55,7 @@ async function fixture(identity: string) {
       pending = accepted.pending; cursor = page.nextCursor!
     }
   }
-  const readDetail = vi.fn((anchor: ConversationVersionedAnchor, signal: AbortSignal) => readConversationProcessDetail(f.client, anchor, signal))
+  const readDetail = vi.fn((anchor: ConversationProcessDetailTarget, signal: AbortSignal) => readConversationProcessDetail(f.client, anchor, signal))
   return { ...f, ref, nativeSessionId, read, readDetail,
     append: async () => { records.push(tool('appended-tool', 'inspect-appended', 6)); await writeFile(f.path, jsonl(records)) },
     appendGroup: async () => {

@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { AgentMuxFileAgentSessionStore, AgentMuxControlServer, connectAgentMuxRpc, defaultAgentMuxRuntimeDirectory,
@@ -17,8 +18,8 @@ import { RuntimeController } from '../../../src/main/runtime-controller'
 import { registerConversationReadIpc } from '../../../src/main/conversation-read-ipc'
 import { localRuntimeConnector } from '../../../test/helpers/local-runtime-connector'
 import type { AppConfig } from '../../../src/shared/contracts'
-import { sceneRows, appendRow, draft } from './scene.mjs'
-import { exerciseTieredReading } from './tiered-reading.mjs'
+import { sceneRows, appendRow, draft, tierGapScene, tierGapRecord, tierGapOriginal } from './scene.mjs'
+import { exerciseTieredReading, exerciseProcessGap } from './tiered-reading.mjs'
 import { beginAnchorSample } from './anchor-sample.mjs'
 import { surfaceRows, surfaceCaptured, exerciseSurfaces } from './surfaces.mjs'
 import { exerciseIsolation } from './isolation.mjs'
@@ -39,7 +40,8 @@ const config: AppConfig = { version: 9, hosts: [{ id: 'local', label: 'Private r
   workspaces: [{ id: 'reading-workspace', hostId: 'local', name: 'Conversation reading', kind: 'folder', path: path.join(privateRoot, 'workspace') }],
   appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
 let core: AgentMuxClient, win: BrowserWindow, server: AgentMuxControlServer, hosted: AgentMuxHostedRuntimeService, conversationIpc: ReturnType<typeof registerConversationReadIpc>
-const store = new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json'))
+const storePath = path.join(privateRoot, 'agent-sessions.json')
+const store = new AgentMuxFileAgentSessionStore(storePath)
 const spatial = new AgentMuxSpatialStateStore(path.join(privateRoot, 'spatial-state.json'))
 const unsubscribeSpatial = spatial.subscribe(state => { if (win && !win.isDestroyed()) win.webContents.send('reading-proof:spatial', state) })
 const runtime = new RuntimeController(store, async (host, owner) => { core = await localRuntimeConnector(host, owner); return core })
@@ -140,6 +142,14 @@ ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
         }, 'original native startup writer receipt')
         await append(seeded)
         if (scene === 'surfaces') await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item: surfaceCaptured(session.id) })
+        if (scene === tierGapScene) {
+          await store.applyTimelineMutation({ type: 'append', agentSessionId: session.id, item: { id: tierGapRecord, agentSessionId: session.id,
+            kind: 'tool_call', source: 'native-hook', title: '过程原文', status: 'complete',
+            toolOutput: tierGapOriginal + '\n' + ('x'.repeat(8192) + '\n').repeat(528), createdAt: 500, updatedAt: 500 } })
+          const db = new DatabaseSync(storePath)
+          try { assert.equal(db.prepare('DELETE FROM captured_process_headers WHERE session_id=? AND record_id=?').run(session.id, tierGapRecord).changes, 1) }
+          finally { db.close() }
+        }
         // Seeded completed turns are input preparation, not live work during scrolling.
         // Keep every original observation; wait for its exact durable final projection.
         if (lastTurn) {
@@ -458,7 +468,8 @@ app.whenReady().then(async () => {
       return
     }
     if (proofMode === 'tiered-reading') {
-      result.tiered = await exerciseTieredReading({ read, ready, shot, scene, click: selector => click('document.querySelector(' + JSON.stringify(selector) + ')'),
+      const exercise = scene === tierGapScene ? exerciseProcessGap : exerciseTieredReading
+      result.tiered = await exercise({ read, ready, shot, scene, click: selector => click('document.querySelector(' + JSON.stringify(selector) + ')'),
         feed: '.activity-feed', reads: 'readingProof.reads' })
     } else if (proofMode === 'direction-input') result.directionInput = await exerciseDirectionalInput({ read, ready, shot, scene, phase,
       native: (method: string, parameters: Record<string, unknown>) => win.webContents.debugger.sendCommand(method, parameters) })

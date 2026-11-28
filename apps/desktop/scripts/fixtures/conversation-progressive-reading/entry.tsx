@@ -16,7 +16,7 @@ import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workben
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { draft, surfacePending, sceneRows, appendRow } from './scene.mjs'
-import { tierScenes, tierReadingReceipt } from './tiered-reading.mjs'
+import { tierScenes, tierGapScene, tierReadingReceipt } from './tiered-reading.mjs'
 import { acceptedEarlierWindow, earlierRequestWindow } from './earlier-frame.mjs'
 import { observeReadingTasks, POST_EARLIER_OBSERVATION_MS } from './task-observation.mjs'
 import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox-messages'
@@ -149,7 +149,7 @@ for (const method of ['readAgentConversation', 'readConversationChanges'] as con
       mark('read-end', { method, input, window: result.window })
       if (released?.pending === pending) released.returned = { id: result.window.id, revision: result.window.revision }
       reads.push({ method, started, ended: performance.now(), input, window: result.window, records: result.items?.length,
-        ...(tierScenes.includes(setup.scene) ? { tier: tierReadingReceipt(input, result, started) } : {}) })
+        ...(tierScenes.includes(setup.scene) || setup.scene === tierGapScene ? { tier: tierReadingReceipt(input, result, started) } : {}) })
       return result
     } finally { pendingCalls.delete(pending) }
   }) as any

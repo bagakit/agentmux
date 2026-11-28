@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process'
 import { runProbeProcess, listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
 import { candidateResolve, candidateAlias, candidateModule } from './candidate-package-resolve.mjs'
-import { sceneNames, tierScenes } from './fixtures/conversation-progressive-reading/scene.mjs'
+import { sceneNames, tierGapScene, tierScenes } from './fixtures/conversation-progressive-reading/scene.mjs'
 import { immediateFirstMount, compareReadingCosts } from './fixtures/conversation-progressive-reading/cost-comparison.mjs'
 
 const root = path.resolve(import.meta.dirname, '../../..'), fixture = path.join(import.meta.dirname, 'fixtures/conversation-progressive-reading')
@@ -29,9 +29,9 @@ assert.ok(Number.isInteger(anchorAttempts) && anchorAttempts >= 0 && anchorAttem
 const preparation = args.includes('--prepare') || compileOnly || anchorAttempts > 0
 const sceneOption = args.find(value => value.startsWith('--scene='))?.slice('--scene='.length)
 const mobileFixture = args.find(value => value.startsWith('--mobile-fixture='))?.slice('--mobile-fixture='.length) ?? path.join(root, 'apps/mobile/scripts/fixtures/conversation-progressive-reading')
-const scenes = tiered ? tierScenes : terminalNeighbor ? ['dense'] : sceneOption ? [sceneOption] : costPairs || continuity || directionInput ? ['dense', 'longbody'] : sceneNames
-assert.ok(scenes.length && scenes.every(scene => (tiered ? tierScenes : sceneNames).includes(scene)), 'Select a known nonempty scene')
-if (tiered) assert.ok(!sceneOption && !anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern && !continuity && !directionInput, 'Tiered reading compares the two original inputs')
+const scenes = sceneOption ? [sceneOption] : tiered ? tierScenes : terminalNeighbor ? ['dense'] : costPairs || continuity || directionInput ? ['dense', 'longbody'] : sceneNames
+assert.ok(scenes.length && scenes.every(scene => (tiered ? [...tierScenes, tierGapScene] : sceneNames).includes(scene)), 'Select a known nonempty scene')
+if (tiered) assert.ok(!anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern && !continuity && !directionInput, 'Tiered reading runs the original inputs or one declared tiered scene')
 if (anchorAttempts) assert.deepEqual(scenes, ['dense'], 'Anchor attempts exercise only the dense counterexample')
 if (readingPattern) assert.ok(!anchorAttempts && !costPairs && !terminalNeighbor && scenes.length === 1, 'Pattern trials exercise one scene in both original hosts')
 if (continuity) assert.ok(!compileOnly && !anchorAttempts && !costPairs && !terminalNeighbor && !readingPattern &&
@@ -236,7 +236,8 @@ try {
       else assert.ok(actual.delayedPageSelection && actual.reads?.length, 'An anchor attempt must reach the original earlier-page commit')
       const seed = receipt.phases.find(item => item.scene === scene && item.phase === 'seed').actual
       if (phase === 'restore') { assert.notEqual(actual.pid, seed.pid); assert.deepEqual(actual.runs, seed.runs, 'Exact original Run/PID survives the separate App process'); assert.deepEqual(actual.unrelatedRuns, seed.unrelatedRuns) }
-      const images = tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
+      const images = scene === tierGapScene ? ['current', 'tier-original', 'mobile-current', 'mobile-tier-original']
+        : tiered ? ['current', 'tier-heads', 'tier-original', 'mobile-current', 'mobile-tier-heads', 'mobile-tier-original'] : directionInput ? ['current', 'original-readable', 'narrow', ...(phase === 'seed' ? ['keyboard-earlier', 'touch-earlier', ...(scene === 'dense' ? ['bounded-return'] : [])] : [])]
         : terminalNeighbor ? ['current', 'terminal-neighbor'] : readingPattern ? ['current', 'ordinary-append'] : continuity ? [] : scene === 'surfaces' ? ['current', 'system', 'collaboration', 'captured-diff', 'captured-original', 'compact-mailbox', 'compact-mailbox-narrow', 'pending-terminal', 'narrow']
         : scene === 'integrity' ? ['current', 'find-loaded', 'find-code', 'ruler-captured', 'ruler-reopened', 'find-captured', 'narrow']
           : ['current', 'earlier', 'selected', 'narrow']
@@ -254,7 +255,7 @@ try {
     await client.dispose(); client = undefined
   }
   assert.ok(receipt.phases.every(item => item.actual.passed), 'One or more original anchor attempts failed; all completed attempts are retained')
-  if (tiered) {
+  if (tiered && !sceneOption) {
     for (const phase of ['seed', 'restore']) {
       const [small, large] = tierScenes.map(scene => receipt.phases.find(item => item.scene === scene && item.phase === phase).actual)
       for (const lane of ['desktop', 'mobile']) {
