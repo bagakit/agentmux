@@ -62,12 +62,14 @@ export function ConversationReceiptGallery() {
   const platform = useMemo(() => ({ ...host, conversationShowSendReceipts: showReceipts, conversationConfirmedSendReceipt: confirmedReceipt }), [host, showReceipts, confirmedReceipt])
   const revision = phases.findIndex(option => option.value === phase) + 1
   const messageId = '8JKwAHjUvq5R'
-  const historyPage: AgentSessionHistoryPage | undefined = phase === 'merged' ? { agentSessionId: sessionId, sourceHostId: hostId,
+  const mergedImage = phase === 'merged'
+  const historyPage: AgentSessionHistoryPage | undefined = mergedImage || phase === 'file-references' ? { agentSessionId: sessionId, sourceHostId: hostId,
     source: nativeSource, nextCursor: null, items: [
       { id: acceptedRecord.source.recordId, kind: 'user-message', startedAt: timestamp + revision, contentParts: [
-        { kind: 'text', text: renderHumanMessage(messageId, imageBody.replace(imageToken, '[Image 1]')) },
-        { kind: 'resource', resourceType: 'image', reference: previewImage }],
-        conversation: { adoptedInput: { key: inputKey }, nativeInput: { source: nativeSource, semanticItemId: acceptedRecord.source.recordId, textMessage: true, messageId, images: [image] } } },
+        { kind: 'text', text: renderHumanMessage(messageId, imageBody.replace(imageToken, mergedImage ? '[Image 1]' : '[Image 1: "avatar-preview.png"]')) },
+        ...(mergedImage ? [{ kind: 'resource' as const, resourceType: 'image' as const, reference: previewImage }] : [])],
+        conversation: { adoptedInput: { key: inputKey }, nativeInput: { source: nativeSource, semanticItemId: acceptedRecord.source.recordId, textMessage: true, messageId,
+          ...(mergedImage ? { images: [image] } : {}) } } },
       { id: 'gallery-native-original', kind: 'activity', startedAt: timestamp + revision, contentParts: [], conversation: { sameEvent: acceptedRecord } },
     ] } : undefined
   const item: AgentTimelineItem = { id: submissionId, agentSessionId: sessionId, kind: 'user_message', source: 'user', status: 'complete',
@@ -77,7 +79,7 @@ export function ConversationReceiptGallery() {
     inputSubmission: phase === 'file-references' ? { status: 'admitted', observation: 'closed', imageDelivery: 'file-references' }
       : phase === 'missing-image' ? { status: 'waiting', observation: 'owned', unavailableImage: 1 }
       : { status: phase === 'merged' ? 'admitted' : phase, observation: phase === 'waiting' ? 'owned' : 'closed' },
-    ...(historyPage ? { conversation: { sameEvent: acceptedRecord } } : {}) }
+    ...(mergedImage ? { conversation: { sameEvent: acceptedRecord } } : {}) }
   const reading = projectConversationReading({ agentSessionId: sessionId, executionHostId: hostId,
     historyPage,
     coverage: [{ source: { kind: 'captured' }, origin: 'beginning', earlier: 'complete', current: 'complete-through-cut', readExtent: { through: 'gallery-only' }, gaps: [] }],
