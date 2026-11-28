@@ -1,6 +1,7 @@
 import { parseDesktopClientObservationForInstall as parseDesktopClientObservation } from '../src/shared/client-observation.ts'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import { chmod, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -53,6 +54,71 @@ async function runtimeArtifact(core, runtimeEnvironment, root = join(core, 'vend
 
 async function artifact(app, runtimeEnvironment) {
   return runtimeArtifact(join(app, coreRelative), runtimeEnvironment)
+}
+
+async function coldRepairSource(candidate, appPath, homeDirectory, runtimeEnvironment, state) {
+  const ownerDirectory = dirname(candidate.socketPath)
+  const names = await readdir(ownerDirectory)
+  const owners = new Map()
+  let alreadyCurrent = false
+  for (const name of names) {
+    if (!/^owner-[a-f0-9]{64}\.json$/u.test(name)) continue
+    const file = join(ownerDirectory, name)
+    const stat = await lstat(file).catch(() => null)
+    if (!stat?.isFile() || stat.uid !== process.getuid() || stat.size > 8192) continue
+    const receipt = await readFile(file, 'utf8').then(JSON.parse).catch(() => null)
+    if (receipt?.schema !== 'agentmux.ctxmux-owner.v1' || receipt.runtimeId !== state.runtimeId ||
+      receipt.socketPath !== candidate.socketPath || receipt.stateDirectory !== state.directory ||
+      typeof receipt.daemonPath !== 'string' || !receipt.daemonPath.startsWith('/') ||
+      !/^[a-f0-9]{64}$/u.test(receipt.manifestSha256) || typeof receipt.daemonInstanceId !== 'string' ||
+      ctxmuxOwnerReceiptPath(candidate.socketPath, receipt, receipt.manifestSha256) !== file) continue
+    if (receipt.manifestSha256 === candidate.manifestSha256) alreadyCurrent = true
+    else owners.set(receipt.manifestSha256, receipt)
+  }
+  if (alreadyCurrent) return { state: 'current' }
+  if (owners.size !== 1) return { state: 'unavailable', detail: owners.size
+    ? 'Several original Runtime artifacts are recorded. Select a reviewed conversion to identify the source.'
+    : 'The original Runtime artifact receipt is missing. Select a reviewed conversion for this state.' }
+  const [receipt] = owners.values()
+  const signedArtifact = async root => {
+    const manifest = await readFile(join(root, 'manifest.json')).catch(() => null)
+    if (!manifest || hash(manifest) !== receipt.manifestSha256) return null
+    const old = await runtimeArtifact(join(appPath, coreRelative), runtimeEnvironment, root)
+    fail(old.daemonSha256 === receipt.daemonSha256 && old.manifest.source.commit === receipt.sourceCommit &&
+      old.manifest.source.tree === receipt.sourceTree, 'The saved Runtime artifact does not match its original owner receipt.')
+    return old
+  }
+  const recorded = await signedArtifact(dirname(dirname(receipt.daemonPath)))
+  if (recorded) return { state: 'available', old: recorded }
+  // These names are produced by the installer when retaining an original App.
+  // Only open a Native artifact whose manifest matches the original receipt.
+  const trash = join(homeDirectory, '.Trash')
+  const priorApps = await readdir(trash).catch(error => {
+    if (['ENOENT', 'EACCES', 'EPERM'].includes(error.code)) return []
+    throw error
+  })
+  for (const name of priorApps) {
+    if (!/^AgentMux-.+-[1-9][0-9]*\.app$/u.test(name)) continue
+    const root = join(trash, name, coreRelative, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
+    const old = await signedArtifact(root)
+    if (old) return { state: 'available', old }
+  }
+  return { state: 'unavailable', detail: 'The exact original Runtime artifact could not be read. Select a reviewed conversion with the retained artifact.' }
+}
+
+/** Observe the installed candidate and the exact stopped source; do not start a daemon here. */
+export async function inspectColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment) {
+  const candidate = await artifact(appPath, runtimeEnvironment)
+  if (await probeSocketLiveness(candidate.socketPath) !== 'dead') return null
+  const { readColdRuntimeState } = await import('./package-cold-runtime-conversion.mjs')
+  let source
+  try { source = await readColdRuntimeState(candidate.stateDirectory) }
+  catch (error) {
+    if (error.code === 'ENOENT') return null
+    return { state: 'unavailable', detail: 'The original Native database schema or its cold lock could not be confirmed.' }
+  }
+  const { old, ...selection } = await coldRepairSource(candidate, appPath, homeDirectory, runtimeEnvironment, source)
+  return selection.state === 'current' ? null : { ...selection, sourceSchema: source.schema, source, old, candidate }
 }
 
 
@@ -267,6 +333,100 @@ async function extractSdk(artifact, directory) {
   // healthy extractions on a loaded machine; the caller's own stage window still applies.
   await exec('/usr/bin/tar', ['-xzf', artifact.archivePath, '-C', directory], { maxBuffer: 1024 * 1024 })
   return join(directory, 'package/dist/index.js')
+}
+
+async function inspectColdStore(selected, directory, temporary, label, runtimeId) {
+  const sdkPath = await extractSdk(selected, join(temporary, label))
+  const { CtxmuxClient } = await import(pathToFileURL(sdkPath).href)
+  const socket = join(temporary, label + '.sock')
+  const daemon = spawn(selected.daemonPath, ['--socket', socket, '--state-dir', directory, '--readiness-fd', '3'],
+    { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
+  // This is an explicitly created verifier for a private copy. Native input
+  // and shutdown for the original Runtime never use this method.
+  const exited = once(daemon, 'exit')
+  try {
+    await Promise.race([
+      once(daemon.stdio[3], 'data', { signal: AbortSignal.timeout(30_000) }),
+      exited.then(() => { throw new Error('The private Native verifier exited before readiness.') })
+    ])
+    const read = (stage, target, operation) => inspectRead(stage, socket, target, operation)
+    const endpoint = new CtxmuxClient({ socketPath: socket })
+    const runtime = await read('private cold Runtime', {}, () => endpoint.runtimeInfo())
+    fail(runtime.runtimeId === runtimeId && runtime.runtimeIdPersistence === 'state_dir' &&
+      runtime.protocolGeneration === selected.manifest.product.protocol,
+    'The private cold verifier did not open the expected persistent Runtime.')
+    const client = new CtxmuxClient({ socketPath: socket, expectedRuntimeIdentity: runtime })
+    const runs = new Map()
+    let cursor = null
+    do {
+      const page = await read('cold Run inventory', { cursor }, () => client.listPage(cursor, 128))
+      for (const summary of page.runs) {
+        const run = await read('cold Run status', { runId: summary.id }, () => client.status(summary.id))
+        fail(run.id === summary.id && !runs.has(run.id) && ['exited', 'interrupted'].includes(run.state.type) &&
+          run.latest_output_bytes === run.durable_output_bytes, 'The original Runtime has an active or unsettled Run.')
+        runs.set(run.id, { id: run.id, state: run.state.type, first: run.first_available_byte,
+          published: run.latest_output_bytes, committed: run.durable_output_bytes })
+      }
+      fail(page.nextCursor === null || page.nextCursor !== cursor, 'The private Native inventory cursor did not advance.')
+      cursor = page.nextCursor
+    } while (cursor !== null)
+    return [...runs.values()].sort((left, right) => left.id.localeCompare(right.id))
+  } finally {
+    if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill('SIGINT')
+    const [code, signal] = await exited
+    fail(code === 0 && signal === null, 'The private Native verifier did not close cleanly.')
+  }
+}
+
+/** Create the ordinary reviewed conversion from its exact Native owners. */
+export async function prepareColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment, operationId) {
+  fail(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/u.test(operationId), 'An original Runtime repair operation ID is required.')
+  const qualification = await inspectColdRuntimeRepair(appPath, homeDirectory, runtimeEnvironment)
+  fail(qualification?.state === 'available', qualification?.detail ?? 'The original Runtime is no longer eligible for cold repair.')
+  const { source, old, candidate } = qualification
+  const { copyColdRuntimeState, sealColdRuntimeDirectory } = await import('./package-cold-runtime-conversion.mjs')
+  const parent = dirname(source.directory)
+  const reviewDirectory = join(parent, 'repair-' + operationId)
+  const converted = join(parent, 'converted-' + operationId)
+  const temporary = await mkdtemp('/private/tmp/amx-repair-')
+  let destinationCreated = false, reviewCreated = false, prepared = false
+  try {
+    const copy = join(temporary, 'original')
+    const sourceSeal = await copyColdRuntimeState(source.directory, copy)
+    const runs = await inspectColdStore(old, copy, temporary, 'old', source.runtimeId)
+    fail(await probeSocketLiveness(candidate.socketPath) === 'dead' &&
+      await sealColdRuntimeDirectory(source.directory) === sourceSeal,
+    'The original Runtime changed while reviewing its cold copy.')
+    // The Native converter itself opens the source under its exclusive state
+    // lock and checks the entire retained store before publishing the copy.
+    const { stdout } = await exec(candidate.daemonPath, ['convert-state', source.directory, converted])
+    destinationCreated = true
+    const conversion = JSON.parse(stdout)
+    fail(conversion.source_schema === source.schema && Number.isSafeInteger(conversion.destination_schema) &&
+      conversion.destination_schema !== source.schema && conversion.runtime_id === source.runtimeId &&
+      conversion.runs === runs.length, 'The Native conversion did not report the original state and Runs.')
+    const recovered = await inspectColdStore(candidate, converted, temporary, 'new', source.runtimeId)
+    fail(JSON.stringify(recovered) === JSON.stringify(runs), 'The converted Runtime could not recover the original Run identities and output positions.')
+    const targetSeal = await sealColdRuntimeDirectory(converted)
+    fail(await sealColdRuntimeDirectory(source.directory) === sourceSeal, 'The original Runtime changed during cold conversion.')
+    await mkdir(reviewDirectory, { mode: 0o700 })
+    reviewCreated = true
+    const reviewFile = join(reviewDirectory, 'review.json')
+    const text = JSON.stringify({ outgoingArtifact: old.root, coldConversion: {
+      schema: 'agentmux.cold-runtime-conversion.v1',
+      source: { runtimeId: source.runtimeId, manifestSha256: old.manifestSha256, stateSha256: sourceSeal },
+      target: { runtimeId: source.runtimeId, manifestSha256: candidate.manifestSha256, stateSha256: targetSeal, stateDirectory: converted },
+      conversion, runs
+    } })
+    await writeFile(reviewFile, text, { flag: 'wx', mode: 0o600, flush: true })
+    prepared = true
+    return { reviewFile, digest: hash(text), sourceSchema: source.schema,
+      targetSchema: conversion.destination_schema, runtimeId: source.runtimeId, originalRuns: runs.length }
+  } finally {
+    await rm(temporary, { recursive: true })
+    if (!prepared && destinationCreated) await rm(converted, { recursive: true })
+    if (!prepared && reviewCreated) await rm(reviewDirectory, { recursive: true })
+  }
 }
 
 // Match the public SDK's disposable foreground-observation wait. This is a

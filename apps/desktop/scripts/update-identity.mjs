@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
-import { inspectRuntimeApplicationPayload, hashRuntimePayload } from './runtime-application-payload.mjs'
 import { inspectElectronApplication, hashElectronArtifact } from './electron-application.mjs'
 import { applicationBranding } from './macos-application-brand.mjs'
 
@@ -28,6 +27,7 @@ export async function hashRuntimeArtifact(root, runtimeRelative) {
 }
 
 export async function payloadUpdateIdentity(root) {
+  const { inspectRuntimeApplicationPayload, hashRuntimePayload } = await import('./runtime-application-payload.mjs')
   const payload = await inspectRuntimeApplicationPayload(root), electron = await inspectElectronApplication(root)
   const compatibility = {
     runtime: await hashRuntimePayload(payload),

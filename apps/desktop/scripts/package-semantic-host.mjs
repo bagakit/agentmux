@@ -12,7 +12,8 @@ const fail = (condition, message) => { if (!condition) throw new Error(message) 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const core = app => join(app, 'Contents/Resources/app/node_modules/@agentmux/core/dist/public-rpc-client.js')
 const runtimePaths = client => import(new URL('./runtime-paths.js', pathToFileURL(client)))
-const macosService = () => import('../../host/dist/macos-service.js')
+const macosService = () => typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined'
+  ? import('../../host/dist/macos-service.js') : import('@agentmux/host/macos-service')
 const scope = app => ({ executable: join(app, 'Contents/MacOS/AgentMux'), helperRoot: join(app, 'Contents/Frameworks') + '/' })
 
 async function packageSource(app) {

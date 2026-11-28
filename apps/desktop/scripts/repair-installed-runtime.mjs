@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readFile, realpath } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, realpath, rm, rmdir, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { canonicalInstallPath } from './package-identity.mjs'
+import { setTimeout as delay } from 'node:timers/promises'
+import { canonicalInstallPath, knownApplicationPaths } from './package-identity.mjs'
+import { installApplication } from './package-macos.mjs'
 
 const receiptSchema = 'agentmux.cold-runtime-repair.v1'
 
@@ -68,17 +71,97 @@ export async function inspectInstalledRuntimeRepair(reviewFile, operationId) {
   }
 }
 
-/** Same-App cold repair through the original installer and reviewed state exchange. */
-export async function repairInstalledRuntime(reviewFile, operationId, { homeDirectory = homedir(), install } = {}) {
-  const { reviewPath, operations, directory } = await operationPath(reviewFile, operationId)
-  const text = await readFile(reviewPath, 'utf8')
+export async function readInstalledRuntimeReview(reviewFile) {
+  const path = await realpath(resolve(reviewFile))
+  const text = await readFile(path, 'utf8')
   const { outgoingArtifact, coldConversion } = JSON.parse(text)
   assert(typeof outgoingArtifact === 'string' && outgoingArtifact.length > 0 &&
     coldConversion?.schema === 'agentmux.cold-runtime-conversion.v1',
     'Choose an original cold Runtime conversion review with its outgoing artifact.')
+  return { path, text, digest: createHash('sha256').update(text).digest('hex'),
+    outgoingArtifact: resolve(dirname(path), outgoingArtifact),
+    conversion: { ...coldConversion, target: { ...coldConversion.target,
+      stateDirectory: resolve(dirname(path), coldConversion.target.stateDirectory) } } }
+}
+
+function confirmInstallationPath(path, homeDirectory = homedir()) {
+  assert(knownApplicationPaths({ homeDirectory }).some(candidate => candidate.path === path),
+    'Select the currently installed AgentMux application.')
+}
+
+// The desktop worker inherits the approved running App's namespace. Reopen
+// with that namespace, without inheriting its Node mode or unrelated secrets.
+function desktopRuntimeEnvironment() {
+  return Object.fromEntries(['HOME', 'AGENTMUX_RUNTIME_DIRECTORY', 'AGENTMUX_STATE_DIRECTORY',
+    'AGENTMUX_AGENT_SESSION_STORE', 'AGENTMUX_MESSAGE_QUEUE_PATH', 'AGENTMUX_SPATIAL_STATE_STORE', 'AGENTMUX_DESKTOP_USER_DATA']
+    .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]))
+}
+
+async function inspectRepairEligibility(installationPath) {
+  confirmInstallationPath(installationPath)
+  const { inspectColdRuntimeRepair } = await import('./package-runtime-upgrade.mjs')
+  const result = await inspectColdRuntimeRepair(installationPath, homedir(), desktopRuntimeEnvironment())
+  return result ? { state: result.state, sourceSchema: result.sourceSchema, detail: result.detail } : null
+}
+
+async function prepareRepairReview(operationId, installationPath) {
+  confirmInstallationPath(installationPath)
+  const { prepareColdRuntimeRepair } = await import('./package-runtime-upgrade.mjs')
+  return prepareColdRuntimeRepair(installationPath, homedir(), desktopRuntimeEnvironment(), operationId)
+}
+
+async function discardPreparedReview(operationId, reviewFile, expectedDigest) {
+  const { directory } = await operationPath(reviewFile, operationId)
+  const { path, digest, conversion } = await readInstalledRuntimeReview(reviewFile)
+  const parent = dirname(dirname(path)), review = dirname(path)
+  const staged = join(parent, 'converted-' + operationId)
+  assert(path === join(parent, 'repair-' + operationId, 'review.json') && digest === expectedDigest &&
+    staged === conversion.target.stateDirectory, 'The cancelled review no longer identifies its private conversion.')
+  await confirmPrivateDirectory(review)
+  await confirmPrivateDirectory(staged)
+  const operation = await lstat(directory).catch(error => { if (error.code !== 'ENOENT') throw error })
+  assert(!operation, 'Inspect the original Runtime repair before discarding its conversion.')
+  const { sealColdRuntimeDirectory } = await import('./package-cold-runtime-conversion.mjs')
+  assert(await sealColdRuntimeDirectory(staged) === conversion.target.stateSha256,
+    'The cancelled conversion differs from the prepared copy and has been retained.')
+  await rm(staged, { recursive: true })
+  await unlink(path)
+  await rmdir(review)
+}
+
+async function reviewInstalledRuntimeRepair(reviewFile, installationPath) {
+  confirmInstallationPath(installationPath)
+  const { digest, outgoingArtifact, conversion } = await readInstalledRuntimeReview(reviewFile)
+  const { prepareRuntimeUpgrade, closeRuntimeUpgrade } = await import('./package-runtime-upgrade.mjs')
+  const plan = await prepareRuntimeUpgrade(installationPath, installationPath, {
+    runtimeEnvironment: desktopRuntimeEnvironment(),
+    reviewedOutgoingArtifact: outgoingArtifact, coldConversion: conversion
+  })
+  await closeRuntimeUpgrade(plan)
+  return { digest, sourceSchema: conversion.conversion.source_schema, targetSchema: conversion.conversion.destination_schema,
+    runtimeId: conversion.conversion.runtime_id, originalRuns: conversion.conversion.runs }
+}
+
+/** Same-App cold repair through the original installer and reviewed state exchange. */
+export async function repairInstalledRuntime(reviewFile, operationId, {
+  homeDirectory = homedir(), installationPath = canonicalInstallPath(homeDirectory), expectedReviewDigest,
+  runtimeEnvironment, install = installApplication
+} = {}) {
+  confirmInstallationPath(installationPath, homeDirectory)
+  const { reviewPath, operations, directory } = await operationPath(reviewFile, operationId)
+  let review, reviewFailure
+  try { review = await readInstalledRuntimeReview(reviewPath) }
+  catch (error) {
+    if (!expectedReviewDigest) throw error
+    reviewFailure = error
+  }
+  if (expectedReviewDigest && review?.digest !== expectedReviewDigest) {
+    reviewFailure ??= new Error('The reviewed Runtime request changed after confirmation.')
+  }
   const original = {
-    schema: receiptSchema, operationId, reviewPath, reviewDigest: createHash('sha256').update(text).digest('hex'),
-    sourceManifest: coldConversion.source?.manifestSha256, candidateManifest: coldConversion.target?.manifestSha256
+    schema: receiptSchema, operationId, reviewPath, reviewDigest: expectedReviewDigest ?? review.digest,
+    ...(!reviewFailure ? { sourceManifest: review.conversion.source?.manifestSha256,
+      candidateManifest: review.conversion.target?.manifestSha256 } : {})
   }
   await mkdir(operations, { recursive: true, mode: 0o700 })
   await confirmPrivateDirectory(operations)
@@ -91,15 +174,19 @@ export async function repairInstalledRuntime(reviewFile, operationId, { homeDire
   await syncDirectory(operations)
   await publish(join(directory, 'original.json'), original)
 
-  let transaction, failure
-  try {
-    const apply = install ?? (await import('./package-macos.mjs')).installApplication
-    transaction = await apply(canonicalInstallPath(homeDirectory), {
-      homeDirectory, intent: 'full', coldRuntime: false, reviewedRuntime: { path: reviewPath, text }
-    })
-  } catch (error) {
-    failure = error instanceof Error ? error : new Error(String(error))
-    transaction = error?.transaction
+  let transaction, failure = reviewFailure
+  if (reviewFailure) {
+    transaction = { native: { status: 'unchanged' }, ui: { status: 'not-started' } }
+  } else {
+    try {
+      transaction = await install(installationPath, {
+        homeDirectory, installationPath, intent: 'full', coldRuntime: false,
+        reviewedRuntime: { path: reviewPath, text: review.text }, runtimeEnvironment
+      })
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error(String(error))
+      transaction = error?.transaction
+    }
   }
   const result = {
     operationId, reviewDigest: original.reviewDigest, status: 'settled',
@@ -118,12 +205,40 @@ export async function repairInstalledRuntime(reviewFile, operationId, { homeDire
   return receipt
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const script = fileURLToPath(import.meta.url)
+
+// The installer observes GUI descendants during quit. Launch through a short
+// intermediary so the maintenance worker outlives that exact GUI scope.
+async function launchWorker(operationId, reviewFile, installationPath, digest) {
+  const worker = spawn(process.execPath, [script, 'apply-detached', operationId, reviewFile, installationPath, digest, String(process.pid)],
+    { detached: true, stdio: 'ignore', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+  await new Promise((accept, reject) => { worker.once('spawn', accept); worker.once('error', reject) })
+  worker.unref()
+  return { operationId }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === script) {
   try {
     const [action, operationId, reviewFile, ...rest] = process.argv.slice(2)
-    assert(reviewFile && rest.length === 0 && (action === 'apply' || action === 'inspect'),
-      'Usage: repair-installed-runtime.mjs apply|inspect OPERATION_ID REVIEW_FILE')
-    const result = await (action === 'apply' ? repairInstalledRuntime : inspectInstalledRuntimeRepair)(reviewFile, operationId)
+    assert(reviewFile, 'Usage: repair-installed-runtime.mjs apply|inspect OPERATION_ID REVIEW_FILE')
+    let result
+    if (action === 'eligibility' && rest.length === 0) result = await inspectRepairEligibility(reviewFile)
+    else if (action === 'prepare' && rest.length === 0) result = await prepareRepairReview(operationId, reviewFile)
+    else if (action === 'discard' && rest.length === 1) {
+      await discardPreparedReview(operationId, reviewFile, rest[0])
+      result = { operationId }
+    } else if (action === 'review' && rest.length === 1) result = await reviewInstalledRuntimeRepair(reviewFile, rest[0])
+    else if (action === 'launch' && rest.length === 2) result = await launchWorker(operationId, reviewFile, rest[0], rest[1])
+    else if (action === 'apply-detached' && rest.length === 3) {
+      const [installationPath, expectedReviewDigest, parent] = rest
+      while (process.ppid === Number(parent)) await delay(20)
+      result = await repairInstalledRuntime(reviewFile, operationId,
+        { installationPath, expectedReviewDigest, runtimeEnvironment: desktopRuntimeEnvironment() })
+    } else {
+      assert(rest.length === 0 && (action === 'apply' || action === 'inspect'),
+        'Usage: repair-installed-runtime.mjs apply|inspect OPERATION_ID REVIEW_FILE')
+      result = await (action === 'apply' ? repairInstalledRuntime : inspectInstalledRuntimeRepair)(reviewFile, operationId)
+    }
     process.stdout.write(JSON.stringify({ ok: true, result }) + '\n')
   } catch (error) {
     process.stdout.write(JSON.stringify({ ok: false, error: error.message, receipt: error.receipt }) + '\n')

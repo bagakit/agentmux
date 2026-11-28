@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { prepareElectronApplication } from './electron-application.mjs'
 import { copyMobile } from './copy-mobile.mjs'
 import { writeRendererRelease } from './build-renderer-release.mjs'
+import { buildRuntimeRepair } from './build-runtime-repair.mjs'
 
 async function run(command, args, cwd) {
   await new Promise((accept, reject) => {
@@ -19,6 +20,7 @@ export async function buildDesktop(root) {
   await prepareElectronApplication(root)
   await run('pnpm', ['--filter', '@agentmux/mobile', 'build'], desktop)
   await run('electron-vite', ['build'], desktop)
+  if (process.platform === 'darwin') await buildRuntimeRepair(root)
   await copyMobile(root)
   await writeRendererRelease(root)
 }

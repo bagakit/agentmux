@@ -1,5 +1,4 @@
 import { publishPackageArtifact } from '../../../scripts/package-artifact-publisher.mjs'
-import { copyRuntimePayload, inspectRuntimeApplicationPayload } from './runtime-application-payload.mjs'
 import { privatePackageSmokeEnvironment, preservePackageSmokeFailure } from './package-smoke-context.mjs'
 import { updateRoute } from '../src/shared/update-policy.ts'
 import { hashRuntimeArtifact } from './update-identity.mjs'
@@ -32,8 +31,6 @@ import {
   canonicalInstallPath,
   readPackageIdentity
 } from './package-identity.mjs'
-import { preflightMacosSigning, signAndVerifyMacosApplication } from './macos-signing.mjs'
-import { verifyNativeDesktopCopy, verifyNativeDesktopSigning } from './native-desktop-package.mjs'
 
 import { PRODUCT_NAME, BUNDLE_ID, MAP_LOCATION_USAGE, applicationBranding } from './macos-application-brand.mjs'
 import { inspectElectronApplication } from './electron-application.mjs'
@@ -45,13 +42,14 @@ const desktopRoot = resolve(import.meta.dirname, '..')
 const GUI_STARTUP_HANG_GUARD_MS = 300_000
 const GUI_PROGRESS_INTERVAL_MS = 5_000
 const repositoryRoot = resolve(desktopRoot, '../..')
-const manifest = JSON.parse(await readFile(join(desktopRoot, 'package.json'), 'utf8'))
+const manifest = typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined'
+  ? JSON.parse(await readFile(join(desktopRoot, 'package.json'), 'utf8')) : null
 const coreRoot = join(repositoryRoot, 'packages', 'core')
 const releaseRoot = join(desktopRoot, 'release', 'mac')
 const outputApp = join(releaseRoot, `${PRODUCT_NAME}.app`)
 const outputDmg = join(
   releaseRoot,
-  `${PRODUCT_NAME}-${manifest.version}-${process.platform}-${process.arch}.dmg`
+  `${PRODUCT_NAME}-${manifest?.version}-${process.platform}-${process.arch}.dmg`
 )
 const installRequested = process.argv.includes('--install')
 const appOnly = process.argv.includes('--app-only')
@@ -214,6 +212,7 @@ export async function brandApplication(appPath) {
 
 export async function copyRuntimeApplication(appPath, source) {
   const appResources = join(appPath, 'Contents', 'Resources', 'app')
+  const { copyRuntimePayload, inspectRuntimeApplicationPayload } = await import('./runtime-application-payload.mjs')
   await copyRuntimePayload(await inspectRuntimeApplicationPayload(repositoryRoot), appResources, source)
   const coreRuntime = join(appResources, 'node_modules', '@agentmux', 'core')
   await run(process.execPath, [join(coreRuntime, 'bin', 'install-ctxmux.mjs')])
@@ -461,7 +460,7 @@ async function cleanupProcessScope(scope, findProcessIds) {
 }
 
 async function cleanupSmokeHost(service) {
-  const { macosHostServiceRegistration, inspectMacosHostService, stopMacosHostService } = await import('../../host/dist/macos-service.js')
+  const { macosHostServiceRegistration, inspectMacosHostService, stopMacosHostService } = await import('@agentmux/host/macos-service')
   const { probeSocketLiveness } = await import('@agentmux/core')
   const registration = await macosHostServiceRegistration(service)
   let owner
@@ -477,7 +476,7 @@ async function cleanupSmokeHost(service) {
 
 async function verifyLaunchServices(appPath, verificationRoot) {
   const { createPrivateRuntimeScope } = await import('./package-runtime-upgrade.mjs')
-  const { macosHostService, macosHostServiceRegistration } = await import('../../host/dist/macos-service.js')
+  const { macosHostService, macosHostServiceRegistration } = await import('@agentmux/host/macos-service')
   const { defaultAgentMuxControlSocketPath } = await import('@agentmux/core')
   const canonicalAppPath = await realpath(appPath)
   const readyFile = join(verificationRoot, 'desktop-ready.json')
@@ -708,10 +707,11 @@ async function quitInstalledApplication(appPath, originalOwners = [], semanticHo
  * 所以这里在 rename 之后重新拉起。这里返回的是启动瞬间的观察，不是随后出现的 helper 的完整名单；
  * 激活后的归属由实际 loaded Main、OS 出生事实和父子关系确认，并独立排除原 owner 仍存活的情况。
  */
-async function relaunchInstalledApplication(appPath) {
+async function relaunchInstalledApplication(appPath, environment = {}) {
   // LaunchServices supplies the login session's environment. The installing
   // shell may belong to an Agent or a staging volume that is about to unmount.
-  await run('/usr/bin/open', ['-a', appPath], { capture: false, timeoutMs: 60_000, env: {} })
+  const runtimeVariables = Object.entries(environment).flatMap(([name, value]) => ['--env', `${name}=${value}`])
+  await run('/usr/bin/open', [...runtimeVariables, '-a', appPath], { capture: false, timeoutMs: 60_000, env: {} })
   const deadline = Date.now() + 60_000
   let pids = []
   while (Date.now() < deadline) {
@@ -918,14 +918,15 @@ async function signedSourceIdentity(appPath) {
 }
 
 export async function installApplication(appPath, { intent = installIntent, homeDirectory = homedir(),
-  quit = quitInstalledApplication, launch = relaunchInstalledApplication, preparedApplicationPath = null,
-  coldRuntime = coldRuntimeRequested, reviewedRuntime } = {}) {
+  quit = quitInstalledApplication, launch: launchApp = relaunchInstalledApplication, preparedApplicationPath = null,
+  coldRuntime = coldRuntimeRequested, reviewedRuntime, installationPath = canonicalInstallPath(homeDirectory), runtimeEnvironment } = {}) {
   const { closeRuntimeUpgrade, finishRuntimeUpgrade, inspectInstalledRuntimeImage, installedRuntimeEnvironment, prepareRuntimeUpgrade,
     prepareUiRuntime, confirmUiRuntime, confirmColdRuntimeConversion } = await import('./package-runtime-upgrade.mjs')
   const { prepareSemanticHostReload, stopSemanticHostForInstall, confirmSemanticHostReload } = await import('./package-semantic-host.mjs')
   assert(intent === 'full' || intent === 'ui-only', 'Unknown installation intent.')
   assert(!coldRuntime || intent === 'full', '--cold-runtime requires a full installation.')
-  const currentPath = canonicalInstallPath(homeDirectory)
+  const currentPath = installationPath
+  const launch = path => runtimeEnvironment ? launchApp(path, runtimeEnvironment) : launchApp(path)
   let runtimeReviewPath
   let reviewedOutgoingArtifact
   let coldConversion
@@ -971,19 +972,20 @@ export async function installApplication(appPath, { intent = installIntent, home
   assert(!coldConversion || runtimeChanged || reviewedOutgoingArtifact,
     'The reviewed cold conversion needs the original Runtime artifact when the installed App already contains the candidate.')
 
-  const destination = canonicalInstallPath(homeDirectory)
+  const destination = currentPath
   const previouslyInstalled = await pathExists(destination)
   const outgoingApp = previouslyInstalled ? currentPath : null
   let checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || coldConversion !== undefined || !previouslyInstalled)
   let originalRuntimeEnvironment
   async function runtimeOptions() {
     const options = { coldOnly: coldRuntime, coldConversion }
-    if (launch !== relaunchInstalledApplication) return options
-    const runtimeEnvironment = await installedRuntimeEnvironment()
-    assert(!originalRuntimeEnvironment || isDeepStrictEqual(originalRuntimeEnvironment, runtimeEnvironment),
+    if (runtimeEnvironment) return { ...options, runtimeEnvironment }
+    if (launchApp !== relaunchInstalledApplication) return options
+    const loginEnvironment = await installedRuntimeEnvironment()
+    assert(!originalRuntimeEnvironment || isDeepStrictEqual(originalRuntimeEnvironment, loginEnvironment),
       'The login Runtime namespace changed during installation. The original application was kept.')
-    originalRuntimeEnvironment = runtimeEnvironment
-    return { ...options, runtimeEnvironment }
+    originalRuntimeEnvironment = loginEnvironment
+    return { ...options, runtimeEnvironment: loginEnvironment }
   }
   const applicationsRoot = dirname(destination)
   const trashRoot = join(homeDirectory, '.Trash')
@@ -1292,6 +1294,8 @@ export function reportInstallTransaction(result) {
 }
 
 async function main({ selectAfterBuild, install = installRequested, onlyApp = appOnly } = {}) {
+  const [{ preflightMacosSigning, signAndVerifyMacosApplication }, { verifyNativeDesktopCopy, verifyNativeDesktopSigning }] =
+    await Promise.all([import('./macos-signing.mjs'), import('./native-desktop-package.mjs')])
   assert(!process.argv.includes('--ui-only') || install, '--ui-only requires --install.')
   const qualifySigning = () => {
     assert(process.platform === 'darwin', 'macOS packaging must run on macOS.')
@@ -1434,7 +1438,7 @@ async function main({ selectAfterBuild, install = installRequested, onlyApp = ap
 
 export { main as packageMacos }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined' && process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { await main() } catch (error) {
     if (error.transaction) reportInstallTransaction(error.transaction)
     throw error

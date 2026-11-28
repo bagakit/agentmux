@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { probeSocketLiveness } from '../../../packages/core/src/socket-liveness.ts'
 
-const requireNative = createRequire(new URL('../../../packages/core/package.json', import.meta.url))
+const requireNative = createRequire(typeof AGENTMUX_PACKAGED_INSTALLER === 'undefined'
+  ? new URL('../../../packages/core/package.json', import.meta.url) : import.meta.resolve('@agentmux/core'))
 const STATE_LOCK = 'state.lock'
 const RENAME_SWAP = 0x00000002 // macOS <sys/stdio.h>
 const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
@@ -71,6 +74,54 @@ export async function sealColdRuntimeDirectory(directory) {
     const result = await seal(path)
     await confirmLease(path, owner)
     return result
+  } finally { await owner.file.close() }
+}
+
+/** Read the Native database's versioned metadata without letting SQLite create
+ *  shared-memory files or checkpoint the original database. */
+export async function readColdRuntimeState(directory) {
+  const source = await realpath(directory)
+  const owner = await lease(source)
+  let temporary
+  try {
+    temporary = await mkdtemp(join(tmpdir(), 'amxdb-'))
+    const database = 'state.sqlite3'
+    for (const name of [database, database + '-wal']) {
+      const input = join(source, name)
+      const entry = await lstat(input).catch(error => {
+        if (error.code === 'ENOENT' && name !== database) return null
+        throw error
+      })
+      if (!entry) continue
+      assert(entry.isFile() && BigInt(entry.uid) === owner.root.uid, 'The original Runtime database files are unavailable.')
+      await copyFile(input, join(temporary, name), constants.COPYFILE_FICLONE)
+    }
+    const db = new DatabaseSync(join(temporary, database), { readOnly: true })
+    try {
+      const { user_version: schema } = db.prepare('PRAGMA user_version').get()
+      const metadata = db.prepare('SELECT schema_version, runtime_id FROM runtime_meta WHERE singleton = 1').get()
+      assert(Number.isSafeInteger(schema) && schema > 0 && metadata?.schema_version === schema &&
+        typeof metadata.runtime_id === 'string' && metadata.runtime_id, 'The original Native state identity is unavailable.')
+      await confirmLease(source, owner)
+      return { directory: source, schema, runtimeId: metadata.runtime_id }
+    } finally { db.close() }
+  } finally {
+    await owner.file.close()
+    if (temporary) await rm(temporary, { recursive: true })
+  }
+}
+
+/** Seal the exact source and create a private copy for the old daemon's recovery checks. */
+export async function copyColdRuntimeState(directory, copy) {
+  const source = await realpath(directory)
+  const owner = await lease(source)
+  try {
+    const digest = await seal(source)
+    await mkdir(copy, { mode: 0o700 })
+    await cp(source, copy, { recursive: true, mode: constants.COPYFILE_FICLONE })
+    assert(await seal(copy) === digest, 'The private Runtime source copy does not match the original seal.')
+    await confirmLease(source, owner)
+    return digest
   } finally { await owner.file.close() }
 }
 
