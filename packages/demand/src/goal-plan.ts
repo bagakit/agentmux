@@ -522,6 +522,12 @@ export function parseGoalPlanState(value: unknown, plan: GoalPlan, delegations: 
   return { revision: plan.revision, done, total, next, nodes }
 }
 
+/** Prepared attempts occupy the worker until the original report arrives. */
+export function goalWorkflowBusySessions(projection: GoalPlanProjection): Set<string> {
+  return new Set(projection.nodes.flatMap(({ delegation, state }) =>
+    delegation && !delegation.report && (state === 'working' || state === 'unknown') ? [delegation.workerAgentSessionId] : []))
+}
+
 /** Whether a node may receive a new delegation now, and why not. */
 export function goalPlanDelegationIssue(projection: GoalPlanNodeProjection | undefined, nodeId: string, worker: GoalPlanExecutor): string | null {
   if (!projection) return `Plan node ${nodeId} is not in the current plan.`

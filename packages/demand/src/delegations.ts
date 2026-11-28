@@ -302,9 +302,12 @@ export function sameDemandDelegationIntent(left: DemandDelegationIntent, right: 
   return delegationWorkerHostId(left) === delegationWorkerHostId(right) && intentKeys.filter(key => key !== 'workerHostId')
     .every(key => JSON.stringify(left[key as keyof DemandDelegationIntent]) === JSON.stringify(right[key as keyof DemandDelegationIntent]))
 }
+export function originalDelegationIntent(data: DemandDelegation | Record<string, unknown>): DemandDelegationIntent {
+  return parseDemandDelegationIntent(Object.fromEntries(intentKeys.filter(key => data[key as keyof DemandDelegation] !== undefined).map(key => [key, data[key as keyof DemandDelegation]])))
+}
 export function parseDemandDelegation(value: unknown): DemandDelegation {
   const data = record(value, 'delegation', [...intentKeys, 'preparedAt', 'capturedCriteria', 'linkedAt', 'runtimeIdentity', 'report', 'collection', 'attention', 'predecessors', 'claimOperationId', 'dispatchProof', 'closeoutObservations'], [...optionalIntentKeys, 'linkedAt', 'runtimeIdentity', 'report', 'collection', 'attention', 'predecessors', 'claimOperationId', 'dispatchProof', 'closeoutObservations'])
-  const intent = parseDemandDelegationIntent(Object.fromEntries(intentKeys.filter(key => data[key] !== undefined).map(key => [key, data[key]])))
+  const intent = originalDelegationIntent(data)
   if (!Array.isArray(data.capturedCriteria)) throw new Error('delegation.capturedCriteria must be an array')
   const capturedCriteria = data.capturedCriteria.map(value => {
     const item = record(value, 'capturedCriterion', ['id', 'text'])

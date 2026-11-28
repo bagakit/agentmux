@@ -43,7 +43,7 @@ import {
 } from './demand-types.js'
 import { DemandStoreError } from './errors.js'
 import { GoalActiveIndex, type GoalActivePlan } from './goal-active-index.js'
-import { assertGoalPlanKeepsRecordedNodes, currentGoalWorkflowDelivery, goalPlanChangedNodes, goalPlanDelegationIssue, goalTicketTask, matchesGoalPlanReviewInput, parseGoalPlan, parseGoalPlanReviewInput, parseGoalPlanRevisionInput, projectGoalPlan, validateGoalPlanNodes,
+import { assertGoalPlanKeepsRecordedNodes, currentGoalWorkflowDelivery, goalPlanChangedNodes, goalPlanDelegationIssue, goalWorkflowBusySessions, goalTicketTask, matchesGoalPlanReviewInput, parseGoalPlan, parseGoalPlanReviewInput, parseGoalPlanRevisionInput, projectGoalPlan, validateGoalPlanNodes,
   type GoalPlanAssignmentChange, type GoalPlanRevisionRecord, type GoalPlanOwner, type GoalPlanReviewer, type GoalPlanReviewInput, type GoalPlanRevisionInput, type GoalPlanProposalReceipt } from './goal-plan.js'
 import { assertIssuedGoalTicket, freezeGoalTicketDependencies, issueGoalTickets } from './goal-ticket-issuance.js'
 import type { GoalTicketProof, GoalTicketSigner } from './goal-ticket-proof.js'
@@ -989,7 +989,7 @@ export class DemandStore {
 
   /** The host admits the caller and original Session/Run identities before preparing. */
   async prepareDelegation(id: string, input: DemandDelegationIntent, actorSessionId: string, participants?: { ownerRuntimeId: string; workerRuntimeId: string },
-    workflowBudget?: { maxConcurrent: number; maxAttempts: number }): Promise<DemandReceipt> {
+    workflowBudget?: { maxConcurrent: number; maxAttempts: number; expectedRevision?: number }): Promise<DemandReceipt> {
     const intent = parseDemandDelegationIntent(input)
     const signing = intent.planNodeId ? await this.readTicketSigner() : undefined
     return this.mutate('delegation.prepare', snapshot => {
@@ -1020,6 +1020,12 @@ export class DemandStore {
           if (!workflowBudget) this.rejectDelegation('The original Goal workflow budget is unavailable for this new attempt. Inspect the Goal continuation before dispatch.')
           if (alignment.confirmedAt === null || demand.status === 'blocked' || demand.status === 'done' || demand.status === 'cancelled')
             this.rejectDelegation('This Goal no longer qualifies for a new automatic Ticket dispatch. Read its current status and confirmed scope.')
+          if (workflowBudget.expectedRevision !== undefined) {
+            if (projection.revision !== workflowBudget.expectedRevision)
+              this.rejectDelegation('The plan changed during placement. Read the current Ticket and assignment.')
+            if (goalWorkflowBusySessions(projection).has(intent.workerAgentSessionId))
+              this.rejectDelegation('This worker already has an in-flight Ticket. Continue independent work and read the original report.')
+          }
           const { maxConcurrent, maxAttempts } = workflowBudget
           const attempts = maxAttempts > 0 ? (demand.delegations ?? []).filter(attempt => attempt.workflowLoopId === intent.workflowLoopId).length : 0
           if (maxAttempts > 0 && attempts >= maxAttempts)
