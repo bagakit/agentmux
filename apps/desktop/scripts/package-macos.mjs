@@ -84,17 +84,17 @@ async function reportPackageStage(stage, action) {
 
 async function reportGuiQualification(stage, action) {
   const started = performance.now()
-  let check = 'app-inspect', difference, lastFailure, queryStarted, lastQueryMs
+  let check = 'app-inspect', changedWorkbenchFields, lastFailure, queryStarted, lastQueryMs
   const report = status => writeProgress(stage, status, started, {
     check: status === 'failed' ? lastFailure?.check ?? check : check,
     lastQueryMs, queryElapsedMs: queryStarted === undefined ? undefined : Math.round(performance.now() - queryStarted),
-    lastFailedCheck: lastFailure?.check, changedWorkbenchFields: lastFailure?.difference?.()
+    lastFailedCheck: lastFailure?.check, changedWorkbenchFields: lastFailure?.changedWorkbenchFields
   })
   const progress = {
-    checking(name, describeDifference) { check = name; difference = describeDifference },
+    checking(name, fields) { check = name; changedWorkbenchFields = fields },
     failedCheck() {
       // Do not copy exception text or workbench data into progress output.
-      lastFailure = { check: check === 'app-inspect' ? 'app-inspect-unavailable' : check, difference }
+      lastFailure = { check: check === 'app-inspect' ? 'app-inspect-unavailable' : check, changedWorkbenchFields }
     },
     async inspect(observe) {
       progress.checking('app-inspect')
@@ -821,6 +821,7 @@ function observeSourceProjectionAdditions(tabs, receipts = []) {
 async function qualifyUi(appPath, before, { outgoing = false, progress }) {
   const { observeUiClient, requireOutgoingWorkbenchStorage } = await import('./package-runtime-upgrade.mjs')
   const observation = await progress.inspect(() => observeUiClient(appPath))
+  let changedWorkbenchFields
   try {
     progress.checking('main-package-identity')
     assert(observation.main.package, 'The loaded Main package identity is unknown; no UI commit can be confirmed.')
@@ -844,10 +845,10 @@ async function qualifyUi(appPath, before, { outgoing = false, progress }) {
       const expected = workbenchIdentity(before.workbench, { expectedAfterRestart: true, includeSurvey, includeSurveyPageReferences })
       const appended = separateAppendedTabs(actual, expected)
       const restoredOriginal = appended?.original ?? actual
-      let changedFields
-      progress.checking('workbench-continuity', () => changedFields ??= Object.keys(expected).filter(key => !isDeepStrictEqual(restoredOriginal[key], expected[key])))
-      assert(isDeepStrictEqual(restoredOriginal, expected),
-        'The original workbench, Region descriptors or focus have not been restored.')
+      changedWorkbenchFields = Object.keys(expected).filter(key => !isDeepStrictEqual(restoredOriginal[key], expected[key]))
+      progress.checking('workbench-continuity', changedWorkbenchFields)
+      assert(changedWorkbenchFields.length === 0,
+        'Workbench continuity is unconfirmed. The observed workbench differs from the outgoing preflight.')
       progress.checking('original-run-binding')
       const restoredTabs = new Map(observation.workbench.tabs.map(tab => [tab.id, tab]))
       for (const tab of before.workbench.tabs) for (const region of tab.regions) {
@@ -867,7 +868,8 @@ async function qualifyUi(appPath, before, { outgoing = false, progress }) {
     }
     return { observation, workbenchContinuity }
   } catch (error) {
-    error.uiContinuity = { before: structuredClone(before), after: structuredClone(observation) }
+    // Each RPC yields a fresh observation. Reuse this sample on qualification retries.
+    error.uiContinuity = { before, after: observation, ...(changedWorkbenchFields?.length ? { changedWorkbenchFields } : {}) }
     throw error
   }
 }
@@ -893,11 +895,11 @@ async function awaitUiActivation(appPath, before, runtimePlan = null) {
   const { confirmUiRuntime, assertUiRuntimeObservation, confirmUiTerminalRebindings } = await import('./package-runtime-upgrade.mjs')
   const deadline = Date.now() + GUI_STARTUP_HANG_GUARD_MS
   return reportGuiQualification('installed-gui', async progress => {
-    let lastError, lastObservation = null
+    let lastError, continuity = { before, after: null }
     do {
       try {
         const { observation: observed, workbenchContinuity } = await qualifyUi(appPath, before, { progress })
-        lastObservation = observed
+        continuity = { before, after: observed }
         progress.checking('runtime-continuity')
         const confirmation = runtimePlan ? await confirmUiRuntime(runtimePlan) : null
         if (confirmation) assertUiRuntimeObservation(observed, confirmation, before)
@@ -908,13 +910,13 @@ async function awaitUiActivation(appPath, before, runtimePlan = null) {
       catch (error) {
         lastError = error
         progress.failedCheck()
-        if (error.uiContinuity?.after) lastObservation = error.uiContinuity.after
+        if (error.uiContinuity?.after) continuity = error.uiContinuity
       }
       progress.checking('retry-delay')
       await new Promise(resolve => setTimeout(resolve, 100))
     } while (Date.now() < deadline)
     // Preserve the last successful read even if a later RPC observation fails.
-    throw Object.assign(lastError, { uiContinuity: { before: structuredClone(before), after: structuredClone(lastObservation) } })
+    throw Object.assign(lastError, { uiContinuity: continuity })
   })
 }
 
@@ -1290,7 +1292,7 @@ export async function installApplication(appPath, { intent = installIntent, home
       if (unconfirmed.length > 0) return { intent, ui: {
         status: 'unknown', path: destination, observation: observed, terminalRebindings,
         reason: `The candidate GUI is active. ${unconfirmed.join(' ')}`,
-        continuity: { before: structuredClone(before), after: structuredClone(observed) },
+        continuity: { before, after: observed },
         ...(workbenchContinuity ? { workbenchContinuity } : {}) }, native }
       return { intent, ui: { status: 'committed', main: observed.main, path: destination, observation: observed,
         terminalRebindings, ...(workbenchContinuity ? { workbenchContinuity } : {}) }, native }
@@ -1301,7 +1303,16 @@ export async function installApplication(appPath, { intent = installIntent, home
         error.transaction.ui.quitRequest = error.applicationQuitRequest
       }
       if (error.ownershipDiagnostic) error.transaction.ui.ownership = error.ownershipDiagnostic
-      if (error.uiContinuity) error.transaction.ui.continuity = error.uiContinuity
+      if (error.uiContinuity) {
+        const { changedWorkbenchFields, ...continuity } = error.uiContinuity
+        error.transaction.ui.continuity = continuity
+        if (changedWorkbenchFields) error.transaction.ui.changedWorkbenchFields = changedWorkbenchFields
+      } else if (before && native.handoff?.status === 'unknown') {
+        // Runtime handoff can interrupt installation before any new GUI is launched.
+        // Later inspection needs this installer's own preflight, with no invented after sample.
+        error.transaction.ui.continuity = { before, after: null }
+        error.transaction.ui.continuityBaseline = 'outgoing-preflight'
+      }
       throw error
     } finally {
       await closeRuntimeUpgrade(runtimeUpgrade)
@@ -1350,7 +1361,9 @@ export function confirmApplicationActivation({ previous, beforeLaunch, scope, ma
 /** UI and Native outcomes are separate, including partial or unknown failure. */
 export function reportInstallTransaction(result) {
   assert(result && result.ui && result.native, 'Installation did not return both component outcomes.')
-  process.stdout.write(`install_transaction=${JSON.stringify(result)}\n`)
+  const output = result.ui.continuityBaseline === 'outgoing-preflight'
+    ? { ...result, ui: { ...result.ui, continuity: undefined } } : result
+  process.stdout.write(`install_transaction=${JSON.stringify(output)}\n`)
   if (result.native.status === 'deferred') process.stdout.write(`Native update deferred: ${result.native.reason} The existing Runtime and Runs were not replaced.\n`)
 }
 
