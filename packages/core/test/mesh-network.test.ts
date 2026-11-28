@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
@@ -24,6 +25,30 @@ import { hostRouteScope } from '../src/host-route.js'
 import type { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 
 const writeControl = vi.hoisted(() => ({ intercept: undefined as undefined | ((actual: typeof import('../src/durable-write.js').durableWriteFile, ...args: Parameters<typeof import('../src/durable-write.js').durableWriteFile>) => Promise<void>) }))
+const readControl = vi.hoisted(() => ({ path: undefined as string | undefined, wait: undefined as (() => Promise<void>) | undefined }))
+vi.mock('node:fs/promises', async original => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual, readFile: async (...args: Parameters<typeof actual.readFile>) => {
+    if (args[0] === readControl.path) await readControl.wait?.()
+    return actual.readFile(...args)
+  } }
+})
+const httpControl = vi.hoisted(() => ({ wait: undefined as (() => Promise<void>) | undefined }))
+vi.mock('node:http', async original => {
+  const actual = await original<typeof import('node:http')>()
+  return { ...actual, createServer: (...args: Parameters<typeof actual.createServer>) => {
+    const server = actual.createServer(...args), wait = httpControl.wait
+    if (wait) {
+      httpControl.wait = undefined
+      const listen = server.listen.bind(server) as (...args: unknown[]) => typeof server
+      server.listen = ((...args: unknown[]) => {
+        void wait().then(() => listen(...args))
+        return server
+      }) as typeof server.listen
+    }
+    return server
+  } }
+})
 vi.mock('../src/durable-write.js', async original => {
   const actual = await original<typeof import('../src/durable-write.js')>()
   return { ...actual, durableWriteFile: (...args: Parameters<typeof actual.durableWriteFile>) => writeControl.intercept ? writeControl.intercept(actual.durableWriteFile, ...args) : actual.durableWriteFile(...args) }
@@ -34,7 +59,11 @@ vi.mock('node:child_process', async original => {
   return { ...actual, fork: ((path: string | URL, args: readonly string[], options: import('node:child_process').ForkOptions) => actual.fork(String(path).endsWith('/control-endpoint-listener-worker.js') ? fileURLToPath(new URL('../src/control-endpoint-listener-worker.ts', import.meta.url)) : path, args, options)) as typeof actual.fork }
 })
 const cleanup: Array<() => Promise<void> | void> = []
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); writeControl.intercept = undefined; vi.restoreAllMocks() })
+afterEach(async () => {
+  for (const close of cleanup.splice(0).reverse()) await close()
+  writeControl.intercept = undefined; readControl.path = undefined; readControl.wait = undefined; httpControl.wait = undefined
+  vi.restoreAllMocks()
+})
 async function directory() { const root = await mkdtemp(join(tmpdir(), 'amux-mesh-core-')); cleanup.push(() => rm(root, { recursive: true, force: true })); return root }
 const owner = { runtimeId: 'original-core-runtime', ownerInstanceId: 'original-core-instance' }
 async function fixture(options: { endpoint?: NonNullable<ConstructorParameters<typeof AgentMuxControlServer>[0]>['meshEndpoint']; http?: boolean } = {}) {
@@ -53,6 +82,105 @@ async function fixture(options: { endpoint?: NonNullable<ConstructorParameters<t
   const save = async (configuration: MeshNetworkConfiguration, operationId: string) => rpc.call('settings.mesh.configure', { expectedRevision: (await rpc.call('settings.mesh.inspect', {})).revision, operationId, configuration })
   return { root, server, rpc, settings, config, save }
 }
+
+const meshDir = (directory: string, domain: string) => join(directory, 'mesh-domains', createHash('sha256').update(domain).digest('hex'))
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+async function saveDomain(f: Awaited<ReturnType<typeof fixture>>, domain: string) {
+  const { revision: expectedRevision } = await f.rpc.call('settings.mesh.inspect', { domain })
+  return await f.rpc.call('settings.mesh.configure', { domain, expectedRevision, operationId: 'prepare-' + domain,
+    configuration: f.config({ networkId: domain }) })
+}
+
+it('a stale new-domain CAS never registers an owner or hides a later original configuration', async () => {
+  const f = await fixture(), domain = 'selected-after-conflict'
+  const draft = await f.rpc.call('settings.mesh.inspect', { domain })
+  expect(draft.configuration.networkId).toBe(domain)
+  const configuration = f.config({ networkId: domain })
+  await expect(f.rpc.call('settings.mesh.configure', { domain, expectedRevision: 'stale', operationId: 'failed-create', configuration }))
+    .rejects.toMatchObject({ code: 'MESH_REVISION_CHANGED', controlFailure: { disposition: 'not_applied' } })
+  expect((await f.rpc.call('mesh.networks', {})).networks).toEqual([])
+  await expect(readdir(meshDir(f.root, domain))).rejects.toMatchObject({ code: 'ENOENT' })
+  const saved = await f.save(configuration, 'owns-original-slot')
+  expect((await f.rpc.call('mesh.networks', {})).originalDomain).toBe(domain)
+  expect(await f.rpc.call('settings.mesh.inspect', { domain })).toMatchObject({ domain, revision: saved.settings.revision })
+})
+
+it('an unreadable original Mesh cannot acquire a guessed second owner while a known other domain remains usable', async () => {
+  const f = await fixture(), domainA = 'existing-original', domainB = 'existing-independent'
+  const original = f.config({ networkId: domainA })
+  const saveA = await f.save(original, 'durable-original')
+  const saveB = await saveDomain(f, domainB)
+  await f.rpc.dispose(); await f.server.stop()
+  const path = join(f.root, 'mesh-network.json')
+  await rename(path, path + '.retained')
+  await writeFile(path, 'unknown durable settings')
+  const server = new AgentMuxControlServer({ socketPath: f.server.path, meshState: { directory: f.root, owner } })
+  await server.start(); cleanup.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
+  const listed = await rpc.call('mesh.networks', {})
+  expect(listed.originalDomain).toBeUndefined()
+  expect(listed.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'MESH_SETTINGS_UNAVAILABLE' })]))
+  await vi.waitFor(async () => expect(await rpc.call('mesh.inspect', { domain: domainB }))
+    .toMatchObject({ domain: domainB, apply: { state: 'active' }, activeRevision: saveB.settings.revision }))
+  await expect(rpc.call('settings.mesh.configure', { domain: domainA, expectedRevision: saveA.settings.revision, operationId: 'not-a-new-owner', configuration: original }))
+    .rejects.toMatchObject({ code: 'MESH_SETTINGS_UNAVAILABLE', controlFailure: { disposition: 'not_applied' } })
+  expect(await readFile(path, 'utf8')).toBe('unknown durable settings')
+  await expect(readdir(meshDir(f.root, domainA))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('healthy original Mesh inspection and link resolution do not wait for an unrelated stored domain marker', async () => {
+  const endpoint = async () => ({ serverId: 'original-independent-reader', keyPair: generateKeyPair(),
+    authorize: async () => ({ principal: { kind: 'device' as const, id: 'approved-device' } }) })
+  const f = await fixture({ endpoint }), domainB = 'held-unrelated-attachment'
+  await f.save(f.config({ role: 'gateway', listen: { host: '127.0.0.1', port: 0 }, advertisedIngress: [{ useTls: false, endpoint: '127.0.0.1:8440' }] }), 'original-listener')
+  await saveDomain(f, domainB)
+  await f.rpc.dispose(); await f.server.stop()
+  const reading = deferred(), release = deferred()
+  readControl.path = join(meshDir(f.root, domainB), 'domain.json')
+  readControl.wait = () => { reading.resolve(); return release.promise }
+  try {
+    const server = new AgentMuxControlServer({ socketPath: f.server.path, meshState: { directory: f.root, owner }, meshEndpoint: endpoint })
+    await server.start(); cleanup.push(() => server.stop())
+    await reading.promise
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
+    const domain = f.config().networkId
+    await vi.waitFor(async () => {
+      const observation = await rpc.call('mesh.inspect', { domain })
+      expect(observation.endpoint.state).toBe('available')
+      if (observation.endpoint.state === 'available') expect(await rpc.call('mesh.link', { domain, offer: observation.endpoint.offer }))
+        .toMatchObject({ observation: { domain }, offer: { serverId: observation.endpoint.offer.serverId } })
+    })
+    expect((await rpc.call('mesh.networks', {})).issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'MESH_DOMAIN_DISCOVERY_PENDING' })]))
+  } finally { release.resolve() }
+})
+
+it('a domain selection on the public Unix socket waits for the original owner during HTTP activation', async () => {
+  const f = await fixture(), configuration = f.config()
+  const old = await f.save(configuration, 'before-activation-window')
+  await f.rpc.dispose(); await f.server.stop()
+  const binding = deferred(), release = deferred()
+  httpControl.wait = () => { binding.resolve(); return release.promise }
+  const server = new AgentMuxControlServer({ socketPath: f.server.path, meshState: { directory: f.root, owner },
+    http: { host: '127.0.0.1', port: 0, token: 'original-private-operator-token' } })
+  const startup = server.start()
+  cleanup.push(async () => { await startup; await server.stop() })
+  try {
+    await binding.promise
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
+    let settled = false
+    const selecting = rpc.call('settings.mesh.configure', { domain: configuration.networkId, expectedRevision: old.settings.revision, operationId: 'selected-during-bind', configuration })
+    void selecting.finally(() => { settled = true }).catch(() => {})
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(settled).toBe(false)
+    release.resolve()
+    expect(await selecting).toMatchObject({ diskDurability: 'confirmed', settings: { domain: configuration.networkId, operation: { operationId: 'selected-during-bind' } } })
+    await expect(readdir(meshDir(f.root, configuration.networkId))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally { release.resolve() }
+})
 
 it('the four real public methods durably hot-configure the original Core and retain its network key with a higher restart epoch', async () => {
   const f = await fixture()
@@ -191,36 +319,36 @@ it('unconfirmed epoch bytes are never published and explicit recovery confirms t
     await durableWriteFile(path, bytes, options)
     if (path.endsWith('/mesh-network-peer.json')) { const value = JSON.parse(String(bytes)); if (value.epoch > 0) { reservations.push(value); if (fail) { fail = false; throw new DurableWriteError(path, 'after-replace', Error('original epoch ACK lost')) } } }
   } })
-  await state.initializeIdentity()
-  await expect(state.reserveEpoch()).rejects.toMatchObject({ code: 'MESH_EPOCH_UNCONFIRMED' })
-  expect(state.publicIdentity()!.epoch).toBe(0)
-  const recovered = await state.reserveEpoch()
+  await state.identity.initializeIdentity()
+  await expect(state.identity.reserveEpoch()).rejects.toMatchObject({ code: 'MESH_EPOCH_UNCONFIRMED' })
+  expect(state.identity.publicIdentity()!.epoch).toBe(0)
+  const recovered = await state.identity.reserveEpoch()
   expect(recovered.epoch).toBe(1)
   expect(reservations).toHaveLength(2); expect(reservations[0]).toEqual(reservations[1])
 })
 
 it('a damaged original key is retained, remains private, and can be restored without replacing Core', async () => {
   const root = await directory(), original = new MeshNetworkState({ directory: root, owner, validate: () => {}, adopt: () => {} })
-  await original.initializeIdentity()
+  await original.identity.initializeIdentity()
   const path = join(root, 'mesh-network-peer.json'), bytes = await readFile(path, 'utf8')
   const secret = 'damaged-private-key-do-not-print'; await writeFile(path, secret)
   const state = new MeshNetworkState({ directory: root, owner, validate: () => {}, adopt: () => {} })
-  await expect(state.initializeIdentity()).rejects.toMatchObject({ code: 'MESH_IDENTITY_UNCONFIRMED' })
+  await expect(state.identity.initializeIdentity()).rejects.toMatchObject({ code: 'MESH_IDENTITY_UNCONFIRMED' })
   expect(await readFile(path, 'utf8')).toBe(secret)
   expect(JSON.stringify(await state.inspect())).not.toContain(secret)
-  await writeFile(path, bytes); await state.initializeIdentity()
-  expect(state.publicIdentity()).toEqual(original.publicIdentity())
+  await writeFile(path, bytes); await state.identity.initializeIdentity()
+  expect(state.identity.publicIdentity()).toEqual(original.identity.publicIdentity())
 })
 
 it('epoch reservation never overwrites an original key that became unreadable after startup', async () => {
   const root = await directory(), state = new MeshNetworkState({ directory: root, owner, validate: () => {}, adopt: () => {} })
-  await state.initializeIdentity()
+  await state.identity.initializeIdentity()
   const path = join(root, 'mesh-network-peer.json'), original = await readFile(path, 'utf8')
   await writeFile(path, 'original key temporarily unreadable')
-  await expect(state.reserveEpoch()).rejects.toMatchObject({ code: 'MESH_EPOCH_UNCONFIRMED' })
+  await expect(state.identity.reserveEpoch()).rejects.toMatchObject({ code: 'MESH_EPOCH_UNCONFIRMED' })
   expect(await readFile(path, 'utf8')).toBe('original key temporarily unreadable')
   await writeFile(path, original)
-  expect((await state.reserveEpoch()).epoch).toBe(1)
+  expect((await state.identity.reserveEpoch()).epoch).toBe(1)
 })
 
 it('restart with a missing configured peer key retains its identity and settings while Unix remains available', async () => {
