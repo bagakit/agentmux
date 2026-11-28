@@ -119,6 +119,45 @@ app.whenReady().then(async () => {
       }), true)
       await frame(`${slice}-mixed-system-390.png`)
       result.operations.push({ mixedProcessExample: true, loadedUsageWithoutChild: true, onlySelectedOriginal: true, systemBoundaryRestored: true, originalReplyPreserved: true })
+      const snapshotState = () => read(() => {
+        const example = document.querySelector('#mixed-conversation-process')
+        const summary = example.querySelector('[data-conversation-reply-snapshot-summary]')
+        const originals = [...example.querySelectorAll('[data-captured-reply-observation]')]
+        return { heading: summary?.textContent, expanded: summary?.getAttribute('aria-expanded'),
+          shown: originals.filter(original => !original.closest('[hidden]')).length,
+          replyPresent: example.querySelector('[data-native-record-id="process-reply"]') === window.referenceProcessReply }
+      })
+      assert.deepEqual(await snapshotState(), { heading: '回复快照2 条', expanded: 'false', shown: 0, replyPresent: true })
+      await read(() => [...document.querySelectorAll('.wf-gallery__theme button')].find(button => button.textContent === '深色').click())
+      await until(() => {
+        const root = document.documentElement
+        const channels = getComputedStyle(document.querySelector('.wf-gallery')).backgroundColor.match(/\d+(?:\.\d+)?/g)?.slice(0, 3)
+        return root.dataset.appearance === 'dark' && !root.hasAttribute('data-theme-changing')
+          && channels?.length === 3 && channels.every(channel => Number(channel) < 96)
+      })
+      await read(() => {
+        const summary = document.querySelector('#mixed-conversation-process [data-conversation-reply-snapshot-summary]')
+        summary.scrollIntoView({ block: 'center' })
+        summary.focus({ preventScroll: true })
+      })
+      assert.equal(await read(() => document.activeElement.matches('[data-conversation-reply-snapshot-summary]')), true)
+      await frame(`${slice}-reply-snapshots-folded-390.png`)
+      await press('Enter'); await settle()
+      assert.deepEqual(await snapshotState(), { heading: '回复快照2 条', expanded: 'true', shown: 2, replyPresent: true })
+      await read(() => document.querySelector('[data-captured-reply-observation="reply-snapshot-second"] button[aria-expanded]').focus())
+      await press('Enter'); await settle()
+      assert.match(await read(() => document.querySelector('[data-captured-reply-observation="reply-snapshot-second"] .conversation-reply-observation__body').innerText), /原记录和用量已核对/)
+      assert.equal(await read(() => document.querySelector('[data-captured-reply-observation="reply-snapshot-first"] button[aria-expanded]').getAttribute('aria-expanded')), 'false')
+      await frame(`${slice}-reply-snapshots-original-390.png`)
+      win.setContentSize(1024, 900); await settle()
+      await read(() => {
+        [...document.querySelectorAll('.wf-gallery__theme button')].find(button => button.textContent === '浅色').click()
+        document.querySelector('#mixed-conversation-process [data-conversation-reply-snapshot-summary]').scrollIntoView({ block: 'center' })
+      })
+      assert.equal(await read(() => document.documentElement.dataset.appearance), 'light')
+      assert.equal(await read(() => document.documentElement.scrollWidth === innerWidth), true)
+      await frame(`${slice}-reply-snapshots-original-1024.png`)
+      result.operations.push({ groupedReplySnapshots: true, twoOriginalsAccessible: true, oneReplyPreserved: true })
     } else if (slice === 'a2a-message-lineage') {
       await require(path.join(__dirname, 'fixtures', slice, 'scenario.cjs'))({ win, read, settle, until, press, frame, result })
     } else throw new Error('Unknown original surface scene')
