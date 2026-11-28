@@ -43,7 +43,12 @@ const markers = () => [...host.querySelectorAll<HTMLButtonElement>('.recent-focu
 const rawIds = () => markers().flatMap(node => JSON.parse(node.dataset.messageRawIds!) as string[])
 const recordIds = () => markers().flatMap(node => JSON.parse(node.dataset.messageIds!) as string[])
 const recordCount = () => markers().reduce((count, node) => count + Number(node.dataset.recordCount), 0)
-async function render(extra?: ReactNode, onSelectContext?: ComponentProps<typeof GlobalFocusSurface>['onSelectContext']) { await act(async () => root.render(<><GlobalFocusSurface onSelectContext={onSelectContext} />{extra}</>)) }
+async function render(extra?: ReactNode, onSelectContext?: ComponentProps<typeof GlobalFocusSurface>['onSelectContext'], scope: 'all' | 'current' = 'all') {
+  await act(async () => root.render(<><GlobalFocusSurface onSelectContext={onSelectContext} />{extra}</>))
+  // This fixture's original reader has no confirmed placement in the rail project.
+  const showAll = host.querySelector<HTMLButtonElement>('[aria-label="Show all timeline projects"]')
+  if (scope === 'all' && showAll) await act(async () => showAll.click())
+}
 async function wait(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 3000, interval: 10 }) }
 async function click(selector: string) { const node = host.querySelector<HTMLElement>(selector) ?? overlay().querySelector<HTMLElement>(selector); expect(node, selector).not.toBeNull(); await act(async () => node!.click()) }
 async function plotRecord(id: string) {
@@ -139,7 +144,7 @@ afterEach(async () => {
 
 it('routes the original native preview through the latest Context and selection callback', async () => {
   const originalSelect = vi.fn(), currentSelect = vi.fn()
-  await render(undefined, originalSelect)
+  await render(undefined, originalSelect, 'current')
   // This producer has no confirmed Region placement. Read its original native
   // records through the existing All projects control rather than borrowing the rail's project.
   await click('[aria-label="Show all timeline projects"]')
