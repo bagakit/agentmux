@@ -35,6 +35,7 @@ it('bounds real Notebook long-title cards and Graph nodes while keeping original
   expect(recallCss.match(/\.recall-note-card span \{([^}]+)\}/)?.[1]).toContain('-webkit-line-clamp: 2')
   await act(async () => card.click()); expect(open).toHaveBeenLastCalledWith(pages[0])
   await render('graph')
+  await act(async () => { await vi.dynamicImportSettled() })
   await vi.waitFor(() => expect(host.querySelectorAll('.note-canvas-title[data-note-id]')).toHaveLength(4))
   const nodes = [...host.querySelectorAll<HTMLButtonElement>('.note-canvas-title[data-note-id]')]
   expect(nodes[0]!.title).toBe(title)

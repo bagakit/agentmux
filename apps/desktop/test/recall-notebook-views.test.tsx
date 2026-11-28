@@ -201,8 +201,12 @@ async function createNotebook(name = 'Research notebook') {
   await vi.waitFor(() => expect(useNotebookLibrary.getState().state?.notebooks[useAppStore.getState().recallNotebookId!]?.name).toBe(name))
 }
 async function openNotebookMenu() {
-  const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Switch notebook"]')!
-  expect(trigger).not.toBeNull()
+  const trigger = await vi.waitFor(async () => {
+    await act(async () => {})
+    const button = dom.container.querySelector<HTMLButtonElement>('[aria-label="Switch notebook"]')
+    expect(button).not.toBeNull()
+    return button!
+  }, { timeout: 5000 })
   await act(async () => { trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
   await vi.waitFor(() => expect(document.querySelector('[aria-label="Choose notebook"]')).not.toBeNull())
 }

@@ -12,13 +12,14 @@ import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 const root = resolve(import.meta.dirname, '../../..')
 const fixture = join(root, 'apps/desktop/scripts/fixtures/recall-graph-title')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
-const evidencePath = join(root, '.bagakit/feature-tracker/plans/ui-detail-polish/graph')
+const evidencePath = resolve(process.argv[2] ?? join(root, '.bagakit/feature-tracker/plans/ui-detail-polish/graph-directory-header'))
 await mkdir(evidencePath, { recursive: true })
 const evidence = await realpath(evidencePath)
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const cssFile = 'apps/desktop/src/renderer/src/styles/note-canvas.css'
-const rule = '.global-recall-surface .survey-notebook-home:has(.note-canvas) > .note-canvas { align-self: start; }'
-const owners = [cssFile, 'apps/desktop/src/renderer/src/styles/survey.css', 'apps/desktop/src/renderer/src/styles/recall.css',
+const cssFile = 'apps/desktop/src/renderer/src/styles/recall.css'
+const rule = '.recall-directory-content .note-canvas { box-sizing: border-box; }'
+const mutantRule = '.recall-directory-content .note-canvas { box-sizing: border-box; position: absolute; inset-block-start: 0; inset-inline-start: 0; }'
+const owners = [cssFile, 'apps/desktop/src/renderer/src/styles/survey.css', 'apps/desktop/src/renderer/src/styles/note-canvas.css',
   'apps/desktop/src/renderer/src/styles/index.css', 'apps/desktop/src/renderer/src/components/GlobalRecallSurface.tsx',
   'apps/desktop/src/renderer/src/components/NotebookNavigation.tsx', 'apps/desktop/src/renderer/src/components/NotebookViews.tsx',
   'apps/desktop/src/renderer/src/components/NoteCanvas.tsx', 'apps/desktop/src/renderer/src/components/NotebookDirectoryContextMenu.tsx',
@@ -43,8 +44,10 @@ if (process.env.AGENTMUX_GRAPH_RECEIPT) {
   assert.equal(hash(await readFile(join(root, cssFile))), producer.styles.source)
   assert.equal(hash(await readFile(join(compiled, producer.styles.compiled))), producer.styles.candidate)
   assert.equal(hash(await readFile(join(compiled, producer.styles.compiled.replace(/\.css$/u, '-without-title-alignment.css')))), producer.styles.mutated)
-  assert.equal(hash(await readFile(join(producer.build.privateRoot, 'production-source/note-canvas.css'))), producer.styles.privateSource)
-  assert.deepEqual(producer.cases.map(item => item.label), ['green', 'red', 'restored'])
+  assert.equal(hash(await readFile(join(producer.build.privateRoot, 'production-source/recall.css'))), producer.styles.privateSource)
+  assert.equal(hash(await readFile(join(compiled, producer.count.compiled))), producer.count.candidate)
+  assert.equal(hash(await readFile(join(producer.build.privateRoot, 'production-source/NoteCanvas-count.js'))), producer.count.mutated)
+  assert.deepEqual(producer.cases.map(item => item.label), ['green', 'red', 'count-red', 'restored'])
   for (const item of producer.cases) {
     assert.equal(item.process.timedOut, false); assert.equal(item.process.exitConfirmed, true)
     if (item.label === 'red') {
@@ -52,8 +55,15 @@ if (process.env.AGENTMUX_GRAPH_RECEIPT) {
       assert.match(item.actual.failure.message, /Original Notebook title and mode row remain above their Graph canvas/u)
       const geometry = item.actual.cases[0]
       assert.ok(geometry.canvas.y < geometry.header.bottom || geometry.canvas.y < geometry.picker.bottom)
+    } else if (item.label === 'count-red') {
+      assert.equal(item.process.exitCode, 1); assert.equal(item.actual.passed, false); assert.equal(item.actual.cases.length, 0)
+      assert.match(item.actual.failure.message, /Graph shows no total before an accepted observation/u)
+      assert.equal(item.actual.initialObservation.count, '0 notes')
     } else {
-      assert.equal(item.process.exitCode, 0); assert.equal(item.actual.passed, true); assert.equal(item.actual.cases.length, 3)
+      assert.equal(item.actual.initialObservation.count, null)
+      assert.equal(item.actual.acceptedObservation.count, '3 notes')
+      assert.deepEqual(item.actual.retainedObservation, item.actual.acceptedObservation)
+      assert.equal(item.process.exitCode, 0); assert.equal(item.actual.passed, true); assert.equal(item.actual.cases.length, 4)
       assert.deepEqual(item.actual.after, item.actual.before)
       assert.equal(item.actual.recovery.length, 2)
       for (const geometry of item.actual.cases) {
@@ -67,7 +77,7 @@ if (process.env.AGENTMUX_GRAPH_RECEIPT) {
   assert.deepEqual(producer.cleanup.remaining, [])
   const reuse = { schema: 'agentmux.recall-graph-title-reuse.v1', passed: true, newCapture: false,
     original: { path, sha256: hash(bytes), producerScript: producerSource, producerScriptSha256: producer.owned[script] },
-    wrapper: { file: script, sha256: current[script] }, currentOwning: current, styles: producer.styles, frames: producer.frames,
+    wrapper: { file: script, sha256: current[script] }, currentOwning: current, styles: producer.styles, count: producer.count, frames: producer.frames,
     boundary: producer.boundary, cleanup: producer.cleanup }
   const output = join(evidence, 'receipt-reuse.json')
   await writeFile(output, JSON.stringify(reuse, null, 2) + '\n')
@@ -79,23 +89,13 @@ await mkdir(run, { recursive: true })
 let privateRoot
 const receipt = { schema: 'agentmux.recall-graph-title.v1', passed: false, aestheticReview: 'pending',
   sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-  owned: await sourceHashes(), actualInputs: {}, frames: [], callers: [],
-  boundary: 'Current original Recall surface and Graph consumers with full Desktop CSS. Private original Preview configuration/catalog and unavailable Graph owner. Exact geometry and trusted recovery actions; no successful Host graph, live Runtime, IME, durable restart, topology change or installed App claim.' }
+  owned: await sourceHashes(), actualInputs: {}, frames: [],
+  boundary: 'Current original Recall surface and Graph consumers with full Desktop CSS. Private original Preview configuration/catalog, unavailable Graph owner and one injected successful observation. Exact geometry, count retention and trusted recovery actions; no successful Host graph, live Runtime, IME, durable restart, topology change or installed App claim.' }
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
 try {
   const source = await readFile(join(root, cssFile), 'utf8')
-  assert.equal(source.split(rule).length - 1, 1, 'One scoped original production alignment rule')
-  // These checks identify the real mounted consumer; the Renderer below proves behavior.
-  for (const [file, expression, description] of [
-    ['apps/desktop/src/renderer/src/components/GlobalRecallSurface.tsx', /<NotebookHome\b/u, 'Recall → original NotebookHome'],
-    ['apps/desktop/src/renderer/src/components/NotebookNavigation.tsx', /view === 'graph' \? <NotebookGraph\b/u, 'Original local directory view → NotebookGraph'],
-    ['apps/desktop/src/renderer/src/components/NotebookViews.tsx', /return <NoteCanvas scope=\{\{ kind: 'notebook', notebookId \}\}/u, 'NotebookGraph → original notebook-scoped NoteCanvas'],
-    ['apps/desktop/src/renderer/src/components/NoteCanvas.tsx', /useNoteCanvasObservation\(active\)/u, 'NoteCanvas → original observation and explicit refresh owner']
-  ]) {
-    assert.match(await readFile(join(root, file), 'utf8'), expression)
-    receipt.callers.push({ file, description })
-  }
+  assert.equal(source.split(rule).length - 1, 1, 'One scoped rule for the actual directory canvas')
   const cachePath = join(evidence, 'build.json')
   let cached
   try { cached = JSON.parse(await readFile(cachePath, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
@@ -141,13 +141,13 @@ try {
   }
   assert.equal(compiledCss.length, 1, 'The compiled full Desktop stylesheet contains exact complete original NoteCanvas CSS')
   const css = compiledCss[0], candidateCss = await readFile(join(compiled, css), 'utf8')
-  const privateSource = join(privateRoot, 'production-source', 'note-canvas.css')
+  const privateSource = join(privateRoot, 'production-source', 'recall.css')
   await mkdir(join(privateRoot, 'production-source'), { recursive: true })
-  await writeFile(privateSource, source.replace(rule, ''))
+  await writeFile(privateSource, source.replace(rule, mutantRule))
   const mutationSource = await readFile(privateSource, 'utf8')
   const mutantCss = candidateCss.replace(source, mutationSource)
   assert.notEqual(hash(mutantCss), hash(candidateCss))
-  assert.equal(mutantCss.includes(rule), false)
+  assert.equal(mutantCss.includes(mutantRule), true)
   const mutantCssName = css.replace(/\.css$/u, '-without-title-alignment.css')
   await writeFile(join(compiled, mutantCssName), mutantCss)
   const html = await readFile(join(compiled, 'index.html'), 'utf8')
@@ -155,13 +155,28 @@ try {
   const mutantHtml = join(compiled, 'without-title-alignment.html')
   await writeFile(mutantHtml, html.replace(css, mutantCssName))
   receipt.styles = { owner: cssFile, source: hash(source), fullOriginalSourceInCompiled: true, compiled: css,
-    candidate: hash(candidateCss), mutated: hash(mutantCss), privateSource: hash(mutationSource), mutation: 'Remove only the scoped production alignment rule; all other compiled CSS and JavaScript stay exact.' }
+    candidate: hash(candidateCss), mutated: hash(mutantCss), privateSource: hash(mutationSource), mutation: 'Move only the Notebook canvas out of the directory content flow and onto the heading row; all other compiled CSS and JavaScript stay exact.' }
+  const graphChunks = Object.keys(receipt.build.compiled).filter(file => /(?:^|\/)NoteCanvas-[^/]+\.js$/u.test(file))
+  assert.equal(graphChunks.length, 1, 'The exact NoteCanvas chunk is present')
+  const graphChunk = graphChunks[0], graphChunkPath = join(compiled, graphChunk)
+  const graphCandidate = await readFile(graphChunkPath, 'utf8')
+  const countGuard = /\bsnapshot\w* \? (?=\/\* @__PURE__ \*\/ [\w$.]+\("span", \{ className: "note-canvas-summary-count", children: \[)/gu
+  assert.equal([...graphCandidate.matchAll(countGuard)].length, 1, 'One compiled snapshot condition for the Graph count')
+  const graphMutant = graphCandidate.replace(countGuard, 'true ? ')
+  await writeFile(join(privateRoot, 'production-source', 'NoteCanvas-count.js'), graphMutant)
+  receipt.count = { compiled: graphChunk, candidate: hash(graphCandidate), mutated: hash(graphMutant), mutation: 'Render the Graph count before an accepted observation.' }
   const outcomes = []
-  for (const label of ['green', 'red', 'restored']) {
+  for (const label of ['green', 'red', 'count-red', 'restored']) {
     const processRoot = await mkdtemp(join(privateRoot, label + '-'))
     const logs = []
-    const process = await runProbeProcess(desktopRequire('electron'), [join(fixture, 'main.cjs'), label === 'red' ? mutantHtml : join(compiled, 'index.html'), processRoot, run, label],
-      { cwd: root, env, timeoutMs: 60000, onLine: line => logs.push(line) })
+    if (label === 'count-red') await writeFile(graphChunkPath, graphMutant)
+    let process
+    try {
+      process = await runProbeProcess(desktopRequire('electron'), [join(fixture, 'main.cjs'), label === 'red' ? mutantHtml : join(compiled, 'index.html'), processRoot, run, label],
+        { cwd: root, env, timeoutMs: 60000, onLine: line => logs.push(line) })
+    } finally {
+      if (label === 'count-red') await writeFile(graphChunkPath, graphCandidate)
+    }
     await writeFile(join(run, label + '.log'), logs.join('\n'))
     const actual = JSON.parse(await readFile(join(run, label + '.json'), 'utf8'))
     outcomes.push({ label, process, actual })
@@ -172,10 +187,19 @@ try {
       assert.equal(actual.passed, false)
       assert.match(actual.failure?.message ?? '', /Original Notebook title and mode row remain above their Graph canvas/u, 'The mutant fails the actual title geometry, not setup')
       assert.equal(actual.cases.length, 1)
+    } else if (label === 'count-red') {
+      assert.equal(process.exitCode, 1)
+      assert.equal(actual.passed, false)
+      assert.match(actual.failure?.message ?? '', /Graph shows no total before an accepted observation/u, 'The mutant fails the initial unknown count, not setup')
+      assert.equal(actual.initialObservation.count, '0 notes')
+      assert.equal(actual.cases.length, 0)
     } else {
       assert.equal(process.exitCode, 0, actual.failure?.message)
       assert.equal(actual.passed, true)
-      assert.equal(actual.cases.length, 3)
+      assert.equal(actual.cases.length, 4)
+      assert.equal(actual.initialObservation.count, null)
+      assert.equal(actual.acceptedObservation.count, '3 notes')
+      assert.deepEqual(actual.retainedObservation, actual.acceptedObservation)
       if (label === 'green') for (const frame of actual.frames) {
         assert.equal(hash(await readFile(join(run, frame.file))), frame.sha256)
         receipt.frames.push({ ...frame, path: join(run, frame.file) })
@@ -183,6 +207,7 @@ try {
     }
   }
   receipt.cases = outcomes
+  assert.equal(hash(await readFile(graphChunkPath)), receipt.count.candidate, 'Original Graph chunk restored after count mutation')
   assert.equal(receipt.frames.length, 2)
   assert.deepEqual(await sourceHashes(), receipt.owned, 'Original owning source and harness remain unchanged through the actual proof')
   receipt.passed = true

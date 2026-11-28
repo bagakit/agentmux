@@ -32,9 +32,16 @@ useAppStore.setState({ recallNotebookId: notebookId, recallNoteId: null, recallS
 mountThemeRuntime(window, useAppStore.getState().config!.appearance)
 const graph = api.notebooks.graph
 const calls: { input: Parameters<typeof graph>[0]; signal: boolean; error?: string }[] = []
+let acceptNextObservation = false
 api.notebooks.graph = async (input, options) => {
   const call = { input: structuredClone(input), signal: Boolean(options?.signal) } as (typeof calls)[number]
   calls.push(call)
+  if (acceptNextObservation) {
+    acceptNextObservation = false
+    return { catalog, graph: { catalogRevision: catalog.revision, scope: { kind: 'catalog' }, scannedScope: 'catalog', completeness: 'complete',
+      observations: Object.values(catalog.pages).map(({ noteId, resource }) => ({ noteId, resource, status: 'read', actualNoteId: noteId, revision: 'fixture-original', blockIds: [] })),
+      hierarchy: [], references: [], duplicateNoteIds: [] } }
+  }
   try { return await graph(input, options) }
   catch (error) { call.error = error instanceof Error ? error.message : String(error); throw error }
 }
@@ -44,6 +51,7 @@ Object.assign(window, { graphTitleProbe: {
   ready: true,
   theme: (appAppearance: 'dark' | 'light') => updateThemeSelection({ ...useAppStore.getState().config!.appearance, appAppearance }),
   calls: () => structuredClone(calls),
+  acceptNextObservation: () => { acceptNextObservation = true },
   facts: () => {
     const state = useAppStore.getState()
     return { notebook: state.recallNotebookId, note: state.recallNoteId, catalog,

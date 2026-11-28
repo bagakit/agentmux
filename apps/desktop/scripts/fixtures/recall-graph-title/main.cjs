@@ -36,23 +36,37 @@ app.whenReady().then(async () => {
     report.before = await read('graphTitleProbe.facts()')
     assert.equal(await read(`document.querySelector('.conversation-native-thread, .wf-native-process') === null`), true, 'Unrelated Workbench conversation readers are not mounted in this scene')
     assert.ok(report.before.sessions.length > 0, 'Controlled original Sessions exist before presentation changes')
+    const headingBoxes = () => read(`(() => {
+      const box = selector => { const {x,y,width,height} = document.querySelector(selector).getBoundingClientRect(); return {x,y,width,height} }
+      return {header:box('.recall-directory-header'),picker:box('.recall-view-picker')}
+    })()`)
+    report.directoryHeading = { tree: await headingBoxes() }
+    await click('[aria-label="Cards view"]')
+    await until('original Cards directory', 'document.querySelectorAll(".recall-note-card").length===3')
+    report.directoryHeading.cards = await headingBoxes()
+    assert.deepEqual(report.directoryHeading.cards, report.directoryHeading.tree, 'Notebook heading and modes are stationary from Tree to Cards')
     await click('[aria-label="Graph view"]')
     await until('original Graph unavailable receipt', 'graphTitleProbe.calls().length===1 && document.querySelector(".note-canvas-notice")?.textContent.includes(graphTitleProbe.calls()[0].error)')
-    await read(`window.originalGraphTitle=document.querySelector('.survey-notebook-home > header input');window.originalGraphCanvas=document.querySelector('.survey-notebook-home > .note-canvas');window.originalGraphMode=document.querySelector('[aria-label="Graph view"]')`)
-    for (const [width, height, appearance] of [[1200, 820, 'dark'], [420, 760, 'light'], [420, 560, 'light']]) {
+    const count = () => read(`document.querySelector('.note-canvas-summary-count')?.textContent ?? null`)
+    report.initialObservation = { count: await count(), error: (await read('graphTitleProbe.calls()'))[0].error }
+    assert.equal(report.initialObservation.count, null, 'Graph shows no total before an accepted observation')
+    report.directoryHeading.graph = await headingBoxes()
+    assert.deepEqual(report.directoryHeading.graph, report.directoryHeading.tree, 'Notebook heading and modes are stationary from Tree to Graph')
+    await read(`window.originalGraphTitle=document.querySelector('.recall-directory-header input');window.originalGraphCanvas=document.querySelector('.recall-directory-content .note-canvas');window.originalGraphMode=document.querySelector('[aria-label="Graph view"]')`)
+    for (const [width, height, appearance] of [[1200, 820, 'dark'], [420, 760, 'light'], [420, 560, 'light'], [360, 640, 'light']]) {
       win.setContentSize(width, height)
       await read(`graphTitleProbe.theme(${JSON.stringify(appearance)})`)
-      await until('theme and original responsive surface', `document.documentElement.dataset.appearance===${JSON.stringify(appearance)} && document.querySelector('.global-recall-surface').dataset.navigationStacked===${JSON.stringify(String(width === 420))}`)
-      await read(`document.querySelector('.survey-notebook-home').scrollTop=0`)
+      await until('theme and original responsive surface', `document.documentElement.dataset.appearance===${JSON.stringify(appearance)} && document.querySelector('.global-recall-surface').dataset.navigationStacked===${JSON.stringify(String(width <= 420))}`)
+      await read(`document.querySelector('.recall-directory-content').scrollTop=0`)
       await paint()
       const geometry = await read(`(() => {
-        const home=document.querySelector('.survey-notebook-home'), header=home.querySelector(':scope > header'), title=header.querySelector('h1'), canvas=home.querySelector(':scope > .note-canvas'), picker=home.querySelector(':scope > .recall-view-picker')
+        const home=document.querySelector('.survey-notebook-home'), header=home.querySelector('.recall-directory-header'), title=header.querySelector('h1'), canvas=home.querySelector('.recall-directory-content .note-canvas'), picker=header.querySelector('.recall-view-picker')
         const box=n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom}}
         const titleBox=box(title), hit=[.15,.5,.85].map(y=>header.contains(document.elementFromPoint(titleBox.x+Math.min(30,titleBox.width/2),titleBox.y+titleBox.height*y)))
         const modes=[...picker.querySelectorAll('button')].map(n=>{const r=box(n);return {mode:n.dataset.surfaceMode,selected:n.getAttribute('aria-selected'),hit:n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),box:r}})
         return {width:innerWidth,height:innerHeight,appearance:document.documentElement.dataset.appearance,documentOverflow:document.documentElement.scrollWidth-innerWidth,
           home:box(home),header:box(header),title:titleBox,canvas:box(canvas),picker:box(picker),titleHits:hit,modes,
-          gridRows:getComputedStyle(home).gridTemplateRows,canvasAlignment:getComputedStyle(canvas).alignSelf,
+          content:box(home.querySelector('.recall-directory-content')),
           titleValue:header.querySelector('input').value,notice:canvas.querySelector('.note-canvas-notice')?.textContent,
           originalNodes:window.originalGraphTitle===header.querySelector('input')&&window.originalGraphCanvas===canvas&&window.originalGraphMode===picker.querySelector('[aria-label="Graph view"]')}
       })()`)
@@ -66,7 +80,13 @@ app.whenReady().then(async () => {
       assert.ok(geometry.documentOverflow <= 1)
       assert.ok(geometry.notice.includes((await read('graphTitleProbe.calls()'))[0].error), 'Complete original failure reason is retained')
       assert.equal((await read('graphTitleProbe.calls()')).length, 1, 'Resizing and theme changes do not observe Graph again')
-      if (candidate === 'green' && height !== 560) {
+      if (width === 360) {
+        assert.equal(await read(`(() => {
+          const filter=document.querySelector('.survey-notebook-navigation input'), box=filter.getBoundingClientRect(), rail=document.querySelector('.survey-navigation').getBoundingClientRect()
+          return box.height>=16 && box.bottom<=rail.bottom && [0.2,0.5,0.8].every(p=>filter.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height*p)))
+        })()`), true, '360px Recall shows the complete directory filter without scrolling the rail')
+      }
+      if (candidate === 'green' && width !== 360 && height !== 560) {
         const file = width === 1200 ? 'graph-wide-dark.png' : 'graph-narrow-light.png'
         await new Promise(done => setTimeout(done, 120))
         const bytes = (await win.webContents.capturePage()).toPNG()
@@ -76,8 +96,15 @@ app.whenReady().then(async () => {
       // Downward overflow remains in the original scroll owner; the original caption is reachable.
       await read(`document.querySelector('.note-canvas-caption').scrollIntoView({block:'nearest'})`)
       await paint()
-      assert.equal(await read(`(() => {const caption=document.querySelector('.note-canvas-caption'),home=document.querySelector('.survey-notebook-home'),r=caption.getBoundingClientRect(),h=home.getBoundingClientRect();return r.bottom<=h.bottom+1&&r.top>=h.top-1})()`), true, 'Original canvas caption remains reachable through its original scroll owner')
+      assert.equal(await read(`(() => {const caption=document.querySelector('.note-canvas-caption'),scroller=document.querySelector('.recall-directory-content'),r=caption.getBoundingClientRect(),h=scroller.getBoundingClientRect();return r.bottom<=h.bottom+1&&r.top>=h.top-1})()`), true, 'Original canvas caption remains reachable through its original scroll owner')
     }
+    await click('[aria-label="Hide Recall items"]')
+    await until('collapsed archive scope', `document.querySelector('.recall-directory-toolbar [aria-label="Archived pages"]')!==null`)
+    assert.equal(await read(`(() => {
+      const scope=document.querySelector('.recall-directory-toolbar [aria-label="Archived pages"]'), box=scope.getBoundingClientRect(), icon=scope.querySelector('svg').getBoundingClientRect()
+      return icon.width>=10 && icon.right<box.right && scope.contains(document.elementFromPoint(icon.x+icon.width/2,icon.y+icon.height/2))
+    })()`), true, 'Collapsed narrow archive scope retains a full icon and hit area')
+    await click('[aria-label="Show Recall items"]')
     const requests = []
     for (const selector of ['[aria-label="Refresh saved graph"]', '.note-canvas-empty button']) {
       const before = (await read('graphTitleProbe.calls()')).length
@@ -94,6 +121,18 @@ app.whenReady().then(async () => {
     assert.equal(calls.length, 3)
     assert.ok(calls.every(call => call.signal && call.error === calls[0].error))
     assert.deepEqual(calls.map(call => call.input), [{}, {}, {}], 'Graph and both recovery actions retain the original request')
+    win.setContentSize(1200, 820)
+    await until('wide graph', `document.querySelector('.global-recall-surface').dataset.navigationStacked==='false'`)
+    await read('graphTitleProbe.acceptNextObservation()')
+    await click('[aria-label="Refresh saved graph"]')
+    await until('accepted graph nodes', `graphTitleProbe.calls().length===4 && document.querySelectorAll('.note-canvas-title[data-note-id]').length===3`)
+    const renderedIds = () => read(`Array.from(document.querySelectorAll('.note-canvas-title[data-note-id]'), note=>note.dataset.noteId).sort()`)
+    report.acceptedObservation = { count: await count(), noteIds: await renderedIds() }
+    assert.deepEqual(report.acceptedObservation, { count: '3 notes', noteIds: ['original-note-0', 'original-note-1', 'original-note-2'] }, 'Accepted graph reports its real visible Notes')
+    await click('[aria-label="Refresh saved graph"]')
+    await until('failed refresh of accepted graph', `graphTitleProbe.calls().length===5 && document.querySelector('.note-canvas-notice')?.textContent.includes(graphTitleProbe.calls()[4].error)`)
+    report.retainedObservation = { count: await count(), noteIds: await renderedIds() }
+    assert.deepEqual(report.retainedObservation, report.acceptedObservation, 'Failed refresh keeps the original graph and its accepted count')
     report.passed = true
   } catch (error) {
     report.failure = { message: error.message, stack: error.stack }
