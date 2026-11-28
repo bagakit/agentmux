@@ -87,7 +87,7 @@ AgentMux 的 Automation 依赖 [`@agentmux/cadence`](../../packages/cadence/READ
 
 运行在本地的普通 Progress 与普通 Schedule 的 Thread 路径保存 `targetAgentId`。Core 的 Session store 持有当前 Session 及历史绑定，并在同一事务中核对原执行范围与后继创建回执后才更新当前 Session；Host 解析下一未派发轮次的接收者，已持久化的投递仍沿原操作键检查。需要原子转移时，Host 在同一 SQLite 事务内改写安排归属并保存交接回执，安排 ID 与历史保持连续。Host 通过原事务回执区分已提交、确认未提交和未知，已确认未提交即释放相应安排的写入限制。仍使用旧直接 Session 输入且支持迁移的 Schedule 须先沿现有入口转到 Thread。直接 Check-in 仍保留自己的原会话衔接。跨 Host 或执行目录的 Automation 转移暂不支持。 [Agent 归属](../../packages/core/src/agent-session-store.ts) · [Thread 发生项](../../apps/host/src/mote-schedule-threads.ts) · [Host 安排管理](../../apps/host/src/continuous-progress-loop-manager.ts)
 
-当前按 Session 定位的安排列表仍按 Host、Session、Provider 和路径过滤。已绑定同一 Agent 的后继 Session 能接收下一轮 Thread 输入，但按该后继 Session 查询时可能漏掉原安排。按安排 ID 的检查和原轮次回执继续使用原有入口。 [安排范围](../../packages/core/src/public-rpc-schedules.ts)
+Agent 范围读取使用 Core 的 Session 反查来确认当前 Agent。Host 在既有安排索引中按 Agent 归属选取相符记录，结果用 `agentScope` 给出原 owner 确认的 Agent 和精确查询地址。普通 Progress 的原操作回查只在这个范围内点读持久记录。已有旧直接安排可按原 Session 查询；Thread 续接沿原安排补齐归属。管理普通安排时沿当前 Agent 重新核对准确接收者，Mote 角色与 Goal 权限继续沿各自的原 owner。实际派发的 Session／Run 与单轮回执独立保留。 [公共回执](../../packages/core/src/public-rpc-schedules.ts) · [Host Agent 接线](../../apps/host/src/automation-owner.ts)
 
 实际消费验证从 [Host 调度与恢复](../../apps/host/test/vitest.automation-targets.config.mts) 进入。
 

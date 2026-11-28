@@ -481,6 +481,8 @@ Fork、Resume、打开 Browser 或新建 Tab 的落点，以及目标不可定�
 
 **面向 Agent 的 Automation 绑定持久 [Agent 身份](spaces-and-layout.md#统一概念与空间寻址)。** 同一个 Agent 更换 Session 或 Run 时，沿用原安排 ID、规则、启停状态和历史，后续轮次由同一 Agent 当前已确认的 Session 承接。每次触发由原 owner 重新核对 Agent 与当前 Session 的归属、授权和实际输入资格。缺少已确认的接收者时，原安排保留并显示等待或未知。授权包含恢复、创建或换代时，目标 owner 才能执行相应动作。不同目标没有输入争用时独立推进。
 
+按 Agent 查看和管理安排时，使用同一已确认归属。后继 Session 一旦成为当前接收者，就可按原权限找到并管理同一安排。退役或已被取代的 Session 不继承当前管理权限；已授权的原历史仍按安排 ID 或原操作核对。读取不创建新绑定。
+
 单轮的 operation、实际接收 Session、Run 和输入条件是派发与回执事实。已取得派发资格或效果未知的轮次继续按原输入核对。确认尚未交接且原授权仍有效时，原发生项可沿同一操作由同一 Agent 的当前接收者承接。Agent 间转移沿[Derive 的显式交接](session-recovery.md#接手原会话的工作)。Goal Supervisor 及 Mote 角色、Thread 的原业务授权分别归[Goal 持续推进](goal-execution-and-supervision.md#goal-与原持续推进的连接)及 [Mote 安排](motes-and-coordination.md#mote-安排日历)。
 
 ### 内置任务持续推进（AFTERTIME 使用需求）

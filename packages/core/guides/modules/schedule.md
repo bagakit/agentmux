@@ -13,14 +13,16 @@ Reading this module creates no schedule or periodic Loop.
 ## Read your own schedule
 
 From an authenticated Agent, run `amux schedule list --self`. The JSON-RPC equivalent
-is `schedule.list` with `{"self":true}`. An ordinary Agent gets arrangements for its
-current Session. The confirmed Mote Main gets the original Mote's calendar, including
+is `schedule.list` with `{"self":true}`. An ordinary Agent gets its Agent-owned arrangements
+through the confirmed current Session. When present, `agentScope` carries the Agent ID
+and exact current execution address. Use the current Session after a handoff within the
+same Agent. An earlier Session does not supply the current Agent scope. The confirmed Mote Main gets the original Mote's calendar, including
 subscriptions and official care, through the same schedule owner as Calendar.
 
 Read `selfScope.target` for the exact authenticated Session and `selfScope.mote`
 for the selected Mote, when present. The Host uses observed role assignments and
 reconfirms the selected role against its original settings without waiting for unrelated
-Mote files. With no unique confirmed match, the result covers the exact Session.
+Mote files. With no unique confirmed match, the result covers the Agent queried through its exact current Session.
 `selfScope.issue` reports incomplete discovery or multiple matches. A single confirmed
 match may still return its Mote calendar with an issue for incomplete discovery.
 
@@ -35,7 +37,7 @@ Occurrence history has its own read and authority below.
 
 For an explicit scope, pass one selector to `amux schedule list --data -`:
 
-- `{target:{hostId,agentSessionId,providerId,workspacePath}}` for an execution Session
+- `{target:{hostId,agentSessionId,providerId,workspacePath}}` for the Agent at its confirmed current Session, including legacy direct arrangements at that exact address
 - `{mote: target}` for an original Mote preference address
 - `{scope:{hostId,workspacePath}}` for an execution directory
 
