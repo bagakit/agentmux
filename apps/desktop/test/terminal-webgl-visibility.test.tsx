@@ -6,7 +6,7 @@ import { tabSwitchObservation } from '../src/renderer/src/lib/tab-switch-observa
 import { WorkbenchDocumentContext } from '../src/renderer/src/lib/workbench-document'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 // @vitest-environment happy-dom
-import { act, type ReactNode } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import type { IBufferRange, ISelectionSnapshot } from '@xterm/xterm'
@@ -20,6 +20,7 @@ import * as clientIncidents from '../src/renderer/src/lib/client-incident-record
 import type { AgentMuxAgentSession, AgentMuxNativeService } from '@agentmux/core'
 import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '@agentmux/core/agent-session-recovery'
 import { projectRuntimeEvent, type SessionProjectionState } from '../src/renderer/src/lib/session-state'
+import { useAppStore } from '../src/renderer/src/store'
 
 type FixtureTerminal = HeadlessTerminal & {
   options: HeadlessTerminal['options'] & { renderRowsEnabled?: boolean }
@@ -49,6 +50,8 @@ const fixture = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
   resize: vi.fn(),
   write: vi.fn(),
+  writeClipboardText: vi.fn(),
+  realContextMenu: false,
   realViewport: false,
   viewportDispose: vi.fn(),
   renderDispose: vi.fn(),
@@ -135,7 +138,7 @@ vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
     fixture.receive = receive
     return fixture.unsubscribe
   }
-} } }))
+}, ui: { writeClipboardText: fixture.writeClipboardText } } }))
 vi.mock('../src/renderer/src/store', () => {
   const state = {
     config: null, regionCaretFocus: null, demandPmoTabIds: {}, demands: {}, sessions: [], tabs: {}, layouts: {}, noticeReadReceipts: {},
@@ -163,9 +166,11 @@ vi.mock('../src/renderer/src/lib/terminal-viewport-sync', async importOriginal =
     dispose() { fixture.viewportDispose() }
   } }
 })
-vi.mock('../src/renderer/src/components/TerminalContextMenu', () => ({
-  TerminalContextMenu: ({ children }: { children: ReactNode }) => children
-}))
+vi.mock('../src/renderer/src/components/TerminalContextMenu', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/renderer/src/components/TerminalContextMenu')>()
+  return { TerminalContextMenu: (props: Parameters<typeof original.TerminalContextMenu>[0]) =>
+    fixture.realContextMenu ? <original.TerminalContextMenu {...props} /> : props.children }
+})
 
 const session: SessionSnapshot = {
   id: 'session-retained', hostId: 'local', workspacePath: _hygiene_fixturePath("fixture"), label: 'Retained',
@@ -186,12 +191,14 @@ beforeEach(() => {
   fixture.webgl.length = 0
   fixture.receive = null
   fixture.realViewport = false
+  fixture.realContextMenu = false
   fixture.viewportDispose.mockReset()
   fixture.renderDispose.mockReset()
   fixture.unsubscribe.mockReset()
   fixture.detach.mockReset()
   fixture.refreshAttachment.mockReset()
   fixture.write.mockResolvedValue(undefined)
+  fixture.writeClipboardText.mockReset().mockResolvedValue(undefined)
   fixture.selection = undefined
   fixture.snapshot = undefined
   fixture.grid = { cols: 80, rows: 24 }
@@ -324,6 +331,88 @@ it('reports a warm Terminal switch through its actual visibility hook without at
     expect(fixture.terminals[0]).toBe(original); expect(fixture.attach).toHaveBeenCalledTimes(1)
     expect(fixture.detach).not.toHaveBeenCalled()
   } finally { release() }
+})
+
+async function mountedCopyTerminal() {
+  fixture.realContextMenu = true
+  await render(true)
+  const terminal = fixture.terminals[0]!
+  terminal.reset()
+  return terminal
+}
+
+async function copyFromTerminalMenu(label: string) {
+  const target = rootContainer.querySelector<HTMLElement>('.terminal-view__xterm')!
+  await act(async () => target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent === label)
+  expect(item, label).toBeDefined()
+  expect(item!.hasAttribute('data-disabled')).toBe(false)
+  await act(async () => item!.click())
+}
+
+it('reports independently empty Terminal copy scopes without writing to the clipboard', async () => {
+  await mountedCopyTerminal()
+  const report = vi.mocked(useAppStore.getState().reportError)
+
+  await copyFromTerminalMenu('Copy visible output')
+  await copyFromTerminalMenu('Copy all output')
+
+  expect(report.mock.calls.map(([error]) => (error as Error).message)).toEqual([
+    'No visible terminal output. Clipboard unchanged. You can try Copy all output.',
+    'No retained terminal output. Clipboard unchanged. You can try Copy visible output.'
+  ])
+  expect(fixture.writeClipboardText).not.toHaveBeenCalled()
+})
+
+it.each(['', 'Alternate screen'])('copies the original normal buffer with an alternate screen of %j', async screen => {
+  const terminal = await mountedCopyTerminal()
+  const rows = Array.from({ length: 256 }, (_, index) => `Retained line ${index}`)
+  await act(async () => new Promise<void>(resolve => terminal.write(`${rows.join('\r\n')}\u001b[?1049h\u001b[H${screen}`, resolve)))
+  const retained = vi.spyOn(terminal.buffer.normal, 'getLine')
+  try {
+    await copyFromTerminalMenu('Copy visible output')
+    expect(retained).not.toHaveBeenCalled()
+    expect(fixture.writeClipboardText.mock.calls.flat()).toEqual(screen ? [screen] : [])
+    await copyFromTerminalMenu('Copy all output')
+    expect(fixture.writeClipboardText).toHaveBeenLastCalledWith(rows.join('\n'))
+  } finally { retained.mockRestore() }
+})
+
+it('copies an alternate screen even when there is no retained terminal output', async () => {
+  const terminal = await mountedCopyTerminal()
+  await act(async () => new Promise<void>(resolve => terminal.write('\u001b[?1049hAlternate only', resolve)))
+
+  await copyFromTerminalMenu('Copy all output')
+  expect(useAppStore.getState().reportError).toHaveBeenCalledExactlyOnceWith(new Error('No retained terminal output. Clipboard unchanged. You can try Copy visible output.'))
+  await copyFromTerminalMenu('Copy visible output')
+  expect(fixture.writeClipboardText).toHaveBeenCalledExactlyOnceWith('Alternate only')
+})
+
+it('reports a scoped Terminal read failure and still copies from the other buffer', async () => {
+  const terminal = await mountedCopyTerminal()
+  await act(async () => new Promise<void>(resolve => terminal.write('Retained\u001b[?1049h\u001b[HVisible', resolve)))
+  const retained = vi.spyOn(terminal.buffer.normal, 'getLine').mockImplementation(() => { throw new Error('Buffer read failed') })
+  try {
+    await copyFromTerminalMenu('Copy all output')
+    expect(useAppStore.getState().reportError).toHaveBeenCalledExactlyOnceWith(new Error('Copy all output couldn’t read the terminal. Buffer read failed'))
+    expect(fixture.writeClipboardText).not.toHaveBeenCalled()
+    await copyFromTerminalMenu('Copy visible output')
+    expect(fixture.writeClipboardText).toHaveBeenCalledExactlyOnceWith('Visible')
+  } finally { retained.mockRestore() }
+})
+
+it('reports Terminal clipboard failure and leaves the original output and input usable', async () => {
+  const terminal = await mountedCopyTerminal()
+  await act(async () => new Promise<void>(resolve => terminal.write('Readable output', resolve)))
+  fixture.writeClipboardText.mockRejectedValueOnce(new Error('Clipboard unavailable'))
+  const report = vi.mocked(useAppStore.getState().reportError)
+
+  await copyFromTerminalMenu('Copy visible output')
+  expect(report).toHaveBeenCalledExactlyOnceWith(new Error('Copy visible output couldn’t write to the clipboard. Clipboard unavailable'))
+  await copyFromTerminalMenu('Copy all output')
+  expect(fixture.writeClipboardText.mock.calls.flat()).toEqual(['Readable output', 'Readable output'])
+  await act(async () => terminal.userInput('still works'))
+  expect(fixture.write).toHaveBeenLastCalledWith(session.control, 'still works', 'user', expect.anything())
 })
 
 it('releases only the GPU when hidden, parses ordered hidden bytes, and refreshes the same terminal on reveal', async () => {

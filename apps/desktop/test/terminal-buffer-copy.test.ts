@@ -1,23 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   joinBufferLines,
-  terminalCopyOutcome,
   terminalScrollbackText,
   terminalViewportText,
   type TerminalBufferLine,
   type TerminalBufferSnapshot
 } from '../src/renderer/src/lib/terminal-buffer-copy'
-
-/**
- * #638 的**真修复**这一侧：一条不经过选区的复制路。
- *
- * 为什么这个文件能存在，而选区那条路不能被测：desktop 包没有 DOM 环境，选区 API（`selectAll`、
- * `getSelection`）一个都调不到，所以「selectAll 绕过停用」那条推论在本仓无法验证（在册 #649）。
- * 缓冲区取值不同——接口就是三个纯取值方法，用假 buffer 直接喂，每条判据都能被单独变异钉住。
- *
- * 分工：这里守**取值与拼接**；「菜单上有没有这两个入口、点了会不会调到这里」由
- * terminal-buffer-copy-wiring 那一侧守（组件与取值分开，理由同 service-window-notice）。
- */
 
 /** 造一行。`wrapped` 表示它是上一行的续行。 */
 function line(text: string, wrapped = false): TerminalBufferLine {
@@ -151,50 +139,6 @@ describe('alternate buffer：两档范围读的不是同一块缓冲区', () => 
     // 于是静默 return，用户什么都拿不到，而历史其实好好地躺在 normal 里。
     expect(terminalViewportText(buffer([]), 24)).toBe('')
     expect(terminalScrollbackText(buffer(history))).toBe('run 1 output\nrun 2 output\nrun 3 output')
-  })
-})
-
-describe('terminalCopyOutcome：取到空不静默，说清哪一档空了', () => {
-  it('有文本时原样交出去写剪贴板', () => {
-    expect(terminalCopyOutcome('hello', 'visible')).toEqual({ kind: 'copy', text: 'hello' })
-  })
-
-  it('空串时不写剪贴板，改为给出一条提示', () => {
-    // 往剪贴板写空串会清掉用户原有的内容，所以 empty 支必须**没有** text 可写。
-    const outcome = terminalCopyOutcome('', 'all')
-    expect(outcome.kind).toBe('empty')
-    expect(outcome).not.toHaveProperty('text')
-  })
-
-  it('两档的提示各不相同，且都点名了另一档', () => {
-    // 提示的全部价值在于「现在该怎么办」。两档取值源不同（可见读 active、全部读 normal），
-    // 一档空着另一档往往正好有内容——所以必须点名另一档，而不是只说「没有内容」。
-    const visible = terminalCopyOutcome('', 'visible')
-    const all = terminalCopyOutcome('', 'all')
-    expect(visible.kind === 'empty' && visible.notice).toBeTruthy()
-    expect(all.kind === 'empty' && all.notice).toBeTruthy()
-    const visibleNotice = visible.kind === 'empty' ? visible.notice : ''
-    const allNotice = all.kind === 'empty' ? all.notice : ''
-    expect(visibleNotice, '两档提示相同——用户分不出是哪一档空了').not.toBe(allNotice)
-    expect(visibleNotice, '可见输出为空时没有指向「全部输出」这条出路').toContain('Copy all output')
-    expect(allNotice, '全部输出为空时没有指向「可见输出」这条出路').toContain('Copy visible output')
-  })
-
-  it('两档提示都说明 Agent 没受影响（原则 11 第 2 类）', () => {
-    // 取空是**我们这一步**没取到，不是 Agent 坏了。不说这句，用户会以为自己的 Agent 出了问题。
-    for (const scope of ['visible', 'all'] as const) {
-      const outcome = terminalCopyOutcome('', scope)
-      const notice = outcome.kind === 'empty' ? outcome.notice : ''
-      expect(notice, `${scope} 档的提示没说明 Agent 未受影响`).toContain('Agent is unaffected')
-      expect(notice, `${scope} 档的提示没说明剪贴板未被改动`).toContain('clipboard')
-    }
-  })
-
-  it('只有空串才走 empty；一个空格不是空', () => {
-    // 判据是「取到了没有」，不是「看起来像不像空」。若这里放宽成 trim 后为空，复制一行缩进
-    // （合法内容）就会被当成失败而不写剪贴板。
-    expect(terminalCopyOutcome(' ', 'visible').kind).toBe('copy')
-    expect(terminalCopyOutcome('\n', 'all').kind).toBe('copy')
   })
 })
 

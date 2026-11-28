@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
-  terminalCopyOutcome,
   terminalScrollbackText,
   terminalViewportText,
   type TerminalBufferLine,
@@ -165,15 +164,6 @@ describe('行为：规则在两种不同的 alternate-buffer 触发形态下都�
     describe(shape.name, () => {
       it('整段复制拿到 normal 的全部历史', () => {
         expect(terminalScrollbackText(buffer(history))).toBe(RETAINED)
-      })
-
-      it('整段复制的结局是"可写"，不是"取到空"', () => {
-        // 两种形态下都必须能写进剪贴板。跟着 active 走时，形态 B 会走到 empty 那一支——
-        // 提示是对的（比静默好），但它本不该发生：历史明明在 normal 里。
-        expect(terminalCopyOutcome(terminalScrollbackText(buffer(history)), 'all')).toEqual({
-          kind: 'copy',
-          text: RETAINED
-        })
       })
 
       it('可见输出读的是 alternate 那一屏，与历史无关', () => {
