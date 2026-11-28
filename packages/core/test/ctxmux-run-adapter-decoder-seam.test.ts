@@ -162,9 +162,11 @@ describe.each(['attach', 'replay', 'observeOutput'] as const)('%s projects the r
     const attach = primeWithAttachment(adapter, attachment)
     const runId = attachment.snapshot.run.id
     const result = method === 'observeOutput'
-      ? await adapter.observeOutput(runId, afterByte, () => {})
+      ? await adapter.observeOutput(runId, afterByte, () => {}).then(async observation => {
+        await observation.close()
+        return observation
+      })
       : await adapter[method](runId, afterByte)
-    if ('close' in result) await result.close()
     if (method === 'attach') await adapter.detach(runId)
 
     expect(attach).toHaveBeenCalledExactlyOnceWith(runId, afterByte)
