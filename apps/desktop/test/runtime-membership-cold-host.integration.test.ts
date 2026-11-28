@@ -18,6 +18,7 @@ import type { WebContents } from 'electron'
 
 vi.mock('electron', async () => { const { fixturePath: privateMembershipFixturePath } = await import("../../../test/fixture-values.mjs"); return { app: { getPath: () => privateMembershipFixturePath('unused-private-cold-membership') } } })
 const cleanup: Array<() => void | Promise<void>> = []
+const requireLiveDirectory = process.env.AGENTMUX_TEST_REQUIRE_LIST_LIVE === '1'
 afterEach(async () => {
   const errors: unknown[] = []
   for (const dispose of cleanup.splice(0).reverse()) try { await dispose() } catch (error) { errors.push(error) }
@@ -185,7 +186,9 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
   expect(status).toHaveBeenCalledTimes(4)
   expect(new Set(status.mock.calls.map(([runId]) => runId))).toEqual(new Set([uncertain.run.runId, healthy.run.runId, raw.runId, saved.runId]))
   expect(directory).not.toHaveBeenCalled()
-  if (kernel.runtime.capabilities['native.list_live'] === 1) {
+  const hasLiveDirectory = kernel.runtime.capabilities['native.list_live'] === 1
+  if (requireLiveDirectory) expect(hasLiveDirectory).toBe(true)
+  if (hasLiveDirectory) {
     expect(live).toHaveBeenCalledOnce()
     expect(historyPages).not.toHaveBeenCalled()
     expect((await live!.mock.results[0]!.value).map((run: NativeSummary) => run.id).sort())
@@ -194,6 +197,8 @@ it('cold actual Host/Main delivers original Agent and Terminal attachments befor
     expect(historyPages).toHaveBeenCalled()
     if (live) expect(live).not.toHaveBeenCalled()
   }
+  console.info('PRIVATE_MEMBERSHIP_READ=' + JSON.stringify({ hasLiveDirectory, liveRequests: live?.mock.calls.length ?? 0,
+    historyRequests: historyPages.mock.calls.length, fullStatusReads: status.mock.calls.length }))
   assertMembers(opening.snapshot!)
   directory.mockRestore(); historyPages.mockRestore(); status.mockRestore(); live?.mockRestore()
   const retainedOutput = await host.client.readRunReplay({ runId: saved.runId }, 0, 'raw')
