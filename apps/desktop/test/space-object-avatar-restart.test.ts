@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { createRequire } from 'node:module'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { candidateResolve } from '../scripts/candidate-package-resolve.mjs'
@@ -52,10 +52,15 @@ it('two fresh Node processes in different package locations retain original Main
       logLevel: 'silent'
     })
     const launcher = 'launch.mjs'
+    const headlessAsset = 'xterm-headless.cjs'
+    const headlessEntry = candidateResolve(repository, '@agentmux/terminal-semantics/headless')
     // Bundled imports share import.meta.url. Keep the CLI entry point separate from imported Core actors.
     await Promise.all([
       copyFile(join(beforePackage, entry), join(afterPackage, entry)),
-      ...[beforePackage, afterPackage].map(directory => writeFile(join(directory, launcher), "import './" + entry + "'\n"))
+      ...[beforePackage, afterPackage].flatMap(directory => [
+        copyFile(join(dirname(headlessEntry), headlessAsset), join(directory, headlessAsset)),
+        writeFile(join(directory, launcher), "import './" + entry + "'\n")
+      ])
     ])
     const execute = (directory: string, mode: 'write' | 'read') => {
       const child = spawnSync(process.execPath, [join(directory, launcher), mode], {
