@@ -5,6 +5,14 @@ import { defineConfig } from 'vitest/config'
 import owning from '../scripts/fixtures/mote-navigation-footer/vitest.owning.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'oversize-narrow-tools': { file: 'SpaceWorkbenchShell.tsx', before: ' || sidebars.chromeInFrame === true', after: '' },
+  'generic-thread-title': { file: 'MoteCooperation.tsx', before: "context?.nameSource === 'fallback' ?", after: 'false ?' },
+  'hide-requested-materials': { file: 'SpaceTopicsTree.tsx', before: 'sidebars?.revealTools?.()', after: 'void sidebars' },
+  'show-thread-tools': { file: 'SpaceWorkbenchShell.tsx', before: ' && sidebars.spaceToolsAvailable !== false', after: '' },
+  'leak-tool-toggle': { file: 'TopRowChrome.tsx', before: ' || sidebars?.spaceToolsAvailable === false) return null', after: ') return null' },
+  'read-hidden-agents': { file: 'SpaceWorkbenchShell.tsx', before: 'visible={active && visible}', after: 'visible={active}' },
+  'reset-agents-on-profile': { file: 'space-content-presentation.tsx', before: '    current.current = owner', after: "    useAppStore.setState({ workspaceTool: 'files-branches' }); current.current = owner" },
+  'hide-profile-context': { file: 'MoteDetailsPanel.tsx', before: '{soulOpen ? <div className="mote-details__original-context">', after: '{soulOpen && scope.topic.summary ? <div className="mote-details__original-context">' },
   'repeat-confirmed-goal': { file: 'GoalContinuationControl.tsx', before: '(reading.pending || reading.confirmed)', after: 'reading.pending' },
   'hide-review-intent': { file: 'MoteCooperation.tsx', before: '待你授权 · ${request.title}', after: '${request.title}' },
   'show-brand-instead-of-name': { file: 'MoteConversationIdentity.tsx', before: 'const name = scope.topic.title', after: 'const name = target?.name ?? scope.topic.title' },
@@ -52,5 +60,6 @@ export default defineConfig({ ...owning, root, plugins: [{ name: 'mote-initializ
   'apps/desktop/test/mote-quick-mode.test.tsx',
   'apps/desktop/test/mote-profile-entry.test.tsx',
   'apps/desktop/test/mote-profile-home.test.tsx',
+  'apps/desktop/test/mote-page-ownership.test.tsx',
   'apps/desktop/test/mote-conversation-switcher.test.tsx'
 ], testTimeout: 15000 } })

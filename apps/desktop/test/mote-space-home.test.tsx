@@ -1,20 +1,25 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, createElement } from 'react'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { ContinuousProgressLoop, FileReadParams, FileReadResult } from '@agentmux/core'
+import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
+import type { DesktopContinuityOperation } from '../src/shared/contracts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, moteType, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, neighborTab, customTab, customAgent, customMoteId, quietMoteId, moteTopics, moteDirectoryListing, scratchWorkspace } from './fixtures/mote-workface'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
-import { beginMoteStartupRecovery } from '../src/renderer/src/lib/mote-session-recovery'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { desktopWorkbenchObservationSchema } from '../src/shared/client-observation'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicIdentityPath, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
 import { createWorkbenchTab, documentKey, fileTabId } from '../src/renderer/src/lib/workbench-tabs'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
+
+vi.mock('../src/renderer/src/monaco', () => ({}))
+vi.mock('@monaco-editor/react', () => ({ default: ({ value, path }: { value: string; path: string }) =>
+  createElement('textarea', { 'data-source-model': path, value, readOnly: true }) }))
 
 let app: MoteAppFixture
 const rootPath = scratchTopicDirectoryName(PMO_TEAMS_TOPIC_ID)
@@ -38,6 +43,9 @@ async function type(selector: string, value: string) {
   const input = node<HTMLTextAreaElement>(selector)
   const disclosure = input.closest<HTMLDetailsElement>('.mote-new-discussion')
   if (disclosure && !disclosure.open) await moteClick(disclosure.querySelector<HTMLElement>('summary')!)
+  await typeField(input, value)
+}
+async function typeField(input: HTMLTextAreaElement, value: string) {
   await act(async () => {
     input.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -66,7 +74,7 @@ async function editPersona(topicId: string, floating = false) {
   }); await settleMoteApp()
   const menu = document.querySelector('[role="menu"]')
   expect(menu).not.toBeNull()
-  const edit = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Edit persona')
+  const edit = [...menu!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === (floating ? '编辑自我设定' : 'Edit persona'))
   expect(edit).toBeDefined(); await moteClick(edit!)
   expect(document.querySelector('[role="menu"]')).toBeNull()
 }
@@ -76,6 +84,17 @@ async function expectPersonaRegion(regionId: string) {
     const region = app.container.querySelector<HTMLElement>('.workspace-main-surface [data-workbench-region-id="' + regionId + '"]')
     expect(region).not.toBeNull()
     expect(region!.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+  })
+}
+
+async function expectOriginalEditor(tabId: string, regionId: string, path: string, content: string) {
+  await vi.waitFor(() => {
+    const editor = node<HTMLTextAreaElement>(`[data-workbench-tab-id="${tabId}"] [data-workbench-region-id="${regionId}"] [data-source-model]`)
+    expect(editor.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
+    const [, originalRegion, documentIdentity] = new URL(editor.dataset.sourceModel!).pathname.split('/').map(decodeURIComponent)
+    expect(originalRegion).toBe(regionId)
+    expect(documentIdentity).toContain(path)
+    expect(editor.value).toBe(content)
   })
 }
 
@@ -246,6 +265,7 @@ it('the floating persona menu opens an empty original Mote File without borrowin
   expect(selected).toMatchObject({ ...owner.space, topicId: owner.topic.id, tabId: expect.any(String), regionId: expect.any(String) })
   expect(tab?.regions[selected.regionId!]).toMatchObject({ kind: 'file', workspaceId: SCRATCH_WORKSPACE_ID, path: owner.path })
   await expectPersonaRegion(selected.regionId!)
+  await expectOriginalEditor(selected.tabId!, selected.regionId!, owner.path, '# Quiet original persona')
   expect(readPmoTeamsTopicFloatingState()?.open).toBe(false)
   expect(state.tabs[defaultTab.id]).toBe(before.tabs[defaultTab.id]); expect(state.tabs[neighborTab.id]).toBe(before.tabs[neighborTab.id])
   expect(state.sessions).toBe(before.sessions); expect(state.agentComposerDrafts).toBe(before.agentComposerDrafts)
@@ -266,8 +286,13 @@ it('a delayed floating persona read retains later Mote A to B to A choices and n
   await act(async () => { await control.mock.results[0]!.value }); await settleMoteApp()
   expect(read).toHaveBeenCalledExactlyOnceWith(SCRATCH_WORKSPACE_ID, owner.path)
   for (const id of [customMoteId, owner.topic.id]) await moteClick(app.panel().querySelector<HTMLElement>('[data-mote-topic-id="' + id + '"]')!)
-  await moteClick(button('Profile')); await type('[aria-label="A question for this Mote"]', 'Keep this later quiet question.')
-  const before = useAppStore.getState(), floating = readPmoTeamsTopicFloatingState(), home = homeExpanded(), input = node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')
+  const manage = app.panel().querySelector<HTMLButtonElement>('[data-mote-main-agent-trigger]')
+  expect(manage).not.toBeNull(); await moteClick(manage!)
+  const menu = document.querySelector<HTMLElement>('[data-mote-main-agent-dialog]')
+  expect(menu).not.toBeNull()
+  const { question: input } = await revealDiscussionQuestion(menu!)
+  await typeField(input, 'Keep this later quiet question.')
+  const before = useAppStore.getState(), floating = readPmoTeamsTopicFloatingState(), home = homeExpanded()
   expect(floating?.open).toBe(true); expect(floating?.targetTopicId).toBe(owner.topic.id)
   await act(async () => finish()); await settleMoteApp()
   expect(readPmoTeamsTopicFloatingState()).toEqual(floating)
@@ -278,10 +303,15 @@ it('a delayed floating persona read retains later Mote A to B to A choices and n
   const retainedFile = Object.values(useAppStore.getState().tabs).find(tab => tab.topicId === owner.topic.id &&
     Object.values(tab.regions).some(region => region.kind === 'file' && region.path === owner.path))!
   expect(retainedFile).toBeDefined()
-  const fileChoice = app.panel().querySelector<HTMLButtonElement>('button[data-workbench-tab-id="' + retainedFile.id + '"]')
-  expect(fileChoice).not.toBeNull(); await moteClick(fileChoice!)
-  expect(readPmoTeamsTopicFloatingState()).toMatchObject({ targetTopicId: owner.topic.id, targetTabId: retainedFile.id,
-    reference: { displayWorkspaceId: SCRATCH_WORKSPACE_ID, tabId: retainedFile.id, regionId: retainedFile.layout.activeRegionId } })
+  await moteClick(menu!.querySelector<HTMLElement>('[aria-label="关闭主 Agent 菜单"]')!)
+  read.mockImplementation(async (_workspace, path) => ({ status: 'read', document: { path, content: '# Retained delayed quiet persona', revision } }))
+  await editPersona(owner.topic.id, true)
+  expect(control).toHaveBeenCalledTimes(2)
+  await act(async () => { await control.mock.results[1]!.value }); await settleMoteApp()
+  expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ ...owner.space, topicId: owner.topic.id,
+    workspaceId: SCRATCH_WORKSPACE_ID, tabId: retainedFile.id, regionId: retainedFile.layout.activeRegionId })
+  if (readPmoTeamsTopicFloatingState()?.open) await moteClick(app.panel().querySelector<HTMLButtonElement>('[aria-label="Close Mote"]')!)
+  await expectOriginalEditor(retainedFile.id, retainedFile.layout.activeRegionId, owner.path, '# Retained delayed quiet persona')
   expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })
 
@@ -319,7 +349,7 @@ it('keeps the same original file tree only in Discussion while other Mote pages 
 
 it('reveals the original New note input in Discussion even when its file dock was closed', async () => {
   useAppStore.setState({ toolsOpen: false, explorerCollapsed: { [SCRATCH_WORKSPACE_ID]: true } })
-  const create = vi.spyOn(api.files, 'create')
+  const create = vi.spyOn(useAppStore.getState(), 'createPath')
   await app.mount(); await moteClick(button('Ideas'))
   const before = useAppStore.getState()
   await moteClick(button('New note'))
@@ -347,11 +377,16 @@ it('opens the exact original profile file in the Discussion Editor after hiding 
   const read = vi.spyOn(api.files, 'read').mockImplementation(async (_workspace, path) => ({ status: 'read', document: { path, revision, content: '# Original profile' } }))
   await app.mount(); await moteClick(button('Profile'))
   const before = useAppStore.getState()
-  await moteClick(button('Edit profile'))
+  expect(app.container.querySelector('.mote-details__introduction')).toBeNull()
+  await moteClick(node('.mote-details__soul > summary'))
+  await moteClick(button('Open original context'))
   expect(homeExpanded()).toBeNull()
+  expect(button('Discussion').getAttribute('aria-selected')).toBe('true')
   expect(read).toHaveBeenCalledWith(SCRATCH_WORKSPACE_ID, rootPath + '/topic.md')
   const files = Object.values(useAppStore.getState().tabs).flatMap(tab => Object.values(tab.regions).filter(region => region.kind === 'file'))
   expect(files).toContainEqual(expect.objectContaining({ kind: 'file', workspaceId: SCRATCH_WORKSPACE_ID, path: rootPath + '/topic.md' }))
+  const selection = useAppStore.getState().workbenchSpaceSelection!
+  await expectOriginalEditor(selection.tabId!, selection.regionId!, rootPath + '/topic.md', '# Original profile')
   expect(useAppStore.getState().tabs[defaultTab.id]).toBe(before.tabs[defaultTab.id])
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
@@ -403,9 +438,16 @@ it('makes original memory a first-class home entry while keeping its exact sourc
 })
 
 it('returns to each original home and Ideas reading position with its unsent inputs intact', async () => {
-  await app.mount(); await moteClick(button('Profile'))
+  vi.spyOn(api.files, 'listPublic').mockImplementation(async params => moteDirectoryListing(params, rootPath, [
+    { path: rootPath + '/experiment.md', name: 'experiment.md', isDirectory: false, isSymlink: false, ignored: false, mtimeMs: 2 }
+  ]))
+  readMainRole(savePrimaryLocation())
+  await app.mount()
+  const draft = await revealDiscussionQuestion(await openConversationSwitcher())
+  await typeField(draft.question, 'Keep our question beside the original work.')
+  await closeConversationSwitcher()
+  await moteClick(button('Profile'))
   const profile = node<HTMLElement>('[aria-label="Mote profile"]')
-  await type('[aria-label="A question for this Mote"]', 'Keep our question beside the original work.')
   await act(async () => { profile.scrollTop = 144; profile.dispatchEvent(new Event('scroll')) })
   await moteClick(button('Ideas'))
   const ideas = node<HTMLElement>('[aria-label="Mote ideas"]')
@@ -416,28 +458,37 @@ it('returns to each original home and Ideas reading position with its unsent inp
   await act(async () => { ideas.scrollTop = 312; ideas.dispatchEvent(new Event('scroll')) })
   await moteClick(button('Profile'))
   expect(node<HTMLElement>('[aria-label="Mote profile"]').scrollTop).toBe(144)
-  expect(node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]').value).toBe('Keep our question beside the original work.')
   await moteClick(button('Calendar')); await moteClick(button('Ideas'))
   expect(node<HTMLElement>('[aria-label="Mote ideas"]').scrollTop).toBe(312)
   expect(node<HTMLTextAreaElement>('[aria-label="Idea direction"]').value).toBe('Compare one exact source.')
   expect(node<HTMLTextAreaElement>('[aria-label="Idea feedback comment"]').value).toBe('Retain the unsent source feedback.')
   expect(node('.mote-details__preview').textContent).toContain('Keep the source and its decisions.')
+  await moteClick(button('Discussion'))
+  expect((await revealDiscussionQuestion(await openConversationSwitcher())).question.value).toBe('Keep our question beside the original work.')
   expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 
 it('keeps the original private-chat draft and manual question through Ideas and Calendar navigation', async () => {
-  useAppStore.setState({ manualConnectionSelections: { lark: { hostId: 'local', runtimeId: 'original-chat-host' } } })
+  vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue({ hostId: 'local', runtimeId: 'original-chat-host' })
   const chatRead = vi.spyOn(api.moteChat, 'call').mockImplementation(async method => {
     if (method === 'space.mote.chat.inspect') return { configuration: null, operation: null }
     throw new Error('Chat activity observation is outside this navigation fixture. Original input stays available.')
   })
-  await app.mount(); await moteClick(button('Profile')); await settleMoteApp()
+  await app.mount()
+  const { question } = await revealDiscussionQuestion(await openConversationSwitcher())
+  await typeField(question, 'Keep this new-discussion question unsent.')
+  await closeConversationSwitcher()
+  await moteClick(button('Profile')); await settleMoteApp()
+  const preferences = node<HTMLDetailsElement>('.mote-profile__preferences')
+  expect(preferences.open).toBe(false)
+  await moteClick(preferences.querySelector('summary')!); await settleMoteApp()
   const chat = node('[data-mote-private-chat]'), interval = node<HTMLInputElement>('[aria-label="Guest conversation inactivity in minutes"]')
-  expect(chat.closest('.mote-profile__preferences')).toBeNull()
+  expect(chat.closest('.mote-profile__preferences')).toBe(preferences)
+  expect(preferences.open).toBe(true)
+  await vi.waitFor(() => expect(chatRead).toHaveBeenCalledWith('space.mote.chat.inspect', expect.anything(), { hostId: 'local', runtimeId: 'original-chat-host' }))
   const target = chatRead.mock.calls.find(([method]) => method === 'space.mote.chat.inspect')![1]
   const before = useAppStore.getState()
-  await type('[aria-label="A question for this Mote"]', 'Keep this new-discussion question unsent.')
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(interval, '47')
     interval.dispatchEvent(new Event('input', { bubbles: true }))
@@ -446,7 +497,9 @@ it('keeps the original private-chat draft and manual question through Ideas and 
   expect(node('[data-mote-private-chat]')).toBe(chat)
   expect(node<HTMLInputElement>('[aria-label="Guest conversation inactivity in minutes"]')).toBe(interval)
   expect(interval.value).toBe('47')
-  expect(node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]').value).toBe('Keep this new-discussion question unsent.')
+  expect(preferences.open).toBe(true)
+  await moteClick(button('Discussion'))
+  expect((await revealDiscussionQuestion(await openConversationSwitcher())).question.value).toBe('Keep this new-discussion question unsent.')
   expect(chatRead.mock.calls.length).toBeGreaterThan(0)
   for (const [method, input, owner] of chatRead.mock.calls) {
     expect(['space.mote.chat.inspect', 'space.mote.chat.diagnose']).toContain(method)
@@ -621,16 +674,23 @@ const arrangement = (id: string, offset: number, status: ContinuousProgressLoop[
   futureIntentId: 'intent-' + id, afterMs: 60000, intervalMs: 1000, nextCheckAt: Date.now() + offset,
   prompt: 'Original arrangement ' + id
 })
+const arrangementSpaceId = directoryIdentity(scratchWorkspace.hostId, defaultAgent.workspacePath)
+const arrangementQuery = { mote: { spaceId: arrangementSpaceId, zoneId: homeZoneId(arrangementSpaceId),
+  expectedResource: { hostId: scratchWorkspace.hostId, workspaceId: scratchWorkspace.id, workspacePath: scratchWorkspace.path } } }
+const moteScheduleReads = () => vi.mocked(api.schedule.list).mock.calls.flatMap(([params]) => params.mote ? [params] : [])
+const arrangementPage = (schedules: ContinuousProgressLoop[]) => ({ schedules, executionScope: 'connected-host' as const,
+  moteScope: { status: 'confirmed' as const, moteId: PMO_TEAMS_TOPIC_ID, directoryPaths: [defaultAgent.workspacePath] } })
 
 it('shows a bounded reading of original arrangements and opens the selected row in the existing Calendar', async () => {
   confirmOriginalHome()
   const saved = [arrangement('later', 40000), arrangement('ended', 1, 'stopped'), arrangement('next', 20000), arrangement('first', 10000), arrangement('third', 30000)]
-  vi.mocked(api.schedule.list).mockImplementation(async params => ({ schedules: params.scope ? saved : saved.filter(record => record.agentSessionId === params.target?.agentSessionId), executionScope: 'connected-host' }))
+  vi.mocked(api.schedule.list).mockImplementation(async params => params.mote
+    ? arrangementPage(saved) : { schedules: [], executionScope: 'connected-host' })
   const intervals = vi.spyOn(window, 'setInterval'), cleared = vi.spyOn(window, 'clearInterval')
   const activeReaders = () => intervals.mock.calls.filter(([, delay], index) => delay === 5000 &&
     intervals.mock.results[index]?.type === 'return' && !cleared.mock.calls.some(([timer]) => timer === intervals.mock.results[index]?.value)).length
   await app.mount(); await moteClick(button('Profile'))
-  expect(vi.mocked(api.schedule.list).mock.calls.filter(([params]) => params.scope).map(([params]) => params)).toEqual([{ scope: { hostId: defaultAgent.hostId, workspacePath: defaultAgent.workspacePath } }])
+  expect(moteScheduleReads()).toEqual([arrangementQuery])
   const upcoming = node('[aria-label="Next arrangements"]')
   expect([...upcoming.querySelectorAll('[data-upcoming-id]')].map(row => row.getAttribute('data-upcoming-id'))).toEqual(['first', 'next', 'third'])
   const visibleConsumers = activeReaders()
@@ -638,9 +698,9 @@ it('shows a bounded reading of original arrangements and opens the selected row 
   const drafts = useAppStore.getState().agentComposerDrafts
   await moteClick(button('Ideas'))
   expect(activeReaders()).toBe(visibleConsumers - 1)
-  const reads = vi.mocked(api.schedule.list).mock.calls.filter(([params]) => params.scope).length
+  const reads = moteScheduleReads().length
   await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({ ...session, updatedAt: session.updatedAt + 1 })) })))
-  await settleMoteApp(); expect(vi.mocked(api.schedule.list).mock.calls.filter(([params]) => params.scope)).toHaveLength(reads)
+  await settleMoteApp(); expect(moteScheduleReads()).toHaveLength(reads)
   await moteClick(button('Profile'))
   expect(activeReaders()).toBe(visibleConsumers)
   await moteClick(node('[data-upcoming-id="next"]'))
@@ -656,57 +716,88 @@ it('shows a bounded reading of original arrangements and opens the selected row 
 
 it('keeps confirmed upcoming rows and independent work available when the original read fails, then recovers on the same scope', async () => {
   confirmOriginalHome()
-  vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [arrangement('retained', 10000)], executionScope: 'connected-host' })
+  readMainRole(savePrimaryLocation())
+  const saved = [arrangement('retained', 10000)]
+  let unavailable = false
+  vi.mocked(api.schedule.list).mockImplementation(async params => {
+    if (!params.mote) return { schedules: [], executionScope: 'connected-host' }
+    if (unavailable) throw new Error('Original arrangement observation unavailable.')
+    return arrangementPage(saved)
+  })
   await app.mount(); await moteClick(button('Profile'))
   const original = node('[data-upcoming-id="retained"]')
   await moteClick(button('Ideas'))
-  vi.mocked(api.schedule.list).mockRejectedValueOnce(new Error('Original arrangement observation unavailable.'))
+  unavailable = true
   await moteClick(button('Profile'))
   expect(node('[aria-label="Next arrangements"]').textContent).toContain('Original arrangement observation unavailable.')
   expect(node('[data-upcoming-id="retained"]')).toBe(original)
-  const question = node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')
+  await moteClick(button('Discussion'))
+  const { question } = await revealDiscussionQuestion(await openConversationSwitcher())
   expect(question.disabled).toBe(false)
-  await type('[aria-label="A question for this Mote"]', 'Work continues while arrangements recover.')
+  await typeField(question, 'Work continues while arrangements recover.')
+  await closeConversationSwitcher()
+  await moteClick(button('Profile'))
+  expect(node('[aria-label="Next arrangements"]').textContent).toContain('Original arrangement observation unavailable.')
+  unavailable = false
   await moteClick(button('Retry arrangements'))
   expect(node('[aria-label="Next arrangements"]').textContent).not.toContain('Original arrangement observation unavailable.')
   expect(node('[data-upcoming-id="retained"]')).toBe(original)
-  expect(question.value).toBe('Work continues while arrangements recover.')
-  expect(vi.mocked(api.schedule.list).mock.calls.filter(([params]) => params.scope).map(([params]) => params)).toEqual(Array.from({ length: 3 }, () => ({ scope: { hostId: defaultAgent.hostId, workspacePath: defaultAgent.workspacePath } })))
+  expect(moteScheduleReads()).toEqual(Array.from({ length: 4 }, () => arrangementQuery))
+  await moteClick(button('Discussion'))
+  expect((await revealDiscussionQuestion(await openConversationSwitcher())).question.value).toBe('Work continues while arrangements recover.')
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 
 it('keeps the original on-open recovery eligible while its companion home covers the retained conversation', async () => {
-  const cleanup = beginMoteStartupRecovery()
-  try {
-    const reference = { hostId: customAgent.hostId, sessionId: customAgent.id, displayWorkspaceId: SCRATCH_WORKSPACE_ID,
-      groupId: 'mote-group', tabId: customTab.id, regionId: 'custom-region' }
-    const topics = moteTopics.map(topic => topic.id === customMoteId ? { ...topic,
-      quickMode: { status: 'saved' as const, version: 'confirmed-original', defaults: { conversation: reference, recovery: 'on-open' as const } } } : topic)
-    vi.mocked(api.scratch.listTopics).mockResolvedValue(topics)
-    vi.mocked(api.scratch.readTopic).mockImplementation(async (_workspace, id) => topics.find(topic => topic.id === id) ?? null)
-    useAppStore.setState(state => ({ projectRailOpen: true, sessions: state.sessions.map(session => session.id === customAgent.id ? { ...customAgent, processState: 'exited' as const } : session),
-      scratchTopicSnapshots: { ...state.scratchTopicSnapshots, [SCRATCH_WORKSPACE_ID]: { ...state.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]!, topics } } }))
-    const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'reattachable', session: customAgent })
-    const before = useAppStore.getState()
-    await app.mount()
-    expect(recover).not.toHaveBeenCalled()
-    await moteClick(node<HTMLButtonElement>('[data-space-nav="topic:' + customMoteId + '"]'))
-    expect(homeExpanded()).toBeNull()
-    await moteClick(button('Profile'))
-    expect(homeExpanded()).not.toBeNull()
-    expect(recover).toHaveBeenCalledExactlyOnceWith(customAgent.control, customAgent.workspacePath, expect.any(String), { trigger: 'workspace-open', timingOverride: 'on-open' })
-    await moteClick(button('Discussion'))
-    expect(homeExpanded()).toBeNull()
-    expect(recover).toHaveBeenCalledTimes(1)
-    expect(useAppStore.getState().tabs).toBe(before.tabs)
-    expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
-    expect(useAppStore.getState().sessions.find(session => session.id === customAgent.id)?.control).toEqual(customAgent.control)
-    expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
-  } finally { cleanup() }
+  const reference = { hostId: customAgent.hostId, sessionId: customAgent.id, displayWorkspaceId: SCRATCH_WORKSPACE_ID,
+    groupId: 'mote-group', tabId: customTab.id, regionId: 'custom-region' }
+  const topics = moteTopics.map(topic => topic.id === customMoteId ? { ...topic,
+    quickMode: { status: 'saved' as const, version: 'confirmed-original', defaults: { conversation: reference, recovery: 'on-open' as const } } } : topic)
+  vi.mocked(api.scratch.listTopics).mockResolvedValue(topics)
+  vi.mocked(api.scratch.readTopic).mockImplementation(async (_workspace, id) => topics.find(topic => topic.id === id) ?? null)
+  readMainRole(reference, customMoteId)
+  useAppStore.setState(state => ({ projectRailOpen: true, sessions: state.sessions.map(session => session.id === customAgent.id ? { ...customAgent, processState: 'exited' as const } : session),
+    scratchTopicSnapshots: { ...state.scratchTopicSnapshots, [SCRATCH_WORKSPACE_ID]: { ...state.scratchTopicSnapshots[SCRATCH_WORKSPACE_ID]!, topics } } }))
+  let operation: DesktopContinuityOperation | null = null
+  const inspect = vi.spyOn(api.moteDialogue, 'inspectRecovery').mockImplementation(async () => ({ operation }))
+  const ensure = vi.spyOn(api.moteDialogue, 'ensureRecovery').mockImplementation(async request => {
+    operation = { operationId: request.operationId, agentSessionId: reference.sessionId, trigger: 'manual', previousRun: request.expectedRun,
+      policy: DEFAULT_AGENT_CONTINUITY_POLICY, admittedAt: 1, observedAt: 1, rechecks: 0, kind: 'pending', reason: 'operation-unconfirmed',
+      evidence: { kind: 'run-unknown', observedAt: 1, message: 'Waiting for the original recovery receipt.' },
+      moteMainEntry: { target: request.target, expectedRoleRevision: request.expectedRoleRevision, reference: request.reference } }
+    return { operation }
+  })
+  const before = useAppStore.getState()
+  await app.mount()
+  expect(inspect).not.toHaveBeenCalled(); expect(ensure).not.toHaveBeenCalled()
+  await moteClick(node<HTMLButtonElement>('[data-space-nav="topic:' + customMoteId + '"]'))
+  expect(homeExpanded()).toBeNull()
+  await vi.waitFor(() => expect(ensure).toHaveBeenCalledOnce())
+  const request = ensure.mock.calls[0]![0]
+  expect(request).toMatchObject({ reference, expectedRun: customAgent.control.run, expectedRoleRevision: 'saved-main' })
+  expect(request.operationId).toMatch(/^mote-entry-[a-f0-9]{64}$/u)
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(request)
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.map(session =>
+    session.kind === 'agent' && session.id === customAgent.id ? { ...session, continuity: operation! } : session) })))
+  await moteClick(button('Profile'))
+  expect(homeExpanded()).not.toBeNull()
+  expect(inspect).toHaveBeenCalledTimes(1); expect(ensure).toHaveBeenCalledOnce()
+  await moteClick(button('Discussion'))
+  expect(homeExpanded()).toBeNull()
+  await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(2))
+  expect(inspect).toHaveBeenLastCalledWith(request)
+  expect(ensure).toHaveBeenCalledOnce()
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+  expect(useAppStore.getState().sessions.find(session => session.id === customAgent.id)?.control).toEqual(customAgent.control)
+  expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 
 it('does not let a late original file opening collapse a subsequently reopened companion home', async () => {
   useAppStore.setState({ projectRailOpen: true })
+  vi.spyOn(api.files, 'listPublic').mockImplementation(async params => moteDirectoryListing(params, rootPath, [
+    { path: rootPath + '/experiment.md', name: 'experiment.md', isDirectory: false, isSymlink: false, mtimeMs: 2 }
+  ]))
   let finish!: () => void
   const read = vi.spyOn(api.files, 'read').mockImplementation((_workspace, path) => new Promise(resolve => {
     finish = () => resolve({ status: 'read', document: { path, content: '# Original file retained', revision } })
@@ -729,92 +820,96 @@ it.each([false, true])('reveals a newly saved home arrangement after the existin
   const previous = arrangement('previous', 20000), added = arrangement('newly-saved', 10000)
   let records = [previous], finish!: () => void, holdScope = false
   vi.mocked(api.schedule.list).mockImplementation(params => {
-    if (!params.scope) return Promise.resolve({ schedules: records.filter(record => record.agentSessionId === params.target?.agentSessionId), executionScope: 'connected-host' })
-    if (holdScope) return new Promise(resolve => { finish = () => resolve({ schedules: records, executionScope: 'connected-host' }) })
-    return Promise.resolve({ schedules: records, executionScope: 'connected-host' })
+    if (!params.mote) return Promise.resolve({ schedules: [], executionScope: 'connected-host' })
+    if (holdScope) return new Promise(resolve => { finish = () => resolve(arrangementPage(records)) })
+    return Promise.resolve(arrangementPage(records))
   })
   await app.mount(); await moteClick(button('Calendar'))
   await moteClick(button('Upcoming'))
   expect(node('.mote-calendar [data-schedule-id="previous"]')).not.toBeNull()
   await moteClick(button('New arrangement'))
-  expect(node<HTMLDetailsElement>('.mote-calendar .schedule-create').open).toBe(true)
+  expect(node('.mote-calendar [role="dialog"][aria-label="New arrangement"]')).not.toBeNull()
   records = [added, previous]
   await moteClick(button('Profile'))
   expect(node('[data-upcoming-id="newly-saved"]')).not.toBeNull()
   holdScope = true
   await moteClick(node('[data-upcoming-id="newly-saved"]'))
   expect(finish).toBeTypeOf('function')
+  expect(moteScheduleReads().at(-1)).toEqual(arrangementQuery)
   expect(app.container.querySelector('.mote-calendar [data-schedule-id="newly-saved"]')).toBeNull()
-  const input = node<HTMLTextAreaElement>('.mote-calendar [aria-label="Arranged message"]')
-  if (cancelReveal) await act(async () => {
-    input.focus(); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Keep this later arrangement thought.')
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+  let input: HTMLTextAreaElement | undefined
+  if (cancelReveal) {
+    await moteClick(button('New arrangement'))
+    input = node<HTMLTextAreaElement>('.mote-calendar [aria-label="Arranged message"]')
+    await typeField(input, 'Keep this later arrangement thought.')
+  }
   await act(async () => finish()); await settleMoteApp()
   const row = node<HTMLDetailsElement>('.mote-calendar [data-schedule-id="newly-saved"] details')
   expect(row.open).toBe(!cancelReveal)
-  expect(document.activeElement).toBe(cancelReveal ? input : row.querySelector('summary'))
-  if (cancelReveal) expect(input.value).toBe('Keep this later arrangement thought.')
+  expect(document.activeElement).toBe(input ?? row.querySelector('summary'))
+  if (input) expect(input.value).toBe('Keep this later arrangement thought.')
   expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 
 
-it('keeps one shared navigation and original new-discussion draft across all four Mote pages without replacing the original workface', async () => {
+it('keeps one shared navigation and original new-discussion draft across the five Mote pages without replacing the original workface', async () => {
+  readMainRole(savePrimaryLocation())
   useAppStore.setState({ projectRailOpen: true })
   await app.mount(); await openHome()
+  await moteClick(button('Discussion'))
   const navigation = node('[aria-label="Mote pages"]')
-  const question = node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')
-  const disclosure = question.closest<HTMLDetailsElement>('.mote-new-discussion')!
-  expect(disclosure.open).toBe(false)
-  const composer = originalComposer()
-  await type('[aria-label="A question for this Mote"]', 'A new question, kept separately from the current discussion.')
+  const mainComposer = () => node<HTMLElement>('.workbench-context-frame .mote-composer-surface [aria-label="Message Agent"]')
+  const composer = mainComposer()
+  const { question } = await revealDiscussionQuestion(await openConversationSwitcher())
+  await typeField(question, 'A new question, kept separately from the current discussion.')
+  await closeConversationSwitcher()
   const before = useAppStore.getState()
   const reads = vi.mocked(api.files.readPublic).mock.calls.length
-  for (const mode of ['Discussion', 'Profile', 'Ideas', 'Calendar', 'Profile', 'Discussion']) {
+  for (const mode of ['Threads', 'Profile', 'Ideas', 'Calendar', 'Profile', 'Discussion']) {
     await moteClick(button(mode))
     expect(node('[aria-label="Mote pages"]')).toBe(navigation)
-    expect(node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')).toBe(question)
-    expect(app.container.querySelectorAll('[aria-label="A question for this Mote"]')).toHaveLength(1)
-    expect(question.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
-    expect(question.disabled).toBe(false)
+    expect(document.querySelector('[data-mote-switcher-dialog]')).toBeNull()
     expect(button(mode).getAttribute('aria-selected')).toBe('true')
-    expect(originalComposer()).toBe(composer)
+    expect(mainComposer()).toBe(composer)
   }
-  await moteClick(disclosure.querySelector<HTMLElement>('summary')!)
-  expect(disclosure.open).toBe(false)
-  expect(disclosure.querySelector('summary')?.textContent).toContain('Continue draft')
-  expect(question.value).toBe('A new question, kept separately from the current discussion.')
   expect(vi.mocked(api.files.readPublic).mock.calls).toHaveLength(reads)
+  const picker = await openConversationSwitcher()
+  expect(picker.querySelector('.mote-new-discussion > summary')?.textContent).toContain('继续独立讨论草稿')
+  const restored = (await revealDiscussionQuestion(picker)).question
+  expect(restored.disabled).toBe(false)
+  expect(restored.value).toBe('A new question, kept separately from the current discussion.')
   expect(useAppStore.getState().tabs).toBe(before.tabs)
   expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
 })
 
-it('retains the original pending question across local page switches and prepares it only once', async () => {
+it('retains the original pending question after a page switch and prepares it once on explicit retry', async () => {
+  readMainRole(savePrimaryLocation())
   useAppStore.setState({ projectRailOpen: true })
   await app.mount(); await openHome()
-  await type('[aria-label="A question for this Mote"]', 'Hold this one original preparation.')
+  await moteClick(button('Discussion'))
+  const { question, prepare } = await revealDiscussionQuestion(await openConversationSwitcher())
+  await typeField(question, 'Hold this one original preparation.')
   const replies: (() => void)[] = []
-  vi.mocked(api.files.readPublic).mockImplementation(params => new Promise(resolve => replies.push(() => resolve(material(params)))))
+  vi.mocked(api.files.readPublic).mockImplementation(params => params.path === 'SOUL.md' || params.path === 'BEHAVIOR.md'
+    ? new Promise(resolve => replies.push(() => resolve(material(params)))) : Promise.resolve(material(params)))
   const before = useAppStore.getState()
-  const question = node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')
-  await moteClick(button('Prepare this question in a new discussion'))
+  await moteClick(prepare)
   expect(replies).toHaveLength(2)
-  const disclosure = question.closest<HTMLDetailsElement>('.mote-new-discussion')!
-  await moteClick(disclosure.querySelector<HTMLElement>('summary')!)
-  expect(disclosure.open).toBe(false)
-  expect(disclosure.querySelector('summary')?.textContent).toContain('Preparing discussion')
-  for (const page of ['Discussion', 'Ideas', 'Calendar', 'Profile']) {
-    await moteClick(button(page))
-    expect(node<HTMLTextAreaElement>('[aria-label="A question for this Mote"]')).toBe(question)
-    expect(question.closest('[hidden], [inert], [aria-hidden="true"]')).toBeNull()
-    expect(button('Reading original materials').disabled).toBe(true)
-    await act(async () => question.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })))
-    expect(replies).toHaveLength(2)
-  }
+  expect(prepare.disabled).toBe(true)
+  await act(async () => question.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })))
+  expect(replies).toHaveLength(2)
+  await moteClick(button('Ideas')); await moteClick(button('Calendar')); await moteClick(button('Profile'))
+  expect(document.querySelector('[data-mote-switcher-dialog]')).toBeNull()
   vi.mocked(api.files.readPublic).mockImplementation(async params => material(params))
   await act(async () => replies.forEach(reply => reply())); await settleMoteApp()
+  expect(button('Profile').getAttribute('aria-selected')).toBe('true')
+  expect(useAppStore.getState().tabs).toBe(before.tabs)
+  await moteClick(button('Discussion'))
+  const retry = await revealDiscussionQuestion(await openConversationSwitcher())
+  expect(retry.question.value).toBe('Hold this one original preparation.')
+  await moteClick(retry.prepare)
   const created = Object.values(useAppStore.getState().tabs).filter(tab => !before.tabs[tab.id])
   expect(created).toHaveLength(1)
   expect(useAppStore.getState().agentComposerDrafts[created[0]!.layout.activeRegionId]).toBe('Hold this one original preparation.')
@@ -854,9 +949,9 @@ function savePrimaryLocation(tabId = defaultTab.id) {
   return current
 }
 
-function readMainRole(current: MoteDefaultConversation | null) {
+function readMainRole(current: MoteDefaultConversation | null, moteId = PMO_TEAMS_TOPIC_ID) {
   vi.spyOn(api.moteDialogue, 'read').mockImplementation(async ({ target }) => ({
-    main: { target, identity: { hostId: 'local', moteId: PMO_TEAMS_TOPIC_ID }, status: 'ready', resource: null,
+    main: { target, identity: { hostId: 'local', moteId }, status: 'ready', resource: null,
       documentRevision: revision, roleRevision: 'saved-main', current, issue: null },
     links: [], incarnation: 'profile-links', throughSequence: 0, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null
   }))
@@ -867,6 +962,22 @@ async function openConversationSwitcher() {
   const popup = document.querySelector<HTMLElement>('[data-mote-switcher-dialog]')
   expect(popup).not.toBeNull()
   return popup!
+}
+
+async function closeConversationSwitcher() {
+  const close = document.querySelector<HTMLButtonElement>('[data-mote-switcher-dialog] [aria-label="关闭对话切换"]')
+  expect(close).not.toBeNull()
+  await moteClick(close!)
+}
+
+async function revealDiscussionQuestion(picker: HTMLElement) {
+  const disclosure = picker.querySelector<HTMLDetailsElement>('.mote-new-discussion')
+  expect(disclosure).not.toBeNull()
+  if (!disclosure!.open) await moteClick(disclosure!.querySelector<HTMLElement>('summary')!)
+  const question = disclosure!.querySelector<HTMLTextAreaElement>('[aria-label="想讨论的问题"]')
+  const prepare = disclosure!.querySelector<HTMLButtonElement>('[aria-label="准备独立讨论草稿"]')
+  expect(question).not.toBeNull(); expect(prepare).not.toBeNull()
+  return { question: question!, prepare: prepare! }
 }
 
 it('returns from a chosen member and Profile to the saved main Agent without replacing either original workface or draft', async () => {

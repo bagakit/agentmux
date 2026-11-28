@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, savedMoteKey } from './fixtures/mote-workface'
@@ -8,6 +8,12 @@ import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-mo
 import { useAppStore } from '../src/renderer/src/store'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingOpen, usePmoTeamsTopicFloatingState } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import * as workbenchProjection from '../src/renderer/src/lib/workbench-projection'
+
+function originalFloatingState() {
+  const state = readPmoTeamsTopicFloatingState()
+  assert.isNotNull(state)
+  return state
+}
 
 let app: MoteAppFixture
 beforeEach(() => { app = createMoteApp() })
@@ -43,7 +49,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     expect(input.closest('[hidden], [inert]')).toBeNull()
     expect(input.textContent).toContain('Default unsent')
     expect(input.closest<HTMLElement>('[data-workbench-group-id]')?.dataset.workbenchGroupId).toBe(reference.groupId)
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual(reference)
+    expect(originalFloatingState().reference).toEqual(reference)
     expect(useAppStore.getState().layouts).toBe(before.layouts)
     expect(useAppStore.getState().sessions.map(session => [session.id, session.hostId, session.workspacePath, session.processState]))
       .toEqual(before.sessions.map(session => [session.id, session.hostId, session.workspacePath, session.processState]))
@@ -63,7 +69,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     const create = app.panel().querySelector<HTMLButtonElement>('[aria-label="New discussion"]')!
     expect(create).not.toBeNull()
     await moteClick(create)
-    const current = useAppStore.getState(), selected = readPmoTeamsTopicFloatingState()
+    const current = useAppStore.getState(), selected = originalFloatingState()
     const tab = selected.targetTabId ? current.tabs[selected.targetTabId] : undefined
     expect(tab).toBeDefined()
     expect(tab!.topicId).toBe(PMO_TEAMS_TOPIC_ID)
@@ -95,7 +101,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     const group = [...app.panel().querySelectorAll<HTMLElement>('[data-pane-group-id]')].find(element => element.dataset.paneGroupId === second.activeGroupId)!
     expect(group).not.toBeNull()
     await moteClick(group.querySelector<HTMLButtonElement>('[aria-label="New discussion"]')!)
-    const current = useAppStore.getState(), selected = readPmoTeamsTopicFloatingState()
+    const current = useAppStore.getState(), selected = originalFloatingState()
     const tab = selected.targetTabId ? current.tabs[selected.targetTabId] : undefined
     expect(tab).toBeDefined(); expect(tab!.id).not.toBe(defaultTab.id)
     expect(selected.reference).toEqual({ displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: second.activeGroupId, tabId: tab!.id, regionId: tab!.layout.activeRegionId })
@@ -125,16 +131,22 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
       await resize(600)
       expect(app.container.querySelector('.project-rail-shell')).toBeNull()
       const tools = app.container.querySelector<HTMLElement>('[data-surface-tool-dock]')!
-      expect(tools).not.toBeNull()
+      expect(tools.hidden).toBe(false)
+      expect(parseFloat(tools.style.width)).toBeGreaterThan(0)
       expect(parseFloat(tools.style.width)).toBeLessThanOrEqual(280)
       expect(app.container.querySelector('[data-project-rail-toggle]')?.getAttribute('aria-expanded')).toBe('false')
       expect(app.container.querySelector('[data-surface-tools-toggle]')?.getAttribute('aria-pressed')).toBe('true')
       await moteClick(app.container.querySelector<HTMLElement>('[data-project-rail-toggle]')!)
       expect(app.container.querySelector('.project-rail-shell')).not.toBeNull()
-      expect(app.container.querySelector('[data-surface-tool-dock]')).toBeNull()
+      expect(app.container.querySelector('[data-surface-tool-dock]')).toBe(tools)
+      expect(tools.hidden).toBe(true)
+      expect(tools.hasAttribute('inert')).toBe(true)
+      expect(tools.style.width).toBe('0px')
       await moteClick(app.container.querySelector<HTMLElement>('[data-surface-tools-toggle]')!)
       expect(app.container.querySelector('.project-rail-shell')).toBeNull()
-      expect(app.container.querySelector('[data-surface-tool-dock]')).not.toBeNull()
+      expect(app.container.querySelector('[data-surface-tool-dock]')).toBe(tools)
+      expect(tools.hidden).toBe(false)
+      expect(tools.hasAttribute('inert')).toBe(false)
       expect(useAppStore.getState().projectRailOpen).toBe(true)
       expect(useAppStore.getState().toolsOpen).toBe(true)
       expect(useAppStore.getState().toolDockWidth).toBe(300)
@@ -168,7 +180,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     expect(app.panel().querySelector('[aria-label="Message Agent"]')?.textContent).toContain('Default unsent')
     expect(input?.textContent).toContain('Default unsent')
     await moteClick(locations().find(button => button.textContent?.startsWith('Project'))!)
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual({ displayWorkspaceId: 'project', groupId: 'other-location', tabId: defaultTab.id, regionId: 'default-region' })
+    expect(originalFloatingState().reference).toEqual({ displayWorkspaceId: 'project', groupId: 'other-location', tabId: defaultTab.id, regionId: 'default-region' })
     expect(app.panel().querySelector('.mote-workface__original > .workspace-workbench')).toBe(originalFrame)
     expect(app.panel().querySelector('.workbench-tab-strip')).not.toBeNull()
     expect(app.panel().querySelector('[aria-label="Message Agent"]')?.textContent).toContain('Default unsent')
@@ -178,7 +190,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect(useAppStore.getState().sessions).toBe(before.sessions)
     await app.remount()
-    expect(readPmoTeamsTopicFloatingState().reference?.groupId).toBe('other-location')
+    expect(originalFloatingState().reference?.groupId).toBe('other-location')
     expect(app.panel().querySelector('[aria-label="Message Agent"]')?.textContent).toContain('Default unsent')
     expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
   })
@@ -212,15 +224,15 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     // Reading or typing in the healthy retained input is not a new placement
     // choice. The original, unconfirmed tuple must survive its native events.
     await act(async () => (input as HTMLElement).focus()); await settleMoteApp()
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual(rawReference)
+    expect(originalFloatingState().reference).toEqual(rawReference)
     await moteClick(input as HTMLElement)
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual(rawReference)
+    expect(originalFloatingState().reference).toEqual(rawReference)
     expect(useAppStore.getState().layouts).toBe(before.layouts)
     expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
     expect(useAppStore.getState().agentFocus).toBe(before.agentFocus)
     expect(useAppStore.getState().retainedSpatialFocus).toBe(before.retainedSpatialFocus)
     await moteClick(locations()[0]!)
-    expect(readPmoTeamsTopicFloatingState().reference?.displayWorkspaceId).toBe(SCRATCH_WORKSPACE_ID)
+    expect(originalFloatingState().reference?.displayWorkspaceId).toBe(SCRATCH_WORKSPACE_ID)
     expect(app.panel().querySelector('.workbench-layout-body')).toBe(body)
     expect(body.firstElementChild).toBe(originalLayout)
     expect(body.hidden).toBe(false)
@@ -262,7 +274,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     // selection nor creation may execute against the parked presentation.
     await moteClick(oldCreateButton)
     await act(async () => originalSelection(selected)); await settleMoteApp()
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual(rawReference)
+    expect(originalFloatingState().reference).toEqual(rawReference)
     expect(useAppStore.getState().tabs).toBe(before.tabs)
     expect(useAppStore.getState().layouts).toBe(before.layouts)
     expect(useAppStore.getState().sessions).toBe(before.sessions)
@@ -275,7 +287,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     // This is an explicit current button gesture. It carries the rendered
     // display/Group to the original fresh authority; cached catalog is not it.
     await moteClick(oldTabButton)
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual({ ...selected, groupId: first.activeGroupId })
+    expect(originalFloatingState().reference).toEqual({ ...selected, groupId: first.activeGroupId })
   })
   it('recovers an unknown placement through the original Group Tab button without a second legacy selection', async () => {
     await open()
@@ -292,7 +304,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     const group = button.closest<HTMLElement>('[data-workbench-group-id], [data-pane-group-id]')!
     const groupId = group.dataset.workbenchGroupId ?? group.dataset.paneGroupId!
     await moteClick(button)
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual({ displayWorkspaceId: SCRATCH_WORKSPACE_ID,
+    expect(originalFloatingState().reference).toEqual({ displayWorkspaceId: SCRATCH_WORKSPACE_ID,
       groupId, tabId: defaultTab.id, regionId: 'default-region' })
     expect(app.panel().querySelector('.workbench-reference-body')).toBeNull()
     expect(useAppStore.getState().layouts).toBe(before.layouts)
@@ -312,7 +324,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     expect(useAppStore.getState().sessions.map(session => [session.id, session.control, session.processState]))
       .toEqual(before.sessions.map(session => [session.id, session.control, session.processState]))
     expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
-    expect(readPmoTeamsTopicFloatingState().reference).toEqual({ displayWorkspaceId: SCRATCH_WORKSPACE_ID,
+    expect(originalFloatingState().reference).toEqual({ displayWorkspaceId: SCRATCH_WORKSPACE_ID,
       groupId: 'mote-group', tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId })
     expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
   })
@@ -351,7 +363,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     })
     await pressEscape(textarea)
     expect(receive).toHaveBeenCalledOnce()
-    expect(readPmoTeamsTopicFloatingState().open).toBe(true)
+    expect(originalFloatingState().open).toBe(true)
     expect(document.activeElement).toBe(textarea)
     expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
     expect(app.stop).not.toHaveBeenCalled()
@@ -359,7 +371,7 @@ describe('actual Mote caller uses the shared Space workbench frame', () => {
     const close = panel.querySelector<HTMLButtonElement>('[aria-label="Close Mote"]')!
     close.focus()
     await pressEscape(close)
-    expect(readPmoTeamsTopicFloatingState().open).toBe(false)
+    expect(originalFloatingState().open).toBe(false)
   })
 
   it('lets an open inner popover own Escape while its invoker holds focus', async () => {

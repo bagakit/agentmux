@@ -155,6 +155,24 @@ describe('Mote conversation switcher', () => {
     expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ tabId: main.tabId, regionId: main.regionId })
   })
 
+  it('keeps the original discussion title through the Threads list and reader when only a generic label is available', async () => {
+    const subject = 'Review the original source notes'
+    useAppStore.setState(state => ({ tabs: { ...state.tabs, [neighborTab.id]: { ...neighborTab, name: subject } } }))
+    await app.mount()
+    await openPicker()
+    expect(memberRow().textContent).toContain(subject)
+    await closeWithEscape()
+    await selectPage('threads')
+    const row = () => frame().querySelector<HTMLElement>(`.mote-cooperation--threads [data-mote-member="${neighborAgent.id}"]`)!
+      .closest<HTMLButtonElement>('[data-mote-conversation-choice]')!
+    expect(row().textContent).toContain(subject)
+    expect(row().getAttribute('aria-label')).toBe('阅读 ' + subject)
+    await moteClick(row())
+    expect(frame().querySelector('.mote-cooperation--threads [data-mote-conversation-pane]:not([hidden]) header strong')?.textContent).toBe(subject)
+    await act(async () => useAppStore.setState(state => ({ agentNames: { ...state.agentNames, [neighborAgent.id]: 'My named reviewer' } })))
+    await vi.waitFor(() => expect(row().textContent).toContain('My named reviewer'))
+  })
+
   it('does not report a background selection on the thread directory or expose background controls on other pages', async () => {
     await app.mount()
     await openPicker()

@@ -30,15 +30,15 @@ app.whenReady().then(async () => {
     const lifecycleCounts = calls => Object.fromEntries(['stop', 'launchAgent', 'launchTerminal', 'write', 'submitPrompt'].map(operation => [operation, calls.filter(call => call.operation === operation).length]))
     const visible = 'e=>!e.closest("[hidden],[inert],[aria-hidden=true]")&&e.getClientRects().length'
     const button = (label, scope = 'document') => `[...${scope}.querySelectorAll('button,[role="tab"]')].filter(${visible}).find(e=>e.getAttribute('aria-label')===${JSON.stringify(label)}||e.textContent.trim()===${JSON.stringify(label)})`
-    const click = async (expression, settle = 160, scroll = true) => {
+    const click = async (expression, settle = 160, scroll = true, modifiers = 0) => {
       const point = await read(`(()=>{const e=${expression};if(!e)throw Error('Missing original control: '+${JSON.stringify(expression)});if(${scroll})e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(r.width<=0||r.height<=0||!e.contains(document.elementFromPoint(x,y)))throw Error('Unreachable original control: '+${JSON.stringify(expression)});return{x,y}})()`)
-      for (const type of ['mousePressed', 'mouseReleased']) await input('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
-      result.input.push({ kind: 'click', expression }); if (settle) await pause(settle)
+      for (const type of ['mousePressed', 'mouseReleased']) await input('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1, modifiers })
+      result.input.push({ kind: 'click', expression, ...(modifiers ? { modifiers } : {}) }); if (settle) await pause(settle)
     }
     const key = async (name, settle = 160) => {
       const key = name === 'Space' ? ' ' : name
       const text = { Enter: '\r', Space: ' ' }[name]
-      const windowsVirtualKeyCode = { Escape: 27, Enter: 13, Space: 32, Tab: 9 }[name]
+      const windowsVirtualKeyCode = { Escape: 27, Enter: 13, Space: 32, Tab: 9, End: 35 }[name]
       const params = { key, code: name, windowsVirtualKeyCode }
       await input('Input.dispatchKeyEvent', text ? { ...params, type: 'keyDown', text, unmodifiedText: text } : { ...params, type: 'rawKeyDown' })
       await input('Input.dispatchKeyEvent', { ...params, type: 'keyUp' })

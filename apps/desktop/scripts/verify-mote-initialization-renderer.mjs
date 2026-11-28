@@ -44,7 +44,7 @@ const result = { scenario: profileConversations ? 'profile-conversations' : reli
 await mkdir(evidence, { recursive: true })
 try {
   const fixtureFiles = ['main.cjs', 'entry.mjs', 'index.html', 'scenario.md']
-  if (profileConversations) fixtureFiles.push('profile-conversations.cjs', 'profile-conversations-data.mjs')
+  if (profileConversations) fixtureFiles.push('profile-conversations.cjs', 'profile-conversations-data.mjs', 'space-page-tools.cjs')
   for (const file of [import.meta.filename, join(desktop, 'scripts/probe-process.mjs'), join(desktop, 'scripts/fixtures/mote-shared-space-frame/entry.mjs'),
     ...fixtureFiles.map(name => join(fixture, name))]) inputs.set(file, hash(await readFile(file)))
   // Bind maintained public package exports to current Source, never a stale dist.

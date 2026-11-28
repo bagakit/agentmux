@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict')
 const { readFile } = require('node:fs/promises')
 const { join } = require('node:path')
+const verifySpacePageTools = require('./space-page-tools.cjs')
 
 module.exports = async ({ phase, evidence, result, win, read, until, input, pause, key, click, button, capture, profile, visible }) => {
   const quote = JSON.stringify
@@ -263,6 +264,10 @@ module.exports = async ({ phase, evidence, result, win, read, until, input, paus
   await sendText(mainEditor, result.draftWitness.main)
   await editorText(mainEditor, result.draftWitness.main)
   await size('dark', 1180, 820)
+  await verifySpacePageTools({ result, read, until, input, key, click, button, capture, visible, go, size, sendText, research, sample })
+  await atConversation(main, sample.mainReply)
+  await editorText(mainEditor, result.draftWitness.main)
+  checkpoint('record real menu animation')
   await input('Animation.enable')
   await input('Animation.setPlaybackRate', { playbackRate: .12 })
   try {

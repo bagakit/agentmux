@@ -40,6 +40,17 @@ const topic = () => ({ id: topicId, kind: 'mote', ...topicPublicCopy(files[root 
   quickMode: { status: 'saved', version: revision(files[root + '/MOTE.md']), defaults: defaults() } })
 const resource = path => ({ hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path, zoneId, zonePath: absolute, path: root + '/' + path })
 const read = path => files[path] === undefined ? { status: 'deleted' } : { status: 'read', document: { path, content: files[path], revision: revision(files[path]) } }
+const listDirectory = directory => {
+  const prefix = directory + '/'
+  const entries = new Map()
+  for (const path of Object.keys(files)) {
+    if (!path.startsWith(prefix)) continue
+    const tail = path.slice(prefix.length), name = tail.split('/')[0]
+    entries.set(name, { path: prefix + name, name, isDirectory: tail.includes('/'), isSymlink: false, ignored: false,
+      ...(populated ? { mtimeMs: profileNow } : {}) })
+  }
+  return [...entries.values()]
+}
 const readPublic = params => { if (params.expectedResource.hostId !== scratch.hostId || params.expectedResource.workspaceId !== scratch.id || params.expectedResource.workspacePath !== scratch.path || params.spaceId !== spaceId || params.zoneId !== zoneId) throw Error('Wrong original controlled Mote resource'); return { resource: resource(params.path), result: read(root + '/' + params.path) } }
 api.files.readPublic = async params => readPublic(params)
 api.files.read = async (workspaceId, path) => { if (workspaceId !== scratch.id) throw Error('Wrong original Workspace'); return read(path) }
@@ -48,14 +59,13 @@ api.files.listPublic = async params => {
   if (params.zoneId !== zoneId || params.spaceId !== spaceId || params.mode !== 'directory' || params.path !== '.' ||
       owner.hostId !== scratch.hostId || owner.workspaceId !== scratch.id || owner.workspacePath !== scratch.path)
     throw Error('Expected this Mote’s original directory')
-  const entries = Object.keys(files).map(path => ({
-    path, name: path.slice(root.length + 1), isDirectory: false, isSymlink: false, ignored: false,
-    ...(populated ? { mtimeMs: profileNow } : {})
-  }))
   return { resource: { ...owner, zoneId, zonePath: absolute, path: root },
-    result: { status: 'directory-listed', entries, complete: true, partialReason: null } }
+    result: { status: 'directory-listed', entries: listDirectory(root), complete: true, partialReason: null } }
 }
-api.files.readDirectory = async () => []
+api.files.readDirectory = async (workspaceId, directory) => {
+  if (!profileConversations || workspaceId !== scratch.id || (directory !== root && !directory.startsWith(root + '/'))) return []
+  return listDirectory(directory)
+}
 api.goals.execute = async request => {
   if (request.operation !== 'demand.list') throw Error('Only reading the original goals is expected')
   return { operation: 'demand.list', demands: [] }
@@ -118,6 +128,10 @@ window.moteInit = { ready: true, phase, facts: () => {
 }, theme: value => { const result = updateThemeSelection({ ...config.appearance, appAppearance: value }); if (!result.applied) throw Error(result.reason) } }
 if (profile) window.moteProfileConversations = {
   conversations, evidence: profileEvidence, inputAtEntry,
+  tools: () => {
+    const state = useAppStore.getState()
+    return { open: state.toolsOpen, projectRailOpen: state.projectRailOpen, collapsed: state.explorerCollapsed[scratch.id], selected: state.workspaceTool }
+  },
   facts: () => ({ ...savedWorkspace(), fixtureWrites: [...fixtureWrites], main: defaults().conversation,
     controls: useAppStore.getState().sessions.filter(session => conversations.some(item => item.sessionId === session.id)).map(session => session.control) }),
   flush: () => prepareRendererUpdate('quit'),

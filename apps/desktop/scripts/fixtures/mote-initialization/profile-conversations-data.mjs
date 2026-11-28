@@ -48,6 +48,10 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
       stream: { epoch: 'private-profile-stream-' + sessionId, revision: 1, sequence: 1, origin: 'beginning', gaps: [],
         positions: [{ id: item.id, firstSequence: 1, sequence: 1, revision: conversationRevision(item) }] } }]
   }))
+  api.sessions.historySources = async () => ({ sources: [], warnings: [] })
+  api.sessions.messageEvents = async subject => ({ hostId: subject.hostId, participantSessionId: subject.agentSessionId,
+    afterSequence: 0, latest: true, beforeSequence: null, throughSequence: 0, incarnation: 'private-profile-journal', messageId: null,
+    broadcastOperationId: null, events: [], nextAfterSequence: null, nextBeforeSequence: null })
   api.sessions.snapshot = async () => {
     const result = await snapshot()
     return { ...result, sessions: result.sessions.map(session), timelines: active() ? { ...result.timelines, ...timelines } : result.timelines }
@@ -123,6 +127,7 @@ export function profileSources({ api, scratch, absolute, topicId, spaceId, zoneI
         'BEHAVIOR.md': serializeMoteBehaviorDocument(DEFAULT_MOTE_BEHAVIOR, { engagement: 'I', information: 'N', decisions: 'F', approach: 'J', custom: profileEvidence.custom }),
         'MEMORY.md': '# Memory\n\n' + profileEvidence.memory + '\n',
         [profileEvidence.note + '.md']: '# ' + profileEvidence.note + '\n\n' + profileEvidence.noteBody + '\n',
+        'Sources/source-notes.txt': 'Compare the two original sources before sharing the review.\n',
         'MOTE.md': serializeMoteQuickMode(content, { executorId: 'cck3', conversation: reference })
       }
     }

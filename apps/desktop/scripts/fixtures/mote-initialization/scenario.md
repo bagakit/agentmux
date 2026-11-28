@@ -19,6 +19,7 @@ Profile 输入取消后写入原 Launcher 持久草稿。第二个独立 Electro
 - 从名称长、资料稀疏的既有 Mote 开始。打开 Profile，核对空偏好可编辑、仍可进入主对话，并采集无成员、不出现搜索的弹层。
 - 第一进程从受控原文件和公共读取端口补齐简介、四项合作偏好、记忆、笔记、Goal、Schedule 与三个各自绑定到原 Tab、Group、Region 的对话。使用同一 Profile 正文自然首屏覆盖宽窄、明暗。实际打开设置、原记忆、原笔记和准确 Schedule，再回到 Profile。
 - 从 Profile 原行进入 Research 的原回复，核对菜单中仅该原成员标为当前，再切回逻辑主对话。经过主对话、可见成员和 Threads 列表，检查当前标记、键盘焦点下长标题的实际遮挡、搜索命中与未匹配及 Esc 返回入口。另从主对话打开主 Agent 管理，从对话选择器打开独立讨论准备表单并写入短问题，核对各自入口与返回。
+- 用 Discussion 的原工具开关打开文件区，展开并选中原子目录中的文件，在宽窄窗口展开 Explorer 菜单并拖动两个调整把手。保持工具开启、文件树展开和查找词，实拍宽窄 Discussion、Profile、Ideas、Calendar、宽窄 Threads 列表、窄窗分类菜单与成员 Reader。核对非 Discussion 页无可见的 Workspace Tools，Threads 正文占满工作区，原项目侧栏能开合。经过键盘切页和返回原成员行后，返回 Discussion 核对文件树状态。再选 Agents 进入 Threads，返回仍为原 Agents 选择。当前 Agent 来自原受控快照，历史目录按公开返回结构提供空来源和空警告，通信记录按原成员的 Host 和 Session 提供空事件页。
 - 采集操作中的开启动画和实际减少动态终态。短窗核对弹层及关闭入口可命中。临时移除进场动画时，同一入口失去中间构图。
 - 使用真实键盘输入分别写入主对话、Research 以及 Profile 原草稿，切换后核对原输入。由原保存 owner 确认持久化，第二进程先观察已恢复的 Tab、Group、Region、焦点、Session 引用和输入，再打开原主对话及 Profile 编辑器查看输入。确认恢复后，在原成员上提供一个同 Run 待处理请求，模拟目录读取失败，核对可见告警、现有成员与主输入。对话读取、Terminal 事实与磁盘端口使用同一套私有受控数据。
 
