@@ -167,10 +167,14 @@ function agentSession(overrides: Partial<Extract<SessionSnapshot, { kind: 'agent
   }
 }
 
+function setComposerShortcuts(composerShortcuts: ComposerShortcut[]) {
+  fixture.state.config = { ...fixture.state.config, composerShortcuts }
+}
+
 afterEach(() => {
   fixture.state.sessions = []
   fixture.state.providerCatalogsByHost.local = []
-  fixture.state.config.composerShortcuts = []
+  setComposerShortcuts([])
   fixture.state.agentComposerDrafts = {}
   fixture.state.agentSteerQueues = {}
   fixture.resetHistory()
@@ -841,9 +845,9 @@ describe('AgentSessionComposer 的 / 候选是命令与我的 prompt 的并集',
   it('配置里 keyword 为 review-changes 的 prompt 出现在候选里', () => {
     fixture.state.sessions = [agentSession()]
     fixture.state.providerCatalogsByHost.local = [catalogWithCommands()]
-    fixture.state.config.composerShortcuts = [
+    setComposerShortcuts([
       { id: 'p-1', keyword: 'review-changes', label: 'Review changes', body: 'Review the working diff.' }
-    ]
+    ])
 
     const texts = candidates().map((candidate) => candidate.text)
 
@@ -864,9 +868,9 @@ describe('AgentSessionComposer 的 / 候选是命令与我的 prompt 的并集',
   it('选中我的 prompt 会展开成带正文的 subcommand token，而 Provider 命令原样落下', () => {
     fixture.state.sessions = [agentSession()]
     fixture.state.providerCatalogsByHost.local = [catalogWithCommands()]
-    fixture.state.config.composerShortcuts = [
+    setComposerShortcuts([
       { id: 'p-1', keyword: 'review-changes', label: 'Review changes', body: 'Review the working diff.' }
-    ]
+    ])
     const mine = candidates().find(candidate => candidate.text === '/review-changes')
     // The current command owner inserts this same insertText through ComposerInsertionHandle.
     const parts = parseComposerDraft(mine?.insertText ?? mine?.text ?? '')
@@ -883,10 +887,10 @@ describe('AgentSessionComposer 的 / 候选是命令与我的 prompt 的并集',
     // Session 是 codex。绑给 claude 的那条必须缺席，否则「绑定」这件事在候选侧根本没有效果。
     fixture.state.sessions = [agentSession()]
     fixture.state.providerCatalogsByHost.local = [catalogWithCommands()]
-    fixture.state.config.composerShortcuts = [
+    setComposerShortcuts([
       { id: 'p-1', keyword: 'eli5', label: 'Explain simply', body: 'Explain simply.' },
       { id: 'p-2', keyword: 'claude-only', label: 'Claude only', body: 'Only here.', providerId: 'claude' }
-    ]
+    ])
 
     const texts = candidates().map((candidate) => candidate.text)
 
