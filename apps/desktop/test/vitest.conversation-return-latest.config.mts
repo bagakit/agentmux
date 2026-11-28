@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config'
 
 const owner = resolve(import.meta.dirname, '../../../packages/client-ui/src/lib/use-conversation-view.ts')
 const mutations = new Map([
+  ['revive-settled-read', ['if (current.attempt === attempt) current.inFlight = pending', 'current.inFlight = pending']],
   ['wait-on-empty-return', ['readOptions.sourceSupplement || latestOfAcceptedSource && conversationAwaitingFirstContent(result.snapshot)', 'readOptions.sourceSupplement']],
   ['empty-opening-as-settled', ["gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && gap.continuation", "gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && !gap.continuation"]],
   ['wait-for-source-discovery', ['const discoverCurrent = !latestOfAcceptedSource &&', 'const discoverCurrent =']],

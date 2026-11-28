@@ -774,12 +774,30 @@ describe('One Activity reading surface over public original-sequence windows', (
   expect(current).toEqual(Array.from({ length: current.length }, (_, n) => `record-${1400 - current.length + n}`))
   expect(acceptedWindow().navigation.newer).toBeNull()
  })
- it.each(['source discovery', 'exact view observation'] as const)('returns from evicted history while %s is pending', async delayed => {
+ it.each(['source discovery', 'exact view observation', 'prepared latest observation'] as const)('returns from evicted history while %s is pending', async delayed => {
+  const prepared = delayed === 'prepared latest observation'
+  const reads = vi.mocked(api.conversation.readAgentConversation), publicRead = reads.getMockImplementation()!
+  if (!prepared) {
+   // Exercise the original foreground return when the source has no retained
+   // tail and preparation is deferred. Core still signs every page and cursor.
+   reads.mockImplementation(({ retainLatest, ...input }, options) => {
+    if (retainLatest && input.background) return Promise.reject(new Error('Latest preparation deferred'))
+    return publicRead(input, options)
+   })
+  }
   await writeEdgeHistory(1400)
   await render(<Reading />)
   for (let n = 0; n < 12 && !acceptedWindow().navigation.newer; n++) await click('Earlier')
   expect(acceptedWindow().navigation.newer).toBeTypeOf('string')
+  expect(Boolean(acceptedWindow().navigation.latest)).toBe(prepared)
   expect(ids()).not.toContain('record-1393')
+  if (prepared) {
+   const preparation = reads.mock.calls.findIndex(([input]) => input.background && input.retainLatest && input.nativeSource)
+   expect(preparation).toBeGreaterThanOrEqual(0)
+   const head = await reads.mock.results[preparation]!.value
+   expect(head.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: native })
+   await flush()
+  }
 
   let release!: () => void
   const waiting = new Promise<void>(resolve => { release = resolve })
@@ -788,7 +806,7 @@ describe('One Activity reading surface over public original-sequence windows', (
   let observationPending = false
   observe.mockImplementation(async (...args) => {
    const handle = await originalObserve(...args)
-   if (Boolean(args[0].view) === (delayed === 'exact view observation')) {
+   if (Boolean(args[0].view) === (delayed !== 'source discovery')) {
     observationPending = true
     await waiting
    }
@@ -801,15 +819,15 @@ describe('One Activity reading surface over public original-sequence windows', (
    await pageHeld
    return readPage(input)
   })
-  const reads = vi.mocked(api.conversation.readAgentConversation), readStart = reads.mock.calls.length
+  const readStart = reads.mock.calls.length
   const button = container.querySelector<HTMLButtonElement>('[data-message-tool-control="jump-to-latest"]')!
   expect(button.textContent?.trim()).toBe('滚动到最新')
   try {
    await act(async () => button.click())
-   // Synchronize with the actual public read, independently of the withheld watch.
-   expect(reads.mock.calls[readStart]?.[0].nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
-   const opening = await reads.mock.results[readStart]!.value
+   if (prepared) expect(reads).toHaveBeenCalledTimes(readStart)
+   else expect(reads.mock.calls[readStart]?.[0].nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
    if (delayed === 'exact view observation') {
+    const opening: Awaited<ReturnType<typeof publicRead>> = await reads.mock.results[readStart]!.value
     expect(opening.coverage.flatMap(source => source.gaps).some(gap => gap.code === 'AGENT_CONVERSATION_SOURCE_OPENING' && gap.continuation)).toBe(true)
     await act(async () => releasePage())
    }
@@ -819,7 +837,7 @@ describe('One Activity reading surface over public original-sequence windows', (
     expect(body?.textContent ?? '', 'The original latest body must render before observation settles').toContain('Reply 1393')
    }, { timeout: 2500 })
    expect(acceptedWindow().navigation.newer).toBeNull()
-   if (delayed === 'exact view observation') await vi.waitFor(() => expect(observationPending).toBe(true))
+   if (delayed !== 'source discovery') await vi.waitFor(() => expect(observationPending).toBe(true))
    else expect(observe.mock.calls.slice(watchStart).every(([input]) => Boolean(input.view)), 'A known original source needs no discovery').toBe(true)
    const returned = acceptedWindow()
    await appendFile(transcript, JSON.stringify(record(1401)) + '\n')
