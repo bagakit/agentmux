@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { privatePackageSmokeEnvironment } from './package-smoke-context.mjs'
-import { macosHostServiceRegistration } from '../../host/dist/macos-service.js'
-import { stopProbeProcesses } from './probe-process.mjs'
+import { macosHostServiceAddress, macosHostServiceRegistration } from '../../host/dist/macos-service.js'
+import { stopTerminalProbe } from './fixtures/terminal-product-response/cleanup.mjs'
 import { verifyActiveReading } from './fixtures/terminal-product-response/active-reading.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
@@ -34,22 +34,14 @@ const env = privatePackageSmokeEnvironment(process.env, { userData, runtimeRoot:
 delete env.AGENTMUX_DESKTOP_EXIT_AFTER_READY
 const socketPath = join(runtime, 'ctxmux.sock')
 const importFile = file => import(pathToFileURL(file).href)
+const privateHost = macosHostServiceAddress(join(runtime, 'control.sock'))
 async function unregisterPrivateHost() {
-  const { stdout } = await exec('/bin/launchctl', ['list'])
-  const labels = stdout.split('\n').map(row => row.trim().split(/\s+/).at(-1))
-    .filter(label => /^com\.agentmux\.host\.[0-9a-f]{24}$/.test(label))
-  for (const label of labels) {
-    const target = `gui/${process.getuid()}/${label}`
-    const { stdout: details } = await exec('/bin/launchctl', ['print', target], { timeout: 5000 })
-    if (!details.includes(join(userData, label + '.plist'))) continue
-    assert.ok(details.includes(env.AGENTMUX_AGENT_SESSION_STORE) && details.includes(runtime),
-      'Private Host registration changed its namespace')
-    await exec('/bin/launchctl', ['bootout', target], { timeout: 5000 })
-    const deadline = performance.now() + 5000
-    while (await macosHostServiceRegistration({ label })) {
-      assert.ok(performance.now() < deadline, 'Private Host registration is still present')
-      await delay(50)
-    }
+  if (!await macosHostServiceRegistration(privateHost)) return
+  await exec('/bin/launchctl', ['bootout', privateHost.target], { timeout: 5000 })
+  const deadline = performance.now() + 5000
+  while (await macosHostServiceRegistration(privateHost)) {
+    assert.ok(performance.now() < deadline, 'Private Host registration is still present')
+    await delay(50)
   }
 }
 const receipt = {
@@ -64,7 +56,6 @@ const receipt = {
 const children = new Set(), connections = new Set()
 let desktop, main, renderer, control, chat, phase = 'prepare'
 const electronApp = `process.getBuiltinModule('module').createRequire(${JSON.stringify(join(payload, 'package.json'))})('electron').app`
-const desktopExited = () => desktop.exitCode !== null || desktop.signalCode !== null
 
 async function waitFor(label, observe, budget = 12000) {
   const deadline = performance.now() + budget
@@ -359,6 +350,8 @@ try {
     },
     inheritEnvironment: false,
   })
+  assert.equal(await macosHostServiceRegistration(privateHost), null, 'The isolated Host address must be unused')
+  receipt.privateHost = { label: privateHost.label }
   const probe = await launch('product')
   desktop = probe.child
   main = probe.main
@@ -545,8 +538,12 @@ try {
     })()`).catch(error => ({ error: error.message }))
   }
 } finally {
-  await chat?.close()
-  await control?.dispose()
+  const disposals = await Promise.allSettled([chat?.close(), control?.dispose()])
+  const errors = disposals.flatMap(result => result.status === 'rejected' ? [String(result.reason)] : [])
+  if (errors.length) {
+    receipt.failure ??= { phase: 'close-private-clients', error: errors.join(' | ') }
+    receipt.passed = false
+  }
   if (main) {
     await main.evaluate('globalThis.probe?.dispose()', false).catch(() => {})
     await main.evaluate(`${electronApp}.quit()`, false).catch(() => {})
@@ -555,10 +552,10 @@ try {
   desktop ??= children.values().next().value
   try {
     if (desktop?.pid) {
-      for (let index = 0; index < 60 && !desktopExited(); index++) await delay(100)
-      receipt.desktopExitedBeforeReaping = desktopExited()
-      await unregisterPrivateHost()
-      await stopProbeProcesses(desktop.pid, root)
+      if (!main && desktop.exitCode === null && desktop.signalCode === null) desktop.kill('SIGTERM')
+      receipt.desktopExitedBeforeReaping = await stopTerminalProbe(desktop, root, unregisterPrivateHost)
+      assert.equal(await macosHostServiceRegistration(privateHost), null, 'Private Host returned after Desktop exit')
+      receipt.privateHost.absent = true
     }
     await rm(root, { recursive: true })
     receipt.cleanup = 'complete'
