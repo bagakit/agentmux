@@ -54,7 +54,7 @@ const receiptViewport = (trigger: HTMLButtonElement) => trigger.closest('.mote-g
 function receiptGap(trigger: HTMLButtonElement, placement: Placement): number {
   const gap = 4
   if (!placement.startsWith('top')) return gap
-  const bubble = trigger.closest('.mote-group__message-content')?.querySelector('.mote-group__bubble')
+  const bubble = trigger.parentElement?.querySelector('.log-turn')
   const viewport = receiptViewport(trigger)
   if (!bubble || !viewport) return gap
   // Give the original message room below a flipped popup. A long message can
