@@ -190,7 +190,7 @@ Provider catalog 的 `turnOutcomes.observation`／`history` 只声明对应适�
 
 ### 消息身份的签发与回查
 
-[`agent-message-identity`](../../packages/core/src/agent-message-identity.ts) 复用统一的短对象 ID 分配组件。普通人工对话提交由原 Session、原 Run 和逻辑提交 ID 派生 MID。`agent.send` 省略 MID 时，[原消息账本](../../packages/core/src/agent-global-message-queue.ts) 用自身的 incarnation 和发送 operation ID 派生。已绑定的消息或路由复用原 MID，显式指定的 MID 由原账本核对。`AgentMuxClient.performPromptSubmission` 使用原提交键或已冻结 MID，`prompt-submission` 在实际派发前把 MID、完整 wire 和当时可确认的原生来源一起保存。投递尝试沿各自的 InputKey 寻址。人工创建 Session 的原生启动参数沿[首条消息合同](../design/behavior/a2a-collaboration.md#a2a-身份信封与持久化全局消息队列)。
+[`agent-message-identity`](../../packages/core/src/agent-message-identity.ts) 复用统一的短对象 ID 分配组件。普通人工对话提交由原 Session、原 Run 和逻辑提交 ID 派生 MID。`agent.send` 省略 MID 时，[原消息账本](../../packages/core/src/agent-global-message-queue.ts) 用自身的 incarnation 和发送 operation ID 派生。已绑定的消息或路由复用原 MID，显式指定的 MID 由原账本核对。`AgentMuxClient.performPromptSubmission` 使用原提交键或已冻结 MID，`prompt-submission` 在实际派发前把 MID、完整 wire 和当时可确认的原生来源一起保存。投递尝试沿各自的 InputKey 寻址。人工首条消息由原 Session 和创建操作派生 MID，启动前与完整 wire 一起冻结于创建输入。Run 绑定后的派发向普通准入传递同一 MID。启动输入的原生历史回读也可用同一来源上完整匹配的冻结 wire 和创建回执核对；无需额外读取历史或增加消息账本。
 
 Session Store 随新 claim 增加 `(Session, MID)` 到原准入位置的索引，正文仍保存在原 claim。历史页、changes 和精确记录读取都由 [`native-input-adoption`](../../packages/core/src/native-input-adoption.ts) 核对原 claim，查找范围只随本次相关的候选增长。纯文本路径使用 MID 定点查找；可用的 Provider 原生元数据沿原 InputKey 和原生准入计划核对。两条路径产生的采用证据由[共同对话协议](../specs/conversation-protocol.md#records-events-and-content-ownership)定义，客户端和 Connector 直接消费共享事件关系。
 
