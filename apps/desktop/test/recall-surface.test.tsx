@@ -475,7 +475,7 @@ it('tells notebook capture apart from page creation in the collapsed Notebook ac
   await dom.click('[aria-label="Hide Recall items"]')
   const icon = (label: string) => dom.container.querySelector(`.survey-item-actions [aria-label="${label}"] [data-semantic-icon]`)?.getAttribute('data-semantic-icon')
   expect(icon('Save notebook to Topic')).toBe('action.collect-sources')
-  expect(icon('New page')).toBe('action.create-note'); healthy()
+  expect(dom.container.querySelector('.notebook-create-page [data-semantic-icon]')?.getAttribute('data-semantic-icon')).toBe('action.create-note'); healthy()
 })
 
 it('keeps a restored unavailable Notebook and its original workface instead of replacing it with the default', async () => {

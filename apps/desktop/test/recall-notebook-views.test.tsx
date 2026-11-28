@@ -292,6 +292,41 @@ it('keeps the directory selection that initiated a real external Note recovery',
   intactOriginalWork()
 }))
 
+it('an empty Notebook has one first-page action and one directory view switch', async () => withActualNotes(async (owner, _files, workspace) => {
+  const notebookId = 'first-page-notebook'
+  await owner.apply({ expectedRevision: (await owner.read()).revision, operationId: 'create-first-page-notebook',
+    change: { kind: 'create', notebookId, name: 'First-page notebook' } }, { kind: 'user', id: 'views-user' })
+  await renderApp()
+  await enterSurvey()
+  await vi.waitFor(async () => { await act(async () => {}); expect(dom.container.querySelector('[aria-label="Switch notebook"]')).not.toBeNull() })
+  await switchNotebook('First-page notebook')
+  expect(useAppStore.getState().recallNotebookId).toBe(notebookId)
+  const recall = dom.container.querySelector('[aria-label="Recall"]')!
+  const create = '[aria-label="Write first page in First-page notebook"]'
+  expect(recall.querySelectorAll(create)).toHaveLength(1)
+  expect(recall.querySelector('[aria-label="New top-level page in First-page notebook"]')).toBeNull()
+  expect(recall.querySelectorAll('[aria-label="Graph view"]')).toHaveLength(1)
+  expect(recall.querySelector('[aria-label="Notebook graph"]')).toBeNull()
+  expect(recall.querySelector('[aria-label="Page scope"] [aria-label="Active pages"]')?.getAttribute('aria-pressed')).toBe('true')
+  expect(recall.querySelector('[aria-label="Notebook directory: First-page notebook"]')?.textContent).toBe('Directory')
+  await dom.click('[aria-label="Graph view"]')
+  expect(recall.querySelector('[aria-label="Graph view"]')?.getAttribute('aria-selected')).toBe('true')
+  await dom.click(create)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    const receipt = savedNotes().at(-1)
+    expect(receipt, JSON.stringify(receipt)).toMatchObject({ status: 'written', revealed: true })
+  }, { timeout: 5000 })
+  const actual = await owner.read()
+  const written = Object.values(actual.pages).filter(page => page.notebookId === notebookId)
+  expect(written).toHaveLength(1)
+  expect(written[0]!.parentNoteId).toBeNull()
+  expect(useAppStore.getState().recallNoteId).toBe(written[0]!.noteId)
+  expect(await readFile(join(workspace.path, written[0]!.resource.path), 'utf8')).toContain(written[0]!.noteId)
+  expect(recall.querySelector('[aria-label="Notebook graph"]')).not.toBeNull()
+  intactOriginalWork()
+}))
+
 it('switches real Notebook directory views and reopens the exact original dirty editor without extra file IO', async () => withActualNotes(async (owner, _files, notesWorkspace) => {
   await renderApp(); await enterSurvey(); await startNotebookWithPage(); await readyNoteRegion()
   const before = useAppStore.getState(), noteId = before.recallNoteId!, reference = before.recallZoneSelection!.active!, selection = before.recallZoneSelection
