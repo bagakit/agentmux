@@ -15,6 +15,8 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
+import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
+import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { originalRelativeConversationView } from '@agentmux/core/conversation'
@@ -626,7 +628,97 @@ it('resumes the original tail on visible return after hidden native updates with
  expect(currentButton()).toBeNull()
 })
 
-it('replays the same accepted frame without remeasuring its positioned tail', async () => {
+it('starts visible catch-up before a replacement watch is ready', async () => {
+ await render(); await followAt(900); await render(false)
+ const original = vi.mocked(api.conversation.observeConversation).getMockImplementation()!
+ let releaseWatch!: () => void
+ const watchHold = new Promise<void>(resolve => { releaseWatch = resolve })
+ let watchOpened = false
+ vi.mocked(api.conversation.observeConversation).mockImplementation(async (...args) => {
+  const handle = await original(...args)
+  if (args[0].view) await watchHold
+  watchOpened = true
+  return handle
+ })
+ try {
+  await publish(60, 2)
+  expect(ids().at(-1)).toBe('original-59')
+  const prior = sample()?.accepted
+  await mountReading()
+  await waitReading(() => expect(ids().at(-1)).toBe('original-61'))
+  expect(sample()?.accepted?.id).toBe(prior?.id)
+  expect(watchOpened).toBe(false)
+  expect(currentButton()).toBeNull()
+ } finally { releaseWatch() }
+})
+
+it('prepares the latest while reading history through the original public Reader', async () => {
+ const reference = { hostId: 'local', agentSessionId: sid }
+ const read = vi.mocked(api.conversation.readAgentConversation)
+ const changes = vi.mocked(api.conversation.readConversationChanges)
+ const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
+ let onHistoricalChange: Parameters<typeof api.conversation.observeConversation>[1] | undefined
+ let view: ReturnType<typeof useConversationView>
+ function HistoryConsumer({ active }: { active: boolean }) {
+  view = useConversationView(api.conversation, reference, active, { retainLatest: true })
+  const reading = view.reading
+  return <ConversationView sessionId={sid} page={reading?.historyPage ?? null}
+   records={reading?.records ?? []} originalRecords={reading?.originalRecords ?? []} active={active} />
+ }
+ const present = (active: boolean) => act(async () => root.render(<HistoryConsumer active={active} />))
+ await present(true)
+ await waitReading(() => expect(view!.inspect()).toMatchObject({ inFlight: false, watch: { bound: true } }))
+ const initial = view!.snapshot!, item = initial.units.flatMap(unit => unit.records).find(record => record.original.item.id === 'original-1')!
+ await act(async () => { await view!.reveal({ record: item.reference!, revision: item.revision, frontier: initial.window.checkpoint }) })
+ expect(view!.historical).toBe(true)
+ const historical = view!.snapshot
+ await present(false)
+ const hiddenReads = read.mock.calls.length, hiddenChanges = changes.mock.calls.length
+ await publish(60, 2)
+ expect(read).toHaveBeenCalledTimes(hiddenReads)
+ expect(changes).toHaveBeenCalledTimes(hiddenChanges)
+ observe.mockImplementation(async (input, listener, options) => {
+  const handle = await originalObserve(input, listener, options)
+  if (input.view) onHistoricalChange = listener
+  return handle
+ })
+ await present(true)
+ await waitReading(() => expect(read.mock.calls.slice(hiddenReads).some(([input]) => Boolean(input.nativeSource && input.retainLatest))).toBe(true))
+ await waitReading(() => expect(onHistoricalChange).toBeDefined())
+ await flush()
+ const headIndex = read.mock.calls.findIndex(([input], index) => index >= hiddenReads && Boolean(input.nativeSource && input.retainLatest))
+ const head = await read.mock.results[headIndex]!.value
+ expect(head.scope.sources.find(source => source.kind === 'native')).toEqual(historical?.scope.sources.find(source => source.kind === 'native'))
+ expect(head.window.anchor).toBeUndefined()
+ expect(head.window.navigation.newer).toBeNull()
+ expect(head.window.view).toBeTypeOf('string')
+ expect(head.coverage.map(source => source.current)).not.toContain('unavailable')
+ const body = container.querySelector<HTMLElement>('[data-native-record-id="original-1"] p')!
+ expect(body).not.toBeNull()
+ const selection = window.getSelection()!, range = document.createRange()
+ range.selectNodeContents(body); selection.addRange(range)
+ const beforeAppend = changes.mock.calls.length
+ await publish(62, 2)
+ const invalidations = view!.inspect().watch.invalidations
+ await act(async () => onHistoricalChange?.({ ...reference, sourceHostId: 'local', kind: 'invalidated',
+  source: { kind: 'native', providerId: 'claude', nativeSessionId: native } }))
+ expect(view!.inspect().watch.invalidations).toBeGreaterThan(invalidations)
+ await waitReading(() => expect(changes.mock.calls.length, JSON.stringify({ inFlight: view!.inspect().inFlight,
+  historical: view!.historical, held: view!.held, watch: view!.inspect().watch, headRequests: read.mock.calls.filter(([input]) => input.nativeSource).length })).toBeGreaterThan(beforeAppend))
+ expect(view!.snapshot).toBe(historical)
+ expect(selection.getRangeAt(0)).toBe(range)
+ expect(body.isConnected).toBe(true)
+ expect(container.textContent).not.toContain('Original reply 63')
+ selection.removeAllRanges()
+ const readsBeforeReturn = read.mock.calls.length
+ await act(async () => { await view!.returnToLatest() })
+ expect(container.textContent).toContain('Original reply 61')
+ expect(container.textContent).toContain('Original reply 63')
+ expect(read).toHaveBeenCalledTimes(readsBeforeReturn)
+ expect(view!.historical).toBe(false)
+}, 15000)
+
+it('keeps an unchanged accepted frame without remeasuring its positioned tail', async () => {
  await render(); await followAt(300)
  const latest = currentButton()!
  expect(latest).not.toBeNull()
@@ -637,13 +729,13 @@ it('replays the same accepted frame without remeasuring its positioned tail', as
  expect(tail).not.toBeNull(); expect(accepted).toBeTruthy(); expect(row).not.toBeNull()
  await render(false)
  resizeGeometry(1550)
- const original = vi.mocked(api.conversation.readAgentConversation).getMockImplementation()!
+ const original = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
  let replay: { id: string; revision: number } | undefined
  let release!: () => void
  const held = new Promise<void>(resolve => { release = resolve })
- vi.mocked(api.conversation.readAgentConversation).mockImplementation(async (input, ...rest) => {
+ vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (input, ...rest) => {
   const frame = await original(input, ...rest)
-  if (input.view && !input.cursor && !input.anchor && !input.record) {
+  if (input.view && !input.cursor && !replay) {
    replay = { id: frame.window.id, revision: frame.window.revision }
    await held
   }
@@ -686,9 +778,11 @@ it('discards an actual delayed changes reply while hidden and resumes once throu
   await render(false); await act(async () => release()); await flush()
   expect(ids().at(-1)).toBe('original-59')
   const before = requests.filter(input => !input.view).length
+  const changesBeforeReturn = vi.mocked(api.conversation.readConversationChanges).mock.calls.length
   await render(); await waitReading(() => expect(ids().at(-1)).toBe('original-159'))
-  expect(consumerRequests.at(-1)?.view, 'resume names the original accepted public Reader view').toBe(retainedView)
-  expect(requests.filter(input => !input.view), 'resume replays the accepted view rather than opening a raw latest page').toHaveLength(before)
+  const resumed = vi.mocked(api.conversation.readConversationChanges).mock.calls[changesBeforeReturn]?.[0].view
+  expect(originalRelativeConversationView(resumed) ?? resumed, 'catch-up names the original accepted public Reader view').toBe(retainedView)
+  expect(requests.filter(input => !input.view), 'catch-up continues the accepted view without opening a raw latest page').toHaveLength(before)
   const done = requests.length; await render(); expect(requests).toHaveLength(done)
  } finally { release?.() }
 })

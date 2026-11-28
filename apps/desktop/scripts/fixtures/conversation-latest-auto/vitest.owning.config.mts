@@ -24,7 +24,8 @@ const clientUiAliases = Object.entries(clientUi.exports).flatMap(([key, value]) 
 const viewMutations = new Map<string, [string, string]>([
  ['wait-for-first-content-watch', ["else if (!prior && kind === 'latest' && current.snapshot === complete && firstContentCursor(complete)) void read('changes')", "else if (false) void read('changes')"]],
  ['wait-for-other-live-source', ["if (current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&", "if (false && current.inFlight && attempt?.operation === 'changes' && !current.held && !current.historical &&"]],
- ['disable-visible-resume', ["void read(parked ? 'resume' : 'latest')", "if (!parked) void read('latest') /* Source mutation: retained visible return never resumes */"]],
+ ['disable-visible-resume', ["void read('changes', {}, false, { reactivating: true })", "void read('resume')"]],
+ ['skip-historical-latest-preparation', ['if (alive() && current.historical && !current.inFlight && !current.held && current.snapshot)', 'if (false && alive() && current.historical && !current.inFlight && !current.held && current.snapshot)']],
  ['serialize-first-view-watch', ['void openFirstViewWatch(complete, attempt.id, originalSource)', 'await openFirstViewWatch(complete, attempt.id, originalSource)']],
  ['watch-before-confirmed-page', ['if (discoverCurrent && prior) {', 'if (discoverCurrent && !prior) currentSource = openCurrentSource()\n          if (discoverCurrent && prior) {']],
  ['skip-explicit-current-discovery', ['if (discoverCurrent && prior) {', 'if (false && discoverCurrent && prior) {']],
