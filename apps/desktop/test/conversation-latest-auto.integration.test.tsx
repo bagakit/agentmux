@@ -838,6 +838,107 @@ it('catches up once from the original two-source cut after a late first view wat
  } finally { pages.resolve(); watch.resolve() }
 })
 
+function failNativePageWithCapturedCut() {
+ const captured = store[readCapturedHistoryOpening].bind(store), ready = Promise.withResolvers<void>()
+ vi.spyOn(store, readCapturedHistoryOpening).mockImplementationOnce(async (...args) => {
+  const page = await captured(...args); ready.resolve(); return page
+ })
+ return vi.spyOn(client.providers.get('claude'), 'readSessionHistoryPage').mockImplementation(async () => {
+  await ready.promise; throw new Error('Native page unavailable')
+ })
+}
+
+it.each([false, true])('keeps the captured catch-up across current-source discovery (native cut recovered: %s)', async recovered => {
+ const nativePage = failNativePageWithCapturedCut()
+ const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+ const discovery = Promise.withResolvers<void>(), replacement = Promise.withResolvers<void>()
+ let ready = false, views = 0
+ observe.mockImplementation(async (input, receive, options) => {
+  if (input.view && ++views === 2) await replacement.promise
+  const handle = await original(input, event => {
+   receive(event)
+   // Deliver the saved change to the bound view before discovery answers.
+   if (input.view && event.kind === 'invalidated' && event.source.kind === 'captured') discovery.resolve()
+  }, options)
+  if (!input.view) { ready = true; await discovery.promise }
+  return handle
+ })
+ try {
+  await mountReading()
+  await waitReading(() => {
+   expect(ready).toBe(true)
+   expect(sample()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true, binding: false } })
+   expect(sample()?.accepted?.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured'])
+  })
+  const first = sample()!.accepted!, changes = vi.mocked(api.conversation.readConversationChanges)
+  expect(first.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: native })
+  const before = changes.mock.calls.length
+  if (recovered) nativePage.mockRestore()
+  await act(async () => client['persistAndPublishTimeline']({ type: 'append', agentSessionId: sid, item: {
+   id: 'during-discovery', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+   title: 'Saved input', content: 'Saved while native history was unavailable', createdAt: 3, updatedAt: 3
+  } }, { source: 'agentmux', observedAt: 3 }, 'local'))
+  originalStore = await readFile(store.path)
+  await waitReading(() => expect(consumerRequests.filter(input => input.nativeSource && !input.cursor)).toHaveLength(1))
+  if (recovered) {
+   await waitReading(() => { expect(views).toBe(2); expect(ids().at(-1)).toBe('original-59') })
+   const next = sample()!.accepted!
+   expect(next.id).not.toBe(first.id)
+   await flush()
+   expect(changes).toHaveBeenCalledTimes(before)
+   await act(async () => replacement.resolve())
+   await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true, windowId: next.id } }))
+   expect(changes.mock.calls.slice(before).map(([input]) => [input.checkpoint, input.source])).toEqual([[next.checkpoint, undefined]])
+  } else {
+   await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id } }))
+   expect(changes.mock.calls.slice(before).map(([input]) => input.checkpoint)).toEqual([first.checkpoint])
+  }
+  await flush()
+  expect(changes).toHaveBeenCalledTimes(before + 1)
+  expect(container.textContent).toContain('Saved while native history was unavailable')
+ } finally { discovery.resolve(); replacement.resolve() }
+})
+
+it('keeps the captured catch-up already in flight when native-cut recovery fails', async () => {
+ failNativePageWithCapturedCut()
+ const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+ const changes = vi.mocked(api.conversation.readConversationChanges), read = changes.getMockImplementation()!
+ const discovery = Promise.withResolvers<void>(), reply = Promise.withResolvers<void>()
+ let pending = false
+ observe.mockImplementation(async (...args) => {
+  if (!args[0].view) { const handle = await original(...args); await discovery.promise; return handle }
+  // The saved write falls after the first cut and before its watch exists.
+  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+   id: 'before-watch', agentSessionId: sid, kind: 'user_message', source: 'user', status: 'complete',
+   title: 'Saved input', content: 'Saved before the first watch', createdAt: 3, updatedAt: 3
+  } })
+  originalStore = await readFile(store.path)
+  return original(...args)
+ })
+ changes.mockImplementationOnce(async (...args) => {
+  const page = await read(...args)
+  pending = true; await reply.promise
+  return page
+ })
+ try {
+  await mountReading()
+  await waitReading(() => expect(pending).toBe(true))
+  const first = sample()!.accepted!
+  expect(sample()).toMatchObject({ dirty: false, inFlight: true, watch: { bound: true, invalidations: 0 } })
+  expect(first.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured'])
+  expect(container.textContent).not.toContain('Saved before the first watch')
+  await act(async () => discovery.resolve())
+  await waitReading(() => expect(consumerRequests.filter(input => input.nativeSource && !input.cursor)).toHaveLength(1))
+  await waitReading(() => expect(sample()).toMatchObject({ dirty: false, inFlight: false, accepted: { id: first.id } }))
+  expect(changes.mock.calls.map(([input]) => input.checkpoint)).toEqual([first.checkpoint, first.checkpoint])
+  expect(container.textContent).toContain('Saved before the first watch')
+  await act(async () => reply.resolve())
+  await flush()
+  expect(container.textContent).toContain('Saved before the first watch')
+  expect(sample()?.accepted?.id).toBe(first.id)
+ } finally { discovery.resolve(); reply.resolve() }
+})
+
 it('disposes a late first view watch after the actual reader changes identity', async () => {
  const observe = vi.mocked(api.conversation.observeConversation)
  const originalObserve = observe.getMockImplementation()!
