@@ -17,13 +17,14 @@ await mkdir(join(repository, '.tmp'), { recursive: true })
 const evidence = await mkdtemp(join(repository, '.tmp/update-payload-identity-'))
 const temporary = await realpath(await mkdtemp(join(tmpdir(), 'agentmux-update-payload-'))), candidate = join(temporary, 'candidate')
 const snapshots = join(temporary, 'snapshots'), application = join(temporary, 'AgentMux.app'), appResources = join(application, 'Contents/Resources/app')
+const portablePublicationTest = 'apps/host/test/portable-host-materializer.node-test.mjs'
 const sourcePaths = ['apps/desktop/package.json', 'apps/desktop/electron.vite.config.ts', 'apps/host/src/index.ts',
   'packages/git/src/project-identity.ts', 'packages/git/tsconfig.build.json', 'packages/git/tsconfig.json', 'tsconfig.base.json',
   'apps/desktop/scripts/local-update-route.mjs', 'apps/desktop/scripts/update-local.mjs', 'apps/desktop/scripts/update-renderer.mjs', 'apps/desktop/src/shared/update-policy.ts',
   'apps/desktop/test/package-staging-copy.test.ts', 'apps/desktop/test/browser-package-declarations.test.ts',
   'apps/desktop/test/git-package-runtime.test.ts', 'apps/desktop/test/package-smoke-diagnostics.test.ts',
   'apps/desktop/test/runtime-artifact-identity.test.ts', 'apps/desktop/test/package-main-hashing-runtime.test.ts',
-  'apps/host/test/portable-host-materializer.test.mjs', 'apps/desktop/scripts/package-smoke-context.mjs',
+  portablePublicationTest, 'apps/desktop/scripts/package-smoke-context.mjs',
   'scripts/package-dependencies.mjs', ...['runtime-application-payload', 'update-identity', 'build-desktop', 'build-renderer-release',
     'copy-mobile', 'embedded-core-cli', 'electron-application', 'macos-application-brand', 'package-macos', 'package-identity',
     'static-avatar-runtime', 'prepare-browser-extension-identity', 'verify-update-payload-identity'].map(name => `apps/desktop/scripts/${name}.mjs`),
@@ -267,7 +268,7 @@ const copied={...payload,copies:[{source:app,target:'',clone:true}]};const paths
   assert.ok(assertions.every(value => value.status === 'passed'))
   const mainConsumer = JSON.parse(await readFile(hashingEvidence, 'utf8')); assert.equal(mainConsumer.passed, true); assert.equal(mainConsumer.cleanup.removed, true)
   receipt.smoke = { files: smokeFiles, tests: assertions.length, config: smokeConfig, configSha256: sha(smokeConfig), reportSha256: sha(await readFile(smokeReport)), mainConsumerSha256: sha(await readFile(hashingEvidence)) }
-  const publication = await command('publication-target-boundary', process.execPath, ['--test', '--test-reporter=tap', '--test-name-pattern=publication materialization', 'apps/host/test/portable-host-materializer.test.mjs'], repository)
+  const publication = await command('publication-target-boundary', process.execPath, ['--test', '--test-reporter=tap', '--test-name-pattern=publication materialization', portablePublicationTest], repository)
   assert.match(publication.stdout, /^# tests 1$/m); assert.match(publication.stdout, /^# pass 1$/m); assert.match(publication.stdout, /^# skipped 0$/m)
   receipt.publicationBoundary = { tests: 1, passed: 1 }
   assert.deepEqual(await binding(), receipt.sources, 'Current owning source remains exact')
