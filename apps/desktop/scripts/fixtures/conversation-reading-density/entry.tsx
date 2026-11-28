@@ -62,6 +62,27 @@ const reader = {
       dispose() { watchers.delete(listener); closed.abort() } }
   }, releaseConversationView: async () => {}
 }
+const searchCalls: unknown[] = []
+if (data.search) {
+  api.search.query = async (input, options) => {
+    searchCalls.push(input)
+    if (options?.signal?.aborted) throw options.signal.reason
+    const page = [data.search, data.dense].find(candidate => candidate.query === input.query)
+    if (!page || input.hostId !== page.scope.hostId || input.agentSessionId !== page.scope.agentSessionId) throw Error('Unexpected history search route or literal')
+    return page
+  }
+  const readWindow = reader.readAgentConversation
+  reader.readAgentConversation = async (input: { cursor?: string; record?: { source: { recordId: string } } }) => {
+    const page = input.cursor && data.continuations[input.cursor] ? data.continuations[input.cursor] : input.record ? data.targetFrames[input.record.source.recordId] : await readWindow(input)
+    reads.push('read ' + (input.record?.source.recordId ?? 'current') + ' ' + (input.cursor ? 'cursor' : 'initial') + ' ' + page.window.id)
+    return page
+  }
+  reader.readConversationChanges = async input => {
+    const page = data.changesByView[input.view ?? ''] ?? data.changes
+    reads.push('changes ' + (input.view && data.changesByView[input.view] ? 'matched' : 'opening') + ' ' + page.window.id)
+    return page
+  }
+}
 Object.assign(api.conversation, reader)
 api.ui.writeClipboardText = async text => { copies.push(text) }
 const prohibit = async () => { controls.push('input'); throw Error('Read-only private qualification cannot control a Run') }
@@ -73,7 +94,7 @@ function Scene() {
   const [mode, setMode] = useState('desktop'), [revision, setRevision] = useState(0)
   const [visible, setVisible] = useState(true)
   const [draft, setDraft] = useState(data.expected.draft)
-  Object.assign(window, { readingDensityPreview: { copies, controls, reads, data, mode: async (next: string) => {
+  Object.assign(window, { readingDensityPreview: { copies, controls, reads, searchCalls, data, mode: async (next: string) => {
       if (next === 'mobile') await import('../../../../mobile/src/mobile.css')
       setMode(next)
     }, visible: setVisible, finishRead, releaseEarlier, armRetry: () => { retryAllowed = true }, finishRetry, profileName, setProfileName,

@@ -249,3 +249,50 @@ it('retains textual counts and original scroll navigation when the host has no C
   expect(count()).toBe('1 / 2'); await click(button('Next match')); expect(count()).toBe('2 / 2')
   expect(highlights.size).toBe(0)
 })
+
+it('continues in exact recorded history only on demand and retains the last confirmed cursor after stopping or failing', async () => {
+  const term = ' no local match '
+  const result = (id: string | null, nextCursor: string | null): Awaited<ReturnType<typeof api.search.query>> => ({
+    mode: 'history', query: term, scope: reference, budgetBytes: 1024 * 1024, nextCursor,
+    hits: id ? [{ kind: 'history', reference: { ...reference, sourceHostId: 'original-store', source: 'captured' }, page: {
+      ...reference, source: 'captured', revision: 'original', availability: 'available', order: 'newest-first', budgetBytes: 8192,
+      items: [{ kind: 'item', item: item(id, term) }], nextCursor: null } }] : [],
+    coverage: { complete: !nextCursor, examined: 4, totalSources: 2, completedSources: nextCursor ? 1 : 2, remainingSources: nextCursor ? 1 : 0, unavailableCount: 0, unavailable: [] }
+  })
+  const delayed = Promise.withResolvers<Awaited<ReturnType<typeof api.search.query>>>()
+  const unexpected = Promise.withResolvers<Awaited<ReturnType<typeof api.search.query>>>()
+  const read = vi.spyOn(api.search, 'query').mockResolvedValueOnce(result('first', 'original-cursor'))
+    .mockReturnValueOnce(delayed.promise).mockRejectedValueOnce(Error('History reader disconnected'))
+    .mockResolvedValueOnce(result('second', null)).mockReturnValueOnce(unexpected.promise)
+  await render(activity())
+  const outer = host.querySelector('.reading-find__content')!
+  await click(button('Find in loaded conversation'))
+  for (const text of ['n', 'no', term]) await query(text)
+  expect(read).not.toHaveBeenCalled()
+  const section = () => host.querySelector<HTMLElement>('.conversation-history-find')!
+  const action = (label: string) => [...section().querySelectorAll('button')].find(element => element.textContent === label)!
+  await click(action('在本会话历史中继续搜'))
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(read.mock.calls[0]![0]).toEqual({ mode: 'history', query: term, ...reference, limit: 30, scanLimit: 1600 })
+  expect(section().textContent).toContain('4 条已查 · 1 条命中')
+  await click(action('继续搜索'))
+  expect(read.mock.calls[1]![0]).toEqual({ ...read.mock.calls[0]![0], cursor: 'original-cursor' })
+  await click(action('停止'))
+  expect(read.mock.calls[1]![1]!.signal!.aborted).toBe(true)
+  await act(async () => delayed.resolve(result('late-after-stop', null))); await tick()
+  expect(section().textContent).toContain('4 条已查 · 1 条命中')
+  await click(action('继续搜索'))
+  expect(section().textContent).toContain('History reader disconnected')
+  expect(section().querySelector('button[title="first"]')).not.toBeNull()
+  await click(action('重试此批'))
+  expect(read.mock.calls[3]![0]).toEqual(read.mock.calls[1]![0])
+  expect(section().textContent).toContain('已查完 · 8 条已查 · 2 条命中')
+  expect([...section().querySelectorAll('.conversation-history-find__hit')].map(node => node.getAttribute('title'))).toEqual(['first', 'second'])
+  expect(host.querySelector('.reading-find__content')).toBe(outer)
+  await query('next term'); await click(action('在本会话历史中继续搜'))
+  await query('still editing')
+  expect(read.mock.calls[4]![1]!.signal!.aborted).toBe(true)
+  await act(async () => unexpected.resolve(result('late-after-edit', null))); await tick()
+  expect(section().querySelectorAll('li')).toHaveLength(0)
+  expect(read).toHaveBeenCalledTimes(5)
+})

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
+const historyFind = new URL(url).searchParams.has('history-find')
 const roundtrip = new URL(url).searchParams.has('roundtrip')
 const rulerReturn = new URL(url).searchParams.has('ruler-return')
 const loading = new URL(url).searchParams.has('loading')
@@ -80,7 +81,7 @@ app.whenReady().then(async () => {
   }
   window.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   try {
-    await window.loadURL(rulerReturn || roundtrip || loading || retry || receiptGallery ? url : new URL('?retry', url).href)
+    await window.loadURL(historyFind || rulerReturn || roundtrip || loading || retry || receiptGallery ? url : new URL('?retry', url).href)
     await read(() => document.fonts.ready)
     if (receiptGallery) {
       const mark = '#send-receipts .conversation-receipt-mark'
@@ -148,6 +149,12 @@ app.whenReady().then(async () => {
         }
       }
       assert.deepEqual(result.errors, []); result.passed = true
+      return
+    }
+    if (historyFind) {
+      result.operations.push(await require('./history-find.cjs')({ window, read, until, settle, frame, keyboardActivate, keyboardEscape }))
+      assert.deepEqual(result.errors, [])
+      result.passed = true
       return
     }
     if (rulerReturn) {
@@ -323,6 +330,8 @@ app.whenReady().then(async () => {
     assert.deepEqual(result.errors, []); result.passed = true
   } catch (error) {
     result.failure = { name: error.name, message: error.message, stack: error.stack }
+    if (historyFind) result.diagnostic = await read(() => ({ reads: window.readingDensityPreview.reads, current: document.activeElement?.outerHTML.slice(0, 600),
+      notice: [...document.querySelectorAll('[role="dialog"] [role="status"]')].map(n => n.textContent), ids: [...document.querySelectorAll('[role="dialog"] [data-native-record-id]')].map(n => n.dataset.nativeRecordId) }))
     await fs.writeFile(path.join(evidence, 'failure.png'), (await window.webContents.capturePage()).toPNG())
   } finally {
     await fs.writeFile(path.join(evidence, 'actual.json'), JSON.stringify(result, null, 2) + '\n')

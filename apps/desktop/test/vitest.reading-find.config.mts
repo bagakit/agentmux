@@ -7,6 +7,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const component = 'packages/client-ui/src/components/ReadingFind.tsx'
 const helper = 'packages/client-ui/src/lib/reading-find.ts'
 const changes = {
+  'history-scope': ['apps/desktop/src/renderer/src/lib/use-focus-history-search.ts', "mode: 'history', query, hostId: reference.hostId,", "mode: 'history', query: '', hostId: reference.hostId,"],
   subtree: [component, '}, [children])', '}, [children, query, currentResult.index])'],
   pointer: [component, 'onMouseDown={event => event.preventDefault()} onClick={show}', 'onClick={show}'],
   ruler: [component, '(parseFloat(style.scrollPaddingTop) || 0)', '0'],

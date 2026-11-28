@@ -33,7 +33,12 @@ const roundtrip = process.argv.includes('--roundtrip')
 const directory = resolve(process.argv[2]), nativePath = join(directory, 'native.jsonl')
 await mkdir(directory, { recursive: true })
 const jsonl = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n'
-await writeFile(nativePath, jsonl(originalRows(directory, roundtrip || process.argv.includes('--ruler-return'))))
+const historyFind = process.argv.includes('--history-find')
+const rows = originalRows(directory, historyFind || roundtrip || process.argv.includes('--ruler-return'))
+if (historyFind) for (const row of rows.filter(row => ['earlier-1', 'earlier-2'].includes(row.payload?.id))) {
+  row.payload.content[0].text = '上一次 构建失败 的原因已经记录，可以回到这个版本逐项核对。'
+}
+await writeFile(nativePath, jsonl(rows))
 const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions.sqlite'))
 const session = { kind: 'agent', agentSessionId: sessionId, providerId: source.providerId, executorId: source.providerId, hostId: 'local', workspacePath: directory,
   run: { runId: 'private-unstarted-run' }, retiredRuns: [], hookBindingId: 'private-reading', hookToken: 'private-reading',
@@ -43,15 +48,15 @@ await store.compareAndSwap(null, session)
 for (const item of snapshots) await store.applyTimelineMutation({ type: 'append', agentSessionId: sessionId, item })
 const client = new AgentMuxClient({ store })
 try {
-  const ref = { hostId: 'local', agentSessionId: sessionId, limit: roundtrip ? 16 : 100, maxBytes: 4 * 1024 * 1024 }
+  const ref = { hostId: 'local', agentSessionId: sessionId, limit: roundtrip || historyFind ? 16 : 100, maxBytes: 4 * 1024 * 1024 }
   const before = await readFile(nativePath), frame = await settledConversationOpening(input => client.readAgentConversation(input), ref)
   const continuations = {}
-  async function assemble(first, base) {
+  async function assemble(first, base, selection = {}) {
     let part = first, result = consumeConversationWindowPage(part, undefined, base)
     while (result.kind === 'pending') {
       const cursor = part.nextCursor
       assert.ok(cursor && !continuations[cursor], 'Original bounded page must advance its cursor')
-      part = await client.readAgentConversation({ ...ref, cursor, limit: 100 })
+      part = await client.readAgentConversation({ ...ref, ...selection, cursor, limit: 100 })
       continuations[cursor] = part
       result = consumeConversationWindowPage(part, result.pending, base)
     }
@@ -66,7 +71,11 @@ try {
   assert.equal(report.turnId, 'original-review-turn')
   assert.ok(originals.some(record => record.original.item.id === 'reply-observation'))
   assert.deepEqual(await readFile(nativePath), before, 'Public reading preserves original bytes')
-  if (process.argv.includes('--steady')) {
+  if (historyFind) {
+    const { historyFindSample } = await import('./history-find-sample.mjs')
+    const extra = await historyFindSample({ root, directory, client, ref, source, opening: assembled.snapshot, assemble })
+    await writeFile(join(directory, 'reading.json'), JSON.stringify({ frame, ...extra, continuations, coreBuildInputs, session, expected: { draft, sessionId } }))
+  } else if (process.argv.includes('--steady')) {
     const changes = await client.readConversationChanges({ ...ref, checkpoint: frame.window.checkpoint, view: frame.window.view })
     const refreshed = await assemble(changes, assembled.snapshot)
     assert.equal(refreshed.kind, 'complete')
