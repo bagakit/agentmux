@@ -110,12 +110,18 @@ test('the actual CLI reads the same original route choices and executor owner', 
   await f.configure(f.c, [], [{ id: 'B-user', delegator: f.b.identity, destination: f.d.identity, actor, scopes: f.reads }])
   await f.configure(f.d, [], [{ id: 'C-for-B-user', delegator: f.c.identity, destination: f.d.identity, actor, scopes: f.reads }])
   const read = await runSourceObjectCli(['--endpoint', endpoint, 'route', 'executors', '--input', '-'], env,
-    JSON.stringify({ agentTarget: choices.routes[0].agentTarget, executorId: 'same-executor' }))
+    JSON.stringify({ agentTarget: choices.routes[0].agentTarget, executorId: 'same-executor', view: 'outpost' }))
   expect(read.code, read.stderr).toBe(0)
   expect(JSON.parse(read.stdout).result).toMatchObject({ agentTarget: choices.routes[0].agentTarget,
-    inventory: { runtimeId: 'runtime-D', executors: [{ executorId: 'same-executor', availability: 'unknown' }] } })
+    inventory: { runtimeId: 'runtime-D', executors: [{ executorId: 'same-executor', availability: 'unknown', outpostAgent: true }] } })
   expect(JSON.parse(read.stdout).result.inventory.executors[0].launchOptions).toEqual(f.original.client.catalog().find(provider => provider.id === 'claude')!.launchOptions)
-  expect(f.inventory).toHaveBeenCalledExactlyOnceWith({ refresh: false, executorId: 'same-executor' })
+  expect(f.inventory).toHaveBeenCalledExactlyOnceWith({ refresh: false, executorId: 'same-executor', view: 'outpost' })
+  const local = await runSourceObjectCli(['--endpoint', endpoint, 'settings', 'executors', 'discover', '--host', 'collision', '--view', 'outpost', '--refresh', 'false'], env)
+  expect(local.code, local.stderr).toBe(0)
+  const inventory = parseHostExecutorInventory({ runtimeId: JSON.parse(local.stdout).result.runtimeId, executors: JSON.parse(local.stdout).result.executors })
+  expect(inventory.runtimeId).toBe('runtime-C')
+  expect(inventory.executors.find(item => item.executorId === 'codex')?.outpostAgent).toBe(true)
+  expect(inventory.executors.some(item => item.outpostAgent === false)).toBe(true)
   expect(f.native).not.toHaveBeenCalled(); expect(f.creation).not.toHaveBeenCalled()
 })
 
