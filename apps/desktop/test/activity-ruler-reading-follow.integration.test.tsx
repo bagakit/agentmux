@@ -8,6 +8,7 @@ import { appendFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentSessionHistoryPage, type AgentMuxStoredAgentSession, type AgentTimelineItem } from '@agentmux/core'
+import { consumeConversationWindowPage } from '@agentmux/core/conversation'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { useAppStore } from '../src/renderer/src/store'
@@ -20,11 +21,12 @@ import { conversationRulerRecords, conversationRulerWindow } from '../src/render
 import { describeSpan } from '../src/renderer/src/lib/activity-ruler'
 
 const sid = 'ruler-managed-a', native = 'ruler-native'
+const processIds = ['ruler-1', 'ruler-2', 'ruler-3', 'ruler-4']
 const initial = useAppStore.getState()
 const start = Date.UTC(_hygiene_fixtureYear - 1, 0, 1, 0)
 let container: HTMLDivElement, root: Root, home: string, client: AgentMuxClient, store: AgentMuxFileAgentSessionStore, session: AgentMuxStoredAgentSession, page: AgentSessionHistoryPage
 let controls: ReturnType<typeof vi.spyOn>[]
-let acceptedReadCount = 0
+let acceptedReadCount: number | undefined
 const closes: Array<() => unknown | Promise<unknown>> = []
 const readCount = () => vi.mocked(api.conversation.readAgentConversation).mock.calls.length + vi.mocked(api.conversation.readConversationChanges).mock.calls.length
 class VisibleObserver {
@@ -63,16 +65,18 @@ function record(n: number) {
    content: user ? `User ${n}` : n < 5 ? [{ type: 'thinking', thinking: `Process ${n}` }] : [{ type: 'text', text: `Reply ${n}` }] } }
 }
 async function flush() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) }) }
+function originalRef(page: AgentSessionHistoryPage, recordId: string) {
+ return { hostId: 'local', agentSessionId: page.agentSessionId, source: { kind: 'native' as const, ...page.source, recordId } }
+}
 async function render(node: ReactNode, expected = page, sourceChanged = false) {
- if (!sourceChanged) expect(readCount()).toBe(acceptedReadCount)
+ if (!sourceChanged) expect(readCount()).toBe(acceptedReadCount ?? 0)
  await act(async () => root.render(node)); await flush()
  if (node !== null) await vi.waitFor(async () => {
   await flush()
   const consumer = inspectConversationConsumers({ hostId: 'local', agentSessionId: expected.agentSessionId,
-   records: expected.items.map(item => ({ hostId: 'local', agentSessionId: expected.agentSessionId,
-    source: { kind: 'native', ...expected.source, recordId: item.id } })) }).consumers[0]
-  expect(consumer?.accepted?.membership).toHaveLength(expected.items.length)
-  expect(consumer?.accepted?.membership.every(item => item.present)).toBe(true)
+   records: expected.items.map(item => originalRef(expected, item.id)) }).consumers[0]
+  expect(consumer?.accepted?.membership.map(({ record, present }) => [record, present])).toEqual(expected.items.map(item =>
+   [originalRef(expected, item.id), processIds.includes(item.id) ? null : true]))
   expect(consumer?.loading).toBe(false); expect(consumer?.inFlight).toBe(false); expect(consumer?.watch.binding).toBe(false)
   expect(consumer?.error).toBeNull(); expect(consumer?.sourceError).toBeNull(); expect(consumer?.observationError).toBeNull()
   expect(consumer?.dirty).toBe(false)
@@ -94,11 +98,27 @@ function rulerRecords(agentSessionId: string, original: AgentSessionHistoryPage,
  return conversationRulerRecords(agentSessionId, original, items, projectConversationRecords({ agentSessionId,
   historyPage: { ...original, sourceHostId: 'local' }, timeline: { agentSessionId, sourceHostId: 'local', revision: 0, items: [...items] } }))
 }
+function admittedParentRulerRecords(original = page, items: readonly AgentTimelineItem[] = []) {
+ return rulerRecords(original.agentSessionId, original, items).filter(record => !processIds.includes(record.record.id))
+}
 
 function observer(): VisibleObserver {
  const feed = container.querySelector('.activity-feed')!
  const result = [...VisibleObserver.instances].reverse().find(item => item.options?.root === feed && item.targets.size > 0)
  expect(result).toBeDefined(); return result!
+}
+async function positionReadingViewport(position: 'history' | 'tail') {
+ const feed = container.querySelector<HTMLDivElement>('.activity-feed')!
+ const tail = feed.querySelector<HTMLElement>('[data-conversation-reading-tail]')!
+ const clientHeight = 600, scrollHeight = 2400
+ Object.defineProperties(feed, { clientHeight: { configurable: true, value: clientHeight }, scrollHeight: { configurable: true, value: scrollHeight } })
+ vi.spyOn(tail, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, scrollHeight - feed.scrollTop, 0, 0))
+ const scroll = async (top: number) => act(async () => {
+  feed.scrollTop = top
+  feed.dispatchEvent(new Event('scroll'))
+ })
+ await scroll(scrollHeight - clientHeight)
+ if (position === 'history') await scroll(clientHeight)
 }
 function spanText() { return container.querySelector('.activity-ruler__span-range')?.textContent?.replace('→', '') }
 function expectedSpan(items: ReturnType<typeof conversationRulerRecords>, visible = new Set<string>()) {
@@ -120,14 +140,14 @@ beforeEach(async () => {
  expect(page.items).toHaveLength(22)
  controls = ['connect', 'start', 'input', 'resize', 'stop', 'attach', 'status'].map(key => vi.spyOn(Reflect.get(client, 'kernel'), key).mockImplementation(() => { throw new Error('Unexpected Runtime control') }))
  await desktopConversationReadBridge({ root: home, client }, closes)
- acceptedReadCount = 0
+ acceptedReadCount = undefined
  container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
 })
 afterEach(async () => {
  window.getSelection()?.removeAllRanges(); await act(async () => root.unmount()); container.remove()
  try {
   expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0, 0])
-  expect(readCount()).toBe(acceptedReadCount)
+  if (acceptedReadCount !== undefined) expect(readCount()).toBe(acceptedReadCount)
  } finally {
   for (const close of closes.splice(0).reverse()) await close()
   await client.dispose(); await rm(home, { recursive: true })
@@ -181,26 +201,25 @@ it('uses current managed identity for both native and captured ruler references 
  await render(view(next), next); expect(container.querySelector('[data-selected]')).toBeNull()
 })
 it('consumes actual shell visibility while retaining original body DOM, Range and zero reading demand', async () => {
- await render(view()); const user = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
- expect(user).not.toBeNull(); const body = user.querySelector('.log-turn__body') ?? user
+ await render(view()); await positionReadingViewport('history')
+ const original = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
+ expect(original).not.toBeNull(); const body = original.querySelector('.log-turn__body') ?? original
  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT); let text: Text | null = null
- while (walker.nextNode()) if (walker.currentNode.textContent?.includes('User 0')) { text = walker.currentNode as Text; break }
- expect(text).not.toBeNull(); const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 4); window.getSelection()!.addRange(range)
- await act(async () => observer().show([user])); await flush()
- const records = rulerRecords(sid, page, [])
- expect(spanText()).toBe(expectedSpan(records, new Set([records[0]!.id])))
- expect(container.querySelector('[data-native-record-id="ruler-0"]')).toBe(user)
- expect(text!.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('User')
+ while (walker.nextNode()) if (walker.currentNode.textContent?.includes('Reply 5')) { text = walker.currentNode as Text; break }
+ expect(text).not.toBeNull(); const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 5); window.getSelection()!.addRange(range)
+ await act(async () => observer().show([original])); await flush()
+ const records = admittedParentRulerRecords()
+ expect(spanText()).toBe(expectedSpan(records, new Set([records.find(record => record.record.id === 'ruler-5')!.id])))
+ expect(container.querySelector('[data-native-record-id="ruler-5"]')).toBe(original)
+ expect(text!.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('Reply')
  expect(container.querySelector('.activity-ruler__band')).not.toBeNull()
  expect(container.querySelector('[aria-label="History window: 24h"]')?.getAttribute('title')).toContain('reading position')
  await act(async () => observer().show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!])); await flush()
  expect(spanText()).toBe(expectedSpan(records))
- expect(user.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('User')
+ expect(original.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('Reply')
 })
 it('shows the current time range at the loaded tail even when an older message fits onscreen', async () => {
- await render(view())
- const feed = container.querySelector<HTMLElement>('.activity-feed')!
- Object.defineProperty(feed, 'clientHeight', { configurable: true, value: 600 })
+ await render(view()); await positionReadingViewport('tail')
  const old = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
  const latest = container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!
  await render(view())
@@ -235,13 +254,48 @@ it('defaults to 24h and selects all six real menu windows without replacing the 
  }
 })
 
-it('maps a collapsed Workflow header to all original record references and observes the real opened steps', async () => {
- await render(view()); const group = container.querySelector<HTMLElement>('[data-conversation-process-members]')!
- const head = group.querySelector<HTMLElement>('.wf-head')!
+it('maps an admitted Workflow to its original steps when folded and observes the opened original', async () => {
+ await render(view()); await positionReadingViewport('history')
+ const group = container.querySelector<HTMLElement>('[data-conversation-process-group]')!
+ const history = vi.mocked(api.conversation.readAgentConversation).mock
+ const accepted = inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]?.accepted
+ const pages: AgentConversationReadPage[] = await Promise.all([...history.results, ...vi.mocked(api.conversation.readConversationChanges).mock.results].map(result => result.value))
+ const issued = pages.filter(page => page.window.id === accepted?.id && page.window.revision === accepted?.revision)
+  .flatMap(page => page.items).findLast(entry => entry.kind === 'group' && entry.group.id === group.dataset.conversationProcessGroup)
+ expect(issued?.kind).toBe('group')
+ if (issued?.kind !== 'group') throw new Error('The accepted parent did not issue its original group')
+ expect(issued.group.count).toBe(processIds.length)
+ if (group.hidden) {
+  await act(async () => container.querySelector<HTMLButtonElement>('.conversation-detail-summary button')!.click())
+  await flush()
+ }
+ const head = group.querySelector<HTMLButtonElement>('.wf-head')!
  expect(head.getAttribute('aria-expanded')).toBe('false')
- const raw = processNativeRecordIds(group); expect(raw).toHaveLength(4)
+ expect(processNativeRecordIds(group)).toEqual([])
+ expect(observer().targets.has(head)).toBe(false)
+ expect(readCount()).toBe(acceptedReadCount)
+ const openAt = history.calls.length
+ await act(async () => head.click())
+ await vi.waitFor(async () => {
+  await flush()
+  expect(processNativeRecordIds(group)).toEqual(processIds)
+ }, { timeout: 3000 })
+ const child = await history.results[openAt]!.value
+ expect(history.calls.slice(openAt).map(([input]) => input)).toEqual([expect.objectContaining({
+  hostId: 'local', agentSessionId: sid, processDetails: 'deferred', cursor: issued.group.read
+ })])
+ expect(child.window.group).toEqual({ id: issued.group.id, revision: issued.group.revision, count: processIds.length, offset: 0 })
+ const assembled = consumeConversationWindowPage(child)
+ expect(assembled.kind).toBe('complete')
+ if (assembled.kind !== 'complete') throw new Error('The original child page did not finish')
+ expect(assembled.snapshot.units.flatMap(unit => unit.records.map(record => record.reference))).toEqual(
+  [...processIds].reverse().map(id => originalRef(page, id)))
+ expect(group.querySelector('[data-native-step-id]')).toBeNull()
+ acceptedReadCount = readCount()
+ await act(async () => head.click()); await flush()
+ expect(head.getAttribute('aria-expanded')).toBe('false')
  await act(async () => observer().show([head])); await flush()
- const records = rulerRecords(sid, page, []); const visible = new Set(records.filter(record => raw.includes(record.record.id)).map(record => record.id))
+ const records = rulerRecords(sid, page, []); const visible = new Set(records.filter(record => processIds.includes(record.record.id)).map(record => record.id))
  expect(spanText()).toBe(expectedSpan(records, visible))
  expect(container.querySelector('.activity-ruler__band')).not.toBeNull()
  await act(async () => head.click()); await flush(); expect(head.getAttribute('aria-expanded')).toBe('true')
@@ -258,7 +312,14 @@ it('maps a collapsed Workflow header to all original record references and obser
   return record!
  }, { timeout: 3000 })
  acceptedReadCount = readCount()
- await act(async () => observer().show([step])); await flush()
+ const detail = await history.results.at(-1)!.value
+ const opened = assembled.snapshot.units.flatMap(unit => unit.records).find(record => record.reference?.source.recordId === 'ruler-4')!
+ expect(detail.window.anchor).toEqual({ record: originalRef(page, 'ruler-4'), revision: opened.revision, frontier: child.window.checkpoint })
+ const reasoning = step.querySelector<HTMLDetailsElement>('details[data-trace-kind="reasoning"]')!
+ expect(reasoning).not.toBeNull()
+ await act(async () => { reasoning.open = true; reasoning.dispatchEvent(new Event('toggle')) })
+ expect(step.textContent).toContain('Process 4')
+ await act(async () => observer().show([deferred])); await flush()
  expect(group.isConnected).toBe(true); expect(head.isConnected).toBe(true)
  expect(spanText()).toBe(expectedSpan(records, new Set([records.find(record => record.record.id === 'ruler-4')!.id])))
 })
@@ -267,12 +328,13 @@ it('follows an original captured Message Tool shell without changing either sour
  await store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: { id: 'captured-old-input', agentSessionId: sid, kind: 'user_message', source: 'user', sourceChannel: 'message-tool', title: 'Accepted input', status: 'complete', content: 'Original Message Tool input', createdAt: start - 3_600_000, updatedAt: start - 3_600_000 } })
  const timeline = await client.sessionTimeline(sid)
  expect(timeline.items).toHaveLength(1)
- await render(view())
+ await render(view()); await positionReadingViewport('history')
  const shell = [...container.querySelectorAll<HTMLElement>('[data-segment-key]')].find(node => node.textContent?.includes('Original Message Tool input'))!
  expect(shell).toBeDefined()
  const nativeBody = container.querySelector('[data-native-record-id="ruler-20"]')!
  await act(async () => observer().show([shell])); await flush()
- const records = rulerRecords(sid, page, timeline.items), captured = records.find(record => record.target.kind === 'observed')!
+ const records = admittedParentRulerRecords(page, timeline.items)
+ const captured = records.find(record => record.target.kind === 'observed')!
  expect(spanText()).toBe(expectedSpan(records, new Set([captured.id])))
  expect(container.querySelector('.activity-ruler__band')).not.toBeNull()
  expect(shell.isConnected).toBe(true); expect(nativeBody.isConnected).toBe(true)
@@ -280,10 +342,11 @@ it('follows an original captured Message Tool shell without changing either sour
 })
 
 it('keeps all-old final avatars historical and omits a cutoff outside the displayed time domain', async () => {
- await render(view()); const user = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
- await act(async () => observer().show([user])); await flush()
+ await render(view()); await positionReadingViewport('history')
+ const earlier = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
+ await act(async () => observer().show([earlier])); await flush()
  const marks = [...container.querySelectorAll<HTMLElement>('.conversation-axis__mark')]
- expect(marks.length).toBeGreaterThan(0)
+ expect(marks.length).toBeGreaterThan(1)
  expect(marks.every(mark => mark.dataset.era === 'history')).toBe(true)
  expect(container.querySelector('.conversation-ruler__cutoff')).toBeNull()
 })
@@ -291,7 +354,8 @@ it('keeps all-old final avatars historical and omits a cutoff outside the displa
 it('keeps a known single older record historical and untimed ordinal records unclassified', async () => {
  await writeFile(join(home, 'conversation.jsonl'), Array.from({ length: 21 }, (_, n) => JSON.stringify({ ...record(n), timestamp: new Date(start + n * 48 * 3_600_000).toISOString() })).join('\n') + '\n')
  const extended = await client.sessionHistoryPage(sid, { limit: 30 })
- await render(view(extended), extended); const old = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
+ await render(view(extended), extended); await positionReadingViewport('history')
+ const old = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
  await act(async () => observer().show([old])); await flush()
  // Direct public window projection supplies the same zero-span, known-time domain as the actual renderer.
  const records = rulerRecords(sid, extended, [])
@@ -302,7 +366,8 @@ it('keeps a known single older record historical and untimed ordinal records unc
  await render(null)
  await writeFile(join(home, 'conversation.jsonl'), [record(0), { ...record(6), timestamp: new Date(start).toISOString() }, { ...record(20), timestamp: new Date(start + 80 * 3_600_000).toISOString() }].map(record => JSON.stringify(record)).join('\n') + '\n')
  const tied = await client.sessionHistoryPage(sid, { limit: 30 }); expect(tied.items).toHaveLength(3)
- await render(view(tied), tied); await act(async () => observer().show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!])); await flush()
+ await render(view(tied), tied); await positionReadingViewport('history')
+ await act(async () => observer().show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!])); await flush()
  expect(container.querySelector('[role="slider"]')?.getAttribute('data-axis')).toBe('ordinal')
  const tiedMarks = [...container.querySelectorAll<HTMLElement>('.conversation-axis__mark')]
  expect(tiedMarks).toHaveLength(2); expect(tiedMarks.every(mark => mark.dataset.era === 'history')).toBe(true)
@@ -317,10 +382,12 @@ it('keeps a known single older record historical and untimed ordinal records unc
 
 
 it('keeps the original visible reading band during sticky-header measurement handoff', async () => {
- await render(view()); const user = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
- await act(async () => observer().show([user])); await flush()
+ await render(view()); await positionReadingViewport('history')
+ const original = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
+ await act(async () => observer().show([original])); await flush()
  const before = spanText(), band = container.querySelector('.activity-ruler__band')
- expect(band).not.toBeNull(); expect(before).toBe(expectedSpan(rulerRecords(sid, page, []), new Set([rulerRecords(sid, page, [])[0]!.id])))
+ const records = admittedParentRulerRecords()
+ expect(band).not.toBeNull(); expect(before).toBe(expectedSpan(records, new Set([records.find(record => record.record.id === 'ruler-5')!.id])))
  const header = container.querySelector<HTMLElement>('.activity-ruler')!
  vi.spyOn(header, 'getBoundingClientRect').mockReturnValue({ height: 80 } as DOMRect)
  const measure = MeasuringObserver.instances.find(instance => instance.targets.has(header))!
@@ -329,29 +396,31 @@ it('keeps the original visible reading band during sticky-header measurement han
  // No replacement IO callback has arrived yet: an empty transfer placeholder is not viewport truth.
  expect(spanText()).toBe(before)
  expect(container.querySelector('.activity-ruler__band')).toBe(band)
- expect(container.querySelector('[data-native-record-id="ruler-0"]')).toBe(user)
+ expect(container.querySelector('[data-native-record-id="ruler-5"]')).toBe(original)
  expect(observer().options?.rootMargin).toBe('-80px 0px 0px 0px')
  await act(async () => observer().show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-20"]')!])); await flush()
  expect(spanText()).toBe(expectedSpan(rulerRecords(sid, page, [])))
 })
 
 it('retains visible records, body node and Range while a new native reply arrives', async () => {
- await render(view()); const user = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
- await act(async () => observer().show([user])); await flush()
+ await render(view()); await positionReadingViewport('history')
+ const original = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
+ await act(async () => observer().show([original])); await flush()
  const before = spanText(), band = container.querySelector('.activity-ruler__band')
- const action = user.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!
+ expect(band).not.toBeNull()
+ const action = original.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!
  expect(action).not.toBeNull()
  await act(async () => action.focus())
  expect(document.activeElement).toBe(action)
- const walker = document.createTreeWalker(user, NodeFilter.SHOW_TEXT); let text: Text | null = null
- while (walker.nextNode()) if (walker.currentNode.textContent?.includes('User 0')) { text = walker.currentNode as Text; break }
- expect(text).not.toBeNull(); const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 4); window.getSelection()!.addRange(range)
+ const walker = document.createTreeWalker(original, NodeFilter.SHOW_TEXT); let text: Text | null = null
+ while (walker.nextNode()) if (walker.currentNode.textContent?.includes('Reply 5')) { text = walker.currentNode as Text; break }
+ expect(text).not.toBeNull(); const range = document.createRange(); range.setStart(text!, 0); range.setEnd(text!, 5); window.getSelection()!.addRange(range)
  await appendFile(join(home, 'conversation.jsonl'), JSON.stringify(record(22)) + '\n')
  const updated = await client.sessionHistoryPage(sid, { limit: 30 }); expect(updated.items).toHaveLength(23)
  await render(view(updated), updated, true)
  expect(spanText()).toBe(before); expect(container.querySelector('.activity-ruler__band')).toBe(band)
- expect(container.querySelector('[data-native-record-id="ruler-0"]')).toBe(user)
- expect(text!.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('User')
+ expect(container.querySelector('[data-native-record-id="ruler-5"]')).toBe(original)
+ expect(text!.isConnected).toBe(true); expect(window.getSelection()!.toString()).toBe('Reply')
  expect(document.activeElement).toBe(action)
  await act(async () => observer().show([container.querySelector<HTMLElement>('[data-native-record-id="ruler-22"]')!])); await flush()
  expect(spanText()).toBe(expectedSpan(rulerRecords(sid, updated, [])))
@@ -369,7 +438,8 @@ it('does not rerender the parent for an unchanged shell membership or ruler-only
 })
 
 it('discards retired viewport callbacks while honestly clearing a truly empty current viewport', async () => {
- await render(view()); const oldObserver = observer(), oldUser = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
+ await render(view()); await positionReadingViewport('history')
+ const oldObserver = observer(), oldUser = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
  await act(async () => oldObserver.show([oldUser])); await flush()
  const reservation = { kind: 'stop' as const, reservationId: 'retire-ruler-visible-a', ownerId: 'ruler-fixture', ownerPid: process.pid,
   agentSessionId: sid, operationId: 'retire-ruler-visible', expiresAt: Date.now() + 60000, expectedRun: session.run,
@@ -378,7 +448,8 @@ it('discards retired viewport callbacks while honestly clearing a truly empty cu
  const other = { ...session, agentSessionId: 'ruler-managed-other', run: { runId: 'ruler-retained-run-other' }, hookBindingId: 'ruler-hook-other', hookToken: 'ruler-token-other' }
  await store.compareAndSwap(null, other)
  const next = await client.sessionHistoryPage(other.agentSessionId, { limit: 30 }); await render(view(next), next)
- const currentObserver = observer(), currentUser = container.querySelector<HTMLElement>('[data-native-record-id="ruler-0"]')!
+ await positionReadingViewport('history')
+ const currentObserver = observer(), currentUser = container.querySelector<HTMLElement>('[data-native-record-id="ruler-5"]')!
  await act(async () => currentObserver.show([currentUser])); await flush()
  const before = spanText(), band = container.querySelector('.activity-ruler__band'); expect(band).not.toBeNull()
  await act(async () => oldObserver.callback([{ target: oldUser, isIntersecting: true }] as unknown as IntersectionObserverEntry[], oldObserver as unknown as IntersectionObserver)); await flush()
