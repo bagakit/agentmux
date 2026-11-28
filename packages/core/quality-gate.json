@@ -39,7 +39,9 @@
     "a2a-pending-receipt": "packages/core/test/a2a-resumed-inbox.test.ts",
     "a2a-managed-identity": "packages/core/test/a2a-route-identity.test.ts",
     "a2a-cli-guidance": "packages/core/test/a2a-collaboration-cli.test.ts",
-    "a2a-native-reference": "packages/core/test/a2a-reference-native.test.ts"
+    "a2a-native-reference": "packages/core/test/a2a-reference-native.test.ts",
+    "manual-signalled-frontend-reconnect": "packages/core/test/frontend-supervision-service.test.ts",
+    "hosted-frontend-reconnect": "packages/core/test/frontend-startup-recovery.integration.test.ts"
   },
   "coverage": {
     "performance": [
@@ -80,7 +82,9 @@
       "permission-owner",
       "cold-cli-history",
       "conversation-background-admission",
-      "a2a-native-reference"
+      "a2a-native-reference",
+      "manual-signalled-frontend-reconnect",
+      "hosted-frontend-reconnect"
     ],
     "disk": [
       "foreground-human-input-receipts",
@@ -104,5 +108,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "e3fac667e8d0557f1d2960af033100a7207b3f9ddcb16787212c26f123339e3e"
+  "revision": "875c63e5a2a82a6f6b3a421cda032591760eed2271aa1e77a1e2ee2226a8fd84"
 }

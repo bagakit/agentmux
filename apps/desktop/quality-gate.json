@@ -127,7 +127,8 @@
     "keyboard-load-overlap": "apps/desktop/scripts/verify-terminal-product-response.node-test.mjs",
     "runtime-version-reads": "apps/desktop/test/startup-native-alignment.test.ts",
     "browser-tools-panel": "apps/desktop/test/browser-tools-density.test.tsx",
-    "browser-profile-recovery": "apps/desktop/test/browser-profiles-settings.test.tsx"
+    "browser-profile-recovery": "apps/desktop/test/browser-profiles-settings.test.tsx",
+    "managed-session-recovery": "apps/desktop/scripts/verify-session-continuity-product.mjs"
   },
   "coverage": {
     "performance": [
@@ -281,7 +282,8 @@
       "conversation-snapshot-location",
       "completion-lookup",
       "spatial-directory-subscription",
-      "keyboard-load-overlap"
+      "keyboard-load-overlap",
+      "managed-session-recovery"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -296,5 +298,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "d219bd8878a27747f91a00ce24f9e42b07f2e7e0626f10a4fe148ee1d3032058"
+  "revision": "eaeef78ae57872950473eed427816edcad38b35c279ca795c78c3d7263fc72a4"
 }
