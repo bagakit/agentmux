@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -83,7 +83,7 @@ test('both editions must expose readable commands and actual navigation to every
     .map(target => 'README.md: missing link to ' + target).concat('README.md: missing inline command amux'))
 })
 
-test('the repository command uses current Git inputs, never an ignored build or a deleted target', t => {
+function repository(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'amux-docs-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   function put(file, contents) {
@@ -91,7 +91,8 @@ test('the repository command uses current Git inputs, never an ignored build or 
     writeFileSync(join(cwd, file), contents)
   }
   const run = () => spawnSync(process.execPath, [join(import.meta.dirname, 'verify-docs.mjs')], { cwd, encoding: 'utf8' })
-  execFileSync('git', ['init', '-q'], { cwd })
+  const git = (...args) => execFileSync('git', args, { cwd })
+  git('init', '-q')
   put('.gitignore', 'packages/core/dist/\nprivate.md\n')
   put('packages/core/package.json', JSON.stringify({ files: ['dist'], bin: { amux: './bin/amux' } }))
   put('packages/core/src/ctxmux-artifact-contract.json', '{"sources":{"example":{}}}')
@@ -104,7 +105,12 @@ test('the repository command uses current Git inputs, never an ignored build or 
     put(file, '[edition](' + other + ') [Core](packages/core/README.md) [docs](docs/README.md#start) ' +
       '[platform](packages/core/vendor/ctxmux/example/manifest.json) `amux`')
   }
-  execFileSync('git', ['add', '.'], { cwd })
+  git('add', '.')
+  return { cwd, run, put, git }
+}
+
+test('the repository command uses current Git inputs, never an ignored build or a deleted target', t => {
+  const { cwd, put, run } = repository(t)
   put('private.md', '[missing](ignored.md)')
   put('extra.md', '[new](docs/README.md#start)')
   const valid = run()
@@ -119,4 +125,32 @@ test('the repository command uses current Git inputs, never an ignored build or 
     assert.ok(invalid.stderr.includes(target + ' (missing file)'), invalid.stderr)
   }
   assert.doesNotMatch(invalid.stderr, /ignored\.md/)
+})
+
+test('sparse documents use the current index without hiding worktree edits or resurrecting deletions', t => {
+  const { cwd, put, git, run } = repository(t)
+  const guide = 'docs/原始 guide.MD'
+  put(guide, '[开始](README.md#start)')
+  git('add', guide)
+  const full = run()
+  assert.equal(full.status, 0, full.stderr)
+  const skipped = [guide, 'packages/core/package.json', 'packages/core/src/ctxmux-artifact-contract.json', 'README.zh-CN.md']
+  git('update-index', '--skip-worktree', ...skipped)
+  for (const file of skipped) rmSync(join(cwd, file))
+  const sparse = run()
+  assert.equal(sparse.status, 0, sparse.stderr)
+  assert.equal(sparse.stdout, full.stdout)
+  for (const file of skipped) assert.equal(existsSync(join(cwd, file)), false)
+
+  put('docs/README.md', '# Renamed')
+  rmSync(join(cwd, 'packages/core/README.md'))
+  const invalid = run()
+  assert.equal(invalid.status, 1)
+  assert.ok(invalid.stderr.includes(guide + ': README.md#start (missing heading or anchor)'), invalid.stderr)
+  assert.match(invalid.stderr, /README\.zh-CN\.md: packages\/core\/README\.md \(missing file\)/)
+
+  put(guide, '[edit](local-change.md)')
+  const edited = run()
+  assert.equal(edited.status, 1)
+  assert.ok(edited.stderr.includes(guide + ': local-change.md (missing file)'), edited.stderr)
 })

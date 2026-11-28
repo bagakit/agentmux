@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import { checkDocuments } from './document-links.mjs'
+import { lstatSync, readFileSync } from 'node:fs'
+import { checkDocuments, isMarkdown } from './document-links.mjs'
+import { git, nul, readIndex } from './git-index.mjs'
 
 export function checkEntryPoints(pages, platforms, executables) {
   const errors = []
@@ -23,13 +24,42 @@ export function checkEntryPoints(pages, platforms, executables) {
   return errors
 }
 
+function readSparseInputs(skipped, manifests) {
+  const inputs = [...skipped].filter(([path]) =>
+    (isMarkdown(path) || manifests.includes(path)) && !lstatSync(path, { throwIfNoEntry: false }))
+  const contents = new Map()
+  if (!inputs.length) return contents
+
+  // Use the index's blob IDs, never HEAD or a path guessed from a checkout.
+  // Git frames each blob as a decimal byte length, LF, raw bytes, LF.
+  const batch = execFileSync('git', ['cat-file', '--batch=%(objectsize)'], {
+    input: inputs.map(([, hash]) => hash + '\n').join(''), maxBuffer: Infinity
+  })
+  let offset = 0
+  for (const [path] of inputs) {
+    const end = batch.indexOf(10, offset)
+    const size = Number(batch.toString('ascii', offset, end))
+    offset = end + 1
+    if (end < 0 || !Number.isSafeInteger(size) || batch[offset + size] !== 10) {
+      throw new Error('Cannot read indexed document ' + path)
+    }
+    contents.set(path, batch.toString('utf8', offset, offset + size))
+    offset += size + 1
+  }
+  return contents
+}
+
 function verifyRepository() {
-  const list = (...args) => execFileSync('git', ['ls-files', '-z', ...args], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\0').filter(Boolean)
-  const files = new Set(list('--cached', '--others', '--exclude-standard'))
-  for (const deleted of list('--deleted')) files.delete(deleted)
-  const read = file => readFileSync(file, 'utf8')
-  const core = JSON.parse(read('packages/core/package.json'))
-  const contract = JSON.parse(read('packages/core/src/ctxmux-artifact-contract.json'))
+  const { files: index, skipped } = readIndex()
+  const files = new Set(index.keys())
+  for (const file of nul(git(['ls-files', '--others', '--exclude-standard', '-z']))) files.add(file)
+  for (const deleted of nul(git(['ls-files', '--deleted', '-z']))) files.delete(deleted)
+  const corePath = 'packages/core/package.json'
+  const contractPath = 'packages/core/src/ctxmux-artifact-contract.json'
+  const sparse = readSparseInputs(skipped, [corePath, contractPath])
+  const read = file => sparse.get(file) ?? readFileSync(file, 'utf8')
+  const core = JSON.parse(read(corePath))
+  const contract = JSON.parse(read(contractPath))
   // Published guides link to the compiled modules. A source checkout has no dist.
   const generated = (from, target) => from.startsWith('packages/core/guides/') && core.files.includes('dist') &&
     target.startsWith('packages/core/dist/') && target.endsWith('.js') &&

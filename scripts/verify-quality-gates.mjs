@@ -1,28 +1,17 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { matchesGlob, posix } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parse } from 'yaml'
+import { git, nul, readIndex } from './git-index.mjs'
 
 const gateFile = 'quality-gate.json'
 const dimensions = ['performance', 'fluency', 'disk', 'memory']
-const git = (args, input) => execFileSync('git', args, { input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
-const nul = value => value.split('\0').filter(Boolean)
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const nonempty = value => typeof value === 'string' && value.trim() !== ''
 
 function workingFiles() {
-  const skipped = new Map()
-  const files = new Map(nul(git(['ls-files', '--stage', '-t', '-z'])).map(entry => {
-    const tab = entry.indexOf('\t')
-    const [tag, mode, hash, stage] = entry.slice(0, tab).split(' ')
-    const path = entry.slice(tab + 1)
-    if (stage !== '0') throw new Error('Resolve the Git conflict before validating ' + path)
-    // Only regular skip-worktree entries may legitimately exist solely in this worktree's index.
-    if (tag === 'S' && mode.startsWith('100')) skipped.set(path, hash)
-    return [path, mode + ' ' + hash]
-  }))
+  const { files, skipped } = readIndex()
   const changed = [
     ...nul(git(['diff', '--name-only', '--no-renames', '-z', '--'])),
     ...nul(git(['ls-files', '--others', '--exclude-standard', '-z']))
