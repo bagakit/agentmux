@@ -18,6 +18,9 @@ export default defineConfig({...base,cacheDir:resolve(root,'.cache/captured-reti
     const before="from './captured-history.js'"
     if(source.split(before).length!==2)throw Error('Original Store history owner binding changed')
     source=source.replace(before,"from './captured-history.js?pre-g'")
+    const usageBinding="from './agent-usage-transcript.js'"
+    if(source.split(usageBinding).length!==2)throw Error('Original Store cumulative usage binding changed')
+    source=source.replace(usageBinding,"from './agent-cumulative-usage.js'")
   }
   const report=process.env.CAPTURED_G_LOADED
   if(report)appendFileSync(report,JSON.stringify({path:file,selectedCommit:oldCommit,originalSHA256:hash(original),loadedSHA256:hash(source),bindingOnlyRewrite:source!==original})+'\n')

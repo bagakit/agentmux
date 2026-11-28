@@ -107,11 +107,17 @@ it('keeps mixed reads and older writers faithful to the exact original version, 
   ])
   const ref = { epoch: original.stream.epoch, throughSequence: original.stream.sequence, recordId: f.step.id, recordRevision: original.position.revision }
   const selected = () => f.store[readCapturedProcessHistory](f.id, ref)
-  // An old writer can retire a body without knowing about the new projection.
-  f.db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND sequence=1").run(f.id)
+  // Preserve a signed copy of the header to model an older writer leaving stale derived rows.
+  const stale = f.db.prepare('SELECT * FROM captured_process_headers WHERE session_id=? AND sequence=1').get(f.id)!
+  await f.write({ ...f.step, updatedAt: f.step.updatedAt + 1, toolOutput: 'later process result' })
+  f.db.prepare('INSERT INTO captured_process_headers VALUES (?,?,?,?,?,?,?)')
+    .run(stale.session_id, stale.epoch, stale.sequence, stale.record_id, stale.revision, stale.header_json, stale.header_revision)
   const retired = await selected()
   expect(retired.records).toEqual([{ item: null, recordId: f.step.id, firstSequence: 1, sequence: 1, revision: original.position.revision }])
   expect(retired.stream.gaps).toContainEqual(expect.objectContaining({ code: 'AGENT_CONVERSATION_VERSION_UNAVAILABLE' }))
+  // Legacy retirement still leaves a readable body gap with no replacement from the header.
+  f.db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND sequence=1").run(f.id)
+  expect(await selected()).toEqual(retired)
   const state = () => f.store[readCapturedProcessHistory](f.id, { recordId: f.state.id })
   f.db.prepare("UPDATE captured_process_headers SET header_json='{}' WHERE session_id=? AND record_id=?").run(f.id, f.state.id)
   expect((await state()).records).toMatchObject([{ item: { id: f.state.id, activityState: f.state.activityState } }])

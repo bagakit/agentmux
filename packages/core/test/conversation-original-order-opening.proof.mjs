@@ -816,23 +816,18 @@ async function proveHistoricalReturn() {
     const retired = await store.readCapturedHistory(agentSessionId, { epoch: initial.epoch, throughSequence: middle.position.sequence,
       recordId: middle.position.id, recordRevision: middle.position.revision, limit: 1 })
     assert.deepEqual(retired.records.map(capturedSelection), [{ ...middle.position, retired: true }])
-    db.exec(`CREATE TRIGGER cannot_retain_order_fact BEFORE INSERT ON captured_retired_order
-      BEGIN SELECT RAISE(ABORT, 'keep original body when its order fact is unavailable'); END`)
-    assert((await move(5)).changed)
-    const retained = await store.readCapturedHistory(agentSessionId, { epoch: initial.epoch, throughSequence: later.position.sequence,
-      recordId: later.position.id, recordRevision: later.position.revision, limit: 1 })
-    assert.deepEqual(retained.records.map(capturedSelection), [{ ...later.position, retired: false }])
-    db.exec(`DROP TRIGGER cannot_retain_order_fact;
-      CREATE TRIGGER cannot_retain_order_fact BEFORE INSERT ON captured_retired_order
-      BEGIN SELECT RAISE(ROLLBACK, 'test original version transaction rollback'); END`)
     const beforeRollback = capturedStream(db, agentSessionId)
-    await assert.rejects(move(6), /Session persistence is unavailable/)
+    const originalBeforeRollback = originalRows(db)
+    db.exec(`CREATE TRIGGER cannot_record_original AFTER INSERT ON captured_record_versions
+      BEGIN SELECT RAISE(ROLLBACK, 'test original version transaction rollback'); END`)
+    await assert.rejects(move(5), /Session persistence is unavailable/)
     assert.deepEqual(capturedStream(db, agentSessionId), beforeRollback)
-    db.exec('DROP TRIGGER cannot_retain_order_fact')
+    assert.deepEqual(originalRows(db), originalBeforeRollback)
+    db.exec('DROP TRIGGER cannot_record_original')
     db.exec('DROP TABLE captured_order_tree_nodes')
     assert.throws(() => prepare(db), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
     console.log(JSON.stringify({ proof: 'retired-order-fact-catch-up', original: initial.sequence,
-      middle: middle.position.sequence, latest: later.position.sequence, bodyRetainedOnFactFailure: true, missingPrefixReported: true }))
+      middle: middle.position.sequence, latest: later.position.sequence, originalTransactionRollbackPreserved: true, missingPrefixReported: true }))
   })
 }
 
@@ -850,7 +845,7 @@ async function proveUncoveredLegacyOrder() {
     } })
     db.exec('DROP TRIGGER old_projection_did_not_advance')
     // A pre-existing store may have retired the old body without retaining its order fact.
-    db.prepare('DELETE FROM captured_retired_order WHERE session_id=? AND epoch=? AND sequence=?')
+    db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND epoch=? AND sequence=?")
       .run(agentSessionId, covered.epoch, unsupported.position.sequence)
     const original = originalRows(db)
     prepare(db)
@@ -877,7 +872,7 @@ async function proveUncoveredLegacyOrder() {
     await store.applyTimelineMutation({ ...legacy, type: 'upsert', item: { ...legacy.item, content: 'revised', updatedAt: 3 } })
     await capture(store, 'later-original-missing-head', 4)
     db.exec('DROP TRIGGER stalled_order')
-    db.prepare('DELETE FROM captured_retired_order WHERE session_id=? AND sequence=?').run(agentSessionId, missingFact.position.sequence)
+    db.prepare("UPDATE captured_record_versions SET item_json='null' WHERE session_id=? AND sequence=?").run(agentSessionId, missingFact.position.sequence)
     db.prepare('DELETE FROM captured_record_heads WHERE session_id=? AND record_id=?').run(agentSessionId, 'later-original-missing-head')
     assert.throws(() => prepare(db), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
     const current = capturedStream(db, agentSessionId)
@@ -1155,7 +1150,40 @@ async function proveWriterOwner() {
   })
 }
 
+async function proveUnpreparedRetirementOwner() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    const saved = await capture(store, 'unprepared-edit', 100, 'prior body')
+    db.exec(`CREATE TABLE captured_retired_order(
+      session_id TEXT NOT NULL, epoch TEXT NOT NULL, sequence INTEGER NOT NULL,
+      lane TEXT NOT NULL, position INTEGER NOT NULL, recorded_at REAL,
+      PRIMARY KEY(session_id,epoch,sequence));
+      CREATE TRIGGER reject_old_retirement_write BEFORE INSERT ON captured_retired_order
+      BEGIN SELECT RAISE(ROLLBACK, 'optional obsolete order table cannot accept writes'); END`)
+    const edit = { ...reply(saved.position.id, 101, 'updated body'), type: 'upsert' }
+    const current = await store.applyTimelineMutation(edit)
+    assert.deepEqual(current.position, { ...saved.position, sequence: 2,
+      revision: current.position.revision })
+    assert.notEqual(current.position.revision, saved.position.revision)
+    assert(current.changed)
+    const page = await complete(client, { ...reference, inputProjection: 'committed', limit: 2 })
+    assert.equal(page.items[0].item.records[0].original.item.content, 'updated body')
+    assert.deepEqual(lastSource(page), { kind: 'captured', epoch: saved.stream.epoch, sequence: 2 })
+    const old = await store.readCapturedHistory(agentSessionId, { epoch: saved.stream.epoch, throughSequence: 1,
+      recordId: saved.position.id, recordRevision: saved.position.revision, limit: 1 })
+    assert.deepEqual(old.records.map(capturedSelection), [{ ...saved.position, retired: true }])
+    assert(old.stream.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_VERSION_UNAVAILABLE'))
+    const replay = await store.applyTimelineMutation(edit)
+    assert(!replay.changed)
+    assert.deepEqual(replay.position, current.position)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM captured_record_versions WHERE session_id=?').get(agentSessionId).n, 2)
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM captured_retired_order').get().n, 0)
+    assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='captured_order_cuts'").get(), undefined)
+    console.log(JSON.stringify({ proof: 'unprepared-retirement-owner', committed: current.position, exactReplay: true }))
+  })
+}
+
 const scenarios = new Map([
+  ['unprepared-retirement-owner', proveUnpreparedRetirementOwner],
   ['writer-owner', proveWriterOwner],
   ['historical-coverage', proveHistoricalReturn],
   ['legacy-unknown-order', proveUncoveredLegacyOrder],
