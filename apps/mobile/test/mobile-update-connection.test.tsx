@@ -20,7 +20,7 @@ beforeEach(async () => {
   localStorage.clear(); sessionStorage.clear(); history.replaceState(null, '', '/'); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
   listeners = new Set()
   ports.current.mockResolvedValue(originalKey); ports.existing.mockResolvedValue(originalKey)
-  ports.connect.mockResolvedValue({ onEvent: (listener: (event: any) => void) => { listeners.add(listener); return () => listeners.delete(listener) }, dispose: vi.fn() })
+  ports.connect.mockResolvedValue({ onEvent: (listener: (event: any) => void) => { listeners.add(listener); return () => listeners.delete(listener) }, dispose: vi.fn().mockResolvedValue(undefined) })
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, url: location.origin + '/mobile/new/' + 'a'.repeat(64) + '/index.html' })))
 })
 afterEach(async () => {
