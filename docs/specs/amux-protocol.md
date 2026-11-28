@@ -116,15 +116,11 @@ quote 只表达引用记录，不能把其中的提及、命令、旧问题、�
 </amux>
 ```
 
-`msg` 统一声明原消息。裸类型标志 `a2a` 和 `h2a` 互斥；`id` 始终是稳定的原消息 ID。人工消息使用 `<msg h2a id="MID" />`，MID 由原提交归属签发。Agent 消息另携原发件人 `from`。批量通知按原顺序列出一个或多个原消息节点，整批最多一个位于节点之后的 `reminder`。取信入口只在提醒中解释，查询与权限沿对应原消息 owner。
+每个 `msg` 声明一条原消息，裸类型标志 `h2a` 和 `a2a` 互斥，`id` 填原消息 ID。人工消息节点为 `<msg h2a id="MID" />`。Agent 消息按上例在 `id` 后携带 `from`。属性值用双引号与 Core 的 canonical 属性转义。
 
-引用式信封结束于 `</amux>`。直发只含一个消息节点，闭合行后接两个 LF 和完整原正文。正文中的换行、代码、空白与同形标签照原样保留。字段按上例顺序生成、双引号包裹，复用 Core 的 canonical 属性转义。裸类型标志由 AMUX reader 按固定文法解释。已保存的旧格式按原文可读，现有冻结的发送字节继续沿原操作保存。
+引用通知按原顺序列出一个或多个 `a2a` 节点，结束于 `</amux>`。人工正文或 Agent 直发只含一个 `msg`，在 `</amux>` 后接两个 LF 和完整正文。两种信封都可在节点之后、`</amux>` 之前携带一个共享 `reminder`，取信入口在提醒中说明。正文中的换行、代码、空白和同形标签照原样保留。原始终端字节、原生斜杠命令和结构化答复沿各自协议。
 
-`agent.send` 新建跨会话消息且调用方省略 `messageId` 时，原发送账本以自己的 incarnation 与 operation ID 签发 12 字符 Base58 消息 ID。直发、入箱与回复均沿该入口。若 operation 已绑定原消息或转发路由，读取已有 ID，连同原目标和正文继续对账。显式提交的 ID 由原账本核对归属。
-
-派发信封以 `msg.id` 作为消息的唯一阅读引用。原提交先冻结消息 ID 与实际发送字节。原样读回时，Core 在准确 Session 的原提交中按 MID 定点查找，并核对原生来源、冻结字节与附件。投递尝试使用自己的回执身份。人工消息的正文可包含由原输入 owner 拼接的已记录上下文；可信作者、可发布正文和附件仍由原输入分别持有。终端原始字节、原生斜杠命令和结构化答复沿各自协议。
-
-信封只声明来源与引用。原输入、可信作者、原信参与者、发送和接收事实由 Core 在原账本核对；展示与复制仍沿[共同对话协议](conversation-protocol.md#reading-and-projection)。
+消息 ID 的[行为归属](../design/behavior/agent-capabilities-and-messaging.md#agentmux-消息与分享格式)、[签发与回查](../architecture/conversation.md#消息身份的签发与回查)、[原生采用](conversation-protocol.md#records-events-and-content-ownership)和[读取投影](conversation-protocol.md#reading-and-projection)沿各自合同。
 
 ## Capsule 答复
 

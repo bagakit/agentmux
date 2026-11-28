@@ -172,11 +172,17 @@ Provider catalog 的 `turnOutcomes.observation`／`history` 只声明对应适�
 
 ### 可读信封与原输入
 
-Core 的 [`agent-outbound-message`](../../packages/core/src/agent-outbound-message.ts) 生成无 `from` 属性的 `<amux>` 平台说明；[`agent-message-render`](../../packages/core/src/agent-message-render.ts) 生成并共享解析 `amux:a2a` 的 canonical `from`、稳定 `msg-id`、原正文与末尾的 Core reminder。这个 codec 没有 Node 或 UI 依赖；精确语法由 [amux 可读协议](../specs/amux-protocol.md)唯一持有，共同记录与资源的消费合同见[对话协议](../specs/conversation-protocol.md#readable-agentmux-envelopes)。外部来源保留其 typed participant，人工或未核实的原文不会被格式化成 Agent 身份。
+[`agent-outbound-message`](../../packages/core/src/agent-outbound-message.ts) 组合平台说明和原请求。[`agent-message-render`](../../packages/core/src/agent-message-render.ts) 用 Core 模板生成并解析直发正文和引用通知的 `<msg>` 信封。该模块可供浏览器使用，格式由[统一消息信封](../specs/amux-protocol.md#统一消息信封)定义。
 
-客户端读取声明不改变作者、投递与权限事实。共同的 [`ConversationInputText`](../../packages/client-ui/src/components/ConversationInputText.tsx) 只呈现 Core 返回的上下文、正文、既有 packet 引用与末尾 reminder，不重新解析。消息的首个 text part 与显式打开的首 part 完整文本资源复用同一阅读面，之后的 parts 保留原正文；Copy 从 parts 与资源取完整 wire，与阅读投影分开。
+[`ConversationMessage`](../../packages/client-ui/src/components/ConversationMessage.tsx) 与 [`ConversationResourceText`](../../packages/client-ui/src/components/ConversationResourceText.tsx) 复用 Core 的前导解析，将声明和正文交给 [`ConversationInputText`](../../packages/client-ui/src/components/ConversationInputText.tsx) 呈现。完整 Copy 仍从原 parts 与资源取内容。[共同阅读与复制合同](../specs/conversation-protocol.md#reading-and-projection)
 
-输入 coordinator 的 admission intent 保存实际 wire 与 producer 事实。`AgentMuxClient` 重试已保存的 A2A Input 时复用这份配方；人工 note 的重试还要求显式正文、平台内容与来源一致。claim、条件与当前授权照常核验，unknown 不因为格式更新而获得第二次发送。Connector publication 沿 captured writer 的 typed `inputRef`／`publicContent` 核对来源，不用当前的显示模板去比较历史 wire；普通的正文编辑仍由 reducer 取消这条已核对的边界。
+输入 coordinator 的 admission intent 保存实际 wire 与 producer 事实。`AgentMuxClient` 核对原 claim、条件与当前授权。受管消息重试复用原 wire；普通 prompt 复用原 wire 时，显式正文、平台内容与来源须和原提交一致。Connector publication 沿 captured writer 的 `inputRef` 与 `publicContent` 核对来源；正文一经编辑，reducer 取消原已核对的共享边界。
+
+### 消息身份的签发与回查
+
+[`agent-message-identity`](../../packages/core/src/agent-message-identity.ts) 复用统一的短对象 ID 分配组件。普通人工对话提交由原 Session、原 Run 和逻辑提交 ID 派生 MID。`agent.send` 省略 MID 时，[原消息账本](../../packages/core/src/agent-global-message-queue.ts) 用自身的 incarnation 和发送 operation ID 派生。已绑定的消息或路由复用原 MID，显式指定的 MID 由原账本核对。`AgentMuxClient.performPromptSubmission` 使用原提交键或已冻结 MID，`prompt-submission` 在实际派发前把 MID、完整 wire 和当时可确认的原生来源一起保存。投递尝试沿各自的 InputKey 寻址。人工创建 Session 的原生启动参数沿[首条消息合同](../design/behavior/a2a-collaboration.md#a2a-身份信封与持久化全局消息队列)。
+
+Session Store 随新 claim 增加 `(Session, MID)` 到原准入位置的索引，正文仍保存在原 claim。历史页、changes 和精确记录读取都由 [`native-input-adoption`](../../packages/core/src/native-input-adoption.ts) 核对原 claim，查找范围只随本次相关的候选增长。纯文本路径使用 MID 定点查找；可用的 Provider 原生元数据沿原 InputKey 和原生准入计划核对。两条路径产生的采用证据由[共同对话协议](../specs/conversation-protocol.md#records-events-and-content-ownership)定义，客户端和 Connector 直接消费共享事件关系。
 
 ### 注入上下文与发现入口
 
@@ -398,7 +404,7 @@ Codex 的受管 actor 写通道由 [Core 的 actor 装配](../../packages/core/s
 
 没有平台私有 actor 的 Codex Run，由同一 Provider 的[原生持久队列适配](../../packages/providers/src/codex/native-queue.ts)核对主记录 writer、内核进程代次、映射的可执行文件，以及它实际打开的原生 queue／state 文件对象。私有 stdio helper 只初始化、读取 thread 并提交 `thread/queue/add`；它使用隔离配置，必须打开与 writer 相同的原生存储对象，不加载、恢复或开始另一个模型会话。它只贡献 `queue-idle`，不能代表 direct input 或 steer。原生 watcher 的传播时机沿原协议，持久队列接纳不表示会话已取用；采用仍由原生记录上的 correlation 与完整 wire 核对。准备与派发之后的 helper 清理分别结算，清理故障记入 Run 诊断，不覆盖输入回执。
 
-PTY 字节回执与 `inputRef` 本身不构成原生采用。Provider 的 saved-history owner 保留 canonical 用户条目的 client correlation、语义 item ID 与来源；[`native-input-adoption`](../../packages/core/src/native-input-adoption.ts) 沿历史页、changes 与精确记录读取核对持久 claim，不派发输入、不改写回执。共同 timeline 与严格 codec 复用同一条采用边规则，临时 Reader 只保留有界的引用反证；晚到的歧义撤销归并，溢出时明确未知。客户端与 connector 直接消费原生主消息与完整的提交贡献，不解码 token、不匹配正文。 Codex 的旧格式 rollout 从 `response_item` 和配对的 `user_message` 分别读取各字段的原生枚举。两侧的图像细节等级可以使用不同的已知值，按顺序的完整图片字节身份、原生来源和准确输入关联才建立采用证据。受管 actor 写通道不授予历史 reader 控制权，公开内容与投递授权仍逐 part 判断。
+Provider 的 saved-history owner 保留 canonical 用户条目的 client correlation、语义 item ID 和来源。Codex 的旧格式 rollout 从 `response_item` 和配对的 `user_message` 分别读取各字段的原生枚举；两侧的图像细节等级可以使用不同的已知值，图片采用仍须满足[共同对话协议](../specs/conversation-protocol.md#records-events-and-content-ownership)的准确身份核对。普通 PTY 文本沿[消息身份的签发与回查](#消息身份的签发与回查)进入同一事件投影。
 
 共享回执的只读呈现策略归 [`conversation-send-receipts`](../../packages/client-ui/src/lib/conversation-send-receipts.ts)：由原记录、Core 已接受的原生对应和客户端偏好纯投影接收确认、必要提示、等待资格及默认开合／隐藏。`ConversationSubmissionMetadata` 和 `CapturedConversationMessage` 消费同一结果，前者组合原回执、正文及动作，不在 JSX 另算披露规则；[`ConversationMessageDisclosure`](../../packages/client-ui/src/components/ConversationMessageDisclosure.tsx) 保留显式开合、定位、焦点和选区的优先级，实际可见性由原 `useVisibleWork` 限制动效。该策略不调用 Runtime、读取来源、保存配置或创建关联。
 

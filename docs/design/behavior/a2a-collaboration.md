@@ -93,7 +93,7 @@ Focus Map 的用途、实体、层级地形、通信邻域、阅读稳定、事�
 
 所有由 AgentMux 管理的跨 Session Agent 消息，包括 `send`、`discuss` 及受管 Agent 发起 `agent open --prompt` 的首条消息，都必须由 Core 核验真实作者与双方已知 Session/Run，保留同一份 durable 消息身份，并按协议生成可读信封。发送方只提交原正文，不能手写来源头或 reminder 代替受信事实；客户端不另组装一份信封，不保留裸正文的 A2A 投递分支。人类原输入不因此加 A2A 外框。
 
-可读信封、字段含义、正文与末尾 reminder 的准确格式只见 [amux 协议的 A2A 原信](../../specs/amux-protocol.md#统一消息信封)。Core 默认附带简短提醒，给出必要的来源／任务判断与模块 Skill 发现入口；发送方原正文、提醒和实际输入分别保留原来源。完整结构化目标、Run 与回执留在同一原消息事实中。客户端不从正文标签补造认证，也不因格式统一重写历史记录或重投原 wire。
+Core 默认附带简短提醒，说明来源与任务判断及模块 Skill 入口。发送方原正文、提醒和实际输入分别保留原来源。完整结构化目标、Run 与回执留在同一原消息事实中，取信沿原消息的授权。可读格式、原文保留与读取边界见[统一消息信封](../../specs/amux-protocol.md#统一消息信封)。
 
 - **新 Agent 的首条消息不补造尚未存在的 Run。** 已确定的目标 Session 与启动前仍未知的 recipient Run 分别保留；实际 Run 确定后，沿同一持久消息的原投递事实记录其关联，不重写消息、不增第二份账本。原单次 creation 与 first delivery 身份继续有效，同一 operation 恢复不重发首条、不另建或恢复替代 Session；普通人工 create/submit 仍保持原字节与原生命周期。
 - **跨 Host 新建仍保留真实初始作者。** 来源 Core 以原权限核验自己的 Session/Run；目标 Core 不将来源 Session 当作本地 Session，也不接收原始 capability 作为通用跨 Host 凭据。目标只沿有明确可信依据的跨 Host 准入消费已核来源，并将来源 owner、作者 Session/Run、目标 owner/Session、原创建 operation 与正文绑定。普通创建参数、来源头或自报的 verified 字段不能提升为认证事实；伪造作者、错误目标或无效授权在产生进程前拒绝。受托转发须可辨谁验证了作者、谁以哪份实际授权转交；转发者的传输认证不冒充目标独立验证来源凭据或签名。原持久消息与投递回执继续持有事实，不另建消息网络或第二份身份账本。
