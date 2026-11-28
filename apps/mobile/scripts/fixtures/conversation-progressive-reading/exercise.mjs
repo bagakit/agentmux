@@ -108,6 +108,9 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     await win.loadURL(new URL('mobile/index.html',mobile.url).href)
     win.webContents.debugger.attach('1.3')
     await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1})
+    // A hidden window can change activeElement without delivering focus events.
+    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
+    assert.equal(await read('document.hasFocus()'),true)
     await until('typeof mountOriginalMobile==="function"')
     await read(`mountOriginalMobile(${JSON.stringify({...mobile,tiered,scene})})`)
     await until('!!document.querySelector(".mobile-conversation [contenteditable=true]")&&!!document.querySelector("[data-native-record-id]")','original Surface records and Composer')
@@ -315,8 +318,16 @@ export async function runMobile({BrowserWindow,setup,evidence,phase,scene,preloa
     })()`,'Reconnected reader retains the focused process or admits the same original append')
     if(pending.held){
       assert.deepEqual(pending,{held:true,focused:true,latest:true,draft})
+      await read(`(()=>{
+        const process=document.activeElement, editor=document.querySelector('.mobile-conversation [contenteditable=true]')
+        window.focusTransfer=[]
+        process.addEventListener('focusout',()=>focusTransfer.push('process-out'),{once:true})
+        editor.addEventListener('focusin',()=>focusTransfer.push('editor-in'),{once:true})
+      })()`)
       await tap('.mobile-conversation [contenteditable=true]')
       await until(`document.activeElement===document.querySelector('.mobile-conversation [contenteditable=true]')`,'Native touch transfers focus to the original draft')
+      result.focusTransfer=await read('window.focusTransfer')
+      assert.deepEqual(result.focusTransfer,['process-out','editor-in'])
     }
     const reconnected=await tail(from)
     assert.equal(await read('document.querySelector("[contenteditable=true]").textContent'),draft)
