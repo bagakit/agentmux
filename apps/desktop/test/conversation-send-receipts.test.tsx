@@ -14,6 +14,7 @@ import { iconShapes } from '@agentmux/client-ui/icons'
 import { previewVisibility } from './helpers/preview-visibility'
 
 const sid = 'receipt-session', hostId = 'receipt-host', nativeSource = { providerId: 'codex', nativeSessionId: 'receipt-native' }
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
 const original = 'The complete submitted message.\n\nKeep this original final paragraph.'
 const target = { hostId, agentSessionId: sid, source: { kind: 'native' as const, ...nativeSource, recordId: 'native-input' } }
 function submission(status: NonNullable<AgentTimelineItem['inputSubmission']>['status'] = 'waiting', linked = false): AgentTimelineItem {
@@ -47,10 +48,23 @@ const message = () => element.querySelector<HTMLElement>('.log-turn[data-send-re
 const receiptDetail = () => receipt().querySelector<HTMLButtonElement>('.conversation-receipt-panel__original')!
 
 it('keeps the admitted file references on the original bubble even with ordinary receipts hidden', async () => {
-  const originalItem = submission('admitted', true)
+  const originalItem = submission('admitted')
+  const key = originalItem.inputRef!, messageId = '9WpD6jPK3dHW'
+  const path = fixturePath('.agentmux/pasted/selected.png'), token = '@' + path
+  const content = `Before ${token} after`
+  const bytes = Buffer.from(png, 'base64')
   const item = normalizeAgentTimelineItem({ ...originalItem,
+    content, inputImages: [{ start: content.indexOf(token), end: content.indexOf(token) + token.length,
+      bodyRevision: fileUploadRevision(new TextEncoder().encode(content)), upload: { hostId, agentSessionId: sid, expectedRun: key.expectedRun,
+        name: 'selected.png', operationId: 'selected-image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) } }],
     inputSubmission: { ...originalItem.inputSubmission, imageDelivery: 'file-references' } })
-  await draw(item, { conversationShowSendReceipts: false })
+  const native = page(renderHumanMessage(messageId, 'Before [Image 1: "native-image-path"] after'))
+  native.items[0]!.conversation = { adoptedInput: { key }, nativeInput: { source: nativeSource, semanticItemId: target.source.recordId, textMessage: true, messageId } }
+  const readPastedImage = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,' + png }))
+  await draw(item, { conversationShowSendReceipts: false }, { native, images: { readPastedImage } })
+  expect(element.querySelector('.log-turn__body')?.textContent).not.toContain('native-image-path')
+  expect(element.querySelectorAll('.log-turn__body .md-conversation-image__thumb')).toHaveLength(1)
+  expect(readPastedImage).toHaveBeenCalledExactlyOnceWith(path)
   const mark = linkedMark()
   expect(mark.hidden).toBe(false)
   expect(mark.textContent).toContain('文件引用')
@@ -74,7 +88,6 @@ it('keeps the exact unavailable image on its original bubble without a sending a
 })
 
 it('renders the selected screenshot once from the exact resource in the new human message envelope', async () => {
-  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
   const reference = 'data:image/png;base64,' + png
   const token = '@' + fixturePath('.agentmux/pasted/selected.png')
   const content = `Before the screenshot\n\n${token}\n\nAfter the screenshot`
