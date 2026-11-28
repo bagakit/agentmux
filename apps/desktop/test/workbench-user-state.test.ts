@@ -10,6 +10,8 @@ import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import type { WorkbenchInputQueueChange } from '../src/shared/workbench-user-state'
 import { sideQuestionDraftKey, type SavedSideQuestionDraft, type SideQuestionDraftOwner } from '../src/shared/side-question-draft'
+import { attentionQuestionDraftAddress, type AttentionQuestionDraftOwner } from '../src/shared/attention-question-draft'
+import { createHash } from 'node:crypto'
 
 const roots: string[] = []
 const value = (text: string) => JSON.stringify({ version: 1, state: {
@@ -201,6 +203,89 @@ it('changes the SQLite backup member revision only when its side-question data c
     const row = snapshot.prepare("SELECT body FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(sideQuestionDraftKey(sideOwner))
     expect(JSON.parse(String(row?.body))).toEqual(sideRecord)
   } finally { snapshot.close() }
+})
+
+it('keeps exact native answer versions and bounds database work when unrelated drafts grow', async () => {
+  const { path } = await fixture()
+  const store = new WorkbenchUserStateStore(path)
+  const run = { runId: 'original-run' }
+  const target: AttentionQuestionDraftOwner = { hostId: 'local', agentSessionId: 'original-agent', runId: run.runId,
+    request: { kind: 'question', id: 'original-request', agentSessionId: 'original-agent', nativeToolCallId: 'original-call',
+      evidence: { source: 'native-rpc', observedAt: 123, run, nativeSessionId: 'original-native' },
+      questions: [{ id: 'choice', prompt: 'Pick a channel', options: [{ id: 'canary', label: 'Canary' }] },
+        { id: 'notes', prompt: 'Release notes', options: [], acceptsText: true }] } }
+  const choice = { questionId: 'choice', optionId: 'canary' }, notes = { questionId: 'notes', text: '  Reopen the exact draft.  ' }
+  await store.write(value('Original Composer draft'))
+  await store.editAttentionQuestionDraft(target, [choice])
+  const otherView = new WorkbenchUserStateStore(path)
+  await otherView.editAttentionQuestionDraft(target, [notes])
+  const original = { answers: [choice, notes], changedVersion: false }
+  expect(await store.readAttentionQuestionDraft(target)).toEqual(original)
+  const changed = { ...target, request: { ...target.request,
+    questions: [{ ...target.request.questions[0]!, options: [{ id: 'canary', label: 'Different scope' }] }, target.request.questions[1]!] } }
+  expect(await store.readAttentionQuestionDraft(changed)).toEqual({ answers: [], changedVersion: true })
+
+  const foreign = { answers: [], changedVersion: false }
+  expect(await store.readAttentionQuestionDraft({ ...target, hostId: 'other-host' })).toEqual(foreign)
+  expect(await store.readAttentionQuestionDraft({ ...target, agentSessionId: 'other-session',
+    request: { ...target.request, agentSessionId: 'other-session' } })).toEqual(foreign)
+  expect(await store.readAttentionQuestionDraft({ ...target, runId: 'another-run', request: { ...target.request,
+    evidence: { ...target.request.evidence, run: { runId: 'another-run' } } } })).toEqual(foreign)
+  expect(await store.readAttentionQuestionDraft({ ...target, request: { ...target.request, id: 'another-request' } })).toEqual(foreign)
+  expect(await store.readAttentionQuestionDraft({ ...target, request: { ...target.request, nativeToolCallId: 'another-call' } })).toEqual(foreign)
+
+  const sample = async () => {
+    const cost = { readRows: 0, returnedBytes: 0, wroteRows: 0, writtenBytes: 0 }
+    const prepare = DatabaseSync.prototype.prepare
+    const observer = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+      const statement = prepare.call(this, sql)
+      if (!sql.includes('document_rows')) return statement
+      const { get, all, run } = statement
+      const read = (rows: NonNullable<ReturnType<typeof get>>[]) => {
+        cost.readRows += rows.length
+        for (const row of rows) cost.returnedBytes += Buffer.byteLength(JSON.stringify(row))
+      }
+      statement.get = (...args: Parameters<typeof get>) => { const row = get.call(statement, ...args); if (row) read([row]); return row }
+      statement.all = (...args: Parameters<typeof all>) => { const rows = all.call(statement, ...args); read(rows); return rows }
+      statement.run = (...args: Parameters<typeof run>) => {
+        const result = run.call(statement, ...args)
+        cost.wroteRows += Number(result.changes)
+        if (result.changes) cost.writtenBytes += Buffer.byteLength(JSON.stringify(args))
+        return result
+      }
+      return statement
+    })
+    try {
+      expect(await store.readAttentionQuestionDraft(target)).toEqual(original)
+      expect(await store.readAttentionQuestionDraft(changed)).toEqual({ answers: [], changedVersion: true })
+      await store.editAttentionQuestionDraft(target, [{ ...notes, text: 'A later original edit.' }])
+      return cost
+    } finally { observer.mockRestore() }
+  }
+  const baseline = await sample()
+  expect(baseline).toMatchObject({ readRows: 3, wroteRows: 2 })
+  await store.editAttentionQuestionDraft(target, [notes])
+  const db = new DatabaseSync(store.databasePath)
+  try {
+    const prefix = createHash('sha256').update(attentionQuestionDraftAddress(target).original).digest('hex')
+    db.exec('BEGIN')
+    const insert = db.prepare("INSERT INTO document_rows VALUES ('attentionQuestionDraft', ?, ?)")
+    for (let index = 0; index < 1_000; index++) {
+      insert.run(`unrelated-${index}`, 'x'.repeat(1024))
+      insert.run(`${prefix}:old-${index}`, 'x'.repeat(1024))
+    }
+    db.exec('COMMIT')
+    expect(await sample()).toEqual(baseline)
+    expect(db.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'attentionQuestionDraft'").get()?.count).toBe(2_001)
+    expect(db.prepare("SELECT count(*) AS count FROM document_rows WHERE scope = 'recoveryRevisions'").get()?.count).toBe(1)
+    expect((await readDocument(store)).state.agentComposerDrafts).toEqual({ 'original-region': 'Original Composer draft' })
+    const version = createHash('sha256').update(attentionQuestionDraftAddress(target).version).digest('hex')
+    const exact = `${prefix}:${version}`
+    db.prepare("UPDATE document_rows SET body = 'null' WHERE scope = 'attentionQuestionDraft' AND name = ?").run(exact)
+    await expect(store.readAttentionQuestionDraft(target)).rejects.toThrow('The original question draft could not be read.')
+    await expect(store.editAttentionQuestionDraft(target, [choice])).rejects.toThrow('The original question draft could not be read.')
+    expect(db.prepare("SELECT body FROM document_rows WHERE scope = 'attentionQuestionDraft' AND name = ?").get(exact)?.body).toBe('null')
+  } finally { db.close() }
 })
 
 describe('Main-owned Desktop user state', () => {

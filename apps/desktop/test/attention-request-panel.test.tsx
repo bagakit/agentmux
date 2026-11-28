@@ -7,6 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionSnapshot } from '../src/shared/contracts.js'
 import type { AgentMuxInteractionRequest } from '@agentmux/core'
 import { composerSession } from './helpers/composer-dom-fixture'
+import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
+import { createWorkspaceLayout } from '@agentmux/layout'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
+import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
+import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 // See attention-request-resolution.test.ts for the same reason: mock TerminalView so
@@ -52,14 +58,95 @@ describe('Needs you request panel', () => {
   })
   afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(baseline, true); vi.restoreAllMocks() })
 
+  async function renderFocus() {
+    const workspace = testConfig!.workspaces[0]!
+    const choice = { workspaceId: workspace.id, groupId: 'release-group', tabId: 'release-tab', regionId: 'release-region' }
+    const tab = createWorkbenchTab(choice.tabId, { kind: 'agent', phase: 'attached', workspaceId: workspace.id,
+      regionId: choice.regionId, sessionId: session.id })
+    await act(async () => useAppStore.setState({ tabs: { [tab.id]: tab },
+      layouts: { [workspace.id]: createWorkspaceLayout(choice.groupId, [tab.id]) } }))
+    vi.spyOn(api.spatial, 'read').mockResolvedValue({ schemaVersion: 1, revision: 1, graph: desktopSpatialGraph(useAppStore.getState(), []) })
+    vi.spyOn(api.sessions, 'timeline').mockImplementation(async control => ({ agentSessionId: control.agentSessionId, revision: 1, items: [] }))
+    await initializeSpatialControlFixture()
+    const state = useAppStore.getState()
+    const presentation = mainFocusPresentation(choice, state.tabs, workbenchSelectionCatalog(state), () => {})
+    expect(presentation.projection?.selection[0]?.regionId).toBe(choice.regionId)
+    await act(async () => root.render(createElement(GlobalFocusSurface, { presentation, workspaceOpen: false })))
+  }
+
   function reviewButton(): HTMLButtonElement {
     const button = container.querySelector<HTMLButtonElement>('.focus-toolbar__review')
     expect(button).toBeTruthy()
     return button!
   }
 
+  it('restores checked and typed answers through the actual Focus entry without dispatching', async () => {
+    const original = { ...request, id: 'versioned-question', questions: [...request.questions, {
+      id: 'notes', prompt: 'Release notes', options: [], acceptsText: true as const
+    }] }
+    const source = { ...session, pendingInteraction: original }
+    const respond = vi.spyOn(api.sessions, 'respondInteraction')
+    const load = vi.spyOn(api.ui, 'readAttentionQuestionDraft')
+    const save = vi.spyOn(api.ui, 'editAttentionQuestionDraft')
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label)!
+    const textarea = () => container.querySelector<HTMLTextAreaElement>('.attention-request-panel textarea')!
+    const close = () => container.querySelector('.attention-request-panel')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await act(async () => useAppStore.setState({ sessions: [source] }))
+    await renderFocus()
+    await act(async () => (container.querySelector('[data-session-id="attention-a"]') as HTMLElement).click())
+    expect(load).not.toHaveBeenCalled()
+    await act(async () => reviewButton().click())
+    await act(async () => button('Canary').click())
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea(), 'Keep the current rollout')
+      textarea().dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(button('Send answers').disabled).toBe(false)
+    await act(async () => { close() })
+    expect(container.querySelector('.attention-request-panel')).toBeNull()
+    expect(save).toHaveBeenCalledTimes(1)
+    await act(async () => reviewButton().click())
+    expect(button('Canary').getAttribute('aria-pressed')).toBe('true')
+    expect(textarea().value).toBe('Keep the current rollout')
+    expect(respond).not.toHaveBeenCalled()
+
+    const changed = { ...original, questions: [original.questions[0]!, { ...original.questions[1]!, prompt: 'New release instructions' }] }
+    await act(async () => useAppStore.setState({ sessions: [{ ...source, pendingInteraction: changed }] }))
+    expect(textarea().value).toBe('')
+    expect(button('Canary').getAttribute('aria-pressed')).toBe('false')
+    expect(button('Send answers').disabled).toBe(true)
+    expect(container.querySelector('.agent-interaction__source-notice')?.textContent).toContain('Earlier answers are kept.')
+
+    await act(async () => useAppStore.setState({ sessions: [source] }))
+    expect(textarea().value).toBe('Keep the current rollout')
+    respond.mockResolvedValueOnce({ delivery: 'not-dispatched', operationId: 'different-operation', issue: 'Original response unconfirmed' })
+    await act(async () => button('Send answers').click())
+    expect(respond).toHaveBeenCalledExactlyOnceWith(session.control, { kind: 'question', requestId: original.id, outcome: 'answered',
+      answers: [{ questionId: 'channel', optionId: 'canary' }, { questionId: 'notes', text: 'Keep the current rollout' }] },
+    { operationId: expect.any(String), expectedRequest: original })
+  })
+
+  it('keeps the original answer action available during a failed draft read', async () => {
+    const original = { ...request, id: 'failed-draft-read', questions: [...request.questions, {
+      id: 'notes', prompt: 'Release notes', options: [], acceptsText: true as const, textInitialValue: 'Original starting text'
+    }] }
+    vi.spyOn(api.ui, 'readAttentionQuestionDraft').mockRejectedValueOnce(new Error('Private draft file unavailable'))
+    const deliver = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
+    await act(async () => useAppStore.setState({ sessions: [{ ...session, pendingInteraction: original }] }))
+    await act(async () => root.render(createElement(AttentionRequestPanel, { sessionId: session.id, onClose: vi.fn() })))
+    const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label)!
+    expect(container.querySelector('.agent-interaction__source-notice')?.textContent).toContain('Couldn’t read the saved answers')
+    expect(button('Retry draft')).toBeTruthy()
+    await act(async () => button('Canary').click())
+    expect(button('Send answers').disabled).toBe(false)
+    await act(async () => button('Send answers').click())
+    expect(deliver).toHaveBeenCalledTimes(1)
+    await act(async () => button('Retry draft').click())
+    expect(container.querySelector('.agent-interaction__source-notice')).toBeNull()
+  })
+
   it('opens the typed request from the Focus toolbar without leaving the selected context', async () => {
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => (container.querySelector('[data-session-id="attention-a"]') as HTMLElement).click())
     const review = reviewButton()
     await act(async () => review.click())
@@ -71,7 +158,7 @@ describe('Needs you request panel', () => {
 
   it('routes the response through the existing Core interaction owner', async () => {
     const respondInteraction = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => (container.querySelector('[data-session-id="attention-a"]') as HTMLElement).click())
     await act(async () => reviewButton().click())
     const answer = [...container.querySelectorAll('button')].find((button) => button.textContent?.includes('Stable')) as HTMLButtonElement
@@ -126,7 +213,7 @@ describe('Needs you request panel', () => {
     } satisfies AgentSnapshot
     useAppStore.setState({ sessions: [permission, neighbor] })
     const respondInteraction = vi.spyOn(api.sessions, 'respondInteraction').mockResolvedValue(undefined)
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     const card = container.querySelector<HTMLElement>('[data-session-id="attention-a"]')
     expect(card).not.toBeNull()
     await act(async () => card!.click())
@@ -138,7 +225,8 @@ describe('Needs you request panel', () => {
     const option = [...request!.querySelectorAll('button')].find(button => button.textContent?.trim() === label)
     expect(option).toBeDefined()
     await act(async () => option!.click())
-    expect(respondInteraction).toHaveBeenCalledExactlyOnceWith(permission.control, { kind: 'permission', requestId: 'permission-a', decision })
+    expect(respondInteraction).toHaveBeenCalledExactlyOnceWith(permission.control, { kind: 'permission', requestId: 'permission-a', decision },
+      { operationId: expect.any(String), expectedRequest: permission.pendingInteraction })
     expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(permission.id)
     expect(useAppStore.getState().sessions).toEqual([permission, neighbor])
     // An accepted API call is not confirmation that Core cleared the request.
@@ -164,7 +252,7 @@ describe('Needs you request panel', () => {
   })
 
   it('keeps a later control focus when the request close callback runs', async () => {
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => container.querySelector<HTMLElement>('[data-session-id="attention-a"]')!.click())
     const opener = reviewButton()
     opener.focus()
@@ -183,31 +271,25 @@ describe('Needs you request panel', () => {
     expect(useAppStore.getState().sessions).toEqual([session])
   })
 
-  it('returns to a visible control after reviewing through the keyboard context menu', async () => {
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+  it('returns to the original focused Review control after Escape', async () => {
+    await renderFocus()
     await act(async () => container.querySelector<HTMLElement>('[data-session-id="attention-a"]')!.click())
-    const identity = container.querySelector<HTMLButtonElement>('.focus-toolbar__identity')!
-    identity.focus()
-    await act(async () => identity.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'F10', shiftKey: true })))
-    const review = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Review request')
-    expect(review).toBeDefined()
-    review!.focus()
-    await act(async () => review!.click())
+    const review = reviewButton()
+    review.focus()
+    await act(async () => review.click())
     const panel = container.querySelector('.attention-request-panel')!
     expect(panel).not.toBeNull()
-    expect(panel.contains(document.activeElement)).toBe(true)
-    expect(review!.isConnected).toBe(false)
     const close = panel.querySelector<HTMLButtonElement>('[aria-label="Close request"]')!
     close.focus()
-    await act(async () => close.click())
+    await act(async () => close.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' })))
     await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
-    expect(document.activeElement).toBe(container.querySelector('[aria-label="Search contexts"]'))
+    expect(document.activeElement).toBe(review)
     expect(useAppStore.getState().agentFocus.execution.sessionId).toBe(session.id)
     expect(useAppStore.getState().sessions).toEqual([session])
   })
 
   it('does not focus the old search when the user has already left Focus', async () => {
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => container.querySelector<HTMLElement>('[data-session-id="attention-a"]')!.click())
     const opener = reviewButton()
     opener.focus()
@@ -229,7 +311,7 @@ describe('Needs you request panel', () => {
   })
 
   it('returns to the search when Review was activated without first focusing its button', async () => {
-    await act(async () => root.render(createElement(GlobalFocusSurface)))
+    await renderFocus()
     await act(async () => container.querySelector<HTMLElement>('[data-session-id="attention-a"]')!.click())
     expect(document.activeElement).toBe(document.body)
     await act(async () => reviewButton().click())
