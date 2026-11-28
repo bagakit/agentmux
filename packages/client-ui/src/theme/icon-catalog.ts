@@ -26,6 +26,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'action.pass-on-experience': { label: 'Pass on experience', glyph: 'idea-bulb' },
   'action.derived-action': { label: 'Custom derived action', glyph: 'sparkles' },
   'object.derived-actions': { label: 'Derived actions', glyph: 'derive-scales' },
+  'object.session': { label: 'Session', glyph: 'session-scroll' },
+  'object.workface': { label: 'Workface', glyph: 'workface-panels' },
   'object.relationships': { label: 'Note relationships', glyph: 'topology-nodes' },
   'object.subagent': { label: 'Native Subagent report', glyph: 'subagent-report' },
   'object.collaboration': { label: 'Recorded Agent collaboration', glyph: 'message-history' },

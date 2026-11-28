@@ -87,6 +87,30 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "The three tips share a still silhouette.", trigger: "The Derive group or its settings entry is shown." }
     }
   },
+  "session-scroll": {
+    shapes: [
+      ["path", {
+        d: "M6.8 3.3h13c-1.7 1.1-2.4 2.7-2.4 4.9V14H9.2v2.7c0 1.9.6 3.1 1.7 4H7.3c-2.2 0-3.6-1.6-3.6-3.8V8.1c0-1.2-.6-1.7-1.8-1.8.8-2 2.3-3 4.9-3Z M7.1 7v2.2h7.1V7Z M11.2 16.2h10.9c-.2 2.9-1.8 4.5-4.3 4.5h-2.3c-2.5 0-4.1-1.6-4.3-4.5Z",
+        fill: "currentColor", stroke: "none", "fill-rule": "evenodd"
+      }]
+    ],
+    design: {
+      rest: "A single transcript curls around a retained line of text.",
+      motion: { kind: "still", animation: "none", description: "The scroll stays still.", trigger: "The Session object is shown." }
+    }
+  },
+  "workface-panels": {
+    shapes: [
+      ["path", {
+        d: "M2.8 4.1h14.1v4.4H7.6v8.1H2.8Z M9.9 10.8h11.3v8.7H9.9Z M12.1 13.2v1.8h6.9v-1.8Z",
+        fill: "currentColor", stroke: "none", "fill-rule": "evenodd"
+      }]
+    ],
+    design: {
+      rest: "Two offset work surfaces show the upper edge of the front panel.",
+      motion: { kind: "still", animation: "none", description: "Both panels stay still.", trigger: "The Workface object is shown." }
+    }
+  },
   "workflow-route": {
     shapes: [["rect", {"x":"3","y":"4","width":"6","height":"6","rx":"1.5"}], ["rect", {"x":"15","y":"14","width":"6","height":"6","rx":"1.5"}], ["path", {"d":"M9 7h6a3 3 0 0 1 3 3v4"}]],
     design: {
