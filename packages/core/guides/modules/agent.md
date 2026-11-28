@@ -127,6 +127,9 @@ lastActivity is the original typed event: waiting, completion and idle times do 
 recent working time. since is metadata updatedAt; activity-since selects original activity.
 No task category is inferred from names, and one registered role is not a multi-Agent group.
 
+For original A2A messages or evidence that a recipient fetched a specific MID, start with
+`amux message --skill`.
+
 Read only the needed history: agent conversation inspect --limit 3 for a small recent
 window, then its original cursor. For folded process reading, add --process-details deferred
 and keep that representation on inspect/changes continuations. Deferred records retain exact
@@ -153,9 +156,8 @@ agent history --source captured or native reads full retained sources. Use histo
 user-message for input records, retaining human, Agent, external, platform and
 unknown authorship. For replies, inspect original assistant records and continue a
 nonterminal cursor when a bounded page has no matching reply; reasoning, tools and platform
-notices are not answers. message ls/read cover original A2A participation. Read leaf help for the exact Host,
-source, cursor and authorization contract. Discovery never grants access to another Agent's
-private messages or working surface.
+notices are not answers. Read leaf help for the exact Host, source, cursor and authorization
+contract. Discovery never grants access to another Agent's private messages or working surface.
 
 For a remote peer, `agent send --to-session SID --host HOST` selects its exact route;
 `agent send --reply-source MID` returns along an original verified message. Each direction
