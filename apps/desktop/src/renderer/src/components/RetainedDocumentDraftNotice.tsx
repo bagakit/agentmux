@@ -1,4 +1,5 @@
 import { NoticeDetails } from '@agentmux/client-ui/components/Notice'
+import { isNoteMarkdownPath } from '@agentmux/client-ui/note/note-document'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
@@ -24,7 +25,7 @@ export function useNoteConversionObservation(surface: FileWorkbenchSurface, acti
   useEffect(() => {
     const request = ++epoch.current
     setRetrying(false)
-    if (!active || !/\.note\.(?:json|md)$/u.test(surface.path)) return
+    if (!active || !(isNoteMarkdownPath(surface.path) || surface.path.endsWith('.note.json'))) return
     const observe = (value: NotesStorageInspection) => { if (epoch.current === request) { setSnapshot({ scope, value }); setFailure(null) } }
     void api.notesStorage.inspect().then(observe).catch(error => { if (epoch.current === request) setFailure({ scope, message: 'The original Note conversion observation is unavailable. This file remains available; inspect the Notes directory in Settings. ' + String(error) }) })
     const release = api.notesStorage.onChange(observe)
