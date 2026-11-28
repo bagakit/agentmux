@@ -1,0 +1,30 @@
+.survey-recall-capture .topic-knowledge-sources {
+  margin: var(--sp-4) 0;
+  padding: var(--sp-3) 0;
+  border-block: 1px solid var(--line-soft);
+}
+.survey-recall-capture .topic-knowledge-sources summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-body);
+}
+.survey-recall-capture .topic-knowledge-sources summary::-webkit-details-marker { display: none; }
+.survey-recall-capture .topic-knowledge-sources summary > :first-child { flex: none; }
+.survey-recall-capture .topic-knowledge-sources[open] summary > :first-child { transform: rotate(90deg); }
+.survey-recall-capture .topic-knowledge-sources bdi {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.survey-recall-capture .topic-knowledge-sources p {
+  margin: var(--sp-2) 0 0;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  user-select: text;
+}
+.survey-recall-capture select.ui-input { appearance: auto; }
+.survey-recall-capture footer { flex-wrap: wrap; }
+.survey-recall-capture footer > :first-child { margin-right: auto; }
