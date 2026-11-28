@@ -79,3 +79,14 @@ export async function nativeHistoryFixture(
 }
 
 export const jsonl = (values: unknown[]) => values.map((value) => JSON.stringify(value)).join('\n') + '\n'
+
+export async function seedUnrelatedHistory(f: Awaited<ReturnType<typeof nativeHistoryFixture>>) {
+  const transcriptPath = join(f.root, 'unrelated.jsonl'), agentSessionId = 'unrelated-original-session'
+  const sessionId = 'unrelated-native-source'
+  await writeFile(transcriptPath, jsonl([{ type: 'user', uuid: 'unrelated-original', sessionId,
+    message: { role: 'user', content: 'Unrelated original history' } }]))
+  await f.store.compareAndSwap(null, { ...f.session, agentSessionId, run: { runId: 'unrelated-original-run' },
+    hookBindingId: 'unrelated-binding', hookToken: 'unrelated-token',
+    nativeHandle: { kind: 'provider', providerId: 'claude', sessionId, transcriptPath } })
+  return agentSessionId
+}

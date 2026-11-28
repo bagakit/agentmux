@@ -688,6 +688,8 @@ it('prepares the latest while reading history through the original public Reader
  await waitReading(() => expect(onHistoricalChange).toBeDefined())
  await flush()
  const headIndex = read.mock.calls.findIndex(([input], index) => index >= hiddenReads && Boolean(input.nativeSource && input.retainLatest))
+ expect(read.mock.calls[0]![0].background).toBeUndefined()
+ expect(read.mock.calls[headIndex]![0].background).toBe(true)
  const head = await read.mock.results[headIndex]!.value
  expect(head.scope.sources.find(source => source.kind === 'native')).toEqual(historical?.scope.sources.find(source => source.kind === 'native'))
  expect(head.window.anchor).toBeUndefined()

@@ -572,6 +572,8 @@ it.each(['after React commits', 'before React commits'] as const)('an Earlier ge
   })
   const continuation = requests.filter(input => input.cursor)
   expect(continuation).toHaveLength(2)
+  expect(continuation[0]!.background).toBe(true)
+  expect(continuation[1]!.background).toBeUndefined()
   expect(continuation[1]).toMatchObject({ cursor: continuation[0]!.cursor })
   expect(continuation[1]!.preserveCurrent).toBeUndefined()
   expect(f.host.querySelector('[data-native-record-id="original-149"]')).toBe(original)

@@ -9,6 +9,8 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, { owner: string; from: string; to: string }> = {
   'refuse-queued-history-continuation': { owner: 'packages/core/src/client.ts',
     from: "if (providerBusy && purpose !== 'conversation') {", to: 'if (providerBusy) {' },
+  'admit-background-to-interactive': { owner: 'packages/core/src/client.ts',
+    from: "input.background ? 'ordinary' : 'interactive'", to: "'interactive'" },
   'serialize-interactive-with-ordinary': { owner: 'packages/core/src/client.ts',
     from: "return this.ordinaryProviderReadCount() < PROVIDER_READ_MAX_CONCURRENT ||\n      (priority === 'interactive' && !this.interactiveProviderRead)",
     to: 'return this.ordinaryProviderReadCount() < PROVIDER_READ_MAX_CONCURRENT' },
@@ -71,6 +73,8 @@ export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/con
     return applied ? loaded : undefined
   } }],
   test: { ...base.test, pool: 'threads', include: ['packages/core/test/conversation-native-source-integrity.test.ts',
-    'packages/core/test/conversation-transient-public-reading.test.ts', 'packages/core/test/conversation-independent-opening.test.ts', 'packages/core/test/session-history.test.ts',
+    'packages/core/test/conversation-transient-public-reading.test.ts', 'packages/core/test/conversation-independent-opening.test.ts',
+    'packages/core/test/conversation-background-reading.test.ts', 'packages/core/test/session-history.test.ts',
+    'packages/connectors/test/core-conversation-port.test.ts',
     'apps/desktop/test/transient-history-source-recovery.integration.test.tsx', 'apps/desktop/test/focus-source-recap-release.test.ts'],
     fileParallelism: false, maxWorkers: 1, passWithNoTests: false } })

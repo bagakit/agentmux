@@ -29,6 +29,7 @@ it.each(['failure', 'cancel'] as const)('releases the original partial Focus rec
   let first: Awaited<ReturnType<ConversationReadApi['readAgentConversation']>> | undefined, reads = 0
   const port: ConversationReadApi = {
     readAgentConversation: async (input, options) => {
+      expect(input.background).toBe(true)
       if (++reads === 1) {
         // Either original exceeds the transport budget, whichever first becomes readable.
         first = await fixture.client.readAgentConversation({ ...input, limit: 1, maxBytes: 32 * 1024 }, options)

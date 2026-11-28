@@ -1,5 +1,4 @@
 import { holdSourceOpening, settledConversationOpening } from './helpers/settled-conversation-opening.js'
-import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { AgentProvider } from '../src/agent-provider.js'
@@ -8,7 +7,7 @@ import { consumeConversationWindowPage, requestRelativeConversationView, type Ag
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
-import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
+import { jsonl, nativeHistoryFixture, seedUnrelatedHistory } from './fixtures/native-history-session.js'
 
 function bodies(page: AgentConversationReadPage | ConversationWindowSnapshot) {
   const frame = 'units' in page ? { kind: 'complete' as const, snapshot: page } : consumeConversationWindowPage(page)
@@ -17,17 +16,6 @@ function bodies(page: AgentConversationReadPage | ConversationWindowSnapshot) {
     if (original.kind === 'native') return original.item.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : [])
     return original.kind === 'captured' ? [original.item.content] : []
   }))
-}
-
-async function seedUnrelatedHistory(f: Awaited<ReturnType<typeof nativeHistoryFixture>>) {
-  const transcriptPath = join(f.root, 'unrelated.jsonl'), agentSessionId = 'unrelated-original-session'
-  const sessionId = 'unrelated-native-source'
-  await writeFile(transcriptPath, jsonl([{ type: 'user', uuid: 'unrelated-original', sessionId,
-    message: { role: 'user', content: 'Unrelated original history' } }]))
-  await f.store.compareAndSwap(null, { ...f.session, agentSessionId, run: { runId: 'unrelated-original-run' },
-    hookBindingId: 'unrelated-binding', hookToken: 'unrelated-token',
-    nativeHandle: { kind: 'provider', providerId: 'claude', sessionId, transcriptPath } })
-  return agentSessionId
 }
 
 it.each([
