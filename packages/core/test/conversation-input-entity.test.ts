@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { paginatedFixture, user, source, turn, jsonl } from './helpers/codex-paginated.js'
 import { createNativeInputCorrelation } from '../src/native-input-correlation.js'
 import { renderAgentMuxMessageEnvelope, renderHumanMessage } from '../src/agent-message-render.js'
+import { prepareMessageInputRepresentation } from '../src/agent-message-input.js'
+import type { AgentExternalMessageAuthor } from '../src/external-author.js'
 import { promptMessageId } from '../src/agent-message-identity.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -36,17 +38,27 @@ async function complete(read: (input: ConversationTimelineReadInput) => Promise<
   throw Error('The original bounded conversation frame did not complete')
 }
 
-async function fixture({ textCarrier = false, selectedImage = false, peer = false } = {}) {
+async function fixture({ textCarrier = false, selectedImage = false, peer = false, channel }: {
+  textCarrier?: boolean; selectedImage?: boolean; peer?: boolean; channel?: 'inline' | 'reference'
+} = {}) {
   const f = await paginatedFixture([]); closes.push(f.close)
   const binding = { agentSessionId: f.session.agentSessionId, expectedRun: f.session.run }
   const operationId = 'original-input'
-  const key = peer ? { ...binding, kind: 'message' as const, messageId: operationId } : { ...binding, kind: 'prompt' as const, submissionId: operationId }
+  const key = peer || channel ? { ...binding, kind: 'message' as const, messageId: operationId } : { ...binding, kind: 'prompt' as const, submissionId: operationId }
   const correlation = createNativeInputCorrelation(key), plan = { kind: 'native-rpc' as const, protocolId: 'original-protocol', actorId: 'original-actor',
     sourceId: JSON.stringify(['codex', source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' as const, clientCorrelation: correlation }
-  const originalText = 'Original user content'
+  const originalText = channel === 'reference' ? 'Original external request. '.repeat(700) : 'Original user content'
   const messageId = promptMessageId(key)
-  const author = peer ? { authorAgentSessionId: 'original-peer' } : { authorHuman: true as const }
-  const wire = peer ? renderAgentMuxMessageEnvelope({ messageId, senderSessionId: 'original-peer',
+  const external: AgentExternalMessageAuthor = { kind: 'external', connectionId: 'original-connection',
+    actor: { application: { domain: 'chat.example', appId: 'original-app' }, idType: 'user-id', userId: 'original-person' },
+    externalConversationId: 'original-chat', externalMessageId: 'external-message', bindingId: 'binding', bindingRevision: 1,
+    grantId: 'grant', grantRevision: 1 }
+  const author = channel ? { authorExternal: external } : peer ? { authorAgentSessionId: 'original-peer' } : { authorHuman: true as const }
+  const wire = channel ? prepareMessageInputRepresentation({ schema: 'agentmux.a2a.v1', messageId, operationId, createdAt: _tailFixtureEpoch(0, 0, 1),
+    sender: external, senderSessionId: null, senderRunId: null, recipient: { kind: 'agent-session', agentSessionId: binding.agentSessionId },
+    recipientSessionId: binding.agentSessionId, recipientRunId: binding.expectedRun.runId, threadId: 'thread', correlationId: 'correlation',
+    replyTo: null, workspaceId: null, body: originalText }, 'group').promptWire
+    : peer ? renderAgentMuxMessageEnvelope({ messageId, senderSessionId: 'original-peer',
     sender: { kind: 'agent-session', agentSessionId: 'original-peer' }, body: originalText }) : renderHumanMessage(messageId, originalText)
   const image = { observation: 'confirmed' as const, start: 0, end: originalText.length, bodyRevision: fileUploadRevision(Buffer.from(originalText)),
     upload: { hostId: 'local', agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: 'original-upload',
@@ -65,7 +77,7 @@ async function fixture({ textCarrier = false, selectedImage = false, peer = fals
   const next = { ...f.session, promptCompletionAdmission: admission }
   await f.store.compareAndSwap(f.session, next); Object.assign(f.session, next)
   const captured: AgentTimelineItem = { id: 'original-captured', agentSessionId: f.session.agentSessionId, kind: 'user_message', source: 'user', status: 'complete',
-    title: 'Original input', content: 'Original user content', inputRef: key, publicContent: 'confirmed', ...author, ...inputImages,
+    title: 'Original input', content: originalText, inputRef: key, publicContent: 'confirmed', ...author, ...inputImages,
     createdAt: _tailFixtureEpoch(0, 0, 1), updatedAt: _tailFixtureEpoch(0, 0, 1) }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: f.session.agentSessionId, item: captured })
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'entity.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
@@ -115,6 +127,21 @@ it('joins a direct Agent message without Provider correlation and keeps a differ
   expect(reading.inputs.map(input => input.records.length).sort()).toEqual([1, 2])
   expect(joined?.content).toBe(f.captured.content)
   expect(joined?.author).toMatchObject({ kind: 'agent', agentSessionId: 'original-peer' })
+})
+
+it.each(['inline', 'reference'] as const)('joins connector text (%s) through its original claim without Provider correlation', async channel => {
+  const f = await fixture({ textCarrier: true, channel })
+  expect(f.wire.includes(f.captured.content!)).toBe(channel === 'inline')
+  const reads = vi.spyOn(f.store, 'readPromptMessageClaim')
+  const unclaimed = user('edited-connector-wire', [{ type: 'text', text: f.wire.replace('Read it when', 'Open it when') + ' edited' }])
+  await appendFile(f.transcriptPath, jsonl([f.native('original-connector-wire', false), unclaimed, user('unrelated-native')]))
+  const reading = projectConversationWindow(await f.read())
+  expect(reading.inputs.map(input => input.records.length).sort()).toEqual([1, 1, 2])
+  const original = reading.inputs.find(input => input.records.length === 2)!
+  expect(original).toMatchObject({ author: f.captured.authorExternal, content: f.captured.content })
+  expect(original.records.find(record => record.original.kind === 'native')?.original.item.conversation?.adoptedInput).toEqual({ key: f.key })
+  expect(reading.inputs.filter(input => input.records.length === 1).map(input => input.author)).toEqual([{ kind: 'unknown' }, { kind: 'unknown' }])
+  expect(reads.mock.calls.map(([query]) => query.messageId)).toEqual([f.messageId, f.messageId])
 })
 
 it('retains the original attachment when native history records only the exact AMUX text', async () => {
