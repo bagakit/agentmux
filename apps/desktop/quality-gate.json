@@ -41,6 +41,8 @@
     "fork-derived-capture": "apps/desktop/scripts/capture-focus-context-recap-menu.mjs",
     "agent-menu-object-sections": "apps/desktop/test/agent-menu-product.test.tsx",
     "agent-menu-section-navigation": "apps/desktop/scripts/capture-focus-project-appearance.mjs",
+    "derive-reader-navigation": "apps/desktop/test/derived-action-menu.test.tsx",
+    "terminal-menu-return": "apps/desktop/scripts/verify-terminal-region-menu.mjs",
     "survey-opening-latency": "apps/desktop/scripts/verify-browser-profile-survey-workface.mjs",
     "composer-image-preparation": "apps/desktop/test/composer-image-preparation.test.tsx",
     "composer-image-preparation-frames": "apps/desktop/scripts/fixtures/composer-image-preparation/capture.mjs",
@@ -176,6 +178,8 @@
       "fork-derived-capture",
       "agent-menu-object-sections",
       "agent-menu-section-navigation",
+      "derive-reader-navigation",
+      "terminal-menu-return",
       "survey-opening-latency",
       "composer-image-preparation-frames",
       "timeline-return-reader",
@@ -227,5 +231,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "3933b0888ff5b6594ff1efca6662c6784192e3eddf14d87caa4c5a51d9c4191b"
+  "revision": "9135b2917cba3462d4cf925ac22890229f70a3c7e2b43812ab8151774b579b59"
 }
