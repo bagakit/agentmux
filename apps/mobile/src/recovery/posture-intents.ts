@@ -2,8 +2,8 @@ import { parsePostureSet, type PostureChoice, type PostureSet } from '@agentmux/
 
 export type MobilePostureIntent = { runtimeId: string; request: PostureSet }
 
-export function mobilePostureSelectionKey(runtimeId: string, hostId: string, sessionId: string, runId: string, choice: PostureChoice): string {
-  return JSON.stringify([runtimeId, hostId, sessionId, runId, choice.providerId, choice.controlId, choice.modeId, choice.expectedControlDigest])
+export function mobilePostureSelectionKey(runtimeId: string, hostId: string, sessionId: string, runId: string, choice: Omit<PostureChoice, 'expectedControlDigest'>): string {
+  return JSON.stringify([runtimeId, hostId, sessionId, runId, choice.providerId, choice.controlId, choice.modeId])
 }
 
 export function mobilePostureIntentKey({ runtimeId, request }: MobilePostureIntent): string {

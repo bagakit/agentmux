@@ -271,11 +271,13 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   const v = record(value, keys)
   if (v.postureIntents !== undefined) {
     if (!Array.isArray(v.postureIntents)) throw invalid()
-    const selections = new Set<string>()
+    const requests = new Set<string>()
     for (const raw of v.postureIntents) {
-      const key = mobilePostureIntentKey(parseMobilePostureIntent(raw))
-      if (selections.has(key)) throw invalid()
-      selections.add(key)
+      const intent = parseMobilePostureIntent(raw)
+      // Older documents can hold requests for the same mode with distinct captured declarations.
+      const key = JSON.stringify([mobilePostureIntentKey(intent), intent.request.expectedControlDigest])
+      if (requests.has(key)) throw invalid()
+      requests.add(key)
     }
   }
   if (v.agentCreates !== undefined) {
