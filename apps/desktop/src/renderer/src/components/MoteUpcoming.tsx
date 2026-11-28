@@ -10,6 +10,7 @@ import { useAppStore } from '../store'
 import { scheduleStateLabel } from './ScheduleArrangementRow'
 
 const Forward = semanticIconComponent('navigation.forward')
+const Calendar = semanticIconComponent('object.schedule')
 
 /** A bounded reading of the same arrangements shown in Calendar. */
 export function MoteUpcoming({ scope, active, onOpenCalendar }: {
@@ -22,8 +23,8 @@ export function MoteUpcoming({ scope, active, onOpenCalendar }: {
     .sort((a, b) => a.nextCheckAt - b.nextCheckAt || a.loopId.localeCompare(b.loopId)).slice(0, 3), [source.records])
   return <section className="mote-upcoming" aria-label="Next arrangements">
     <div className="mote-details__section-actions">
-      <button type="button" className="mote-details__navigation" onClick={() => onOpenCalendar()}>
-        <span>Coming up<small>{timezone}</small></span><Forward size={14} />
+      <button type="button" className="mote-details__navigation" aria-label={upcoming.length ? 'Coming up · Open Calendar' : 'Open Calendar'} onClick={() => onOpenCalendar()}>
+        <span><Calendar size={15} aria-hidden />{upcoming.length ? 'Coming up' : 'Calendar'}{upcoming.length ? <small>{timezone}</small> : null}</span><Forward size={14} aria-hidden />
       </button>
     </div>
     {!target || source.error ? <div className="mote-details__issue" role="status">
@@ -39,7 +40,6 @@ export function MoteUpcoming({ scope, active, onOpenCalendar }: {
           <small>{date.toFormat('ccc · HH:mm')}<span> · {scheduleStateLabel(record, now)}</span></small></span>
         <Forward size={13} />
       </button></li>
-    })}</ol> : <p className="mote-details__hint">{target && source.complete ? 'Room for the next thing. Add an arrangement in Calendar.'
-      : source.error || !target ? 'Arrangements are not confirmed.' : 'Reading arrangements…'}</p>}
+    })}</ol> : target && !source.complete && !source.error ? <p role="status" className="mote-details__hint">Reading arrangements…</p> : null}
   </section>
 }

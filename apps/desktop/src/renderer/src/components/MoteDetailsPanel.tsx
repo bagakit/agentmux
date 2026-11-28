@@ -8,7 +8,7 @@ import { MoteDiscussions } from './MoteDiscussions'
 import { MoteConnectionIdentity } from './MoteConnectionIdentity'
 import { MotePrivateChat } from './MotePrivateChat'
 import { MOTE_QUICK_MODE_PATH, TOPIC_AGENT_INSTRUCTIONS_PATH, MOTE_MEMORY_PATH, MOTE_SOUL_PATH } from '@agentmux/host/mote-model'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useShallow } from 'zustand/react/shallow'
@@ -36,8 +36,8 @@ import { MoteCalendar } from './MoteCalendar'
 import { MoteUpcoming } from './MoteUpcoming'
 import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 
-const ThemeActionEditIcon = semanticIconComponent('action.edit')
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
+const AvatarImage = semanticIconComponent('object.image')
 const ThemeFileTextIcon = semanticIconComponent('file.text')
 const ThemeActionCreateNoteIcon = semanticIconComponent('action.create-note')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
@@ -45,6 +45,7 @@ const ThemeSearchIcon = semanticIconComponent('action.search')
 const ThemeBackIcon = semanticIconComponent('navigation.back')
 const ThemeIdeaIcon = semanticIconComponent('object.idea')
 const ThemeSettingsIcon = semanticIconComponent('object.settings')
+const ThemeConnectionIcon = semanticIconComponent('object.agent-messaging')
 
 
 type MoteSection = 'profile' | 'ideas' | 'calendar'
@@ -62,10 +63,8 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
   const discussion = space?.section === 'discussion' || space?.section === 'threads'
   const section = space && space.section !== 'discussion' && space.section !== 'threads' ? space.section : localSection
   const setSection = (next: MoteSection) => { setLocalSection(next); space?.select(next) }
-  const [nameOpen, setNameOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const profileInvoker = useRef<HTMLButtonElement | null>(null)
-  const [introductionOpen, setIntroductionOpen] = useState(false)
   const [calendarRequest, setCalendarRequest] = useState<{ scheduleId: string }>()
   const showCalendar = (scheduleId?: string) => {
     if (scheduleId) setCalendarRequest({ scheduleId })
@@ -82,37 +81,33 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
   const icon = useAppStore(state => iconTarget ? state.spaceObjectIcons[iconTarget.key] ?? null : null)
   const returnFocus = (invoker: { node: HTMLButtonElement; key: string } | null) =>
     iconTarget && invoker?.key === iconTarget.key && invoker.node.isConnected ? invoker.node : null
-  const profile = (personality: ReactNode, settingsEntry: ReactNode) => <section className="mote-details__profile" aria-label="Mote identity" hidden={section !== 'profile' || discussion}>
-      <div className="mote-details__identity">
-          <IconButton type="button" className="mote-details__avatar" aria-label="Change Mote avatar" title="Change Mote avatar" onClick={event => {
-            if (!iconTarget) { useAppStore.getState().reportError(new Error('The original avatar identity is unconfirmed. Its existing appearance and workface are kept; repair the same directory record.')); return }
-            avatarInvoker.current = { node: event.currentTarget, key: iconTarget.key }
-            setAvatar({ ...iconTarget, name: scope.topic.title })
-          }}>
-            <SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={icon} avatarObjectKey={iconTarget?.key}
-              avatarWorkspaceId={iconTarget?.avatarTarget?.workspaceId ?? scope.workspace.id} avatarTopicId={iconTarget?.avatarTarget?.topicId ?? scope.topic.id}
-              visible={active} />
-          </IconButton>
-          <div><div className="mote-details__name"><button type="button" className="mote-details__full-name" title={scope.topic.title} aria-label={scope.topic.title} aria-expanded={nameOpen} onClick={() => setNameOpen(value => !value)}><strong>{scope.topic.title}</strong></button><IconButton type="button" aria-label="Rename Mote" title="Rename Mote" onClick={event => {
+  const profile = (personality: ReactNode, settingsEntry: ReactNode) => <section className="mote-details__profile" aria-label="Mote identity">
+      <header className="mote-details__identity">
+        <IconButton type="button" className="mote-details__avatar" aria-label="Change Mote avatar" title="Change Mote avatar" aria-haspopup="dialog" onClick={event => {
+          if (!iconTarget) { useAppStore.getState().reportError(new Error('The original avatar identity is unconfirmed. Its existing appearance and workface are kept; repair the same directory record.')); return }
+          avatarInvoker.current = { node: event.currentTarget, key: iconTarget.key }
+          setAvatar({ ...iconTarget, name: scope.topic.title })
+        }}>
+          <SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={icon} avatarObjectKey={iconTarget?.key}
+            avatarWorkspaceId={iconTarget?.avatarTarget?.workspaceId ?? scope.workspace.id} avatarTopicId={iconTarget?.avatarTarget?.topicId ?? scope.topic.id}
+            visible={active && !discussion && section === 'profile'} />
+          <span className="mote-details__avatar-edit" aria-hidden="true"><AvatarImage size={12} /></span>
+        </IconButton>
+        <div className="mote-details__name">
+          <MoteProfileName title={scope.topic.title} />
+          <button type="button" className="mote-details__rename" aria-label="Rename Mote" aria-haspopup="dialog" onClick={event => {
             renameInvoker.current = { node: event.currentTarget, key: scope.topic.id }
             setRename({ topic: { ...scope.topic }, workspace: { ...scope.workspace } })
-          }}><ThemeActionEditIcon size={12} /></IconButton></div></div>
+          }}>Rename</button>
         </div>
-      {scope.topic.summary ? <div className="mote-details__introduction" data-expanded={introductionOpen || scope.topic.summary.length <= 160}>
-        <p>{scope.topic.summary}</p>
-        {scope.topic.summary.length > 160 ? <button type="button" aria-expanded={introductionOpen} onClick={() => setIntroductionOpen(value => !value)}>{introductionOpen ? 'Less' : 'Read more'}</button> : null}
-      </div> : null}
+      </header>
+      {scope.topic.summary ? <MoteProfileIntroduction summary={scope.topic.summary} /> : null}
       <div className="mote-details__identity-actions">
-        {settingsEntry}
         <button type="button" className="mote-details__edit-profile" aria-haspopup="dialog"
-          onClick={event => { profileInvoker.current = event.currentTarget; setProfileOpen(true) }}>
-          <ThemeActionEditIcon size={14} aria-hidden />Edit profile
-        </button>
+          onClick={event => { profileInvoker.current = event.currentTarget; setProfileOpen(true) }}>Edit profile</button>
+        {settingsEntry}
       </div>
       {personality}
-      <div className="mote-details__profile-facts">
-        <dl><div><dt>Workspace</dt><dd>{scope.workspace.name}</dd></div></dl>
-      </div>
     </section>
   return <section className="mote-details" data-mote-details={scope.topic.id} data-section={discussion ? 'discussion' : section} data-shared-navigation={space ? 'true' : undefined}>
     {!space ? <div className="mote-details__navigation-bar">{section !== 'profile' ? <strong className="mote-space-frame__name" title={scope.topic.title}>{scope.topic.title}</strong> : null}<SurfaceModeSwitch value={section} active={active} ariaLabel="Mote details"
@@ -134,9 +129,46 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
       <MoteCalendar key={JSON.stringify([scope.workspace.id, scope.workspace.hostId, scope.workspace.path, scope.topic.id])} scope={scope} reference={reference} active={active && !discussion && section === 'calendar'} openRequest={calendarRequest} />
     </div>
     </div>
-    <MoteRenameDialog target={rename} onClose={() => setRename(null)} returnFocus={() => renameInvoker.current?.key === scope.topic.id && renameInvoker.current.node.isConnected ? renameInvoker.current.node : null} />
+    <MoteRenameDialog target={rename} onClose={() => setRename(null)}
+      returnFocus={() => renameInvoker.current?.key === scope.topic.id && renameInvoker.current.node.isConnected && !renameInvoker.current.node.closest('[hidden], [inert]') ? renameInvoker.current.node : null} />
     <SpaceIconPicker target={avatar} onClose={() => setAvatar(null)} returnFocus={() => returnFocus(avatarInvoker.current)} />
   </section>
+}
+
+function useProfileDisclosure<T extends HTMLElement>(text: string) {
+  const id = useId()
+  const element = useRef<T | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [overflows, setOverflows] = useState(false)
+  useLayoutEffect(() => {
+    const node = element.current
+    if (!node || expanded) return
+    const measure = () => setOverflows(node.scrollHeight > node.clientHeight + 1)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [text, expanded])
+  return { id, element, expanded, showToggle: overflows || expanded, toggle: () => setExpanded(value => !value) }
+}
+
+function MoteProfileName({ title }: { title: string }) {
+  const { id, element, expanded, showToggle, toggle } = useProfileDisclosure<HTMLHeadingElement>(title)
+  const label = expanded ? 'Hide full Mote name' : 'Show full Mote name'
+  return <div className="mote-details__title">
+    <h2 id={id} ref={element} data-expanded={expanded} title={title}><strong>{title}</strong></h2>
+    {showToggle ? <IconButton type="button" aria-controls={id} aria-expanded={expanded} aria-label={label} title={label} onClick={toggle}>
+      <ThemeNavigationDownIcon size={13} aria-hidden />
+    </IconButton> : null}
+  </div>
+}
+
+function MoteProfileIntroduction({ summary }: { summary: string }) {
+  const { id, element, expanded, showToggle, toggle } = useProfileDisclosure<HTMLParagraphElement>(summary)
+  return <div className="mote-details__introduction">
+    <p id={id} ref={element} data-expanded={expanded}>{summary}</p>
+    {showToggle ? <button type="button" aria-controls={id} aria-expanded={expanded} onClick={toggle}>{expanded ? 'Show less' : 'Read more'}</button> : null}
+  </div>
 }
 
 function MoteContent({ scope, reference, profile, section, onShowIdeas, onShowCalendar, onOpenPath, onCreateNote, active, sharedQuestion }: {
@@ -220,6 +252,7 @@ function MoteContent({ scope, reference, profile, section, onShowIdeas, onShowCa
   const recent = notes.filter(entry => typeof entry.mtimeMs === 'number' && Number.isFinite(entry.mtimeMs))
     .sort((a, b) => b.mtimeMs! - a.mtimeMs!).slice(0, 3)
   const emptyIdeas = directory.status === 'complete' && notes.length === 0
+  const unknownIdeaOrder = directory.status === 'complete' && notes.some(entry => typeof entry.mtimeMs !== 'number' || !Number.isFinite(entry.mtimeMs))
   const filteredNotes = notes.filter(entry => entry.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   const profileActive = active && section === 'profile'
   const ideasActive = active && section === 'ideas'
@@ -256,36 +289,36 @@ function MoteContent({ scope, reference, profile, section, onShowIdeas, onShowCa
         onEdit={button => { behaviorInvoker.current = button; setBehaviorOpen(true) }} />,
         <button type="button" aria-label="Mote settings" aria-haspopup="dialog" data-mote-settings-entry="settings"
           onClick={event => openSettings('settings', event.currentTarget)}>
-          <ThemeSettingsIcon size={15} aria-hidden />Mote settings<ThemeNavigationForwardIcon size={14} aria-hidden />
+          <ThemeSettingsIcon size={14} aria-hidden />Mote settings
         </button>)}
       <div className="mote-profile__activity">
-      {sharedQuestion ? <MoteDiscussions scope={scope} active={profileActive} limit={3} /> : null}
-      <div className="mote-profile__columns">
-      <div className="mote-profile__work">
-      <MoteCurrentWork scope={scope} reference={reference} active={profileActive} />
-      <MoteUpcoming scope={scope} active={profileActive} onOpenCalendar={onShowCalendar} />
-      <div className="mote-details__recent">
-        <div className="mote-details__section-actions"><button type="button" className="mote-details__navigation" aria-label="View ideas and saved materials" onClick={onShowIdeas}><span>Recent ideas<small className="mote-current-work__count">{emptyIdeas ? 0 : recent.length || null}</small></span><ThemeNavigationForwardIcon size={16} /></button></div>
-        {notesIssue}
-        {directory.status === 'complete' && recent.length > 0 && notes.some(entry => typeof entry.mtimeMs !== 'number' || !Number.isFinite(entry.mtimeMs)) ? <p className="mote-details__hint">Some recent updates are not confirmed. All notes remain in Ideas.</p> : null}
-        <div className="mote-details__notes">{recent.map(entry => <button type="button" key={entry.path} className="mote-details__note" onClick={() => selectNote(entry.path)}><ThemeIdeaIcon size={15} /><span>{entry.name.replace(/\.(md|txt)$/i, '')}</span><ThemeNavigationForwardIcon size={12} /></button>)}</div>
-        {emptyIdeas ? <button type="button" className="mote-details__invitation" onClick={onShowIdeas}>A place for your next idea.<ThemeNavigationForwardIcon size={12} /></button> : null}
-        {directory.status === 'complete' && !recent.length && notes.length > 0 ? <p className="mote-details__hint">Recent updates are not confirmed. All notes remain in Ideas.</p> : null}
-      </div>
-      <MoteMemory scope={scope} active={profileActive} onOpenPath={onOpenPath} />
-      </div>
-      <aside className="mote-profile__about" aria-label="Cooperation settings">
-      {!sharedQuestion ? <section className="mote-profile__start" aria-label="Work together">
-        <MoteFirstCooperation scope={scope} reference={reference} disclosure />
-      </section> : null}
-      <MoteQuickMode scope={scope} active={profileActive} onEdit={openSettings} onOpenPath={onOpenPath} />
-      <details className="mote-profile__preferences" onToggle={event => setPreferencesOpen(event.currentTarget.open)}>
-        <summary>Connections &amp; cooperation<ThemeNavigationDownIcon size={14} /></summary>
-        <MotePrivateChat scope={scope} active={profileActive && preferencesOpen} reference={reference} onOpenPath={onOpenPath} />
-        <MoteConnectionIdentity key={JSON.stringify([scope.workspace.id, scope.workspace.hostId, scope.topic.id])} scope={scope} active={profileActive && preferencesOpen} />
-      </details>
-      </aside>
-      </div>
+        <div className="mote-profile__work" role="group" aria-label="Work with this Mote">
+          {sharedQuestion ? <MoteDiscussions scope={scope} active={profileActive} limit={3} /> : null}
+          <MoteCurrentWork scope={scope} reference={reference} active={profileActive} />
+          <MoteUpcoming scope={scope} active={profileActive} onOpenCalendar={onShowCalendar} />
+          <section className="mote-details__recent" aria-label={recent.length ? 'Recent ideas' : 'Ideas'}>
+            <button type="button" className="mote-details__navigation" aria-label="View ideas and saved materials" onClick={onShowIdeas}>
+              <span><ThemeIdeaIcon size={15} aria-hidden />{recent.length ? 'Recent ideas' : 'Ideas'}</span><ThemeNavigationForwardIcon size={14} aria-hidden />
+            </button>
+            {notesIssue}
+            {unknownIdeaOrder ? <p className="mote-details__hint">{recent.length ? 'Some update dates are unconfirmed.' : 'Update dates are unconfirmed.'} All notes remain in Ideas.</p> : null}
+            {recent.length ? <div className="mote-details__notes">{recent.map(entry => <button type="button" key={entry.path} className="mote-details__note" onClick={() => selectNote(entry.path)}>
+              <ThemeFileTextIcon size={15} aria-hidden /><span>{entry.name.replace(/\.(md|txt)$/i, '')}</span><ThemeNavigationForwardIcon size={12} aria-hidden />
+            </button>)}</div> : null}
+          </section>
+        </div>
+        {!sharedQuestion ? <section className="mote-profile__start" aria-label="Work together">
+          <MoteFirstCooperation scope={scope} reference={reference} disclosure />
+        </section> : null}
+        <div className="mote-profile__about" role="group" aria-label="Memory and cooperation">
+          <MoteMemory scope={scope} active={profileActive} onOpenPath={onOpenPath} />
+          <MoteQuickMode scope={scope} active={profileActive} onEdit={openSettings} onOpenPath={onOpenPath} />
+          <details className="mote-profile__preferences" onToggle={event => setPreferencesOpen(event.currentTarget.open)}>
+            <summary><ThemeConnectionIcon size={15} aria-hidden /><span>Connections</span><ThemeNavigationDownIcon size={14} aria-hidden /></summary>
+            <MotePrivateChat scope={scope} active={profileActive && preferencesOpen} reference={reference} onOpenPath={onOpenPath} />
+            <MoteConnectionIdentity key={JSON.stringify([scope.workspace.id, scope.workspace.hostId, scope.topic.id])} scope={scope} active={profileActive && preferencesOpen} />
+          </details>
+        </div>
       </div>
       {settingsEntry ? <MoteQuickModeDialog key={JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.topic.id, scope.rootPath])}
         scope={scope} reference={reference} onOpenPath={onOpenPath} focusHeartbeat={settingsEntry === 'care'} expandPriority={settingsEntry === 'priority'}
@@ -343,6 +376,7 @@ function MoteContent({ scope, reference, profile, section, onShowIdeas, onShowCa
 function MoteBehaviorSummary({ scope, onEdit, onOpenPath, active }: {
   scope: MoteWorkfaceScope; active: boolean; onEdit(button: HTMLButtonElement): void; onOpenPath(path: string): Promise<unknown>
 }) {
+  const heading = useId()
   const key = documentKey(scope.workspace.id, scope.rootPath + '/' + MOTE_BEHAVIOR_PATH)
   const soulKey = documentKey(scope.workspace.id, scope.rootPath + '/' + MOTE_SOUL_PATH)
   const snapshot = () => {
@@ -385,39 +419,48 @@ function MoteBehaviorSummary({ scope, onEdit, onOpenPath, active }: {
     }).catch(cause => { if (live) setSoulReadIssue(presentError(cause)) })
     return () => { live = false }
   }, [active, soulOpen, revision, soulIssue])
-  const confirmed = !loading && !issue && !documentIssue && !(saved?.legacySoul && soulIssue) ? saved : null
+  const observationCurrent = admitted.current === request && !loading
+  const confirmed = observationCurrent && !issue && !documentIssue && !(saved?.legacySoul && soulIssue) ? saved : null
   const choices = confirmed ? MOTE_BEHAVIOR_AXES.map(axis => ({ axis, choice: axis.choices.find(choice => choice.value === confirmed.preferences[axis.id]) })) : []
-  const hasPreferences = !!confirmed && (choices.some(({ choice }) => !!choice) || !!confirmed.preferences.custom)
-  return <section className="mote-behavior-summary" aria-label="Personality">
+  const selected = choices.flatMap(({ axis, choice }) => choice ? [{ axis, choice }] : [])
+  const hasPreferences = selected.length > 0 || !!confirmed?.preferences.custom
+  const sourceIssue = observationCurrent ? issue ?? (documentIssue || saved?.legacySoul && soulIssue ? 'Saved behavior is unconfirmed.' : null) : null
+  return <section className="mote-behavior-summary" aria-labelledby={heading}>
     <div className="mote-behavior-summary__heading">
-      <h3>Personality</h3>
-      {confirmed?.code ? <span className="mote-behavior-summary__tag"><small>MBTI style · </small>{confirmed.code}</span> : null}
+      <h3 id={heading}>How we work together</h3>
       <button type="button" className="mote-behavior-summary__edit" aria-label="Edit behavior settings" aria-haspopup="dialog"
-        onClick={event => onEdit(event.currentTarget)}>
-        <ThemeActionEditIcon size={14} aria-hidden />Edit
-      </button>
+        onClick={event => onEdit(event.currentTarget)}>Edit behavior</button>
     </div>
     {confirmed ? <div className="mote-behavior-summary__saved">
-      <dl className="mote-behavior-summary__choices">{choices.map(({ axis, choice }) => <div key={axis.id} data-behavior-axis={axis.id}>
-        <dt>{axis.label}</dt><dd data-empty={!choice || undefined}><strong>{choice?.title ?? 'Not selected'}</strong></dd>
-      </div>)}</dl>
-      {hasPreferences ? <details className="mote-behavior-summary__details">
-        <summary>How we work together<ThemeNavigationDownIcon size={12} /></summary>
-        <dl>{choices.flatMap(({ axis, choice }) => choice ? [<div key={axis.id} data-behavior-rule={axis.id}><dt>{axis.label}</dt><dd>{choice.rule}</dd></div>] : [])}</dl>
+      {confirmed.code ? <span className="mote-behavior-summary__tag"><small>MBTI style · </small>{confirmed.code}</span> : null}
+      {selected.length ? <dl className="mote-behavior-summary__choices">{selected.map(({ axis, choice }) => <div key={axis.id} data-behavior-axis={axis.id}>
+        <dt>{axis.label}</dt><dd><strong>{choice.title}</strong></dd>
+      </div>)}</dl> : null}
+      {!hasPreferences ? <p className="mote-behavior-summary__empty">No preferences set yet.</p> : null}
+      <details className="mote-behavior-summary__details">
+        <summary>Behavior details<ThemeNavigationDownIcon size={12} aria-hidden /></summary>
+        <dl>{choices.map(({ axis, choice }) => <div key={axis.id} data-behavior-rule={axis.id}>
+          <dt>{axis.label}</dt><dd>{choice?.rule ?? 'No preference set'}</dd>
+        </div>)}</dl>
         {confirmed.preferences.custom ? <div className="mote-behavior-summary__custom"><strong>Custom preferences</strong><p>{confirmed.preferences.custom}</p></div> : null}
-      </details> : null}
-      {confirmed.legacySoul ? <p className="mote-details__hint">Saved in your original SOUL. Save settings once to move them into BEHAVIOR.md.</p> : null}
-    </div> : !issue ? <p className="mote-details__hint">{loading ? 'Reading saved behavior…' : !admitted.current ? 'Saved behavior not read yet.' : 'Saved behavior is unconfirmed.'}</p> : null}
-    {issue ? <Notice tone="unknown" density="compact" messageRole="status"
-      actions={<Button type="button" onClick={() => setAttempt(value => value + 1)}>Retry settings</Button>}>{issue}</Notice> : null}
-    <details className="mote-details__soul" onToggle={event => setSoulOpen(event.currentTarget.open)}><summary><ThemeFileTextIcon size={12} />Original files<ThemeNavigationDownIcon size={12} /></summary>
+      </details>
+    </div> : null}
+    {!confirmed && !sourceIssue ? <p role="status" className="mote-details__hint">Reading saved behavior…</p> : null}
+    {sourceIssue ? <Notice tone="unknown" density="compact" messageRole="status"
+      actions={<Button type="button" onClick={() => setAttempt(value => value + 1)}>Retry settings</Button>}>{sourceIssue}</Notice> : null}
+    <details className="mote-details__soul" onToggle={event => setSoulOpen(event.currentTarget.open)}><summary><ThemeFileTextIcon size={12} aria-hidden />Original files<ThemeNavigationDownIcon size={12} aria-hidden /></summary>
+      <dl className="mote-details__file-workspace"><dt>Workspace</dt><dd>{scope.workspace.name}</dd></dl>
+      {soulOpen && confirmed?.legacySoul && hasPreferences ? <p className="mote-details__hint">Saved in your original SOUL. Save preferences once to move them into BEHAVIOR.md.</p> : null}
       {soulOpen && scope.topic.summary ? <div className="mote-details__original-context"><span className="mote-details__hint">topic.md · saved context</span><p>{scope.topic.summary}</p><Button type="button" onClick={() => void onOpenPath(scope.rootPath + '/topic.md')}>Open original context</Button></div> : null}
       {soulOpen ? <p className="mote-details__hint">SOUL.md · self instructions</p> : null}
       {active && soulOpen && (soul !== null || scope.topic.soul) ? <AgentMarkdown content={soul ?? scope.topic.soul!.content} className="mote-details__prose" sourcePath={scope.rootPath + '/' + MOTE_SOUL_PATH}
         workspaceRoot={scope.workspace.path} openWorkspaceFile={path => { void onOpenPath(path) }} /> : soulOpen && soul === null && !scope.topic.soul ? <p className="mote-details__hint">Open the original file to inspect it.</p> : null}
       {soulReadIssue ? <p role="status" className="mote-details__issue">{soulReadIssue}</p> : null}
       <p className="mote-details__hint">Saved changes apply to new Sessions. Current discussions keep their context; your current directions take priority.</p>
-      <Button type="button" onClick={() => void onOpenPath(scope.rootPath + '/' + MOTE_SOUL_PATH)}>Open original SOUL</Button>
+      <div className="mote-details__original-actions">
+        <Button type="button" onClick={() => void onOpenPath(scope.rootPath + '/' + MOTE_SOUL_PATH)}>Open original SOUL</Button>
+        {confirmed?.document ? <Button type="button" onClick={() => void onOpenPath(scope.rootPath + '/' + MOTE_BEHAVIOR_PATH)}>Open original behavior file</Button> : null}
+      </div>
     </details>
   </section>
 }

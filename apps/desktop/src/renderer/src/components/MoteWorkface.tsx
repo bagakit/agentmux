@@ -15,7 +15,7 @@ import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { showMoteConversation } from '../lib/mote-conversation-mode'
 import { confirmedMoteReference } from '../lib/mote-materials-actions'
 import { sessionPresentationById } from '../lib/session-presentation'
-import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
+import { sameWorkbenchProjectionSelection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { workbenchDisplayReferenceMatches } from '../lib/workbench-resource-display'
 import { useMoteSpace } from './MoteSpaceFrame'
 import { MoteCooperation } from './MoteCooperation'
@@ -82,7 +82,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const dialogue = useMoteDialogueView(), frame = useMoteSpace()
   const owner = JSON.stringify([scope?.workspace.hostId, scope?.workspace.id, scope?.workspace.path, scope?.topic.id, scope?.rootPath])
   const [local, setLocal] = useState<{ owner: string; section: 'discussion' | 'threads'; calendarVisit?: 'open' | 'returned'; member: boolean; original: boolean; token?: string; start?: boolean; period?: Extract<MoteDialogueLink, {kind:'main'}>; periodOriginal?: boolean; rollover?: MoteRolloverStart }>({ owner, section: 'discussion', member: false, original: false })
-  const [floatingActionsHost, setFloatingActionsHost] = useState<HTMLSpanElement | null>(null)
+  const [floatingActionsHost, setFloatingActionsHost] = useState<HTMLDivElement | null>(null)
   const [history, setHistory] = useState<{ owner: string; invoker: HTMLElement; source?: Extract<MoteDialogueLink, { kind: 'main' }> } | null>(null)
   const openPreviousMain = useCallback((source: Extract<MoteDialogueLink, { kind: 'main' }>, invoker: HTMLElement) => {
     setHistory({ owner, source, invoker })
@@ -183,7 +183,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       setLocal(previous => previous.member ? { owner, section: 'discussion', member: false, original: false } : previous)
     } else if (sharedFrame?.section === 'threads') {
       setLocal({ owner, section: 'threads', member: Boolean(sharedFrame.threadReference), original: false })
-    } else if (sharedFrame?.section === 'discussion') setLocal({ owner, section: 'discussion', member: false, original: false })
+    } else if (sharedFrame?.section === 'discussion') setLocal({ owner, section: 'discussion', member: false, original: sharedFrame.originalWorkface === true })
   }, [owner, floating, conversationEntry, memberEntry, sharedFrame?.navigationRevision])
   useEffect(() => {
     if (!floating || !threadsEntry) return
@@ -406,11 +406,27 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     groupId: selected.groupId, tabId: selected.tabId, regionId: selected.regionId
   } : null
   const openSettingsFile = scope ? (path: string) => openMoteMaterial(scope, path, { reference: selectedReference, floating }) : undefined
-  const newDiscussion = scope ? <MoteFirstCooperation scope={scope} reference={selectedReference} disclosure /> : null
-  const conversations = scope ? <MoteCooperation scope={scope} active={visible} reference={selectedReference} presentation={floating ? 'attention' : 'navigation'} onSelect={showThread} onMembers={reportMembers}
-    conversation={floating ? undefined : { mode: section === 'discussion' ? 'main' : memberIntent ? 'member' : 'threads', original: currentLocal.original,
-      onMain: showDiscussion, onThreads: () => showThreads(), onWorkspace: () => setLocal(previous => ({ ...previous, owner, original: !previous.original })) }}
-    actions={floating ? null : newDiscussion} /> : null
+  const newDiscussion = scope && floating ? <MoteFirstCooperation scope={scope} reference={selectedReference} disclosure language="zh" /> : null
+  const mainConversationVisible = section === 'discussion' && showOriginal && !currentLocal.start && !currentLocal.period &&
+    currentMain && sameWorkbenchProjectionSelection(selectedReference, currentMain) &&
+    mainOccurrence?.session?.control.kind === 'agent' && mainOccurrence.session.control.hostId === currentMain.hostId &&
+    mainOccurrence.session.control.agentSessionId === currentMain.sessionId
+  const memberConversationVisible = memberIntent || showOriginal && !selectedMain && presentation === 'workface'
+  const switcherVisible = visible && !standaloneFile && (sharedFrame?.section === 'discussion' || sharedFrame?.section === 'threads')
+  const conversations = scope && (floating || switcherVisible) ? <MoteCooperation scope={scope} active={visible} reference={selectedReference}
+    presentation={floating ? 'attention' : 'navigation'} onSelect={showThread} onMembers={reportMembers}
+    conversation={floating ? undefined : {
+      current: mainConversationVisible ? 'main' : memberConversationVisible ? selectedReference : null,
+      onMain: showDiscussion,
+      onPrepared: prepared => {
+        const choice = useAppStore.getState().workbenchSpaceSelection
+        if (!sharedFrame || !choice || !sameSelection(choice, JSON.stringify(prepared))) return false
+        sharedFrame.showOriginalWorkface()
+        return true
+      },
+      workspace: selectedReference && (section === 'discussion' || memberIntent) ? { original: currentLocal.original,
+        open: () => setLocal(previous => ({ ...previous, owner, original: !previous.original })) } : undefined
+    }} /> : null
   const conversationPage = section
   const notice = issue ? <ServiceWindowNotice disclosure={{ scope: JSON.stringify(['mote-context', scope?.workspace.hostId, workspaceId, topicId ?? scope?.topic.id]), id: 'mote-context', occurrence: issue, cause: 'mote-context-observation', visible }} notice={{ kind: 'indeterminate', notice: {
     step: 'Mote context read incomplete', mode: issue, restore: 'Retry this Mote context. Its original Agents and drafts remain available.' } }} /> : null
@@ -425,7 +441,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
           else showThreads()
         }} actions={<>{calendarOpen ? null : <>{conversations}{memberIntent ? <button type="button" className="mote-main-actions__trigger"
           onClick={() => setLocal(previous => ({ ...previous, owner, original: !previous.original }))}>{currentLocal.original ? '返回成员对话' : '原工作面'}</button> : null}
-          <span className="mote-main-slot" ref={setFloatingActionsHost} /></>}{navigationActions}</>} /> : null}
+          <div className="mote-main-slot" ref={setFloatingActionsHost} /></>}{navigationActions}</>} /> : null}
       {floating && scope && currentLocal.calendarVisit !== undefined ? <div className="mote-details__mode" hidden={!calendarOpen} inert={!calendarOpen}>
         <MoteCalendar key={owner} scope={scope} reference={reference} active={surfaceVisible && calendarOpen}
           onSelectDiscussion={next => currentMain && landing && sameSelection(next, landing) ? openMain(currentMain) : showThread(next)} />
@@ -448,13 +464,13 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
           actions={service.action ? <Button type="button" onClick={showNewRound}>{service.label}</Button> : undefined} />
       </div> : null}
       {scope && (floating ? floatingActionsHost : sharedFrame?.actionsHost) ? createPortal(<>
-        {!floating && visible && !standaloneFile ? conversations : null}
+        {!floating ? conversations : null}
         {historyAvailable ? <button type="button" className="mote-main-actions__trigger mote-main-history__trigger" aria-label="主对话历史" title="主对话历史" aria-haspopup="dialog"
           onClick={event => setHistory({ owner, invoker: event.currentTarget })}><SemanticIcon name="object.history" size={16} aria-hidden="true" /><span>历史</span></button> : null}
         <MoteMainActions scope={scope} active={visible && !standaloneFile && section === 'discussion' && (floating || showOriginal) && (!sharedFrame || sharedFrame.section === 'discussion')}
-          entryToken={entryToken} presentation="menu" onConfigure={openSettings} onCreated={openMain} onStartNew={showNewRound} onOpenCreated={created => { showThread(created) }}
-          onOpenWorkspace={!floating || selectedReference ? () => setLocal(previous => ({ ...previous, owner, original: !floating || !previous.original })) : undefined}
-          workspaceLabel={floating ? (currentLocal.original ? '返回对话' : '原工作区') : undefined} menuFooter={floating ? newDiscussion : null}
+          entryToken={entryToken} presentation="menu" onConfigure={floating ? openSettings : undefined} onCreated={openMain} onStartNew={showNewRound} onOpenCreated={created => { showThread(created) }}
+          onOpenWorkspace={floating && selectedReference ? () => setLocal(previous => ({ ...previous, owner, original: !previous.original })) : undefined}
+          workspaceLabel={floating ? (currentLocal.original ? '返回对话' : '原工作区') : undefined} menuFooter={newDiscussion}
           onRefresh={dialogue?.refresh} onPendingCreation={reportPendingCreation} onInspectRecovery={recovery === 'unconfirmed' && !pendingCreation ? entryRecovery.inspect : undefined} />
       </>, (floating ? floatingActionsHost : sharedFrame?.actionsHost)!) : null}
       {scope && entry === 'reading' ? <MoteEntryReading scope={scope} active={visible} held={entryHold.held} onRelease={entryHold.release} /> : null}

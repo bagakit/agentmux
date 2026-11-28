@@ -35,41 +35,47 @@
 .mote-details__navigation-bar > .surface-mode-switch button { flex: none; min-width: 0; min-height: 28px; padding-inline: 12px; font-weight: 500; }
 .mote-details__navigation-bar > .surface-mode-switch button.selected { font-weight: 600; }
 .mote-details__content { flex: 1; padding: 16px; overflow: auto; min-height: 0; font-size: var(--fs-body); scrollbar-gutter: stable; }
+.mote-profile { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px; max-width: 1080px; margin-inline: auto; }
 .mote-details__profile {
-  display: grid; align-content: start; gap: var(--sp-5); min-width: 0; padding: var(--sp-6);
+  display: grid; align-content: start; gap: 12px; min-width: 0; padding: clamp(14px, 3.4cqi, 22px);
   border: 1px solid var(--line-soft); border-radius: var(--radius-lg);
-  background: radial-gradient(100% 180px at 3% 0%, color-mix(in srgb, var(--green) 8%, transparent), transparent), var(--surface-1);
+  background: radial-gradient(115% 180px at 2% 0%, color-mix(in srgb, var(--green) 10%, transparent), transparent), var(--surface-1);
 }
-.mote-details__profile[hidden] { display: none; }
-.mote-profile { display: grid; align-items: start; gap: 16px; }
-.mote-details__profile-facts { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
-.mote-details__profile-facts dl { flex: 1; min-width: 0; margin: 0; }
-.mote-details__profile-facts dl > div { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
-.mote-details__profile-facts :is(dt, dd) { margin: 0; min-width: 0; font-size: var(--fs-meta); line-height: 1.6; }
-.mote-details__profile-facts dt { color: var(--text-3); }
-.mote-details__profile-facts dd { color: var(--text-2); text-align: end; overflow-wrap: anywhere; }
-.mote-details__identity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.mote-details__identity-actions > button, .mote-behavior-summary__edit {
+.mote-details__identity-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-current-work__add {
   display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 4px 7px;
   border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent;
   color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer;
 }
-.mote-details__identity-actions > [data-mote-settings-entry] {
-  background: var(--surface-2); border-color: var(--line-soft); color: var(--text); font-weight: 550;
+.mote-details__identity-actions > .mote-details__edit-profile, .mote-current-work__add {
+  background: var(--surface-2); border-color: var(--line-soft); color: var(--text);
 }
-.mote-details__identity-actions > button:hover, .mote-behavior-summary__edit:hover { background: var(--surface-3); color: var(--text); }
-.mote-details__recent { padding: 10px 0; border-top: 1px solid var(--line-soft); }
-.mote-details__identity { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; text-align: start; }
-.mote-details__identity > div { min-width: 0; width: 100%; }
-.mote-details__name { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.mote-details__full-name { min-width: 0; flex: 1; appearance: none; border: 0; padding: 0; font: inherit; text-align: inherit; color: inherit; background: transparent; cursor: pointer; }
-.mote-details__full-name:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm); }
-.mote-details__full-name[aria-expanded="false"] strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.mote-details__name .icon-button { width: 24px; height: 24px; flex-shrink: 0; }
-.mote-details__identity strong { display: block; overflow-wrap: anywhere; font-size: 18px; font-weight: 600; letter-spacing: -.025em; line-height: 1.3; }
-.mote-details__avatar { width: 52px; height: 52px; padding: 0; border-radius: 50%; flex-shrink: 0; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-soft); }
+.mote-details__identity-actions > button:hover, .mote-behavior-summary__edit:hover, .mote-current-work__add:hover { background: var(--surface-3); color: var(--text); }
+.mote-details__recent { padding-block: 7px; border-block-start: 1px solid var(--line-soft); }
+.mote-details__identity { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.mote-details__name, .mote-details__title { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.mote-details__name { gap: 6px; }
+.mote-details__rename { flex: none; min-height: 28px; padding: 2px 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.mote-details__rename:hover { color: var(--text); background: var(--surface-2); }
+.mote-details__rename:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.mote-details__name .icon-button { width: 26px; height: 28px; flex: none; color: var(--text-3); }
+.mote-details__name .icon-button:hover { color: var(--text); }
+.mote-details__title h2 { min-width: 0; margin: 0; color: var(--text); font-size: var(--fs-display); font-weight: 630; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
+.mote-details__title h2 strong { font-weight: inherit; }
+.mote-details__title h2[data-expanded="false"], .mote-details__introduction p[data-expanded="false"] {
+  display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden;
+}
+.mote-details__title h2[data-expanded="false"] { -webkit-line-clamp: 2; }
+.mote-details__title [aria-expanded="true"] > svg { transform: rotate(180deg); }
+.mote-details__avatar { position: relative; width: 54px; height: 54px; padding: 0; border-radius: 50%; flex-shrink: 0; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-soft); }
+.mote-details__avatar-edit {
+  position: absolute; inset-inline-end: 0; bottom: 0; display: grid; place-items: center;
+  width: 18px; height: 18px; border-radius: 50%; background: var(--surface-1); color: var(--text-2);
+  box-shadow: 0 0 0 1px var(--line-soft); pointer-events: none;
+}
+.mote-details__avatar:is(:hover, :focus-visible) .mote-details__avatar-edit { color: var(--text); background: var(--surface-3); }
 .mote-details__avatar .space-object-icon, .mote-details__avatar .mote-identity-motion { width: 100%; height: 100%; }
-.mote-details__avatar :is(svg, .space-object-icon__avatar), .mote-details__avatar .space-object-icon > .mote-face { width: 100%; height: 100%; }
+.mote-details__avatar .space-object-icon :is(svg, .space-object-icon__avatar), .mote-details__avatar .space-object-icon > .mote-face { width: 100%; height: 100%; }
 .mote-details__status { display: flex; gap: 6px; align-items: center; margin-top: 2px; color: var(--text-3); font-size: var(--fs-meta); }
 .mote-details__hint { color: var(--text-3); line-height: 1.6; }
 .mote-details__section-actions { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 0; color: var(--text-2); font-size: var(--fs-meta); }
@@ -123,85 +129,102 @@
 .mote-cooperation-entry .mote-details__hint { margin: 6px 0; font-size: var(--fs-meta); }
 .mote-cooperation-entry__sources { margin-top: 8px; color: var(--text-3); font-size: var(--fs-meta); }
 .mote-cooperation-entry__sources summary { cursor: pointer; }
-.mote-details__soul summary { color: var(--text-2); cursor: pointer; padding: 3px 0; }
 .mote-details__section-actions { flex-wrap: wrap; }
 
-.mote-behavior-summary { display: grid; gap: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); min-width: 0; }
-.mote-behavior-summary__heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.mote-behavior-summary__heading h3 { flex: 1; margin: 0; color: var(--text); font-size: var(--fs-title); line-height: 1.5; font-weight: 630; letter-spacing: -.02em; }
-.mote-behavior-summary > p { margin: 7px 0; line-height: 1.6; color: var(--text-2); }
-.mote-behavior-summary__saved { display: grid; gap: var(--sp-3); min-width: 0; }
-.mote-behavior-summary__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-4) var(--sp-3); margin: 0; }
+.mote-behavior-summary { display: grid; gap: 4px; padding-block-start: 8px; border-block-start: 1px solid var(--line-soft); min-width: 0; }
+.mote-behavior-summary__heading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; }
+.mote-behavior-summary__heading h3 { flex: 1 0 auto; margin: 0; color: var(--text); font-size: var(--fs-body); line-height: 1.4; font-weight: 630; letter-spacing: -.015em; }
+.mote-behavior-summary__edit { color: var(--text); background: var(--surface-2); }
+.mote-behavior-summary > p, .mote-behavior-summary__empty { margin: 0; color: var(--text-3); line-height: 1.6; }
+.mote-behavior-summary__saved { display: grid; gap: 8px; min-width: 0; }
+.mote-behavior-summary__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0; }
 .mote-behavior-summary__choices > div { min-width: 0; }
 .mote-behavior-summary__choices dt { margin-bottom: 2px; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.4; overflow-wrap: anywhere; }
 .mote-behavior-summary__choices dd { margin: 0; color: var(--text); font-size: var(--fs-body); line-height: 1.36; overflow-wrap: anywhere; }
 .mote-behavior-summary__choices strong { font-weight: 580; }
-.mote-behavior-summary__choices dd[data-empty] { color: var(--text-3); }
-.mote-behavior-summary__choices dd[data-empty] strong { font-weight: 450; }
-.mote-behavior-summary__details { border-top: 1px solid var(--line-soft); }
-.mote-behavior-summary__details summary { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); list-style: none; min-height: 30px; cursor: pointer; color: var(--text-2); }
-.mote-behavior-summary__details summary::-webkit-details-marker { display: none; }
-.mote-behavior-summary__details[open] summary > svg { transform: rotate(180deg); }
+.mote-behavior-summary__details { border-block-start: 1px solid var(--line-soft); }
+.mote-behavior-summary :is(.mote-behavior-summary__details, .mote-details__soul) > summary {
+  display: flex; align-items: center; gap: 7px; min-height: 30px; color: var(--text-2); font-size: var(--fs-meta); list-style: none; cursor: pointer;
+}
+.mote-behavior-summary details > summary::-webkit-details-marker { display: none; }
+.mote-behavior-summary details > summary > svg:last-child { flex: none; margin-inline-start: auto; }
+.mote-behavior-summary details[open] > summary > svg:last-child { transform: rotate(180deg); }
 .mote-behavior-summary__details dl, .mote-behavior-summary__custom { margin: var(--sp-2) 0 var(--sp-3); }
 .mote-behavior-summary__details dl { display: grid; gap: var(--sp-3); }
 .mote-behavior-summary__details dl:empty { display: none; }
 .mote-behavior-summary__details dt, .mote-behavior-summary__custom strong { color: var(--text); font-weight: 580; }
 .mote-behavior-summary__details dd, .mote-behavior-summary__custom p { margin: 2px 0 0; color: var(--text-2); line-height: 1.55; overflow-wrap: anywhere; }
 .mote-behavior-summary__custom p { white-space: pre-wrap; }
-.mote-behavior-summary__tag { display: inline-flex; align-items: baseline; gap: var(--sp-2); padding: 3px 6px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-size: var(--fs-meta); font-weight: 630; }
-.mote-behavior-summary__tag small { color: var(--text-2); font-size: var(--fs-micro); font-weight: 450; }
-.mote-behavior-summary .mote-details__soul { font-size: var(--fs-meta); }
-.mote-details__soul summary { display: flex; align-items: center; gap: 6px; color: var(--text-3); }
-.mote-details__soul[open] summary { color: var(--text); }
-.mote-details__soul summary > svg:last-child { margin-inline-start: auto; }
-.mote-details__soul[open] summary > svg:last-child { transform: rotate(180deg); }
+.mote-behavior-summary__tag { color: var(--text-2); font-size: var(--fs-meta); font-weight: 580; }
+.mote-behavior-summary__tag small { color: var(--text-3); font-size: inherit; font-weight: 450; }
+.mote-details__soul { border-block-start: 1px solid var(--line-soft); font-size: var(--fs-meta); }
+.mote-details__file-workspace { display: flex; align-items: baseline; gap: 8px; margin: 6px 0; color: var(--text-3); line-height: 1.6; }
+.mote-details__file-workspace dd { min-width: 0; margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
+.mote-details__original-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .mote-details__original-context { padding-block: 8px; }
 .mote-details__original-context p { margin: 5px 0; color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; }
 .mote-details__recent .mote-details__notes:not(:empty) { margin-top: 4px; }
-.mote-details__introduction { min-width: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.7; }
+.mote-details__introduction { min-width: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.6; }
 .mote-details__introduction p { margin: 0; overflow-wrap: anywhere; }
-.mote-details__introduction[data-expanded="false"] p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.mote-details__introduction > button { border: 0; padding: 4px 0; background: transparent; color: var(--text-3); font: inherit; cursor: pointer; }
-@container mote-details (min-width: 720px) {
-  .mote-profile { grid-template-columns: clamp(238px, 28%, 272px) minmax(0, 1fr); gap: 24px; }
-  .mote-details__identity strong { font-size: var(--fs-display); }
+.mote-details__introduction p[data-expanded="false"] { -webkit-line-clamp: 3; }
+.mote-details__introduction > button { border: 0; padding: 4px 0; background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.mote-details__introduction > button:hover { text-decoration: underline; }
+@container mote-details (min-width: 680px) {
+  .mote-profile { grid-template-columns: clamp(284px, 39%, 410px) minmax(0, 1fr); gap: clamp(22px, 3.5cqi, 34px); }
   .mote-details__content { padding: 20px 24px; }
   .mote-details__navigation-bar { padding-inline: 22px; }
+}
+@container mote-details (max-width: 679px) {
+  .mote-profile { gap: 14px; }
+  .mote-details__profile { gap: 10px; }
+  .mote-behavior-summary__saved { gap: 6px; }
+  .mote-behavior-summary :is(.mote-behavior-summary__details, .mote-details__soul) > summary { min-height: 28px; }
 }
 .mote-details:not([data-shared-navigation="true"]) > .mote-details__navigation-bar { order: -1; }
 .mote-details__discussion-directory { min-height: 0; overflow: auto; padding: 12px 16px; }
 .mote-details__discussion-directory[hidden] { display: none; }
-.mote-discussions { min-width: 0; padding-block: 12px; border-top: 1px solid var(--line-soft); }
-.mote-discussions h3 { margin: 0; font-size: var(--fs-body); font-weight: 550; }
-.mote-discussions__all { border: 0; padding: 4px 0; background: transparent; color: var(--text-3); font: inherit; cursor: pointer; }
-.mote-discussions__row { width: 100%; display: flex; gap: 10px; align-items: center; min-width: 0; padding: 10px 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); text-align: start; font: inherit; cursor: pointer; }
-.mote-discussions__row:hover, .mote-discussions__row[aria-current="page"] { background: var(--surface-2); color: var(--text); }
+.mote-discussions { min-width: 0; padding-block: 4px 8px; }
+.mote-discussions h3, .mote-profile__work .mote-current-work h3 { margin: 0; color: var(--text); font-size: var(--fs-body); font-weight: 630; }
+.mote-discussions__all { min-height: 30px; border: 0; padding: 4px 2px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer; }
+.mote-discussions__all:hover { color: var(--text); }
+.mote-discussions__row { width: 100%; display: flex; gap: 10px; align-items: center; min-width: 0; min-height: 38px; padding: 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); text-align: start; font: inherit; cursor: pointer; }
+.mote-discussions__row:hover { background: var(--surface-2); color: var(--text); }
 .mote-discussions__row > svg { flex-shrink: 0; color: var(--text-3); }
 .mote-discussions__row > span { min-width: 0; flex: 1; }
-.mote-discussions__row strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; font-size: var(--fs-body); }
+.mote-discussions__row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: 520; font-size: var(--fs-body); line-height: 1.45; }
 .mote-discussions__row small { display: block; margin-top: 3px; color: var(--text-3); font-size: var(--fs-meta); }
-.mote-discussions :is(button):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.mote-discussions > .mote-details__hint { margin: 4px 0 0; font-size: var(--fs-meta); }
+.mote-discussions button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 @container mote-details (max-width: 360px) {
   .mote-details__content { padding-inline: 12px; }
 }
-@container mote-details (max-width: 719px) {
-  .mote-details__full-name[aria-expanded="false"] strong {
-    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal;
-  }
-}
 .mote-profile[hidden], .mote-details__ideas[hidden] { display: none; }
-.mote-profile__start { padding: 10px 0 14px; }
-.mote-profile__start h3 { margin: 0; padding-right: 52px; color: var(--text); font-size: var(--fs-body); line-height: 1.45; font-weight: 550; }
+.mote-profile__start { padding: 4px 0; }
 .mote-profile__start .mote-cooperation-entry { margin-top: 8px; }
-.mote-profile__columns { display: grid; gap: 16px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
+.mote-profile__activity { display: grid; gap: 14px; min-width: 0; }
 .mote-profile__work, .mote-profile__about { min-width: 0; }
-.mote-profile__work .mote-current-work { border-top: 0; padding-top: 4px; }
+.mote-profile__work .mote-current-work:first-child { border-block-start: 0; padding-block-start: 4px; }
 .mote-profile__work .mote-current-work__copy strong { font-size: var(--fs-body); }
 .mote-profile__work .mote-current-work__copy span, .mote-profile__work .mote-current-work__detail, .mote-profile__work .mote-current-work__navigation { font-size: var(--fs-meta); line-height: 1.6; }
-.mote-profile__preferences { border-top: 1px solid var(--line-soft); }
-.mote-profile__preferences > summary { display: flex; justify-content: space-between; align-items: center; min-height: 36px; color: var(--text-2); font-size: var(--fs-meta); cursor: pointer; list-style: none; }
+.mote-profile__about { padding: 0 10px; background: var(--surface-1); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.mote-profile__about .mote-memory { border-block-start: 0; border-block-end: 1px solid var(--line-soft); padding-block: 4px; }
+.mote-profile__about .mote-quick-mode { padding-block: 4px; }
+.mote-profile__preferences { border-block-start: 1px solid var(--line-soft); }
+.mote-profile__preferences > summary { display: flex; align-items: center; gap: 7px; min-height: 36px; color: var(--text-2); font-size: var(--fs-meta); cursor: pointer; list-style: none; }
 .mote-profile__preferences > summary::-webkit-details-marker { display: none; }
-.mote-profile__preferences[open] > summary svg { transform: rotate(180deg); }
+.mote-profile__preferences > summary > svg:last-child { margin-inline-start: auto; }
+.mote-profile__preferences[open] > summary > svg:last-child { transform: rotate(180deg); }
+.mote-profile :is(.mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-discussions__row, .mote-current-work__add, summary) {
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+.mote-profile :is(.mote-behavior-summary, .mote-profile__preferences) summary > svg:last-child,
+.mote-details__title button > svg { transition: transform var(--dur-fast) ease; }
+.mote-profile summary:hover { color: var(--text); }
+@media (prefers-reduced-motion: reduce) {
+  .mote-profile :is(.mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-discussions__row, .mote-current-work__add, summary),
+  .mote-profile :is(.mote-behavior-summary, .mote-profile__preferences) summary > svg:last-child,
+  .mote-details__title button > svg { transition: none; }
+}
 
 .mote-details__ideas { width: 100%; max-width: 1120px; margin-inline: auto; }
 .mote-ideas__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 11px; }
@@ -238,7 +261,7 @@
 .mote-ideas__source code { display: block; margin-block: 10px; overflow-wrap: anywhere; }
 .mote-details__ideas[data-reading="false"] .mote-details__preview { display: none; }
 .mote-details__ideas[data-reading="true"] .mote-ideas__library { display: none; }
-.mote-details :is(.mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-details__note, .mote-details__introduction > button, .mote-upcoming__item, .mote-profile__preferences > summary, .mote-ideas__back, .mote-ideas__source > summary):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.mote-details :is(.mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-behavior-summary summary, .mote-details__note, .mote-details__introduction > button, .mote-upcoming__item, .mote-current-work__add, .mote-profile__preferences > summary, .mote-ideas__back, .mote-ideas__source > summary):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 @container mote-details (min-width: 640px) {
   .mote-ideas__browser { grid-template-columns: clamp(220px, 32%, 320px) minmax(0, 1fr); align-items: start; gap: 24px; }
   .mote-details__ideas[data-reading] :is(.mote-ideas__library, .mote-details__preview) { display: block; }
@@ -248,6 +271,7 @@
 @media (pointer: coarse) {
   .mote-details__navigation-bar > .surface-mode-switch button, .mote-details__identity-actions > button, .mote-behavior-summary__edit, .mote-details__note, .mote-ideas__back, .mote-profile__preferences > summary { min-height: 44px; }
   .mote-details__avatar, .mote-details__name .icon-button { min-width: 44px; min-height: 44px; }
+  .mote-profile :is(summary, .mote-discussions__row, .mote-current-work__add, .mote-details__navigation, .mote-details__rename) { min-height: 44px; }
 }
 .mote-behavior-action { min-width: 32px; min-height: 32px; flex-shrink: 0; }
 .mote-behavior-tooltip { position: fixed; z-index: var(--layer-tooltip); max-width: 208px; padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-3); color: var(--text); box-shadow: var(--elev-3), var(--hl-strong); font-size: var(--fs-meta); pointer-events: none; overflow-wrap: anywhere; }
@@ -320,10 +344,10 @@
 .mote-current-work__all { width: 100%; margin-block-start: 4px; }
 .mote-current-work__all > span { display: flex; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
 
-.mote-details__navigation { width: 100%; min-height: 32px; justify-content: space-between; border: 0; padding: 0; color: var(--text-2); background: transparent; cursor: pointer; font: inherit; text-align: start; }
-.mote-details__invitation { display: inline-flex; align-items: center; gap: 8px; padding: 4px 0; border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; text-align: start; }
-.mote-details__invitation:hover, .mote-details__navigation:hover { color: var(--text); }
-.mote-details__invitation:focus-visible, .mote-details__navigation:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; border-radius: var(--radius-sm); }
+.mote-details__navigation { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; justify-content: space-between; border: 0; padding: 0; color: var(--text-2); background: transparent; cursor: pointer; font: inherit; text-align: start; }
+.mote-details__navigation > span { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.mote-details__navigation:hover { color: var(--text); }
+.mote-details__navigation:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 .mote-profile-popover { position: fixed; inset: 0; margin: auto; z-index: var(--layer-popover); display: flex; flex-direction: column; width: min(880px, calc(100vw - 32px)); height: min(680px, calc(100dvh - 32px)); min-height: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); overflow: hidden; }
 .mote-profile-popover__close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 24px; height: 24px; }
@@ -331,13 +355,7 @@
 .mote-profile-popover .mote-details__navigation-bar { padding-inline-end: 42px; }
 .mote-profile-trigger[aria-pressed="true"] { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 
-.mote-profile__activity { min-width: 0; container: mote-profile / inline-size; }
-@container mote-profile (min-width: 640px) {
-  .mote-profile__columns { grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); gap: 28px; }
-  .mote-profile__about { padding-inline-start: 24px; border-inline-start: 1px solid var(--line-soft); }
-
-}
-.mote-upcoming { border-top: 1px solid var(--line-soft); padding-block: 10px; }
+.mote-upcoming { border-block-start: 1px solid var(--line-soft); padding-block: 7px; }
 .mote-upcoming .mote-details__navigation small { margin-inline-start: 8px; color: var(--text-3); font-size: var(--fs-micro); font-weight: 400; }
 .mote-upcoming__list { list-style: none; padding: 0; margin: 0; }
 .mote-upcoming__item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; background: transparent; color: var(--text-2); font: inherit; text-align: start; cursor: pointer; }
@@ -388,7 +406,7 @@
 }
 .mote-composer-surface > .composer:has(.composer-tools[data-mode='collapsed']) > .composer__toolbar { display: flex; }
 .mote-composer-surface > .composer:has(.composer-tools[data-mode='collapsed']) > .composer__toolbar > :is(.composer__tool-strip, .composer__session-strip) { align-self: auto; padding: 0; }
-.mote-composer-stage[data-phase='conversation'] { animation: mote-body-arrive var(--dur-enter) var(--ease-enter); }
+:where(.mote-workface) > .mote-composer-stage[data-phase='conversation'] { animation: mote-body-arrive var(--dur-enter) var(--ease-enter); }
 .mote-composer-stage[data-phase='welcome'] { animation: mote-welcome-arrive var(--dur-enter) var(--ease-enter); }
 @keyframes mote-body-arrive { from { opacity: .3; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @keyframes mote-welcome-arrive { from { opacity: .3; transform: translateY(3px); } to { opacity: 1; transform: none; } }

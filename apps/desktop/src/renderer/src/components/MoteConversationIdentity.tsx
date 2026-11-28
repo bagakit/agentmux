@@ -14,7 +14,7 @@ export function MoteConversationIdentity({ scope, visible, onOpenPath }: { scope
   const confirmed = main?.status === 'ready' && !dialogue?.unavailable &&
     main.identity?.hostId === scope.workspace.hostId && main.identity.moteId === scope.topic.id
   const current = visible && confirmed ? main.current : null
-  const name = target?.name ?? scope.topic.title
+  const name = scope.topic.title
   return <><div className="mote-conversation-identity" data-mote-conversation-identity={scope.topic.id}>
     <span className="mote-conversation-identity__avatar">
       <SpaceObjectIcon kind="mote" name={name} manualIcon={appearance}

@@ -58,7 +58,7 @@ export function MotePageNavigation(props: Props) {
     </div>
     <div ref={pages} className={'mote-page-bar__pages' + (space ? ' mote-space-frame__navigation' : '')}>
       <SurfaceModeSwitch<SpacePage> value={props.value} options={options} onChange={select}
-        active={props.active} ariaLabel={space ? 'Mote pages' : 'Mote 内容'} />
+        active={props.active} selectionMotion={space ? 'fade' : 'slide'} ariaLabel={space ? 'Mote pages' : 'Mote 内容'} />
     </div>
     <div className="mote-page-bar__actions">{props.actions}</div>
   </header>

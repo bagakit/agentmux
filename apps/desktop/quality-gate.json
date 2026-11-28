@@ -21,6 +21,8 @@
     "mote-quick-settings": "apps/desktop/test/mote-settings-save.test.tsx",
     "mote-settings-disclosure": "apps/desktop/test/mote-quick-mode.test.tsx",
     "mote-profile-entry": "apps/desktop/test/mote-profile-entry.test.tsx",
+    "mote-profile-home": "apps/desktop/test/mote-profile-home.test.tsx",
+    "mote-conversation-switcher": "apps/desktop/test/mote-conversation-switcher.test.tsx",
     "mote-profile-cost": "apps/desktop/test/mote-details-cost.test.tsx",
     "mote-settings-feedback": "apps/desktop/test/mote-initialization.test.tsx",
     "mote-settings-renderer": "apps/desktop/scripts/verify-mote-initialization-renderer.mjs",
@@ -256,6 +258,8 @@
       "mote-quick-settings",
       "mote-settings-renderer",
       "mote-profile-entry",
+      "mote-profile-home",
+      "mote-conversation-switcher",
       "mote-settings-feedback",
       "mesh-device-entry",
       "mesh-connection-graph",
@@ -369,5 +373,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "b3f0fba1e528ea488bd717904d0ded04db5740f5c843dd56bb19d12522da6e29"
+  "revision": "4239f6f5480c7a9bb8ed4a297f18fc35ff50958d0d7bb94ceb01da1c3a62014e"
 }

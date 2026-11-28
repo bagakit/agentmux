@@ -13,10 +13,11 @@ import { handsonOperation } from '../lib/mote-handson'
 export type MoteContentSection = 'profile' | 'ideas' | 'calendar'
 export type MoteSpaceSection = MoteContentSection | 'discussion' | 'threads'
 const MoteSpaceContext = createContext<{
-  actionsHost: HTMLSpanElement | null
+  actionsHost: HTMLDivElement | null
   topicId: string
   section: MoteSpaceSection
   entryToken?: string | undefined
+  originalWorkface?: boolean | undefined
   threadReference?: WorkbenchProjectionSelection | undefined
   threadEvent?: { eventId: string; token: string } | undefined
   navigationRevision: number
@@ -25,6 +26,7 @@ const MoteSpaceContext = createContext<{
   selectExternalKind(kind: MoteExternalKind): void
   selectThreads(view: MoteThreadPage, event?: { eventId: string; token: string }): void
   select(section: MoteSpaceSection, reference?: WorkbenchProjectionSelection): void
+  showOriginalWorkface(): void
 } | null>(null)
 export const useMoteSpace = () => useContext(MoteSpaceContext)
 
@@ -32,7 +34,7 @@ export const useMoteSpace = () => useContext(MoteSpaceContext)
 export function MoteSpaceFrame({ workspaceId, active, children }: {
   workspaceId: string | undefined; active: boolean; children: ReactNode
 }) {
-  const [actionsHost, setActionsHost] = useState<HTMLSpanElement | null>(null)
+  const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null)
   const scope = useMoteWorkfaceScope(workspaceId, undefined, active)
   const presentation = useSpaceContentPresentation()
   const bindings = useAppStore(state => state.spaceZoneBindings)
@@ -41,7 +43,7 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
   const sidebars = useContext(WindowSidebarLayoutContext)
   const projectRailOpen = sidebars?.projectRailOpen ?? preferredProjects
   const owner = scope ? JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id, scope.rootPath]) : ''
-  const [content, setContent] = useState<{ owner: string; section: MoteSpaceSection; revision: number; entryToken?: string; threadReference?: WorkbenchProjectionSelection; threadEvent?: { eventId: string; token: string } }>({ owner, section: 'discussion', revision: 0 })
+  const [content, setContent] = useState<{ owner: string; section: MoteSpaceSection; revision: number; entryToken?: string; originalWorkface?: boolean; threadReference?: WorkbenchProjectionSelection; threadEvent?: { eventId: string; token: string } }>({ owner, section: 'discussion', revision: 0 })
   const [threads, setThreads] = useState({ owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind })
   const currentThreads = threads.owner === owner ? threads : { owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind }
   const consumedEntry = useRef<string | undefined>(undefined)
@@ -71,14 +73,18 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
     setContent(previous => ({ owner, section: 'threads', revision: previous.revision + 1, ...(event ? { threadEvent: event } : {}) }))
     presentation?.collapse()
   }
+  const showOriginalWorkface = () => {
+    setContent(previous => ({ owner, section: 'discussion', revision: previous.revision + 1, originalWorkface: true }))
+    presentation?.collapse()
+  }
   const selectExternalKind = (externalKind: MoteExternalKind) => setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, externalKind }))
-  return <MoteDialogueViewProvider scope={scope} active={visible}><MoteSpaceContext.Provider value={scope && presentation ? { actionsHost, topicId: scope.topic.id, section, select, threadView: currentThreads.view, externalKind: currentThreads.externalKind, selectExternalKind, selectThreads, navigationRevision: content.revision, threadReference: content.owner === owner && section === 'threads' ? content.threadReference : undefined, threadEvent: content.owner === owner && section === 'threads' ? content.threadEvent : undefined, entryToken: content.owner === owner && section === 'discussion' ? content.entryToken : undefined } : null}>
+  return <MoteDialogueViewProvider scope={scope} active={visible}><MoteSpaceContext.Provider value={scope && presentation ? { actionsHost, topicId: scope.topic.id, section, select, showOriginalWorkface, threadView: currentThreads.view, externalKind: currentThreads.externalKind, selectExternalKind, selectThreads, navigationRevision: content.revision, threadReference: content.owner === owner && section === 'threads' ? content.threadReference : undefined, threadEvent: content.owner === owner && section === 'threads' ? content.threadEvent : undefined, entryToken: content.owner === owner && section === 'discussion' ? content.entryToken : undefined, originalWorkface: content.owner === owner && section === 'discussion' ? content.originalWorkface : undefined } : null}>
     <WindowSidebarLayoutContext.Provider value={sidebars ? { ...sidebars, chromeInFrame: visible } : null}>
     <div className="mote-space-frame" data-mote-space={visible ? scope.topic.id : undefined} data-mote-space-id={visible ? objectTarget?.spaceId : undefined} data-mote-page={visible ? section : undefined}>
       {scope && presentation ? <MotePageNavigation surface="space" scope={scope} active={visible}
         value={section} onChange={next => select(next)}
         leading={!projectRailOpen ? <SidebarToggleChrome /> : null}
-        actions={<span className="mote-main-slot" hidden={section !== 'discussion'} ref={setActionsHost} />} /> : null}
+        actions={<div className="mote-main-slot" hidden={section !== 'discussion' && section !== 'threads'} ref={setActionsHost} />} /> : null}
       {children}
     </div>
     </WindowSidebarLayoutContext.Provider>

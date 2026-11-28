@@ -75,6 +75,8 @@ export function MoteCurrentWork({ scope, reference, active = true }: {
   const [expanded, setExpanded] = useState<string | null>(null), [chooser, setChooser] = useState(false)
   const [selectedGoal, setSelectedGoal] = useState(''), [sessionId, setSessionId] = useState('')
   const [loading, setLoading] = useState(false), [issue, setIssue] = useState<string | null>(null)
+  const count = showAll ? goals.length : currentGoals.length
+  const empty = !loading && !workIssue && !issue && !goals.length
   const inspected = useRef<object | null>(null)
   const flight = useRef<object | null>(null), lifetime = useRef<object>({})
   const associationIntent = useRef<object>({})
@@ -135,9 +137,10 @@ export function MoteCurrentWork({ scope, reference, active = true }: {
     finally { unsubscribe(); if (flight.current === token) { flight.current = null; if (lifetime.current === owner) setLoading(false) } }
   }
   return <section className="mote-current-work" aria-label="This Mote’s work">
-    <div className="mote-details__section-actions"><span>{showAll ? 'All work' : 'Current work'}<small className="mote-current-work__count">{showAll ? goals.length : currentGoals.length}</small></span><div className="mote-current-work__actions">
+    <div className="mote-details__section-actions"><h3>{showAll ? 'All work' : 'Current work'}{count > 0 ? <small className="mote-current-work__count">{count}</small> : null}</h3><div className="mote-current-work__actions">
       <MoteBehaviorAction label="Refresh this Mote’s goals" onClick={() => void refresh()}><ThemeActionRefreshIcon size={13} /></MoteBehaviorAction>
-      <MoteBehaviorAction label="Choose or create a goal" expanded={chooser} onClick={() => { associationIntent.current = {}; setChooser(value => !value) }}><ThemeActionCreateGoalIcon size={14} /></MoteBehaviorAction>
+      <button type="button" className="mote-current-work__add" aria-label="Choose or create a goal" title="Choose or create a goal" aria-expanded={chooser}
+        onClick={() => { associationIntent.current = {}; setChooser(value => !value) }}><ThemeActionCreateGoalIcon size={14} aria-hidden />{empty ? 'Choose a goal' : null}</button>
     </div></div>
     {workIssue || issue ? <p role="status" className="mote-details__issue">{issue ?? workIssue} Last confirmed goals are kept.</p> : null}
     {loading ? <p role="status" className="mote-details__hint">Reading original goals…</p> : null}
@@ -155,7 +158,7 @@ export function MoteCurrentWork({ scope, reference, active = true }: {
         {open ? <GoalContinuationControl demand={goal} active={active} onRefresh={() => void refresh()} /> : null}
       </div>
     })}
-    {!loading && !workIssue && !issue && !goals.length ? <p className="mote-current-work__empty">No linked work yet. Start with a question, or choose a goal.</p> : null}
+    {empty ? <p className="mote-current-work__empty">No linked work yet.</p> : null}
     {!showAll && goals.length && !currentGoals.length ? <p className="mote-details__hint">No current work. Original results are kept below.</p> : null}
     {showAll || goals.length > visibleGoals.length ? <button type="button" className="mote-current-work__navigation mote-current-work__all" aria-expanded={showAll}
       onClick={() => { associationIntent.current = {}; setShowAll(value => !value) }}>{showAll ? 'Current summary' : 'All work'}<span>{showAll ? currentGoals.length : goals.length}<ThemeNavigationDownIcon size={12} /></span></button> : null}

@@ -1,9 +1,8 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
-import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
-import { DocumentOverlayPortal } from './WindowOverlayHost'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { MoteNavigationPopover } from './MoteNavigationPopover'
+import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -20,6 +19,8 @@ import { moteCurrentGoals, goalsForMote, moteGoalContext, moteGoalReferenceIssue
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { ResolvedAgentAvatar } from './AgentAvatar'
 import { MoteQuickModeDialog } from './MoteQuickMode'
+import { MoteFirstCooperation } from './MoteFirstCooperation'
+import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { resolveMoteDefaultConversation, moteDefaultCatalog, useMoteDefaultConversation } from '../lib/mote-quick-preferences'
 import { MoteConversationBrowser } from './MoteConversationBrowser'
@@ -38,18 +39,28 @@ const Team = semanticIconComponent('object.team')
 const Forward = semanticIconComponent('navigation.forward')
 const Down = semanticIconComponent('navigation.down')
 const Close = semanticIconComponent('action.close')
-const Settings = semanticIconComponent('action.quick-mode')
+const Settings = semanticIconComponent('object.settings')
+const Workspace = semanticIconComponent('navigation.space')
 const Conversations = semanticIconComponent('object.conversations')
 const Leader = semanticIconComponent('object.mote-main')
 const Search = semanticIconComponent('action.search')
-const Back = semanticIconComponent('navigation.back')
 const NeedsInput = semanticIconComponent('status.needs-input')
 
+function MoteMemberRow({ name, requestLabel, children, ...props }: ComponentProps<'div'> & { name: string; requestLabel: string | null }) {
+  const tooltip = useWorkbenchNameTooltip(name, requestLabel, false, { pointerPassThrough: true, className: 'mote-conversation-row-tooltip' })
+  return <div {...props} {...tooltip.props}>{children}{tooltip.content}</div>
+}
+
 /** One compact reading surface over original members. All actions navigate existing owners. */
-export function MoteCooperation({ scope, active, reference, onSelect, actions, presentation, conversation, onMembers, onOpenMain }: {
+export function MoteCooperation({ scope, active, reference, onSelect, presentation, conversation, onMembers, onOpenMain }: {
   scope: MoteWorkfaceScope; active: boolean; reference?: WorkbenchProjectionSelection | null | undefined
-  onSelect(reference: WorkbenchProjectionSelection): boolean; actions?: ReactNode; presentation: 'navigation' | 'attention' | 'threads'
-  conversation?: { mode: 'main' | 'member' | 'threads'; original: boolean; onMain(): void; onThreads(): void; onWorkspace(): void } | undefined
+  onSelect(reference: WorkbenchProjectionSelection): boolean; presentation: 'navigation' | 'attention' | 'threads'
+  conversation?: {
+    current: 'main' | WorkbenchProjectionSelection | null
+    workspace?: { original: boolean; open(): void } | undefined
+    onMain(): void
+    onPrepared(reference: WorkbenchProjectionSelection): boolean
+  } | undefined
   onMembers?: ((count: MoteThreadCount, working: MoteWorkingMember[]) => void) | undefined
   onOpenMain?(): void
 }) {
@@ -101,7 +112,10 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   const primaryResolution = hasMainSnapshot ? resolveMoteDefaultConversation(useAppStore.getState(), { ...scope.topic,
     quickMode: { status: 'saved', version: observedMain.documentRevision ?? '', defaults: primary ? { conversation: primary } : {} } }, scope.workspace.id, primary ? moteDefaultCatalog(useAppStore.getState(), scope.topic, primary) : graph) : defaults
   const primaryIssue = primaryResolution.issue
-  const current = reference ? members.find(member => member.locations.some(location => sameWorkbenchProjectionSelection(location, reference))) : undefined
+  const currentLocation = typeof conversation?.current === 'object' ? conversation.current : null
+  const current = currentLocation ? members.find(member => member.locations.some(location => sameWorkbenchProjectionSelection(location, currentLocation))) : undefined
+  const mainCurrent = conversation?.current === 'main'
+  const workspace = conversation?.workspace
   const isPrimary = (member: MoteMember) => {
     const observed = sessions[member.key]
     return Boolean(primary && (observed ? observed.control.hostId === primary.hostId && observed.control.agentSessionId === primary.sessionId
@@ -113,6 +127,9 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
     return request && request.agentSessionId === source!.control.agentSessionId &&
       (!request.evidence?.run || request.evidence.run.runId === source!.control.run.runId) ? request : null
   }
+  const requestLabel = (request: NonNullable<ReturnType<typeof requestFor>>) => request.kind === 'permission'
+    ? request.title ? `待你授权 · ${request.title}` : '待你授权'
+    : '待你回答'
   const attention = members.filter(member => requestFor(member))
   const demands = useAppStore(state => state.demands)
   const workIssue = goalContext && (goalContext.issue ?? moteGoalReferenceIssue(goalContext, demands))
@@ -146,28 +163,25 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   const [expanded, setExpanded] = useState(false), [editing, setEditing] = useState(false)
   const [issue, setIssue] = useState(''), [query, setQuery] = useState('')
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const handoffFocus = useRef(false)
   const navigation = useRef<AbortController | null>(null)
   useEffect(() => {
     setIssue(''); setEditing(false); setExpanded(false); setQuery('')
     return () => navigation.current?.abort()
   }, [identity])
-  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   useEffect(() => { if (!active) setExpanded(false) }, [active])
-  useLayoutEffect(() => {
-    const anchor = trigger.current
-    if (presentation === 'threads' || !expanded || !active || !anchor || !panel) return
-    let current = true
-    const update = async () => {
-      const result = await computePosition(anchor, panel, { strategy: 'fixed', placement: 'bottom-end',
-        middleware: [offset(6), flip(), shift({ padding: 10 }), size({ padding: 10, apply: ({ availableHeight, availableWidth }) => {
-          if (current) Object.assign(panel.style, { maxHeight: Math.max(0, availableHeight) + 'px', maxWidth: Math.max(0, availableWidth) + 'px' })
-        } })] })
-      if (current) Object.assign(panel.style, { left: result.x + 'px', top: result.y + 'px', visibility: 'visible' })
+  function changeExpanded(open: boolean) {
+    if (open) {
+      handoffFocus.current = false
+      setQuery('')
     }
-    const release = autoUpdate(anchor, panel, () => { void update() })
-    return () => { current = false; release() }
-  }, [presentation, expanded, active, panel])
-  const id = useId()
+    setExpanded(open)
+  }
+  function leave(action: () => void) {
+    handoffFocus.current = true
+    setExpanded(false)
+    action()
+  }
   const title = (member: MoteMember) => member.regions.find(region => region.title)?.title || sessions[member.key]?.label || member.agentSessionId
   function open(location: WorkbenchProjectionSelection) {
     const expected = members.find(member => member.locations.some(item => sameWorkbenchProjectionSelection(item, location)))
@@ -179,8 +193,14 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
       setIssue('原成员位置尚未确认，你的对话和草稿都保留；请重新打开它的原位置。')
       return
     }
-    if (onSelect(location)) { setIssue(''); setExpanded(false) }
-    else setIssue('原位置尚未确认，当前对话和草稿都保留；请重新选择它的原位置。')
+    if (currentLocation && sameWorkbenchProjectionSelection(currentLocation, location)) {
+      setIssue('')
+      setExpanded(false)
+    } else if (onSelect(location)) {
+      handoffFocus.current = true
+      setIssue('')
+      setExpanded(false)
+    } else setIssue('原位置尚未确认，当前对话和草稿都保留；请重新选择它的原位置。')
   }
   async function openGoal(goalId: string) {
     // This existing action opens the Goal owner. It does not continue, approve or answer it.
@@ -202,7 +222,7 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   }
   // Keep rows in their original directory order while the person chooses. A
   // background status change should not move a different target under the pointer.
-  const ordered = members.filter(member => !roleConfirmed || !isPrimary(member) || conversation?.mode === 'member' && current?.key === member.key)
+  const ordered = members.filter(member => !roleConfirmed || !isPrimary(member) || current?.key === member.key)
   const [activityNow, setActivityNow] = useState(Date.now)
   const activities = members.flatMap(member => {
     const session = sessions[member.key]
@@ -226,42 +246,52 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
   const shown = attentionOnly ? attention : ordered.filter(member => !search || title(member).toLocaleLowerCase().includes(search))
   const popupTitle = attentionOnly ? '待你处理' : '切换对话'
   const searchBox = <label className="mote-cooperation__search"><Search size={14} /><input aria-label={presentation === 'threads' ? '查找空间成员' : '查找对话'}
-    placeholder={presentation === 'threads' ? '查找空间成员…' : '查找对话…'} value={query} onChange={event => setQuery(event.target.value)} /></label>
-  const currentTitle = conversation?.mode === 'main' ? '主对话' : conversation?.mode === 'threads' ? '切换对话' : current ? title(current) : '原对话'
+    aria-description={presentation === 'threads' ? undefined : '仅查找这个 Mote 的成员对话'}
+    placeholder={presentation === 'threads' ? '查找空间成员…' : '查找成员对话…'} value={query} onChange={event => setQuery(event.target.value)} /></label>
+  const currentTitle = mainCurrent ? '主对话' : current ? title(current) : '对话'
   const mainMember = members.find(isPrimary), mainRequest = mainMember && requestFor(mainMember)
-  const mainDetail = mainRequest ? mainRequest.kind === 'permission' ? mainRequest.title || '请求权限' : '等你回答'
-    : roleConfirmed ? `${primary ? '继续' : '开始'}与 ${scope.topic.title} 合作` : '主对话来源待核对'
-  function main() { setExpanded(false); conversation?.onMain() }
-  const membersPanel = presentation !== 'threads' ? <div className="mote-cooperation__team-body" id={id} data-mote-team>
-      {!attentionOnly ? <div className="mote-cooperation__team-heading"><strong>原工作对话</strong><span>{ordered.length}</span></div> : null}
-      {scope.issue || !spaceId || workIssue ? <p className="mote-cooperation__issue" role="status">{workIssue ?? (spaceId ? '显示最后确认的成员及其原对话。' : '原团队绑定尚未确认，已有成员和对话都保留。')}</p> : null}
-      {humanGoals.map(goal => <button key={goal.id} type="button" className="mote-cooperation__goal" onClick={() => openGoal(goal.id)}>
-        <span>待你审阅</span><strong>{goal.title}</strong><Forward size={14} /></button>)}
+  const confirmedMain = roleConfirmed && !primaryIssue ? primaryResolution.conversation : undefined
+  const mainTitle = confirmedMain ? facts.tabs[confirmedMain.tabId]?.name : null
+  const visibleMainTitle = mainCurrent && mainTitle && mainTitle !== currentTitle ? mainTitle : null
+  const headerDescription = [attentionOnly ? null : currentTitle, visibleMainTitle, needed ? `${needed} 项待你处理` : null]
+    .filter(Boolean).join(' · ')
+  const mainDetail = mainRequest ? requestLabel(mainRequest)
+    : !roleConfirmed ? '主对话来源待核对' : !primary ? '发送第一条消息后开始' : mainTitle
+  const triggerTooltip = useWorkbenchNameTooltip(visibleMainTitle ?? currentTitle, null, !active || expanded || !visibleMainTitle && !current,
+    { pointerPassThrough: true, placement: 'bottom-end' })
+  const mainTooltip = useWorkbenchNameTooltip(mainTitle ?? mainDetail ?? '', mainTitle && mainDetail !== mainTitle ? mainDetail : null,
+    !expanded || !active || !(mainTitle || mainDetail), { pointerPassThrough: true, className: 'mote-conversation-row-tooltip' })
+  function main() {
+    if (mainCurrent) setExpanded(false)
+    else if (conversation) leave(conversation.onMain)
+  }
+  const membersPanel = presentation !== 'threads' ? <div className="mote-cooperation__team-body" data-mote-team data-searching={Boolean(search) || undefined}>
+      {!attentionOnly && ordered.length ? <h3 className="mote-cooperation__group-label">成员对话</h3> : null}
       {shown.map(member => {
         const observed = sessions[member.key], request = requestFor(member), name = title(member)
-        const detail = request ? request.kind === 'permission' ? request.title || '请求权限' : '等你回答'
+        const detail = request ? requestLabel(request)
           : observed ? sessionStatusLabel(observed) : '状态未确认'
-        const selected = Boolean(reference && member.locations.some(location => sameWorkbenchProjectionSelection(reference, location)))
+        const selected = current?.key === member.key
+        const role = isPrimary(member) ? roleConfirmed ? '主 Agent' : '最后确认的主 Agent' : null
         const info = <>
           {observed ? <ResolvedAgentAvatar label={observed.label} providerId={observed.providerId} state={observed.status.state} size={22} /> : <Team size={20} />}
-          <div><strong title={name}>{name}</strong><span>{isPrimary(member) ? roleConfirmed ? '主 Agent' : '最后确认的主 Agent' : roleConfirmed ? '成员' : 'Agent'}<span aria-hidden="true"> · </span>{detail}</span></div>
+          <div><strong>{name}</strong><span>{role ? <>{role}<span aria-hidden="true"> · </span></> : null}{detail}</span></div>
         </>
-        return <div className="mote-cooperation__member" key={member.key} data-mote-member={member.agentSessionId} data-selected={selected || undefined}
+        return <MoteMemberRow name={name} requestLabel={request ? detail : null} className="mote-cooperation__member" key={member.key} data-mote-member={member.agentSessionId} data-selected={selected || undefined}
           data-member-host={member.hostId ?? ''} data-attention={request ? 'true' : undefined}>
           {member.locations.length === 1 ? <button type="button" className="mote-cooperation__member-info mote-cooperation__open"
-            aria-label={`打开 ${name}`} aria-current={selected ? 'page' : undefined} onClick={() => open(member.locations[0]!)}>
+            aria-label={`打开 ${name}`} aria-description={detail} aria-current={selected ? 'page' : undefined} onClick={() => open(member.locations[0]!)}>
             {info}<span className="mote-cooperation__selected">{selected ? '当前' : <Forward size={14} />}</span>
           </button> : <div className="mote-cooperation__member-info">{info}</div>}
           {member.locations.length !== 1 ? <div className="mote-cooperation__locations">
             {member.locations.map((location, index) => <button type="button" key={JSON.stringify(location)} aria-label={`打开 ${name}${member.locations.length > 1 ? ` · 位置 ${index + 1}` : ''}`}
-              aria-current={reference && sameWorkbenchProjectionSelection(reference, location) ? 'page' : undefined} onClick={() => open(location)}>
-              {member.locations.length > 1 ? `位置 ${index + 1}` : request ? '查看请求' : '打开'}<Forward size={13} /></button>)}
+              aria-current={currentLocation && sameWorkbenchProjectionSelection(currentLocation, location) ? 'page' : undefined} onClick={() => open(location)}>
+              位置 {index + 1}{currentLocation && sameWorkbenchProjectionSelection(currentLocation, location) ? <small>当前</small> : <Forward size={13} />}</button>)}
             {!member.locations.length ? <span>原位置未确认</span> : null}
           </div> : null}
-        </div>
+        </MoteMemberRow>
       })}
       {attentionOnly && !needed ? <p className="mote-cooperation__empty">当前没有待处理项。</p> : null}
-      {!attentionOnly && !members.length && spaceId ? <p className="mote-cooperation__empty">这个 Mote 还没有 Agent，从原讨论开始。</p> : null}
       {search && !shown.length ? <p className="mote-cooperation__empty" role="status">没有匹配的对话。<button type="button" onClick={() => setQuery('')}>清除查找</button></p> : null}
     </div> : null
   const editDialog = editing ? <MoteQuickModeDialog scope={scope} reference={reference} onOpenPath={path => openMoteMaterial(scope, path, { reference })}
@@ -307,32 +337,58 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
     </section>
   }
   if (attentionOnly && !needed && !expanded) return null
-  return <Dialog.Root modal={false} open={expanded && active} onOpenChange={setExpanded}>
+  return <Dialog.Root modal={false} open={expanded && active} onOpenChange={changeExpanded}>
     <section className="mote-cooperation mote-cooperation--navigation" data-mote-cooperation={scope.topic.id}
       data-mote-conversation-switcher={!attentionOnly || undefined} data-mote-attention-entry={attentionOnly || undefined} aria-label={attentionOnly ? popupTitle : 'Mote 对话'}>
-      {!attentionOnly && conversation && conversation.mode !== 'main' ? <button type="button" className="mote-cooperation__home" data-mote-main-entry aria-label="返回主对话" title="返回主对话" onClick={main}>{mainRoleConfirmed ? <Leader size={14} /> : <Back size={14} />}</button> : null}
-      <Dialog.Trigger asChild><button type="button" ref={trigger} className="mote-cooperation__team" aria-label={popupTitle} title={attentionOnly ? popupTitle : conversation ? currentTitle : popupTitle}
-        aria-expanded={expanded} aria-controls={id} data-needs-you={needed > 0 ? 'true' : undefined}>
-        {attentionOnly ? <NeedsInput size={14} /> : conversation?.mode === 'main' && mainRoleConfirmed ? <Leader size={14} /> : <Conversations size={14} />}<span>{attentionOnly ? popupTitle : conversation ? currentTitle : '对话'}</span>{needed ? <small aria-label={`${needed} 项待你处理`}>{needed}</small> : null}{!attentionOnly ? <Down size={12} /> : null}
+      <Dialog.Trigger asChild><button {...triggerTooltip.props} type="button" ref={trigger} className="mote-cooperation__team" aria-label={popupTitle}
+        aria-description={headerDescription || undefined}
+        data-needs-you={needed > 0 ? 'true' : undefined}>
+        {attentionOnly ? <NeedsInput size={14} /> : mainCurrent && mainRoleConfirmed ? <Leader size={14} /> : <Conversations size={14} />}
+        <span className={mainCurrent ? 'mote-cooperation__main-label' : undefined}>{attentionOnly ? popupTitle : currentTitle}</span>
+        {visibleMainTitle ? <span className="mote-cooperation__main-short-title">{visibleMainTitle}</span> : null}
+        {needed ? <small aria-label={`${needed} 项待你处理`}>{attentionOnly ? null : '待处理 '}{needed}</small> : null}
+        {!attentionOnly ? <Down size={12} className="mote-cooperation__chevron" /> : null}
       </button></Dialog.Trigger>
-      <DocumentOverlayPortal component={Dialog.Portal}>
-        <Dialog.Content ref={setPanel} className="mote-cooperation mote-cooperation__popover" style={{ visibility: 'hidden' }} aria-describedby={undefined}
-          onOpenAutoFocus={event => { event.preventDefault(); panel?.focus({ preventScroll: true }) }}>
-          <header className="mote-cooperation__popover-heading"><Dialog.Title>{popupTitle}</Dialog.Title>
-            <Dialog.Close type="button" className="icon-button" aria-label={attentionOnly ? '关闭待处理列表' : '关闭对话切换'}><Close size={14} /></Dialog.Close></header>
+      {triggerTooltip.content}
+      <MoteNavigationPopover anchor={trigger} open={expanded && active} handoffFocus={handoffFocus} className="mote-cooperation__popover"
+        data-mote-switcher-dialog={!attentionOnly || undefined}>
+        <header className="mote-navigation-popover__heading"><Dialog.Title>{popupTitle}</Dialog.Title>
+          <Dialog.Close type="button" className="icon-button" aria-label={attentionOnly ? '关闭待处理列表' : '关闭对话切换'}><Close size={14} /></Dialog.Close></header>
+        <div className="mote-navigation-popover__body">
           {issue || primaryIssue ? <p className="mote-cooperation__issue" role="status">{issue || primaryIssue}</p> : null}
-          {!attentionOnly && conversation ? <button type="button" className="mote-cooperation__main" data-mote-main-entry aria-label="主对话" aria-current={conversation.mode === 'main' ? 'page' : undefined} onClick={main}>
-            <span><strong>{mainRoleConfirmed ? <Leader size={17} /> : <Conversations size={17} />} 主对话</strong><small>{mainDetail}</small></span>{conversation.mode === 'main' ? <small>当前</small> : <Forward size={14} />}
-          </button> : null}
-          {!attentionOnly ? searchBox : null}
+          {!attentionOnly && conversation ? <>
+            <button {...mainTooltip.props} type="button" className="mote-cooperation__main" data-mote-main-entry aria-label="主对话"
+              aria-description={mainDetail ?? undefined} aria-current={mainCurrent ? 'page' : undefined} onClick={main}>
+              {mainRoleConfirmed ? <Leader size={18} /> : <Conversations size={18} />}
+              <span><strong>主对话</strong>{mainDetail && mainDetail !== '主对话' ? <small>{mainDetail}</small> : null}</span>
+              {mainCurrent ? <small>当前</small> : <Forward size={14} />}
+            </button>
+            {mainTooltip.content}
+          </> : null}
+          {scope.issue || !spaceId || workIssue ? <p className="mote-cooperation__issue" role="status">{workIssue ?? (spaceId ? '显示最后确认的成员及其原对话。' : '成员来源尚未确认。')}</p> : null}
+          {!attentionOnly && ordered.length ? searchBox : null}
           {membersPanel}
-          {!attentionOnly ? <footer className="mote-cooperation__popover-actions">
-            {conversation ? <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); conversation.onWorkspace() }}>{conversation.original ? '返回对话' : '原工作区'}<Forward size={13} /></button> : null}
-            <button type="button" className="mote-cooperation__return" onClick={() => { setExpanded(false); setEditing(true) }}><Settings size={14} />Mote 设置</button>
-            {actions}
+          {humanGoals.length ? <div className="mote-cooperation__goals">
+            {!attentionOnly ? <h3 className="mote-cooperation__group-label">待你审阅</h3> : null}
+            {humanGoals.map(goal => <button key={goal.id} type="button" className="mote-cooperation__goal" onClick={() => openGoal(goal.id)}>
+              {attentionOnly ? <span>待你审阅</span> : null}<strong>{goal.title}</strong><Forward size={14} /></button>)}
+          </div> : null}
+          {!attentionOnly ? <footer className="mote-cooperation__popover-actions" data-mote-conversation-actions>
+            {conversation ? <MoteFirstCooperation scope={scope} reference={reference} disclosure language="zh"
+              onPrepared={prepared => {
+                if (conversation.onPrepared(prepared)) {
+                  handoffFocus.current = true
+                  setExpanded(false)
+                }
+              }} /> : null}
+            {workspace ? <button type="button" className="mote-cooperation__return" onClick={() => leave(workspace.open)}>
+              <Workspace size={14} /><span>{workspace.original ? '返回对话' : '原工作区'}</span><Forward size={13} /></button> : null}
+            <button type="button" className="mote-cooperation__return" aria-haspopup="dialog" onClick={() => leave(() => setEditing(true))}>
+              <Settings size={14} /><span>Mote 设置</span>
+            </button>
           </footer> : null}
-        </Dialog.Content>
-      </DocumentOverlayPortal>
+        </div>
+      </MoteNavigationPopover>
       {editDialog}
     </section>
   </Dialog.Root>

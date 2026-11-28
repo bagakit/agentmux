@@ -1,0 +1,27 @@
+.mote-navigation-popover {
+  position: fixed;
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  visibility: hidden;
+  color: var(--text);
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-3), var(--hl-strong);
+  transform-origin: top right;
+}
+.mote-navigation-popover[data-positioned] { visibility: visible; }
+.mote-navigation-popover[data-state="open"][data-positioned] { animation: mote-navigation-popover-enter var(--dur-fast, 120ms) var(--ease-enter, ease-out); }
+.mote-navigation-popover:focus { outline: none; }
+.mote-navigation-popover :is(button, summary):focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.mote-navigation-popover__heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 4px 12px; }
+.mote-navigation-popover__heading h2 { margin: 0; font-size: var(--fs-body); font-weight: 600; overflow-wrap: anywhere; }
+.mote-navigation-popover__heading .icon-button { flex: none; }
+.mote-navigation-popover__body { min-height: 0; overflow-y: auto; padding: 0 8px 8px; overscroll-behavior: contain; }
+@keyframes mote-navigation-popover-enter { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .mote-navigation-popover[data-state="open"][data-positioned] { animation: none; }
+}

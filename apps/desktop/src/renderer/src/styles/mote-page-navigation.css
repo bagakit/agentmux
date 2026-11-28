@@ -21,7 +21,8 @@
 .mote-page-bar__identity > .mote-heartbeat-lamp { flex: 0 1 auto; min-width: 26px; }
 .mote-page-bar__identity .mote-heartbeat-lamp__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mote-page-bar__identity > .sidebar-toggle-chrome { flex: none; width: auto; height: auto; padding: 0; }
-.mote-page-bar__actions { justify-content: flex-end; gap: 2px; }
+.mote-page-bar__actions, .mote-page-bar .mote-main-slot { justify-content: flex-end; gap: 3px; }
+.mote-page-bar .mote-main-slot { flex: 0 1 auto; max-width: 100%; }
 .mote-workface__navigation .mote-page-bar__actions .mote-cooperation { border-bottom: 0; background: transparent; }
 .mote-workface__navigation .mote-cooperation__team {
   padding-inline: 7px;
@@ -31,6 +32,8 @@
 .mote-workface__navigation .mote-cooperation__team:is(:hover, :focus-visible, [aria-expanded="true"], [data-needs-you="true"]) { color: var(--text); background: var(--surface-2); }
 .mote-workface__navigation .mote-main-actions__trigger { min-height: 28px; padding-inline: 7px; }
 .mote-page-bar__actions .mote-cooperation--navigation { min-width: 0; padding: 0; }
+.mote-page-bar__actions .mote-main-actions { flex: none; }
+.mote-page-bar__actions [data-mote-conversation-switcher] .mote-cooperation__team { max-width: 100%; }
 .mote-page-bar__actions .mote-cooperation__team { min-height: 28px; }
 .mote-page-bar__actions :is(.pane-action,.mote-profile-trigger) { flex: none; }
 .mote-page-bar__actions > [data-mote-attention-entry] { flex: none; }
@@ -55,10 +58,16 @@
   .mote-page-bar__pages .surface-mode-switch { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
   .mote-page-bar__pages .surface-mode-switch button { padding-inline: 9px; }
 }
+@container mote-space (max-width: 430px) {
+  .mote-space-frame__header .mote-page-bar__actions { max-width: 43cqi; }
+  .mote-space-frame__header .mote-conversation-identity { min-width: 28px; gap: 5px; }
+  .mote-space-frame__header .mote-page-bar__identity > .mote-heartbeat-lamp { flex: none; }
+}
 @container (max-width: 430px) {
   .mote-page-bar__pages .surface-mode-switch { gap: 1px; }
   .mote-page-bar__pages .surface-mode-switch button { padding-inline: 6px; }
   .mote-page-bar__identity { gap: 4px; }
+  .mote-page-bar__actions .mote-main-actions__manage > span { display: none; }
 }
 .mote-workface__navigation { padding-block: var(--sp-1); }
 @media (pointer: coarse) {

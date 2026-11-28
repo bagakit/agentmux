@@ -42,7 +42,6 @@
 .mote-threads-panel__location > strong { color: var(--text); font-weight: 600; }
 .mote-threads-panel__location > small { color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; }
 .mote-cooperation--threads { border: 0; padding: 0; }
-.mote-cooperation--threads .mote-cooperation__team-body { max-height: none; }
 .mote-space-frame, .mote-workface { position: relative; }
 .mote-main-slot { display: inline-flex; align-items: center; flex: 0 0 auto; margin-inline-start: auto; }
 .mote-main-actions[data-presentation="menu"] { font-size: var(--fs-meta); }
@@ -68,10 +67,26 @@
 [data-shared-range-activity] > .activity-feed-frame { flex: 1; }
 .mote-main-history__body .mote-start-history > footer { display: flex; justify-content: flex-end; margin-block-start: var(--sp-2); border-top: 1px solid var(--line-soft); }
 .mote-main-history__reader-actions { flex-wrap: wrap; }
-/* Shared non-modal popover: the native overlay projection sees its open dialog role and state. */
-.mote-main-actions__menu { position: fixed; z-index: var(--layer-popover); width: 360px; box-sizing: border-box; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text); font-size: var(--fs-meta); }
-.mote-main-actions__title { margin: 0 4px 4px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }
-.mote-main-actions__menu button { margin: 4px; }
+.mote-main-actions__manage { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.mote-main-actions__menu { width: 316px; font-size: var(--fs-meta); }
+.mote-main-actions__primary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 36px;
+  padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: var(--surface-2);
+  color: var(--text); font: inherit; text-align: start; cursor: pointer;
+}
+.mote-main-actions__primary:hover { background: var(--surface-3); }
+.mote-main-actions__primary:disabled { color: var(--text-3); cursor: default; }
+.mote-main-actions__primary svg { flex: none; color: var(--text-3); }
+.mote-main-actions__hint { margin: 6px 8px; color: var(--text-3); line-height: 1.5; text-wrap: balance; }
+.mote-main-actions__menu .mote-main-actions__refresh {
+  display: inline-flex; align-items: center; gap: 6px; background: transparent; box-shadow: none; color: var(--text-2);
+}
+.mote-main-actions__menu .mote-main-actions__refresh:enabled:hover { background: var(--surface-2); color: var(--text); }
+.mote-main-actions__menu details { margin: 6px 8px; overflow-wrap: anywhere; }
+.mote-main-actions__status-actions, .mote-main-actions__other { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.mote-main-actions__other { padding-top: 6px; border-top: 1px solid var(--line-soft); }
+.mote-main-actions__other .mote-new-discussion { flex-basis: 100%; }
+.mote-main-actions__other .mote-new-discussion summary { width: 100%; justify-content: flex-start; }
 .mote-main-actions[data-presentation="setup"] { position: absolute; top: 32px; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; color: var(--text-2); font-size: var(--fs-body); }
 .mote-main-actions[data-presentation="setup"] > div { max-width: 460px; text-align: center; }
 .mote-main-actions[data-presentation="setup"] button { margin: 4px; }

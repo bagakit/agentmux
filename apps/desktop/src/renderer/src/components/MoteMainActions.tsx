@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
-import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { agentPromptSubmissionOutcome, type MoteMainDeferredInput, type MoteMainRolloverDecision } from '@agentmux/core/mote-dialogue'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -11,7 +11,12 @@ import { moteConnectionTarget } from '../lib/mote-connection-default'
 import { createMoteMain, continueMoteMainAction, inspectMoteMainAction, readMoteMainAction,
   moveMoteMainFirstInputToDraft, originalMainCreationRetainsInput, readMoteMainStartPosition, type MoteMainActionReading, type MoteMainActionResult } from '../lib/mote-main-action'
 import { useAppStore } from '../store'
-import { DocumentOverlayPortal } from './WindowOverlayHost'
+import { MoteNavigationPopover } from './MoteNavigationPopover'
+
+const More = semanticIconComponent('action.more')
+const Close = semanticIconComponent('action.close')
+const Forward = semanticIconComponent('navigation.forward')
+const Refresh = semanticIconComponent('action.refresh')
 
 const STAGE: Record<string, string> = { confirmed: '已确认', unconfirmed: '待核对', refused: '未接受', 'not-needed': '无需' }
 
@@ -25,7 +30,7 @@ export type MoteStartActions = { reading: MoteMainActionReading | null; result: 
   inspect(id: string): void; advance(id: string): void; refresh(): void }
 export function MoteMainActions({ scope, active, entryToken, onConfigure, onCreated, onRefresh, onOpenWorkspace, onOpenCreated, presentation, renderStart, onQueryResult, onStartNew, onResult, onPendingCreation, onInspectRecovery, workspaceLabel, menuFooter }: {
   scope: MoteWorkfaceScope; active: boolean; presentation?: 'menu' | 'setup' | undefined; entryToken?: string | undefined
-  onConfigure(invoker?: HTMLElement | null): void; onCreated?(reference: MoteDefaultConversation): void; onOpenCreated?: ((reference: MoteDefaultConversation) => void) | undefined; onRefresh?: (() => void) | undefined; onOpenWorkspace?: (() => void) | undefined
+  onConfigure?: ((invoker?: HTMLElement | null) => void) | undefined; onCreated?(reference: MoteDefaultConversation): void; onOpenCreated?: ((reference: MoteDefaultConversation) => void) | undefined; onRefresh?: (() => void) | undefined; onOpenWorkspace?: (() => void) | undefined
   onStartNew?: (() => void) | undefined; renderStart?: ((state: MoteStartActions) => ReactNode) | undefined
   onQueryResult?: ((result: MoteMainActionResult, query: MoteMainDeferredInput, mayNavigate: () => boolean) => void) | undefined
   onResult?: ((result: MoteMainActionResult, mayNavigate: () => boolean) => void) | undefined
@@ -67,21 +72,18 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
   }, [identity, active, generation, entryToken])
   // The Main menu is the shared non-modal popover: Escape, outside press and focus return belong to it.
   const [menuOpen, setMenuOpen] = useState(false)
-  const [menuTrigger, setMenuTrigger] = useState<HTMLButtonElement | null>(null), [menuPanel, setMenuPanel] = useState<HTMLDivElement | null>(null)
+  const menuTrigger = useRef<HTMLButtonElement | null>(null)
+  const handoffFocus = useRef(false)
   useEffect(() => { if (!active) setMenuOpen(false) }, [active])
-  useLayoutEffect(() => {
-    if (!menuOpen || !menuTrigger || !menuPanel) return
-    let current = true
-    const update = async () => {
-      const result = await computePosition(menuTrigger, menuPanel, { strategy: 'fixed', placement: 'bottom-end',
-        middleware: [offset(4), flip(), shift({ padding: 10 }), size({ padding: 10, apply: ({ availableHeight, availableWidth }) => {
-          if (current) Object.assign(menuPanel.style, { maxHeight: Math.max(0, availableHeight) + 'px', maxWidth: Math.max(0, availableWidth) + 'px' })
-        } })] })
-      if (current) Object.assign(menuPanel.style, { left: result.x + 'px', top: result.y + 'px', visibility: 'visible' })
-    }
-    const release = autoUpdate(menuTrigger, menuPanel, () => { void update() })
-    return () => { current = false; release() }
-  }, [menuOpen, menuTrigger, menuPanel])
+  function changeMenu(open: boolean) {
+    if (open) handoffFocus.current = false
+    setMenuOpen(open)
+  }
+  function leave(action: () => void) {
+    handoffFocus.current = true
+    setMenuOpen(false)
+    action()
+  }
   async function run(operation: () => Promise<MoteMainActionResult>, token = lifetime.current, navigate = false, query?: MoteMainDeferredInput) {
     if (flight.current) return
     flight.current = true; setBusy(true); setIssue(null)
@@ -149,14 +151,19 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
   const queryOutcome = result?.deferredInput?.input?.status === 'not-applied' ? 'not-applied' : agentPromptSubmissionOutcome(result?.deferredInput?.record ?? null)
   const queryPending = Boolean(result?.record?.moteMain?.deferredInput && !['admitted','terminal-confirmed','not-applied'].includes(queryOutcome))
   const menu = Boolean(current) || presentation === 'menu'
-  const leave = (action: () => void) => () => { setMenuOpen(false); action() }
-  const actions = <>
-    <Button type="button" disabled={busy || !onStartNew && (!reading || Boolean(reading.issue))}
-      onClick={() => { if (onStartNew) leave(onStartNew)(); else if (reading) void run(() => createMoteMain(scope, reading), undefined, true) }}>{busy ? '正在核对…' : current ? '开始新一轮对话' : '开始对话'}</Button>
-    <Button type="button" onClick={event => { const invoker = menu ? menuTrigger : event.currentTarget; setMenuOpen(false); onConfigure(invoker) }}>Mote 设置</Button>
-    {(current || workspaceLabel) && onOpenWorkspace ? <Button type="button" onClick={leave(onOpenWorkspace)}>{workspaceLabel ?? '在工作区打开'}</Button> : null}
-    {onInspectRecovery ? <Button type="button" onClick={leave(onInspectRecovery)}>核对恢复进度</Button> : null}
-    <Button type="button" disabled={busy} onClick={() => setGeneration(value => value + 1)}>重新核对</Button>
+  const primaryLabel = busy ? '正在核对…' : current ? '更换主 Agent…' : menu ? '设置主 Agent…' : '开始对话'
+  const primaryAction = () => {
+    if (onStartNew) leave(onStartNew)
+    else if (reading) void run(() => createMoteMain(scope, reading), undefined, true)
+  }
+  const configure = (invoker: HTMLElement) => leave(() => onConfigure?.(menu ? menuTrigger.current : invoker))
+  const mayStart = !busy && (Boolean(onStartNew) || Boolean(reading && !reading.issue))
+  const workspace = (current || workspaceLabel) && onOpenWorkspace
+  const statusActions = <>
+    {onInspectRecovery ? <Button type="button" onClick={() => leave(onInspectRecovery)}>核对恢复进度</Button> : null}
+    <Button type="button" className="mote-main-actions__refresh" disabled={busy} onClick={() => setGeneration(value => value + 1)}>
+      {menu ? <Refresh size={13} /> : null}{menu ? '刷新主 Agent 状态' : '重新核对'}
+    </Button>
   </>
   const status = <>
     {notice ? <p role="status" className="mote-details__issue">{notice}</p> : null}
@@ -167,7 +174,7 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
       <code>{result.operationId}</code>
       {result.reference ? <p>{result.reference.hostId} / {result.reference.sessionId}</p> : null}
       {result.creation === 'confirmed' && result.binding !== 'confirmed' && result.reference && onOpenCreated ? <Button type="button"
-        onClick={() => { setMenuOpen(false); onOpenCreated(result.reference!) }}>打开已创建的 Agent</Button> : null}
+        onClick={() => leave(() => onOpenCreated(result.reference!))}>打开已创建的 Agent</Button> : null}
       <Button type="button" disabled={checking} onClick={() => void inspectOriginal(result.operationId)}>核对原请求</Button>
       {result.record?.moteMain?.deferredInput ? <details><summary>原首条消息</summary><p>{result.record.moteMain.deferredInput.prompt}</p>
         <p>{queryOutcome === 'not-applied' ? '首条消息未投递，原文保留。' : queryPending ? '首条消息尚未确认，不重复发送。' : '首条消息已确认接收。'}</p></details> : null}
@@ -179,15 +186,33 @@ export function MoteMainActions({ scope, active, entryToken, onConfigure, onCrea
       <button type="button" disabled={busy} onClick={() => void run(() => continueMoteMainAction(scope, id))}>继续原请求</button></div>)}</details> : null}
   </>
   return <div className="mote-main-actions" data-presentation={presentation ?? (current ? 'menu' : 'setup')} aria-label="主 Agent 操作" aria-busy={busy}>
-    {menu ? <Dialog.Root modal={false} open={menuOpen && active} onOpenChange={setMenuOpen}>
-      <Dialog.Trigger asChild><button type="button" ref={setMenuTrigger} className="mote-main-actions__trigger">主 Agent</button></Dialog.Trigger>
-      <DocumentOverlayPortal component={Dialog.Portal}>
-        <Dialog.Content ref={setMenuPanel} className="mote-main-actions__menu" style={{ visibility: 'hidden' }} aria-describedby={undefined} aria-busy={busy}>
-          <Dialog.Title className="mote-main-actions__title">主 Agent</Dialog.Title>
-          <div>{actions}</div><p className="mote-details__hint">新的主 Agent 会接手这个 Mote 的主对话，原对话及其运行中的工作都保留。</p>{status}{menuFooter}
-        </Dialog.Content>
-      </DocumentOverlayPortal>
+    {menu ? <Dialog.Root modal={false} open={menuOpen && active} onOpenChange={changeMenu}>
+      <Dialog.Trigger asChild><button type="button" ref={menuTrigger} className="mote-main-actions__trigger mote-main-actions__manage"
+        data-mote-main-agent-trigger aria-label="主 Agent" title="管理主 Agent"><span>主 Agent</span><More size={14} /></button></Dialog.Trigger>
+      <MoteNavigationPopover anchor={menuTrigger} open={menuOpen && active} handoffFocus={handoffFocus}
+        className="mote-main-actions__menu" data-mote-main-agent-dialog aria-busy={busy}>
+        <header className="mote-navigation-popover__heading"><Dialog.Title>主 Agent</Dialog.Title>
+          <Dialog.Close type="button" className="icon-button" aria-label="关闭主 Agent 菜单"><Close size={14} /></Dialog.Close>
+        </header>
+        <div className="mote-navigation-popover__body">
+          <button type="button" className="mote-main-actions__primary" disabled={!mayStart} onClick={primaryAction} data-mote-main-agent-change>
+            <span>{primaryLabel}</span><Forward size={14} />
+          </button>
+          {current ? <p className="mote-main-actions__hint">新消息交给新 Agent，原对话和草稿保留。</p> : null}
+          {status}
+          <div className="mote-main-actions__status-actions">{statusActions}</div>
+          {onConfigure || workspace || menuFooter ? <footer className="mote-main-actions__other">
+            {menuFooter}
+            {workspace ? <Button type="button" onClick={() => leave(workspace)}>{workspaceLabel ?? '在工作区打开'}</Button> : null}
+            {onConfigure ? <Button type="button" onClick={event => configure(event.currentTarget)}>Mote 设置</Button> : null}
+          </footer> : null}
+        </div>
+      </MoteNavigationPopover>
     </Dialog.Root>
-      : <div>{!reading && !issue ? <p role="status">正在读取原主 Agent 设置…</p> : null}{actions}{status}</div>}
+      : <div>{!reading && !issue ? <p role="status">正在读取原主 Agent 设置…</p> : null}
+        <Button type="button" disabled={!mayStart} onClick={primaryAction}>{primaryLabel}</Button>
+        {onConfigure ? <Button type="button" onClick={event => configure(event.currentTarget)}>Mote 设置</Button> : null}
+        {workspace ? <Button type="button" onClick={() => leave(workspace)}>{workspaceLabel ?? '在工作区打开'}</Button> : null}
+        {statusActions}{status}</div>}
   </div>
 }
