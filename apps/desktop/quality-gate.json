@@ -121,7 +121,10 @@
     "recall-rosters": "apps/desktop/test/note-participants.test.tsx",
     "note-editor-continuity": "apps/desktop/test/note-graph-entry.test.tsx",
     "conversation-snapshot-location": "apps/desktop/test/conversation-source-roles.test.tsx",
-    "candidate-declaration-reads": "apps/desktop/scripts/verify-candidate-package-resolve.mjs"
+    "candidate-declaration-reads": "apps/desktop/scripts/verify-candidate-package-resolve.mjs",
+    "completion-lookup": "apps/desktop/test/renderer-session-subscription-performance.test.tsx",
+    "spatial-directory-subscription": "apps/desktop/test/workbench-chrome-cost.test.tsx",
+    "keyboard-load-overlap": "apps/desktop/scripts/verify-terminal-product-response.node-test.mjs"
   },
   "coverage": {
     "performance": [
@@ -176,7 +179,10 @@
       "terminal-copy-scope",
       "borrowed-region-focus",
       "recall-rosters",
-      "candidate-declaration-reads"
+      "candidate-declaration-reads",
+      "completion-lookup",
+      "spatial-directory-subscription",
+      "keyboard-load-overlap"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -268,7 +274,10 @@
       "browser-toolbar-native-recovery",
       "recall-rosters",
       "note-editor-continuity",
-      "conversation-snapshot-location"
+      "conversation-snapshot-location",
+      "completion-lookup",
+      "spatial-directory-subscription",
+      "keyboard-load-overlap"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -283,5 +292,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "853267dbaa06673f0d6e7277fac8272f1434f517c7c9bde296ac91dd9a2d3163"
+  "revision": "689d0f283a4f71ef1b550ad5d13637a8b274e37695943973f949122660a8545f"
 }
