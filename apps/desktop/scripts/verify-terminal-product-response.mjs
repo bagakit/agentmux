@@ -12,6 +12,7 @@ import { stopProbeProcesses } from './probe-process.mjs'
 import { markerBits, markerRecord } from './fixtures/terminal-product-response/marker.mjs'
 import { hiddenQuery, hiddenQueryTrigger, hiddenReply, hiddenReplyLine, hiddenReplyRecord } from './fixtures/terminal-product-response/protocol.mjs'
 import { startChatFixture } from './fixtures/terminal-product-response/chat.mjs'
+import { measureConversationNavigation } from './fixtures/terminal-product-response/chat-navigation.mjs'
 import { seedProviderHistory, contendWithProviderReads } from './fixtures/terminal-product-response/history.mjs'
 import { desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { findVisibleTerminal, findVisibleTerminalRecord, installFrameProbe, installHiddenProtocolProbe, installTerminalProbe, readTerminalView } from './fixtures/terminal-product-response/observers.mjs'
@@ -386,7 +387,7 @@ try {
     await waitFor('real Codex accepted the loopback request', () => chat.observed.requests === 1, 30000)
     const session = await waitFor('the streamed chat original Run', () => renderer.evaluate(
       `window.agentmux.sessions.snapshot().then(snapshot => snapshot.sessions.find(session => session.control?.agentSessionId === ${JSON.stringify(chatOpened.agent.agentSessionId)} && session.processState === 'running'))`))
-    receipt.chat = { sessionId: chatOpened.agent.agentSessionId, tabId: chatOpened.to.tabId, regionId: chatOpened.to.regionId,
+    receipt.chat = { hostId: session.control.hostId, sessionId: chatOpened.agent.agentSessionId, tabId: chatOpened.to.tabId, regionId: chatOpened.to.regionId,
       runId: session.control.run.runId, observed: chat.observed }
   }
   phase = 'open-real-ptys'
@@ -450,11 +451,24 @@ try {
   if (chat) {
     await waitFor('original loopback chat settled', () => chat.observed.completed)
     phase = 'verify-private-chat'
-    await click(`button.workbench-tab[data-workbench-tab-id="${chatOpened.to.tabId}"]`)
-    await waitFor('last exact streamed marker readable through product', () => renderer.evaluate(
-      `document.querySelector('[data-workbench-region-id="${chatOpened.to.regionId}"]')?.innerText.includes('Background conversation record 99.')`))
+    const bringBackTerminal = () => click(`button.workbench-tab[data-workbench-tab-id="${foreground.tabId}"]`)
+    receipt.chat.navigation = {}
+    const { hostId, sessionId, runId } = receipt.chat
+    const readChatRun = async () => {
+      const displayed = await renderer.evaluate(`window.agentmux.sessions.snapshot().then(snapshot => snapshot.sessions.find(row =>
+        row.control?.hostId === ${JSON.stringify(hostId)} && row.control.agentSessionId === ${JSON.stringify(sessionId)}))`)
+      assert.equal(displayed?.control.run.runId, runId, 'The original Session still binds its original Run')
+      return sdk.status(runId)
+    }
+    await withBackgroundOutput(background, sdk, async started => {
+      await measureConversationNavigation({ renderer, click, waitFor,
+        opened: { ...receipt.chat, leaveConversation: bringBackTerminal }, readRun: readChatRun,
+        receipt: receipt.chat.navigation,
+      })
+      receipt.chat.backgroundPtyBytesDuringNavigation = (await sdk.status(background.runId)).latest_output_bytes - started.latest_output_bytes
+      assert.ok(receipt.chat.backgroundPtyBytesDuringNavigation > 0, 'The background PTY must advance during navigation')
+    })
     receipt.chat.lastRecordReadable = true
-    await click(`button.workbench-tab[data-workbench-tab-id="${foreground.tabId}"]`)
     await waitFor('the same foreground Terminal after chat', () => view(foreground.regionId))
     await click(`[data-workbench-region-id="${foreground.regionId}"] .xterm-screen`)
   }
