@@ -23,6 +23,7 @@ import { AgentMuxError } from '../src/errors.js'
 import { durableWriteFile, DurableWriteError } from '../src/durable-write.js'
 import { hostRouteScope } from '../src/host-route.js'
 import type { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
+import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../src/runtime-owner-protocol.js'
 
 const writeControl = vi.hoisted(() => ({ intercept: undefined as undefined | ((actual: typeof import('../src/durable-write.js').durableWriteFile, ...args: Parameters<typeof import('../src/durable-write.js').durableWriteFile>) => Promise<void>) }))
 const readControl = vi.hoisted(() => ({ path: undefined as string | undefined, wait: undefined as (() => Promise<void>) | undefined }))
@@ -66,14 +67,14 @@ afterEach(async () => {
 })
 async function directory() { const root = await mkdtemp(join(tmpdir(), 'amux-mesh-core-')); cleanup.push(() => rm(root, { recursive: true, force: true })); return root }
 const owner = { runtimeId: 'original-core-runtime', ownerInstanceId: 'original-core-instance' }
-async function fixture(options: { endpoint?: NonNullable<ConstructorParameters<typeof AgentMuxControlServer>[0]>['meshEndpoint']; http?: boolean } = {}) {
+async function fixture(options: { endpoint?: NonNullable<ConstructorParameters<typeof AgentMuxControlServer>[0]>['meshEndpoint']; http?: boolean } = {}, ownerIdentity = owner) {
   const root = await directory()
   // Controlled original semantic port only for these protocol tests, not Native evidence.
-  const identity = { ...owner, protocolVersion: 1 as const, processId: process.pid, ctxmux: null, availability: 'connected' as const }
-  const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), meshState: { directory: root, owner },
+  const identity = { ...ownerIdentity, protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: process.pid, ctxmux: null, availability: 'connected' as const }
+  const server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), meshState: { directory: root, owner: ownerIdentity },
     ...(options.http ? { http: { host: '127.0.0.1', port: 0, token: 'original-private-operator-token' } } : {}),
     ...(options.endpoint ? { meshEndpoint: options.endpoint } : {}),
-    hostedRuntime: () => ({ call: async () => ({ owner: identity }), assertFence: (fence: typeof owner) => { if (fence.runtimeId !== owner.runtimeId || fence.ownerInstanceId !== owner.ownerInstanceId) throw new AgentMuxError('The actual original owner fence differs.', 'RUNTIME_OWNER_MISMATCH') } }) as unknown as AgentMuxHostedRuntimeService })
+    hostedRuntime: () => ({ call: async () => ({ owner: identity }), assertFence: (fence: typeof owner) => { if (fence.runtimeId !== ownerIdentity.runtimeId || fence.ownerInstanceId !== ownerIdentity.ownerInstanceId) throw new AgentMuxError('The actual original owner fence differs.', 'RUNTIME_OWNER_MISMATCH') } }) as unknown as AgentMuxHostedRuntimeService })
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   await vi.waitFor(async () => expect((await rpc.call('settings.mesh.inspect', {})).identity).not.toBeNull())
@@ -433,9 +434,16 @@ it('a failed new listener retains the exact previous live listener and applied r
 })
 
 it('device ingress remains device, explicit pins precede original authorization, and removing a pin closes only that reader', async () => {
-  const key = generateKeyPair(), daemon = generateKeyPair(), calls: string[] = []
+  const key = generateKeyPair(), retainedKey = generateKeyPair(), reverseKey = generateKeyPair(), daemon = generateKeyPair(), calls: string[] = []
   const f = await fixture({ endpoint: async () => ({ serverId: 'original-host-endpoint', keyPair: daemon, authorize: async publicKey => { calls.push(publicKey); return { principal: { kind: 'device', id: 'original-host:original-device' } } } }) })
-  const saved = await f.save(f.config({ role: 'gateway', listen: { host: '127.0.0.1', port: 0 }, endpointAccess: { allowedClientKeys: [exportPublicKey(key.publicKey)] } }), 'enable-original-endpoint')
+  const reverse = await fixture({ endpoint: async () => ({ serverId: 'reverse-host-endpoint', keyPair: generateKeyPair(),
+    authorize: async () => ({ principal: { kind: 'device', id: 'reverse-host:original-device' } }) }) },
+  { runtimeId: 'reverse-core-runtime', ownerInstanceId: 'reverse-core-instance' })
+  const configuration = f.config({ role: 'gateway', listen: { host: '127.0.0.1', port: 0 },
+    endpointAccess: { allowedClientKeys: [exportPublicKey(key.publicKey), exportPublicKey(retainedKey.publicKey)] } })
+  const saved = await f.save(configuration, 'enable-original-endpoint')
+  await reverse.save(reverse.config({ role: 'gateway', listen: { host: '127.0.0.1', port: 0 },
+    endpointAccess: { allowedClientKeys: [exportPublicKey(reverseKey.publicKey)] } }), 'enable-reverse-endpoint')
   await vi.waitFor(async () => expect((await f.rpc.call('mesh.inspect', {})).endpoint.state).toBe('available'))
   const network = await f.rpc.call('mesh.inspect', {}); if (network.endpoint.state !== 'available') throw Error('Original endpoint missing')
   const remote = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: network.endpoint.offer }, relayKeyPair: key }); cleanup.push(() => remote.dispose())
@@ -444,9 +452,24 @@ it('device ingress remains device, explicit pins precede original authorization,
   expect(calls).toEqual([exportPublicKey(key.publicKey)])
   const stranger = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: network.endpoint.offer }, relayKeyPair: generateKeyPair() }); cleanup.push(() => stranger.dispose())
   await expect(stranger.call('system.endpoint', {})).rejects.toBeDefined(); expect(calls).toHaveLength(1)
-  await f.save(f.config({ role: 'gateway', listen: { host: '127.0.0.1', port: 0 }, endpointAccess: { allowedClientKeys: [] } }), 'remove-original-pin')
-  await vi.waitFor(async () => expect((await f.rpc.call('mesh.inspect', {})).activeRevision).not.toBe(saved.settings.revision))
+  const retained = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: network.endpoint.offer }, relayKeyPair: retainedKey })
+  cleanup.push(() => retained.dispose())
+  const reverseEndpoint = await vi.waitFor(async () => {
+    const { endpoint } = await reverse.rpc.call('mesh.inspect', {})
+    if (endpoint.state !== 'available') throw Error('Reverse endpoint not available yet')
+    return endpoint.offer
+  })
+  const reverseReader = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: reverseEndpoint }, relayKeyPair: reverseKey })
+  cleanup.push(() => reverseReader.dispose())
+  const reversePublication = await reverseReader.call('system.endpoint', {})
+  expect(reversePublication.publication?.state).toBe('available')
+  expect((await retained.call('system.endpoint', {})).publication?.state).toBe('available')
+  const revocation = await f.save({ ...configuration, endpointAccess: { allowedClientKeys: [exportPublicKey(retainedKey.publicKey)] } }, 'remove-original-pin')
+  expect(revocation.diskDurability).toBe('confirmed')
+  await vi.waitFor(async () => expect((await f.rpc.call('mesh.inspect', {})).activeRevision).toBe(revocation.settings.revision))
   await expect(remote.call('system.endpoint', {})).rejects.toBeDefined()
+  expect((await retained.call('system.endpoint', {})).publication?.state).toBe('available')
+  expect(await reverseReader.call('system.endpoint', {})).toEqual(reversePublication)
   expect((await f.rpc.call('system.endpoint', {})).publication!.state).toBe('available')
 })
 

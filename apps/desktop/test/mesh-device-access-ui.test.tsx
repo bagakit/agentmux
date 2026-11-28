@@ -196,3 +196,86 @@ it('requires a fresh verified candidate after the Core refuses a stale approval'
   await click('Read devices again')
   expect(candidateRow(candidate.peerId).textContent).toContain('Review access for Studio')
 })
+
+it('revokes only the confirmed inbound key for one of two identically named devices', async () => {
+  const otherKeys = [candidate.clientPublicKey, 'independent-device-key']
+  let state = { ...saved, domain: networkId, configuration: { ...saved.configuration, endpointAccess: { allowedClientKeys: [...otherKeys, sameName.clientPublicKey] } } }
+  let current = observation()
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.networks') return { owner, originalDomain: 'other-mesh', networks: [] } as never
+    if (method === 'mesh.inspect') return ('deviceAccess' in params && params.deviceAccess ? observation({ candidates: true }) : current) as never
+    if (method === 'settings.mesh.configure') {
+      const command = params as Configure
+      state = { ...state, configuration: command.configuration, revision: 'r3' }
+      current = observation({ revision: 'r3', activeRevision: 'r2', observedAt: 2 })
+      return { settings: state, diskDurability: 'confirmed' } as never
+    }
+    return state as never
+  })
+  await dom.render(<Editor active operatorRequest={{ section: 'network-node', field: meshDomainSettingsField(networkId) }} />)
+  await openDeviceSection()
+  await click('Revoke access for Studio', candidateRow(sameName.peerId))
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+  expect(dialog.textContent).toContain('Studio → This device')
+  expect(dialog.textContent).toContain(sameName.keyFingerprint)
+  expect(dialog.textContent).not.toContain(candidate.keyFingerprint)
+  expect(dialog.textContent).toContain('Any access this Core has to that device remains in effect.')
+  expect(call.mock.calls.some(entry => entry[0] === 'settings.mesh.configure')).toBe(false)
+  // Another grant was written after the row was verified and before confirmation.
+  state = { ...state, revision: 'r2', configuration: { ...state.configuration, endpointAccess: { allowedClientKeys: [...otherKeys, sameName.clientPublicKey, 'later-key'] } } }
+  const latest = state
+  await click('Revoke access', dialog)
+  expect(call.mock.calls.filter(entry => entry[0] === 'settings.mesh.configure')).toEqual([
+    ['settings.mesh.configure', { domain: networkId, expectedRevision: latest.revision, operationId: expect.any(String),
+      configuration: { ...latest.configuration, endpointAccess: { allowedClientKeys: [...otherKeys, 'later-key'] } } }, expect.objectContaining({ expectedOwner: owner })]
+  ])
+  expect(candidateRow(sameName.peerId).textContent).toContain('Revocation saved · applying')
+  expect(candidateRow(candidate.peerId).textContent).toContain('Allowed')
+  current = observation({ revision: 'r3', observedAt: 3 })
+  await dom.click('.mesh-network-heading button')
+  expect(candidateRow(sameName.peerId).textContent).toContain('Access revoked')
+  expect(candidateRow(candidate.peerId).textContent).toContain('Allowed · active')
+})
+
+it('checks the original revocation after losing its reply and keeps the manual edit without restoring the revoked key', async () => {
+  const savedWithDevice = { ...saved, configuration: { ...saved.configuration,
+    endpointAccess: { allowedClientKeys: ['already-approved-key', candidate.clientPublicKey] } } }
+  let settings = savedWithDevice
+  let pending: Configure | undefined
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'mesh.inspect') return observation({ candidates: 'deviceAccess' in params && params.deviceAccess === true }) as never
+    if (method === 'settings.mesh.configure') {
+      const command = params as Configure
+      if (!pending) { pending = command; throw new Error('Original revocation reply was lost') }
+      return { settings: { ...settings, revision: 'r3', configuration: command.configuration }, diskDurability: 'confirmed' } as never
+    }
+    return settings as never
+  })
+  await dom.render(<Editor active />)
+  const input = dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Mesh device public keys"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, ['already-approved-key', candidate.clientPublicKey, 'manual-draft-key'].join('\n'))
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await openDeviceSection()
+  await click('Revoke access for Studio', candidateRow(candidate.peerId))
+  await click('Revoke access', document.querySelector<HTMLElement>('[role="dialog"]')!)
+  expect(draft()?.pending).toMatchObject({ operationId: pending!.operationId, phase: 'unknown', deviceRevocationKey: candidate.clientPublicKey })
+  expect(candidateRow(candidate.peerId).textContent).toContain('Checking revocation…')
+  settings = { ...settings, revision: 'r2', configuration: pending!.configuration,
+    operation: { operationId: 'another-operation', expectedRevision: 'r1', revision: 'r2', status: 'confirmed', updatedAt: 2 } }
+  await click('Inspect original save')
+  expect(draft()?.pending?.operationId).toBe(pending!.operationId)
+  expect(candidateRow(candidate.peerId).textContent).toContain('Checking revocation…')
+  settings = { ...settings, operation: { ...settings.operation!, operationId: pending!.operationId } }
+  await click('Inspect original save')
+  expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.configure')).toHaveLength(1)
+  expect(call.mock.calls.filter(([, params]) => 'operationId' in params).at(-1)?.[1]).toEqual({ operationId: pending!.operationId })
+  expect(draft()?.pending).toBeUndefined()
+  expect(draft()?.form.clientKeys).toBe(['already-approved-key', 'manual-draft-key'].join('\n'))
+  await click('Keep my draft')
+  await click('Save Mesh settings')
+  expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.configure').at(-1)?.[1]).toMatchObject({
+    expectedRevision: 'r2', configuration: { endpointAccess: { allowedClientKeys: ['already-approved-key', 'manual-draft-key'] } }
+  })
+})

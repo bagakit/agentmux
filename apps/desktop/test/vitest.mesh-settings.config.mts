@@ -10,7 +10,11 @@ process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 process.env.AGENTMUX_FOCUS_IDENTITY_SLICE = 'mote-avatar'
 const edits: Record<string, [string, string, string]> = {
   'device-approval-drops-evidence': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'configuration, ...(deviceApproval ? { deviceApproval } : {}) },', 'configuration },'],
-  'device-approval-needs-endpoint': ['renderer/src/components/settings/MeshDeviceApprovals.tsx', '{!isAllowed ? <Button', "{!isAllowed && endpoint === 'available' ? <Button"],
+  'device-approval-needs-endpoint': ['renderer/src/components/settings/MeshIncomingDeviceAccess.tsx', '{!isAllowed ? <Button', "{!isAllowed && endpoint === 'available' ? <Button"],
+  'device-revocation-all-keys': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'allowedClientKeys.filter(key => key !== clientPublicKey)', '[]'],
+  'device-revocation-readds-key': ['renderer/src/lib/mesh-settings-draft.ts', 'removeMeshDeviceKeyFromDraft(edit.form, pending.deviceRevocationKey)', 'edit.form'],
+  'device-revocation-premature': ['renderer/src/components/settings/MeshIncomingDeviceAccess.tsx', "return adopted ? 'Access revoked'", "return true ? 'Access revoked'"],
+  'device-revocation-wrong-receipt': ['renderer/src/components/settings/MeshNetworkSettings.tsx', "result.operation?.operationId === operationId && result.operation.status === 'confirmed'", "result.operation?.status === 'confirmed'"],
   'join-rereads-observed-topology': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'if (active && signedRevisionToRead) void inspect(undefined, { settingsOnly: true })', 'if (active && signedRevisionToRead) void inspect()'],
   'join-ignores-signed-group': ['renderer/src/components/settings/MeshGroupControls.tsx', 'if (settings && joinView && canInspect && (signed || !sameOwner || issue || suppliedInvitation !== undefined))', 'if (settings && joinView && false)'],
   'foreign-observation': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'const snapshot = networkSnapshot && (!settings || networkSnapshot.owner.runtimeId === settings.owner.runtimeId && networkSnapshot.owner.ownerInstanceId === settings.owner.ownerInstanceId) ? networkSnapshot : undefined', 'const snapshot = networkSnapshot'],
@@ -20,7 +24,7 @@ const edits: Record<string, [string, string, string]> = {
   'lost-independent-read': ['renderer/src/components/settings/MeshNetworkSettings.tsx', '    // Network observation and editable settings are independent capabilities.\n    if (!settingsOnly) void inspectNetwork(controller.signal)', ''],
   'invented-empty-network': ['renderer/src/components/settings/MeshNetworkSettings.tsx', '{hasTopology ? <MeshNetworkMap', '{true ? <MeshNetworkMap'],
   'lost-fence': ['main/mesh-network-ipc.ts', '...(original ? { runtimeFence: original } : {})', ''],
-  'lost-draft': ['renderer/src/components/settings/MeshNetworkSettings.tsx', 'form: later ? edit.form : form', 'form'],
+  'lost-draft': ['renderer/src/lib/mesh-settings-draft.ts', 'form: later ? edit.form : form', 'form'],
   'join-skips-save': ['renderer/src/components/settings/MeshGatewayJoin.tsx', 'change(code); onConnect(submit, trimmed)', 'change(code)'],
   'join-false-connected': ['renderer/src/components/settings/MeshGatewayJoin.tsx', "peer.peerId === gateway?.peerId && peer.state === 'connected'", "peer.state === 'connected'"],
   'join-check-refreshes-settings': ['renderer/src/components/settings/MeshGatewayJoin.tsx', 'onClick={() => void checkConnection()}', 'onClick={onCheck}'],
@@ -51,6 +55,10 @@ if (mutant && !edits[mutant]) throw Error('Unknown Mesh UI mutant')
 const targetedIncludes: Record<string, string[]> = {
   'device-approval-drops-evidence': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
   'device-approval-needs-endpoint': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
+  'device-revocation-all-keys': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
+  'device-revocation-readds-key': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
+  'device-revocation-premature': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
+  'device-revocation-wrong-receipt': ['apps/desktop/test/mesh-device-access-ui.test.tsx'],
   'join-rereads-observed-topology': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-ignores-signed-group': ['apps/desktop/test/mesh-settings.test.tsx'],
   'join-skips-save': ['apps/desktop/test/mesh-settings.test.tsx'],
