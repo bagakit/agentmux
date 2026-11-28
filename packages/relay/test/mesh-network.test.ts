@@ -15,6 +15,7 @@ import { createRelayGateway, createRelayMeshIdentity, hashPublisherToken, parseR
 import { startRelayTransport, type RelayLogger } from '../src/server-transport.js';
 import { buildRelayWebSocketUrl } from '../src/daemon-endpoints.js';
 import { meshCanonical, signMesh, verifyMeshDeviceAccess, type RelayMeshIdentity, type RelayMeshRecord } from '../src/mesh-protocol.js';
+import * as meshProtocol from '../src/mesh-protocol.js';
 const cleanup: Array<() => void | Promise<void>> = [];
 const facts: unknown[] = [], privateRoots: string[] = [], assemblyPids: number[] = [];
 afterEach(async ({ task }) => {
@@ -188,7 +189,7 @@ it('forwards signed device access across three edges, replays to a late member, 
     return { ...gateway, port: address.port, peerId: peer.peerId };
   }
   const gate1 = await start(g1), origin = await start(a, gate1), gate2 = await start(g2, gate1);
-  const candidates = (reader: typeof gate2) => parseRelayMeshObservation(reader.inspectMesh()).deviceAccessCandidates ?? [];
+  const candidates = (reader: typeof gate2) => parseRelayMeshObservation(reader.inspectMesh({ deviceAccess: true })).deviceAccessCandidates ?? [];
   await vi.waitFor(() => expect(gate2.inspectMesh().records.some(record => record.originPeerId === a.peerId)).toBe(true));
   expect(gate2.resolvePublisher('alpha')).toBeNull();
   expect(candidates(gate2)).toEqual([]);
@@ -202,6 +203,16 @@ it('forwards signed device access across three edges, replays to a late member, 
     expect(reader.resolvePublisher('alpha')?.path).toEqual([b.peerId, g2.peerId, g1.peerId, a.peerId]);
     expect(old.resolvePublisher('alpha')?.hops).toBe(3);
   }, { timeout: 5000 });
+  const fingerprints = vi.spyOn(meshProtocol, 'deviceAccessKeyFingerprint');
+  try {
+    const topology = reader.inspectMesh();
+    expect(topology).not.toHaveProperty('deviceAccessCandidates');
+    expect(fingerprints).not.toHaveBeenCalled();
+    const { deviceAccessCandidates, ...rest } = reader.inspectMesh({ deviceAccess: true });
+    expect(deviceAccessCandidates).toEqual([expected]);
+    expect(fingerprints).toHaveBeenCalledTimes(1);
+    expect(rest).toEqual(topology);
+  } finally { fingerprints.mockRestore(); }
   const delayed = captured.find(item => item.socket.url === 'ws://127.0.0.1:' + gate1.port + '/mesh');
   expect(delayed).toBeDefined();
   const { signature, ...signed } = JSON.parse(delayed!.data).record;

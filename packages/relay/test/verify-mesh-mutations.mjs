@@ -9,6 +9,7 @@ const runDirectory=resolve(directory,randomUUID());await mkdir(runDirectory)
 await writeFile(resolve(directory,'receipt.json'),JSON.stringify({passed:false,status:'running',runDirectory})+'\n')
 const cases=[
   ['no-device-access-forward','forwards signed device access'],
+  ['eager-device-access-inspect','forwards signed device access'],
   ['origin-signature','rejects a forged origin'],['reciprocal-edge','rejects a forged origin'],['stale-revision','rejects a forged origin'],
   ['circuit-origin','rejects replayed peer'],['peer-proof','rejects replayed peer'],
   ['lost-dial-evidence','reports the actual outbound upgrade refusal'],
