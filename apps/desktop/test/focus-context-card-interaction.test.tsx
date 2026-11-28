@@ -74,6 +74,7 @@ beforeEach(async () => {
   privateSpatialRoot = await mkdtemp(join(tmpdir(), 'focus-card-labels-'))
   const owner = new AgentMuxSpatialStateStore(join(privateSpatialRoot, 'spatial.json'))
   await owner.commit({ expectedRevision: 0, graph: { spaces: [], zones: [], bindings: [], layouts: {}, tabs: [], regions: [], tabLayouts: {}, resources: {} } })
+  vi.spyOn(api.spatial, 'nameHistory').mockImplementation(input => owner.queryNameChanges(input))
   vi.spyOn(api.spatial, 'read').mockImplementation(() => owner.readForLayout())
   vi.spyOn(api.spatial, 'commit').mockImplementation(input => owner.commit(input))
   vi.spyOn(api.spatial, 'renameLabel').mockImplementation(input => owner.mutateDisplayLabel(input, {
@@ -155,7 +156,7 @@ it('keeps exact card navigation after dismissing its action menu', async () => {
   await advance(1)
   expect(document.querySelector('.focus-context-menu')).toBeNull()
   await act(async () => card(second).click())
-  expect(select).toHaveBeenCalledExactlyOnceWith(second); expect(document.activeElement).toBe(destination)
+  expect(select).toHaveBeenCalledExactlyOnceWith(second, { start: expect.any(Number), eventTimestamp: null }); expect(document.activeElement).toBe(destination)
 })
 it('keeps a newly opened keyboard menu when an older menu finishes restoring focus', async () => {
   vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
@@ -204,10 +205,20 @@ it('renames only the exact Agent, cancels safely, and clearing restores the exis
   await act(async () => { await vi.waitFor(() => expect(useAppStore.getState().agentNames[second]).toBe('Current renamed Agent')) })
   expect(useAppStore.getState().agentNames[second]).toBe('Current renamed Agent'); expect(useAppStore.getState().agentNames[first]).toBe(before.agentNames[first])
   expect(document.activeElement).toBe(card()); expect(select).not.toHaveBeenCalled()
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.all(vi.mocked(api.spatial.nameHistory).mock.results.map(result => result.value)) })
+    expect(card().querySelector('.focus-context__former')?.textContent).toBe('Same visible Agent')
+  })
+  expect(card(first).querySelector('.focus-context__former')).toBeNull()
   await menu(); await choose('Rename Agent'); const clear = await value('   ')
+  expect(container.querySelector('.focus-context--renaming .focus-context__former')).toBeNull()
   await act(async () => clear.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
   await act(async () => { await vi.waitFor(() => expect(useAppStore.getState().agentNames[second]).toBeUndefined()) })
   expect(useAppStore.getState().agentNames[second]).toBeUndefined(); expect(card().querySelector('strong')!.textContent).toBe('Derived task for ' + second)
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.all(vi.mocked(api.spatial.nameHistory).mock.results.map(result => result.value)) })
+    expect(card().querySelector('.focus-context__former')?.textContent).toBe('Current renamed Agent')
+  })
   expect(useAppStore.getState().agentFocus).toBe(before.agentFocus); expect(useAppStore.getState().sessions).toBe(before.sessions)
 })
 it('preserves IME editing and the unsent name when focus moves to a later input', async () => {
@@ -218,4 +229,76 @@ it('preserves IME editing and the unsent name when focus moves to a later input'
   expect(input.value).toBe('中文名称'); expect(container.querySelector('.focus-context__rename')).toBe(input)
   expect(useAppStore.getState().agentNames[second]).toBe('Same visible Agent'); expect(api.spatial.renameLabel).not.toHaveBeenCalled()
   expect(document.activeElement).toBe(destination)
+})
+
+const subject = { kind: 'agent-session', id: second }, labelKey = JSON.stringify([subject.kind, second])
+function edit(revision: number, before: string, actual: string, status: 'applied' | 'failed' = 'applied') {
+  const id = 'op-' + revision
+  return { id, operationId: id, target: subject, ownerRevision: revision, before, requested: actual, actual, status,
+    context: { actor: { kind: 'agent' as const, id: second, verified: true }, source: 'test', entryPoint: 'name', transport: null, location: {} },
+    startedAt: revision, settledAt: revision, reason: null }
+}
+async function observeName(nameRevision: number, value: string) {
+  await act(async () => useAppStore.setState(state => ({
+    agentNames: { ...state.agentNames, [second]: value },
+    nameLabels: { ...state.nameLabels, [labelKey]: { target: subject, value, operationId: 'op-' + nameRevision, source: 'derived', nameRevision } }
+  })))
+}
+it('shares exact former names with the keyboard reader through pagination, reversions and duplicate cards', async () => {
+  const history = vi.mocked(api.spatial.nameHistory)
+  expect(history).not.toHaveBeenCalled()
+  history.mockResolvedValueOnce({ records: [edit(2, 'A', 'B'), edit(3, 'B', 'A'), edit(4, 'A', 'C'),
+    edit(5, 'Do not display', 'Never applied', 'failed')], nextCursor: 'op-5' })
+    .mockResolvedValueOnce({ records: [{ ...edit(6, 'Other Agent', 'B'), target: { ...subject, id: first } },
+      edit(7, 'C', 'B'), edit(8, 'B', 'A'), edit(9, 'Future', 'D')], nextCursor: null })
+  await observeName(8, 'A')
+  const hint = () => card().querySelector('.focus-context__former')
+  expect(hint()?.textContent).toBe('B')
+  expect(card().querySelector('strong')?.textContent).toBe('A')
+  expect(card().querySelector('.focus-context__recap')?.textContent).toContain(response)
+  expect(history.mock.calls.map(([query]) => [query?.target, query?.afterId])).toEqual([[subject, undefined], [subject, 'op-5']])
+  await act(async () => card().focus())
+  const details = preview()!.querySelector<HTMLDetailsElement>('details.agent-former-names')!
+  expect(details.querySelector('summary')!.textContent).toContain('B+1')
+  await act(async () => details.querySelector('summary')!.click())
+  expect(details.open).toBe(true)
+  expect([...details.querySelectorAll('bdi')].map(node => node.textContent)).toEqual(['B', 'C'])
+  await act(async () => useAppStore.setState(state => ({ nameLabels: structuredClone(state.nameLabels) })))
+  expect(history).toHaveBeenCalledTimes(2)
+  expect(select).not.toHaveBeenCalled()
+})
+it('drops late former names on a new revision and retries a failed read from the same card preview', async () => {
+  let release!: (result: Awaited<ReturnType<typeof api.spatial.nameHistory>>) => void
+  const history = vi.mocked(api.spatial.nameHistory)
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    .mockRejectedValueOnce(new Error('history unavailable'))
+    .mockResolvedValueOnce({ records: [edit(3, 'Earlier', 'Now')], nextCursor: null })
+  await observeName(2, 'Earlier')
+  await observeName(3, 'Now')
+  expect(card().querySelector('.focus-context__former')).toBeNull()
+  expect(card().querySelector('strong')?.textContent).toBe('Now')
+  await pointer(card(), 'pointerover'); await advance(180)
+  const retry = preview()!.querySelector<HTMLButtonElement>('.agent-former-names button')!
+  expect(retry.textContent).toBe('Retry')
+  await act(async () => retry.click())
+  expect(card().querySelector('.focus-context__former')?.textContent).toBe('Earlier')
+  expect(preview()?.querySelector('.agent-former-names bdi')?.textContent).toBe('Earlier')
+  await act(async () => release({ records: [edit(2, 'Stale', 'Earlier')], nextCursor: null }))
+  expect(card().querySelector('.focus-context__former')?.textContent).toBe('Earlier')
+  expect(history).toHaveBeenCalledTimes(3)
+})
+
+it('reads former names once for two visible occurrences and never lends local history to the same SID on another source', async () => {
+  const history = vi.mocked(api.spatial.nameHistory).mockResolvedValue({ records: [edit(2, 'Local only', 'Agent')], nextCursor: null })
+  await act(async () => root.render(null))
+  await observeName(2, 'Agent')
+  const context = createFocusProjectionSelector()(useAppStore.getState()).contexts.find(item => item.id === second)!
+  const foreign = { ...context, access: { identity: { runtimeId: 'other', agentSessionId: second }, locations: [], select, open: select, refresh: select } }
+  const props = { context, selected: false, onSelect: select }
+  await act(async () => root.render(<><FocusContextRow {...props} context={foreign} /><FocusContextRow {...props} visible={false} /></>))
+  expect(container.querySelectorAll('.focus-context__former')).toHaveLength(0)
+  expect(history).not.toHaveBeenCalled()
+  await act(async () => root.render(<><FocusContextRow {...props} context={foreign} /><FocusContextRow {...props} /><FocusContextRow {...props} /></>))
+  expect(container.querySelectorAll('.focus-context__former')).toHaveLength(2)
+  expect(history).toHaveBeenCalledTimes(1)
 })

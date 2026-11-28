@@ -171,7 +171,8 @@
     "review-resource": "apps/desktop/test/git-project-identity-ipc.test.ts",
     "review-cli": "apps/desktop/test/git-public-control.test.ts",
     "survey-agent-input": "apps/desktop/test/mote-discussion-threads.test.tsx",
-    "mote-thread-recovery": "apps/desktop/test/mote-human-input-contract.test.tsx"
+    "mote-thread-recovery": "apps/desktop/test/mote-human-input-contract.test.tsx",
+    "focus-former-names": "apps/desktop/test/focus-context-card-interaction.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -252,7 +253,8 @@
       "channel-bot-selection",
       "review-submission",
       "history-passage",
-      "draft-image-identity"
+      "draft-image-identity",
+      "focus-former-names"
     ],
     "fluency": [
       "takeover-first-run-exit-flow",
@@ -379,7 +381,8 @@
       "provider-name-filter",
       "draft-image-identity",
       "review-submission",
-      "channel-bot-selection"
+      "channel-bot-selection",
+      "focus-former-names"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -391,8 +394,9 @@
       "terminal-history-batches",
       "original-source-reopen",
       "window-ipc-lifetime",
-      "file-thumbnail-lifetime"
+      "file-thumbnail-lifetime",
+      "focus-former-names"
     ]
   },
-  "revision": "1c8c0c8875016e7f7fba713ede9e2bff47151b41f3312c3eb0648b0a5e6e485c"
+  "revision": "9b4db7c96bd82e19703e8de4e64f9e6eb5c522f37eeaecdf68d0ca64ab17e202"
 }
