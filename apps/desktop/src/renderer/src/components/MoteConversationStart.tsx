@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { dequal } from 'dequal'
 import { ComposerSource } from '@agentmux/client-ui/components/ComposerHost'
 import { MoteConversationStart as StartScene, MoteConversationHistory, moteConversationHistoryRows, type MoteConversationHistorySource as Source } from '@agentmux/client-ui/components/MoteConversationStart'
 import { MoteFirstMessage, moteFirstMessageStage } from '@agentmux/client-ui/components/MoteFirstMessage'
@@ -100,7 +101,7 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
   async function confirmAutomatic(result: MoteMainActionResult, mayNavigate: () => boolean) {
     if (!automatic || automaticSettling.current === automatic.query.operationId || !result.reference) return
     const canonical = result.record?.moteMain?.deferredInput
-    if (result.record?.requestId !== automatic.decision.creationOperationId || JSON.stringify(result.record.moteMain?.rollover) !== JSON.stringify(automatic.decision) ||
+    if (result.record?.requestId !== automatic.decision.creationOperationId || !dequal(result.record.moteMain?.rollover, automatic.decision) ||
       canonical?.operationId !== automatic.query.operationId || canonical.prompt !== automatic.query.prompt || JSON.stringify(canonical.focusTask) !== JSON.stringify(automatic.query.focusTask)) return
     automaticSettling.current = automatic.query.operationId
     try {
@@ -110,7 +111,7 @@ export function MoteConversationStart({ scope, active, mode, onConfigure, onOpen
       const input = observed.record?.moteMain?.deferredInput
       const accepted = agentPromptSubmissionOutcome(observed.deferredInput?.record ?? null)
       const entry = useAppStore.getState().agentSteerQueues[automatic.sessionId]?.find(item => item.operationId === automatic.query.operationId)
-      if (observed.record?.requestId === automatic.decision.creationOperationId && JSON.stringify(observed.record.moteMain?.rollover) === JSON.stringify(automatic.decision) &&
+      if (observed.record?.requestId === automatic.decision.creationOperationId && dequal(observed.record.moteMain?.rollover, automatic.decision) &&
         input?.operationId === automatic.query.operationId && input.prompt === automatic.query.prompt && JSON.stringify(input.focusTask) === JSON.stringify(automatic.query.focusTask) && ['admitted', 'terminal-confirmed'].includes(accepted) &&
         entry?.mainRollover?.creationOperationId === automatic.decision.creationOperationId && entry.text === automatic.query.prompt && JSON.stringify(entry.focusTask) === JSON.stringify(automatic.query.focusTask))
         await useAppStore.getState().archiveAgentSteer(automatic.sessionId, entry.operationId, entry.text, true)
