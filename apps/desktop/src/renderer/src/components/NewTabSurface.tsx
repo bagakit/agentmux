@@ -2,8 +2,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { SurfaceState } from './SurfaceState'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
-import { moteDefaultExecutor } from '../lib/mote-quick-preferences'
-import { scratchTopicsForWorkspace, scratchTopicKind } from '../lib/scratch-topic-snapshots'
+import { useLauncherMotePreferences } from '../lib/workbench-session-subscriptions'
 import { MoteWorkfaceContext } from '../lib/mote-workface'
 import { AgentAvatar } from './AgentAvatar'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
@@ -152,14 +151,7 @@ export function NewTabSurface({
     return () => document.removeEventListener('visibilitychange', changed)
   }, [visible, presentationActive])
   const mote = useContext(MoteWorkfaceContext)
-  const moteId = useAppStore(state => {
-    const tab = tabId ? state.tabs[tabId] : undefined
-    const topicId = tabId ? tab?.topicId : mote?.topic.id
-    const resourceId = tabId ? tab?.workspaceId : mote?.workspace.id
-    const workspace = state.config?.workspaces.find(item => item.id === resourceId)
-    return topicId && scratchTopicKind(topicId, scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)) === 'mote' ? topicId : undefined
-  })
-  const moteExecutor = useAppStore(state => moteDefaultExecutor(state, tabId ? state.tabs[tabId]?.workspaceId ?? '' : mote?.workspace.id ?? '', moteId))
+  const { moteId, moteExecutor } = useLauncherMotePreferences(tabId, mote?.workspace.id, mote?.topic.id)
   const [executorId, setExecutorId] = useState(() => {
     const surface = tabId && regionId ? useAppStore.getState().tabs[tabId]?.regions[regionId] : undefined
     return (surface?.kind === 'launcher' ? surface.executorId : undefined) ?? moteExecutor ?? ''

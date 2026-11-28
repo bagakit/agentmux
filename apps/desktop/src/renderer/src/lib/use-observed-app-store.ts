@@ -38,7 +38,7 @@ const sessionFactsByKind = {
   workbenchTab: ['agentNames', 'pendingAgentLaunches', 'timelines', 'viewModes'],
   agentOperation: []
 } as const satisfies Record<ConsumerKind, readonly (typeof sessionFacts[number])[]>
-type ConsumerFacts<K extends ConsumerKind> = Pick<State, typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' | (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | typeof navigationFacts[number] : K extends 'workbenchTab' ? 'sessionNameMetadata' : never)>
+type ConsumerFacts<K extends ConsumerKind> = Pick<State, typeof sharedFacts[K][number] | typeof sessionFactsByKind[K][number] | 'sessions' | 'recoveryCandidates' | (K extends 'sessionPane' ? 'tabs' | 'sessionNameMetadata' | typeof navigationFacts[number] : K extends 'workbenchTab' ? 'tabs' | 'sessionNameMetadata' : never)>
 export type RetainedConsumerScope = {
   readonly sessionIds: readonly string[]
   readonly navigation: boolean

@@ -10,6 +10,8 @@ import { workbenchAgentFactsFor } from './workbench-tab-presentation'
 import { regionSurfaceLabel } from './region-display-name'
 import { isSessionSurface } from './workbench-surface-kinds'
 import { useObservedAppStore } from './use-observed-app-store'
+import { moteDefaultExecutor } from './mote-quick-preferences'
+import { scratchTopicsForWorkspace, scratchTopicKind } from './scratch-topic-snapshots'
 
 function tabSessionIds(tab: WorkbenchTab | undefined): string[] {
   return tab ? [...new Set(Object.values(tab.regions).flatMap((surface) => isSessionSurface(surface) ? [surface.sessionId] : []))] : []
@@ -17,6 +19,20 @@ function tabSessionIds(tab: WorkbenchTab | undefined): string[] {
 
 function useWorkbenchTabScope(tab: WorkbenchTab | undefined) {
   return useMemo(() => ({ sessionIds: tabSessionIds(tab), navigation: false }), [tab?.regions])
+}
+
+/** A Launcher follows its Tab and topic directory without observing any Run. */
+export function useLauncherMotePreferences(tabId: string | undefined, workspaceId: string | undefined, topicId: string | undefined) {
+  const scope = useWorkbenchTabScope(undefined)
+  return useObservedAppStore('workbenchTab', true, scope, useShallow(state => {
+    const tab = tabId ? state.tabs[tabId] : undefined
+    const owner = tabId ? tab?.workspaceId : workspaceId
+    const id = tabId ? tab?.topicId : topicId
+    if (!id) return { moteId: undefined, moteExecutor: undefined }
+    const workspace = state.config?.workspaces.find(item => item.id === owner)
+    const moteId = scratchTopicKind(id, scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspace)) === 'mote' ? id : undefined
+    return { moteId, moteExecutor: moteDefaultExecutor(state, owner ?? '', moteId) }
+  }))
 }
 
 /** A Tab consumes only its Regions' Session references, never another Tab's runtime updates. */
