@@ -1396,7 +1396,8 @@ export class AgentMuxClient {
   private unsubscribeKernelErrors: (() => void) | null = null
   private unsubscribeConnectionLost: (() => void) | null = null
   private unsubscribeConnectionAvailable: (() => void) | null = null
-  private reconnecting = false
+  private reconnecting: false | 'fast' | 'slow' = false
+  private retryDiagnostic: { code: string; message: string } | undefined
   private reconnectGeneration = 0
   private reconnectController: AbortController | null = null
   private reconnectEndpoint: (CtxmuxEndpointObservation & { only: boolean }) | undefined
@@ -1896,6 +1897,9 @@ export class AgentMuxClient {
 
   private async connectRequested(): Promise<void> {
     const recovering = this.reconnectController !== null
+    // A fast failure is only buffered until exhaustion. An explicit retry
+    // taking over must be able to publish even the same cause.
+    if (this.reconnecting === 'fast') this.retryDiagnostic = undefined
     const endpoint = this.reconnectEndpoint
     const observationNeeded = this.connectionNeedsObservation || !this.connected || !this.kernel.isConnected()
     this.cancelReconnect()
@@ -1915,7 +1919,7 @@ export class AgentMuxClient {
       if (recovering) await this.finishReconnect(epoch, generation)
       else if (observationNeeded && !this.connectionNeedsObservation && !this.sessionObservationsUnconfirmed()) this.publishRuntimeObservation({ source: 'run-process', observedAt: Date.now() })
     } catch (error) {
-      if (recovering && epoch === this.connectionEpoch && generation === this.reconnectGeneration) this.scheduleSlowReconnect(epoch, !endpoint?.only, endpoint)
+      if (recovering && epoch === this.connectionEpoch && generation === this.reconnectGeneration) this.scheduleSlowReconnect(epoch, !endpoint?.only && !this.retryDiagnostic, endpoint)
       throw error
     }
   }
@@ -1941,6 +1945,22 @@ export class AgentMuxClient {
     finally { if (this.runtimeConnecting === request) this.runtimeConnecting = null }
   }
 
+  private observeConnectionFailure(error: unknown): void {
+    const diagnostic = { code: error instanceof AgentMuxError ? error.code : 'CTXMUX_CONNECTION_UNCONFIRMED',
+      message: `Runtime connection is unconfirmed: ${error instanceof Error ? error.message : String(error)}. The original semantic owner and durable identities remain available; retry the same Native connection.` }
+    if (this.retryDiagnostic?.code === diagnostic.code && this.retryDiagnostic.message === diagnostic.message) return
+    this.retryDiagnostic = diagnostic
+    // During fast recovery keep a single lost → retrying transition at exhaustion.
+    if (this.reconnecting !== 'fast') this.publishRetry()
+  }
+
+  private publishRetry(): void {
+    this.publisher.publish({ type: 'connection-state', state: 'retrying',
+      observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
+      ...(this.retryDiagnostic && { diagnostic: this.retryDiagnostic }),
+      evidence: { source: 'run-process', observedAt: Date.now() } })
+  }
+
   private async openRuntime(epoch: number): Promise<void> {
     try {
       this.unsubscribeConnectionAvailable?.()
@@ -1959,8 +1979,10 @@ export class AgentMuxClient {
             else if (!recovery && epoch === this.connectionEpoch && !this.connectionNeedsObservation && !this.sessionObservationsUnconfirmed()) this.publishRuntimeObservation({ source: 'run-process', observedAt: Date.now() })
           } catch { /* The original attempt/lane retains its scoped failure and next observation. */ }
         })
+      }, error => {
+        if (epoch === this.connectionEpoch && !this.kernel.isConnected()) this.observeConnectionFailure(error)
       })
-      if (!this.reconnectController && !this.kernel.isConnected()) this.publisher.publish({ type: 'connection-state', state: 'retrying',
+      if (!this.reconnectController && !this.kernel.isConnected() && !this.retryDiagnostic) this.publisher.publish({ type: 'connection-state', state: 'retrying',
         observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
         diagnostic: { code: 'CTXMUX_CONNECTION_OBSERVATION_PENDING', message: 'The original Native connection is not yet confirmed. Durable identities remain readable; Native operations keep their original authority checks.' },
         evidence: { source: 'run-process', observedAt: Date.now() } })
@@ -1987,6 +2009,7 @@ export class AgentMuxClient {
       this.unsubscribeConnectionLost = this.kernel.onConnectionLost(() => this.handleConnectionLost(epoch))
       this.assertConnectionEpoch(epoch)
       if (!this.kernel.isConnected()) throw new AgentMuxError('Runtime connection changed during admission.', 'CTXMUX_DISCONNECTED')
+      this.retryDiagnostic = undefined
       this.connected = true
       this.connectionNeedsObservation = true
       // Availability comes from the transport. Completion of recovery is still observed separately.
@@ -1996,7 +2019,10 @@ export class AgentMuxClient {
           message: 'The original Runtime connection is available. Session recovery observation remains unconfirmed; original terminal input and output remain available. Retry Session observation on this endpoint.' },
         evidence: { source: 'run-process', observedAt: Date.now() } })
     } catch (error) {
-      if (epoch === this.connectionEpoch && !this.kernel.isConnected()) this.connected = false
+      if (epoch === this.connectionEpoch && !this.kernel.isConnected()) {
+        this.connected = false
+        this.observeConnectionFailure(error)
+      }
       throw error
     }
   }
@@ -2155,15 +2181,9 @@ export class AgentMuxClient {
         if (!this.reconnectController) this.scheduleSlowReconnect(epoch, false)
       } else {
         this.connected = false
-        this.kernel.resetConnection()
-        if (!this.reconnectController) {
-          this.publisher.publish({ type: 'connection-state', state: 'retrying',
-            observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-            diagnostic: { code: error instanceof AgentMuxError ? error.code : 'CTXMUX_CONNECTION_UNCONFIRMED',
-              message: `${phase} is unconfirmed: ${error instanceof Error ? error.message : String(error)}. The original semantic owner and durable identities remain available; the same Native observation will continue.` },
-            evidence: { source: 'run-process', observedAt: Date.now() } })
-          this.scheduleSlowReconnect(epoch, false)
-        }
+        // A failed observation did not disconnect a transport. Resetting here
+        // would release the original SDK handle before its readiness or exit.
+        if (!this.reconnectController) this.scheduleSlowReconnect(epoch, false)
       }
       throw error
     }
@@ -2174,6 +2194,7 @@ export class AgentMuxClient {
     if (epoch !== this.connectionEpoch) return
     if (this.reconnecting && !this.connected) return
     this.cancelReconnect()
+    this.retryDiagnostic = undefined
     epoch = ++this.connectionEpoch
     this.cancelSessionObservations()
     this.cancelInputPreparationObservations()
@@ -2229,7 +2250,7 @@ export class AgentMuxClient {
       return
     }
     this.reconnectController = new AbortController()
-    this.reconnecting = true
+    this.reconnecting = 'fast'
     this.publisher.publish({
       type: 'connection-state',
       state: 'lost',
@@ -2269,7 +2290,7 @@ export class AgentMuxClient {
     this.reconnectEndpoint = { ...observation, only: this.reconnectController ? this.reconnectEndpoint?.only ?? false : true }
     if (this.reconnectController) return
     this.reconnectController = new AbortController()
-    this.reconnecting = true
+    this.reconnecting = 'fast'
     void this.reconnectLoop(epoch)
   }
 
@@ -2327,10 +2348,8 @@ export class AgentMuxClient {
     const controller = new AbortController()
     this.reconnectController = controller
     this.reconnectEndpoint = endpoint
-    this.reconnecting = true
-    if (notify) this.publisher.publish({ type: 'connection-state', state: 'retrying',
-      observationOrigin: { kind: 'runtime-connection', boundary: 'core-ctxmux' },
-      evidence: { source: 'run-process', observedAt: Date.now() } })
+    this.reconnecting = 'slow'
+    if (notify) this.publishRetry()
     const generation = this.reconnectGeneration
     const schedule = (): void => {
       this.reconnectTimer = setTimeout(() => {
@@ -2745,6 +2764,7 @@ export class AgentMuxClient {
   }
 
   disconnect(): void {
+    this.retryDiagnostic = undefined
     for (const creation of this.activeCreations.values()) creation.controller.abort()
     this.cancelReconnect()
     this.cancelSessionObservations()

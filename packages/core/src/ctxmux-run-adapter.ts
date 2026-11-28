@@ -794,8 +794,8 @@ export class CtxmuxRunAdapter {
   private observedActivation: { entry: ArtifactActivation; handle: ActivationHandle; release: () => void } | null = null
   private readonly connectionObservations = new Set<AbortController>()
   private connectionEpoch = 0
-  private activationReceiptRead: Promise<void> | null = null
-  private connectionAvailableListener: (() => void) | null = null
+  private activationReceiptRead: ArtifactActivation | null = null
+  private activationListener: { ready(): void; exited: ((error: AgentMuxError) => void) | undefined } | null = null
   /** Compatibility is independent of whether this process owns daemon cleanup rights. */
   private ownership: 'owned' | 'unverified' | null = null
   get runtimeOwnership(): 'owned' | 'unverified' | null {
@@ -861,10 +861,11 @@ export class CtxmuxRunAdapter {
     }
   }
 
-  /** The original spawned child's public readiness completed; no Run or input is created. */
-  onConnectionAvailable(listener: () => void): () => void {
-    this.connectionAvailableListener = listener
-    return () => { if (this.connectionAvailableListener === listener) this.connectionAvailableListener = null }
+  /** A bounded Hello wait does not own the lifetime of the original launch. */
+  onConnectionAvailable(ready: () => void, exited?: (error: AgentMuxError) => void): () => void {
+    const listener = { ready, exited }
+    this.activationListener = listener
+    return () => { if (this.activationListener === listener) this.activationListener = null }
   }
 
   /**
@@ -887,6 +888,11 @@ export class CtxmuxRunAdapter {
       const observed = this.observedActivation
       if (observed) this.observeActivationReceipt(observed.entry, observed.handle, this.connectionEpoch)
       return
+    }
+    // A new attempt cannot inherit a previous child's PID or late stderr.
+    if (this.observedActivation?.handle.observation.childExit) {
+      this.observedActivation.release()
+      this.observedActivation = null
     }
     const controller = new AbortController(), epoch = this.connectionEpoch
     this.connectionObservations.add(controller)
@@ -1006,31 +1012,33 @@ export class CtxmuxRunAdapter {
   /** A product receipt observation over the SDK owner; never another activation. */
   private observeActivationReceipt(entry: ArtifactActivation, handle: ActivationHandle, epoch: number): void {
     const observation = handle.observation
-    if (this.activationReceiptRead || observation.childExit || observation.readiness !== 'published' ||
+    if (this.activationReceiptRead === entry || observation.childExit || observation.readiness !== 'published' ||
       (entry.receiptInstanceId !== undefined && entry.receiptInstanceId === observation.selectedRuntime?.daemonInstanceId)) return
     const controller = new AbortController()
     this.connectionObservations.add(controller)
     const signal = controller.signal
-    const reading = Promise.resolve().then(async () => {
+    this.activationReceiptRead = entry
+    const current = () => epoch === this.connectionEpoch && this.observedActivation?.entry === entry &&
+      !this.observedActivation.handle.observation.childExit
+    void Promise.resolve().then(async () => {
       const selected = handle instanceof RuntimeActivation ? handle : await handle.wait({ timeoutMs: DAEMON_CONNECT_OBSERVATION_MS, signal })
-      if (epoch !== this.connectionEpoch) return
+      if (!current()) return
       try {
         await recordActivationReceipt(entry, this.socketPath, selected)
-        if (epoch === this.connectionEpoch && entry.receiptInstanceId === selected.runtime.daemonInstanceId &&
+        if (current() && entry.receiptInstanceId === selected.runtime.daemonInstanceId &&
           this.runtime?.daemonInstanceId === selected.runtime.daemonInstanceId) this.ownership = 'owned'
-      } catch (error) { if (epoch === this.connectionEpoch) this.reportActivationError(translateCtxmuxError(error)) }
-      if (epoch === this.connectionEpoch) {
-        try { this.connectionAvailableListener?.() } catch { /* Observers cannot change the original owner. */ }
+      } catch (error) { if (current()) this.reportActivationError(translateCtxmuxError(error)) }
+      if (current()) {
+        try { this.activationListener?.ready() } catch { /* Observers cannot change the original owner. */ }
       }
     }).catch(error => {
       // SDK observation publishes its current selection failure. A cancelled
       // reader ends only this wait and has no new owner failure to publish.
-      if (!signal.aborted && !(error instanceof CtxmuxActivationError) && epoch === this.connectionEpoch) this.reportActivationError(translateCtxmuxError(error))
+      if (!signal.aborted && !(error instanceof CtxmuxActivationError) && current()) this.reportActivationError(translateCtxmuxError(error))
     }).finally(() => {
       this.connectionObservations.delete(controller)
-      if (this.activationReceiptRead === reading) this.activationReceiptRead = null
+      if (this.activationReceiptRead === entry) this.activationReceiptRead = null
     })
-    this.activationReceiptRead = reading
   }
 
   private reportActivationError(error: AgentMuxError): void {
@@ -1042,13 +1050,24 @@ export class CtxmuxRunAdapter {
     this.observedActivation?.release()
     const observationOwner = { entry, handle, release: () => {} }
     this.observedActivation = observationOwner
-    let lastFailure: string | undefined, published = false
+    let lastFailure: string | undefined, lastExit: string | undefined, published = false
     observationOwner.release = handle.onObservation(observation => {
       if (this.observedActivation !== observationOwner) return
       // Apply owner facts before notifying optional observers, whose exceptions
       // must not suppress child exit or the original readiness continuation.
       if (observation.childExit) {
-        if (observation.selectedRuntime?.daemonInstanceId === this.runtime?.daemonInstanceId) this.markConnectionLost()
+        if (this.runtime && observation.selectedRuntime?.daemonInstanceId === this.runtime.daemonInstanceId) this.markConnectionLost()
+        else if (!this.runtime) {
+          // stderr and exit are independent SDK facts. A final diagnostic can follow exit.
+          const { code, signal } = observation.childExit
+          const failure = withCtxmuxStartupDiagnostic(new AgentMuxError(
+            `CtxMux launch (PID ${observation.childPid ?? 'unknown'}) exited before connection confirmation (${signal ?? code ?? 'unknown'}).`,
+            'CTXMUX_UNAVAILABLE'), observation.diagnostic ?? '') as AgentMuxError
+          if (lastExit !== failure.message) {
+            lastExit = failure.message
+            this.activationListener?.exited?.(failure)
+          }
+        }
       } else if (observation.readiness === 'published' && !published) {
         published = true
         this.observeActivationReceipt(entry, handle, epoch)
