@@ -9,9 +9,10 @@ import type { AgentMuxRunRef } from '../types.js'
 
 export const MOTE_GROUP_THREAD_CALL = 'space.mote.group.thread.call'
 export const MOTE_GROUP_THREAD_DISCUSSION_CLAIM = 'space.mote.group.thread.discussion.claim'
-export type MoteGroupThreadMethod = 'space.mote.group.inspect' | 'space.mote.group.reply' | 'space.mote.group.members.leave'
+export type MoteGroupThreadMethod = 'space.mote.group.inspect' | 'space.mote.group.progress' | 'space.mote.group.reply' | 'space.mote.group.members.leave'
 export const isMoteGroupThreadMethod = (method: unknown): method is MoteGroupThreadMethod =>
-  method === 'space.mote.group.inspect' || method === 'space.mote.group.reply' || method === 'space.mote.group.members.leave'
+  method === 'space.mote.group.inspect' || method === 'space.mote.group.progress' ||
+  method === 'space.mote.group.reply' || method === 'space.mote.group.members.leave'
 
 type PromptKey = Extract<AgentPromptInputKey, { kind: 'prompt' }>
 export type MoteGroupThreadBinding = {
@@ -55,12 +56,15 @@ export function parseMoteGroupThreadResult(request: MoteGroupThreadRequest, valu
     : parseMoteGroupResult(request.method, value, request.params)
 }
 
+function parseThreadRead<M extends 'space.mote.group.inspect' | 'space.mote.group.progress'>(method: M, params: unknown) {
+  const input = parseMoteGroupParams(method, params)
+  if (input.sourceMote !== undefined) throw new AgentMuxError('A Group Thread cannot act as a Mote Main.', 'CONTROL_PERMISSION_DENIED')
+  return input
+}
+
 export function parseMoteGroupThreadRequest(method: unknown, params: unknown): MoteGroupThreadRequest {
-  if (method === 'space.mote.group.inspect') {
-    const input = parseMoteGroupParams(method, params)
-    if (input.sourceMote !== undefined) throw new AgentMuxError('A Group Thread cannot act as a Mote Main.', 'CONTROL_PERMISSION_DENIED')
-    return { method, params: input }
-  }
+  if (method === 'space.mote.group.inspect') return { method, params: parseThreadRead(method, params) }
+  if (method === 'space.mote.group.progress') return { method, params: parseThreadRead(method, params) }
   if (method === 'space.mote.group.reply') return { method, params: parseMoteGroupParams(method, params) }
   if (method === 'space.mote.group.members.leave') return { method, params: parseMoteGroupParams(method, params) }
   if (method === MOTE_GROUP_THREAD_DISCUSSION_CLAIM) {

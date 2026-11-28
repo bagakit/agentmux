@@ -1,5 +1,5 @@
-import { AgentMuxError, MOTE_GROUP_DISCUSSION_SCHEMA, moteGroupDiscussionBodyDigest, type AgentMuxClient, type MoteGroupCallContext,
-  type MoteGroupDiscussion, type MoteGroupDiscussionOriginRef, type MoteGroupMember, type MoteGroupParamsMap,
+import { AgentMuxError, MOTE_GROUP_DISCUSSION_SCHEMA, isAgentDeliveryState, isAgentDeliveryTerminal, moteGroupDiscussionBodyDigest, type AgentMuxClient, type MoteGroupCallContext,
+  type MoteGroupDiscussion, type MoteGroupDiscussionProgress, type MoteGroupDiscussionOriginRef, type MoteGroupMember, type MoteGroupParamsMap,
   type MoteGroupRemoteThread, type MoteGroupThreadDiscussionClaim, type MoteGroupThreadDiscussionPlan } from '@agentmux/core'
 import { routedGroupDiscussionState } from './mote-group-discussion-receipt.js'
 import { groupFailure, groupMemberGeneration, groupStableId, type GroupDiscussionRef, type GroupMemberRecord, type MoteGroupStore,
@@ -173,15 +173,18 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
         expectedRun: { runId: retained.recipientRunId }, ...(retained.recipientInputEpoch === undefined ? {} : { inputEpoch: retained.recipientInputEpoch }) } }
   }
 
-  async function project(messageIds: readonly string[], stored: boolean): Promise<MoteGroupDiscussion[]> {
+  async function project(messageIds: readonly string[], stored: boolean): Promise<MoteGroupDiscussionProgress[]> {
     const refs = await store.discussionRefs(messageIds)
-    const results = await Promise.all(refs.map(async ref => {
-      if (stored && !('sender' in ref)) return summary(ref)
-      try { return await read(ref, !stored) }
-      catch { return summary(ref) }
+    const results = await Promise.all(refs.map(async ({ reference, sequence }) => {
+      const receipt = stored && !('sender' in reference) ? summary(reference)
+        : await read(reference, !stored).catch(() => summary(reference))
+      const { state } = receipt
+      const canAdvance = 'sender' in reference ? state === 'unconfirmed'
+        : !isAgentDeliveryState(state) || !isAgentDeliveryTerminal(state)
+      return { ...receipt, sequence, canAdvance }
     }))
     return results.filter((result, index) => {
-      const original = refs[index]!
+      const original = refs[index]!.reference
       return result.state !== 'unconfirmed' || !('sender' in original) || original.sender.runtimeId !== runtimeId?.()
     })
   }

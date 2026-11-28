@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import type { AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
-import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDelivery, type MoteGroupDiscussion, type MoteGroupLocalThread, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupRemoteThread, type MoteGroupSummary } from '@agentmux/core/mote/group'
+import { MOTE_GROUP_DISCUSSIONS_PER_MESSAGE, MOTE_GROUP_MAX_BODY_LENGTH, MOTE_GROUP_PROGRESS_LIMIT, type MoteGroupDelivery, type MoteGroupDiscussion, type MoteGroupDiscussionProgress, type MoteGroupLocalThread, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupRemoteThread, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
@@ -286,20 +286,46 @@ function GroupCreate({ call, candidates, topicCandidates = [], renderMoteAvatar,
 }
 
 const { minuteClock, detailed } = conversationTimeFormatters()
-function bySequence(messages: MoteGroupMessage[]) {
-  return [...new Map(messages.map(message => [message.id, message])).values()].sort((left, right) => left.sequence - right.sequence)
+function indexMessages(entries: MoteGroupMessage[]) {
+  const byMessage = new Map(entries.map(message => [message.id, message]))
+  const messages = [...byMessage.values()].sort((left, right) => left.sequence - right.sequence)
+  return { messages, byMessage }
 }
 
-function mergeDiscussions(previous: Map<string, MoteGroupDiscussion[]>, entries: readonly MoteGroupDiscussion[], stored: boolean) {
-  const bySource = new Map<string, MoteGroupDiscussion[]>()
+const discussionEvidence: Record<MoteGroupDiscussion['state'], number> = {
+  unconfirmed: 0, queued: 1, notified: 2, delivered: 3, accepted: 4,
+  replied: 5, failed: 5, 'timed-out': 5, cancelled: 5,
+}
+
+type ObservedDiscussion = MoteGroupDiscussionProgress & { inWindow: boolean }
+
+function mergeDiscussions(previous: Map<string, ObservedDiscussion[]>, entries: readonly MoteGroupDiscussionProgress[],
+  checked?: ReadonlyMap<string, ReadonlySet<string>>) {
+  const bySource = new Map<string, MoteGroupDiscussionProgress[]>()
   for (const entry of entries) {
-    const original = stored && previous.get(entry.sourceMessageId)?.find(known => known.messageId === entry.messageId)
-    const group = bySource.get(entry.sourceMessageId) ?? []
-    group.push(original || entry)
-    bySource.set(entry.sourceMessageId, group)
+    const group = bySource.get(entry.sourceMessageId)
+    if (group) group.push(entry)
+    else bySource.set(entry.sourceMessageId, [entry])
   }
-  const changes = [...bySource].filter(([source, value]) => JSON.stringify(previous.get(source)) !== JSON.stringify(value))
-  return changes.length ? new Map([...previous, ...changes]) : previous
+  let next = previous
+  for (const source of new Set([...bySource.keys(), ...checked?.keys() ?? []])) {
+    const known = previous.get(source) ?? []
+    const incoming = new Map((bySource.get(source) ?? []).map(entry => [entry.messageId, entry]))
+    const checkedIds = checked?.get(source)
+    const merged = known.map(entry => {
+      const observed = incoming.get(entry.messageId)
+      incoming.delete(entry.messageId)
+      // A precise read can retire only candidates known when it started.
+      const inWindow = checkedIds && (observed || checkedIds.has(entry.messageId)) ? Boolean(observed) : entry.inWindow
+      return { ...(observed && discussionEvidence[observed.state] > discussionEvidence[entry.state] ? observed : entry), inWindow }
+    })
+    const retained = [...merged, ...[...incoming.values()].map(entry => ({ ...entry, inWindow: true }))]
+      .sort((left, right) => left.sequence - right.sequence).slice(-MOTE_GROUP_DISCUSSIONS_PER_MESSAGE)
+    if (JSON.stringify(known) === JSON.stringify(retained)) continue
+    if (next === previous) next = new Map(previous)
+    next.set(source, retained)
+  }
+  return next
 }
 
 const noMembers: readonly MoteGroupMember[] = []
@@ -312,7 +338,7 @@ function projectGroupDeliveries(saved: MoteGroupDelivery[], observed: MoteGroupD
   if (!observed?.length) return saved
   return saved.map(delivery => {
     const current = observed.find(value => value.moteId === delivery.moteId && value.operationId === delivery.operationId)
-    return current && (delivery.status === current.status || delivery.status === 'pending' || delivery.status === 'unknown')
+    return current && (current.status === 'accepted' || delivery.status === current.status || delivery.status === 'pending' || delivery.status === 'unknown')
       ? mergeGroupDelivery(delivery, current) : delivery
   })
 }
@@ -326,9 +352,9 @@ function mergeGroupDelivery(previous: MoteGroupDelivery | undefined, current: Mo
 }
 
 function needsGroupProgress(deliveries: readonly MoteGroupDelivery[], replies: ReadonlyMap<string, MoteGroupMessage> | undefined,
-  discussions: readonly MoteGroupDiscussion[] | undefined) {
+  discussions: readonly ObservedDiscussion[] | undefined) {
   return deliveries.some(delivery => delivery.status !== 'failed' && !isSettledTurn(delivery.turn) && !replies?.has(delivery.moteId))
-    || discussions?.some(({ state }) => state === 'queued' || state === 'notified' || state === 'delivered' || state === 'accepted' || state === 'unconfirmed')
+    || discussions?.some(({ canAdvance, inWindow }) => inWindow && canAdvance)
 }
 
 function GroupQuoteText({ body, fallback }: { body: string | undefined; fallback: string }) {
@@ -439,7 +465,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const readingPlatform = useMemo(() => ({ ...platform, conversationToolLabels: chineseConversationToolLabels }), [platform])
   const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
   const timelineId = useId()
-  const [messages, setMessages] = useState<MoteGroupMessage[]>(initialGroup?.lastMessage ? [initialGroup.lastMessage] : [])
+  const [{ messages, byMessage }, setHistory] = useState(() => indexMessages(initialGroup?.lastMessage ? [initialGroup.lastMessage] : []))
   const [viewerId, setViewerId] = useState<string>()
   const [newerAvailable, setNewerAvailable] = useState(false)
   const [cursor, setCursor] = useState<number | null>(null)
@@ -463,7 +489,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const reading = useRef<number | null>(null)
   const observingProgress = useRef(new Map<string, symbol>())
   const [observedProgress, setObservedProgress] = useState(new Map<string, MoteGroupMessage['deliveries']>())
-  const [discussions, setDiscussions] = useState(new Map<string, MoteGroupDiscussion[]>())
+  const [discussions, setDiscussions] = useState(new Map<string, ObservedDiscussion[]>())
+  const committedDiscussions = useRef(discussions)
+  useLayoutEffect(() => { committedDiscussions.current = discussions }, [discussions])
   const loaded = useRef(false)
   const latestSequence = useRef<number | null>(null)
   const composer = useRef<HTMLFormElement>(null)
@@ -471,7 +499,6 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const viewTabs = useRef<HTMLElement>(null)
   const focusView = useRef(false)
   const roster = useMemo(() => new Map(group?.members.map(member => [member.moteId, member])), [group])
-  const byMessage = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const byReply = useMemo(() => {
     const threads = new Map<string, Map<string, MoteGroupMessage>>()
     for (const message of messages) {
@@ -482,7 +509,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     }
     return threads
   }, [messages])
-  const currentProgress = useMemo(() => messages.slice(-12).filter(message => needsGroupProgress(
+  const currentProgress = useMemo(() => messages.slice(-MOTE_GROUP_PROGRESS_LIMIT).filter(message => needsGroupProgress(
     projectGroupDeliveries(message.deliveries, observedProgress.get(message.id)), byReply.get(message.id), discussions.get(message.id),
   )).map(message => message.id), [messages, observedProgress, byReply, discussions])
   const progressTargets = useRef(currentProgress)
@@ -502,37 +529,55 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const bodyScope = useMemo(() => ({ work: bodyWork, active: readingActive }), [bodyWork, readingActive])
   const list = scroll.viewport
 
-  const readProgress = useCallback(async (messageId: string) => {
-    if (observingProgress.current.has(messageId)) return
+  const readProgress = useCallback(async (ids: readonly string[]) => {
+    const inFlight = observingProgress.current
+    const messageIds = ids.filter(id => !inFlight.has(id))
+    if (!messageIds.length) return
     const request = Symbol()
-    observingProgress.current.set(messageId, request)
+    for (const id of messageIds) inFlight.set(id, request)
+    const discussionsAtStart = messageIds.map(id => [id,
+      new Set(committedDiscussions.current.get(id)?.map(entry => entry.messageId))] as const)
+    const isCurrent = (id: string) => inFlight.get(id) === request
     try {
-      const { messages: observed, discussions: entries } = await call('space.mote.group.inspect', { groupId, messageId })
-      if (observingProgress.current.get(messageId) !== request) return
-      const original = observed.find(message => message.id === messageId && message.groupId === groupId)
-      if (original?.deliveries.length) setObservedProgress(previous => {
-        const retained = previous.get(messageId)
-        const progress = original.deliveries.map(delivery => mergeGroupDelivery(retained?.find(old =>
-          old.moteId === delivery.moteId && old.operationId === delivery.operationId), delivery))
-        return JSON.stringify(retained) === JSON.stringify(progress) ? previous : new Map(previous).set(messageId, progress)
+      const { messages: observed, discussionProgress: entries } = await call('space.mote.group.progress', { groupId, messageIds })
+      const selected = observed.filter(message => isCurrent(message.id) && message.deliveries.length)
+      if (selected.length) setObservedProgress(previous => {
+        let next = previous
+        for (const { id, deliveries } of selected) {
+          const retained = previous.get(id)
+          const progress = deliveries.map(delivery => mergeGroupDelivery(retained?.find(old =>
+            old.moteId === delivery.moteId && old.operationId === delivery.operationId), delivery))
+          if (JSON.stringify(retained) === JSON.stringify(progress)) continue
+          if (next === previous) next = new Map(previous)
+          next.set(id, progress)
+        }
+        return next
       })
-      if (entries?.length) setDiscussions(previous => mergeDiscussions(previous, entries, false))
+      const checked = new Map(discussionsAtStart.filter(([id]) => isCurrent(id)))
+      if (checked.size) setDiscussions(previous => mergeDiscussions(previous,
+        entries?.filter(entry => checked.has(entry.sourceMessageId)) ?? [], checked))
     } catch {
-      if (observingProgress.current.get(messageId) !== request) return
+      const currentIds = messageIds.filter(isCurrent)
       // Current activity can lapse independently of retained delivery or a terminal result.
-      setObservedProgress(previous => {
-        const deliveries = previous.get(messageId)
-        if (!deliveries?.some(delivery => delivery.turn === 'working')) return previous
-        return new Map(previous).set(messageId, deliveries.map(delivery => {
-          if (delivery.turn !== 'working') return delivery
-          const { turn: _, ...retained } = delivery
-          return retained
-        }))
+      if (currentIds.length) setObservedProgress(previous => {
+        let next = previous
+        for (const id of currentIds) {
+          const deliveries = previous.get(id)
+          if (!deliveries?.some(delivery => delivery.turn === 'working')) continue
+          if (next === previous) next = new Map(previous)
+          next.set(id, deliveries.map(delivery => {
+            if (delivery.turn !== 'working') return delivery
+            const { turn: _, ...retained } = delivery
+            return retained
+          }))
+        }
+        return next
       })
     } finally {
-      if (observingProgress.current.get(messageId) === request) observingProgress.current.delete(messageId)
+      for (const id of messageIds) if (isCurrent(id)) inFlight.delete(id)
     }
   }, [call, groupId])
+  const observeMessage = useCallback((id: string) => { void readProgress([id]) }, [readProgress])
 
   const read = useCallback(async (beforeSequence?: number, quiet = false, replace = false) => {
     if (quiet && reading.current !== null) return
@@ -541,9 +586,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     if (!quiet) setLoading(true)
     try {
       const result = await call('space.mote.group.inspect', { groupId, limit: quiet ? 12 : 60,
-        receiptProjection: 'stored', ...(beforeSequence === undefined ? {} : { beforeSequence }) })
+        receiptProjection: 'stored', includeDiscussionProgress: true, ...(beforeSequence === undefined ? {} : { beforeSequence }) })
       if (request !== observing.current) return
-      if (result.discussions?.length) setDiscussions(previous => mergeDiscussions(previous, result.discussions!, true))
+      if (result.discussionProgress?.length) setDiscussions(previous => mergeDiscussions(previous, result.discussionProgress!))
       setGroup(known => {
         if (!known || result.group.revision > known.revision) return result.group
         if (result.group.revision < known.revision) return known
@@ -556,11 +601,11 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       } else {
         const last = result.messages.at(-1)?.sequence
         if (beforeSequence === undefined && last !== undefined) latestSequence.current = last
-        setMessages(previous => {
-          if (replace) return result.messages
-          const known = new Map(previous.map(message => [message.id, message]))
-          const changes = result.messages.filter(message => JSON.stringify(known.get(message.id)?.deliveries) !== JSON.stringify(message.deliveries))
-          return changes.length ? bySequence([...previous, ...changes]) : previous
+        setHistory(previous => {
+          if (replace) return indexMessages(result.messages)
+          const changes = result.messages.filter(message =>
+            JSON.stringify(previous.byMessage.get(message.id)?.deliveries) !== JSON.stringify(message.deliveries))
+          return changes.length ? indexMessages([...previous.messages, ...changes]) : previous
         })
         if (!loaded.current || beforeSequence !== undefined || replace) setCursor(result.nextBeforeSequence)
         if (beforeSequence === undefined) setNewerAvailable(false)
@@ -583,7 +628,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     void read()
     const timer = setInterval(() => {
       void read(undefined, true)
-      if (list.current) for (const messageId of progressTargets.current) void readProgress(messageId)
+      if (list.current) void readProgress(progressTargets.current)
     }, 2000)
     return () => { ++observing.current; reading.current = null; observingProgress.current.clear(); clearInterval(timer) }
   }, [active, membersOpen, read, readProgress])
@@ -630,7 +675,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       await change(exact)
       const receipt = await call('space.mote.group.send', { groupId, body, recipientIds: receiverIds, operationId, receiptProjection: 'stored',
         ...(participation ? { participation } : {}), ...(value.replyToMessageId ? { replyToMessageId: value.replyToMessageId } : {}) })
-      setMessages(previous => bySequence([...previous, receipt.message]))
+      setHistory(previous => indexMessages([...previous.messages, receipt.message]))
       onChanged?.(group ? { ...group, lastMessage: receipt.message } : undefined)
       setValue(current => current.operationId === operationId ? EMPTY_DRAFT : current)
       const clear = async () => {
@@ -649,8 +694,11 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     setIssue(null)
     try {
       const { delivery } = await call('space.mote.group.retry', { groupId, messageId, memberId })
-      setMessages(previous => previous.map(message => message.id === messageId
-        ? { ...message, deliveries: message.deliveries.map(old => old.moteId === memberId ? delivery : old) } : message))
+      setHistory(previous => {
+        const message = previous.byMessage.get(messageId)
+        return message ? indexMessages([...previous.messages,
+          { ...message, deliveries: message.deliveries.map(old => old.moteId === memberId ? delivery : old) }]) : previous
+      })
       void read()
     } catch (error) { setIssue(errorText(error)) }
     finally { setRetrying(null) }
@@ -764,7 +812,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
           <GroupPublicMessages messages={messages} members={group?.members ?? noMembers} roster={roster} viewerId={viewerId}
             byMessage={byMessage} byReply={byReply} progress={observedProgress} discussions={discussions} readingViewport={list}
             call={call} renderMoteAvatar={renderMoteAvatar} openHttpLink={openHttpLink} active={readingActive} locked={locked}
-            retrying={retrying !== null} onRetry={retry} onObserve={readProgress} onOpenReply={revealReply} onReply={replyToMessage} />
+            retrying={retrying !== null} onRetry={retry} onObserve={observeMessage} onOpenReply={revealReply} onReply={replyToMessage} />
           <div ref={scroll.tail} className="mote-group__tail" aria-hidden="true" />
         </div></ConversationBodyWorkContext.Provider></ClientUiProvider>
       </div>

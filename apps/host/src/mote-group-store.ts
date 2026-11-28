@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { AgentMuxError, groupRoutedInputDigest, formatAmuxObjectLink, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
+import { AgentMuxError, MOTE_GROUP_DISCUSSIONS_PER_MESSAGE, groupRoutedInputDigest, formatAmuxObjectLink, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
   type MoteGroupMember, type MoteGroupLocalThread, type MoteGroupRemoteThread, type MoteGroupMessage, type MoteGroupSettings,
   type MoteGroupSummary, type HostRouteExecutionAuthorization, type MoteGroupInputClaim } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -282,14 +282,18 @@ export class MoteGroupStore {
     return (result ?? groupFailure('The original Group was not found.', 'UNKNOWN_MOTE_GROUP')).topic
   }
 
-  async discussionRefs(sourceMessageIds: readonly string[]): Promise<GroupDiscussionRef[]> {
+  async discussionRefs(sourceMessageIds: readonly string[]): Promise<{ reference: GroupDiscussionRef; sequence: number }[]> {
     if (!sourceMessageIds.length || this.kind !== 'group') return []
     return this.read([], db => {
       if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='group_discussion_refs'").get()) return []
-      return db.prepare(`SELECT data FROM (
-        SELECT data, rowid, row_number() OVER (PARTITION BY source_id ORDER BY rowid DESC) AS rank
-        FROM group_discussion_refs WHERE source_id IN (${sourceMessageIds.map(() => '?').join(',')})
-      ) WHERE rank <= 3 ORDER BY rank, rowid DESC LIMIT 100`).all(...sourceMessageIds).reverse().map(row => decode<GroupDiscussionRef>(row.data))
+      const recent = db.prepare(`SELECT data, rowid AS sequence FROM group_discussion_refs
+        WHERE source_id=? ORDER BY rowid DESC LIMIT ?`)
+      // Give each origin its newest discussion before spending the shared page budget on older ones.
+      return [...new Set(sourceMessageIds)].flatMap(source =>
+        recent.all(source, MOTE_GROUP_DISCUSSIONS_PER_MESSAGE).map((row, rank) =>
+          ({ data: row.data, sequence: Number(row.sequence), rank })))
+        .sort((a, b) => a.rank - b.rank || b.sequence - a.sequence).slice(0, 100).reverse()
+        .map(({ data, sequence }) => ({ reference: decode<GroupDiscussionRef>(data), sequence }))
     })
   }
 
@@ -370,6 +374,13 @@ export class MoteGroupStore {
   async messageById(groupId: string, messageId: string): Promise<MoteGroupMessage> {
     return (await this.read(null, db => this.originalMessage(db, groupId, messageId)))
       ?? groupFailure('The original message was not found in this conversation.', 'UNKNOWN_MOTE_GROUP_MESSAGE')
+  }
+
+  async messagesById(groupId: string, messageIds: readonly string[]): Promise<MoteGroupMessage[]> {
+    return (await this.read(null, db => {
+      this.originalGroup(db, groupId)
+      return messageIds.map(messageId => this.originalMessage(db, groupId, messageId))
+    })) ?? groupFailure('The original Group was not found.', 'UNKNOWN_MOTE_GROUP')
   }
 
   private originalMessage(db: DatabaseSync, groupId: string, messageId: string): MoteGroupMessage {

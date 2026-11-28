@@ -747,7 +747,8 @@ export function createHostMoteGroups(options: {
         return await groupFile(method, raw as MoteGroupParamsMap[FileMethod], context) as MoteGroupResultMap[M]
       const sourceMote = 'sourceMote' in raw ? raw.sourceMote : undefined
       const main = sourceMote ? await authorizeMoteConversationMain(options.main, sourceMote, context) : undefined
-      if (actor.kind === 'agent' && !main && method !== 'space.mote.group.inspect' && method !== 'space.mote.group.send')
+      const readsHistory = method === 'space.mote.group.inspect' || method === 'space.mote.group.progress'
+      if (actor.kind === 'agent' && !main && !readsHistory && method !== 'space.mote.group.send')
         return groupFailure('Use sourceMote from your current Main, or the commands available from your Group Thread.', 'CONTROL_PERMISSION_DENIED')
       if (method === 'space.mote.group.list') {
         const input = raw as MoteGroupParamsMap['space.mote.group.list']
@@ -759,22 +760,37 @@ export function createHostMoteGroups(options: {
         await main?.assertCurrent()
         return { ...page, groups } as MoteGroupResultMap[M]
       }
-      if (method === 'space.mote.group.inspect') {
-        const input = raw as MoteGroupParamsMap['space.mote.group.inspect']
-        const membership = main ? await mainMembership(input.groupId, main.target)
-          : actor.kind === 'agent' ? await actorMembership(input.groupId, actor) : undefined
+      if (readsHistory) {
+        const input = raw as MoteGroupParamsMap['space.mote.group.inspect' | 'space.mote.group.progress']
+        const { groupId } = input
+        const membership = main ? await mainMembership(groupId, main.target)
+          : actor.kind === 'agent' ? await actorMembership(groupId, actor) : undefined
         if (membership) requireActive(membership, actor.kind === 'agent' ? actor.remote?.member.generation : undefined)
-        const page = await store.inspect(input.groupId, input.beforeSequence ?? Number.MAX_SAFE_INTEGER, input.limit ?? 30, input)
+        const assertReaderCurrent = async () => {
+          await context.assertCurrent()
+          await main?.assertCurrent()
+          if (membership) requireActive(await store.member(groupId, membership.member.moteId), groupMemberGeneration(membership))
+        }
+        if ('messageIds' in input) {
+          const selected = await store.messagesById(groupId, input.messageIds)
+          const [observed, discussionProgress] = await Promise.all([
+            Promise.all(selected.map(message => readMessage(message, true))),
+            discussion.project(input.messageIds, false),
+          ])
+          await assertReaderCurrent()
+          return { groupId, messages: observed.map(({ id, deliveries }) => ({ id, deliveries })),
+            ...(discussionProgress.length ? { discussionProgress } : {}) } as MoteGroupResultMap[M]
+        }
+        const page = await store.inspect(groupId, input.beforeSequence ?? Number.MAX_SAFE_INTEGER, input.limit ?? 30, input)
         const stored = input.receiptProjection === 'stored'
         const messages = stored ? page.messages : await Promise.all(page.messages.map(message => readMessage(message, true)))
         const group = stored ? page.group : await readSummary(page.group, messages.find(message => message.id === page.group.lastMessage?.id))
-        const discussions = await discussion.project(messages.map(message => message.id), stored)
-        await context.assertCurrent()
-        await main?.assertCurrent()
-        if (membership) requireActive(await store.member(input.groupId, membership.member.moteId), groupMemberGeneration(membership))
+        const discussionProgress = await discussion.project(messages.map(message => message.id), stored)
+        await assertReaderCurrent()
         const viewerId = actor.kind === 'human' ? actor.id : membership!.member.moteId
         return { group, messages, nextBeforeSequence: page.nextBeforeSequence, viewerId,
-          ...(discussions.length ? { discussions } : {}) } as MoteGroupResultMap[M]
+          ...(discussionProgress.length ? input.includeDiscussionProgress ? { discussionProgress }
+            : { discussions: discussionProgress.map(({ sequence: _, canAdvance: _advance, ...receipt }) => receipt) } : {}) } as MoteGroupResultMap[M]
       }
       if (method === 'space.mote.group.create') {
         const input = raw as MoteGroupParamsMap['space.mote.group.create']

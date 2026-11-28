@@ -73,6 +73,10 @@ export function isAgentDeliveryState(value: unknown): value is AgentDeliveryStat
   return typeof value === 'string' && Object.hasOwn(NEXT, value)
 }
 
+export function isAgentDeliveryTerminal(state: AgentDeliveryState): boolean {
+  return NEXT[state].length === 0
+}
+
 export function advanceDelivery(
   current: AgentDelivery,
   next: AgentDeliveryState,
