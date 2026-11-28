@@ -85,7 +85,7 @@ app.whenReady().then(async () => {
       assert.equal(await evaluate('document.querySelector(".agent-catalog").dataset.overflowAfter'), 'false', 'Fitting choices have no false continuation')
       const actions = await evaluate(`(()=>{const m=document.querySelector('.launcher-mote__actions').getBoundingClientRect(),f=document.querySelector('.launch-surface__footer').getBoundingClientRect();return{left:m.left,footerLeft:f.left}})()`)
       assert.ok(Math.abs(actions.left-actions.footerLeft)<1, 'Mote discussion entry stays on the left')
-      assert.equal(await evaluate('document.querySelector(".launcher-mote__create").textContent.trim()'), 'Discuss with')
+      assert.equal(await evaluate('document.querySelector(".launcher-mote__create").textContent.trim()'), 'Open')
       assert.equal(await evaluate('getComputedStyle(document.querySelector(".launcher-mote__actions")).borderTopWidth'), '1px', 'The whole Mote action has a visible button boundary')
       receipt.checks.push({name,geometry}); await frame(name)
       if (name === 'narrow-dark' || name === 'short-dark') {
@@ -96,7 +96,7 @@ app.whenReady().then(async () => {
     await click('[aria-label="Agent prompt"]')
     await window.webContents.debugger.sendCommand('Input.insertText',{text:'Keep the original work and make the next step clear.'}); await paint()
     const draft = await evaluate('launchpad.facts().sourceDraft'); assert.match(draft,/Keep the original work/)
-    assert.equal(await evaluate('document.querySelector(".launcher-mote__create").textContent.trim()'),'Discuss with')
+    assert.equal(await evaluate('document.querySelector(".launcher-mote__create").textContent.trim()'),'Create Agent via')
     await click('[aria-label="Launch options"]'); await wait('Boolean(document.querySelector(".launch-refine__panel"))'); await frame('options-dark'); await click('.launch-refine__names input:last-of-type'); await frame('options-names'); await escape()
     assert.equal(await evaluate('launchpad.facts().sourceDraft'),draft)
     await click('[aria-label="Expand Browser"]'); await click('[aria-label="Browser address or search"]')
