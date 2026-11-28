@@ -1,4 +1,5 @@
 import { createTakeoverOwnerFixture } from './helpers/takeover-owner.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { writeFile, mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -319,6 +320,35 @@ it('actual CLI opens into an explicit display/group and reads both original rela
   expect(JSON.parse(read.stdout).result.records[0].takeover).toEqual(created.takeover)
   expect(f.started).toHaveLength(starts); expect(f.submit).toHaveBeenCalledTimes(submissions)
 })
+it('the authenticated recipient reads its exact incoming Takeover with the CLI and SDK', async () => {
+  const f = await fixture()
+  const created = await f.rpc.call('agent.open', { operationId: 'recipient-reads-own-takeover', content: { kind: 'takeover-agent', executorId: 'codex',
+    source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: null } },
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false })
+  const agentSessionId = created.agent!.agentSessionId, capability = f.started[0].env.AGENTMUX_AGENT_CAPABILITY
+  expect(capability).toBeTruthy()
+  const endpoint = { transport: 'unix' as const, path: f.endpointPath }
+  const recipient = await connectAgentMuxRpc({ endpoint, credentials: { agentSessionId, capability } })
+  cleanup.push(() => recipient.dispose())
+  const query = { expectedRuntimeId: f.owner.runtimeId, direction: 'incoming' as const, subject: { runtimeId: f.owner.runtimeId, agentSessionId } }
+  const page = await recipient.call('agent.takeover.ls', query)
+  expect(page.coverage.audience).toBe('recipient')
+  expect(page.records).toMatchObject([{ requestId: 'recipient-reads-own-takeover', phase: 'active', takeover: { source: { agentSessionId: f.source.agentSessionId } } }])
+  const read = await runSourceObjectCli(['agent', 'takeover', 'ls', '--input', '-'], {
+    ...takeoverEnvironment(f.root), AGENTMUX_RPC_ENDPOINT: `unix:${f.endpointPath}`, AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: capability
+  }, JSON.stringify(query))
+  expect(read.code, read.stderr + read.stdout).toBe(0)
+  expect(JSON.parse(read.stdout).result).toEqual(page)
+  for (const input of [{ ...query, direction: 'outgoing' as const }, { ...query, subject: { ...query.subject, agentSessionId: f.source.agentSessionId } },
+    { ...query, subject: { ...query.subject, runtimeId: 'different-runtime-with-same-session' } }]) {
+    await expect(recipient.call('agent.takeover.ls', input)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  }
+  const other = await connectAgentMuxRpc({ endpoint, credentials: f.credentials })
+  cleanup.push(() => other.dispose())
+  await expect(other.call('agent.takeover.ls', query)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect(f.started).toHaveLength(1)
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
 it('relation pages pin the exact owner and subject, isolate unrelated Sessions and keep a resumable bounded cursor', async () => {
   const f = await fixture()
   for (const operationId of ['relation-a', 'relation-b']) await f.rpc.call('agent.open', { operationId, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: null } }, destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, newTab: true }, focus: false })
@@ -400,7 +430,15 @@ it('native-only saved sources retain their exact original locator without invent
   expect(f.started).toHaveLength(1); expect(await f.client.readAgentSession('source')).toEqual(f.source)
   const inspected = await f.rpc.call('space.inspect', { target: { operationId: 'native-only-takeover' } })
   expect(inspected.request!.report!.agent!.takeover).toEqual(result.agent!.takeover)
-  expect((await f.rpc.call('agent.takeover.ls', { expectedRuntimeId: f.owner.runtimeId, direction: 'incoming', subject: { runtimeId: f.owner.runtimeId, agentSessionId: result.agent!.agentSessionId } })).records[0]!.takeover.source.agentSessionId).toBeNull()
+  const agentSessionId = result.agent!.agentSessionId
+  const query = { expectedRuntimeId: f.owner.runtimeId, direction: 'incoming' as const, subject: { runtimeId: f.owner.runtimeId, agentSessionId } }
+  expect((await f.rpc.call('agent.takeover.ls', query)).records[0]!.takeover.source.nativeSource).toEqual(original)
+  const recipient = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: f.endpointPath },
+    credentials: { agentSessionId, capability: f.started[0].env.AGENTMUX_AGENT_CAPABILITY } })
+  cleanup.push(() => recipient.dispose())
+  const recipientPage = await recipient.call('agent.takeover.ls', query)
+  expect(recipientPage.records[0]!.takeover.source).toEqual({ hostId: 'local', runtimeId: f.owner.runtimeId, agentSessionId: null, run: null, organization: null })
+  expect(JSON.stringify(recipientPage)).not.toContain(home)
 })
 it.each(['takeover', 'project-takeover', 'transfer'] as const)('original Mote identity computes %s without granting a Main role or requiring Project promotion', async nature => {
   const f = await fixture(), state = (await f.spatial.read())!, graph = state.graph
