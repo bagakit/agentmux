@@ -400,11 +400,24 @@ it.each(['missing birth', 'different UID'])('keeps the owner unconfirmed for %s 
   expect(result).toHaveProperty('error')
   expect(f.signal).not.toHaveBeenCalled()
 })
+function expectOriginalRunChecks(identities: number, confirmations: number) {
+  const readers = hooks.exec.mock.calls.filter(([command]) => command === process.execPath).map(([, args]) => args)
+  expect(readers.filter(args => args[1] === '--inspect')).toHaveLength(1)
+  expect(readers.filter(args => args[1] === '--identity')).toHaveLength(identities)
+  const statuses = readers.filter(args => args[1] === '--status')
+  expect(statuses).toHaveLength(confirmations)
+  for (const args of statuses) {
+    expect(JSON.parse(args[4])).toEqual(['original-run'])
+    expect(JSON.parse(args[5])).toMatchObject({ runtimeId: 'persistent-runtime', daemonInstanceId: 'same-instance' })
+  }
+}
+
 it('records only the confirmed actual post-exec image and serving state, retaining identity and original Run', async () => {
   const f = await fixture(), plan = await f.prepare(), mappedPath = await f.alternatePostImage()
   const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate)
   expect(outcome.status).toBe('upgraded'); expect(outcome.originalRuns).toBe(1); expect(f.wasSignalled()).toBe(true)
   expect(f.versionCalls()).toBe(2)
+  expectOriginalRunChecks(2, 2)
   expect(outcome.candidateVersion).toEqual({ version: '0.1.0', protocol: 18, handoff: 'opaque-public-declaration' })
   const receipt = JSON.parse(await readFile(f.candidateReceiptPath, 'utf8'))
   expect(f.candidateReceiptPath).not.toBe(f.receiptPath)
@@ -427,6 +440,7 @@ it('keeps a signalled handoff unknown while the original file still serves', asy
   const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate)
   expect(outcome.status).toBe('unknown'); expect(outcome.signalSent).toBe(true)
   expect(f.signal).toHaveBeenCalledOnce()
+  expectOriginalRunChecks(2, 1)
   expect(outcome.error).toContain('has not mapped'); expect(await readFile(f.receiptPath)).toEqual(bytes)
 })
 
@@ -435,6 +449,7 @@ it.each(['timed out', 'exit 1'])('keeps the positively confirmed old service and
   f.versionFailure(new Error(`Private candidate version ${reason}`))
   const outcome = await installer.finishRuntimeUpgrade(plan, f.candidate)
   expect(outcome.status).toBe('old-confirmed'); expect(outcome.signalSent).toBe(false)
+  expectOriginalRunChecks(2, 2)
   expect(outcome.error).toContain(reason); expect(f.versionCalls()).toBe(2); expect(f.signal).not.toHaveBeenCalled()
   expect(await readFile(f.receiptPath)).toEqual(bytes)
 })
