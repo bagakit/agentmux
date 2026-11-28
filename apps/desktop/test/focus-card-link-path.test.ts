@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest'
-import { focusCardLinkPath } from '../src/renderer/src/lib/focus-card-link-path'
+import { focusCardLink } from '../src/renderer/src/lib/focus-card-link-path'
+
+const focusCardLinkPath = (...args: Parameters<typeof focusCardLink>) => focusCardLink(...args)?.path ?? null
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
 const view = box(0, 0, 660, 145)
@@ -74,5 +76,21 @@ it('keeps the painted route and bounds reads of unrelated card geometry', () => 
     right: 1180, top: 220 + index * 5, bottom: 260 + index * 5
   }))
   expect(focusCardLinkPath(source, target, pane, pane, unrelated, [text, ...unrelated], anchors)).toBe(original)
-  expect(farLeftReads / unrelated.length).toBeLessThan(110)
+  // The original route loops over many candidate samples. Unrelated boxes
+  // should only be read once to put them into the broad phase.
+  expect(farLeftReads).toBe(unrelated.length * 4)
+})
+
+it('shares the exact painted endpoint and tangent for both solid message arrivals', () => {
+  const route = focusCardLink(creator, child, view, view, [], [],
+    { ...ringAnchors, radius: 3.5 }, 'both')!
+  const main = route.path.split(' ')
+  const [end, start] = route.terminals.slice(2).split(' M ').map(segment => segment.split(' '))
+  expect(end?.slice(0, 2)).toEqual(main.slice(-2))
+  expect(start?.slice(0, 2)).toEqual(main.slice(1, 3))
+  const angle = (dx: number, dy: number) => Math.atan2(dy, dx)
+  expect(angle(Number(end![1]) - Number(end![4]), Number(end![0]) - Number(end![3])))
+    .toBeCloseTo(angle(Number(main.at(-1)) - Number(main.at(-3)), Number(main.at(-2)) - Number(main.at(-4))), 7)
+  expect(angle(Number(start![4]) - Number(start![1]), Number(start![3]) - Number(start![0])))
+    .toBeCloseTo(angle(Number(main[5]) - Number(main[2]), Number(main[4]) - Number(main[1])), 7)
 })

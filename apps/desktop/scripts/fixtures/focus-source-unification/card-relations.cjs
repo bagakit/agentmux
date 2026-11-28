@@ -32,10 +32,85 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
     const edge = document.querySelector(${JSON.stringify(message)})
     if (!edge) return null
     const path = edge.querySelector('[data-focus-message-from]'), style = getComputedStyle(path)
+    const terminal = edge.querySelector('.focus-message-terminal')
+    const spanData = terminal?.getAttribute('d')?.split(' M ').map((part, index) => index ? 'M ' + part : part) ?? []
+    const sameDirection = spanData.map((data, index) => {
+      const span = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+      span.setAttribute('d', data)
+      const length = path.getTotalLength(), endpoint = index ? 0 : length
+      const tip = path.getPointAtLength(endpoint), near = path.getPointAtLength(index ? .5 : length - .5)
+      const origin = span.getPointAtLength(0), along = span.getPointAtLength(.5)
+      return Math.hypot(tip.x - origin.x, tip.y - origin.y) < .1 &&
+        (near.x - tip.x) * (along.x - origin.x) + (near.y - tip.y) * (along.y - origin.y) > .24
+    })
+    const marker = document.getElementById(path.getAttribute('marker-end').slice(5, -1))
     return {
       from: JSON.parse(path.dataset.focusMessageFrom)[1], to: JSON.parse(path.dataset.focusMessageTo)[1],
       reverse: path.hasAttribute('marker-start'), forward: path.hasAttribute('marker-end'), dash: style.strokeDasharray,
+      continuous: terminal && getComputedStyle(terminal).strokeDasharray === 'none', sameDirection,
+      markerWidth: marker.markerWidth.baseVal.value,
       label: edge.getAttribute('aria-label'), creation: !!document.querySelector('[data-focus-creation-from]'),
+    }
+  })()`)
+  const expectDirectionalInk = edge => {
+    assert.ok(edge.continuous, 'Paint a solid terminal over the dashed relationship')
+    assert.deepEqual(edge.sameDirection, edge.reverse ? [true, true] : [true], 'The painted terminals share both the tip and direction of their original arrow')
+    assert.ok(edge.markerWidth >= 7 && edge.markerWidth <= 10, 'Arrow uses a readable but compact native size')
+  }
+  const measureInteraction = extra => read(`(async () => {
+    const board = document.querySelector('.focus-project-lanes__rows')
+    const edge = document.querySelector('[data-focus-message-from]')
+    const layer = edge.ownerSVGElement
+    const initialScroll = board.scrollTop
+    const extraNodes = document.createElement('div')
+    extraNodes.style.cssText = 'position:absolute;top:2200px;width:80%;height:240px;pointer-events:none'
+    for (let index = 0; index < ${extra}; index++) {
+      const row = document.createElement('div')
+      row.className = 'focus-context__copy'
+      row.textContent = 'Offscreen geometry fixture'
+      extraNodes.appendChild(row)
+    }
+    if (${extra}) board.appendChild(extraNodes)
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    await settle(); await settle()
+    const getRect = Element.prototype.getBoundingClientRect
+    const hit = SVGGeometryElement.prototype.isPointInStroke
+    let measuredOffscreen = 0, measured = 0, exactHits = 0
+    Element.prototype.getBoundingClientRect = function () {
+      if (extraNodes.contains(this)) measuredOffscreen++
+      if (board.contains(this)) measured++
+      return getRect.call(this)
+    }
+    SVGGeometryElement.prototype.isPointInStroke = function (point) {
+      if (layer.contains(this)) exactHits++
+      return hit.call(this, point)
+    }
+    const baseline = window.__focusRouteCalls ?? 0
+    const gaps = []
+    let previous
+    const path = edge.getAttribute('d')
+    try {
+      for (let frame = 0; frame < 18; frame++) {
+        await new Promise(resolve => requestAnimationFrame(time => {
+          if (previous !== undefined) gaps.push(time - previous)
+          previous = time
+          if (frame % 3 === 0) board.scrollTop = initialScroll + (frame % 2 ? 3 : 0)
+          const rect = getRect.call(board)
+          board.dispatchEvent(new PointerEvent('pointermove', {pointerType:'mouse', clientX:rect.left + 2, clientY:rect.top + 2, bubbles:true}))
+          resolve()
+        }))
+      }
+      await settle()
+      const sorted = gaps.sort((a, b) => a - b)
+      return { extra: ${extra}, measuredOffscreen, measured, exactHits, routes: (window.__focusRouteCalls ?? 0) - baseline,
+        visiblePaths: layer.querySelectorAll('.focus-creation-line').length, samePath: path === edge.getAttribute('d'),
+        p95MS: sorted[Math.floor(sorted.length * .95)] }
+    } finally {
+      Element.prototype.getBoundingClientRect = getRect
+      SVGGeometryElement.prototype.isPointInStroke = hit
+      extraNodes.remove()
+      board.scrollTop = initialScroll
+      await settle()
     }
   })()`)
   const expectMenu = async ticketIds => {
@@ -71,15 +146,35 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   assert.equal(edge.forward, true)
   assert.equal(edge.reverse, true, 'The actual message path paints a return arrow for the observed incoming direction')
   assert.notEqual(edge.dash, 'none')
+  expectDirectionalInk(edge)
   assert.match(edge.label, /核对发布版本与业务数据 → 补齐周报的渠道覆盖率 · 2 observed messages/)
   assert.match(edge.label, /补齐周报的渠道覆盖率 → 核对发布版本与业务数据 · 1 observed message/)
   const reads = await read('window.cardRelationsProof.reads()')
   assert.deepEqual(reads, [{ hostId: 'local', agentSessionId: 'working', options: { latest: true, limit: 50 } }])
   assert.ok(await read('window.cardRelationsProof.coordinatorReads()') <= 1, 'An original Runtime witness avoids repeated Coordinator lookups')
+  const normalCost = await measureInteraction(0), extraCost = await measureInteraction(240)
+  assert.equal(extraCost.measuredOffscreen, 0, 'Scrolling and pointer hit tests do not measure offscreen text')
+  assert.equal(extraCost.visiblePaths, normalCost.visiblePaths)
+  assert.equal(normalCost.routes, 0, 'A short scroll translates intact routes when their original geometry is unchanged')
+  assert.equal(extraCost.measured, normalCost.measured, 'Distant text adds no main-thread geometry measurements')
+  assert.deepEqual([extraCost.exactHits, extraCost.routes], [normalCost.exactHits, normalCost.routes],
+    'The same visible interaction does no extra exact hit tests or routing with unrelated scene growth')
+  assert.ok(normalCost.samePath && extraCost.samePath)
+  result.relationCost = [normalCost, extraCost]
   await capture('focus-card-relations-dark.png', 'Wide dark Focus Cards with one message edge sharing its endpoints with a creation edge')
   await read(`document.querySelector(${JSON.stringify(message)}).focus()`)
   await until('keyboard exposes message direction and counts', () =>
     read(`[...document.querySelectorAll('[role=tooltip]')].some(node => node.textContent.includes('2 observed messages'))`))
+  await until('keyboard message hint reveals both original terminals', () => read(`(() => {
+    const hint = [...document.querySelectorAll('[role=tooltip]')].find(node => node.textContent.includes('2 observed messages'))
+    if (!hint || getComputedStyle(hint).visibility !== 'visible') return false
+    const box = hint.getBoundingClientRect(), path = document.querySelector('[data-focus-message-from]')
+    const host = path.ownerSVGElement.getBoundingClientRect(), length = path.getTotalLength()
+    return [0, length].every(at => {
+      const point = path.getPointAtLength(at), x = point.x + host.x, y = point.y + host.y, pad = 9
+      return x + pad < box.left || x - pad > box.right || y + pad < box.top || y - pad > box.bottom
+    })
+  })()`))
   await capture('focus-message-keyboard-dark.png', 'Keyboard preview shows per-direction counts for the original message participants')
   await read(`(() => {
     const observer = new MutationObserver(() => {
@@ -112,6 +207,7 @@ module.exports = async function exerciseCardRelations({ win, read, until, settle
   await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
   await click(card('coverage'))
   await until('selection change reverses the message edge scope', async () => (await inspectMessage())?.from === 'coverage')
+  expectDirectionalInk(await inspectMessage())
   await capture('focus-card-relations-narrow-light.png', 'Narrow light Focus Cards retain independent creation and communication lines')
   await read(`document.querySelector(${JSON.stringify(goal('coverage'))}).focus()`)
   const second = await expectMenu(['coverage-data'])

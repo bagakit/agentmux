@@ -13,9 +13,9 @@ export default defineConfig({
     enforce: 'pre',
     transform(code, id) {
       if (!mutation || id.split('?')[0] !== owner) return
-      const before = 'textObstacles.filter(canOverlap), nearbySurfaces = surfaces.filter(canOverlap)'
+      const before = 'this.index.query(indexedBox(bounds, false))'
       if (code.split(before).length !== 2) throw new Error('Expected one exact Focus routing mutation site')
-      return { code: code.replace(before, 'textObstacles, nearbySurfaces = surfaces'), map: null }
+      return { code: code.replace(before, 'this.index.extent ? this.index.query(this.index.extent) : []'), map: null }
     }
   }],
   test: { include: ['apps/desktop/test/focus-card-link-path.test.ts'], passWithNoTests: false }

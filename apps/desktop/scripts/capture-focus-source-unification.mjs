@@ -16,7 +16,7 @@ const workfaces=process.argv[4]==='--workfaces', workfaceMutation=process.env.AG
 assert.ok(!workfaces || !workfaceMutation || workfaceMutation==='first-region-only', 'Known Focus workface mutation')
 const creationRelations=process.argv[4]==='--creation-relations', creationMutation=process.env.AGENTMUX_FOCUS_CREATION_MUTATION
 const cardRelations=process.argv[4]==='--card-relations', cardRelationMutation=process.env.AGENTMUX_FOCUS_CARD_RELATION_MUTATION
-assert.ok(!cardRelations || !cardRelationMutation || cardRelationMutation==='omit-return-arrow', 'Known Focus card relation mutation')
+assert.ok(!cardRelations || !cardRelationMutation || ['omit-return-arrow', 'detach-terminal', 'drop-route-reuse'].includes(cardRelationMutation), 'Known Focus card relation mutation')
 const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.env.AGENTMUX_FOCUS_RECENCY_MUTATION
 assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
 const addressing=process.argv[4]==='--addressing'
@@ -110,10 +110,22 @@ try{
       // The fixture loads from file://. Bundle the real worker at a same-origin URL.
       return {contents:`const fixtureLayoutURL = URL.createObjectURL(new Blob([${JSON.stringify(script)}], { type: 'text/javascript' }))\n${source.replace(workerUrl, 'fixtureLayoutURL')}`,loader:'ts'}
     }
-    if(cardRelations && cardRelationMutation==='omit-return-arrow' && component==='FocusCreationConnections.tsx'){
-      const original='markerStart={message && edge.received ? `url(#${messageArrow})` : undefined}'
-      assert.equal(source.split(original).length,2,'One original message return marker')
-      const code=source.replace(original,'markerStart={undefined}')
+    if (cardRelations && component === 'focus-card-link-path.ts') {
+      const anchor = 'const routingInputs = measuredObstacles'
+      assert.equal(source.split(anchor).length, 2, 'One actual Cards route calculation entry')
+      const code = source.replace(anchor, 'window.__focusRouteCalls = (window.__focusRouteCalls ?? 0) + 1\n  ' + anchor)
+      transformations.push({path:relative(root,path),fixture:'route-count',sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      return {contents:code,loader:'ts'}
+    }
+    if (cardRelations && cardRelationMutation && component === 'FocusCreationConnections.tsx') {
+      const anchors = {
+        'omit-return-arrow': ['markerStart={message && edge.received ? `url(#${messageArrow})` : undefined}', 'markerStart={undefined}'],
+        'detach-terminal': ['d={edge.terminals}', 'd={`M 0 0 L 10 10 ${edge.terminals}`}'],
+        'drop-route-reuse': ['if (previous?.input === input)', 'if (previous && false)'],
+      }
+      const [original, replacement] = anchors[cardRelationMutation]
+      assert.equal(source.split(original).length, 2, 'One original relation behavior for the mutation')
+      const code = source.replace(original, replacement)
       transformations.push({path:relative(root,path),mutation:cardRelationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'tsx'}
     }
