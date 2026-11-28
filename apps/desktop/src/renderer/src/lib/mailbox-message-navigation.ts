@@ -29,6 +29,8 @@ export type ConversationRevealRequest = {
   signal: AbortSignal
   sourceKey: string
   inputId?: string
+  /** Decorate visible prose only after the original record has been located. */
+  findText?: string
   isCurrent(): boolean
   /** Admit the prepared target to its original display before confirming actual DOM geometry. */
   present(): boolean

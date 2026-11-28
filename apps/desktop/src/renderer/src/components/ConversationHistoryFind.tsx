@@ -69,7 +69,7 @@ export function ConversationHistoryFind({ query, reference, routed }: { query: s
         {result.hits.length > 0 && <ol>{result.hits.map(hit => <Result key={focusHistoryHitKey(hit)} hit={hit} query={query} showId={(sameTime.get(timeGroup(hit)) ?? 0) > 1} select={setSelected} />)}</ol>}
       </div>
     </>}
-    {selected && <OriginalConversationRecord title="原消息" reference={selected.reference} routeHostId={selected.routeHostId}
+    {selected && <OriginalConversationRecord title="原消息" findText={query} reference={selected.reference} routeHostId={selected.routeHostId}
       identity={JSON.stringify(['history-find', selected.routeHostId, selected.reference])} returnFocus={selected.returnFocus} onClose={() => setSelected(null)} />}
   </section>
 }

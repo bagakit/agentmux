@@ -4,6 +4,8 @@ import { markProgrammaticReadingScroll } from '../lib/reading-scroll.js'
 import { ReadingFindBodies, type ReadingFindBody } from '../lib/reading-find-body.js'
 import { SemanticIcon } from '../theme/icons.js'
 
+export type ReadingPassage = { node: HTMLElement; query: string }
+
 type FindMatch = {
   node: HTMLElement
   range?: Range
@@ -26,7 +28,8 @@ function ReadingFindTrigger() {
 }
 
 /** One workface's loaded readable body; the original host still owns content and scrolling. */
-export function ReadingFind({ children, source, active = true, label, bodySelector, scrollSelector, onOpen, renderMore, className = '' }: {
+export function ReadingFind({ children, source, active = true, passage, label, bodySelector, scrollSelector, onOpen, renderMore, className = '' }: {
+  passage?: ReadingPassage | undefined
   children: ReactNode | ((trigger: ReactNode) => ReactNode); source: unknown; active?: boolean; label: string; bodySelector: string; scrollSelector: string; onOpen?: () => void; renderMore?: ((query: string) => ReactNode) | undefined; className?: string
 }) {
   const owner = useMemo(() => ({}), [source, active])
@@ -60,16 +63,19 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
   const currentId = id + '-current'
   const current = () => active && latest.current === owner && content.current?.isConnected
 
-  function paint(items: FindMatch[], index: number) {
-    const ranges = items.flatMap(item => item.range ? [item.range] : [])
+  function highlight(name: string, ranges: Range[]) {
     const view = content.current?.ownerDocument.defaultView as (Window & {
       Highlight?: new (...ranges: Range[]) => unknown
       CSS?: { highlights?: { set(name: string, highlight: unknown): void; delete(name: string): void } }
     }) | null
     const registry = view?.CSS?.highlights
     if (!registry || !view?.Highlight) return
-    registry.set(id, new view.Highlight(...ranges))
-    registry.set(currentId, new view.Highlight(...(items[index]?.range ? [items[index]!.range!] : [])))
+    registry.set(name, new view.Highlight(...ranges))
+  }
+  function paint(items: FindMatch[], index: number) {
+    const range = items[index]?.range
+    highlight(id, items.flatMap(item => item.range ? [item.range] : []))
+    highlight(currentId, range ? [range] : [])
   }
 
   function show() {
@@ -103,8 +109,8 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
       match.body.reveal()
     }
   }
-  function scrollToMatch(range: Range) {
-    if (!current() || !open) return
+  function scrollToMatch(range: Range, align: 'nearest' | 'center' = 'nearest') {
+    if (!current()) return
     const viewport = content.current!.querySelector<HTMLElement>(scrollSelector)
     if (!viewport || !viewport.contains(range.startContainer)) return
     // Reveal only within this original viewport (including an inner code scroller), never the page/Region.
@@ -116,7 +122,9 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
         const style = getComputedStyle(element)
         const top = box.top + (parseFloat(style.scrollPaddingTop) || 0) + 8
         const bottom = box.bottom - (parseFloat(style.scrollPaddingBottom) || 0) - 8
-        if (rect.top < top) element.scrollTop += rect.top - top
+        if (align === 'center' && element === viewport && rect.height < bottom - top) {
+          element.scrollTop += (rect.top + rect.bottom - top - bottom) / 2
+        } else if (rect.top < top) element.scrollTop += rect.top - top
         else if (rect.bottom > bottom) element.scrollTop += rect.bottom - bottom
         if (rect.left < box.left + 8) element.scrollLeft += rect.left - box.left - 8
         else if (rect.right > box.right - 8) element.scrollLeft += rect.right - box.right + 8
@@ -146,7 +154,18 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
   }, [owner])
   useLayoutEffect(() => {
     const root = content.current
-    if (!root || !open || !query || composing) return
+    if (!root || !current()) return
+    const registry = (root.ownerDocument.defaultView?.CSS as typeof CSS & { highlights?: { delete(name: string): void } })?.highlights
+    // An exact history reveal shares the highlight and viewport, without opening Find or watching the feed.
+    if (!open) {
+      if (!passage || !readableReadingBody(passage.node, root)) return
+      const range = readingMatchDetails(passage.node, passage.query, bodySelector, 'first')[0]?.range
+      if (!range) return
+      highlight(currentId, [range])
+      scrollToMatch(range, 'center')
+      return () => { registry?.delete(currentId) }
+    }
+    if (!query || composing) return
     const refresh = () => {
       if (!current()) return
       const expression = readingQuery(query)
@@ -193,10 +212,9 @@ export function ReadingFind({ children, source, active = true, label, bodySelect
     observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden', 'open', 'class', 'style'] })
     return () => {
       observer.disconnect(); refreshRef.current = null; matches.current = []; selected.current = null; pending.current = null
-      const registry = (root.ownerDocument.defaultView?.CSS as typeof CSS & { highlights?: { delete(name: string): void } })?.highlights
       registry?.delete(id); registry?.delete(currentId)
     }
-  }, [owner, open, query, composing, bodySelector, id, currentId, bodies])
+  }, [owner, open, query, composing, bodySelector, id, currentId, bodies, passage])
 
   // The caller owns its content tree. Only the placed trigger follows local Find updates.
   const readingContent = useMemo(() => {

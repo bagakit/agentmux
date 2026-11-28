@@ -13,7 +13,7 @@ import { conversationReadSourceKey, unreadSubmissionReadSources } from '@agentmu
 import { clearSelectionForReadingNavigation, observeReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import { CapturedConversationMessage, type CapturedMessagePresentation } from '@agentmux/client-ui/components/CapturedConversationMessage'
 import { ConversationHistoryFind } from './ConversationHistoryFind'
-import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
+import { ReadingFind, type ReadingPassage } from '@agentmux/client-ui/components/ReadingFind'
 import { useConversationTraceDisclosure } from '@agentmux/client-ui/conversation-trace-disclosure'
 import type { ConversationReplySource } from '@agentmux/core/prompt-reaction'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -565,7 +565,7 @@ export function ActivityView({
   const selectedIndex = selectedRecord?.target.kind === 'observed' ? selectedRecord.target.index : null
 
 
-  const [locateRequest, setLocateRequest] = useState<ConversationLocateRequest | null>(null)
+  const [locateRequest, setLocateRequest] = useState<(ConversationLocateRequest & { passage?: ReadingPassage }) | null>(null)
   const locatedMessageKey = locateRequest?.sourceKey
   useEffect(() => {
     if (!locateRequest) return
@@ -739,7 +739,9 @@ export function ActivityView({
   }
 
   // This same exact rendered-record owner also serves closed Sessions with no Run.
-  function locateLoadedRecord(sourceKey: string, isCurrent: () => boolean, focus = true, reference?: ConversationItemRef): boolean {
+  function locateLoadedRecord(sourceKey: string, isCurrent: () => boolean, {
+    focus = true, reference, findText
+  }: { focus?: boolean; reference?: ConversationItemRef; findText?: string | undefined } = {}): boolean {
     if (!readingEnabled || !feedEl?.isConnected || !isCurrent()) return false
     const exact = reference && JSON.stringify(reference)
     const matches = Array.from(feedEl.querySelectorAll<HTMLElement>('.log-turn[data-message-source-key], .conversation-a2a-notice[data-message-source-key], .conversation-reply-observation[data-message-source-key], .conversation-original-record[data-message-source-key], [data-conversation-process-source-key], [data-deferred-process-id][data-message-source-key], [data-turn-failure-record-id][data-message-source-key]'))
@@ -763,7 +765,11 @@ export function ActivityView({
     if (focus) focusTarget.focus({ preventScroll: true })
     const r = head.getBoundingClientRect(), viewport = feedEl.getBoundingClientRect()
     const inView = r.width > 0 && r.height > 0 && r.bottom > viewport.top && r.top < viewport.bottom
-    if (inView) setLocateRequest(current => current?.sourceKey === sourceKey ? current : { sourceKey })
+    if (inView) {
+      const body = findText && node.matches('.log-turn') ? node.querySelector<HTMLElement>('.log-turn__body') : null
+      if (body && findText) setLocateRequest({ sourceKey, passage: { node: body, query: findText } })
+      else setLocateRequest(current => current?.sourceKey === sourceKey ? current : { sourceKey })
+    }
     return inView
   }
 
@@ -775,7 +781,7 @@ export function ActivityView({
     const reader: LoadedConversationProse = {
       hostId: executionHostId, agentSessionId: sessionId,
       read: () => current() ? inspectLoadedConversationProse(feedEl, conversationRecords, sessionId) : [],
-      locate: entry => locateLoadedRecord(entry.sourceKey, current, true, entry.reference)
+      locate: entry => locateLoadedRecord(entry.sourceKey, current, { reference: entry.reference })
     }
     loadedProse.current = reader
     return () => { if (loadedProse.current === reader) loadedProse.current = null }
@@ -830,7 +836,7 @@ export function ActivityView({
     if (!thread) return Promise.resolve(false)
     const group = [...thread.querySelectorAll<HTMLElement>('[data-conversation-process-members]')].find(node =>
       outlineGroup ? node.dataset.conversationProcessGroup === outlineGroup : (JSON.parse(node.dataset.conversationProcessMembers!) as ConversationProcessMember[]).some(member => member.id === record.id))
-    if (!group) return Promise.resolve(locateLoadedRecord(sourceKey, isCurrent, focus))
+    if (!group) return Promise.resolve(locateLoadedRecord(sourceKey, isCurrent, { focus }))
     if (!outlineGroup) group.querySelector<HTMLButtonElement>('.wf-head[aria-expanded="false"]')?.click()
     revealSource(sourceKey)
     const scope = group, viewport = feedEl
@@ -848,7 +854,7 @@ export function ActivityView({
         if (!step?.querySelector(':scope > .wf-native-process__body:not([hidden])')) return
         const target = deferredReadingTarget(step)
         if (target && !target.closest('[hidden], [inert], [aria-hidden="true"]') && target.getBoundingClientRect().height > 0)
-          finish(locateLoadedRecord(sourceKey, isCurrent, focus))
+          finish(locateLoadedRecord(sourceKey, isCurrent, { focus }))
       }
       observer.observe(viewport, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-expanded', 'hidden', 'inert'] })
       signal.addEventListener('abort', cancel, { once: true })
@@ -959,7 +965,7 @@ export function ActivityView({
       if (conversationReading && (current.loading || current.inFlight || current.watch.binding || current.held)) return
       if (current.snapshot !== snapshot) return
       if (current.error && !acceptedTargetAvailable(current)) { revealRequest.complete(false, `读取对话失败：${current.error.message}`); return }
-      const located = locateLoadedRecord(revealRequest.sourceKey, revealRequest.isCurrent)
+      const located = locateLoadedRecord(revealRequest.sourceKey, revealRequest.isCurrent, { findText: revealRequest.findText })
       revealRequest.complete(located, located ? undefined : current.error ? `读取对话失败：${current.error.message}` : undefined)
     })
     return () => cancelAnimationFrame(frame)
@@ -1043,7 +1049,7 @@ export function ActivityView({
       locateRef.current.frame = null
       if (!current()) return
       if (target.kind === 'observed' && source !== conversationRecords && sourceKey) {
-        if (locateLoadedRecord(sourceKey, current, false)) didLocate()
+        if (locateLoadedRecord(sourceKey, current, { focus: false })) didLocate()
         return
       }
       findNode()?.querySelector<HTMLButtonElement>('.wf-tool-row[aria-expanded="false"]')?.click()
@@ -1251,6 +1257,7 @@ export function ActivityView({
           markProgrammaticReadingScroll(feedEl)
         }
       }}><ReadingFind
+    passage={locateRequest?.passage}
     active={readingEnabled} source={JSON.stringify([executionHostId, sessionId, conversationReading?.identity])}
     renderMore={conversationReading && readingVisible && !conversationReading.range ? query =>
       <ConversationHistoryFind key={JSON.stringify([conversationReading.identity, query])} query={query}

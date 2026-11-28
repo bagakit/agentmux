@@ -36,8 +36,8 @@ export function RecallOriginalRecord({ card, onClose }: { card: RecallCard; onCl
     identity={JSON.stringify(['recall-card', card.id, card.reference])} onClose={onClose} />
 }
 
-export function OriginalConversationRecord({ reference, routeHostId, title, identity, onClose, returnFocus }: {
-  reference: RecallCard['reference']; routeHostId: string; title: string; identity: string; onClose(): void; returnFocus?: HTMLElement
+export function OriginalConversationRecord({ reference, routeHostId, title, identity, onClose, returnFocus, findText }: {
+  reference: RecallCard['reference']; routeHostId: string; title: string; identity: string; onClose(): void; returnFocus?: HTMLElement; findText?: string
 }) {
   const [issue, setIssue] = useState<string | null>(null)
   const [located, setLocated] = useState(false)
@@ -49,6 +49,7 @@ export function OriginalConversationRecord({ reference, routeHostId, title, iden
   }, [identity])
   const request = useMemo<ConversationRevealRequest | null>(() => controller && ({
     generation: 1, record: reference, signal: controller.signal,
+    ...(findText ? { findText } : {}),
     sourceKey: conversationMessageSourceKey(reference.agentSessionId, reference.source) ?? '',
     isCurrent: () => !controller.signal.aborted,
     present: () => !controller.signal.aborted,
@@ -57,7 +58,7 @@ export function OriginalConversationRecord({ reference, routeHostId, title, iden
       if (found) setLocated(true)
       setIssue(found ? null : error ?? 'The exact original message could not be located.')
     }
-  }), [reference, controller])
+  }), [reference, controller, findText])
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />

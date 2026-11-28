@@ -17,7 +17,7 @@ export function readingMatches(root: HTMLElement, query: string, bodySelector: s
   return readingMatchDetails(root, query, bodySelector).map(match => match.range)
 }
 
-export function readingMatchDetails(root: HTMLElement, query: string, bodySelector: string): ReadingMatch[] {
+export function readingMatchDetails(root: HTMLElement, query: string, bodySelector: string, mode: 'first' | 'all' = 'all'): ReadingMatch[] {
   if (!query) return []
   const document = root.ownerDocument
   const view = document.defaultView
@@ -62,6 +62,7 @@ export function readingMatchDetails(root: HTMLElement, query: string, bodySelect
       const range = document.createRange()
       range.setStart(first.node, start - first.offset); range.setEnd(last.node, end - last.offset)
       ranges.push({ range, text: group.text, offset: start, occurrence, body, opaque: Boolean(group.boundary) })
+      if (mode === 'first') return ranges
     }
   }
   return ranges
@@ -71,9 +72,8 @@ export function readingQuery(query: string): RegExp {
   return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu')
 }
 
-export function literalReadingMatches(text: string, expression: RegExp): { offset: number; length: number }[] {
-  return Array.from(text.matchAll(expression),
-    match => ({ offset: match.index, length: match[0].length }))
+export function* literalReadingMatches(text: string, expression: RegExp) {
+  for (const match of text.matchAll(expression)) yield { offset: match.index, length: match[0].length }
 }
 
 /** Same visibility contract as the DOM walker, also used before reading deferred text. */
