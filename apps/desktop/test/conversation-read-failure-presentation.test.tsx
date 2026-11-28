@@ -24,7 +24,17 @@ afterEach(async () => {
 async function until(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 10000 }) }
 async function fixture() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const readers = new Map<ResizeObserver, { targets: Set<Element>; notify: ResizeObserverCallback }>()
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly targets = new Set<Element>()
+    constructor(private readonly notify: ResizeObserverCallback) {}
+    observe(target: Element): void {
+      this.targets.add(target)
+      readers.set(this as ResizeObserver, { targets: this.targets, notify: this.notify })
+    }
+    unobserve(target: Element): void { this.targets.delete(target) }
+    disconnect(): void { readers.delete(this as ResizeObserver) }
+  })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
   HTMLElement.prototype.scrollIntoView = vi.fn()
   const f = await nativeHistoryFixture('claude', jsonl([{ type: 'assistant', uuid: 'original-answer', sessionId: 'native-main',
@@ -68,7 +78,12 @@ async function fixture() {
     expect(bindingReads.mock.calls.length).toBeLessThanOrEqual(1)
     expect(bindingReads.mock.calls.every(([method]) => method === 'connection.binding.ls')).toBe(true)
   }
-  return { f, port, agent, host, reader, sample, unchanged, render: () => act(async () => root.render(<WorkspaceWorkbench workspaceId="workspace" />)) }
+  const resize = (target: HTMLElement) => act(async () => {
+    const active = [...readers].filter(([, reader]) => reader.targets.has(target))
+    expect(active.length).toBeGreaterThan(0)
+    for (const [observer, reader] of active) reader.notify([], observer)
+  })
+  return { f, port, agent, host, reader, sample, unchanged, resize, render: () => act(async () => root.render(<WorkspaceWorkbench workspaceId="workspace" />)) }
 }
 const button = (scope: ParentNode, label: string) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === label)!
 
@@ -114,9 +129,25 @@ it('measures original records only while reading away from the current tail', as
   document.getSelection()!.addRange(range)
   await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'terminal'))
   rowPosition += 80
+  readRow.mockClear()
   await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'activity'))
+  expect(readRow).not.toHaveBeenCalled()
+  expect(viewport.scrollTop).toBe(300)
+  await scroll(0)
+  expect(readRow).not.toHaveBeenCalled()
+  await h.resize(viewport)
   expect(viewport.scrollTop).toBe(380)
   expect(selected.isConnected).toBe(true)
+  expect(document.getSelection()!.getRangeAt(0)).toBe(range)
+
+  await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'terminal'))
+  rowPosition += 120
+  await act(async () => useAppStore.getState().setViewMode(h.agent.id, 'activity'))
+  // The user's own wheel and ensuing movement precede the first new layout observation.
+  await act(async () => viewport.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 })))
+  await scroll(420)
+  await h.resize(viewport)
+  expect(viewport.scrollTop).toBe(420)
   expect(document.getSelection()!.getRangeAt(0)).toBe(range)
   await h.unchanged()
 })
