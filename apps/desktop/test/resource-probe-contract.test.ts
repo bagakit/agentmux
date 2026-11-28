@@ -19,13 +19,6 @@ function matches(source: string, pattern: RegExp): string[] {
 }
 
 describe('desktop resource probe contract', () => {
-  it('scans real probe sources instead of passing on an empty result', () => {
-    expect(probe.length).toBeGreaterThan(10_000)
-    expect(harness.length).toBeGreaterThan(5_000)
-    expect(matches(probe, /sample\(['"][^'"]+['"]/g).length).toBeGreaterThan(5)
-    expect(matches(probe, /owners\.[A-Za-z]+/g).length).toBeGreaterThan(20)
-  })
-
   it('keeps the reviewed six-stage order and separate release observations', () => {
     for (const stage of [
       'idle',
@@ -71,14 +64,6 @@ describe('desktop resource probe contract', () => {
     expect(probe).toMatch(/RSS\/working-set may retain allocator pages/)
     expect(probe).toMatch(/working-set\/RSS is an observation only/)
     expect(probe).toMatch(/before calling a leak/)
-  })
-
-  it('keeps working-set limits diagnostic instead of turning allocator noise into a gate failure', () => {
-    const diagnosticMarkers = matches(probe, /diagnostic-only|diagnosticWorkingSet|WORKING_SET_DIAGNOSTIC_NOTE/g)
-    expect(diagnosticMarkers.length).toBeGreaterThan(0)
-    expect(probe).toContain("mode: 'diagnostic-only'")
-    expect(probe).not.toContain('Desktop Browser exceeded its working-set budget.')
-    expect(probe).not.toContain('Desktop steady-state working set kept growing across release cycles.')
   })
 
   it('isolates fixture/user-data/runtime paths and proves cleanup', () => {

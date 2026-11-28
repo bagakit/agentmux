@@ -9,10 +9,7 @@ import { DESKTOP_SESSION_ATTRIBUTE, desktopActionSelector } from '../src/shared/
 /**
  * Behavioural guards for `runDesktopResourceProbe`.
  *
- * WHY THIS FILE EXISTS. `resource-probe-contract.test.ts` next to it reads the probe's SOURCE
- * TEXT and asserts names/strings are present. That shape cannot observe three properties it was
- * believed to hold — all three were confirmed by mutation on prior observation, each leaving that suite
- * at `8 passed (8)`:
+ * The probe's source checks previously passed with each of these failures:
  *   1. swapping two entries of the report's `phaseOrder` literal,
  *   2. making `diagnosticWorkingSet` throw instead of returning an `exceeded` observation,
  *   3. inserting an early `throw error` at the top of the `catch` block, so the session cleanup
@@ -25,7 +22,7 @@ import { DESKTOP_SESSION_ATTRIBUTE, desktopActionSelector } from '../src/shared/
  * by mutation): dropping OR substituting a `phaseOrder` entry (not just swapping two), a release-
  * family reduction taking the wrong operand (`released`→`idle`, `Math.max`→`Math.min`), a limit
  * constant relaxed or cross-wired to a neighbour, a fresh diagnostics gate on a release-family
- * limit (not just the two original message strings the contract test blocklists), and a `.catch`
+ * limit, and a `.catch`
  * dropped from either cleanup stop so a rejecting teardown aborts the rest. Where a property is
  * deliberately left unguarded, the test that would own it says so at its site.
  *
