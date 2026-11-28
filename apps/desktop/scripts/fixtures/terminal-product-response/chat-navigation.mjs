@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 // Runs only in the private packaged Desktop. All times use the same Renderer clock.
-function watchConversation(entry, region, marker) {
+function watchConversation(entry, region, marker, expectedDrafts) {
   const visible = element => element?.checkVisibility({
     visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true
   }) && !element.closest('[hidden],[inert]')
@@ -51,7 +51,11 @@ function watchConversation(entry, region, marker) {
   }, { capture: true, signal })
   window.addEventListener('input', event => {
     if (timing?.keyAt !== undefined && isEditorEvent(event) && timing.inputAt === undefined) {
-      inputFrame = requestAnimationFrame(() => { timing.inputAt = performance.now() })
+      function observeDraft() {
+        if (expectedDrafts.includes(editor()?.textContent)) timing.inputAt = performance.now()
+        else inputFrame = requestAnimationFrame(observeDraft)
+      }
+      inputFrame = requestAnimationFrame(observeDraft)
     }
   }, { signal })
   return {
@@ -73,8 +77,9 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
   ]) {
     if (route === 'focus') await click('button.surface-navigation__focus')
     const region = `[data-workbench-region-id="${regionId}"]`
+    const expectedDrafts = route === 'space' ? ['a'] : ['ab', 'ba']
     const initial = await renderer.evaluate(`(globalThis.chatNavigation = (${watchConversation})(
-      ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(marker)})).initial`)
+      ${JSON.stringify(entry)}, ${JSON.stringify(region)}, ${JSON.stringify(marker)}, ${JSON.stringify(expectedDrafts)})).initial`)
     try {
       assert.deepEqual(initial, { readable: false, editable: false }, `${route} starts with the original conversation out of view`)
       await renderer.evaluate('productResponseWindow.start()')
@@ -87,8 +92,7 @@ export async function measureConversationNavigation({ renderer, click, waitFor, 
       await renderer.call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key })
       await renderer.call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode })
       const sample = await waitFor(`${route}: original conversation readable and key applied to the visible draft`, () => renderer.evaluate(
-        `(() => { const sample = chatNavigation.timing(); const text = chatNavigation.text();
-          return sample?.readableAt && sample.inputAt && ${route === 'space' ? 'text === "a"' : '/^(ab|ba)$/.test(text)'} && sample })()`))
+        '(() => { const sample = chatNavigation.timing(); return sample?.readableAt && sample.inputAt && sample })()'))
       receipt[route] = {
         clickEventToCaptureMs: sample.clickHandledAt - sample.clickAt,
         readableMs: sample.readableAt - sample.clickAt,
