@@ -2,6 +2,7 @@ import { fixturePath } from './helpers/fixture-values.js'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -149,7 +150,9 @@ async function nativeFixture(providerId: 'hermes' | 'opencode') {
       JSON.stringify({ type: 'text', text: 'Synthetic native opencode body' }))
   }
   db.close()
-  const { AgentMuxFileAgentSessionStore } = await import('../dist/index.js')
+  // Seed with the compiled store directly. Only the cold child imports the public entry.
+  const { AgentMuxFileAgentSessionStore } = createRequire(import.meta.url)('../dist/agent-session-store.js') as
+    typeof import('../dist/agent-session-store.js')
   const storePath = join(root, 'sessions.json')
   const store = new AgentMuxFileAgentSessionStore(storePath)
   await store.compareAndSwap(null, { kind: 'agent', agentSessionId: 'private-history',
