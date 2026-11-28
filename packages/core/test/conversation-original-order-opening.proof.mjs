@@ -424,7 +424,265 @@ async function proveScale() {
   })
 }
 
+function capturedSelection(record) {
+  return {
+    id: record.item?.id ?? record.recordId,
+    firstSequence: record.firstSequence,
+    sequence: record.sequence,
+    revision: record.revision,
+    retired: record.item === null
+  }
+}
+
+function capturedWireMembers(frame) {
+  return frame.items.flatMap(entry => entry.kind === 'item' ? entry.item.records : [])
+    .filter(record => record.reference.source.kind === 'captured')
+    .map(record => ({ id: record.reference.source.recordId, firstSequence: record.order.firstSequence, revision: record.revision }))
+}
+
+// Forward each query to the real Store and observe its selected version headers before projection.
+function observeCapturedSelections(store, processDetails, substitute = (_query, page) => page) {
+  const key = processDetails === 'outline' ? readCapturedProcessHistory : 'readCapturedHistory'
+  const read = store[key].bind(store)
+  const selections = []
+  store[key] = async (id, query) => {
+    if (!query?.order) return read(id, query)
+    assert.equal(id, agentSessionId)
+    const selection = { query }
+    selections.push(selection)
+    try {
+      const page = substitute(query, await read(id, query))
+      selection.records = page.records.map(capturedSelection)
+      return page
+    } catch (error) {
+      selection.error = error.code ?? error.message
+      throw error
+    }
+  }
+  return selections
+}
+
+async function proveHistoricalCoverage(processDetails) {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    const processId = 'original-next-process'
+    const promptId = 'prompt:earlier-0'
+    await capture(store, 'original-earliest', 10)
+    const process = (await store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: processId, agentSessionId, kind: 'tool_call', source: 'agentmux', status: 'complete',
+      title: 'Original next process', toolName: 'inspect', toolInput: 'original argument',
+      createdAt: 20, updatedAt: 20
+    } })).position
+    await capture(store, 'original-near-head', 40)
+    await capture(store, 'original-head', 50)
+    const prompt = (await store.applyTimelineMutation({ type: 'append', agentSessionId, item: {
+      id: promptId, agentSessionId, kind: 'user_message', source: 'user', status: 'recorded',
+      title: 'Original older input', content: 'Original older input', createdAt: 30, updatedAt: 30,
+      authorHuman: true, publicContent: 'confirmed', inputRef: promptKey(0),
+      inputOrigin: { queueId: 'original-input-queue', incarnation: 'original-input-incarnation', sequence: 1 },
+      inputSubmission: { status: 'admitted', observation: 'closed' }
+    } })).position
+    prepare(db)
+    const request = { ...reference, inputProjection: 'committed', limit: 2, maxBytes: 4 * 1024 * 1024,
+      ...(processDetails ? { processDetails } : {}) }
+    const read = cursor => complete(client, { ...request, ...(cursor ? { cursor } : {}) })
+    const openings = [await read(), await read(), await read()]
+    const cursors = openings.map(page => page.window.navigation.older)
+    assert(cursors.every(Boolean), 'every original opening must issue its first Older cursor')
+    assert.equal(new Set(cursors).size, 3, 'each phase must use an unvisited original view')
+    const originalCut = lastSource(openings[0])
+    assert.equal(originalCut.sequence, 5)
+    for (const opening of openings) {
+      assert.deepEqual(lastSource(opening), originalCut)
+      assert.deepEqual(capturedWireMembers(opening).map(member => member.id), ['original-head', 'original-near-head'])
+    }
+
+    const selections = observeCapturedSelections(store, processDetails)
+    const verifyOlder = async (cursor, phase) => {
+      selections.length = 0
+      const page = await read(cursor)
+      assert.equal(selections.length, 1, phase + ' must physically read the next captured page')
+      assert.equal(selections[0].error, undefined, phase + ' must read original order successfully')
+      const expected = [prompt, process].map(position => ({ ...position, retired: false }))
+      assert.deepEqual(selections[0].records, expected, phase + ' must select the original next members and versions')
+      const query = selections[0].query
+      assert.equal(query.epoch, originalCut.epoch)
+      assert.equal(query.throughSequence, originalCut.sequence)
+      assert.equal(query.order.through, originalCut.sequence)
+      assert(query.order.before.length > 0, phase + ' must use the original lane continuation')
+      assert.deepEqual(lastSource(page), originalCut)
+      const coverage = page.coverage.find(source => source.source.kind === 'captured')
+      assert.equal(coverage.current, 'partial')
+      assert.deepEqual(coverage.gaps, [])
+      const entries = page.items.map(entry => entry.kind === 'group' ? 'process-group' : entry.item.event.reference.source.recordId)
+      assert.deepEqual(entries, ['original-head', 'original-near-head', promptId, processDetails ? 'process-group' : processId])
+      assert(page.window.navigation.older, 'the earlier original remains reachable')
+      const expectedWire = ({ id, firstSequence, revision }) => ({ id, firstSequence, revision })
+      assert.deepEqual(capturedWireMembers(page).slice(2), (processDetails ? [prompt] : [prompt, process]).map(expectedWire))
+      if (processDetails) {
+        const [{ group }] = page.items.filter(entry => entry.kind === 'group')
+        assert.equal(group.recordCount, 1)
+        const detail = await complete(client, { ...request, processDetails: 'deferred', cursor: group.read })
+        assert.deepEqual(capturedWireMembers(detail), [expectedWire(process)])
+        assert.deepEqual(lastSource(detail), originalCut)
+      }
+    }
+
+    await verifyOlder(cursors[0], 'before fault')
+    db.exec(`CREATE TRIGGER historical_order_failure BEFORE UPDATE ON captured_order_cuts
+      BEGIN SELECT RAISE(ABORT, 'test historical derived watermark unavailable'); END`)
+    try {
+      const newer = await capture(store, 'captured-while-order-stalled', 70)
+      assert(newer.changed, 'the original capture must commit during the derived fault')
+      assert.equal(newer.stream.epoch, originalCut.epoch)
+      assert.equal(newer.stream.sequence, originalCut.sequence + 1)
+      const exact = await store.readCapturedHistory(agentSessionId, { epoch: newer.stream.epoch,
+        throughSequence: newer.stream.sequence, recordId: newer.position.id, recordRevision: newer.position.revision, limit: 1 })
+      assert.deepEqual(exact.records.map(capturedSelection), [{ ...newer.position, retired: false }])
+      const unavailable = await read()
+      assert.deepEqual(lastSource(unavailable), { ...originalCut, sequence: newer.stream.sequence })
+      assert(unavailable.coverage.some(source => source.source.kind === 'captured' && source.current === 'unavailable' &&
+        source.gaps.some(gap => gap.code === 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE')), 'fresh current order must report the actual derived fault')
+      await verifyOlder(cursors[1], 'during fault')
+    } finally { db.exec('DROP TRIGGER historical_order_failure') }
+
+    const original = originalRows(db)
+    prepare(db)
+    assert.deepEqual(originalRows(db), original)
+    const rebuilt = await read()
+    assert.equal(capturedWireMembers(rebuilt)[0].id, 'captured-while-order-stalled')
+    assert.equal(lastSource(rebuilt).sequence, originalCut.sequence + 1)
+    await verifyOlder(cursors[2], 'after rebuild')
+    console.log(JSON.stringify({ proof: 'historical-captured-coverage', processDetails: processDetails ?? 'plain',
+      epoch: originalCut.epoch, originalCut: originalCut.sequence, currentCut: lastSource(rebuilt).sequence, views: cursors.length }))
+  })
+}
+
+async function proveRetiredCapturedReturn() {
+  await withIsolatedStore(async ({ client, store, db }) => {
+    const total = 1_350, lastId = `return-reply-${total}`
+    await capture(store, 'return-reply-1', 1)
+    db.exec('BEGIN IMMEDIATE')
+    for (let sequence = 2; sequence <= total; sequence++) commitCapturedMutation(db, reply(`return-reply-${sequence}`, sequence))
+    db.exec('COMMIT')
+    prepare(db)
+
+    const limit = 100
+    const request = { ...reference, inputProjection: 'committed', limit, maxBytes: 4 * 1024 * 1024 }
+    const read = cursor => complete(client, { ...request, ...(cursor ? { cursor } : {}) })
+    const first = await read(), originalCut = lastSource(first), originalMembers = capturedWireMembers(first)
+    assert.equal(originalCut.sequence, total)
+    assert.deepEqual(originalMembers.map(member => member.id), Array.from({ length: limit }, (_, index) => `return-reply-${total - index}`))
+    let page = first
+    for (let turn = 0; turn < 13; turn++) {
+      assert(page.window.navigation.older)
+      page = await read(page.window.navigation.older)
+    }
+    assert.equal(capturedWireMembers(page).length, 1_200)
+    assert(!capturedWireMembers(page).some(member => member.id === lastId), 'the original head must be evicted before the return')
+    assert.equal(page.window.navigation.latest, undefined)
+
+    const revised = reply(lastId, total, 'later replacement that cannot fill the original gap')
+    const commit = await store.applyTimelineMutation({ ...revised, type: 'upsert', item: { ...revised.item, updatedAt: total + 1 } })
+    assert(commit.changed)
+    assert.equal(commit.stream.epoch, originalCut.epoch)
+    assert.equal(commit.stream.sequence, total + 1)
+    assert.notEqual(commit.position.revision, originalMembers[0].revision)
+    const original = await store.readCapturedHistory(agentSessionId, { epoch: originalCut.epoch, throughSequence: originalCut.sequence,
+      recordId: lastId, recordRevision: originalMembers[0].revision, limit: 1 })
+    assert.deepEqual(original.records.map(capturedSelection), [{ ...originalMembers[0], sequence: total, retired: true }])
+
+    let omitHealthyMember = false
+    const selections = observeCapturedSelections(store, undefined, (query, selected) => {
+      if (!omitHealthyMember || query.order.before.length) return selected
+      omitHealthyMember = false
+      return { ...selected, records: selected.records.filter(record => record.item?.id !== originalMembers[1].id) }
+    })
+    assert(page.window.navigation.newer)
+    page = await read(page.window.navigation.newer)
+    assert.equal(capturedWireMembers(page)[0].id, `return-reply-${total - limit}`)
+    const returnToHead = page.window.navigation.newer
+    assert(returnToHead)
+    omitHealthyMember = true
+    await assert.rejects(() => read(returnToHead), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' },
+      'a matching retired header must not excuse a missing healthy selected member')
+    assert.equal(omitHealthyMember, false, 'the tampered original page must actually reach the Reader')
+
+    selections.length = 0
+    const returned = await read(returnToHead)
+    assert.equal(selections.length, 1, 'returning must physically read the evicted original page')
+    assert.deepEqual(selections[0].query.order, { through: originalCut.sequence, before: [] })
+    assert.equal(selections[0].query.throughSequence, originalCut.sequence)
+    assert.equal(selections[0].query.epoch, originalCut.epoch)
+    assert.deepEqual(selections[0].records, originalMembers.map((member, index) => ({ ...member, sequence: total - index, retired: index === 0 })))
+    const members = capturedWireMembers(returned)
+    assert.deepEqual(members.slice(0, limit - 1), originalMembers.slice(1))
+    assert.equal(members[limit - 1].id, `return-reply-${total - limit}`)
+    assert(!members.some(member => member.id === lastId))
+    assert.deepEqual(lastSource(returned), originalCut)
+    assert.equal(returned.window.navigation.newer, null)
+    const coverage = returned.coverage.find(source => source.source.kind === 'captured')
+    assert.equal(coverage.current, 'partial')
+    assert.deepEqual(coverage.gaps.map(gap => gap.code), ['AGENT_CONVERSATION_VERSION_UNAVAILABLE'])
+    assert.equal(coverage.gaps[0].continuation, undefined)
+    console.log(JSON.stringify({ proof: 'retired-captured-return', before: total, returnedPhysicalMembers: selections[0].records.length,
+      retainedVisibleMembers: limit - 1, originalRevision: originalMembers[0].revision, changedMembershipRejected: true }))
+  })
+}
+
+async function proveHistoricalReturn() {
+  await proveHistoricalCoverage()
+  await proveHistoricalCoverage('outline')
+  await proveRetiredCapturedReturn()
+  await withIsolatedStore(async ({ store, db }) => {
+    await capture(store, 'other-original', 100)
+    const input = reply('prompt:earlier-0', 200)
+    const base = { ...input, item: { ...input.item, kind: 'user_message', source: 'user', authorHuman: true,
+      publicContent: 'confirmed', inputRef: promptKey(0) } }
+    await store.applyTimelineMutation(base)
+    prepare(db)
+    const initial = capturedStream(db, agentSessionId)
+    db.exec(`CREATE TRIGGER historical_order_failure BEFORE UPDATE ON captured_order_cuts
+      BEGIN SELECT RAISE(ABORT, 'test historical derived watermark unavailable'); END`)
+    const move = sequence => store.applyTimelineMutation({ ...base, type: 'upsert', item: {
+      ...base.item, updatedAt: 200 + sequence, inputOrigin: { queueId: 'late-original', incarnation: 'same-original', sequence },
+      inputSubmission: { status: 'admitted', observation: 'closed' }
+    } })
+    const middle = await move(3)
+    const later = await move(4)
+    assert.equal(initial.sequence + 1, middle.position.sequence)
+    assert.equal(middle.position.sequence + 1, later.position.sequence)
+    db.exec('DROP TRIGGER historical_order_failure')
+    prepare(db)
+    const stream = capturedStream(db, agentSessionId)
+    const select = cut => selectCapturedOrder(db, agentSessionId, stream, cut, [], 2).records
+      .find(member => member.record_id === base.item.id)
+    assert.deepEqual([select(initial.sequence).position, select(middle.position.sequence).position, select(later.position.sequence).position],
+      [initial.sequence, 3, 4])
+    const retired = await store.readCapturedHistory(agentSessionId, { epoch: initial.epoch, throughSequence: middle.position.sequence,
+      recordId: middle.position.id, recordRevision: middle.position.revision, limit: 1 })
+    assert.deepEqual(retired.records.map(capturedSelection), [{ ...middle.position, retired: true }])
+    db.exec(`CREATE TRIGGER cannot_retain_order_fact BEFORE INSERT ON captured_retired_order
+      BEGIN SELECT RAISE(ABORT, 'keep original body when its order fact is unavailable'); END`)
+    assert((await move(5)).changed)
+    const retained = await store.readCapturedHistory(agentSessionId, { epoch: initial.epoch, throughSequence: later.position.sequence,
+      recordId: later.position.id, recordRevision: later.position.revision, limit: 1 })
+    assert.deepEqual(retained.records.map(capturedSelection), [{ ...later.position, retired: false }])
+    db.exec(`DROP TRIGGER cannot_retain_order_fact;
+      CREATE TRIGGER cannot_retain_order_fact BEFORE INSERT ON captured_retired_order
+      BEGIN SELECT RAISE(ROLLBACK, 'test original version transaction rollback'); END`)
+    const beforeRollback = capturedStream(db, agentSessionId)
+    await assert.rejects(move(6), /Session persistence is unavailable/)
+    assert.deepEqual(capturedStream(db, agentSessionId), beforeRollback)
+    db.exec('DROP TRIGGER cannot_retain_order_fact')
+    db.exec('DROP TABLE captured_order_members')
+    assert.throws(() => prepare(db), { code: 'AGENT_CONVERSATION_CAPTURE_ORDER_UNAVAILABLE' })
+    console.log(JSON.stringify({ proof: 'retired-order-fact-catch-up', original: initial.sequence,
+      middle: middle.position.sequence, latest: later.position.sequence, bodyRetainedOnFactFailure: true, missingPrefixReported: true }))
+  })
+}
+
 const scenarios = new Map([
+  ['historical-coverage', proveHistoricalReturn],
   ['existing', () => proveOpening(2, false)], ['incremental', () => proveOpening(100, true)],
   ['existing-outline', () => proveOpening(2, false, 'outline')], ['incremental-outline', () => proveOpening(100, true, 'outline')],
   ['reclassification', proveReclassification], ['fault', proveFaultAndRollback],
