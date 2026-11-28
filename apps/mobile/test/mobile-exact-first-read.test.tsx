@@ -67,12 +67,13 @@ async function wait(check: () => void) {
   await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 10000, interval: 20 })
 }
 
-async function mountConnection(offer?: ConnectionOffer) {
+async function mountConnection(offer?: ConnectionOffer, onDeviceClient?: (client: AgentMuxHostedClient | null) => void) {
   const { MobileConnectionRoot } = await import('../src/connection/MobileConnectionRoot')
   const { createBrowserPlatform } = await import('../src/platform/browser')
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(document.getElementById('root')!)
-  await act(async () => root.render(<MobileConnectionRoot native={false} platform={createBrowserPlatform()} {...(offer ? { offer } : {})} />))
+  await act(async () => root.render(<MobileConnectionRoot native={false} platform={createBrowserPlatform()}
+    {...(offer ? { offer } : {})} {...(onDeviceClient ? { onDeviceClient } : {})} />))
   return async () => {
     await act(async () => root.unmount())
     ports.roots.splice(ports.roots.indexOf(root), 1)
@@ -139,6 +140,55 @@ it('the mobile cold entry keeps the original device when its stored credential d
     await wait(() => expect(document.body.textContent).toContain('原连接密钥无法确认'))
     expect(f.handshakes()).toBe(before)
     expect(ports.clients).toHaveLength(0)
+  } finally { await unmount() }
+})
+
+it.each(['while opening', 'after admission'] as const)('the mobile cold entry does not expose the previous Host after a workface replacement %s', async stage => {
+  const f = await actualRelayOwner(), { keyPair, offer } = f.options
+  ports.pair = keyPair
+  const workface = getDeviceWorkface()
+  const pair = await mountConnection(offer)
+  await wait(() => expect(workface.snapshotIdentity().host?.devicePublicKeyB64).toBe(exportPublicKey(keyPair.publicKey)))
+  await pair()
+  const original = workface.recordIdentity(), arrived = held(), proceed = held()
+  const publications: Array<AgentMuxHostedClient | null> = []
+  if (stage === 'while opening') {
+    let holding = true
+    f.reply(async (frame, connection, send) => {
+      if (holding && f.requests.some(request => request.connection === connection && request.frame.id === frame.id &&
+        request.frame.method === 'runtime.owner.identity')) {
+        holding = false; arrived.resolve(); await proceed.promise
+      }
+      await send(frame)
+    })
+  }
+  const unmount = await mountConnection(undefined, client => publications.push(client))
+  try {
+    if (stage === 'while opening') await arrived.promise
+    else await wait(() => expect(publications.filter(Boolean)).toHaveLength(1))
+    await act(async () => workface.replaceBackup({ ...emptyDeviceWorkface(), host: { origin: location.origin, hostId: 'replacement-host' },
+      selectedSessionId: 'replacement-session' }))
+    proceed.resolve()
+    await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('unavailable'))
+    expect(publications.filter(Boolean), 'The previous Host must not be exposed to the replacement local workface')
+      .toHaveLength(stage === 'while opening' ? 0 : 1)
+    if (stage === 'after admission') expect(publications.at(-1)).toBeNull()
+    expect(workface.snapshotIdentity()).toMatchObject({ host: { hostId: 'replacement-host' } })
+    expect(workface.recordIdentity()).not.toBe(original)
+    expect(f.rawInput).not.toHaveBeenCalled()
+  } finally { proceed.resolve(); await unmount() }
+})
+
+it('the mobile cold entry keeps the authenticated client when saving the original binding fails', async () => {
+  const f = await actualRelayOwner()
+  ports.pair = f.options.keyPair
+  const workface = getDeviceWorkface()
+  vi.spyOn(workface, 'confirmHost').mockRejectedValueOnce(new Error('Private device storage write unavailable'))
+  const unmount = await mountConnection(f.options.offer)
+  try {
+    await wait(() => expect(document.querySelector('.mobile-app')?.getAttribute('data-connection')).toBe('connected'))
+    expect((await ports.clients[0]!.readAgentSession('caller'))?.run.runId).toBe('run-caller')
+    expect(workface.snapshotIdentity().host).toBeNull()
   } finally { await unmount() }
 })
 
