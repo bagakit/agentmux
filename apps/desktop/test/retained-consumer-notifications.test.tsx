@@ -27,7 +27,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { sessionNameMetadataRecord } from '../src/renderer/src/lib/session-name-metadata'
 import { replaceSessionPresentation, sessionPresentationById, sessionTakeoverPresentations, uniqueSessionPresentation } from '../src/renderer/src/lib/session-presentation'
 import { composerDOM, composerSession, composerConfig } from './helpers/composer-dom-fixture'
-import { moteTopic, ordinaryTopicId, scratchWorkspace } from './fixtures/mote-workface'
+import { defaultAgent, defaultTab, executionAgent, moteTopic, moteTopics, ordinaryTopicId, scratchWorkspace, seedMoteWorkface } from './fixtures/mote-workface'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { nativeHistoryFixture } from '../../../packages/core/test/fixtures/native-history-session'
 
@@ -461,6 +461,59 @@ it('the original pending Pane reads current exact name metadata on reveal, renam
   expect(dom.container.querySelector('.ProseMirror')).toBe(editor)
   expect(dom.draft(id)).toBe('Original unsent draft')
   expect(useAppStore.getState().pendingAgentLaunches[id]?.request?.hostId).toBe('local')
+})
+
+it.each([1, 8])('Region topic checks use current preferences at close, not unrelated runtime updates across %i split Tabs', async count => {
+  seedMoteWorkface()
+  const workspaceId = scratchWorkspace.id, groupId = 'mote-group'
+  const tabs = Array.from({ length: count }, (_, index) => {
+    const base = index === 0 ? defaultTab : { ...createWorkbenchTab(`split-${index}`, {
+      kind: 'agent', phase: 'attached', regionId: `agent-${index}`, workspaceId, sessionId: `other-${index}`
+    }), topicId: defaultTab.topicId }
+    return workbenchTabs.addWorkbenchRegion(base, base.layout.activeRegionId, 'right', {
+      kind: 'launcher', workspaceId, regionId: `neighbor-${index}`
+    })
+  })
+  const prepare = vi.fn().mockRejectedValue(new Error('Stop at the captured close request'))
+  const reportError = vi.fn()
+  useAppStore.setState(state => ({
+    tabs: Object.fromEntries(tabs.map(tab => [tab.id, tab])),
+    sessions: [...state.sessions, ...tabs.slice(1).map((_, index) => composerSession(`other-${index + 1}`))],
+    layouts: { [workspaceId]: createWorkspaceLayout(groupId, tabs.map(tab => tab.id)) },
+    activeWorkspaceId: workspaceId, prepareWorkbenchClose: prepare, reportError
+  }))
+  const reads = vi.spyOn(topics, 'scratchTopicsForWorkspace')
+  const surface = (visible: boolean) => <WorkspaceWorkbench workspaceId={workspaceId} topicId={defaultTab.topicId} interactiveResize={false} visible={visible} />
+  await dom.render(surface(true))
+  const close = () => dom.container.querySelector<HTMLButtonElement>('[data-workbench-region-id="default-region"] .workbench-region__close')!
+  expect(dom.container.querySelectorAll('[data-workbench-region-id] .workbench-region__close')).toHaveLength(count * 2)
+  const launcher = () => dom.container.querySelector('[data-workbench-region-id="neighbor-0"]')?.textContent
+  expect(close()).toBeTruthy()
+  reads.mockClear()
+  await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: 'local', event: {
+    type: 'agent-status', agentSessionId: executionAgent.id, state: 'working',
+    evidence: { source: 'native-hook', observedAt: 3, run: executionAgent.control.run }
+  } }))
+  expect(sessionPresentationById(useAppStore.getState().sessions).get(executionAgent.id)?.status.observedAt).toBe(3)
+  expect(reads).not.toHaveBeenCalled()
+  await dom.render(surface(false))
+  const conversation = { hostId: defaultAgent.hostId, sessionId: defaultAgent.id, displayWorkspaceId: workspaceId,
+    groupId, tabId: defaultTab.id, regionId: defaultTab.layout.activeRegionId }
+  const pinned = { ...moteTopics[0]!, quickMode: { status: 'saved' as const, defaults: { executorId: 'saved-missing', conversation }, version: 'saved' } }
+  const publish = (topic: typeof moteTopics[number]) => useAppStore.setState({ scratchTopicSnapshots: { [workspaceId]: {
+    scope: topics.scratchTopicsScope(scratchWorkspace), revision: 1, topics: [topic], error: null, reading: false
+  } } })
+  await act(async () => publish(pinned))
+  await dom.render(surface(true))
+  expect(launcher()).toContain('saved-missing')
+  await act(async () => close().click())
+  expect(prepare).not.toHaveBeenCalled()
+  expect(reportError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('main Agent conversation stays open') }), expect.anything())
+  await act(async () => publish(moteTopics[0]!))
+  expect(launcher()).not.toContain('saved-missing')
+  await act(async () => close().click())
+  expect(prepare).toHaveBeenCalledExactlyOnceWith({ target: { kind: 'region', displayWorkspaceId: workspaceId,
+    groupId, tabId: defaultTab.id, regionId: conversation.regionId }, keepAgentSessions: false })
 })
 
 it('the mounted Workbench uses its cheap-facts mode cache and preserves invalidation', async () => {
