@@ -9,6 +9,7 @@ export type ProjectRailNode<T extends RailProject = RailProject> = {
   depth: number
   /** 同一算法确认的最深祖先；顶层为 null。 */
   parentId: string | null
+  children: ProjectRailGroup<T>[]
 }
 
 export type ProjectRailGroup<T extends RailProject = RailProject> = {
@@ -18,6 +19,23 @@ export type ProjectRailGroup<T extends RailProject = RailProject> = {
   label: string | null
   hostId: string
   nodes: ProjectRailNode<T>[]
+}
+
+export function projectRailNodes<T extends RailProject>(groups: readonly ProjectRailGroup<T>[]): ProjectRailNode<T>[] {
+  return groups.flatMap(group => group.nodes.flatMap(node => [node, ...projectRailNodes(node.children)]))
+}
+
+export function filterProjectRail<T extends RailProject>(
+  groups: readonly ProjectRailGroup<T>[],
+  matches: (project: T, group: ProjectRailGroup<T>) => boolean
+): ProjectRailGroup<T>[] {
+  return groups.flatMap(group => {
+    const nodes = group.nodes.flatMap(node => {
+      const children = filterProjectRail(node.children, matches)
+      return children.length || matches(node.project, group) ? [{ ...node, children }] : []
+    })
+    return nodes.length ? [{ ...group, nodes }] : []
+  })
 }
 
 /** 缩进封顶。再深的目录也不继续吃标题宽度（密度合同《Project Rail Nesting Indent》）。 */
@@ -65,58 +83,32 @@ export function projectRailTree<T extends RailProject>(projects: readonly T[]): 
     if (deepest) parentOf.set(project.id, deepest)
   }
 
-  const depthOf = new Map<string, number>()
-  function depth(project: T): number {
-    const cached = depthOf.get(project.id)
-    if (cached !== undefined) return cached
-    const parent = parentOf.get(project.id)
-    // 先占位再递归：路径不可能成环，但缓存写在前面可以让"祖先链很长"退化成一次遍历。
-    depthOf.set(project.id, 0)
-    const value = parent ? Math.min(depth(parent) + 1, PROJECT_RAIL_MAX_DEPTH) : 0
-    depthOf.set(project.id, value)
-    return value
-  }
-
-  // 分组只看顶层 Project：被嵌套的那些跟着它们的祖先走，不另起一组。
-  const groups = new Map<string, ProjectRailGroup<T>>()
+  const children = new Map<string | null, T[]>()
   for (const project of projects) {
-    if (parentOf.has(project.id)) continue
-    const groupPath = parentPath(project.repoPath)
-    const key = JSON.stringify([project.hostId, groupPath])
-    const existing = groups.get(key)
-    if (existing) existing.nodes.push({ project, depth: 0, parentId: null })
-    else {
-      groups.set(key, {
-        groupPath,
-        label: basename(groupPath),
-        hostId: project.hostId,
-        nodes: [{ project, depth: 0, parentId: null }]
-      })
-    }
+    const parent = parentOf.get(project.id)?.id ?? null
+    const siblings = children.get(parent)
+    if (siblings) siblings.push(project)
+    else children.set(parent, [project])
   }
 
-  // 子孙紧跟在自己的祖先后面，缩进表达包含关系。
-  for (const group of groups.values()) {
-    const ordered: ProjectRailNode<T>[] = []
-    const visit = (parent: T): void => {
-      ordered.push({ project: parent, depth: depth(parent), parentId: parentOf.get(parent.id)?.id ?? null })
-      for (const child of projects) {
-        if (parentOf.get(child.id) === parent) visit(child)
-      }
+  function organize(parent: T | null, depth: number): ProjectRailGroup<T>[] {
+    const parentId = parent?.id ?? null
+    const groups = new Map<string, { path: string; hostId: string; nodes: ProjectRailNode<T>[] }>()
+    for (const project of children.get(parentId) ?? []) {
+      const path = parentPath(project.repoPath)
+      const key = JSON.stringify([project.hostId, path])
+      const node = { project, depth, parentId, children: organize(project, Math.min(depth + 1, PROJECT_RAIL_MAX_DEPTH)) }
+      const existing = groups.get(key)
+      if (existing) existing.nodes.push(node)
+      else groups.set(key, { path, hostId: project.hostId, nodes: [node] })
     }
-    for (const node of group.nodes) visit(node.project)
-    group.nodes = ordered
+    return [...groups.values()].map(group => {
+      const showGroup = group.nodes.length > 1 && group.path !== parent?.repoPath.replace(/[\\/]+$/, '')
+      return { hostId: group.hostId, nodes: group.nodes, groupPath: showGroup ? group.path : null,
+        label: showGroup ? basename(group.path) : null }
+    })
   }
-
-  // 单例不成组：分组头只领一个成员时不携带信息，退化成平铺的顶层行。
-  // 数的是**顶层**成员（depth 0）而不是节点总数：分组头说的是"这几个共处一个父目录"，
-  // 而嵌套的子孙并不在那个父目录里——它们的归属已经由缩进表达了。一个独苗项目底下挂着
-  // 一串子项目时，`[父目录]` 这个头同样只领一个成员，同样是噪音。
-  return [...groups.values()].map((group) =>
-    group.nodes.filter((node) => node.depth === 0).length > 1
-      ? group
-      : { ...group, groupPath: null, label: null }
-  )
+  return organize(null, 0)
 }
 
 /**

@@ -18,13 +18,15 @@ import { folderSpaceIconTarget, type SpaceIconTarget } from '../lib/space-object
 import { ProjectActivity } from './ProjectActivity'
 import { useDirectorySessions } from '../lib/workbench-session-subscriptions'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react'
 import { PROJECT_RAIL_DENSITY_DEFAULT, type ProjectRailDensity, type WorkspaceRecord, type SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import {
   projectGroupKey,
   projectRailNavigation,
   projectRailTree,
+  projectRailNodes,
+  filterProjectRail,
   PROJECT_RAIL_MAX_DEPTH,
   removeProjectWorkspaces,
   railGroupAddress,
@@ -59,11 +61,6 @@ const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 
 function folderSectionKey(hostId: string): string { return hostId === 'local' ? 'space:folders' : `space:folders:${hostId}` }
 function projectCollapseKey(id: string): string { return `project:${id}` }
-function isPathInside(inner: string, outer: string): boolean {
-  const root = outer.replace(/[\\/]+$/, '')
-  return inner.startsWith(`${root}/`) || inner.startsWith(`${root}\\`)
-}
-
 export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const displayPath = usePathDisplay()
   const config = useAppStore((state) => state.config)
@@ -129,16 +126,15 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
   const { scratch, projects } = navigation
   const associations = useGitProjectAssociations(projects, config?.hosts, visible)
   const groups = useMemo(() => projectRailTree(projects), [projects])
-  const projectNodes = useMemo(() => groups.flatMap((group) => group.nodes), [groups])
-  const shownGroups = useMemo(() => groups.map((group) => {
-    if (!filtering) return group
-    const hits = group.nodes.filter(({ project }) => matchesSpaceQuery(
-      query, 'Folders', config?.hosts.find(host => host.id === group.hostId)?.label, group.label ?? undefined, group.groupPath ?? undefined,
-      project.name, project.repoPath, project.hostId,
-      ...project.workspaces.flatMap((workspace) => [workspace.name, workspace.path, workspace.branch])
-    ))
-    return { ...group, nodes: group.nodes.filter(({ project }) => hits.some(({ project: hit }) => hit.id === project.id || (hit.hostId === project.hostId && isPathInside(hit.repoPath, project.repoPath)))) }
-  }).filter((group) => group.nodes.length > 0), [groups, filtering, query, config?.hosts])
+  const projectNodes = useMemo(() => new Map(projectRailNodes(groups).map(node => [node.project.id, node])), [groups])
+  const rolledWorkspaces = useMemo(() => new Map([...projectNodes].map(([id, node]) => [id,
+    [...node.project.workspaces, ...projectRailNodes(node.children).flatMap(child => child.project.workspaces)]
+  ])), [projectNodes])
+  const shownGroups = useMemo(() => !filtering ? groups : filterProjectRail(groups, (project, group) => matchesSpaceQuery(
+    query, 'Folders', config?.hosts.find(host => host.id === group.hostId)?.label, group.label ?? undefined, group.groupPath ?? undefined,
+    project.name, project.repoPath, project.hostId,
+    ...project.workspaces.flatMap((workspace) => [workspace.name, workspace.path, workspace.branch])
+  )), [groups, filtering, query, config?.hosts])
   const folderSections = useMemo(() => {
     const hostIds = [...new Set(['local', ...(config?.hosts.map(host => host.id) ?? []), ...projects.map(project => project.hostId)])]
     return hostIds.map(hostId => ({ hostId, key: folderSectionKey(hostId),
@@ -149,18 +145,6 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }))
   }, [config?.hosts, projects, shownGroups])
 
-  // Relations change with the folder projection, not with each Session update.
-  const projectRelations = useMemo(() => {
-    const nodes = new Map(projectNodes.map((node) => [node.project.id, node.project]))
-    const ancestors = new Map(projectNodes.map(({ project }) => [project.id, projectNodes.filter((node) =>
-      node.project.id !== project.id && node.project.hostId === project.hostId && isPathInside(project.repoPath, node.project.repoPath)
-    ).sort((a, b) => a.project.repoPath.length - b.project.repoPath.length).map((node) => node.project.id)]))
-    const descendants = new Map(projectNodes.map(({ project }) => [project.id, [] as string[]]))
-    for (const [id, parents] of ancestors) for (const parent of parents) descendants.get(parent)!.push(id)
-    const groupKeys = new Map(groups.flatMap((group) => group.nodes.map((node) => [node.project.id, projectGroupKey(group)] as const)))
-    const rolledWorkspaces = new Map(projectNodes.map(({ project }) => [project.id, [project.id, ...descendants.get(project.id)!].flatMap(id => nodes.get(id)!.workspaces)]))
-    return { nodes, ancestors, descendants, groupKeys, rolledWorkspaces }
-  }, [projectNodes, groups])
   const activeWorkspace = useMemo(() => originalSpaceWorkspace(useAppStore.getState(), activeWorkspaceId, currentCoreSpatialGraph()),
     [config, activeWorkspaceId, workbenchSpaceSelection, sourceInputs])
   // 密度是看法不是数据：缺席即默认档，读处一律 `?? 'default'`，不改树结构/归属/选中/滚动位置。
@@ -252,14 +236,11 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     })
   }
 
-  function projectRow({ project, depth }: ProjectRailNode) {
-    const ancestors = projectRelations.ancestors.get(project.id) ?? []
-    if (!filtering && ancestors.some((id) => collapsedProjectGroups[projectCollapseKey(id)] === true)) return null
-    const parentKey = ancestors.at(-1) ?? projectRelations.groupKeys.get(project.id) ?? folderSectionKey(project.hostId)
-    const descendants = projectRelations.descendants.get(project.id) ?? []
-    const hasChildren = descendants.length > 0
+  function projectRow({ project, depth }: ProjectRailNode, parentKey: string) {
+    const children = projectNodes.get(project.id)?.children ?? []
+    const hasChildren = children.length > 0
     const collapsed = !filtering && collapsedProjectGroups[projectCollapseKey(project.id)] === true
-    const workspaces = collapsed ? projectRelations.rolledWorkspaces.get(project.id)! : project.workspaces
+    const workspaces = collapsed ? rolledWorkspaces.get(project.id) ?? project.workspaces : project.workspaces
     return <ProjectPresence key={project.id} workspaces={workspaces} recencyWorkspaces={project.workspaces} visible={visible}>{(projectSessions, lastActivityAt) => {
       const target = folderSpaceIconTarget(project)
       const manualIcon = icons[target.key] ?? null
@@ -396,6 +377,26 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
     }}</ProjectPresence>
   }
 
+  function renderProjectGroups(groups: readonly ProjectRailGroup[], parentKey: string, depth: number): ReactNode {
+    return groups.map(group => {
+      const key = projectGroupKey(group)
+      const collapsed = !filtering && key !== null && collapsedProjectGroups[key] === true
+      const rowDepth = Math.min(depth + (key === null ? 0 : 1), PROJECT_RAIL_MAX_DEPTH + 2)
+      const rows = collapsed ? null : group.nodes.map(node => <Fragment key={node.project.id}>
+        {projectRow({ ...node, depth: rowDepth }, key ?? parentKey)}
+        {filtering || !collapsedProjectGroups[projectCollapseKey(node.project.id)]
+          ? renderProjectGroups(node.children, node.project.id, rowDepth + 1) : null}
+      </Fragment>)
+      if (key === null) return <Fragment key={group.nodes[0]?.project.id}>{rows}</Fragment>
+      return <div className="project-rail-group" key={key}>
+        <GroupHeader group={group} parentKey={parentKey} depth={Math.min(depth, PROJECT_RAIL_MAX_DEPTH + 2)}
+          collapsed={collapsed} filtering={filtering} visible={visible}
+          onToggle={() => { if (!filtering) toggleProjectGroup(key) }} />
+        {rows}
+      </div>
+    })
+  }
+
   return (
     <aside className="sidebar project-rail" {...(railDensity !== 'default' ? { 'data-rail-density': railDensity } : {})}>
       <header className="project-rail-titlebar">
@@ -447,29 +448,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
           {homeReads[section.hostId]?.error ? <DeviceHomeFailure label={section.label} error={homeReads[section.hostId]!.error} onRetry={() => void openDeviceHome(section.hostId)} /> : null}
           {!foldersCollapsed ? <SourceFolderNavigation navigation={sourceFolders} hostId={section.hostId} /> : null}
           {filtering && section.groups.length === 0 && sourceProjectCount === 0 ? <p className="space-tree-empty" role="status">No matching Folders</p> : null}
-          {foldersCollapsed ? null : section.groups.map((group) => {
-            const key = projectGroupKey(group)
-            const collapsed = !filtering && key !== null && collapsedProjectGroups[key] === true
-            return (
-              <div className="project-rail-group" key={`${group.hostId}:${group.groupPath ?? group.nodes[0]?.project.id}`}>
-                {group.label && key !== null ? (
-                  <GroupHeader
-                    group={group}
-                    parentKey={section.key}
-                    collapsed={collapsed}
-                    filtering={filtering}
-                    visible={visible}
-                    onToggle={() => { if (!filtering) toggleProjectGroup(key) }}
-                  />
-                ) : null}
-                {collapsed ? null : group.nodes.map((node) => projectRow({
-                  ...node,
-                  // One category step; a path group and real directory nesting add their own steps.
-                  depth: 1 + (group.groupPath ? 1 : 0) + Math.min(node.depth, PROJECT_RAIL_MAX_DEPTH)
-                }))}
-              </div>
-            )
-          })}
+          {foldersCollapsed ? null : renderProjectGroups(section.groups, section.key, 1)}
           {section.projects.length === 0 && sourceProjectCount === 0 && !filtering && !foldersCollapsed ? (
             <div className="workspace-list__empty"><span>{section.hostId === 'local' ? 'Open a folder to get started.' : 'No folders registered in this window.'}</span></div>
           ) : null}
@@ -516,6 +495,7 @@ export function WorkspaceSidebar({ visible = true }: { visible?: boolean }) {
 function GroupHeader({
   group,
   parentKey,
+  depth,
   collapsed,
   filtering,
   visible,
@@ -523,13 +503,14 @@ function GroupHeader({
 }: {
   parentKey: string
   group: ProjectRailGroup
+  depth: number
   collapsed: boolean
   filtering: boolean
   visible: boolean
   onToggle: () => void
 }) {
   const displayPath = usePathDisplay()
-  const workspaces = useMemo(() => group.nodes.flatMap(node => node.project.workspaces), [group.nodes])
+  const workspaces = useMemo(() => projectRailNodes([group]).flatMap(node => node.project.workspaces), [group])
   const groupSessions = useDirectorySessions(workspaces, visible)
   const attention = rowAttention(groupSessions)
   const activity = agentActivityCounts(groupSessions)
@@ -542,13 +523,14 @@ function GroupHeader({
   const idleLabel = idle > 0 ? `${idle} idle` : null
   const unknownLabel = activity.unknown > 0 ? `${activity.unknown} activity unknown` : null
   const requestLabel = activity.needsYou > 0 && attention.category !== 'needs-you' ? rowAttentionLabel({ ...attention, category: 'needs-you', count: activity.needsYou }) : null
-  const topLevel = group.nodes.filter((node) => node.depth === 0).length
+  const topLevel = group.nodes.length
   const memberLabel = `${topLevel} ${topLevel === 1 ? 'project' : 'projects'}`
   return (
     <div className="project-rail-entry" data-space-entry>
       <button
         type="button"
         className="project-rail-group__header"
+        style={{ '--rail-depth': depth } as CSSProperties}
         aria-label={[group.label, memberLabel, workingLabel, idleLabel, unknownLabel, requestLabel, attentionLabel].filter(Boolean).join(' · ')}
         aria-expanded={!collapsed}
         data-space-nav={projectGroupKey(group) ?? undefined}

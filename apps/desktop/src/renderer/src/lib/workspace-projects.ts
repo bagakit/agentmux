@@ -26,7 +26,7 @@ export function projectRailNavigation(workspaces: readonly WorkspaceRecord[]): {
   }
 }
 
-export { projectRailTree, PROJECT_RAIL_MAX_DEPTH, railGroupAddress, projectGroupKey } from '@agentmux/client-ui/project-rail-tree'
+export { projectRailTree, projectRailNodes, filterProjectRail, PROJECT_RAIL_MAX_DEPTH, railGroupAddress, projectGroupKey } from '@agentmux/client-ui/project-rail-tree'
 export type ProjectRailNode = import('@agentmux/client-ui/project-rail-tree').ProjectRailNode<WorkspaceProject>
 export type ProjectRailGroup = import('@agentmux/client-ui/project-rail-tree').ProjectRailGroup<WorkspaceProject>
 

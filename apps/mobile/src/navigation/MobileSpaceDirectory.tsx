@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AgentMuxSpaceCatalog, AgentMuxSpaceFact } from '@agentmux/core/control'
-import { projectRailTree, projectGroupKey, railGroupAddress } from '@agentmux/client-ui/project-rail-tree'
+import { projectRailTree, projectRailNodes, filterProjectRail, projectGroupKey, railGroupAddress, PROJECT_RAIL_MAX_DEPTH, type ProjectRailGroup } from '@agentmux/client-ui/project-rail-tree'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { isPrimaryMoteSpace } from '@agentmux/core/mote-preferences'
 
@@ -25,12 +25,16 @@ export function MobileSpaceDirectory({ catalog, home, query, selectedSpaceId, on
   const folders = useMemo(() => home === 'space' ? projectRailTree(catalog.spaces.filter(space => space.kind === 'folder').map(space => ({
     id: space.spaceId, hostId: space.hostId, repoPath: space.directoryPath, space
   }))) : [], [catalog.spaces, home])
-  const folderParents = useMemo(() => new Map(folders.flatMap(group => group.nodes.map(node => [node.project.id, node.parentId] as const))), [folders])
-  const folderBranches = useMemo(() => new Set([...folderParents.values()].filter((id): id is string => id !== null)), [folderParents])
-  const matchingFolders = new Set(filtering && home === 'space' ? folders.flatMap(group => group.nodes.filter(node => matching(node.project.space)).map(node => node.project.id)) : [])
-  if (filtering) for (const id of [...matchingFolders]) {
-    for (let parent = folderParents.get(id); parent; parent = folderParents.get(parent)) matchingFolders.add(parent)
-  }
+  type FolderGroup = ProjectRailGroup<{ id: string; hostId: string; repoPath: string; space: AgentMuxSpaceFact }>
+  const folderBranches = useMemo(() => new Set(projectRailNodes(folders).filter(node => node.children.length).map(node => node.project.id)), [folders])
+  const groupLabels = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const group of [...folders, ...projectRailNodes(folders).flatMap(node => node.children)]) {
+      if (group.label) counts.set(group.label, (counts.get(group.label) ?? 0) + 1)
+    }
+    return counts
+  }, [folders])
+  const shownFolders = filtering ? filterProjectRail(folders, project => matching(project.space)) : folders
   const tabCounts = useMemo(() => {
     const members = new Map<string, string[]>()
     for (const binding of catalog.bindings) members.set(binding.zoneId, [...(members.get(binding.zoneId) ?? []), binding.spaceId])
@@ -40,7 +44,7 @@ export function MobileSpaceDirectory({ catalog, home, query, selectedSpaceId, on
     }
     return counts
   }, [catalog.bindings, catalog.tabs, home])
-  const row = (space: AgentMuxSpaceFact, depth = 0) => {
+  const row = (space: AgentMuxSpaceFact, depth = 0, children?: ReactNode) => {
     const open = expanded.has(space.spaceId)
     const hasChildren = (tabCounts.get(space.spaceId) ?? 0) > 0 || folderBranches.has(space.spaceId)
     const entry = <button type="button" className="mobile-space-row" aria-expanded={hasChildren ? open : undefined} onClick={() => {
@@ -54,7 +58,28 @@ export function MobileSpaceDirectory({ catalog, home, query, selectedSpaceId, on
     return <li key={space.spaceId} className="mobile-space-node" data-space-id={space.spaceId} style={{ '--tree-depth': depth } as import('react').CSSProperties}>
       {renderPrimary ? <div className="mobile-space-entry">{entry}{renderPrimary(space)}</div> : entry}
       {open && <div role="group" aria-label={`${space.name} 的 Tabs`} className="mobile-space-children">{renderContents(space)}</div>}
+      {children}
     </li>
+  }
+  function renderFolders(groups: readonly FolderGroup[], depth: number, nested = false): ReactNode {
+    return groups.map(group => {
+      const key = projectGroupKey(group)
+      const rowDepth = Math.min(depth + (key && nested ? 1 : 0), PROJECT_RAIL_MAX_DEPTH)
+      const entries = group.nodes.map(node => {
+        const children = node.children.length > 0 && (filtering || expanded.has(node.project.id))
+          ? <ul className="mobile-space-tree mobile-session-list">{renderFolders(node.children, rowDepth + 1, true)}</ul> : null
+        return row(node.project.space, rowDepth, children)
+      })
+      if (!key) return <Fragment key={group.nodes[0]?.project.id}>{entries}</Fragment>
+      return <li key={key} className="mobile-space-node" style={{ '--tree-depth': depth } as import('react').CSSProperties}>
+        <details className="mobile-tree-folder-group" open>
+          <summary title={group.groupPath ?? undefined}><SemanticIcon name="navigation.disclosure" size={13} /><span>{group.label}</span>
+            {group.label && group.groupPath && (groupLabels.get(group.label) ?? 0) > 1 ? <small>{railGroupAddress(group.groupPath)}</small> : null}
+          </summary>
+          <ul className="mobile-space-tree mobile-session-list">{entries}</ul>
+        </details>
+      </li>
+    })
   }
   if (home === 'mote') {
     const primaries = spaces.filter(isPrimaryMoteSpace)
@@ -85,18 +110,7 @@ export function MobileSpaceDirectory({ catalog, home, query, selectedSpaceId, on
     })}
     {hosts.map(host => <details className="mobile-tree-section" key={host} open>
       <summary title={host === 'local' ? undefined : host}><SemanticIcon name="object.folders" size={14} /><strong>{host === 'local' || hosts.length === 1 ? '文件夹' : host}</strong></summary>
-      {folders.filter(group => group.hostId === host).map((group, index) => {
-        const nodes = group.nodes.filter(node => !filtering || matchingFolders.has(node.project.id))
-        const shownNodes = new Map<string, boolean>()
-        const entries = nodes.map(node => {
-          const shown = filtering || node.parentId === null || (shownNodes.get(node.parentId) === true && expanded.has(node.parentId))
-          shownNodes.set(node.project.id, shown)
-          return shown ? row(node.project.space, node.depth) : null
-        })
-        if (!nodes.length) return null
-        return group.groupPath ? <details key={projectGroupKey(group)} className="mobile-tree-folder-group" open><summary title={group.groupPath}><SemanticIcon name="navigation.disclosure" size={13} /><span>{group.label}</span>{folders.filter(other => other.label === group.label).length > 1 && <small>{railGroupAddress(group.groupPath)}</small>}</summary><ul className="mobile-space-tree mobile-session-list">{entries}</ul></details>
-          : <ul className="mobile-space-tree mobile-session-list" key={index}>{entries}</ul>
-      })}
+      <ul className="mobile-space-tree mobile-session-list">{renderFolders(shownFolders.filter(group => group.hostId === host), 0)}</ul>
     </details>)}
     {spaces.some(space => space.kind !== 'folder' && matching(space)) && <details className="mobile-tree-section" open><summary><SemanticIcon name="object.topic" size={14} /><strong>Topics 与其他</strong></summary>
       <ul className="mobile-space-tree mobile-session-list">{spaces.filter(space => space.kind !== 'folder' && matching(space)).map(space => row(space))}</ul></details>}

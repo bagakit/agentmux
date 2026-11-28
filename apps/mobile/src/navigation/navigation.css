@@ -24,7 +24,9 @@
 .mobile-spatial-resource { display: flex; align-items: center; gap: 8px; padding: 8px 4px; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-spatial-resource small { display: block; font-size: var(--fs-meta); }
 .mobile-space-tree { list-style: none; margin: 0; padding: 0; }
-.mobile-space-node { --space-tree-indent: calc(var(--tree-depth, 0) * 12px); padding-left: var(--space-tree-indent); }
+.mobile-space-node { --space-tree-indent: calc(var(--tree-depth, 0) * 12px); }
+.mobile-space-node > .mobile-space-entry { padding-left: var(--space-tree-indent); }
+.mobile-spatial-panel .mobile-space-node > .mobile-space-row { padding-left: calc(4px + var(--space-tree-indent)); }
 .mobile-spatial-panel .mobile-space-row { width: 100%; display: flex; align-items: center; background: transparent; text-align: left; border-radius: var(--mobile-radius-sm); }
 .mobile-space-row > strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .mobile-space-row > small { color: var(--text-3); flex: none; font-variant-numeric: tabular-nums; }
@@ -72,3 +74,4 @@
 .mobile-app .mobile-space-row > strong { font-size: var(--fs-lead); font-weight: 600; white-space: normal; overflow-wrap: anywhere; }
 .mobile-app .mobile-space-row[aria-expanded='true']::before { background: transparent; }
 .mobile-app .mobile-tree-section > summary, .mobile-app .mobile-tree-folder-group > summary { min-height: 44px; padding: 2px; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }
+.mobile-app .mobile-space-node > .mobile-tree-folder-group > summary { padding-left: calc(2px + var(--space-tree-indent)); }

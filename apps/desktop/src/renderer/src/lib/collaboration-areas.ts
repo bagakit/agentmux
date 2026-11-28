@@ -4,7 +4,7 @@ import { originalTopicAddress, topicSpatialAddress } from '../../../shared/space
 import type { WorkspaceRecord } from '../../../shared/contracts'
 import { collaborationSubjectKey, type CollaborationArea } from './agent-collaboration'
 import { createWorkspaceAgentListSelector, type WorkspaceAgentExecutionResolver, type WorkspaceAgentScopeState, type WorkspaceAgentList, type WorkspaceAgentSources } from './workspace-agent-scope'
-import { projectRailNavigation, projectRailTree, workspaceProjectId } from './workspace-projects'
+import { projectRailNavigation, projectRailNodes, projectRailTree, workspaceProjectId } from './workspace-projects'
 import { categorySpaceIconTarget, folderSpaceIconTarget, topicSpaceIconTarget } from './space-object-appearance'
 import { scratchTopicsForConfig, scratchTopicKind } from './scratch-topic-snapshots'
 
@@ -37,7 +37,7 @@ export function createCollaborationAreasSelector(resolve: WorkspaceAgentExecutio
       return select({ ...state, workbenchSpaceSelection: choice }, workspace, state.sessions, sources)
     }
     const { scratch, projects } = projectRailNavigation(state.config?.workspaces ?? [])
-    const parents = new Map(projectRailTree(projects).flatMap(group => group.nodes.map(node => [node.project.id, node.parentId] as const)))
+    const parents = new Map(projectRailNodes(projectRailTree(projects)).map(node => [node.project.id, node.parentId]))
     for (const project of projects) {
       const lists = project.workspaces.map(workspace => list('workspace:' + workspace.id, workspace, null))
       areas.push({ id: project.id, name: project.name, kind: 'project', parentId: parents.get(project.id) ?? null, iconTarget: folderSpaceIconTarget(project),
