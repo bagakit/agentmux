@@ -185,7 +185,6 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 .launch-surface[data-density='compact'] .launcher-environment__title { gap: var(--sp-2); }
 .launch-surface[data-density='compact'] .launcher-agents-head { margin-bottom: var(--sp-2); }
 .launch-surface[data-density='compact'] .launcher-agents-head__identity { flex: 1; min-width: 0; }
-.launch-surface[data-density='compact'] .launcher-primary-actions { order: -1; margin-left: auto; }
 .launch-surface[data-density='compact'] .agent-catalog { max-height: 60px; }
 .launch-surface[data-density='compact'] .agent-catalog-wrapper { margin-bottom: var(--sp-4); }
 .launch-surface[data-density='compact'] .launcher-composer { --composer-input-height: clamp(3rem, calc(var(--launcher-region-height, 400px) * .16), 4rem); --composer-input-max: var(--composer-input-height); }
@@ -265,7 +264,7 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
   .launch-surface[data-density='compact'] .launcher-environment__path { line-height: 1.2; }
 }
 
-/* A short, wide Group keeps the original input and launch actions together. */
+/* A short, wide Group shares the first row between project and Agent configuration. */
 @container launcher (min-width: 640px) {
   .launch-surface[data-short='true'] > .surface-state__content > .surface-state__body { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--sp-2) var(--sp-4); }
   .launch-surface[data-short='true'] .surface-state__body > * { grid-column: 1 / -1; }
@@ -275,8 +274,12 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
   .launch-surface[data-short='true'] .launcher-environment__path { flex: 1; padding-inline-start: 0; }
   .launch-surface[data-short='true'] .launcher-environment__execution-label { display: none; }
   .launch-surface[data-short='true'] .launcher-agents-head { grid-column: 2; grid-row: 1; width: 240px; max-width: 100%; margin: 0; }
-  .launch-surface[data-short='true'] .launcher-composer { grid-column: 1; grid-row: 2; --composer-input-height: 40px; --composer-input-max: 40px; }
-  .launch-surface[data-short='true'] .launch-surface__footer { display: contents; }
-  .launch-surface[data-short='true'] .launcher-primary-actions { grid-column: 2; grid-row: 2; justify-self: end; margin: 0; }
-  .launch-surface[data-short='true'] .launcher-mote { grid-column: 1 / -1; }
+  .launch-surface[data-short='true'] .launcher-composer { --composer-input-height: 40px; --composer-input-max: 40px; }
+  .launch-surface[data-short='true'] .launch-surface__footer { margin-top: 0; }
+  :where(.workbench-region:has(> .workbench-region__close)) .launch-surface[data-short='true'] .launcher-agents-head {
+    margin-inline-end: var(--region-close-clearance);
+  }
+}
+:where(.workbench-region:has(> .workbench-region__close)) .launch-surface[data-density='compact'] .launcher-environment {
+  padding-inline-end: var(--region-close-clearance);
 }
