@@ -279,6 +279,27 @@ it.each(['body', 'outside-composer'])('avoids protection scans with no selection
   } finally { composer.remove() }
 })
 
+it('releases the focused process on moving to the draft after an empty reader first mounts its page', async () => {
+  const controller: { current: ConversationPresentationController | null } = { current: null }
+  const original = frame(page(item('original', 'activity'))), next = frame(page(item('replacement')))
+  const onRelease = vi.fn(() => controller.current!.canPresent(next))
+  const presentation = { controller, pending: false, watchSelection: true, onRelease }
+  await draw(frame(page()), { page: null, coverage: [], presentation })
+  expect(host.querySelector('.conversation-native-thread')).toBeNull()
+  await draw(original, { presentation })
+  const action = host.querySelector<HTMLButtonElement>('.wf-head')!
+  await act(async () => action.focus())
+  expect(controller.current!.canPresent(next)).toBe(false)
+  expect(document.activeElement).toBe(action)
+  expect(onRelease).not.toHaveReturnedWith(true)
+  const draft = document.createElement('textarea'); document.body.append(draft)
+  try {
+    await act(async () => draft.focus())
+    expect(document.activeElement).toBe(draft)
+    expect(onRelease).toHaveReturnedWith(true)
+  } finally { draft.remove() }
+})
+
 it('still retains a changed record with local focus and releases after focus leaves', async () => {
   const controller: { current: ConversationPresentationController | null } = { current: null }
   const presentation = { controller, pending: false, onRelease: vi.fn() }

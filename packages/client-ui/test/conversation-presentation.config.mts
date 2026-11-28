@@ -7,9 +7,11 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_PRESENTATION_MUTATION
 const file = 'packages/client-ui/src/lib/use-conversation-record-layout.ts'
 const owner = mutation === 'ignore-cold-selected-candidates' ? 'packages/client-ui/src/lib/conversation-body-work.ts'
+  : mutation === 'subscribe-before-mount' ? 'packages/client-ui/src/components/ConversationView.tsx'
   : mutation === 'ignore-precommit-selection' ? 'packages/client-ui/src/lib/use-conversation-reading-selection.ts'
   : mutation === 'ignore-commit-anchor' || mutation === 'restore-without-capture' ? 'packages/client-ui/src/components/ConversationReadingCommit.tsx' : file
 const edits: Record<string, [string, string]> = {
+  'subscribe-before-mount': ['showReading && reading.active !== false', 'reading.active !== false'],
   'scan-unprotected-records': ['if (range || focused && focused !== document?.body && root?.contains(focused))', 'if (true)'],
   'ignore-parent-change': ['prior.parent === next.parent', 'true'],
   'ignore-role-revision': ['prior.version === next.version', 'true'],
