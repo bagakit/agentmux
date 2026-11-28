@@ -24,12 +24,15 @@ const terminal = [...args, 'apps/desktop/test/terminal-webgl-visibility.test.tsx
 run('terminal-stages', terminal)
 const clickRoutes = [...args, 'apps/desktop/test/focus-agent-navigation.test.tsx', '-t', 'against the same original workface']
 run('focus-and-space-clicks', clickRoutes)
+const exactFocus = [...args, 'apps/desktop/test/focus-agent-navigation.test.tsx', '-t', 'projects only the chosen Tab']
+run('exact-focus-projection', exactFocus)
 run('public-get-watch', [...args, 'packages/core/test/metrics-control-host.test.ts', '-t', 'keeps unsupported typed|coalesces synchronous snapshots'])
 const mutants = ['button-disconnected', 'placement-disconnected', 'terminal-disconnected', 'coarse-occurrence', 'unbounded-records', 'departed-callback']
 for (const mutant of mutants) run('mutation-' + mutant, mutant === 'terminal-disconnected' ? terminal
   : [...args, 'apps/desktop/test/tab-switch-observation.test.ts', 'apps/desktop/test/tab-switch-mounted.test.tsx'], mutant)
 const focusMutants = ['focus-card-disconnected', 'focus-republish-selection']
 for (const mutant of focusMutants) run('mutation-' + mutant, clickRoutes, mutant)
+run('mutation-focus-project-all-tabs', exactFocus, 'focus-project-all-tabs')
 run('mutation-terminal-visibility-disconnected', [...args, 'apps/desktop/test/tab-switch-observation.test.ts'], 'terminal-visibility-disconnected')
 writeFileSync(resolve(evidence, 'result.json'), JSON.stringify({ passed: true,
-  mutants: [...mutants, ...focusMutants, 'terminal-visibility-disconnected'] }, null, 2) + '\n')
+  mutants: [...mutants, ...focusMutants, 'focus-project-all-tabs', 'terminal-visibility-disconnected'] }, null, 2) + '\n')

@@ -8,6 +8,7 @@ const edits: Record<string, [string, string, string]> = {
   'focus-card-disconnected': ['App.tsx', 'tabSwitchObservation.begin(target, mode, click.eventTimestamp, click.start, \'focus-card-click\')', '(-1)'],
   'focus-republish-selection': ['store.ts',
     'if (!sameWorkbenchProjectionSelection(currentFocus.execution.reference ?? null, target)) {', '{'],
+  'focus-project-all-tabs': ['store.ts', '{ onlyTabId: agentFocus.execution.reference?.tabId }) }', '{}) }'],
   'placement-disconnected': ['components/StableWorkbenchView.tsx', "if (!switchTarget || (kind === 'region') !== (projection?.entity.kind === 'region')) return", 'if (switchTarget) return'],
   'terminal-disconnected': ['components/TerminalView.tsx', '() => switchReaderRef.current?.() ?? null', '() => null'],
   'terminal-visibility-disconnected': ['lib/tab-switch-observation.ts', 'if (facts.visible) record.terminalVisibleMs ??= elapsed()', '/* mutant: omit first visibility */'],

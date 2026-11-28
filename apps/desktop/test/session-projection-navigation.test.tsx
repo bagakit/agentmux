@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { parseAgentMuxControlRequest } from '@agentmux/core'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
+import { directoryIdentity, homeZoneId, workspaceZoneId } from '../src/shared/space-addresses'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { api } from '../src/renderer/src/lib/api'
 import { addWorkbenchRegion, createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -172,9 +173,13 @@ describe('existing Session projection navigation', () => {
     const start = vi.spyOn(api.sessions, 'launchAgent'), stop = vi.spyOn(api.sessions, 'stop'), recover = vi.spyOn(api.sessions, 'recover')
     await openLocations()
     expect(locationRows()).toHaveLength(2)
+    const topicSpace = directoryIdentity('local', _hygiene_fixturePath('scratch/topic--existing'))
+    const otherSpace = directoryIdentity('local', _hygiene_fixturePath('other'))
     expect(locationRows().map(row => JSON.parse(row.title))).toEqual(expect.arrayContaining([
-      { displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'topic-group', tabId: 'target', regionId: 'a-region' },
-      { displayWorkspaceId: 'other', groupId: 'other-group', tabId: 'duplicate', regionId: 'duplicate-region' }
+      { displayWorkspaceId: SCRATCH_WORKSPACE_ID, groupId: 'topic-group', tabId: 'target', regionId: 'a-region',
+        spaceId: topicSpace, zoneId: homeZoneId(topicSpace) },
+      { displayWorkspaceId: 'other', groupId: 'other-group', tabId: 'duplicate', regionId: 'duplicate-region',
+        spaceId: otherSpace, zoneId: workspaceZoneId(otherSpace, 'other') }
     ]))
     expect(useAppStore.getState().activeWorkspaceId).toBe('repo')
     expect(useAppStore.getState().mainSurface).toBe('board')

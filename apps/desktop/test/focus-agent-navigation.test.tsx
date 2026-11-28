@@ -7,18 +7,21 @@ import { parseAgentMuxControlRequest, parseAgentMuxControlReceipt, type AgentMux
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { installCollaborationCanvasGeometry } from './helpers/collaboration-canvas-dom'
 import { installCollaborationLayoutLoopback, settleCollaborationCanvas } from './helpers/collaboration-layout-loopback'
+import { historySourcesReader } from './helpers/startup-observation-api-fixture'
 vi.mock('react-resizable-panels', () => createRequire(import.meta.url)('../node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.cjs.js'))
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: ({ sessionId }: { sessionId: string }) => <textarea aria-label="Original draft" value={useAppStore(state => state.agentComposerDrafts[sessionId] ?? '')} readOnly /> }))
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { App } from '../src/renderer/src/App'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { api } from '../src/renderer/src/lib/api'
+import * as appStore from '../src/renderer/src/store'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { readFocusAgentPresentation } from '../src/renderer/src/lib/desktop-presentation'
 import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { fixturePath } from '../../../test/fixture-values.mjs'
+import * as spatial from '../src/renderer/src/lib/space-agent-control'
 const dom = composerDOM({ agentInformation: true }), initial = useAppStore.getState(), workspace = composerConfig.workspaces[0]!
 const working = (id: string) => ({ ...composerSession(id), status: { state: 'working' as const, source: 'native-hook' as const, observedAt: Date.now() } })
 beforeEach(() => {
@@ -39,7 +42,7 @@ beforeEach(() => {
   agentNames: { original: 'Original task', target: 'Target task' }, tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('original-group', [tab.id]) }, activeWorkspaceId: workspace.id,
   workbenchSpaceSelection: null, mainSurface: 'agents', focusView: 'list', focusAgentReveal: null, toolsOpen: false, projectRailOpen: false,
   agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, timelines: {}, agentComposerDrafts: { original: 'Original unsent draft' } }, true)
- vi.spyOn(api.sessions, 'historySources').mockResolvedValue([])
+ vi.spyOn(api.sessions, 'historySources').mockImplementation(historySourcesReader())
  vi.spyOn(api.sessions, 'messageEvents').mockImplementation(async (subject, options) => ({ ...subject, participantSessionId: subject.agentSessionId, latest: options?.latest ?? false, beforeSequence: null, afterSequence: options?.afterSequence ?? 0, throughSequence: 0, incarnation: 'focus-nav-journal', messageId: null, broadcastOperationId: null, events: [], nextAfterSequence: null, nextBeforeSequence: null }))
  vi.spyOn(api.sessions, 'spawns').mockImplementation(async (subject, options) => ({ ...subject, participantSessionId: subject.agentSessionId, direction: options.direction, creatorRuntimeId: null, records: [], nextCursor: null, coverage: { scope: 'selected-owner', history: 'recorded-creations' } }))
  vi.spyOn(api.sessions, 'onEvent').mockReturnValue(() => {})
@@ -87,6 +90,18 @@ it('records Focus card and Space Tab clicks against the same original workface w
   target: { ...focus.target, presentationId: 'space' }, terminalMs: null, inputReadyMs: null })
  expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
 })
+it('projects only the chosen Tab when Focus already has an exact occurrence', () => {
+ const unrelated = Array.from({ length: 40 }, (_, index) => createWorkbenchTab(`unrelated-tab-${index}`,
+  { kind: 'agent', phase: 'attached', regionId: `unrelated-region-${index}`, workspaceId: workspace.id, sessionId: 'target' }))
+ const tabs = { ...useAppStore.getState().tabs, ...Object.fromEntries(unrelated.map(tab => [tab.id, tab])) }
+ useAppStore.setState({ tabs, layouts: { [workspace.id]: createWorkspaceLayout('original-group', Object.keys(tabs)) } })
+ const reference = { displayWorkspaceId: workspace.id, groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }
+ const project = vi.spyOn(spatial, 'spatialCatalog')
+ expect(useAppStore.getState().focusExecutionSession('original', reference)).toBe(true)
+ expect(project.mock.results[0]?.value.regions.map(region => region.regionId)).toEqual(['original-region'])
+ expect(useAppStore.getState().agentFocus.execution.reference).toEqual(reference)
+ expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
+})
 it('reveals the exact Host through the actual App without a Region and never substitutes another Host', async () => {
  const original = useAppStore.getState(), remote = { ...working('other-host'), control: { ...working('target').control, hostId: 'remote' } }
  useAppStore.setState({ sessions: [working('original'), remote, working('target')] })
@@ -105,11 +120,14 @@ it('temporarily reveals a filtered and lazy target while preserving the original
  expect(card('target')?.getAttribute('aria-pressed')).toBe('true')
  expect(document.querySelector('[aria-label="Focus Agent reveal"]')?.textContent).toContain('outside current filters')
  expect(document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')?.value).toBe('Original task')
- const held = card('target'), request = useAppStore.getState().focusAgentReveal
+ const request = useAppStore.getState().focusAgentReveal
  expect(request?.pending).toBe(false)
  await act(async () => useAppStore.getState().setFocusView('map'))
  await act(async () => useAppStore.getState().setFocusView('list'))
- expect(useAppStore.getState().focusAgentReveal).toBe(request); expect(card('target')).toBe(held)
+ expect(useAppStore.getState().focusAgentReveal).toBe(request)
+ expect(readFocusAgentPresentation(request)).toMatchObject({ hostId: 'local', agentSessionId: 'target', state: 'visible' })
+ expect(card('target')?.getAttribute('aria-pressed')).toBe('true')
+ expect(useAppStore.getState().agentComposerDrafts.original).toBe('Original unsent draft')
  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'End reveal')!.click())
  expect(card('target')).toBeNull(); expect(document.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')?.value).toBe('Original task')
 })
@@ -180,19 +198,19 @@ it('keeps unknown and ambiguous identities unconfirmed without replacing origina
  expect(readFocusAgentPresentation(useAppStore.getState().focusAgentReveal)).toMatchObject({ presentationSessionId: 'alias', state: 'visible' })
 })
 it('reveals a retained original descriptor without inventing a live Session or execution history', async () => {
- vi.mocked(api.sessions.historySources).mockResolvedValue([{ hostId: 'remote', agentSessionId: 'retained', state: 'retired' }])
+ vi.mocked(api.sessions.historySources).mockImplementation(historySourcesReader([{ hostId: 'remote', agentSessionId: 'retained', state: 'retired' }]))
  await dom.render(createElement(App))
  const original = useAppStore.getState()
  const result = await focusAgent('remote', 'retained')
  expect(result.navigation.state).toBe('applied')
  expect(result.focus.agent).toMatchObject({ hostId: 'remote', agentSessionId: 'retained', state: 'visible' })
- expect(card('retained')?.textContent).toContain('Retired')
+ expect(card('retained')?.getAttribute('aria-label')).toContain('Retired')
  expect(useAppStore.getState().sessions).toBe(original.sessions)
  expect(useAppStore.getState().agentFocus.execution).toBe(original.agentFocus.execution)
  expect(api.sessions.readMessage).not.toHaveBeenCalled()
 })
 it('reports a retained card clipped by its original Focus workface as hidden', async () => {
- vi.mocked(api.sessions.historySources).mockResolvedValue([{ hostId: 'remote', agentSessionId: 'retained', state: 'retired' }])
+ vi.mocked(api.sessions.historySources).mockImplementation(historySourcesReader([{ hostId: 'remote', agentSessionId: 'retained', state: 'retired' }]))
  await dom.render(createElement(App)); await focusAgent('remote', 'retained')
  const main = document.querySelector<HTMLElement>('.global-focus-main')!
  main.style.overflowY = 'hidden'
@@ -215,6 +233,9 @@ it('keeps a hidden Focus reader stable when unrelated Session snapshots change',
  expect(useAppStore.getState().focusAgentReveal).toMatchObject({ agentSessionId: 'target', pending: false })
 })
 it('reveals a Mote card without selecting it as an execution task or navigating Space', async () => {
+ vi.spyOn(appStore, 'agentRegionExecution').mockImplementation(reference =>
+  reference.tabId === 'original-tab' && reference.regionId === 'original-region' && reference.agentSessionId === 'original'
+    ? { hostId: 'local', cwd: workspace.path } : null)
  const directory = fixturePath('scratch'), path = `${directory}/topic--launcher--leader`
  const permission = (id: string) => ({ kind: 'permission' as const, id: `permission-${id}`, agentSessionId: id,
   title: `Read ${id} source?`, options: [{ id: 'once', label: 'Allow once', kind: 'allow-once' as const }],
