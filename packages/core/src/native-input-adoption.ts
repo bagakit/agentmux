@@ -51,9 +51,12 @@ export async function confirmNativeInputAdoption(item: AgentSessionHistoryItem, 
       (admission?.transport !== 'native' || admission.native.outcome !== 'not-applied') &&
       authorMatches && intent?.messageId === messageId && intent.prompt === text && isDeepStrictEqual(intent.textInputSource, source)
     const recordedImages = native?.images ?? []
+    // PTY admission records text bytes. Selected uploads remain the original
+    // submission's attachments even when the Provider records only that wire.
+    const ptyText = admission && (admission.transport === 'pty' || admission.transport === undefined) && recordedImages.length === 0
     if (adopted && item.contentParts.length === 1 + recordedImages.length &&
         item.contentParts.slice(1).every(part => part.kind === 'resource' && part.resourceType === 'image') &&
-        sameInputImages(message, recordedImages, admission?.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery)) {
+        (ptyText || sameInputImages(message, recordedImages, admission?.inputDispatch?.ref.key ?? key, ref.hostId, intent.imageDelivery))) {
       return { ...original, conversation: { ...conversation,
         nativeInput: { source, semanticItemId: item.id, messageId, textMessage: true,
           ...(recordedImages.length ? { images: recordedImages } : {}) }, adoptedInput: { key } } }
