@@ -1,3 +1,4 @@
+import { relationPathData, splitRelationCubic, type RelationCubic, type RelationSegment } from './relation-curve'
 import type { CollaborationLayoutBox, CollaborationLayoutPoint, CollaborationPath } from './collaboration-layout-engine'
 import { COLLABORATION_ENVELOPE_PAD, collaborationVisibleHull, type CollaborationVisibleHull } from './collaboration-map-lod'
 import { DEFAULT_FOCUS_MAP_PREFERENCES, type FocusMapBoundary, type FocusMapPreferences } from '../../../shared/focus-map-preferences'
@@ -38,12 +39,7 @@ export function collaborationEnvelope(area: Extract<CollaborationLayoutBox, { ki
 /** Keep the original obstacle-safe route; connect its terminal stems to the continuous visible body.
  * This is a cheap projection at the camera layer, never a new Worker route or relationship. */
 export function collaborationVisibleRoute(route: CollaborationPath, source: CollaborationLayoutBox, target: CollaborationLayoutBox, zoom: number, sourceRadius: number, targetRadius: number, sourcePointRadius = 6, targetPointRadius = 6, preferences: FocusMapPreferences = DEFAULT_FOCUS_MAP_PREFERENCES, sourceDistant = false, targetDistant = false) {
-  const split = (curve: readonly CollaborationLayoutPoint[], t: number) => {
-    const mix = (a: CollaborationLayoutPoint, b: CollaborationLayoutPoint) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
-    const [a, b, c, d] = curve as [CollaborationLayoutPoint, CollaborationLayoutPoint, CollaborationLayoutPoint, CollaborationLayoutPoint]
-    const ab = mix(a, b), bc = mix(b, c), cd = mix(c, d), abc = mix(ab, bc), bcd = mix(bc, cd), at = mix(abc, bcd)
-    return [[a, ab, abc, at], [at, bcd, cd, d]] as const
-  }
+  const split = (points: readonly CollaborationLayoutPoint[], t: number) => splitRelationCubic(points as RelationCubic, t)
   const projectStart = (points: readonly CollaborationLayoutPoint[], box: CollaborationLayoutBox, radius: number, pointRadius: number, distant: boolean): CollaborationLayoutPoint[] => {
     if (box.kind !== 'agent') return [...points]
     const hull = collaborationVisibleHull(box, zoom, radius, pointRadius, preferences, distant)
@@ -92,9 +88,11 @@ export function collaborationVisibleRoute(route: CollaborationPath, source: Coll
   if (!from.length) return { path: '', points: [] }
   const points = projectStart([...from].reverse(), target, targetRadius, targetPointRadius, targetDistant).reverse()
   if (!points.length) return { path: '', points }
-  const path = [`M ${points[0]!.x} ${points[0]!.y}`]
-  for (let index = 1; index < points.length; index += 3) path.push(`C ${points.slice(index, index + 3).map(point => `${point.x} ${point.y}`).join(' ')}`)
-  return { path: path.join(' '), points }
+  const segments: RelationSegment[] = []
+  for (let index = 1; index < points.length; index += 3) {
+    segments.push({ controls: [points[index]!, points[index + 1]!], end: points[index + 2]! })
+  }
+  return { path: relationPathData(points[0]!, segments), points }
 }
 
 export function collaborationVisiblePath(...args: Parameters<typeof collaborationVisibleRoute>) {

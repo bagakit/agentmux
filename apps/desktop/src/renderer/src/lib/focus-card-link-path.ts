@@ -1,24 +1,26 @@
-type Point = { x: number; y: number }
+import { interpolateRelationPoint as mix, relationCubicPoint, relationPathData, relationTerminal, type RelationPoint as Point, type RelationSegment as Segment } from './relation-curve'
+import { CollaborationBoundsIndex, type CollaborationBounds } from './collaboration-spatial-index'
+
 type Box = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>
-type Segment = { end: Point; controls?: [Point, Point] }
 type Port = { tip: Point; normal: Point }
 type Arrival = Port & { approach: Point; approachLength: number; approachCost: number; control(reach: number): Point }
 type CardLinkAnchors = { outgoing: Point; incoming: Point; outgoingAtRight: boolean; radius?: number }
 
-const arrowClearance = 9
+export const FOCUS_RELATION_ARROW_LENGTH = 8
+export const FOCUS_RELATION_ARROW_HEIGHT = 6
+const arrowClearance = FOCUS_RELATION_ARROW_LENGTH + 2
 export const FOCUS_CREATION_RING_RADIUS = 7.5
 export const FOCUS_MESSAGE_RING_RADIUS = 3.5
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const contains = (box: Box, point: Point) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
 const clamp = (value: number, start: number, end: number) => Math.max(start, Math.min(end, value))
-const mix = (a: Point, b: Point, fraction: number): Point => ({ x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction })
 const outward = ({ tip, normal }: Port, reach: number): Point => ({ x: tip.x + normal.x * reach, y: tip.y + normal.y * reach })
 
 function arrowFits({ tip, normal }: Port, view: Box) {
-  const tail = outward({ tip, normal }, 4.5)
-  return contains(view, { x: tail.x - 2.5 * normal.y, y: tail.y - 2.5 * normal.x }) &&
-    contains(view, { x: tail.x + 2.5 * normal.y, y: tail.y + 2.5 * normal.x })
+  const tail = outward({ tip, normal }, FOCUS_RELATION_ARROW_LENGTH), half = FOCUS_RELATION_ARROW_HEIGHT / 2
+  return contains(view, { x: tail.x - half * normal.y, y: tail.y - half * normal.x }) &&
+    contains(view, { x: tail.x + half * normal.y, y: tail.y + half * normal.x })
 }
 
 function badgePort(badge: Point, side: 'bottom' | 'right', radius: number): Port {
@@ -34,9 +36,7 @@ function sampledRoute(start: Point, segments: readonly Segment[]) {
     if (controls) {
       const from = points.at(-1)!, [first, second] = controls
       for (let step = 1; step < 12; step++) {
-        const t = step / 12
-        const a = mix(from, first, t), b = mix(first, second, t), c = mix(second, end, t)
-        points.push(mix(mix(a, b, t), mix(b, c, t), t))
+        points.push(relationCubicPoint([from, first, second, end], step / 12))
       }
     }
     points.push(end)
@@ -89,8 +89,31 @@ function roundTurns(points: readonly Point[], arrival: Arrival): Segment[] | nul
 }
 
 /** Prefer space around the cards, with stronger protection for the text than for the card edges. */
-export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[],
-  anchors: CardLinkAnchors): string | null {
+type IndexedBox = CollaborationBounds & { box: Box; content: boolean }
+const indexedBox = (box: Box, content: boolean): IndexedBox => ({
+  x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top, box, content
+})
+
+/** Share the broad phase with Map; keep Cards' measured scroll-space obstacles. */
+export class FocusCardLinkObstacles {
+  private index: CollaborationBoundsIndex<IndexedBox>
+
+  constructor(surfaces: readonly Box[], content: readonly Box[]) {
+    this.index = new CollaborationBoundsIndex([
+      ...surfaces.map(box => indexedBox(box, false)), ...content.map(box => indexedBox(box, true))
+    ])
+  }
+
+  near(bounds: Box) {
+    const overlaps = this.index.query(indexedBox(bounds, false))
+    return { content: overlaps.filter(item => item.content).map(item => item.box),
+      surfaces: overlaps.filter(item => !item.content).map(item => item.box) }
+  }
+}
+
+export type FocusCardLink = { path: string; terminals: string; bounds: CollaborationBounds }
+export function focusCardLink(from: Box, to: Box, origin: Box, view: Box, obstacles: readonly Box[], textObstacles: readonly Box[],
+  anchors: CardLinkAnchors, message?: 'forward' | 'both', measuredObstacles?: FocusCardLinkObstacles): FocusCardLink | null {
   // Keep rail centres inside the visible stroke area, including when a longer approach is clipped.
   const inView = (point: Point) => ({
     x: clamp(point.x, view.left + 1, view.right - 1),
@@ -98,13 +121,21 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
   })
   const radius = anchors.radius ?? FOCUS_CREATION_RING_RADIUS
   const starts = [badgePort(anchors.outgoing, 'bottom', radius), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right', radius)] : [])]
-    .filter(port => contains(view, outward(port, 1)))
-  const surfaces = [...new Set([from, to, ...obstacles])]
+    .filter(port => message === 'both' ? arrowFits(port, view) : contains(view, outward(port, 1)))
+  const routingInputs = measuredObstacles ?? new FocusCardLinkObstacles(obstacles, textObstacles)
+  const near = (bounds: Box) => {
+    const { surfaces, content } = routingInputs.near(bounds)
+    const canOverlap = (box: Box) => box.left < bounds.right && box.right > bounds.left && box.top < bounds.bottom && box.bottom > bounds.top
+    for (const box of [from, to]) if (!surfaces.includes(box) && canOverlap(box)) surfaces.push(box)
+    return { surfaces, content }
+  }
   const arrival = (port: Port): Arrival => {
     const approach = inView(outward(port, arrowClearance))
     const approachLength = distance(port.tip, approach)
     // A little overlap is acceptable along the route. At the arrow it can make the stem look disconnected.
-    const overlap = surfaces.reduce((total, box) => total + insideFraction(approach, port.tip, box), 0) * approachLength
+    const vicinity = { left: Math.min(approach.x, port.tip.x) - 1, right: Math.max(approach.x, port.tip.x) + 1,
+      top: Math.min(approach.y, port.tip.y) - 1, bottom: Math.max(approach.y, port.tip.y) + 1 }
+    const overlap = near(vicinity).surfaces.reduce((total, box) => total + insideFraction(approach, port.tip, box), 0) * approachLength
     return { ...port, approach, approachLength, approachCost: (arrowClearance - approachLength) * 3 + overlap * 3,
       control: reach => inView(outward(port, reach)) }
   }
@@ -129,8 +160,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     const score = length + detourCost + Math.max(0, 6 - extent) * 6 + approachCost
     if (score >= bestScore) return
     // The exact scorer uses these same sampled segments, all within these bounds.
-    const canOverlap = (box: Box) => box.left < right && box.right > left && box.top < bottom && box.bottom > top
-    const content = textObstacles.filter(canOverlap), nearbySurfaces = surfaces.filter(canOverlap)
+    const { content, surfaces: nearbySurfaces } = near({ left, top, right, bottom })
     let overlap = 0
     for (const { previous, point, step } of steps) {
       for (const box of content) overlap += step * insideFraction(previous, point, box) * 6
@@ -148,7 +178,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     for (const length of new Set([Math.min(24, reach), reach, Math.min(128, reach * 1.6)])) {
       const first = outward(start, length), last = end.control(clamp(length * .72, 6, 36))
       // Facing ports otherwise produce a flat line. A small bow can lean to either side.
-      for (const bow of aligned ? [-22, 22] : [0]) {
+      for (const bow of aligned && message !== 'both' ? [-22, 22] : [0]) {
         const departure = inView({ x: first.x + bow * start.normal.y, y: first.y + bow * start.normal.x })
         consider(start.tip, end, [{ end: end.tip, controls: [departure, last] }])
       }
@@ -185,7 +215,19 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     }
   }
   if (!best) return null
-  const xy = (point: Point) => `${point.x - origin.left} ${point.y - origin.top}`
-  return `M ${xy(best.start)}` + best.segments.map(({ end, controls }) =>
-    controls ? ` C ${xy(controls[0])} ${xy(controls[1])} ${xy(end)}` : ` L ${xy(end)}`).join('')
+  const relative = ({ x, y }: Point) => ({ x: x - origin.left, y: y - origin.top })
+  const start = relative(best.start)
+  const segments = best.segments.map(({ end, controls }): Segment => ({
+    end: relative(end), ...(controls ? { controls: [relative(controls[0]), relative(controls[1])] } : {})
+  }))
+  const points = [start, ...segments.flatMap(({ end, controls }) => controls ? [...controls, end] : [end])]
+  const left = Math.min(...points.map(point => point.x)), top = Math.min(...points.map(point => point.y))
+  const right = Math.max(...points.map(point => point.x)), bottom = Math.max(...points.map(point => point.y))
+  // Cover both direction glyph and hover stroke in the conservative bounds.
+  const inset = FOCUS_RELATION_ARROW_LENGTH + 1
+  const bounds = { x: left - inset, y: top - inset, width: right - left + inset * 2, height: bottom - top + inset * 2 }
+  const path = relationPathData(start, segments)
+  const end = message ? relationTerminal(start, segments, arrowClearance, false) : ''
+  const begin = message === 'both' ? relationTerminal(start, segments, arrowClearance, true) : ''
+  return { path, terminals: begin ? `${end} ${begin}` : end, bounds }
 }

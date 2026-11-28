@@ -11,6 +11,8 @@
     "focus-consumer-cost": "apps/desktop/test/focus-consumer-cost.test.tsx",
     "focus-ticket-reading": "apps/desktop/test/focus-goal-relations.test.tsx",
     "focus-message-reading": "apps/desktop/test/focus-card-message-connections.test.tsx",
+    "focus-relation-routing-cost": "apps/desktop/test/focus-card-link-path.test.ts",
+    "focus-relation-terminal-capture": "apps/desktop/scripts/fixtures/focus-source-unification/card-relations.cjs",
     "focus-card-order": "apps/desktop/scripts/capture-focus-source-unification.mjs",
     "focus-addressing": "apps/desktop/test/collaboration-focus-product.test.tsx",
     "focus-addressing-restart": "apps/desktop/scripts/fixtures/focus-source-unification/task-layout-main.cjs",
@@ -32,6 +34,8 @@
       "focus-consumer-cost",
       "focus-ticket-reading",
       "focus-message-reading",
+      "focus-relation-routing-cost",
+      "focus-relation-terminal-capture",
       "workbench-diagnostics",
       "workbench-reading-cost",
       "conversation-tail-intent",
@@ -45,6 +49,7 @@
       "focus-card-order",
       "focus-addressing",
       "focus-addressing-restart",
+      "focus-relation-terminal-capture",
       "focus-ticket-reading",
       "mote-quick-settings",
       "mesh-device-entry",
@@ -61,5 +66,5 @@
       "resource-lifetime"
     ]
   },
-  "revision": "14a423a175b9fbdb6771c116aa403808c8d969e048a765b5ec84bc4aefb0d469"
+  "revision": "a9d679ea1d72e50079f5e156a94115c8af1c3e18361afa4dee895de8f0639df9"
 }
