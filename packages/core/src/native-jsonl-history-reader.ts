@@ -18,6 +18,7 @@ import { nativeInlineImageIdentity } from './native-history-image-identity.js'
 import { materializeNativeContent } from './native-history-content.js'
 import { nativeSourceText, nativeStringMetadata, appendNativeStringMetadata, type NativeHistoryItem, type NativeText } from './native-history-value.js'
 import type { AgentProviderSessionHistoryContext, AgentSessionHistoryItem } from './types.js'
+import type { NativeHistoryArrayProjection } from '@agentmux/providers/jsonl-history-services'
 
 type Cursor = {
   version: 1
@@ -38,6 +39,7 @@ export type NativeJsonlHistoryRecord = { value: Record<string, unknown>; start: 
 
 /** startedAt is the page's last progress: each completed physical read moves it, so the deadline measures a stall. */
 export type NativeHistoryReadBudget = { bytesRead: number; startedAt: number; maxBytes?: number }
+type NativeJsonlReaderContext = AgentProviderSessionHistoryContext & { recordProjection?: NativeHistoryArrayProjection }
 
 function failure(code: string, message: string): never {
   throw new AgentMuxError(message, `AGENT_SESSION_HISTORY_${code}`)
@@ -148,7 +150,7 @@ export class NativeJsonlHistoryReader {
   }
 
   private constructor(
-    private readonly context: AgentProviderSessionHistoryContext,
+    private readonly context: NativeJsonlReaderContext,
     private readonly file: FileHandle,
     { dev, ino, birthtimeMs }: { dev: number; ino: number; birthtimeMs: number },
     size: number,
@@ -174,7 +176,7 @@ export class NativeJsonlHistoryReader {
   get sourceIdentity(): Readonly<{ dev: number; ino: number }> { return { ...this.identity } }
 
   static async open(
-    context: AgentProviderSessionHistoryContext,
+    context: NativeJsonlReaderContext,
     budget?: NativeHistoryReadBudget
   ): Promise<NativeJsonlHistoryReader> {
     const activeBudget = budget ?? { bytesRead: 0, startedAt: Date.now() }
@@ -389,7 +391,8 @@ export class NativeJsonlHistoryReader {
   }
 
   /** Streaming tokens retain small metadata while large strings stay at their exact physical extent. */
-  private async parseRange(start: number, end: number, partialTail = false): Promise<Record<string, unknown> | null> {
+  private async parseRange(start: number, end: number, partialTail = false,
+    projection = this.context.recordProjection ?? null): Promise<Record<string, unknown> | null> {
     let deferred: NativeText | undefined
     let stringRange: { start: number; end: number } | undefined
     const sources = this.stringSources
@@ -408,12 +411,28 @@ export class NativeJsonlHistoryReader {
       packStrings: false, streamStrings: true, packNumbers: true, streamNumbers: false })
     const strings: Array<{ start: number; end: number }> = []
     let quoted = false, escaped = false, stringIndex = 0, value = '', valueBytes = 0, big = false, currentRange: { start: number; end: number } | undefined
-    let retainedBytes = 0, parserError: unknown
+    let retainedBytes = 0, parserError: unknown, omittedDepth = 0, omittedArray = false
     let metadata = nativeStringMetadata()
     const decoder = new TextDecoder('utf-8', { fatal: true })
     stream.on('error', error => { parserError = error })
     stream.on('data', (token: Token) => {
       try {
+        // Every token still passes the original JSON/UTF-8 validator. Keep
+        // physical string positions in sync even within an unassembled array.
+        if (omittedDepth) {
+          switch (token.name) {
+            case 'keyValue': case 'startString': stringIndex++; break
+            case 'startObject': case 'startArray': omittedDepth++; break
+            case 'endObject': case 'endArray': omittedDepth--; break
+          }
+          return
+        }
+        if (token.name === 'startArray' && projection && typeof assembler.key === 'string' &&
+            projection.fields.has(assembler.key) && assembler.depth === 2 && assembler.path[0] === projection.parentKey) {
+          omittedArray = true
+          omittedDepth = 1
+          return
+        }
         if (token.name === 'keyValue') { stringIndex++; retainedBytes += Buffer.byteLength(token.value); assembler.consume(token) }
         else if (token.name === 'startString') {
           currentRange = strings[stringIndex++]; value = ''; valueBytes = 0; big = false
@@ -469,7 +488,12 @@ export class NativeJsonlHistoryReader {
       if (parserError) throw parserError
       if (!assembler.done || !assembler.current || typeof assembler.current !== 'object' || Array.isArray(assembler.current))
         return failure('INVALID_TRANSCRIPT', 'Native transcript contains a complete non-object record.')
-      return assembler.current as Record<string, unknown>
+      const record = assembler.current as Record<string, unknown>
+      // Qualification uses the final envelope, regardless of JSON field order.
+      // An original outside the declared projection needs its full payload.
+      return omittedArray && projection && !projection.accepts(record)
+        ? this.parseRange(start, end, partialTail, null)
+        : record
     } catch (error) {
       this.context.signal.throwIfAborted()
       if (error instanceof AgentMuxError) throw error
@@ -524,9 +548,12 @@ export class NativeJsonlHistoryReader {
 
   /** Admit a materialized original before advancing its reverse page. The first
    * item still receives the exact page codec check even close to the limit. */
-  acceptHistoryItem(item: AgentSessionHistoryItem): boolean {
-    const size = Buffer.byteLength(JSON.stringify(item)) + 1
-    if (this.historyItemBytes && this.historyItemBytes + size > SESSION_HISTORY_MAX_PAGE_BYTES - NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES) {
+  acceptHistoryItem(item: AgentSessionHistoryItem, cursors?: { changesCursor: string; replayCursor: string }): boolean {
+    const size = Buffer.byteLength(JSON.stringify(item)) + (this.historyItemBytes ? 1 : 0)
+    const envelope = cursors
+      ? Buffer.byteLength(JSON.stringify({ source: this.context.source, items: [], nextCursor: this.encodeNextCursor(), ...cursors }))
+      : NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES
+    if (this.historyItemBytes && this.historyItemBytes + size + envelope > SESSION_HISTORY_MAX_PAGE_BYTES) {
       this.repeatPrevious()
       return false
     }
@@ -748,6 +775,10 @@ export class NativeJsonlHistoryReader {
 
   async nextCursor(continuation?: string): Promise<string | null> {
     await this.verifyUnchanged()
+    return this.encodeNextCursor(continuation)
+  }
+
+  private encodeNextCursor(continuation?: string): string | null {
     if (this.position === 0) return null
     const cursor: Cursor = { version: 1, ...this.context.source, path: this.actualPath,
       ...this.identity, cut: this.cut, before: this.position, head: this.head, tail: this.tail,

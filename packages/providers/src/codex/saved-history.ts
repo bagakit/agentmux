@@ -2,7 +2,7 @@ import { readNativeInputCandidates } from '../jsonl-history-services.js'
 import { stat } from 'node:fs/promises'
 import { codexTurnOutcome, codexTurnRecordId } from './turn-outcome.js'
 import type { AgentSessionHistoryQuestionAnswer, AgentSessionHistoryQuestionRequest, createCodexQuestionProtocol } from './question.js'
-import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
+import type { NativeHistoryArrayProjection, NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
 
 type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number }
@@ -21,6 +21,18 @@ type MaterializedItem = NativeHistoryItem<never> & SavedQuestionFields
 type SavedRecord = { value: Record<string, unknown>; start: number; end: number }
 type FinalSpeech<Text> = { parts: NativeHistoryPart<Text>[]; end: number; nativeItemId?: string }
 type InputImage = { mimeType: string; byteLength: number; revision: string }
+
+export function codexSavedRecordProjection(isNativeText: (value: unknown) => boolean): NativeHistoryArrayProjection {
+  return {
+    parentKey: 'payload',
+    fields: new Set(['replacement_history', 'replacement_history_metadata']),
+    accepts(record) {
+      const payload = record.payload
+      return record.type === 'compacted' && payload !== null && typeof payload === 'object' &&
+        isNativeText(Reflect.get(payload, 'message'))
+    }
+  }
+}
 type SavedHistoryReader<Text> = NativeJsonlHistoryReader<Text, MaterializedItem> & {
   inputImageIdentity(value: NativeHistoryText<Text>): Promise<InputImage | undefined>
   sourceSizeBytes: number
@@ -35,7 +47,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   Changes extends Context, ChangesPage, Reader extends SavedHistoryReader<Text>>(
   services: Omit<NativeJsonlHistoryServices<Text, Context, MaterializedItem>, 'NativeJsonlHistoryReader'> &
     Pick<ReturnType<typeof createCodexQuestionProtocol>, 'codexQuestionRequest' | 'codexQuestionAnswers'> & {
-      NativeJsonlHistoryReader: { open(context: NativeHistoryReaderContext<Context>): Promise<Reader> }
+      NativeJsonlHistoryReader: { open(context: NativeHistoryReaderContext<Context> & { recordProjection?: NativeHistoryArrayProjection }): Promise<Reader> }
       nativeConversationProvenance(parts: readonly NativeHistoryPart<Text>[], source: NativeHistoryTarget['source']): object | undefined
       normalizeSessionHistoryMetrics(value: { metrics: unknown; turnId?: unknown }): object
       nativeTextStartsWith(value: NativeHistoryText<Text>, prefix: string): boolean
@@ -50,6 +62,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   const { AgentMuxError, NativeJsonlHistoryReader, readNativeConversationChanges, nativeConversationProvenance,
     normalizeSessionHistoryMetrics, isNativeText, nativeJsonStringify, nativeTextConcat, nativeTextStartsWith,
     codexQuestionRequest, codexQuestionAnswers, SESSION_HISTORY_MAX_PAGE_BYTES, NATIVE_CONVERSATION_CHANGES_PAGE_RESERVE_BYTES } = services
+  const recordProjection = codexSavedRecordProjection(isNativeText)
 
   type RecordContext = Omit<Context, 'cursor' | 'limit' | 'transcriptPath'> & { transcriptPath?: string; recordId: string; turnId?: string }
 
@@ -488,42 +501,74 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   const requestBudgetDiagnostic = { code: 'CODEX_QUESTION_REQUEST_DETAILS_UNAVAILABLE',
     message: 'Structured question details did not fit this page. The original body is kept; read a smaller history page or the original record for complete question details.' }
 
-  /** Optional question/answer details cannot make original content exceed its existing read budget. */
-  function fitQuestionAnswerProjection(context: NativeHistoryReaderContext<Context>, items: MaterializedItem[], nextCursor: string | null, changesCursor?: string, replayCursor?: string): MaterializedItem[] {
-    if (!items.some(item => item.questionAnswers !== undefined || item.questionRequest !== undefined)) return items
-    const projected = [...items]
-    // Match the Provider page envelope checked by normalizeSessionHistoryPage.
-    let pageBytes = Buffer.byteLength(JSON.stringify({ source: context.source, items, nextCursor, changesCursor, replayCursor }))
-    if (pageBytes <= SESSION_HISTORY_MAX_PAGE_BYTES) return items
-    const diagnostic = { code: 'CODEX_QUESTION_ANSWER_DETAILS_UNAVAILABLE',
-      message: 'Answer details did not fit this history page’s existing byte budget. The original reply remains complete and readable/copyable.' }
-    const candidates = items.flatMap((item, index) => {
-      if (item.questionAnswers === undefined && item.questionRequest === undefined) return []
-      const { questionAnswers: _answers, questionRequest: _request, ...original } = item
-      const originalBytes = Buffer.byteLength(JSON.stringify(original))
-      return [{ index, original, originalBytes, diagnostic: item.questionRequest ? requestBudgetDiagnostic : diagnostic,
-        savedBytes: Buffer.byteLength(JSON.stringify(item)) - originalBytes }]
-    }).sort((a, b) => b.savedBytes - a.savedBytes)
-    const withdrawn: typeof candidates = []
-    // First preserve as many answers as fit; diagnostics cannot displace another answer.
-    for (const candidate of candidates) {
-      projected[candidate.index] = candidate.original
-      pageBytes -= candidate.savedBytes
-      withdrawn.push(candidate)
-      if (pageBytes <= SESSION_HISTORY_MAX_PAGE_BYTES) break
+  const answerBudgetDiagnostic = { code: 'CODEX_QUESTION_ANSWER_DETAILS_UNAVAILABLE',
+    message: 'Answer details did not fit this history page’s existing byte budget. The original reply remains complete and readable/copyable.' }
+  const encodedBytes = (value: object) => Buffer.byteLength(JSON.stringify(value))
+
+  /** Admit original bodies first. Retain only the smallest optional details that could fit. */
+  function questionPage() {
+    const items: MaterializedItem[] = []
+    const details = new Map<number, { item: MaterializedItem; bytes: number }>()
+    const withdrawn = new Map<number, { bytes: number; diagnostic: Diagnosis }>()
+    let detailBytes = 0
+    const largestFirst = ([a, left]: [number, { bytes: number }], [b, right]: [number, { bytes: number }]) =>
+      right.bytes - left.bytes || b - a
+
+    function trimDetails(budget: number) {
+      if (detailBytes <= budget) return
+      for (const [index, detail] of [...details].sort(largestFirst)) {
+        detailBytes -= detail.bytes
+        withdrawn.set(index, { bytes: detail.bytes, diagnostic: detail.item.questionRequest ? requestBudgetDiagnostic : answerBudgetDiagnostic })
+        details.delete(index)
+        if (detailBytes <= budget) break
+      }
     }
-    const unreported: string[] = []
-    for (const candidate of withdrawn) {
-      const value = { ...candidate.original, questionDiagnostic: candidate.diagnostic }
-      const addedBytes = Buffer.byteLength(JSON.stringify(value)) - candidate.originalBytes
-      if (pageBytes + addedBytes <= SESSION_HISTORY_MAX_PAGE_BYTES) {
-        projected[candidate.index] = value
-        pageBytes += addedBytes
-      } else unreported.push(candidate.original.id)
+
+    function add(item: MaterializedItem, admit: (body: MaterializedItem) => boolean) {
+      const { questionAnswers, questionRequest, ...body } = item
+      if (!admit(body)) return false
+      if (questionAnswers !== undefined || questionRequest !== undefined) {
+        // Each encoded optional property replaces a closing brace with a comma and the property.
+        const bytes = encodedBytes({ questionAnswers, questionRequest }) - 1
+        details.set(items.length, { item, bytes })
+        detailBytes += bytes
+        trimDetails(SESSION_HISTORY_MAX_PAGE_BYTES)
+      }
+      items.push(body)
+      return true
     }
-    if (unreported.length) console.warn('Codex history question/answer details and their diagnostic did not fit the existing page budget. Original content is preserved.',
-      { source: context.source, recordIds: unreported })
-    return projected
+
+    function finish(source: NativeHistoryTarget['source'], nextCursor: string | null, changesCursor?: string, replayCursor?: string) {
+      if (details.size || withdrawn.size) {
+        let available = SESSION_HISTORY_MAX_PAGE_BYTES - encodedBytes({ source, items, nextCursor, changesCursor, replayCursor })
+        trimDetails(available)
+        available -= detailBytes
+        for (const [index, detail] of details) items[index] = detail.item
+        const unreported: string[] = []
+        // Report a withdrawal only when doing so leaves the selected details intact.
+        for (const [index, { diagnostic }] of [...withdrawn].sort(largestFirst)) {
+          const body = items[index]!
+          const bytes = body.questionDiagnostic
+            ? encodedBytes({ questionDiagnostic: diagnostic }) - encodedBytes({ questionDiagnostic: body.questionDiagnostic })
+            : encodedBytes({ questionDiagnostic: diagnostic }) - 1
+          if (bytes <= available) {
+            items[index] = { ...body, questionDiagnostic: diagnostic }
+            available -= bytes
+          } else unreported.push(body.id)
+        }
+        if (unreported.length) console.warn('Codex history question/answer details and their diagnostic did not fit the existing page budget. Original content is preserved.',
+          { source, recordIds: unreported })
+      }
+      return items.reverse()
+    }
+
+    return { get length() { return items.length }, add, finish }
+  }
+
+  function fitExactQuestionDetails(source: NativeHistoryTarget['source'], item: MaterializedItem): MaterializedItem {
+    const page = questionPage()
+    page.add(item, () => true)
+    return page.finish(source, null)[0]!
   }
 
   /** One stable per-record decision keeps page, exact resource and changes parts identical. */
@@ -543,7 +588,7 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   }
 
   async function open(context: NativeHistoryReaderContext<Context>): Promise<{ reader: Reader; paginated: boolean }> {
-    const reader = await NativeJsonlHistoryReader.open(context)
+    const reader = await NativeJsonlHistoryReader.open({ ...context, recordProjection })
     try {
       const metadata = await reader.readFirst(), payload = object(metadata?.payload)
       if (metadata?.type !== 'session_meta' || payload.id !== context.source.nativeSessionId || typeof payload.cwd !== 'string') {
@@ -572,17 +617,19 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
   async function readCodexSavedSessionHistoryPage(context: NativeHistoryReaderContext<Context>) {
     const { reader, paginated } = await open(context)
     try {
-      const items: Array<{ record: Record<string, unknown>; start: number; converted: SavedNativeItem<Text> }> = []
-      while (items.length < context.limit) {
-        const entry = await reader.readPrevious()
-        if (!entry) break
+      const page = questionPage()
+      let entry = await reader.readPrevious()
+      const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()
+      while (entry) {
         const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
-        if (converted) items.push({ record: entry.value, start: entry.start, converted })
+        if (converted) {
+          const original = await materializeSavedItem(reader, context, entry.value, entry.start, converted, paginated)
+          if (!page.add(original, body => reader.acceptHistoryItem(body, { changesCursor, replayCursor })) || page.length === context.limit) break
+        }
+        entry = await reader.readPrevious()
       }
       const nextCursor = await reader.nextCursor()
-      const materialized = await Promise.all(items.reverse().map(value => materializeSavedItem(reader, context, value.record, value.start, value.converted, paginated)))
-      const changesCursor = await reader.historyChangesCursor(), replayCursor = await reader.historyReplayCursor()
-      return { source: context.source, items: fitQuestionAnswerProjection(context, materialized, nextCursor, changesCursor, replayCursor),
+      return { source: context.source, items: page.finish(context.source, nextCursor, changesCursor, replayCursor),
         nextCursor, changesCursor, replayCursor, sourceSizeBytes: reader.sourceSizeBytes }
     } finally { await reader.close() }
   }
@@ -597,13 +644,13 @@ export function createCodexSavedHistory<Text extends { length: number }, Context
         if (!entry || !converted || converted.id !== context.recordId || context.turnId !== undefined && converted.turnId !== context.turnId) throw new AgentMuxError(
           'The original saved Codex record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')
         await reader.verifyUnchanged()
-        return fitQuestionAnswerProjection({ ...context, limit: 1 }, [await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated)], null)[0]!
+        return fitExactQuestionDetails(context.source, await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated))
       }
       for (let entry = await reader.readPrevious(); entry; entry = await reader.readPrevious()) {
         const { item: converted } = await projectSavedRecord(reader, context.source.nativeSessionId, paginated, entry)
         if (converted?.id === context.recordId && (context.turnId === undefined || converted.turnId === context.turnId)) {
           await reader.verifyUnchanged()
-          return fitQuestionAnswerProjection({ ...context, limit: 1 }, [await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated)], null)[0]!
+          return fitExactQuestionDetails(context.source, await materializeSavedItem(reader, { ...context, limit: 1 }, entry.value, entry.start, converted, paginated))
         }
       }
       throw new AgentMuxError('The original saved Codex record is unavailable.', 'UNKNOWN_AGENT_SESSION_HISTORY_RECORD')

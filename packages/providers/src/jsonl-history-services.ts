@@ -3,6 +3,12 @@ import type { NativeProviderError } from './provider-error.js'
 /* Native protocol readers project records through the original Core's JSONL source and materializer. */
 export type NativeHistoryTarget = { source: { providerId: string; nativeSessionId: string }; signal: AbortSignal }
 export type NativeHistoryReadBudget = { bytesRead: number; startedAt: number; maxBytes?: number }
+/** A Provider may project declared arrays only after it has qualified the complete record. */
+export type NativeHistoryArrayProjection = {
+  parentKey: string
+  fields: ReadonlySet<string>
+  accepts(record: Record<string, unknown>): boolean
+}
 export type NativeHistoryText<Text> = string | Text
 
 export type NativeHistoryPart<Text> = (
@@ -42,7 +48,7 @@ export type NativeJsonlHistoryReader<Text, Item> = {
   readFirst(): Promise<Record<string, unknown> | null>
   readPrevious(correlation?: string): Promise<{ value: Record<string, unknown>; start: number; end: number } | null>
   repeatPrevious(): void
-  acceptHistoryItem(item: Item): boolean
+  acceptHistoryItem(item: Item, cursors?: { changesCursor: string; replayCursor: string }): boolean
   verifyUnchanged(): Promise<void>
   nextCursor(continuation?: string): Promise<string | null>
   close(): Promise<void>

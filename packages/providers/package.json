@@ -12,6 +12,10 @@
     "node": ">=24.0.0"
   },
   "exports": {
+    "./jsonl-history-services": {
+      "types": "./dist/jsonl-history-services.d.ts",
+      "import": "./dist/jsonl-history-services.js"
+    },
     "./acp/launch-options": {
       "types": "./dist/acp/launch-options.d.ts",
       "import": "./dist/acp/launch-options.js"
