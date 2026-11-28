@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 import { afterAll, expect, it, vi } from 'vitest'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { SavedSideQuestionDraft, SideQuestionDraftOwner } from '../src/shared/side-question-draft'
 import type { BrowserWindow } from 'electron'
 import { RUNTIME_BINDING_SAVE_STEP, SAVED_TERMINAL_READ_STEP, type AgentMuxPreloadApi } from '../src/shared/contracts'
 import { localRuntimeConnector } from './helpers/local-runtime-connector'
@@ -82,6 +83,25 @@ async function registerTestBridge(controller: RuntimeController, config: typeof 
     throw error
   }
 }
+
+it('carries side-question reads, writes and revision conflicts through the actual preload and Main', async () => {
+  const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)
+  const dispose = await registerTestBridge(controller, structuredClone(DEFAULT_CONFIG))
+  try {
+    const owner: SideQuestionDraftOwner = { hostId: 'local', agentSessionId: 'original-agent', workspaceId: 'original-workspace',
+      tabGroupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }
+    const record: SavedSideQuestionDraft = { revision: 'saved-revision', draft: { operationId: 'original-operation', source: {
+      agentSessionId: 'original-agent', expectedRun: { runId: 'original-run' },
+      expectedNativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native', transcriptPath: join(bridge.directory, 'original.jsonl') }
+    }, messageId: 'original-message', quote: 'Read this exact passage', question: 'Why?', started: false } }
+    const ui = bridge.api!.ui
+    await expect(ui.readSideQuestionDraft(owner)).resolves.toBeNull()
+    await expect(ui.writeSideQuestionDraft(owner, null, record)).resolves.toBe(record.revision)
+    await expect(ui.readSideQuestionDraft({ ...owner, hostId: 'other-host' })).resolves.toBeNull()
+    await expect(ui.writeSideQuestionDraft(owner, 'stale-revision', null)).rejects.toMatchObject({ code: 'SIDE_QUESTION_DRAFT_CONFLICT' })
+    await expect(ui.readSideQuestionDraft(owner)).resolves.toEqual(record)
+  } finally { await dispose() }
+})
 
 it('actual preload reads the cached Main connection cut before Renderer startup without a Session or Runtime read', async () => {
   const controller = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), localRuntimeConnector)

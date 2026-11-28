@@ -29,6 +29,8 @@ export default defineConfig({
         'side-quote-to-child': { file: 'SessionPane.tsx', from: 'appendAgentComposerDraft(owner, formatForkAnswerQuote(selection.quote))', to: 'appendAgentComposerDraft(session.id, formatForkAnswerQuote(selection.quote))' },
         'side-confirms-unknown-prompt': { file: 'AgentCurrentForkControls.tsx', from: "report?.agent?.initialPrompt === 'confirmed' && creationSettled(report)", to: 'creationSettled(report)' },
         'side-wrong-split': { file: 'AgentCurrentForkControls.tsx', from: 'data-destination="right" onClick={() => select(\'right\')}>在右侧提问', to: 'data-destination="right" onClick={() => select(\'left\')}>在右侧提问' },
+        'side-draft-bypass-begin': { file: 'AgentCurrentForkControls.tsx', from: 'restoreUnsentDraft = await retainSideQuestion()', to: 'restoreUnsentDraft = undefined' },
+        'side-draft-wrong-inspection': { file: 'AgentCurrentForkControls.tsx', from: 'const operationId = draft.operationId', to: "const operationId = 'another-original-request'" },
         'wrong-range': { file: 'ConversationAnnotationNote.tsx', from: 'left: rect.left, top: rect.bottom - 1', to: 'left: 0, top: rect.bottom - 1' },
         'accept-other-draft': { file: 'ConversationAnnotationNote.tsx', from: 'if (!annotation || edit?.sessionId !== sessionId || !active', to: 'if (!annotation || !edit || !active' },
         'wrong-recipient': { file: 'ConversationAnnotationDelivery.tsx', from: '.send(recipient.id, formatConversationQuote', to: '.send(sessionId, formatConversationQuote' },

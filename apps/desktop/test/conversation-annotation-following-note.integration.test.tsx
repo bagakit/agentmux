@@ -14,6 +14,9 @@ import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { agentSessionPresentationIndex } from '../src/renderer/src/lib/session-presentation'
 import { takeComposerDraftEdits } from '../src/renderer/src/lib/composer-draft-edits'
+import { checkpointSideQuestionDrafts } from '../src/renderer/src/lib/side-question-draft'
+import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
+import type { SideQuestionDraftOwner } from '../src/shared/side-question-draft'
 
 const positioning = vi.hoisted(() => ({ held: false, release: [] as Array<() => void>, referenceUpdates: new Set<() => void>() }))
 vi.mock('@floating-ui/dom', async importOriginal => {
@@ -129,7 +132,7 @@ afterEach(async () => {
     await act(async () => root.unmount()); host.remove(); window.getSelection()?.removeAllRanges()
     const finished = reading
     reading = undefined
-    try { await finished?.close() }
+    try { await finished?.close(); await checkpointSideQuestionDrafts() }
     catch (error) {
       if (error instanceof AggregateError) throw new AggregateError(error.errors, error.errors.map(String).join('\n'))
       throw error
@@ -555,12 +558,12 @@ function forkSession() {
   const source = agent('a')
   return { ...source, nativeHandle: sideNativeHandle, capabilities: { ...source.capabilities, providerFork: { current: true as const } } }
 }
-function installSideQuestion(launch = (requestId: string) => sideReport(requestId)) {
+function installSideQuestion(launch = (requestId: string) => sideReport(requestId), known = true, inspect = sideReport) {
   const control = vi.fn(async (request: AgentMuxSpaceControlRequest) => {
     if (request.operation === 'agent.open') return launch(request.requestId)
     if (request.operation === 'space.inspect' && 'requestId' in request.target) {
       const requestId = request.target.requestId!
-      return { operation: 'space.inspect', catalog: sideCatalog, request: { known: true, requestId, report: sideReport(requestId) } }
+      return { operation: 'space.inspect', catalog: sideCatalog, request: { known, requestId, report: known ? inspect(requestId) : null } }
     }
     return { operation: 'space.inspect', catalog: { ...sideCatalog, regions: [{ ...sideCatalog.regions[0]!,
       runId: useAppStore.getState().sessions[0]?.control.run.runId }] } }
@@ -642,6 +645,87 @@ describe('Side question from the real SessionPane selection', () => {
     expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1)
     expect(control.mock.calls.at(-1)?.[0]).toMatchObject({ operation: 'space.inspect', target: { requestId } })
     expect(sideEditor()).toBeNull()
+  })
+
+  it('restores the written side question without a Range and only inspects the exact started request', async () => {
+    const original = testWorkbenchUserState()
+    const owner: SideQuestionDraftOwner = { hostId: 'local', agentSessionId: 'a', workspaceId: 'ws', tabGroupId: 'group', tabId: 'tab', regionId: 'region' }
+    const read = vi.spyOn(api.ui, 'readSideQuestionDraft').mockImplementation(target => original.readSideQuestionDraft(target))
+    const write = vi.spyOn(api.ui, 'writeSideQuestionDraft').mockImplementation((target, baseline, value) => original.writeSideQuestionDraft(target, baseline, value))
+    const control = installSideQuestion(() => { throw new Error('original creation reply was lost') }, false)
+    await render(pane()); await beginSideQuestion()
+    await act(async () => checkpointSideQuestionDrafts())
+    const stored = await original.readSideQuestionDraft(owner)
+    expect(stored?.draft).toMatchObject({ quote: sideQuote, question: sideQuestion, started: false })
+    expect(control).not.toHaveBeenCalled()
+
+    await act(async () => root.render(null))
+    await render(pane())
+    await click(await vi.waitFor(() => button('继续侧问')))
+    expect(read).toHaveBeenCalledWith(owner)
+    expect(sideEditor()?.value).toBe(sideQuestion)
+    expect(sideEditor()?.closest('[data-anchor-state]')?.getAttribute('data-anchor-state')).toBe('unavailable')
+    expect(document.querySelector('[role="dialog"][aria-label="侧问"] blockquote')?.textContent).toBe(sideQuote)
+    expect(control).not.toHaveBeenCalled()
+    expect(write).toHaveBeenCalledTimes(1)
+
+    await click(button('预览侧问')); await click(button('在右侧提问'))
+    await vi.waitFor(() => expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1))
+    expect((await original.readSideQuestionDraft(owner))?.draft).toMatchObject({ operationId: stored!.draft.operationId, started: true })
+    await act(async () => root.render(null))
+    await act(async () => useAppStore.setState({ agentOperations: {}, spatialRequests: {} }))
+    await render(pane())
+    await click(await vi.waitFor(() => button('继续侧问')))
+    expect(sideEditor()?.value).toBe(sideQuestion); expect(sideEditor()?.readOnly).toBe(true)
+    expect(document.querySelector('[role="dialog"][aria-label="侧问"] blockquote')?.textContent).toBe(sideQuote)
+    expect(control).toHaveBeenCalledTimes(2)
+    await click(button('检查原请求'))
+    expect(control.mock.calls.at(-1)?.[0]).toMatchObject({ operation: 'space.inspect', target: { requestId: stored!.draft.operationId } })
+    expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1)
+    expect(sideEditor()?.value).toBe(sideQuestion)
+    expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
+  })
+
+  it('keeps the original problem readable when the checked child was retired before its prompt was confirmed', async () => {
+    const owner = testWorkbenchUserState()
+    vi.spyOn(api.ui, 'readSideQuestionDraft').mockImplementation(target => owner.readSideQuestionDraft(target))
+    vi.spyOn(api.ui, 'writeSideQuestionDraft').mockImplementation((target, baseline, value) => owner.writeSideQuestionDraft(target, baseline, value))
+    const control = installSideQuestion(requestId => sideReport(requestId, 'unknown'), true,
+      requestId => ({ ...sideReport(requestId, 'unknown'), outcome: 'retired' }))
+    await render(pane()); await beginSideQuestion(); await click(button('预览侧问')); await click(button('在右侧提问'))
+    await vi.waitFor(() => expect(button('检查原请求').disabled).toBe(false))
+    await click(button('检查原请求'))
+    expect(sideEditor()?.value).toBe(sideQuestion)
+    expect(sideEditor()?.closest('[role="dialog"]')?.textContent).toContain('侧问会话已关闭，首条问题的接纳仍未确认。')
+    expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1)
+  })
+
+  it.each([false, true])('retains the problem after the pre-dispatch save acknowledgement is lost (committed=%s)', async committed => {
+    const owner = testWorkbenchUserState()
+    vi.spyOn(api.ui, 'readSideQuestionDraft').mockImplementation(target => owner.readSideQuestionDraft(target))
+    let loseAcknowledgement = true
+    vi.spyOn(api.ui, 'writeSideQuestionDraft').mockImplementation(async (target, baseline, value) => {
+      if (value?.draft.started && loseAcknowledgement) {
+        loseAcknowledgement = false
+        if (committed) await owner.writeSideQuestionDraft(target, baseline, value)
+        throw new Error('private writer acknowledgement lost')
+      }
+      return owner.writeSideQuestionDraft(target, baseline, value)
+    })
+    const control = installSideQuestion(undefined, false)
+    await render(pane()); await beginSideQuestion(); await click(button('预览侧问')); await click(button('在右侧提问'))
+    await click(await vi.waitFor(() => button('重试保存')))
+    await vi.waitFor(() => expect(sideEditor()?.readOnly).toBe(committed))
+    expect(sideEditor()?.value).toBe(sideQuestion)
+    expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(0)
+    if (committed) {
+      await click(button('检查原请求'))
+      expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(0)
+    } else {
+      await click(button('预览侧问')); await click(button('在右侧提问'))
+      await vi.waitFor(() => expect(control.mock.calls.filter(([request]) => request.operation === 'agent.open')).toHaveLength(1))
+    }
+    expect(useAppStore.getState().agentComposerDrafts.a).toBe('Existing draft\n')
   })
 })
 

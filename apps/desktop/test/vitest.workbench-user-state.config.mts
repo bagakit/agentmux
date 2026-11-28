@@ -12,7 +12,12 @@ const edits: Record<string, { module: string; anchor: string; changed: string; s
   'hydrate-cold-input': { module: 'workbench-user-database.ts', anchor: 'WHERE cold = 0 AND operation_id IS NOT NULL ORDER BY',
     changed: 'WHERE operation_id IS NOT NULL ORDER BY' },
   'reuse-stale-database-receipt': { module: 'workbench-user-state.ts',
-    anchor: '(this.observation.lastConfirmedWrite === null || this.confirmedDatabaseFile === current)', changed: 'true' }
+    anchor: '(this.observation.lastConfirmedWrite === null || this.confirmedDatabaseFile === current)', changed: 'true' },
+  'side-question-ignore-revision': { module: 'workbench-user-database.ts',
+    anchor: "if (row && typeof row.revision !== 'string' || (row ? row.revision : null) !== expected)", changed: 'if (false)' },
+  'side-question-read-all': { module: 'workbench-user-database.ts',
+    anchor: `const row = database.prepare("SELECT body FROM document_rows WHERE scope = 'sideQuestionDraft' AND name = ?").get(key)`,
+    changed: `const row = database.prepare("SELECT name, body FROM document_rows WHERE scope = 'sideQuestionDraft'").all().find(item => item.name === key)` }
 }
 if (mutation && !edits[mutation]) throw Error('Unknown native owner mutation')
 
@@ -23,5 +28,5 @@ export default defineConfig({ ...base,
     if (source.split(edit.anchor).length !== 2) throw Error('Missing native workbench owner mutation anchor')
     return { code: source.replace(edit.anchor, edit.changed) + (edit.suffix ?? ''), map: null }
   } }], cacheDir: '.cache/workbench-user-state', test: {
-  ...base.test, include: ['apps/desktop/test/workbench-user-state.test.ts'], passWithNoTests: false
+  ...base.test, include: ['apps/desktop/test/workbench-user-state.test.ts', 'apps/desktop/test/startup-connection-ipc.test.ts'], passWithNoTests: false
 } })
