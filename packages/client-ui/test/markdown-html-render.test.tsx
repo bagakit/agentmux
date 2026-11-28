@@ -335,26 +335,45 @@ describe('Markdown document reading layout', () => {
   })
 })
 
-describe('root README files render without visible HTML source', () => {
-  for (const name of ['README.md', 'README.zh-CN.md']) {
-    it(name, async () => {
-      const content = readFileSync(join(ROOT, name), 'utf8')
+describe('root README preview', () => {
+  for (const [name, other, locale] of [['README.md', 'README.zh-CN.md', ''], ['README.zh-CN.md', 'README.md', '.zh-CN']] as const) {
+    it(`navigates from ${name} and displays its localized diagram in both themes`, async () => {
+      const openWorkspaceFile = vi.fn(), openHttpLink = vi.fn()
       const release = mountThemeRuntime(window, { appAppearance: 'light' })
       try {
         await render(<AgentMarkdown documentMode outline workspaceRoot={WORKSPACE} sourcePath={name} renderWorkspaceImage={workspaceImage}
-          renderImage={href => href.startsWith('https:') ? <MarkdownRemoteImage href={href} alt="" /> : undefined} openHttpLink={() => {}} openWorkspaceFile={() => {}} content={content} />)
-        const visible = all('.md-document p, .md-document td, .md-document li, .md-document h1, .md-document h2, .md-document h3')
-          .filter(node => !node.closest('pre')).map(node => Array.from(node.childNodes).map(child => child.nodeName === 'CODE' ? '' : child.textContent).join('')).join('\n')
-        expect(visible.length).toBeGreaterThan(5000)
-        expect(visible).not.toMatch(/<\/?(?:div|p|img|picture|source|table|tr|td|sub|br|b)\b[^>]*>/u)
-        expect(visible).not.toMatch(/\[!NOTE\]/u)
-        expect(all('.md-alert[data-alert-type="note"]')).toHaveLength(1)
-        expect(all('table.md-html-table--layout')).toHaveLength(3)
-        expect(all('table.md-html-table--layout td')).toHaveLength(8)
-        expect(all('img.md-remote-image')).toHaveLength(6)
-        expect(all('[data-workspace-image*="architecture-light"]')).toHaveLength(1)
-        expect(all('.md-container[data-align="center"]')).toHaveLength(1)
-        expect(all('.md-paragraph[data-align="center"]').length).toBeGreaterThanOrEqual(2)
+          renderImage={(href, alt) => href.startsWith('https:') ? <MarkdownRemoteImage href={href} alt={alt} /> : undefined}
+          openHttpLink={openHttpLink} openWorkspaceFile={openWorkspaceFile} content={readFileSync(join(ROOT, name), 'utf8')} />)
+        const prose = element('.md-document').cloneNode(true) as HTMLElement
+        all('pre, code', prose).forEach(code => code.remove())
+        expect(prose.textContent).not.toMatch(/<\/?(?:div|p|img|picture|source|table|tr|td|sub|br|b)\b[^>]*>|\[!NOTE\]/u)
+        const hero = element('.md-container[data-align="center"]')
+        expect(element<HTMLImageElement>('img[data-workspace-image]', hero).alt).not.toBe('')
+        const badges = all<HTMLImageElement>('img.md-remote-image', hero)
+        expect(badges).not.toHaveLength(0)
+        for (const badge of badges) expect(badge.alt).not.toBe('')
+        const links = all<HTMLButtonElement>('button.md-link[title^="#"]', hero)
+        expect(links).not.toHaveLength(0)
+        for (const link of links) {
+          const anchor = decodeURIComponent(link.title.slice(1))
+          await click(link)
+          expect(document.activeElement?.getAttribute('data-md-anchor')).toBe(anchor)
+        }
+        expect(openWorkspaceFile).not.toHaveBeenCalled()
+
+        await click(element(`a.md-link--authored[title="${other}"]`, hero))
+        await click(element('a.md-link--authored[title="packages/core/README.md"]'))
+        const manifests = all<HTMLAnchorElement>('a.md-link--authored[title^="packages/core/vendor/ctxmux/"][title$="/manifest.json"]')
+        expect(manifests).not.toHaveLength(0)
+        for (const link of manifests) await click(link)
+        expect(openWorkspaceFile.mock.calls.map(call => call[0])).toEqual([other, 'packages/core/README.md', ...manifests.map(link => link.title)])
+        expect(openHttpLink).not.toHaveBeenCalled()
+
+        for (const theme of ['light', 'dark'] as const) {
+          if (theme === 'dark') await act(async () => { updateThemeSelection({ appAppearance: theme }) })
+          const diagrams = all<HTMLImageElement>('[data-workspace-image^="docs/assets/readme/architecture-"]')
+          expect(diagrams.map(image => image.dataset.workspaceImage)).toEqual([`docs/assets/readme/architecture-${theme}${locale}.svg`])
+        }
       } finally { release() }
     })
   }
