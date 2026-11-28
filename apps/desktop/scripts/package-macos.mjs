@@ -968,12 +968,13 @@ export async function installApplication(appPath, { intent = installIntent, home
     }
   }
   await readRuntimeReview()
-  assert(!coldConversion || runtimeChanged, 'The reviewed cold conversion does not replace the installed Runtime artifact.')
+  assert(!coldConversion || runtimeChanged || reviewedOutgoingArtifact,
+    'The reviewed cold conversion needs the original Runtime artifact when the installed App already contains the candidate.')
 
   const destination = canonicalInstallPath(homeDirectory)
   const previouslyInstalled = await pathExists(destination)
   const outgoingApp = previouslyInstalled ? currentPath : null
-  let checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || !previouslyInstalled)
+  let checkFullRuntime = intent === 'full' && (runtimeChanged || coldRuntime || coldConversion !== undefined || !previouslyInstalled)
   let originalRuntimeEnvironment
   async function runtimeOptions() {
     const options = { coldOnly: coldRuntime, coldConversion }

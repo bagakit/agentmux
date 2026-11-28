@@ -722,6 +722,11 @@ export async function prepareRuntimeUpgrade(currentApp, candidateApp, { coldOnly
   let old = currentApp ? await artifact(currentApp, runtimeEnvironment) : null
   if (coldConversion) {
     fail(!coldOnly, 'A verified cold conversion uses the original Runtime, not a fresh Runtime installation.')
+    // An earlier App install can already contain the candidate while the
+    // cold state still belongs to the original reviewed artifact.
+    if (old && old.manifestSha256 !== coldConversion.source?.manifestSha256 && reviewedOutgoingArtifact) {
+      old = await runtimeArtifact(join(currentApp, coreRelative), runtimeEnvironment, reviewedOutgoingArtifact)
+    }
     const { prepareColdRuntimeConversion } = await import('./package-cold-runtime-conversion.mjs')
     return { ...await prepareColdRuntimeConversion(old, candidate, coldConversion), runtimeEnvironment }
   }
