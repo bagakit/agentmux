@@ -78,6 +78,57 @@ async function updateBackgroundStatus(observedAt: number) {
 }
 
 describe('mounted Renderer session subscription cost', () => {
+  it.each([1, 128])('limits completion lookup with %i unrelated Sessions', count => {
+    let reads = 0
+    const unrelated = Array.from({ length: count }, (_, index) => {
+      const row = agent(`other-${index}`)
+      return { ...row, get id() { reads++; return row.id } }
+    })
+    const target = { ...agent('background'), agentSessionUpdatedAt: 1 }
+    const { agentSessionId, run } = target.control
+    const flush = vi.fn(async () => {})
+    useAppStore.setState({ sessions: [...unrelated, target], agentSteerQueues: {}, flushAgentSteerQueue: flush })
+    const apply = useAppStore.getState().applyEvent
+    const status = (state: 'working' | 'done' | 'unknown', observedAt: number, sourceRun = run) =>
+      apply({ type: 'core', hostId: 'local', event: { type: 'agent-status', agentSessionId, state,
+        evidence: { source: 'native-hook', observedAt, run: sourceRun } } })
+    const snapshot = (state: 'working' | 'done', observedAt: number) =>
+      apply({ type: 'core', hostId: 'local', event: { type: 'agent-session', session: {
+        kind: 'agent', agentSessionId, run, retiredRuns: [], hostId: 'local', workspacePath: target.workspacePath,
+        providerId: target.providerId, executorId: target.executorId, createdAt: 1, updatedAt: observedAt,
+        semanticStatus: { state, source: 'native-hook', observedAt }
+      } } })
+
+    status('working', 2) // Build the Store's shared lookup for this membership.
+    expect(reads).toBeGreaterThanOrEqual(count)
+    reads = 0
+    status('working', 3)
+    snapshot('working', 4)
+    status('done', 5)
+    expect(useAppStore.getState().sessions.at(-1)?.status).toMatchObject({ state: 'done', observedAt: 5 })
+    const withoutQueue = reads
+    const queue = [{ operationId: 'next', text: 'Keep this', runId: run.runId, status: 'queued' as const }]
+    useAppStore.setState({ agentSteerQueues: { [target.id]: queue } })
+    reads = 0
+    snapshot('done', 5)
+    status('unknown', 6)
+    status('done', 7, { runId: 'retired' })
+    expect(flush).not.toHaveBeenCalled()
+    status('done', 8)
+    status('done', 8)
+    expect(flush.mock.calls).toEqual([[target.id]])
+    snapshot('done', 9)
+    snapshot('done', 9)
+    expect(flush.mock.calls).toEqual([[target.id], [target.id]])
+    expect(useAppStore.getState().agentSteerQueues[target.id]).toBe(queue)
+    expect({ withoutQueue, withQueue: reads }).toEqual({ withoutQueue: 0, withQueue: 0 })
+
+    useAppStore.setState({ sessions: [{ ...target, pendingInteraction: { kind: 'question', id: 'q', agentSessionId,
+      questions: [], evidence: { source: 'native-hook', observedAt: 10, run } } }] })
+    snapshot('working', 11)
+    expect(flush).toHaveBeenCalledTimes(3)
+  })
+
   it('does not rebuild window work surfaces for Browser navigation or loading snapshots', async () => {
     const browser = { id: 'browser', browserId: 'browser', kind: 'browser' as const,
       regionId: 'browser-region', workspaceId: 'workspace', navigationId: 'navigation',
