@@ -44,7 +44,7 @@ export class NodePublishingOwner implements NodePublishingPort {
         stateDirectory: string;
         runtimeId: string;
         ownerInstanceId: string;
-        meshPeer?: () => { networkId: string; peerId: string } | undefined;
+        meshPeer?: (domain?: string) => { networkId: string; peerId: string } | undefined;
         /** Test/embedding durability port; the production default confirms file and naming directory. */
         write?: typeof durableWriteFile;
     }) { this.file = join(options.stateDirectory, 'node-publication.json'); }
@@ -303,7 +303,7 @@ export class NodePublishingOwner implements NodePublishingPort {
             return denied('This publication changed during the read. Refresh published directories; no bytes were returned.', 'NODE_POLICY_CHANGED');
         return { root: input.root, path: input.path, ...result as object };
     }
-    async call<M extends NodePublishingMethod>(method: M, input: NodePublishingParams[M], signal?: AbortSignal): Promise<NodePublishingResults[M]> {
+    async call<M extends NodePublishingMethod>(method: M, input: NodePublishingParams[M], signal?: AbortSignal, meshDomain?: string): Promise<NodePublishingResults[M]> {
         signal?.throwIfAborted();
         if (method === 'settings.node.configure')
             return await this.configure(input as NodePublishingParams['settings.node.configure']) as NodePublishingResults[M];
@@ -322,7 +322,7 @@ export class NodePublishingOwner implements NodePublishingPort {
             signal?.throwIfAborted();
             const current = await this.state();
             const published = isDeepStrictEqual(current.policy.mapLocation, state.policy.mapLocation) ? location : null;
-            const meshPeer = published ? this.options.meshPeer?.() : undefined;
+            const meshPeer = published ? this.options.meshPeer?.(meshDomain) : undefined;
             return { node: this.node(current), location: published, ...(meshPeer ? { meshPeer } : {}) } as NodePublishingResults[M];
         }
         if (method === 'node.resources' || method === 'settings.node.resources')

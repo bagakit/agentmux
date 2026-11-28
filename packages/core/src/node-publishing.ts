@@ -215,7 +215,7 @@ export type NodePublishingResults = {
     'node.resolve': NodePublication;
 };
 export type NodePublishingPort = {
-    call<M extends NodePublishingMethod>(method: M, input: NodePublishingParams[M], signal?: AbortSignal): Promise<NodePublishingResults[M]>;
+    call<M extends NodePublishingMethod>(method: M, input: NodePublishingParams[M], signal?: AbortSignal, meshDomain?: string): Promise<NodePublishingResults[M]>;
     meshProfile?(): Promise<import('@agentmux/relay/gateway').RelayMeshNodeProfile | null>;
 };
 export function isNodePublishingMethod(value: unknown): value is NodePublishingMethod { return typeof value === 'string' && Object.hasOwn(NODE_PUBLISHING_METHODS, value); }

@@ -21,12 +21,15 @@ export type MeshNetworkConfiguration = Pick<RelayMeshConfiguration, 'networkId' 
 export type MeshPublicIdentity = { peerId: string; publicKey: string; epoch: number }
 export type MeshOwner = { runtimeId: string; ownerInstanceId: string }
 export type MeshOwnerTarget = { hostId: string; expectedRuntimeId: string; expectedOwnerInstanceId?: string }
+export type MeshSelected = { target?: MeshOwnerTarget; domain?: string }
 export type MeshSaveOperation = { operationId: string; expectedRevision: string; revision: string; status: 'confirmed' | 'unknown'; updatedAt: number; cause?: { code: string; message: string } }
-export type MeshNetworkSettings = { owner: MeshOwner; identity: MeshPublicIdentity | null; revision: string; configuration: MeshNetworkConfiguration; operation: MeshSaveOperation | null }
+export type MeshNetworkSettings = { owner: MeshOwner; domain?: string; identity: MeshPublicIdentity | null; revision: string; configuration: MeshNetworkConfiguration; operation: MeshSaveOperation | null }
 export type MeshApplyObservation = { state: 'disabled' | 'starting' | 'active' | 'unavailable'; issue?: { code: string; message: string } }
+export type MeshNetworkSummary = { domain: string; role: MeshNetworkConfiguration['role']; mode: 'manual' | 'signed'; apply: MeshApplyObservation }
+export type MeshNetworkList = { owner: MeshOwner; originalDomain?: string; networks: MeshNetworkSummary[]; issues?: { code: string; message: string }[] }
 export type MeshEndpointObservation = { state: 'not-provided' | 'starting' | 'unavailable'; issue?: { code: string; message: string } } | { state: 'available'; offer: ConnectionOffer }
 export type MeshNetworkInspection = {
-  owner: MeshOwner; identity: MeshPublicIdentity | null; desiredRevision: string | null; activeRevision: string | null
+  owner: MeshOwner; domain?: string; identity: MeshPublicIdentity | null; desiredRevision: string | null; activeRevision: string | null
   source: 'none' | 'static' | 'managed'; apply: MeshApplyObservation; gateway: AgentMuxRelayGatewayObservation
   network: RelayMeshObservation | null; endpoint: MeshEndpointObservation; observedAt: number
   peerDial?: MeshPeerDial
@@ -35,20 +38,22 @@ export type MeshNetworkInspection = {
 }
 export type MeshPeerDial = { peerId: string; lastFailure: RelayMeshDialFailure | null; guidance: MeshConnectionGuidance | null }
 export type MeshNetworkLink = { offer: ConnectionOffer; url: string; observation: {
-  owner: MeshOwner; identity: MeshPublicIdentity; activeRevision: string; observedAt: number
+  owner: MeshOwner; domain?: string; identity: MeshPublicIdentity; activeRevision: string; observedAt: number
   route: RelayMeshRoute; ingress: { endpoint: string; useTls: boolean }
 } }
-export const MESH_NETWORK_METHODS = { ...MESH_GROUP_METHODS, 'settings.mesh.inspect': 'short', 'settings.mesh.configure': 'long', 'mesh.inspect': 'short', 'mesh.link': 'short' } as const
+export const MESH_NETWORK_METHODS = { ...MESH_GROUP_METHODS, 'settings.mesh.inspect': 'short', 'settings.mesh.configure': 'long', 'mesh.networks': 'short', 'mesh.inspect': 'short', 'mesh.link': 'short' } as const
 export type MeshNetworkMethod = keyof typeof MESH_NETWORK_METHODS
 export type MeshNetworkParams = MeshGroupParams & {
-  'settings.mesh.inspect': { target?: MeshOwnerTarget; operationId?: string; observationOnly?: true }
-  'settings.mesh.configure': { target?: MeshOwnerTarget; expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration }
-  'mesh.inspect': { target?: MeshOwnerTarget; peerId?: string }
-  'mesh.link': { target?: MeshOwnerTarget; offer: ConnectionOffer; ingress?: ConnectionOffer['relay'] }
+  'settings.mesh.inspect': MeshSelected & { operationId?: string; observationOnly?: true }
+  'settings.mesh.configure': MeshSelected & { expectedRevision: string; operationId: string; configuration: MeshNetworkConfiguration }
+  'mesh.networks': { target?: MeshOwnerTarget }
+  'mesh.inspect': MeshSelected & { peerId?: string }
+  'mesh.link': MeshSelected & { offer: ConnectionOffer; ingress?: ConnectionOffer['relay'] }
 }
 export type MeshNetworkResults = MeshGroupResults & {
   'settings.mesh.inspect': MeshNetworkSettings
   'settings.mesh.configure': { settings: MeshNetworkSettings; diskDurability: 'confirmed' | 'unknown' }
+  'mesh.networks': MeshNetworkList
   'mesh.inspect': MeshNetworkInspection
   'mesh.link': MeshNetworkLink
 }
@@ -70,7 +75,17 @@ function identity(value: unknown): MeshPublicIdentity | null {
   return { peerId: rpcString(p.peerId, 'Mesh peer'), publicKey, epoch: count(p.epoch) }
 }
 function issue(value: unknown) { const p = rpcRecord(value, ['code', 'message']); return { code: rpcString(p.code, 'Mesh issue'), message: rpcString(p.message, 'Mesh issue detail') } }
-export function defaultMeshNetworkConfiguration(): MeshNetworkConfiguration { return { role: 'disabled', endpointAccess: { allowedClientKeys: [] }, networkId: 'default', members: [], peers: [], advertisedIngress: [], publishers: [] } }
+function applyObservation(value: unknown): MeshApplyObservation {
+  const a = rpcRecord(value, ['state', 'issue'])
+  if (a.state !== 'disabled' && a.state !== 'starting' && a.state !== 'active' && a.state !== 'unavailable' || (a.state === 'unavailable') !== (a.issue !== undefined)) return invalid()
+  return { state: a.state, ...(a.issue === undefined ? {} : { issue: issue(a.issue) }) }
+}
+export function meshResultDomain(value: unknown, expected?: string): { domain?: string } {
+  const domain = value === undefined ? undefined : rpcString(value, 'Observed Mesh domain')
+  if (expected !== undefined && domain !== expected) return invalid()
+  return domain === undefined ? {} : { domain }
+}
+export function defaultMeshNetworkConfiguration(networkId = 'default'): MeshNetworkConfiguration { return { role: 'disabled', endpointAccess: { allowedClientKeys: [] }, networkId, members: [], peers: [], advertisedIngress: [], publishers: [] } }
 export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfiguration {
   const p = rpcRecord(value, ['role', 'endpointAccess', 'networkId', 'members', 'peers', 'advertisedIngress', 'publishers', 'listen', 'group'])
   if (p.role !== 'disabled' && p.role !== 'participant' && p.role !== 'gateway') invalid()
@@ -97,17 +112,23 @@ export function parseMeshNetworkConfiguration(value: unknown): MeshNetworkConfig
   return { role: p.role as MeshNetworkConfiguration['role'], endpointAccess: { allowedClientKeys }, networkId: rpcString(p.networkId, 'Mesh network'), members, peers, advertisedIngress, publishers, ...(listen ? { listen } : {}), ...(group ? { group } : {}) }
 }
 export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, value: unknown): MeshNetworkParams[M] {
-  const groupFields = ['target', 'operationId', 'peerId', 'expectedRevision', 'configuration', 'invitation', 'validUntil', 'networkId', 'runtimeId', 'serverId', 'daemonPublicKeyB64']
-  const p = rpcRecord(value, isMeshGroupMethod(method) ? groupFields : ['target', ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : ['peerId'])])
+  const groupFields = ['target', 'domain', 'operationId', 'peerId', 'expectedRevision', 'configuration', 'invitation', 'validUntil', 'networkId', 'runtimeId', 'serverId', 'daemonPublicKeyB64']
+  const p = rpcRecord(value, isMeshGroupMethod(method) ? groupFields : ['target', ...(method === 'mesh.networks' ? [] : ['domain']),
+    ...(method === 'settings.mesh.configure' ? ['expectedRevision', 'operationId', 'configuration'] : method === 'settings.mesh.inspect' ? ['operationId', 'observationOnly'] : method === 'mesh.link' ? ['offer', 'ingress'] : method === 'mesh.inspect' ? ['peerId'] : [])])
   let target: MeshOwnerTarget | undefined
   if (p.target !== undefined) {
     const route = rpcRecord(p.target, ['hostId', 'expectedRuntimeId', 'expectedOwnerInstanceId'])
     target = { hostId: rpcString(route.hostId, 'Exact saved Mesh Host'), expectedRuntimeId: rpcString(route.expectedRuntimeId, 'Expected original Mesh Runtime'),
       ...(route.expectedOwnerInstanceId === undefined ? {} : { expectedOwnerInstanceId: rpcString(route.expectedOwnerInstanceId, 'Expected Mesh Core instance') }) }
   }
-  if (isMeshGroupMethod(method)) return parseMeshGroupParams(method, p, target) as MeshNetworkParams[M]
-  const selected = target ? { target } : {}
-  if (method === 'settings.mesh.configure') return { ...selected, expectedRevision: rpcString(p.expectedRevision, 'Original Mesh revision'), operationId: rpcString(p.operationId, 'Original Mesh save'), configuration: parseMeshNetworkConfiguration(p.configuration) } as MeshNetworkParams[M]
+  const domain = p.domain === undefined ? undefined : rpcString(p.domain, 'Selected Mesh domain')
+  const selected: MeshSelected = { ...(target ? { target } : {}), ...(domain === undefined ? {} : { domain }) }
+  if (isMeshGroupMethod(method)) return parseMeshGroupParams(method, p, selected) as MeshNetworkParams[M]
+  if (method === 'settings.mesh.configure') {
+    const configuration = parseMeshNetworkConfiguration(p.configuration)
+    if (domain !== undefined && configuration.networkId !== domain) invalid()
+    return { ...selected, expectedRevision: rpcString(p.expectedRevision, 'Original Mesh revision'), operationId: rpcString(p.operationId, 'Original Mesh save'), configuration } as MeshNetworkParams[M]
+  }
   if (method === 'settings.mesh.inspect') {
     if (p.observationOnly !== undefined && p.observationOnly !== true) invalid()
     return { ...selected, ...(p.operationId === undefined ? {} : { operationId: rpcString(p.operationId, 'Original Mesh save') }),
@@ -121,11 +142,13 @@ export function parseMeshNetworkParams<M extends MeshNetworkMethod>(method: M, v
   }
   return selected as MeshNetworkParams[M]
 }
-function settings(value: unknown): MeshNetworkSettings {
-  const p = rpcRecord(value, ['owner', 'identity', 'revision', 'configuration', 'operation'])
+function settings(value: unknown, expectedDomain?: string): MeshNetworkSettings {
+  const p = rpcRecord(value, ['owner', 'domain', 'identity', 'revision', 'configuration', 'operation'])
   let operation: MeshSaveOperation | null = null
   if (p.operation !== null) { const o = rpcRecord(p.operation, ['operationId', 'expectedRevision', 'revision', 'status', 'updatedAt', 'cause']); if (o.status !== 'confirmed' && o.status !== 'unknown' || o.status === 'confirmed' && o.cause !== undefined) invalid(); operation = { operationId: rpcString(o.operationId, 'Mesh save'), expectedRevision: rpcString(o.expectedRevision, 'Mesh previous revision'), revision: rpcString(o.revision, 'Mesh saved revision'), status: o.status as MeshSaveOperation['status'], updatedAt: count(o.updatedAt), ...(o.cause === undefined ? {} : { cause: issue(o.cause) }) } }
-  return { owner: owner(p.owner), identity: identity(p.identity), revision: rpcString(p.revision, 'Mesh revision'), configuration: parseMeshNetworkConfiguration(p.configuration), operation }
+  const configuration = parseMeshNetworkConfiguration(p.configuration), scope = meshResultDomain(p.domain, expectedDomain)
+  if (scope.domain !== undefined && scope.domain !== configuration.networkId) invalid()
+  return { owner: owner(p.owner), ...scope, identity: identity(p.identity), revision: rpcString(p.revision, 'Mesh revision'), configuration, operation }
 }
 export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, value: unknown, input: MeshNetworkParams[M], expectedOwner?: MeshOwner): MeshNetworkResults[M] {
   try {
@@ -135,9 +158,23 @@ export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, v
       return result
     }
     if (isMeshGroupMethod(method)) return parseMeshGroupResult(method, value, input as MeshGroupParams[typeof method], originalOwner) as MeshNetworkResults[M]
+    if (method === 'mesh.networks') {
+      const p = rpcRecord(value, ['owner', 'originalDomain', 'networks', 'issues'])
+      const networks = list(p.networks).map((value): MeshNetworkSummary => {
+        const n = rpcRecord(value, ['domain', 'role', 'mode', 'apply'])
+        if (n.role !== 'disabled' && n.role !== 'participant' && n.role !== 'gateway' || n.mode !== 'manual' && n.mode !== 'signed') return invalid()
+        return { domain: rpcString(n.domain, 'Mesh domain'), role: n.role, mode: n.mode, apply: applyObservation(n.apply) }
+      })
+      if (new Set(networks.map(network => network.domain)).size !== networks.length) invalid()
+      const originalDomain = p.originalDomain === undefined ? undefined : rpcString(p.originalDomain, 'Original Mesh domain')
+      if (originalDomain !== undefined && !networks.some(network => network.domain === originalDomain)) invalid()
+      return { owner: originalOwner(p.owner), networks, ...(originalDomain === undefined ? {} : { originalDomain }),
+        ...(p.issues === undefined ? {} : { issues: list(p.issues).map(issue) }) } as MeshNetworkResults[M]
+    }
+    const expectedDomain = (input as MeshSelected).domain
     if (method === 'settings.mesh.inspect' || method === 'settings.mesh.configure') {
       const outer = method === 'settings.mesh.configure' ? rpcRecord(value, ['settings', 'diskDurability']) : null
-      const result = settings(outer ? outer.settings : value), expected = input as MeshNetworkParams['settings.mesh.inspect'] & Partial<MeshNetworkParams['settings.mesh.configure']>
+      const result = settings(outer ? outer.settings : value, expectedDomain), expected = input as MeshNetworkParams['settings.mesh.inspect'] & Partial<MeshNetworkParams['settings.mesh.configure']>
       originalOwner(result.owner)
       if (expected.operationId && result.operation?.operationId !== expected.operationId && !(method === 'settings.mesh.inspect' && result.operation === null)) invalid()
       if (method === 'settings.mesh.configure') {
@@ -147,9 +184,9 @@ export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, v
       return result as MeshNetworkResults[M]
     }
     if (method === 'mesh.inspect') {
-      const p = rpcRecord(value, ['owner', 'identity', 'desiredRevision', 'activeRevision', 'source', 'apply', 'gateway', 'network', 'endpoint', 'observedAt', 'coverage', 'peerDial'])
+      const p = rpcRecord(value, ['owner', 'domain', 'identity', 'desiredRevision', 'activeRevision', 'source', 'apply', 'gateway', 'network', 'endpoint', 'observedAt', 'coverage', 'peerDial'])
       if (p.source !== 'none' && p.source !== 'static' && p.source !== 'managed') invalid()
-      const a = rpcRecord(p.apply, ['state', 'issue']); if (a.state !== 'disabled' && a.state !== 'starting' && a.state !== 'active' && a.state !== 'unavailable' || (a.state === 'unavailable') !== (a.issue !== undefined)) invalid()
+      const apply = applyObservation(p.apply)
       const c = rpcRecord(p.coverage, ['configuredOrigins', 'observedOrigins', 'complete']), configuredOrigins = count(c.configuredOrigins), observedOrigins = count(c.observedOrigins)
       if (typeof c.complete !== 'boolean' || c.complete !== (configuredOrigins === observedOrigins) || observedOrigins > configuredOrigins) invalid()
       const ep = rpcRecord(p.endpoint, ['state', 'offer', 'issue'])
@@ -170,9 +207,11 @@ export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, v
         if (lastFailure && !guidance) invalid()
         peerDial = { peerId, lastFailure, guidance }
       } else if (p.peerDial !== undefined) invalid()
-      return { owner: originalOwner(p.owner), identity: identity(p.identity), desiredRevision: p.desiredRevision === null ? null : rpcString(p.desiredRevision, 'Desired Mesh revision'), activeRevision: p.activeRevision === null ? null : rpcString(p.activeRevision, 'Active Mesh revision'), source: p.source, apply: { state: a.state, ...(a.issue === undefined ? {} : { issue: issue(a.issue) }) }, gateway: parseAgentMuxRelayInspection({ gateway: p.gateway }).gateway, network: p.network === null ? null : parseRelayMeshObservation(p.network), endpoint, observedAt, coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins }, ...(peerDial ? { peerDial } : {}) } as MeshNetworkResults[M]
+      const network = p.network === null ? null : parseRelayMeshObservation(p.network), scope = meshResultDomain(p.domain, expectedDomain)
+      if (scope.domain !== undefined && network && network.state === 'active' && network.networkId !== scope.domain) invalid()
+      return { owner: originalOwner(p.owner), ...scope, identity: identity(p.identity), desiredRevision: p.desiredRevision === null ? null : rpcString(p.desiredRevision, 'Desired Mesh revision'), activeRevision: p.activeRevision === null ? null : rpcString(p.activeRevision, 'Active Mesh revision'), source: p.source, apply, gateway: parseAgentMuxRelayInspection({ gateway: p.gateway }).gateway, network, endpoint, observedAt, coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins }, ...(peerDial ? { peerDial } : {}) } as MeshNetworkResults[M]
     }
-    const p = rpcRecord(value, ['offer', 'url', 'observation']), o = rpcRecord(p.observation, ['owner', 'identity', 'activeRevision', 'observedAt', 'route', 'ingress'])
+    const p = rpcRecord(value, ['offer', 'url', 'observation']), o = rpcRecord(p.observation, ['owner', 'domain', 'identity', 'activeRevision', 'observedAt', 'route', 'ingress'])
     const offer = parseConnectionOffer(p.offer), original = (input as MeshNetworkParams['mesh.link']).offer, publicIdentity = identity(o.identity)
     const ingress = parseRelayMeshEndpoint(o.ingress)
     const requested = (input as MeshNetworkParams['mesh.link']).ingress
@@ -181,6 +220,6 @@ export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, v
     if (route.path.at(-1) !== route.originPeerId || !publicIdentity || offer.serverId !== original.serverId || offer.daemonPublicKeyB64 !== original.daemonPublicKeyB64 || route.serverId !== original.serverId || route.path[0] !== publicIdentity.peerId || !isDeepStrictEqual(offer.relay, ingress)) invalid()
     const url = rpcString(p.url, 'Complete Mesh offer URL'), parsed = new URL(url)
     if (!isDeepStrictEqual(parseConnectionOfferUrl(url), offer) || parsed.host !== ingress.endpoint || parsed.protocol !== (ingress.useTls ? 'https:' : 'http:')) invalid()
-    return { offer, url, observation: { owner: originalOwner(o.owner), identity: publicIdentity, activeRevision: rpcString(o.activeRevision, 'Active Mesh revision'), observedAt: count(o.observedAt), route, ingress } } as MeshNetworkResults[M]
+    return { offer, url, observation: { owner: originalOwner(o.owner), ...meshResultDomain(o.domain, expectedDomain), identity: publicIdentity, activeRevision: rpcString(o.activeRevision, 'Active Mesh revision'), observedAt: count(o.observedAt), route, ingress } } as MeshNetworkResults[M]
   } catch { return invalid() }
 }

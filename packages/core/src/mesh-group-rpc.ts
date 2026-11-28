@@ -2,7 +2,7 @@ import { parseRelayMeshAdmissionReceipt, parseRelayMeshDirectory, parseRelayMesh
   type RelayMeshAdmissionReceipt, type RelayMeshDirectory, type RelayMeshEndpoint } from '@agentmux/relay/gateway'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
-import { parseMeshNetworkConfiguration, type MeshNetworkConfiguration, type MeshNetworkLink, type MeshOwner, type MeshOwnerTarget, type MeshPublicIdentity } from './mesh-network.js'
+import { meshResultDomain, parseMeshNetworkConfiguration, type MeshNetworkConfiguration, type MeshNetworkLink, type MeshOwner, type MeshSelected, type MeshPublicIdentity } from './mesh-network.js'
 import { parseConnectionOffer, parseConnectionOfferUrl } from '@agentmux/relay/offer'
 import { parseRelayMeshRoute } from '@agentmux/relay/gateway'
 import type { MeshGroupPending } from './mesh-group-store.js'
@@ -15,7 +15,7 @@ export type MeshGroupMethod = keyof typeof MESH_GROUP_METHODS
 export const isMeshGroupMethod = (method: string): method is MeshGroupMethod => Object.hasOwn(MESH_GROUP_METHODS, method)
 export type MeshGroupTrust = { authorityPublicKey: string; issuer?: RelayMeshEndpoint }
 export type MeshGroupInvitation = MeshGroupTrust & { entryPeerId: string; entry: RelayMeshEndpoint }
-type Selected = { target?: MeshOwnerTarget }
+type Selected = MeshSelected
 type Configure = Selected & { operationId: string; expectedRevision: string; configuration: MeshNetworkConfiguration }
 type Decision = Selected & { operationId: string; peerId: string }
 export type MeshGroupParams = {
@@ -27,10 +27,10 @@ export type MeshGroupParams = {
   'mesh.group.revoke': Decision
   'mesh.group.renew': Selected & { validUntil: number }
 }
-export type MeshGroupInspection = { owner: MeshOwner; identity: MeshPublicIdentity | null; group: null | {
+export type MeshGroupInspection = { owner: MeshOwner; domain?: string; identity: MeshPublicIdentity | null; group: null | {
   authorityPublicKey: string; directory: RelayMeshDirectory; issuer: boolean; pending: MeshGroupPending[]; approved: MeshGroupPending[]
 }; localJoin?: { operationId: string; networkId: string; status: 'pending' | 'approved' | 'revoked' } }
-export type MeshGroupJoinResult = { owner: MeshOwner; receipt: RelayMeshAdmissionReceipt; configuration: 'unchanged' | 'confirmed' | 'unknown' }
+export type MeshGroupJoinResult = { owner: MeshOwner; domain?: string; receipt: RelayMeshAdmissionReceipt; configuration: 'unchanged' | 'confirmed' | 'unknown' }
 export type MeshGroupResults = {
   'mesh.group.link': MeshNetworkLink
   'mesh.group.inspect': MeshGroupInspection
@@ -66,29 +66,30 @@ export function parseMeshGroupTrust(value: unknown): MeshGroupTrust {
   return { authorityPublicKey: key(p.authorityPublicKey), ...(p.issuer === undefined ? {} : { issuer: parseRelayMeshEndpoint(p.issuer) }) }
 }
 
-export function parseMeshGroupParams<M extends MeshGroupMethod>(method: M, value: unknown, target?: MeshOwnerTarget): MeshGroupParams[M] {
-  const selected = target ? { target } : {}
+export function parseMeshGroupParams<M extends MeshGroupMethod>(method: M, value: unknown, selected: MeshSelected): MeshGroupParams[M] {
+  const selection = ['target', 'domain']
   if (method === 'mesh.group.link') {
-    const p = rpcRecord(value, ['target', 'networkId', 'peerId', 'runtimeId', 'serverId', 'daemonPublicKeyB64'])
+    const p = rpcRecord(value, [...selection, 'networkId', 'peerId', 'runtimeId', 'serverId', 'daemonPublicKeyB64'])
+    if (selected.domain !== undefined && selected.domain !== p.networkId) invalid()
     return { ...selected, networkId: id(p.networkId, 'Original Mesh group'), peerId: peer(p.peerId),
       runtimeId: id(p.runtimeId, 'Original Runtime'), serverId: id(p.serverId, 'Original endpoint'),
       daemonPublicKeyB64: key(p.daemonPublicKeyB64) } as MeshGroupParams[M]
   }
   if (method === 'mesh.group.inspect') {
-    rpcRecord(value, ['target'])
+    rpcRecord(value, selection)
     return selected as MeshGroupParams[M]
   }
   if (method === 'mesh.group.renew') {
-    const p = rpcRecord(value, ['target', 'validUntil'])
+    const p = rpcRecord(value, [...selection, 'validUntil'])
     return { ...selected, validUntil: revision(p.validUntil) } as MeshGroupParams[M]
   }
   if (method === 'mesh.group.approve' || method === 'mesh.group.revoke') {
-    const p = rpcRecord(value, ['target', 'operationId', 'peerId'])
+    const p = rpcRecord(value, [...selection, 'operationId', 'peerId'])
     return { ...selected, operationId: id(p.operationId, 'Original admission request'), peerId: peer(p.peerId) } as MeshGroupParams[M]
   }
-  const p = rpcRecord(value, ['target', 'operationId', 'expectedRevision', 'configuration', method === 'mesh.group.create' ? 'validUntil' : 'invitation'])
+  const p = rpcRecord(value, [...selection, 'operationId', 'expectedRevision', 'configuration', method === 'mesh.group.create' ? 'validUntil' : 'invitation'])
   const configuration = parseMeshNetworkConfiguration(p.configuration)
-  if (configuration.group || configuration.members.length || configuration.role === 'disabled') invalid()
+  if (configuration.group || configuration.members.length || configuration.role === 'disabled' || selected.domain !== undefined && configuration.networkId !== selected.domain) invalid()
   const source = { ...selected, configuration, operationId: id(p.operationId, 'Original admission operation'), expectedRevision: id(p.expectedRevision, 'Original Mesh settings revision') }
   if (method === 'mesh.group.create') {
     if (configuration.role !== 'gateway' || configuration.peers.length) invalid()
@@ -106,7 +107,7 @@ export function parseMeshGroupResult<M extends MeshGroupMethod>(method: M, value
   if (method === 'mesh.group.link') {
     const expected = input as MeshGroupParams['mesh.group.link']
     const p = rpcRecord(value, ['offer', 'url', 'observation'])
-    const o = rpcRecord(p.observation, ['owner', 'identity', 'activeRevision', 'observedAt', 'route', 'ingress'])
+    const o = rpcRecord(p.observation, ['owner', 'domain', 'identity', 'activeRevision', 'observedAt', 'route', 'ingress'])
     const route = parseRelayMeshRoute(o.route), offer = parseConnectionOffer(p.offer),
       url = rpcString(p.url, 'Original group offer URL'), ingress = parseRelayMeshEndpoint(o.ingress)
     const address = parseConnectionOfferUrl(url), identity = groupIdentity(o.identity)
@@ -116,11 +117,12 @@ export function parseMeshGroupResult<M extends MeshGroupMethod>(method: M, value
         address?.originPeerId !== offer.originPeerId || address.serverId !== offer.serverId || address.daemonPublicKeyB64 !== offer.daemonPublicKeyB64 ||
         address.relay.endpoint !== ingress.endpoint || offer.relay.endpoint !== ingress.endpoint ||
         address.relay.useTls !== ingress.useTls || offer.relay.useTls !== ingress.useTls) return invalid()
-    return { offer, url, observation: { owner: originalOwner(o.owner), identity, activeRevision: id(o.activeRevision, 'Original Mesh revision'),
+    if (o.domain !== undefined && o.domain !== expected.networkId) invalid()
+    return { offer, url, observation: { owner: originalOwner(o.owner), ...meshResultDomain(o.domain, expected.domain), identity, activeRevision: id(o.activeRevision, 'Original Mesh revision'),
       observedAt: revision(o.observedAt), route, ingress } } as MeshGroupResults[M]
   }
   if (method === 'mesh.group.join') {
-    const p = rpcRecord(value, ['owner', 'receipt', 'configuration'])
+    const p = rpcRecord(value, ['owner', 'domain', 'receipt', 'configuration'])
     const expected = input as MeshGroupParams['mesh.group.join']
     const receipt = rpcRecord(p.receipt, ['networkId', 'operationId', 'peerId', 'challenge', 'state', 'directory', 'signature'])
     if (p.configuration !== 'unchanged' && p.configuration !== 'confirmed' && p.configuration !== 'unknown' ||
@@ -128,14 +130,15 @@ export function parseMeshGroupResult<M extends MeshGroupMethod>(method: M, value
     const parsed = parseRelayMeshAdmissionReceipt(receipt, expected.invitation.authorityPublicKey, {
       networkId: expected.configuration.networkId, operationId: expected.operationId, peerId: peer(receipt.peerId),
     })
-    return { owner: originalOwner(p.owner), receipt: parsed, configuration: p.configuration } as MeshGroupResults[M]
+    if (p.domain !== undefined && p.domain !== parsed.networkId) invalid()
+    return { owner: originalOwner(p.owner), ...meshResultDomain(p.domain, expected.domain), receipt: parsed, configuration: p.configuration } as MeshGroupResults[M]
   }
-  const p = rpcRecord(value, ['owner', 'identity', 'group', 'localJoin'])
+  const p = rpcRecord(value, ['owner', 'domain', 'identity', 'group', 'localJoin'])
   const identity = groupIdentity(p.identity)
-  const result: MeshGroupInspection = { owner: originalOwner(p.owner), identity, group: null }
+  const result: MeshGroupInspection = { owner: originalOwner(p.owner), ...meshResultDomain(p.domain, input.domain), identity, group: null }
   if (p.localJoin !== undefined) {
     const join = rpcRecord(p.localJoin, ['operationId', 'networkId', 'status'])
-    if (join.status !== 'pending' && join.status !== 'approved' && join.status !== 'revoked') return invalid()
+    if (join.status !== 'pending' && join.status !== 'approved' && join.status !== 'revoked' || result.domain !== undefined && join.networkId !== result.domain) return invalid()
     result.localJoin = { networkId: id(join.networkId, 'Original group'), operationId: id(join.operationId, 'Original group application'), status: join.status }
   }
   if (p.group === null && method === 'mesh.group.inspect') return result as MeshGroupResults[M]
@@ -143,7 +146,7 @@ export function parseMeshGroupResult<M extends MeshGroupMethod>(method: M, value
   const authorityPublicKey = key(group.authorityPublicKey)
   const directory = parseRelayMeshDirectory(group.directory,
     method === 'mesh.group.create' ? (input as MeshGroupParams['mesh.group.create']).configuration.networkId :
-      id((group.directory as { networkId?: unknown } | null)?.networkId, 'Original group'), authorityPublicKey)
+      result.domain ?? id((group.directory as { networkId?: unknown } | null)?.networkId, 'Original group'), authorityPublicKey)
   if (typeof group.issuer !== 'boolean' || group.issuer !== (identity?.publicKey === authorityPublicKey) || !Array.isArray(group.pending) ||
       !Array.isArray(group.approved) || !group.issuer && (group.pending.length || group.approved.length) ||
       group.pending.length > 256 || group.approved.length > 4096 || method !== 'mesh.group.inspect' && !group.issuer) invalid()

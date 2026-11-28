@@ -19,6 +19,8 @@ export type AgentMuxRpcConnection = {
   principal?: AgentMuxRpcPrincipal
   /** Actual receiving hop; a frame cannot assert its own provenance. */
   transport?: 'unix' | 'http' | 'relay'
+  /** Original Mesh publisher's domain; supplied only by that local transport. */
+  meshDomain?: string
   signal: AbortSignal
   /** Independent pre-admission opening lifetime; never the admitted business operation signal. */
   openingSignal?: AbortSignal
@@ -46,6 +48,7 @@ export class AgentMuxRpcDispatcher {
             ...(runtimeFence === undefined ? {} : { runtimeFence: rpcRecord(runtimeFence, ['runtimeId', 'ownerInstanceId']) as NonNullable<AgentMuxRpcCallContext['runtimeFence']> }),
             ...(channel.principal === undefined ? {} : { principal: channel.principal }),
             ...(channel.transport === undefined ? {} : { transport: channel.transport }),
+            ...(channel.meshDomain === undefined ? {} : { meshDomain: channel.meshDomain }),
             ...(caller === undefined ? {} : { caller: rpcRecord(caller, ['agentSessionId', 'capability']) as NonNullable<AgentMuxRpcCallContext['caller']> }) }
           if (channel.lendForwarding) context.forwarding = (request, destination) => channel.lendForwarding!(context, request, destination)
           let result: unknown

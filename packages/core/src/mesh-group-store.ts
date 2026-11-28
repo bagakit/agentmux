@@ -77,6 +77,12 @@ export class MeshGroupStore {
       outcome: row.outcome as 'pending' | 'approved' | 'revoked' }
   }
 
+  recordedDirectoryDomain(): string | undefined {
+    if (!this.db && !existsSync(join(this.directory, 'mesh-group', 'state.sqlite'))) return undefined
+    const row = this.database().prepare('SELECT network_id, authority_key, body FROM directory WHERE singleton=1').get()
+    return row ? parseRelayMeshDirectory(JSON.parse(String(row.body)), String(row.network_id), String(row.authority_key)).networkId : undefined
+  }
+
   rememberJoin(input: MeshNetworkParams['mesh.group.join'], outcome: 'pending' | 'approved' | 'revoked') {
     const saved = this.localJoin()
     if (saved && (saved.input.operationId !== input.operationId || saved.input.expectedRevision !== input.expectedRevision || !isDeepStrictEqual(saved.input.configuration, input.configuration) ||

@@ -441,6 +441,8 @@ export type AgentMuxRpcCallContext = {
   /** Local Main setup's dispatch admission, consumed only by the original quick settings writer. */
   beforeMoteMainBindingWrite?: () => Promise<void>;
   runtimeFence?: AgentMuxRuntimeFence; afterResponse?: Array<() => void | Promise<void>>;
+  /** Local transport's Mesh attachment; a remote device cannot supply this authority. */
+  meshDomain?: string;
   /** Actual receiving hop, supplied only by the transport owner. */
   transport?: 'unix' | 'http' | 'relay' }
 export type AgentMuxRpcServiceSubscription<M extends AgentMuxRpcStreamMethod = AgentMuxRpcStreamMethod> = {
@@ -2489,9 +2491,15 @@ export class AgentMuxRpcService {
       const meshMethod = method as MeshNetworkMethod
       let input: import('./mesh-network.js').MeshNetworkParams[typeof meshMethod]
       try { input = parseMeshNetworkParams(meshMethod, params) } catch (error) { if (meshMethod === 'settings.mesh.configure') throw meshConfigurationNotApplied(error); throw error }
+      if (context.principal?.kind === 'device' && (meshMethod === 'mesh.inspect' || meshMethod === 'mesh.link')) {
+        const selected = input as import('./mesh-network.js').MeshSelected
+        if (selected.domain !== undefined && selected.domain !== context.meshDomain)
+          throw new AgentMuxError('A device may only use the Mesh domain of its original connection.', 'CONTROL_PERMISSION_DENIED')
+        if (context.meshDomain !== undefined) selected.domain = context.meshDomain
+      }
       const current = async () => {
         const caller = await this.authenticated(context, true)
-        if (meshMethod.startsWith('settings.mesh.') || meshMethod.startsWith('mesh.group.') || input.target && input.target.hostId !== 'local') {
+        if (meshMethod === 'mesh.networks' || meshMethod.startsWith('settings.mesh.') || meshMethod.startsWith('mesh.group.') || input.target && input.target.hostId !== 'local') {
           if (caller && caller.hostId !== 'local' || context.principal?.kind !== 'user' || !context.principal.id.trim() || context.routeDelegation) throw new AgentMuxError('Mesh settings require the original user operator transport and verified local caller.', 'CONTROL_PERMISSION_DENIED')
         } else if (context.routeDelegation || !context.principal || !['user', 'device'].includes(context.principal.kind)) throw new AgentMuxError('Mesh observations require the original authenticated user or device.', 'CONTROL_PERMISSION_DENIED')
         context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
@@ -2560,7 +2568,7 @@ export class AgentMuxRpcService {
       }
       const hostId = ownerMethod ? 'local' : (input as import('./node-publishing.js').NodeRoute).hostId
       let result: unknown
-      if (hostId === 'local' && this.ports.nodePublishing) result = await this.ports.nodePublishing.call(nodeMethod, input, context.signal)
+      if (hostId === 'local' && this.ports.nodePublishing) result = await this.ports.nodePublishing.call(nodeMethod, input, context.signal, context.meshDomain)
       else if (this.ports.callOriginalCore) {
         result = await this.ports.callOriginalCore(hostId, nodeMethod, (ownerMethod ? input : { ...input, hostId: 'local' }) as import('./node-publishing.js').NodePublishingParams[NodePublishingMethod], ownerMethod ? context : { ...(context.signal ? { signal: context.signal } : {}) })
       } else {

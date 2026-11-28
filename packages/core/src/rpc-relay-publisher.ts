@@ -13,6 +13,7 @@ export async function attachAgentMuxRpcRelaySocket(options: {
   metadata?: ExternalSocketMetadata
   server: Pick<AgentMuxControlServer, 'openAuthenticatedFrames'>
   authorize: AgentMuxRelayDeviceAuthorization
+  meshDomain?: string
 }): Promise<void> {
   const { socket, metadata } = options
   if (!metadata?.peerPublicKeyB64) throw new AgentMuxError('The encrypted peer identity is unavailable.', 'CONTROL_PERMISSION_DENIED')
@@ -31,7 +32,7 @@ export async function attachAgentMuxRpcRelaySocket(options: {
   try {
     authorization = await options.authorize(metadata.peerPublicKeyB64, metadata)
     if (closed) { await authorization.dispose?.(); return }
-    frames = options.server.openAuthenticatedFrames({ authorization,
+    frames = options.server.openAuthenticatedFrames({ authorization, ...(options.meshDomain === undefined ? {} : { meshDomain: options.meshDomain }),
       send: async frame => { await socket.send(JSON.stringify(frame)) }, close: () => socket.close() })
     let queue = Promise.resolve(), queuedBytes = 0, queuedCount = 0
     socket.on('message', data => {
@@ -60,6 +61,7 @@ export function startAgentMuxRpcRelayPublisher(options: {
   relay: { endpoint: string; useTls: boolean }
   publisherToken: string
   authorize: AgentMuxRelayDeviceAuthorization
+  meshDomain?: string
   onState?(state: 'starting' | 'connected' | 'disconnected'): void
 }) {
   const offer = parseConnectionOffer({ v: 2, serverId: options.serverId,
@@ -70,5 +72,6 @@ export function startAgentMuxRpcRelayPublisher(options: {
     relayEndpoint: offer.relay.endpoint, relayUseTls: offer.relay.useTls,
     createWebSocket: url => new WebSocket(url, { headers: { Authorization: `Bearer ${options.publisherToken}` }, handshakeTimeout: 10000, perMessageDeflate: false }),
     ...(options.onState ? { onState: options.onState } : {}),
-    attachSocket: (socket, metadata) => attachAgentMuxRpcRelaySocket({ socket, ...(metadata ? { metadata } : {}), server: options.server, authorize: options.authorize }) })
+    attachSocket: (socket, metadata) => attachAgentMuxRpcRelaySocket({ socket, ...(metadata ? { metadata } : {}), server: options.server, authorize: options.authorize,
+      ...(options.meshDomain === undefined ? {} : { meshDomain: options.meshDomain }) }) })
 }

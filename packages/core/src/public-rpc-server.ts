@@ -15,7 +15,8 @@ import { AgentMuxRpcDispatcher, AgentMuxRpcLines, rpcEncode, AGENTMUX_RPC_MAX_ME
   parseRpcRequest, parseRpcOpeningCancel, rpcRecord, rpcFailure, type AgentMuxRpcFrame, type AgentMuxRpcConnection } from './public-rpc-wire.js'
 import { isAgentMuxRpcMethod, isAgentMuxRpcStream, type AgentMuxRpcStreamMethod, type AgentMuxRpcPrincipal } from './public-rpc.js'
 import { RPC_FORWARD, RpcForwardingAuthority, receiveForwardedCall, type RpcForwardingPeer } from './rpc-forwarding.js'
-import { CoreRelayGateway, type AgentMuxRelayGatewaySource } from './public-rpc-relay-gateway.js'
+import type { AgentMuxRelayGatewaySource } from './public-rpc-relay-gateway.js'
+import { CoreMeshNetworks } from './core-mesh-networks.js'
 
 /** One physical writer. Pending producers retain their original frames, not encoded copies. */
 function rpcWritableSender(output: Writable, encode: (frame: AgentMuxRpcFrame) => string, failed: () => void) {
@@ -120,12 +121,12 @@ export class AgentMuxControlServer {
   private readonly dispatcher: AgentMuxRpcDispatcher
   private readonly forwarding = new RpcForwardingAuthority()
   private httpFailure: AgentMuxError | null = null
-  private readonly relayGateway: CoreRelayGateway
+  private readonly relayGateway: CoreMeshNetworks
   private readonly localPrincipal: AgentMuxRpcPrincipal = { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` }
   readonly path: string
-  localMeshPeer() { return this.relayGateway.localPeer() }
+  localMeshPeer(domain?: string) { return this.relayGateway.localPeer(domain) }
   constructor(private readonly options: AgentMuxControlServerOptions = {}, path?: string) {
-    this.relayGateway = new CoreRelayGateway(options.relayGateway, options.meshState, options.meshEndpoint ? { source: options.meshEndpoint, server: this } : undefined,
+    this.relayGateway = new CoreMeshNetworks(options.relayGateway, options.meshState, options.meshEndpoint ? { source: options.meshEndpoint, server: this } : undefined,
       options.nodePublishing?.meshProfile?.bind(options.nodePublishing))
     this.path = path ?? options.socketPath ?? defaultAgentMuxControlSocketPath()
     this.publication = new ControlEndpointPublication(this.path, socket => this.accept(socket), options.onControlEndpointState)
@@ -226,6 +227,7 @@ export class AgentMuxControlServer {
   /** The original Host authenticates a device before lending this common dispatcher to a framed transport. */
   openAuthenticatedFrames(options: {
     authorization: AgentMuxRpcHttpAuthorization
+    meshDomain?: string
     send(frame: AgentMuxRpcFrame): void | Promise<void>
     close(): void
   }): { receive(frame: unknown): Promise<void>; dispose(): void } {
@@ -240,7 +242,7 @@ export class AgentMuxControlServer {
       dispose,
       receive: async value => {
         if (channel.context.signal.aborted) return
-        const context = { ...channel.context, afterResponse: [] as Array<() => void | Promise<void>> }
+        const context = { ...channel.context, ...(options.meshDomain === undefined ? {} : { meshDomain: options.meshDomain }), afterResponse: [] as Array<() => void | Promise<void>> }
         const response = await this.dispatcher.receive(value, context)
         if (context.signal.aborted) return
         if (response) await channel.context.send(response as AgentMuxRpcFrame)
