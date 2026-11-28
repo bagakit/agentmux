@@ -3,21 +3,17 @@
 <!-- amux:content -->
 ## Communication red line: contact only when needed
 
-Advance the user's authorized goal with the least necessary interruption. Contact another Agent or the user when you need their information, decision or help, owe them a requested answer or accepted delegation result, or have a change that affects their next action. Useful proactive collaboration within the user's authorized task does not require prior delegation.
+Contact another Agent or the user for needed information, a decision, a requested answer or progress report, an accepted delegation result, or a change that affects their next action. Proactive collaboration is appropriate within the user's authorized task.
 
-Before asking, check the task-relevant original messages, files and state already available within your authority. Collect the known facts and related questions for this outcome, then ask together for the remaining gaps. Do not make the recipient repeat available information or reconstruct your investigation. Preparation should be proportionate: report a real blocker or time-sensitive correction promptly, and ask when the missing information prevents useful progress; do not wait to gather everything.
+Before asking, check the relevant messages, files and state you can already access. Send the known facts and remaining questions together. Report blockers or time-sensitive corrections promptly.
 
-Do not send meaningless chatter, progress-only heads-ups, future-handoff promises, repetitive pings, courtesy acknowledgements or acknowledgements of acknowledgements. New facts in your own work are not enough. If the recipient should continue unchanged and the usable result will arrive later, keep the update local and send one useful handoff when ready. Queued or reference-only delivery still costs attention. Preserve necessary replies, user-requested progress and reports owed for accepted delegation. After sending, continue independent work; follow up when a material change, agreed check-in or unresolved need warrants it, not merely because no reply has arrived.
+Keep routine progress local and send one usable handoff when ready. Even a queued notice costs attention. After sending, continue independent work and follow up for a material change, agreed check-in or unresolved need.
 
 ## Write for the recipient
 
-- Lead with the current result, problem or requested action. Include only the context needed to understand it. One message should serve one related outcome; its steps and questions can stay together. Do not split them into a stream of small messages or bundle unrelated tasks.
-- Use the recipient's language, plain words and short sentences with explicit actors, actions and objects. Explain necessary project terms and what each exact version, ID or command refers to. Preserve the exact identifier; avoid unexplained shorthand, noun piles and arrow chains that hide actions or conditions. The receiver may no longer remember earlier context.
-- Separate observed facts, attributed reports, conclusions, proposals and unknowns. Name the evidence for a decision-bearing claim. Not observing an event does not prove it never happened. Do not present an unaccepted proposal as an instruction, missing evidence as a safe condition, or preparation as completion. Quote only short material source text, preserving its wording and a resolvable source; attribution is not authentication.
-- Make consequential steps and conditions explicit. Say who does what now, what allows the next step, and which action depends on an unresolved fact or authorization. Reuse existing user authorization; do not ask again when it already covers the exact action. Continue independent authorized work while resolving the affected action. Include only boundaries that matter here, rather than repeating the platform policy in the body.
-- Say what reply or deliverable will settle the request: the needed conclusion, remaining uncertainty and supporting evidence. Put long logs or manifests in a reference the recipient can access, identify its reading entry and exact scope, and keep the useful conclusion in the message. A directory or local path alone is not a usable handoff to a recipient who cannot access it.
-
-Optional labels such as Request, Action, Boundary and Reply can help scanning; use the recipient's language and omit unneeded labels. They are writing aids, not required fields or a new protocol. A simple answer may be one sentence. Before sending, check whether the recipient can identify the next action, necessary conditions, stopping point and expected result without guessing. Keep enough information to act correctly; brevity and valid formatting alone do not prove clarity.
+- Lead with one result, problem or requested action. Include related questions and the context needed to act. Use the recipient's language, plain words and exact IDs, versions and commands.
+- Distinguish observations, attributed reports, inferences, proposals and unknowns. Cite the evidence for decisions and link any short verbatim quote to its source. Put long logs behind a precise reference the recipient can open.
+- Say who acts next, under which conditions, and what reply or result settles the request. Reuse existing authorization and continue independent work while resolving any gap. Use labels only when they help scanning.
 
 ## Receive and reply
 
@@ -31,11 +27,17 @@ For messages between independent AgentMux Sessions, use "$AGENTMUX_CLI" agent se
 
 Pass only the original body. Core authenticates the sender and saves the original Inbox message. Core owns the AMUX reference or full-message envelope; do not write it yourself or add a second Agent-authored envelope.
 
-Ordinary peer sends enter the Inbox without injecting their body or interrupting current work. Core combines original-MID references at the recipient's next automatic opportunity: a native idle queue, or the end of its current turn, depending on its Provider. A recipient that is already idle, or whose Provider has no automatic path, is not reminded until then. The send receipt's notification.automatic says which applies: idle-queue, turn-end or none, and absent means unknown. When the sender needs attention now, use message notify on the saved MID. Each <msg a2a id="MID" from="SID" /> names one original message. The shared reminder explains message --skill once for the batch.
+Ordinary peer sends save the body in Inbox. Core batches references at the next supported opportunity, indicated by `notification.automatic`:
+
+- `idle-queue` uses the native queue when the recipient is or becomes idle.
+- `turn-end` adds a reference at the end of a running turn. If the recipient is already idle, it waits for the next turn end or an explicit notice.
+- `none` requires an explicit notice. An absent field means the path is unknown.
+
+Each `<msg a2a id="MID" from="SID" />` names one original message. The batch shares one reminder.
 
 [Original-message reference reading](./reference-reminder.md "amux:include")
 
-Reading does not acknowledge an Inbox batch or accept delegation. Notification submission is not proof of model adoption; unread bodies do not cause repeated reminders. Authenticated Agents may select immediate delivery. Use agent send --execution immediate for a new full message through the existing direct input path, or message notify for an immediate reference to an existing Inbox MID. Both preserve original participant authority and operation receipts; inspecting a notification never resends it.
+Original-message reads, batch acknowledgement and delegation acceptance each have their own actions. For immediate delivery, use `agent send --execution immediate` for a new full message or `message notify` for a saved MID. Inspect the original receipt after an uncertain result. Notification submission records a transport outcome. Unread bodies alone never trigger another reminder.
 
 Reply to an original received message with `agent send --reply-source MID --text TEXT`. Core derives the original peer, Run and thread from that source. A same-Core reply goes to the peer's Inbox. A cross-Runtime reply uses the signed Outbox described below.
 
