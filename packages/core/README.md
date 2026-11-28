@@ -142,12 +142,14 @@ Run 的身份就是 `{ runId }`，关闭 Client 不会停止 Run。
 
 ### 创建与首个 Prompt
 
-将下面的示例保存为 `create-agent.mts`。在已安装并登录 Codex 的 Node 24 环境中，将 `AGENTMUX_RUNTIME_DIRECTORY` 和 `AGENTMUX_STATE_DIRECTORY` 设为同一本机 owner 使用的绝对路径。在自己的私有目录选一个尚未使用的意图文件，运行 `node create-agent.mts create /absolute/private/intent.json`。结果不确定时，使用相同的目录配置和文件运行 `node create-agent.mts inspect /absolute/private/intent.json`。
+将下面的示例保存为 `create-agent.mts`。在已安装并登录 Codex 的 Node 24 环境中，将 `AGENTMUX_RUNTIME_DIRECTORY` 和 `AGENTMUX_STATE_DIRECTORY` 设为同一本机 owner 使用的绝对路径。若设置了 `AGENTMUX_AGENT_SESSION_STORE`，它会覆盖默认会话库路径。示例用 Core 的 `defaultAgentMuxAgentSessionStorePath()` 取得实际路径，与两个目录、操作 ID 和请求一起保存。
+
+在私有目录选一个尚未使用的意图文件，将它的绝对路径赋给环境变量 INTENT_FILE，运行 `node create-agent.mts create "$INTENT_FILE"`。回执丢失时，另开进程，沿用原 Runtime、状态目录和会话库，运行 `node create-agent.mts inspect "$INTENT_FILE"`。配置不匹配时先恢复原配置，再用同一文件查询。不要重建 Agent 或重发首句。
 
 ```ts
 import { open, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
-import type { AgentMuxAgentCreateInput } from '@agentmux/core'
+import { defaultAgentMuxAgentSessionStorePath, type AgentMuxAgentCreateInput } from '@agentmux/core'
 import { connectLocalAgentMux } from '@agentmux/core/runtime-client'
 import { mintObjectId } from '@agentmux/core/object-id'
 
@@ -158,7 +160,7 @@ if ((action !== 'create' && action !== 'inspect') || !path ||
     ![path, runtimeDirectory, stateDirectory].every(isAbsolute)) {
   throw new Error('Choose create or inspect and supply absolute intent, Runtime and state paths.')
 }
-const owner = { runtimeDirectory, stateDirectory }
+const owner = { runtimeDirectory, stateDirectory, sessionStorePath: defaultAgentMuxAgentSessionStorePath() }
 type Intent = { owner: typeof owner; request: AgentMuxAgentCreateInput & { createOperationId: string } }
 let intent: Intent
 if (action === 'create') {
@@ -175,8 +177,9 @@ if (action === 'create') {
   try { await directory.sync() } finally { await directory.close() }
 } else {
   intent = JSON.parse(await readFile(path, 'utf8')) as Intent
-  if (intent.owner.runtimeDirectory !== runtimeDirectory || intent.owner.stateDirectory !== stateDirectory) {
-    throw new Error('Inspect the intent using its original Runtime and state directories.')
+  if (intent.owner.runtimeDirectory !== runtimeDirectory || intent.owner.stateDirectory !== stateDirectory ||
+      intent.owner.sessionStorePath !== owner.sessionStorePath) {
+    throw new Error('Inspect using the original Runtime directory, state directory and Session Store.')
   }
 }
 
@@ -191,6 +194,17 @@ try {
       console.log(original.kind, original.agentSessionId, original.observation?.retainedRun.runId ?? 'Run unconfirmed')
     } else if (original.kind === 'agent') {
       console.log(original.kind, original.agentSessionId, original.run.runId, original.creation?.initialPrompt ?? 'unknown')
+      const key = original.creation?.initialInputKey
+      const receipt = key && await client.inspectAgentPromptSubmission(key)
+      if (key && receipt) {
+        console.log(JSON.stringify({
+          submissionId: key.submissionId, runId: receipt.run.runId,
+          launch: receipt.launch?.state, acknowledged: receipt.admission?.acknowledged,
+          nativeResult: receipt.nativeResult?.state ?? 'unknown'
+        }))
+      } else {
+        console.log('Initial input receipt unknown')
+      }
     } else {
       console.log(original.kind, original.agentSessionId)
     }
@@ -200,11 +214,13 @@ try {
 }
 ```
 
-`inspectAgentCreation` 只读原操作。准备记录可能已有 Native 确认的原 Run，此时仍要区分正式 Session 记录和首句投递回执。查询失败或回执未知时保留原意图文件，以原 ID 继续核对。`createAgent` 返回同一次创建的 Session，`createAgentWithDelivery` 还返回 `promptConfirmed` 和 `creation`。`initialPrompt` 取值 `not-requested`、`confirmed`、`unconfirmed` 或 `unknown`，任务是否被接受或执行由各自的原回执表达。Agent 已启动但保存投递结果失败时，这次调用仍返回实际回执、发出明确提醒并保留健康 Run，之后的持久查询如实保留 `unknown`。
+`inspectAgentCreation` 只读原操作。准备记录可以已有 Native 确认的原 Run，这时正式 Session 和首句回执仍待核对。查询失败或回执未知时保留原意图文件，以原 ID 继续核对。`createAgent` 返回同一次创建的 Session，`createAgentWithDelivery` 还返回 `promptConfirmed` 和 `creation`。`initialPrompt` 取值 `not-requested`、`confirmed`、`unconfirmed` 或 `unknown`。Agent 已启动但保存投递结果失败时，这次调用仍返回实际回执、发出明确提醒并保留健康 Run，之后的持久查询如实保留 `unknown`。
+
+首句用 `creation.initialInputKey` 查询。它保留原 Session、原 Run 和提交 ID，即使当前 Run 已更换也不要改写。创建回执为 `unknown` 时，仍可能查到 `launch-carried`，表示 Runtime 启动时携带了首句。传输确认、Provider 采用和任务完成分别以各自的回执为准。缺少 key 或查不到记录时，首句投递仍未知。
 
 创建确认后，用 `statusAgent(session.agentSessionId)` 查看原 Session 与 Provider handle。也可以把已确认的原生标识传给 `resolveAgentSession({ kind: 'provider-native', providerId, sessionId })` 查找同一 Agent。
 
-声明了初始化控制的受管启动，先确认原生对象再连接终端；初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知；后台进程仍在运行不等于这些步骤成功。用 `creation.initialInputKey` 调用 `inspectAgentPromptSubmission(key)` 核对回执。投递未知时保留原操作。公开 Session 保留初始输入的回执与意图摘要。
+声明了初始化控制的受管启动，先确认原生对象再连接终端，初始输入在启动前持久保存，并通过同一个输入 owner 提交。`terminalFrontend.initialization` 分别报告准备、创建、就绪、失败和未知。后台进程仍在运行不等于这些步骤成功。公开 Session 保留初始输入的回执与意图摘要。
 
 启动与恢复的类型、策略和解析器从 `@agentmux/core/agent-session-recovery` 导入，Core 的创建、恢复与 continuity 方法沿用同一 Session 与 operation。
 
