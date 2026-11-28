@@ -109,14 +109,32 @@ app.whenReady().then(async () => {
     owner = await startHeadlessAgentMux({ store, stateDirectory: path.join(privateRoot, 'semantic'),
       ...(executorOwner ? { hostExecutorOwner: executorOwner } : {}) })
     runtime.commit(await runtime.prepare(config as any)); step('runtime-prepared')
+    if (managed && phase === 'seed') {
+      // Confirm the private Runtime before issuing any launch. Only the
+      // read-only observation can be retried. Never replay a launch.
+      await wait('managed Runtime public Hello', async () => {
+        try {
+          await client().connect()
+          await client().listRuns()
+          return true
+        } catch (error) {
+          if ((error as { code?: string })?.code !== 'CTXMUX_STARTUP_PENDING') throw error
+          step('runtime-observation-pending')
+          return false
+        }
+      })
+      step('runtime-confirmed')
+    }
     if (phase === 'seed') {
       ids = {}
       for (const name of ['healthy', 'working', 'idle']) {
         const launched = await runtime.launchAgent({ hostId: 'local', executorId: name, workspacePath: config.workspaces[0].path }, config as any)
+        // Fixture setup includes the private CLI's cold SessionStart and Stop
+        // deliveries. The measured recovery below starts with confirmed identities.
         const session = await wait(name + ' native identity', async () => {
           const value = (await store.load()).find(one => one.agentSessionId === launched.session.id)
           return capability && name === 'working' ? value : value?.nativeHandle?.kind === 'provider' && value.semanticStatus?.state === (name === 'working' ? 'working' : 'done') ? value : null
-        })
+        }, managed ? 90_000 : undefined)
         step('native-ready-' + name)
         ids[name] = { sessionId: session.agentSessionId, run: session.run, nativeHandle: session.nativeHandle }
       }

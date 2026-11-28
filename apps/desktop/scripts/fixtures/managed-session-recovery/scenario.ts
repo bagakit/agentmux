@@ -22,6 +22,28 @@ export async function verifyManagedSessionRecovery({ runtime, store, spatial, wi
     await fs.writeFile(path.join(evidence, file), bytes)
     frames.push({ file, width, sha256: createHash('sha256').update(bytes).digest('hex'), dom: (await state()).dom })
   }
+  const assertRecoveryDisclosure = async () => {
+    const facts = await evaluate(`(() => {
+      const region = document.querySelector('[data-workbench-region-id="continuity-working"]');
+      const disclosure = region?.querySelector('[data-continuity-supervision]');
+      const trigger = disclosure?.querySelector('.service-disclosure__trigger');
+      const title = trigger?.querySelector('.service-disclosure__summary');
+      const reaches = (element, x) => {
+        if (!element) return false;
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && element.contains(document.elementFromPoint(x ?? rect.left + rect.width / 2, rect.top + rect.height / 2));
+      };
+      return {
+        titleFits: Boolean(title && title.clientWidth > 0 && title.scrollWidth <= title.clientWidth),
+        titleReachable: Boolean(title && reaches(trigger, title.getBoundingClientRect().right - 1)),
+        collapseReachable: reaches(disclosure?.querySelector('.service-disclosure__close')),
+        moreReachable: reaches(region?.querySelector('.agent-region-header__more')),
+        closeReachable: reaches(region?.querySelector('.workbench-region__close'))
+      };
+    })()`)
+    assert.deepEqual(facts, { titleFits: true, titleReachable: true, collapseReachable: true, moreReachable: true, closeReachable: true },
+      'The original recovery disclosure and Region controls are readable and reachable together')
+  }
   const nativeFile = path.join(privateRoot, 'codex/sessions/rollout-' + id + '.jsonl')
   const openRestart = async () => {
     const focus = await evaluate(`(()=>{const region=document.querySelector('[data-workbench-region-id="continuity-working"]');if(!region)throw Error('Original Region missing');region.dispatchEvent(new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true}));return region.dataset.workbenchRegionId})()`)
@@ -63,7 +85,8 @@ export async function verifyManagedSessionRecovery({ runtime, store, spatial, wi
     assert.equal(detached.terminalFrontend.backendState, 'running')
     assert.deepEqual(await identity(), before, 'Frontend exit preserves same Run, PID and actor')
     await wait('actual Resume control', async () => evaluate(`Boolean([...document.querySelectorAll('[data-workbench-region-id="continuity-working"] button')].find(one=>one.textContent.trim()==='Resume'&&!one.disabled))`))
-    await capture('managed-disconnected-wide'); await capture('managed-disconnected-narrow', 920)
+    await capture('managed-disconnected-wide'); await assertRecoveryDisclosure()
+    await capture('managed-disconnected-narrow', 920); await assertRecoveryDisclosure()
     win.setSize(1320, 880); await delay(80)
     result.managed.detachedRestartOrigin = await openRestart()
     assert.equal(result.calls.some((one: any) => one.operation === 'restart'), false, 'Opening confirmation cannot interrupt the backend')
@@ -110,7 +133,9 @@ export async function verifyManagedSessionRecovery({ runtime, store, spatial, wi
   if (phase === 'seed') {
     result.managed.unknownInput = await evaluate('window.managedSendUnknown()')
     result.managed.unknownInput.receipt = await wait('real dispatched Native input loses only its original admission response', async () => { const receipt = await evaluate('window.managedInspectUnknown(' + JSON.stringify(result.managed.unknownInput) + ')'); result.managed.lastInputInspection = receipt; return receipt?.status === 'unknown' && receipt.admission?.admission?.native?.outcome === 'unknown' ? receipt : false }, 30000)
-    assert.equal((await events()).filter(one => one.kind === 'applied-input-response-lost').length, 1)
+    const applied = (await events()).filter(one => one.kind === 'applied-input-response-lost')
+    assert.equal(applied.length, 1)
+    assert.equal(applied[0].params.clientUserMessageId, result.managed.unknownInput.receipt.admission.admission.native.plan.clientCorrelation)
   } else {
     result.managed.unknownInput = previous.unknownInput
     const receipt = await evaluate('window.managedInspectUnknown(' + JSON.stringify(previous.unknownInput) + ')')

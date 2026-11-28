@@ -1,3 +1,5 @@
+import { radixOverlayAliases } from '../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
+import { noteParsingAliases } from '../../../packages/client-ui/scripts/note-parsing-aliases.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -36,7 +38,8 @@ const receipt = { schema: frontendStartup ? 'agentmux.frontend-startup-recovery.
     'Unknown observation, durable input lost-receipt, policy settings and mutation proofs have separate focused gates consumed by this joined Feature.'] }
 const files = async directory => (await Promise.all((await fs.readdir(directory, { withFileTypes: true })).map(entry => entry.isDirectory()
   ? files(path.join(directory, entry.name)) : [path.join(directory, entry.name)]))).flat()
-const sourceFiles = [new URL(import.meta.url).pathname, bootstrap, path.join(desktop, 'scripts/probe-process.mjs'),
+const sourceFiles = [path.join(root, 'packages/client-ui/scripts/radix-overlay-aliases.ts'),
+  path.join(root, 'packages/client-ui/scripts/note-parsing-aliases.ts'), new URL(import.meta.url).pathname, bootstrap, path.join(desktop, 'scripts/probe-process.mjs'),
   ...(capability ? [path.join(desktop, 'scripts/verify-session-capability-recovery-product.mjs')] : []),
   ...(initialWaitSurface ? [path.join(desktop, 'scripts/verify-initial-continuity-supervision-surface.mjs')] : []),
   ...(supervisionSurface ? [path.join(desktop, 'scripts/verify-session-continuity-supervision-surface.mjs')] : []),
@@ -91,6 +94,7 @@ try {
     assert.equal(hash(await fs.readFile(file)), receipt.inputs[key], 'Snapshot must contain the exact original compiled Core: ' + key)
   }
   await fs.symlink(coreSnapshot, path.join(privateRoot, 'node_modules/@agentmux/core'))
+  await fs.symlink(path.join(root, 'apps/host/node_modules/fs-native-extensions'), path.join(privateRoot, 'node_modules/fs-native-extensions'))
   const corePackage = JSON.parse(await fs.readFile(path.join(coreSnapshot, 'package.json'), 'utf8'))
   const coreAliases = Object.entries(corePackage.exports).flatMap(([key, value]) => {
     const target = typeof value === 'string' ? value : value.import
@@ -134,7 +138,14 @@ try {
       async load(id) { await recordClientUiInput(id) },
       async transform(_code, id) { await recordClientUiInput(id) } }],
     define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"', __TERMINAL_WHEEL_UMD_URL__: '"unused"' }, worker: { format: 'es' },
-    resolve: { alias: [...coreAliases, { find: /^@xterm\/xterm$/, replacement: path.join(desktop, 'scripts/fixtures/terminal-wheel/xterm-instrumented.ts') }] },
+    resolve: {
+      dedupe: ['react', 'react-dom'],
+      alias: [
+        ...coreAliases,
+        ...Object.entries({ ...radixOverlayAliases, ...noteParsingAliases }).map(([find, replacement]) => ({ find, replacement })),
+        { find: /^@xterm\/xterm$/, replacement: path.join(desktop, 'scripts/fixtures/terminal-wheel/xterm-instrumented.ts') }
+      ]
+    },
     build: { target: 'esnext', outDir: path.join(privateRoot, 'renderer'), emptyOutDir: true } })
   }
   await build({ configFile: false, root: fixture, logLevel: 'error', ssr: { noExternal: true },
@@ -165,6 +176,9 @@ try {
       XDG_DATA_HOME: path.join(privateRoot, 'home/.local/share'), CODEX_HOME: path.join(privateRoot, 'codex') })
     await fs.mkdir(env.HOME, { recursive: true })
   }
+  // The isolated managed seed includes cold Electron boot and retention of
+  // its complete Hook interpreter. Individual protocol checks keep their own deadlines.
+  const phaseTimeoutMs = managed ? 600_000 : 180_000
   for (const phase of phases) {
     const phaseRoot = path.join(privateRoot, `phase-${phase}`)
     await fs.mkdir(phaseRoot)
@@ -173,14 +187,14 @@ try {
     processesLaunched = true
     const exit = await runProbeProcess(electron, [bootstrap, path.join(privateRoot, 'main/main.mjs'), privateRoot, path.join(privateRoot, 'renderer/index.html'),
       privateRoot, phase, path.join(fixture, 'preload.cjs'), evidence, process.execPath, phaseRoot],
-      { temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: 180000, onLine: line => {
+      { temporaryRoot: phaseRoot, cwd: root, env, timeoutMs: phaseTimeoutMs, onLine: line => {
         stderr.push(line.slice(0, 1800))
         if (line.startsWith('{"phase"')) process.stderr.write(line + '\n')
       } })
     const entry = { phase, exit, stderr }; receipt.phases.push(entry)
     await fs.writeFile(path.join(evidence, `${phase}-stderr.log`), stderr.join('\n'))
+    assert.equal(exit.timedOut, false, `${phase} watchdog fired after ${phaseTimeoutMs}ms. Last progress: ${stderr.findLast(line => line.startsWith('{"phase"')) ?? 'no Electron progress'}`)
     const native = JSON.parse(await fs.readFile(path.join(evidence, `${phase}.json`), 'utf8')); entry.native = native
-    assert.equal(exit.timedOut, false, `${phase} watchdog fired`)
     assert.equal(exit.exitCode, 0, native.failure?.message)
     assert.equal(native.passed, true)
     if (managed) {
@@ -346,13 +360,28 @@ finally {
       // A failed build has no Runtime to stop and must not create one during cleanup.
       if (receipt.phases.length > 0 && !supervision) client = await connectLocalAgentMux({ store: new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json')) })
     }
-    if (client) { for (const run of await client.listRuns()) if (run.state === 'running') await client.stopTerminal({ runId: run.runId }); await client.dispose() }
+    if (client) {
+      try {
+        // Each managed Run belongs to its Agent. Use the last durable pairing,
+        // including any replacement created by Restart in the previous process.
+        const store = new AgentMuxFileAgentSessionStore(path.join(privateRoot, 'agent-sessions.json'))
+        const running = new Set((await client.listRuns()).filter(run => run.state === 'running').map(run => run.runId))
+        for (const session of await store.load()) {
+          if (running.has(session.run.runId)) await client.stopAgent(session.agentSessionId, session.run)
+        }
+      } finally { await client.dispose() }
+    }
   } catch (error) { errors.push(error.message) }
   if (processesLaunched) try { await stopProbeProcesses(process.pid + 1_000_000_000, privateRoot) } catch (error) { errors.push(error.message) }
   let remaining = processesLaunched ? null : []
   if (processesLaunched) try { remaining = await listProbeProcesses(-1, privateRoot) } catch (error) { errors.push(error.message) }
   receipt.cleanup = { errors, remaining, temporaryRootRemoved: false }
-  if (receipt.cleanup.remaining?.length === 0) { await fs.rm(privateRoot, { recursive: true, force: true }); receipt.cleanup.temporaryRootRemoved = true }
+  if (receipt.cleanup.remaining?.length === 0) {
+    try {
+      await fs.rm(privateRoot, { recursive: true, force: true, maxRetries: 3 })
+      receipt.cleanup.temporaryRootRemoved = true
+    } catch (error) { errors.push(error.message) }
+  }
   if (errors.length || remaining === null || remaining.length > 0) { receipt.passed = false; receipt.failure ??= { name: 'PrivateCleanupUnconfirmed', message: errors.join('; ') || 'Private process cleanup is unconfirmed; retain its namespace.' } }
   for (const [name, value] of previousEnvironment) { if (value === undefined) delete process.env[name]; else process.env[name] = value }
   await fs.writeFile(path.join(evidence, 'receipt.json'), JSON.stringify(receipt, null, 2))
