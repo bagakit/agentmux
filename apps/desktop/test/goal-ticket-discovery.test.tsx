@@ -253,7 +253,13 @@ it('Ticket discovery reads only the selected delivery and keeps the exact reader
   current.planState = { revision: 1, done: 0, total: 1, next: [], nodes: [
     { id: nodeId, state: 'review', column: 0, attempts: 2, staleCriteria: [], unknown: [], attempt: { delegationOperationId: 'active', reported: true } }
   ] }
-  const { read } = await mount(['build'], async (method, { hostId }) => method === 'goal.plan' ? current : active(hostId ? remote : local, 'Same title'))
+  let unrelated = 0
+  const { read } = await mount(['build'], async (method, { hostId }) => {
+    if (method === 'goal.plan') return current
+    const list = active(hostId ? remote : local, 'Same title')
+    if (hostId) for (let i = 0; i < unrelated; i++) list.goals.push({ ...list.goals[0]!, goalId: 'other-' + i })
+    return list
+  })
   expect(refresh('build').closest('[hidden]')).not.toBeNull()
   await dom.click('.goals-ticket-bar__toggle')
   expect(refresh('build').closest('[hidden]')).toBeNull()
@@ -263,9 +269,19 @@ it('Ticket discovery reads only the selected delivery and keeps the exact reader
   expect(original?.textContent).toContain('proof/current.log')
   expect(original?.textContent).toContain('worker · build')
   expect(original?.textContent).not.toContain('Previous attempt')
-  await act(async () => refresh('build').click())
-  expect(detail()).toBe(original)
-  expect(read.mock.calls.map(([method]) => method)).toEqual(['goal.plan.active', 'goal.plan.active', 'goal.plan', 'goal.plan.active'])
+  expect(read.mock.calls.map(([method]) => method)).toEqual(['goal.plan.active', 'goal.plan.active', 'goal.plan'])
+  const before = useAppStore.getState()
+  for (const count of [0, 100]) {
+    unrelated = count
+    read.mockClear()
+    await act(async () => refresh('build').click())
+    expect(dom.container.querySelectorAll('[data-ticket-host="build"]')).toHaveLength(count + 1)
+    expect(read.mock.calls).toEqual([['goal.plan.active', { view: 'manage', hostId: 'build' }]])
+    expect(detail()).toBe(original)
+    expect(detail()?.textContent).toContain('proof/current.log')
+    expect(useAppStore.getState().demands).toBe(before.demands)
+    expect(useAppStore.getState().goalEditDrafts).toBe(before.goalEditDrafts)
+  }
 })
 
 it('Ticket discovery uses the existing Needs you actions and scopes identical project IDs without changing local Goal search or selection', async () => {

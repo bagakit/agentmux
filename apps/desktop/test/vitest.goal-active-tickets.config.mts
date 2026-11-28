@@ -7,6 +7,7 @@ const cuts: Record<string, [string, string, string]> = {
   project: ['GoalActiveTickets', '[owner.runtimeId, owner.namespace, projectId]', '[projectId]'],
   decisions: ['GoalActiveTickets', "!stale && resultState === 'awaiting-acceptance'", 'true'],
   delivery: ['RemoteTicketDetail', 'item.operationId === status?.attempt?.delegationOperationId', 'true'],
+  refresh: ['GoalActiveTickets', '<RemoteTicketDetail hostId=', '<RemoteTicketDetail key={rows.length} hostId='],
   queue: ['GlobalBoardSurface', "setStageFilter(current => current === 'you' ? null : 'you')", "setStageFilter(null)"],
   sources: ['TicketSourceStatus', '!showAll && !failed && Boolean(result)', '!failed && Boolean(result)']
 }
