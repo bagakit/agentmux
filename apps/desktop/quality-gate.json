@@ -99,7 +99,10 @@
     "recall-saved-search": "apps/desktop/test/recall-find.test.tsx",
     "recall-reopen-reading": "apps/desktop/test/recall-navigation-continuity.test.tsx",
     "recall-directory-layout": "apps/desktop/test/recall-directory-design.test.tsx",
-    "recall-directory-geometry": "apps/desktop/scripts/verify-recall-graph-title.mjs"
+    "recall-directory-geometry": "apps/desktop/scripts/verify-recall-graph-title.mjs",
+    "context-loaded-conversation": "apps/desktop/test/context-loaded-conversation.integration.test.tsx",
+    "browser-toolbar-preview": "apps/desktop/scripts/verify-browser-toolbar-preview.mjs",
+    "native-permission-card": "apps/desktop/test/attention-request-craft.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -146,7 +149,9 @@
       "workbench-save-evidence",
       "workbench-activation",
       "recall-saved-search",
-      "recall-reopen-reading"
+      "recall-reopen-reading",
+      "context-loaded-conversation",
+      "browser-toolbar-preview"
     ],
     "fluency": [
       "normal-install-quit",
@@ -216,7 +221,10 @@
       "workbench-activation",
       "recall-reopen-reading",
       "recall-directory-layout",
-      "recall-directory-geometry"
+      "recall-directory-geometry",
+      "context-loaded-conversation",
+      "browser-toolbar-preview",
+      "native-permission-card"
     ],
     "disk": {
       "gap": "缺少物理写入量与稳定占用对照。"
@@ -231,5 +239,5 @@
       "file-thumbnail-lifetime"
     ]
   },
-  "revision": "c98876a49ef75683e229ea3622cf8c6e752144a5fbd80388514351ad9d6a33d5"
+  "revision": "bacf4bee3fc07261a90e2c6c1ea92274832d79d3cddea5e742f6f6b19a767b73"
 }

@@ -5,7 +5,8 @@
     "route-reopen": "apps/mobile/test/mobile-reopen-route.test.tsx",
     "original-recovery-presentation": "apps/host/test/spatial-status-presentation.test.tsx",
     "original-navigation": "apps/mobile/test/mobile-primary-navigation.test.tsx",
-    "answer-scope": "apps/mobile/test/mobile-needs-you-answer.test.tsx"
+    "answer-scope": "apps/mobile/test/mobile-needs-you-answer.test.tsx",
+    "native-permission-card": "apps/mobile/test/conversation-protocol-consumer.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -21,5 +22,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "aefc26d0c9c4facbfde0d2d5d9c7f73bed14237c31f0c53c06b4763b2afedd4f"
+  "revision": "8b3834561f21387b3f53b19127698aedcb395491766a3a7da1527d34c8fcf8e4"
 }

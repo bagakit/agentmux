@@ -23,7 +23,9 @@
     "terminal-history-batches": "apps/desktop/test/terminal-retained-history-recovery.test.ts",
     "permission-scope": "apps/desktop/test/agent-interaction-card.test.tsx",
     "current-attention": "apps/mobile/test/mobile-needs-you-answer.test.tsx",
-    "visible-file-visuals": "packages/client-ui/test/conversation-files.test.tsx"
+    "visible-file-visuals": "packages/client-ui/test/conversation-files.test.tsx",
+    "native-permission-desktop": "apps/desktop/test/attention-request-craft.test.tsx",
+    "native-permission-mobile": "apps/mobile/test/conversation-protocol-consumer.test.tsx"
   },
   "coverage": {
     "performance": [
@@ -55,7 +57,9 @@
       "original-attachment-reader",
       "permission-scope",
       "current-attention",
-      "visible-file-visuals"
+      "visible-file-visuals",
+      "native-permission-desktop",
+      "native-permission-mobile"
     ],
     "disk": {
       "notApplicable": "本模块没有持久写入或缓存文件。"
@@ -64,5 +68,5 @@
       "gap": "缺少固定可见负载下的峰值与释放测量。"
     }
   },
-  "revision": "963c3ce8ba7ea2ad3f3548e5b9971dcf57bc7ca1b316a4541185fa30afbafe50"
+  "revision": "2d8845a867811d852a8e7bb472e7e96bcd927d30e35604289cd37dcc19c6ca22"
 }

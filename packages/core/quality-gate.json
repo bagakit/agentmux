@@ -26,7 +26,9 @@
     "reconnect-observation": "packages/core/test/client-connection-lost.test.ts",
     "source-member-identity": "packages/core/test/space-sessions.test.ts",
     "backup-integrity-isolation": "packages/core/test/storage-recovery-capture.test.ts",
-    "amux-catalog": "packages/core/test/amux-protocol-catalog.test.ts"
+    "amux-catalog": "packages/core/test/amux-protocol-catalog.test.ts",
+    "permission-owner": "packages/core/test/permission-hook-core.test.ts",
+    "pending-interaction-metadata": "packages/core/test/persistent-metadata-amplification.test.ts"
   },
   "coverage": {
     "performance": [
@@ -43,7 +45,8 @@
       "reconnect-observation",
       "source-member-identity",
       "local-input-reader-isolation",
-      "backup-integrity-isolation"
+      "backup-integrity-isolation",
+      "pending-interaction-metadata"
     ],
     "fluency": [
       "exact-frontstage-response",
@@ -55,14 +58,16 @@
       "cold-startup-same-native-turn",
       "cold-startup-predecessor-recheck",
       "native-receipt-lifetime",
-      "backup-integrity-isolation"
+      "backup-integrity-isolation",
+      "permission-owner"
     ],
     "disk": [
       "persistent-write-cost",
       "mesh-domain-adoption-and-recovery",
       "cold-startup-predecessor-recheck",
       "native-owner-restart",
-      "backup-integrity-isolation"
+      "backup-integrity-isolation",
+      "pending-interaction-metadata"
     ],
     "memory": [
       "reader-release",
@@ -71,5 +76,5 @@
       "local-input-reader-isolation"
     ]
   },
-  "revision": "a066624433464a2e1ce03c2073a49856829601e013cd965fa3097fc55b0d002a"
+  "revision": "49cab00b369045d280b09411adae92e956994eb5a68a7dc8c4700c4d0291b644"
 }
