@@ -178,7 +178,7 @@ import type { FileOpenPlacement, FileOpenResult, ConfirmedExistingFileSpace } fr
 import type { EditorRegionMode } from './lib/file-region-presentation'
 import { effectiveFileRegionMode } from './lib/file-region-presentation'
 import { fileSourceEditorWasRequested, prepareFileSurface } from './lib/file-surface-loading'
-import { executionFocusPresentation } from './lib/focus-tab-projection'
+import { executionFocusPresentation, FOCUS_WORKBENCH_PRESENTATION_ID } from './lib/focus-tab-projection'
 import { workbenchProjectionMatches, sameWorkbenchProjectionSelection, type WorkbenchProjection } from './lib/workbench-projection'
 import { projectWorkspaces, workspaceProjectId } from './lib/workspace-projects'
 import { goalProjectContext, goalProjectContextText } from '@agentmux/host/goal-project-context'
@@ -11876,7 +11876,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const local = presentationId === 'survey-workbench' ? get().surveyZoneSelection : get().recallZoneSelection
         result.navigation = local?.active?.tabId === reference.tabId && local.active.regionId === reference.regionId ? 'applied' : 'cancelled'
       }
-      else if (presentationId === 'focus-workbench') result.navigation = get().mainSurface === 'agents' &&
+      else if (presentationId === FOCUS_WORKBENCH_PRESENTATION_ID) result.navigation = get().mainSurface === 'agents' &&
         sameWorkbenchProjectionSelection(mainRegionReference(get().workbenchSpaceSelection), reference) ? 'applied' : 'cancelled'
       if (presentationId === 'space-workbench' && result.navigation === 'applied' && get().workbenchSpaceSelection)
         requestDesktopFocusWorkfaceReveal(get().workbenchSpaceSelection!)
