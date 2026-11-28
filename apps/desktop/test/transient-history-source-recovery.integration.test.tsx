@@ -12,6 +12,7 @@ import { historyRow, transientHistoryFixture } from '../../../packages/core/test
 import { jsonl } from '../../../packages/core/test/fixtures/native-history-session.js'
 import type { AgentProvider } from '../../../packages/core/src/agent-provider.js'
 import type { AgentMuxHostedRpcPort, AgentMuxHostedStreamInitial, AgentMuxHostedStreamMethod } from '../../../packages/core/src/hosted-client-contract.js'
+import { waitForConversation as waitOriginal } from './helpers/wait-for-conversation'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { activityReadingProps } from './helpers/activity-reading-props'
 import { api } from '../src/renderer/src/lib/api'
@@ -26,7 +27,6 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
-const waitOriginal = (assertion: () => void) => vi.waitFor(assertion, { timeout: 8000 })
 const natives: Array<Awaited<ReturnType<typeof transientHistoryFixture>>> = []
 afterEach(async () => { for (const native of natives.splice(0)) await native.close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -410,7 +410,7 @@ it('Activity returns from a historical record to the selected native latest whil
     })
     await act(async () => locate({ generation: 1, record, signal: new AbortController().signal,
       sourceKey: conversationMessageSourceKey(record.agentSessionId, record.source)!, isCurrent: () => true, present: () => true, complete() {} }))
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull(), { timeout: 25_000 })
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull(), 25_000)
     await waitOriginal(() => expect(f.host.querySelector('button[data-message-tool-control="jump-to-latest"]')).not.toBeNull())
     await waitOriginal(() => expect(preparationSignal?.aborted).toBe(false))
     const prior = f.reading()!.accepted!

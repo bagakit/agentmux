@@ -5,6 +5,7 @@ import { appendFile } from 'node:fs/promises'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useConversationView, type ConversationViewClient } from '@agentmux/client-ui/use-conversation-view'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session.js'
+import { waitForConversation } from './helpers/wait-for-conversation'
 import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import type { ConversationObservation } from '@agentmux/core/conversation'
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
@@ -46,12 +47,11 @@ it('the shared live reader delivers a captured update while the observed native 
   try {
     await act(async () => root.render(createElement(Probe)))
     await act(async () => startup.promise)
-    await vi.waitFor(async () => {
-      await act(async () => {})
+    await waitForConversation(() => {
       expect(target.textContent).toContain('initial-native')
       expect(target.textContent).toContain('initial-captured')
       expect(view?.loading).toBe(false)
-    })
+    }, 1000)
     const originalView = view!.snapshot!.window.id
     await appendFile(f.path, jsonl([row('new-native')]))
     await captured('new-captured')
@@ -59,9 +59,9 @@ it('the shared live reader delivers a captured update while the observed native 
     const held = vi.spyOn(provider, 'readConversationChanges').mockImplementationOnce(async context => { entered.resolve(); await resume.promise; return native(context) })
     try {
       await act(async () => notify!({ ...ref, sourceHostId: 'local', source: nativeSource, kind: 'invalidated' }))
-      await entered.promise
+      await act(async () => entered.promise)
       await act(async () => notify!({ ...ref, sourceHostId: 'local', source: capturedSource, kind: 'invalidated' }))
-      await vi.waitFor(async () => { await act(async () => {}); expect(target.textContent).toContain('new-captured') }, { timeout: 1000 })
+      await waitForConversation(() => expect(target.textContent).toContain('new-captured'), 1000)
       expect(view!.snapshot!.window.id).toBe(originalView)
       expect(target.textContent).toContain('initial-native')
     } finally { resume.resolve(); held.mockRestore() }

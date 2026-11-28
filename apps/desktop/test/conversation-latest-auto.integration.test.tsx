@@ -11,6 +11,7 @@ import { AgentMuxClient, AgentMuxFileAgentSessionStore, type AgentMuxStoredAgent
 import { readCapturedHistoryOpening } from '../../../packages/core/src/captured-history'
 import type { AgentSessionControl } from '../src/shared/contracts'
 import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
+import { waitForConversation as waitReading } from './helpers/wait-for-conversation'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -48,9 +49,6 @@ function Reading({ visible = true, identity = control.run.runId, facts = stored,
 }
 async function flush() { for (let i = 0; i < 8; i++) await act(async () => { await Promise.allSettled([...reads]); await new Promise(resolve => setTimeout(resolve, 15)) }) }
 const sample = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]
-async function waitReading(assertion: () => void) {
- await vi.waitFor(async () => { await act(async () => { await Promise.allSettled([...reads]) }); assertion() }, { timeout: 8000 })
-}
 async function mountReading(visible = true, identity = control.run.runId, facts: AgentNativeSourceFacts = stored, opened = false) {
  await act(async () => root.render(<Reading visible={visible} identity={identity} facts={facts} opened={opened} />))
 }
@@ -258,7 +256,7 @@ it.each([true, false])('keeps the empty first source opening until the other sou
  try {
   await act(async () => root.render(<ActivityView sessionId={sid} executionHostId="local" capability="complete-events"
    conversationReading={{ reference: control, identity: control.run.runId, enabled: true, nativeSourceFacts: stored }} />))
-  await vi.waitFor(() => expect(container.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull(), { timeout: 8000 })
+  await waitReading(() => expect(container.querySelector('[data-conversation-gap="AGENT_CONVERSATION_SOURCE_OPENING"]')).not.toBeNull())
   expect(container.querySelector('.activity-feed__empty-reading')?.getAttribute('data-loading-phase')).toBe('loading')
   expect(container.textContent).not.toContain('No structured activity yet')
   await act(async () => release())
@@ -288,7 +286,7 @@ it('renders the confirmed original page before a slow current-source watch compl
  })
  try {
   await mountReading()
-  await vi.waitFor(() => expect(firstPageReady, 'The original Core first page is independently obtained').toBe(true), { timeout: 8000 })
+  await waitReading(() => expect(firstPageReady, 'The original Core first page is independently obtained').toBe(true))
   expect(vi.mocked(api.conversation.observeConversation).mock.calls, 'Discovery must not compete with the held first legal page').toEqual([])
   expect(opening).toBe(false)
   expect(container.querySelector('.activity-feed[data-initial-reading] > .activity-feed__reading-header[data-initial-reading] > .activity-feed__empty-reading')
@@ -500,10 +498,9 @@ it('commits a returned Earlier page during view-watch recovery after the first o
    expect(recoveryPending).toBe(true)
    expect(sample()?.watch).toMatchObject({ binding: true, bound: false })
   })
-  await vi.waitFor(async () => {
-   await act(async () => {})
+  await waitReading(() => {
    expect(ids()[0], 'The returned Earlier frame is readable while recovery of its watch is pending').toBe('original-0')
-  }, { timeout: 500 })
+  }, 500)
   expect(sample()?.accepted?.id).toBe(accepted.id)
   expect(ids()).toEqual(Array.from({ length: 125 }, (_, index) => `original-${index}`))
   expect(container.querySelector('[data-native-record-id="original-124"]')).toBe(retained)
@@ -532,7 +529,7 @@ it.each([true, false])('makes first visible content independent of the view watc
  observe.mockImplementation(async (...args) => { const handle = await original(...args); if (args[0].view) await heldWatch; return handle })
  try {
   await mountReading()
-  await vi.waitFor(() => expect(sample()?.watch.binding).toBe(true))
+  await waitReading(() => expect(sample()?.watch.binding).toBe(true), 1000)
   const first = sample()!.accepted!
   if (nativeEmpty) {
    expect(first.recordCount).toBe(0)
@@ -589,7 +586,7 @@ it('disposes a late first view watch after the actual reader changes identity', 
 
 it('keeps upward reading and its original expanded body/scroll while accepting a non-destructive append', async () => {
  await render()
- await vi.waitFor(async () => { await flush(); expect(container.querySelector('[data-native-record-id="original-1"] .log-turn__body')).not.toBeNull() })
+ await waitReading(() => expect(container.querySelector('[data-native-record-id="original-1"] .log-turn__body')).not.toBeNull(), 1000)
  const body = container.querySelector<HTMLElement>('[data-native-record-id="original-1"] .log-turn__body')!
  await followAt(900); await followAt(300)
  expect(container.querySelector('[data-native-record-id="original-1"] .log-turn__body')).toBe(body)
@@ -748,7 +745,7 @@ it('keeps an unchanged accepted frame without remeasuring its positioned tail', 
  const tailReads = () => rectangles.mock.contexts.filter(node => node === tail).length
  try {
   await mountReading()
-  await vi.waitFor(() => expect(replay).toEqual({ id: accepted?.id, revision: accepted?.revision, update: 'unchanged' }))
+  await waitReading(() => expect(replay).toEqual({ id: accepted?.id, revision: accepted?.revision, update: 'unchanged' }), 1000)
   await observeReadingViewportResize()
   expect(viewport().scrollTop).toBe(950)
   expect(container.querySelector('[data-conversation-reading-tail]')).toBe(tail)
@@ -816,7 +813,7 @@ it('shows a committed captured update on reveal while the original Native source
  try {
   await mountReading(true)
   await entered.promise
-  await vi.waitFor(() => expect(reply('committed-while-hidden')).not.toBeNull(), { timeout: 3000 })
+  await waitReading(() => expect(reply('committed-while-hidden')).not.toBeNull(), 3000)
   expect(sample()!.accepted).toMatchObject({ id: before.id, revision: before.revision + 1 })
   expect(ids()).not.toContain('original-60')
   expect(container.querySelector('[data-native-record-id="original-59"]')).toBe(originalBody)
@@ -1120,7 +1117,7 @@ it('a real foreign source public read failure retains the displayed revision unt
  })
  try {
   await publish(60, 2)
-  await vi.waitFor(() => expect(recovery).toMatchObject({ sourceHostId: 'local', window: { id: before.id, itemCount: 62 } }))
+  await waitReading(() => expect(recovery).toMatchObject({ sourceHostId: 'local', window: { id: before.id, itemCount: 62 } }), 1000)
   expect(recovery!.window.revision).toBeGreaterThan(before.revision)
   expect(sample()?.accepted).toMatchObject({ id: before.id, revision: before.revision, recordCount: 60 })
   expect(ids()).toEqual(beforeIds)
