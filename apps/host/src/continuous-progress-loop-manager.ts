@@ -117,6 +117,8 @@ type ScheduleThreads = ReturnType<typeof createMoteScheduleThreads>
 type AutomationIdentity = import('@agentmux/core/agent-takeover').TakeoverAutomationIdentity
 type AutomationTransfer = import('@agentmux/core/agent-takeover').TakeoverAutomationReceipt
 type PreparedAutomationTransfer = { receipt: AutomationTransfer; candidates: ContinuousProgressLoop[] }
+type PendingArrangementWrite = { operationId: string } & (
+  { kind: 'thread'; candidate: ContinuousProgressLoop } | { kind: 'transfer' })
 
 /** Host owner: scheduler and durable store stay together; renderer only observes results. */
 export class ContinuousProgressLoopManager {
@@ -136,45 +138,51 @@ export class ContinuousProgressLoopManager {
   private automationAgents: ReturnType<typeof createAutomationAgentOwner> | undefined
   setAutomationAgentOwner(owner: ReturnType<typeof createAutomationAgentOwner>): void { this.automationAgents = owner }
   private readonly automationTransferWrites = new Map<string, PreparedAutomationTransfer>()
+  private readonly incomingAutomationTransfers = new Map<string, PreparedAutomationTransfer>()
 
-  private releaseAutomationTransfer({ receipt, candidates }: PreparedAutomationTransfer): void {
+  private releaseAutomationTransfer(work: PreparedAutomationTransfer): void {
+    const { receipt, candidates } = work
     this.automationTransferWrites.delete(receipt.operationId)
-    for (const candidate of candidates) this.unconfirmedThreadWrites.delete(candidate.loopId)
+    if (this.incomingAutomationTransfers.get(receipt.recipientAgentId) === work) this.incomingAutomationTransfers.delete(receipt.recipientAgentId)
+    for (const candidate of candidates) this.unconfirmedArrangementWrites.delete(candidate.loopId)
   }
 
   private publishAutomationTransfer(work: PreparedAutomationTransfer): AutomationTransfer {
+    if (this.automationTransferWrites.get(work.receipt.operationId) !== work) return work.receipt
     for (const candidate of work.candidates) this.scheduler.replace(candidate.loopId, candidate)
     this.releaseAutomationTransfer(work)
     for (const candidate of work.candidates) for (const listener of this.listeners) listener(candidate)
     return work.receipt
   }
 
-  async takeoverAutomation(input: AutomationIdentity, advance?: { assertCurrent(): Promise<void> }): Promise<AutomationTransfer | null> {
-    const exact = (receipt: AutomationTransfer) => {
+  private async observeAutomationTransfer(input: AutomationIdentity, confirmRollback = false): Promise<AutomationTransfer | null> {
+    const prepared = this.automationTransferWrites.get(input.operationId)
+    const saved = await this.store.readAutomationTransfer(input.operationId)
+    for (const receipt of [prepared?.receipt, saved]) {
+      if (!receipt) continue
       if (receipt.sourceSessionId !== input.sourceSessionId || receipt.recipientSessionId !== input.recipientSessionId)
         throw new AgentMuxError('This transfer receipt belongs to another original handoff.', 'SCHEDULE_OPERATION_CONFLICT')
-      return receipt
     }
-    if (!advance) {
-      const saved = await this.store.readAutomationTransfer(input.operationId)
-      return saved ? exact(saved) : null
-    }
-    return await this.serialize('automation-transfer', async () => {
-      await this.start()
-      const saved = await this.store.readAutomationTransfer(input.operationId)
-      const prepared = this.automationTransferWrites.get(input.operationId)
+    if (prepared && this.automationTransferWrites.get(input.operationId) === prepared) {
       if (saved) {
-        exact(saved)
-        if (!prepared) return saved
         if (!isDeepStrictEqual(saved, prepared.receipt))
           throw new AgentMuxError('The saved Automation transfer differs from the original prepared arrangement changes.', 'SCHEDULE_OPERATION_CONFLICT')
         return this.publishAutomationTransfer(prepared)
       }
-      if (prepared) {
-        exact(prepared.receipt)
-        // Original store confirms the earlier transaction did not commit.
-        this.releaseAutomationTransfer(prepared)
-      }
+      if (confirmRollback) this.releaseAutomationTransfer(prepared)
+    }
+    return saved
+  }
+
+  async takeoverAutomation(input: AutomationIdentity, advance?: { assertCurrent(): Promise<void> }): Promise<AutomationTransfer | null> {
+    const key = 'automation-transfer:' + input.operationId
+    if (!advance) return this.observeAutomationTransfer(input, !this.mutations.has(key))
+    return await this.serialize(key, async () => {
+      await this.start()
+      // The previous attempt finished before this serialized continuation. An
+      // absent receipt proves that its atomic arrangement changes rolled back.
+      const saved = await this.observeAutomationTransfer(input, true)
+      if (saved) return saved
       const resolveAgent = this.automationAgents?.resolve
       if (!resolveAgent) throw new AgentMuxError('The original Automation Agent owner is unavailable.', 'CONTROL_UNAVAILABLE')
       const [source, recipient] = await Promise.all([resolveAgent({ sessionId: input.sourceSessionId }), resolveAgent({ sessionId: input.recipientSessionId })])
@@ -183,6 +191,8 @@ export class ContinuousProgressLoopManager {
           source.target.workspacePath !== recipient.target.workspacePath)
         throw new AgentMuxError('Transfer requires two confirmed Agents in the original authorized execution directory.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       await advance.assertCurrent()
+      if (this.incomingAutomationTransfers.has(source.agentId) || this.incomingAutomationTransfers.has(recipient.agentId))
+        throw new AgentMuxError('An incoming Automation transfer is unconfirmed. Inspect that handoff before starting another.', 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED')
       const related = this.scheduler.scheduleCandidates({ target: { hostId: source.target.hostId, agentSessionId: input.sourceSessionId },
         targetAgentId: source.agentId }, -1, this.scheduler.lastSavedOrdinal())
       const owned = Array.from(related, ({ record }) => record).filter(loop =>
@@ -193,8 +203,13 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError('An original Check-in uses its Session-specific quiet boundary and cannot be transferred.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
       if (owned.some(loop => !loop.threadSpace && !loop.threadMigration && isAgentSchedule(loop)))
         throw new AgentMuxError('A direct schedule still uses its original Session input store. Move its future work to a Thread before transferring.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
-      if (owned.some(loop => !isAgentSchedule(loop)) && this.scheduler.listAutomationTarget(recipient.target, recipient).some(loop => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' && loop.status !== 'stopped'))
-        throw new AgentMuxError('The receiving Agent already has an ordinary continuous-progress loop.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
+      const movesProgress = owned.some(loop => !isAgentSchedule(loop))
+      if (movesProgress) {
+        if (this.mutations.has(this.progressMutationKey(source.target)))
+          throw new AgentMuxError('An original progress operation is still in flight. Inspect its outcome before retrying the handoff.', 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED')
+        if (this.scheduler.listAutomationTarget(recipient.target, recipient).some(loop => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal' && loop.status !== 'stopped'))
+          throw new AgentMuxError('The receiving Agent already has an ordinary continuous-progress loop.', 'SCHEDULE_TRANSFER_TARGET_UNAVAILABLE')
+      }
       const receipt: AutomationTransfer = { ...input, sourceAgentId: source.agentId, recipientAgentId: recipient.agentId,
         arrangementIds: owned.map(loop => loop.loopId) }
       const candidates = owned.map(loop => {
@@ -207,19 +222,21 @@ export class ContinuousProgressLoopManager {
       })
       for (const loop of owned) {
         if (loop.pendingCompletion || loop.lastOutcome === 'unknown' ||
-            this.checks.has(loop.loopId) || this.mutations.has(loop.loopId) || this.mutations.has(this.progressMutationKey(loop)) ||
-            this.unconfirmedThreadWrites.has(loop.loopId) ||
+            this.checks.has(loop.loopId) || this.mutations.has(loop.loopId) ||
+            loop.creationOperationId && this.mutations.has(this.scheduleCreationKey(loop.creationOperationId)) ||
+            this.unconfirmedArrangementWrites.has(loop.loopId) ||
             this.pendingOccurrenceEdits.has(loop.loopId) || loop.lastMutation?.action !== 'update' && loop.lastMutation?.phase === 'prepared')
           throw new AgentMuxError('An original arrangement has an active or unconfirmed operation. Its input and lifetime are retained for reconciliation.', 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED')
       }
       const work = { receipt, candidates }
       this.automationTransferWrites.set(receipt.operationId, work)
-      for (const candidate of candidates) this.unconfirmedThreadWrites.set(candidate.loopId, { operationId: receipt.operationId, candidate })
+      if (candidates.length) this.incomingAutomationTransfers.set(recipient.agentId, work)
+      for (const candidate of candidates) this.unconfirmedArrangementWrites.set(candidate.loopId, { kind: 'transfer', operationId: receipt.operationId })
       try { await this.store.save(work.candidates, [], work.receipt) }
       catch (error) {
-        const observed = await this.store.readAutomationTransfer(input.operationId)
-        if (observed === null) this.releaseAutomationTransfer(work)
-        if (!isDeepStrictEqual(observed, work.receipt)) throw error
+        const observed = await this.observeAutomationTransfer(input, true)
+        if (!observed) throw error
+        return observed
       }
       return this.publishAutomationTransfer(work)
     })
@@ -249,7 +266,7 @@ export class ContinuousProgressLoopManager {
   private readonly activeDeliveries = new Map<string, { controller: AbortController; inputStarted: boolean }>()
   private readonly adoptingDefinitions = new Set<string>()
   /** This Host will not dispatch either generation while its exact write is unknown. */
-  private readonly unconfirmedThreadWrites = new Map<string, { candidate: ContinuousProgressLoop; operationId: string }>()
+  private readonly unconfirmedArrangementWrites = new Map<string, PendingArrangementWrite>()
   private goals: GoalProgressOwner | undefined
   private disposeGoals: (() => void) | undefined
   private readonly mutations = new Map<string, Promise<unknown>>()
@@ -755,6 +772,7 @@ export class ContinuousProgressLoopManager {
   private progressMutationKey(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>): string {
     return 'progress:' + target.hostId + ':' + target.agentSessionId
   }
+  private scheduleCreationKey(operationId: string): string { return 'create:' + operationId }
   private contentionTarget(loop: ContinuousProgressLoop): AutomationTarget {
     const work = loop.moteWork ?? workspaceScheduleThread(loop)
     if (!work) return loop.targetAgentId ? ['agent', loop.hostId, loop.targetAgentId] : ['agent-session', loop.hostId, loop.agentSessionId]
@@ -900,13 +918,16 @@ export class ContinuousProgressLoopManager {
         (context?.caller || !context?.principal || !['user','device'].includes(context.principal.kind))) throw new AgentMuxError('Quiet follow-up requires explicit opt-in from the authenticated user or device. Existing arrangements and manual input remain available.', 'SCHEDULE_CHECK_IN_OPT_IN_REQUIRED')
     if (method === 'schedule.list' || method === 'schedule.inspect') return this.callOwned(method, params, context)
     const create = params as ScheduleParamsMap['schedule.create']
-    const key = method === 'schedule.create' ? create.managedSource ? 'managed:' + create.managedSource.sourceId : create.checkIn && create.target ? 'checkin:' + JSON.stringify([create.target.hostId, create.target.agentSessionId, create.target.providerId, create.target.workspacePath]) : `create:${create.operationId}` :
-      method === 'schedule.subscribe' ? `create:${(params as ScheduleParamsMap['schedule.subscribe']).operationId}` : (params as ScheduleParamsMap['schedule.pause']).scheduleId
+    const key = method === 'schedule.create' ? create.managedSource ? 'managed:' + create.managedSource.sourceId : create.checkIn && create.target ? 'checkin:' + JSON.stringify([create.target.hostId, create.target.agentSessionId, create.target.providerId, create.target.workspacePath]) : this.scheduleCreationKey(create.operationId) :
+      method === 'schedule.subscribe' ? this.scheduleCreationKey((params as ScheduleParamsMap['schedule.subscribe']).operationId) : (params as ScheduleParamsMap['schedule.pause']).scheduleId
     return await this.serialize(key, () => {
       const existing = method === 'schedule.create' || method === 'schedule.subscribe'
         ? this.scheduler.findCreation(create.operationId)?.loopId : key
-      const waiting = existing && this.unconfirmedThreadWrites.get(existing)
-      if (waiting && ((method !== 'schedule.migrate' && method !== 'schedule.update') ||
+      const waiting = existing && this.unconfirmedArrangementWrites.get(existing)
+      if (waiting && waiting.kind === 'transfer')
+        throw new AgentMuxError('The original Automation transfer is unconfirmed. Inspect its handoff before editing.', 'SCHEDULE_OPERATION_CONFLICT')
+      const retriesThread = method === 'schedule.migrate' || method === 'schedule.update' && (params as ScheduleParamsMap['schedule.update']).prompt !== undefined
+      if (waiting && (!retriesThread ||
           (params as ScheduleParamsMap['schedule.update']).operationId !== waiting.operationId))
         throw new AgentMuxError('A Thread arrangement write is unconfirmed. Retry its exact operation first.', 'SCHEDULE_MIGRATION_UNCONFIRMED')
       return this.callOwned(method, params, context, pauseReason)
@@ -1206,7 +1227,7 @@ export class ContinuousProgressLoopManager {
       if (loop.managedSource && context?.caller) throw new AgentMuxError('Only the original standing configuration owner can edit this managed arrangement.', 'CONTROL_PERMISSION_DENIED')
       if (!isAgentSchedule(loop) || loop.everyMs === undefined || loop.status === 'stopped') throw new AgentMuxError('Only the original retained repeating arrangement can change interval.', 'SCHEDULE_CANCELLED')
       await this.authorizeCaller(loop, context)
-      if (this.unconfirmedThreadWrites.has(loop.loopId) || loop.threadMigration?.operationId === p.operationId ||
+      if (loop.threadMigration?.operationId === p.operationId ||
           loop.threadPromptRevisions?.some(change => change.operationId === p.operationId) ||
           loop.guidanceAdoptions?.some(change => change.operationId === p.operationId))
         throw new AgentMuxError('This operation already belongs to an original definition revision.', 'SCHEDULE_OPERATION_CONFLICT')
@@ -1274,7 +1295,8 @@ export class ContinuousProgressLoopManager {
       context?.signal?.throwIfAborted()
       await context?.assertCurrent?.()
       const loop = this.require(scheduleId)
-      const pendingWrite = this.unconfirmedThreadWrites.get(scheduleId)
+      const writing = this.unconfirmedArrangementWrites.get(scheduleId)
+      const pendingWrite = writing?.kind === 'thread' ? writing : undefined
       const revisions = (pendingWrite?.candidate ?? loop).threadPromptRevisions ?? []
       const original = revisions.find(edit => edit.operationId === operationId)
       if (original) {
@@ -1312,7 +1334,8 @@ export class ContinuousProgressLoopManager {
     const actor = await assertAuthority()
     const digest = continuousProgressRequestDigest(request)
     const original = this.require(scheduleId)
-    const unconfirmed = this.unconfirmedThreadWrites.get(scheduleId)
+    const writing = this.unconfirmedArrangementWrites.get(scheduleId)
+    const unconfirmed = writing?.kind === 'thread' ? writing : undefined
     const migration = (unconfirmed?.candidate ?? original).threadMigration
     if (migration) {
       if (migration.operationId !== operationId || migration.requestDigest !== digest || !isDeepStrictEqual(migration.actor, actor))
@@ -1359,7 +1382,7 @@ export class ContinuousProgressLoopManager {
   private async commitThreadChange(candidate: ContinuousProgressLoop, operationId: string): Promise<ContinuousProgressLoop> {
     const { loopId } = candidate
     parseScheduleRecord(candidate)
-    this.unconfirmedThreadWrites.set(loopId, { candidate, operationId })
+    this.unconfirmedArrangementWrites.set(loopId, { kind: 'thread', candidate, operationId })
     try { await this.saveRecords([candidate]) }
     catch (error) {
       this.patch(loopId, { lastDecision: 'Schedule Thread write unconfirmed. Retry original operation ' + operationId + '. ' + String(error) })
@@ -1367,7 +1390,7 @@ export class ContinuousProgressLoopManager {
       throw error
     }
     this.scheduler.replace(loopId, candidate)
-    this.unconfirmedThreadWrites.delete(loopId)
+    this.unconfirmedArrangementWrites.delete(loopId)
     for (const listener of this.listeners) listener(candidate)
     return candidate
   }
@@ -1575,7 +1598,7 @@ export class ContinuousProgressLoopManager {
         throw new AgentMuxError('Continuous progress activation requires the original person or device arrangement. Agent message authority does not authorize Host automatic input or task-source scripts; reading, cancellation and normal Agent messages remain available.', 'CONTROL_PERMISSION_DENIED')
     }
     if (method === 'agent.progress.create' || method === 'agent.progress.update' || method === 'agent.progress.action' && 'action' in input && (input.action === 'resume' || input.action === 'check')) activationAuthority()
-    const value = await this.serialize(this.progressMutationKey(target), async () => {
+    const access = async () => {
       await this.start(); await this.authorizeCaller(target, context)
       const scope = await this.automationAgents?.readScope(target)
       const resultScope = scope ? { agentScope: scope } : {}
@@ -1602,7 +1625,7 @@ export class ContinuousProgressLoopManager {
       if (method === 'agent.progress.update') {
         const update = input as import('@agentmux/core').AgentProgressParams['agent.progress.update']
         const loop = this.require(update.loopId)
-        if (this.unconfirmedThreadWrites.has(loop.loopId)) throw new AgentMuxError('The original Automation transfer is unconfirmed. Inspect its handoff before editing.', 'SCHEDULE_OPERATION_CONFLICT')
+        if (this.unconfirmedArrangementWrites.has(loop.loopId)) throw new AgentMuxError('The original Automation transfer is unconfirmed. Inspect its handoff before editing.', 'SCHEDULE_OPERATION_CONFLICT')
         if (!matches(loop)) throw new AgentMuxError('This progress update belongs to another exact loop target.', 'CONTROL_REQUEST_CONFLICT')
         if (loop.creationOperationId === update.operationId) throw new AgentMuxError('This operation identity belongs to the original progress creation.', 'CONTROL_REQUEST_CONFLICT')
         const digest = continuousProgressRequestDigest(update), expectedRevision = update.expectedLoop.revision ?? 0
@@ -1624,6 +1647,14 @@ export class ContinuousProgressLoopManager {
         const original = this.scheduler.findCreation(p.operationId)
         if (original) {
           if (!progressCreationMatches(original, p)) throw new AgentMuxError('The original progress creation belongs to another exact intent.', 'CONTROL_REQUEST_CONFLICT')
+          if (this.unconfirmedArrangementWrites.get(original.loopId)?.kind === 'transfer') {
+            // The preparation may already have committed. Read the original
+            // creation from its owner without saving the older projection.
+            const [durable] = await this.store.load([original.loopId])
+            if (!durable || !progressCreationMatches(durable, p))
+              throw new AgentMuxError('The original progress creation is unconfirmed. Inspect the original handoff.', 'SCHEDULE_OPERATION_CONFLICT')
+            return { loop: durable, diskDurability: 'confirmed' as const }
+          }
           await this.persist(original.loopId)
           return { loop: this.require(original.loopId), diskDurability: 'confirmed' as const }
         }
@@ -1635,7 +1666,7 @@ export class ContinuousProgressLoopManager {
       })
       const pAction = input as import('@agentmux/core').AgentProgressParams['agent.progress.action']
       const loop = this.require(pAction.loopId)
-      if (this.unconfirmedThreadWrites.has(loop.loopId)) throw new AgentMuxError('The original Automation transfer is unconfirmed. Inspect its handoff before editing.', 'SCHEDULE_OPERATION_CONFLICT')
+      if (this.unconfirmedArrangementWrites.has(loop.loopId)) throw new AgentMuxError('The original Automation transfer is unconfirmed. Inspect its handoff before editing.', 'SCHEDULE_OPERATION_CONFLICT')
       if (!matches(loop)) throw new AgentMuxError('This progress action belongs to another exact loop target.', 'CONTROL_REQUEST_CONFLICT')
       const p = pAction
       const requestDigest = continuousProgressRequestDigest(p), expectedRevision = p.expectedLoop.revision ?? 0
@@ -1674,7 +1705,8 @@ export class ContinuousProgressLoopManager {
       }
       return { loop: await (p.action === 'resume' || p.action === 'check' ? this.activation(loop.loopId, mutate) : mutate(() => {})),
         diskDurability: 'confirmed' as const, ...resultScope }
-    })
+    }
+    const value = await (method === 'agent.progress.list' ? access() : this.serialize(this.progressMutationKey(target), access))
     return value as import('@agentmux/core').AgentProgressResults[M]
   }
   async create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string;
@@ -1683,6 +1715,8 @@ export class ContinuousProgressLoopManager {
     if (input.taskSource !== undefined) validateContinuousProgressTaskSource(input.taskSource)
     const binding = input.hostId === 'local' && input.taskSource?.kind !== 'goal' ? await this.bindAutomationTarget(input) : undefined
     assertCurrent?.()
+    if (binding && this.incomingAutomationTransfers.get(binding.agentId)?.candidates.some(loop => !isAgentSchedule(loop)))
+      throw new AgentMuxError('The Agent has an incoming progress transfer. Inspect the original handoff before creating another loop.', 'SCHEDULE_TRANSFER_INPUT_UNCONFIRMED')
     const loop = this.scheduler.create({ ...input, ...(binding ? { targetAgentId: binding.agentId } : {}) })
     this.indexGoalLoop(loop)
     await this.persist(loop.loopId)
@@ -1979,10 +2013,10 @@ export class ContinuousProgressLoopManager {
     const { controller } = deliveryState
     const original = this.scheduler.get(loopId)
     const loop = original?.targetAgentId && original.status === 'active' && original.nextCheckAt <= checkAt && !isAgentSchedule(original) &&
-        !original.pendingCompletion && !this.unconfirmedThreadWrites.has(loopId)
+        !original.pendingCompletion && !this.unconfirmedArrangementWrites.has(loopId)
       ? await this.resolveProgressExecution(original, original.targetAgentId, checkAt, controller.signal) : original
     if (!loop || loop.status !== 'active' || loop.nextCheckAt > checkAt) return
-    if (this.adoptingDefinitions.has(loopId) || this.unconfirmedThreadWrites.has(loopId) || loop.guidanceAdoptions?.some(value => value.publishedAt !== undefined && value.state !== 'adopted')) return
+    if (this.adoptingDefinitions.has(loopId) || this.unconfirmedArrangementWrites.has(loopId) || loop.guidanceAdoptions?.some(value => value.publishedAt !== undefined && value.state !== 'adopted')) return
     const preparingCurrent = () => this.running && !controller.signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
     if (loop.managedSource && !await this.admitMaintenance(loop, checkAt, controller.signal, preparingCurrent)) return
     if (loop.subscription && !loop.pendingCompletion) {

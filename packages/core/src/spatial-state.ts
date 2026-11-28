@@ -548,11 +548,6 @@ export class AgentMuxSpatialStateStore {
       if (takeoverCancellationRecord(current.graph, requestId))
         throw new AgentMuxError('The original handoff was cancelled. Its Automation and created Agent are retained.', 'AGENT_TAKEOVER_CANCELLED')
       await assertCurrent()
-      if (original.takeoverAutomationTransferStarted) return
-      const graph = structuredClone(current.graph), creations = spatialAgentOpenDocument(graph)
-      creations.requests[requestId] = { ...original, takeoverAutomationTransferStarted: true }
-      graph.resources[AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE] = creations as unknown as SpatialJson
-      await this.writeLocked(current, graph)
     })
   }
 
