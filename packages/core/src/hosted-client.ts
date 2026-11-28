@@ -348,7 +348,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
     }
     if (method === 'findReadingDiagnostics') return parseReadingDiagnosticSourceFind(decoded, wireArgs[0] as ReadingDiagnosticFindParams)
     if (method === 'readReadingDiagnostic') return parseReadingDiagnosticSourceRead(decoded, wireArgs[0] as ReadingDiagnosticExactTarget)
-    if (method === 'readAgentSession') return parseHostedAgentSessionRead(decoded, wireArgs[0] as string)
+    if (method === 'readAgentSession' || method === 'readAgentSessionForInspection') return parseHostedAgentSessionRead(decoded, wireArgs[0] as string)
     if (method === 'controlAgentContinuity') return parseAgentContinuityControlResult(decoded, parseAgentContinuityControlInput(wireArgs[0]))
     if (method === 'sessionHistoryResource') {
       const request = parseSessionHistoryResourceOptions(wireArgs[1])
@@ -1088,7 +1088,7 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
       (args[1] as number | undefined) ?? 0, (args[2] as AgentMuxRunAttachmentRequest | undefined) ?? 'raw', false, undefined, `replay:${randomClientRequestId()}`, 'replay')
     const value = await invoke(method, args)
     // An exact durable read observes its owner without updating the Hosted cache.
-    if (method === 'readAgentSession') return value
+    if (method === 'readAgentSession' || method === 'readAgentSessionForInspection') return value
     if (bootstrap && value && typeof value === 'object') {
       const result = value as { agentSessionId?: string; session?: AgentMuxAgentSession }
       const updated = result.agentSessionId ? value as AgentMuxAgentSession : result.session

@@ -248,6 +248,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
     inspectTerminalControl?: AgentMuxClient['inspectTerminalControl']
     retireTerminalCreation?: AgentMuxClient['retireTerminalCreation']
     inspectTerminalCreation?: AgentMuxClient['inspectTerminalCreation']
+    readAgentSessionForInspection?: AgentMuxClient['readAgentSessionForInspection']
     inspectAgentInformation?: AgentMuxClient['inspectAgentInformation']
     inspectAgentConfiguration?: AgentMuxClient['inspectAgentConfiguration']
     setAgentConfiguration?: AgentMuxClient['setAgentConfiguration']
@@ -4534,8 +4535,9 @@ export class AgentMuxRpcService {
         let status: Awaited<ReturnType<AgentMuxClient['statusAgent']>> | null = null
         let durable: typeof session | undefined
         const readHistory = (async () => {
+          if (!client.readAgentSessionForInspection) return
           try {
-            const retained = await client.readAgentSession(session.agentSessionId, { includeArchivedStartupObservations: true })
+            const retained = await client.readAgentSessionForInspection(session.agentSessionId)
             if (!retained || retained.run.runId !== session.run.runId) throw new AgentMuxError('Session changed during history inspection.', 'STALE_AGENT_SESSION')
             durable = retained
           } catch (error) { issues.push(unavailable(error)) }

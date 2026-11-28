@@ -2992,7 +2992,16 @@ export class AgentMuxClient {
   async readAgentInputEpoch(): Promise<string | undefined> { return await this.store.readInputEpoch() }
 
   /** Exact durable identity, without inventory, adoption or a Run probe. */
-  async readAgentSession(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxAgentSession | null> {
+  async readAgentSession(agentSessionId: string): Promise<AgentMuxAgentSession | null> {
+    return await this.readDurableAgentSession(agentSessionId)
+  }
+
+  /** An explicit inspection also reads the original archived recovery observations. */
+  async readAgentSessionForInspection(agentSessionId: string): Promise<AgentMuxAgentSession | null> {
+    return await this.readDurableAgentSession(agentSessionId, { includeArchivedStartupObservations: true })
+  }
+
+  private async readDurableAgentSession(agentSessionId: string, options?: { includeArchivedStartupObservations: true }): Promise<AgentMuxAgentSession | null> {
     return await this.withSessionRecordRead(agentSessionId, async () => {
       safeId(agentSessionId, 'Agent Session id')
       let canonical!: AgentMuxStoredAgentSession | null
