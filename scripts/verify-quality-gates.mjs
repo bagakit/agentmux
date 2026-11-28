@@ -9,16 +9,18 @@ const gateFile = 'quality-gate.json'
 const dimensions = ['performance', 'fluency', 'disk', 'memory']
 const git = (args, input) => execFileSync('git', args, { input, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
 const nul = value => value.split('\0').filter(Boolean)
-const json = path => JSON.parse(readFileSync(path, 'utf8'))
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const nonempty = value => typeof value === 'string' && value.trim() !== ''
 
 function workingFiles() {
-  const files = new Map(nul(git(['ls-files', '--stage', '-z'])).map(entry => {
+  const skipped = new Map()
+  const files = new Map(nul(git(['ls-files', '--stage', '-t', '-z'])).map(entry => {
     const tab = entry.indexOf('\t')
-    const [mode, hash, stage] = entry.slice(0, tab).split(' ')
+    const [tag, mode, hash, stage] = entry.slice(0, tab).split(' ')
     const path = entry.slice(tab + 1)
     if (stage !== '0') throw new Error('Resolve the Git conflict before validating ' + path)
+    // Only regular skip-worktree entries may legitimately exist solely in this worktree's index.
+    if (tag === 'S' && mode.startsWith('100')) skipped.set(path, hash)
     return [path, mode + ' ' + hash]
   }))
   const changed = [
@@ -29,6 +31,7 @@ function workingFiles() {
   const regular = []
   for (const file of changed) {
     const stat = lstatSync(file, { throwIfNoEntry: false })
+    skipped.delete(file)
     if (!stat) { files.delete(file); continue }
     if (stat.isFile()) {
       regular.push([file, stat.mode & 0o100 ? '100755' : '100644'])
@@ -37,6 +40,9 @@ function workingFiles() {
       const algorithm = git(['rev-parse', '--show-object-format']).trim()
       const hash = createHash(algorithm).update('blob ' + value.length + '\0').update(value).digest('hex')
       files.set(file, '120000 ' + hash)
+    } else if (!files.get(file)?.startsWith('160000 ')) {
+      // Replacing a tracked source with a directory removes that blob. Gitlinks are directories.
+      files.delete(file)
     }
   }
   if (regular.length) {
@@ -45,27 +51,41 @@ function workingFiles() {
     const hashes = git(['hash-object', '--stdin-paths'], paths.join('\n') + '\n').trimEnd().split('\n')
     for (const [index, [file, mode]] of regular.entries()) files.set(file, mode + ' ' + hashes[index])
   }
-  return files
+  return { files, skipped }
 }
 
-function checkReference(file, files) {
+function readManifest(path, { files, skipped }, update = false) {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat && skipped.has(path)) {
+    if (update) throw new Error('Check out ' + path + ' before updating it')
+    return git(['cat-file', 'blob', skipped.get(path)])
+  }
+  if (!files.has(path) || !stat?.isFile()) throw new Error('Missing regular ' + path)
+  return readFileSync(path, 'utf8')
+}
+
+function checkReference(file, { files, skipped }) {
   if (!nonempty(file) || !/\.[cm]?[jt]sx?$/.test(file) ||
       (!/(?:^|\/)(?:scripts|tests?)\//.test(file) && !/\.(?:test|spec|proof|node-test)\.[cm]?[jt]sx?$/.test(file))) {
     throw new Error('Declare the repository-relative test or verification script file, got ' + file)
   }
-  if (!files.has(file) || !lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('Missing file ' + file)
+  if (!files.has(file) || !(lstatSync(file, { throwIfNoEntry: false })?.isFile() ?? skipped.has(file))) {
+    throw new Error('Missing file ' + file)
+  }
   return files.get(file)
 }
 
-function explanatoryMarkdown(path) {
+function explanatoryMarkdown(module, path) {
   if (path.endsWith('.amux.prompt.md')) return false
+  // Core's generate-guides.mjs consumes the guides but excludes their navigation README.
+  if (module === 'packages/core' && path === 'guides/README.md') return true
   return /^README(?:\.[\w-]+)?\.md$/i.test(path) || (path.startsWith('docs/') && path.endsWith('.md'))
 }
 
-function verifyGate(module, files, update) {
+function verifyGate(module, snapshot, update) {
+  const { files } = snapshot
   const path = module + '/' + gateFile
-  if (!files.has(path) || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error('Missing regular ' + path)
-  const gate = json(path)
+  const gate = JSON.parse(readManifest(path, snapshot, update))
   if (!object(gate.checks) || !Object.keys(gate.checks).length) throw new Error('Declare at least one named check')
   if (!object(gate.coverage) || Object.keys(gate.coverage).length !== dimensions.length) {
     throw new Error('Declare performance, fluency, disk and memory coverage')
@@ -73,12 +93,12 @@ function verifyGate(module, files, update) {
 
   const references = Object.entries(gate.checks).map(([name, reference]) => {
     if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error('Invalid check name ' + name)
-    return [name, reference, checkReference(reference, files)]
+    return [name, reference, checkReference(reference, snapshot)]
   })
   const missing = []
   for (const dimension of dimensions) {
     const entry = gate.coverage[dimension]
-    if (Array.isArray(entry) && entry.length && entry.every(name => Object.hasOwn(gate.checks, name))) continue
+    if (Array.isArray(entry) && entry.length && entry.every(name => nonempty(name) && Object.hasOwn(gate.checks, name))) continue
     if (object(entry) && Object.keys(entry).length === 1) {
       if (nonempty(entry.notApplicable)) continue
       if (nonempty(entry.gap)) { missing.push(dimension); continue }
@@ -87,7 +107,7 @@ function verifyGate(module, files, update) {
   }
   const prefix = module + '/'
   const owned = [...files.keys()].filter(file => file.startsWith(prefix) && file !== path &&
-    !explanatoryMarkdown(file.slice(prefix.length))).sort()
+    !explanatoryMarkdown(module, file.slice(prefix.length))).sort()
   const inputs = [owned.map(file => [file, files.get(file)]), references, gate.coverage]
   const revision = createHash('sha256').update(JSON.stringify(inputs)).digest('hex')
   if (update) writeFileSync(path, JSON.stringify({ ...gate, revision }, null, 2) + '\n')
@@ -98,8 +118,9 @@ function verifyGate(module, files, update) {
 function main() {
   const { values } = parseArgs({ options: { update: { type: 'string' } } })
   process.chdir(git(['rev-parse', '--show-toplevel']).trimEnd())
-  const files = workingFiles()
-  const patterns = parse(readFileSync('pnpm-workspace.yaml', 'utf8')).packages
+  const snapshot = workingFiles()
+  const { files } = snapshot
+  const patterns = parse(readManifest('pnpm-workspace.yaml', snapshot)).packages
   if (!Array.isArray(patterns) || !patterns.length) throw new Error('Empty workspace definition')
   const modules = [...files.keys()].filter(file => file.endsWith('/package.json')).map(posix.dirname)
     .filter(module => patterns.some(pattern => !pattern.startsWith('!') && matchesGlob(module, pattern)) &&
@@ -111,7 +132,7 @@ function main() {
   const selected = values.update ? [values.update] : modules
   for (const module of selected) {
     try {
-      const missing = verifyGate(module, files, Boolean(values.update))
+      const missing = verifyGate(module, snapshot, Boolean(values.update))
       if (missing.length) console.log(module + ': recorded coverage gaps in ' + missing.join(', '))
     } catch (error) {
       console.error(module + ': ' + error.message)
