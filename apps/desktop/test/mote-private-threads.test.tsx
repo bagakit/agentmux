@@ -4,7 +4,7 @@ import { addTab } from '@agentmux/layout'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { join } from 'node:path'
-import { writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { MOTE_CHAT_DEFAULT_VALUES, parseMoteChatResult, type MoteChatGeneration } from '@agentmux/core/mote-chat'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import { createConnectionServices } from '../../../packages/connectors/src/connection-services'
@@ -39,7 +39,7 @@ function seed(value: MoteChatGeneration) {
     authorizedBy: { kind: 'user', id: 'original-device-person' }, generation: value, prepared: null, dispatched: true, binding: null, grant: null })
 }
 beforeEach(async () => {
-  app = createMoteApp(); failRead = false
+  app = createMoteApp({ readAgentConversations: true }); failRead = false
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { constructor(readonly cb: IntersectionObserverCallback) {} observe(target: Element) { this.cb([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver) } disconnect() {} unobserve() {} })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 700))
@@ -47,7 +47,7 @@ beforeEach(async () => {
   core = await nativeHistoryFixture('claude', jsonl([
     { type: 'user', uuid: 'original-person-input', sessionId: 'native-main', message: { role: 'user', content: '我在飞书里的原问题' } },
     { type: 'assistant', uuid: 'original-private-answer', sessionId: 'native-main', message: { role: 'assistant', content: '小脏手的原完整回复' } }
-  ])); closes.push(core.close)
+  ])); closes.push(() => core.close((path, options) => rm(path, { ...options, maxRetries: 3, retryDelay: 30 })))
   await desktopConversationReadBridge(core, closes)
   target = moteConnectionTarget({ workspace: scratchWorkspace, topic: moteTopics[0]!, rootPath: moteTopics[0]!.directoryPath }, useAppStore.getState().spaceZoneBindings)!
   expect(target).toBeTruthy()
@@ -188,6 +188,9 @@ it('reads retained original history even when the current chat configuration is 
 
 it('members directly read their exact original Sessions without navigating and only the selected Reader observes', async () => {
   const otherId = 'second-member-agent', other = moteAgent(otherId, moteTopics[0]!.id)
+  const lastActivityAt = Date.now() - 120_000
+  const result = '共享行保留的原工作摘要'
+  other.status = { state: 'done', source: 'native-hook', observedAt: lastActivityAt }
   const projectOrigin = { runtimeId: 'original-project-runtime', spaceId: 'original-project-space' }
   const destination = { runtimeId: 'original-mote-runtime', spaceId: target.spaceId }
   other.creation = { createOperationId: 'promoted-original-member', takeover: {
@@ -208,7 +211,15 @@ it('members directly read their exact original Sessions without navigating and o
     await core.store.compareAndSwap(null, { ...core.session, agentSessionId: id, run: { runId: 'original-run-' + id }, nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: nativeId, transcriptPath } })
   }
   const otherTab = { ...createWorkbenchTab('second-member-tab', { kind: 'agent', phase: 'attached', workspaceId: scratchWorkspace.id, regionId: 'second-member-region', sessionId: otherId }, 'Other goal'), topicId: moteTopics[0]!.id }
-  await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, other], tabs: { ...state.tabs, [otherTab.id]: otherTab }, layouts: { ...state.layouts, [scratchWorkspace.id]: addTab(state.layouts[scratchWorkspace.id]!, 'mote-group', otherTab.id) } })))
+  await act(async () => useAppStore.setState(state => ({
+    sessions: [...state.sessions, other], tabs: { ...state.tabs, [otherTab.id]: otherTab },
+    layouts: { ...state.layouts, [scratchWorkspace.id]: addTab(state.layouts[scratchWorkspace.id]!, 'mote-group', otherTab.id) },
+    agentNames: { ...state.agentNames, [otherId]: '原成员真实名称' },
+    timelines: { ...state.timelines, [otherId]: { agentSessionId: otherId, sourceHostId: 'local', revision: 1, items: [
+      { id: 'compact-original-result', agentSessionId: otherId, kind: 'assistant_message', source: 'native-hook', status: 'complete',
+        title: '原结果', content: result, createdAt: lastActivityAt, updatedAt: lastActivityAt }
+    ] } }
+  })))
   const tabs = useAppStore.getState().tabs, drafts = useAppStore.getState().agentComposerDrafts
   await selectMoteThreadCategory(app.container, 'work')
   const readsBefore = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
@@ -216,6 +227,10 @@ it('members directly read their exact original Sessions without navigating and o
   expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.slice(readsBefore).some(([input]) => input.agentSessionId === neighborAgent.id)).toBe(false)
   await selectMoteThreadCategory(app.container, 'members')
   const internalRow = (id: string) => app.container.querySelector(`.mote-cooperation--threads [data-mote-member="${id}"]`)!
+  expect(internalRow(otherId).querySelector('.focus-task-list__title')?.textContent).toBe('原成员真实名称')
+  expect(internalRow(otherId).querySelector('.focus-card-age')?.getAttribute('datetime')).toBe(new Date(lastActivityAt).toISOString())
+  expect(internalRow(otherId).querySelector('.focus-task-list__summary--excerpt')?.textContent).toContain(result)
+  expect(internalRow(neighborAgent.id).textContent).not.toContain(result)
   expect(internalRow(otherId).textContent).toContain('晋升接手 · 原项目 设计系统')
   expect(internalRow(otherId).textContent).not.toContain('执行项目')
   expect(internalRow(neighborAgent.id).textContent).not.toContain('晋升接手')
@@ -264,11 +279,11 @@ it('narrow private reading takes one row click and returns directly to its origi
   await act(async () => row.closest<HTMLButtonElement>('button')!.click())
   await wait(() => expect(pane.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
   expect(pane.querySelector('.mote-conversation-browser__list')?.hasAttribute('hidden')).toBe(true)
-  const scroll = pane.querySelector<HTMLElement>('.mote-session-conversation__scroll')!
+  const scroll = pane.querySelector<HTMLElement>('[data-workbench-reading-scroll]')!
   Object.defineProperties(scroll, { clientHeight: { configurable: true, value: 100 }, scrollHeight: { configurable: true, value: 700 } })
   const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
-    return this.hasAttribute('data-mote-conversation-tail') ? new DOMRect(0, 700 - scroll.scrollTop, 400, 0) : bounds.call(this)
+    return this.hasAttribute('data-conversation-reading-tail') ? new DOMRect(0, 700 - scroll.scrollTop, 400, 0) : bounds.call(this)
   })
   await act(async () => { scroll.scrollTop = 600; scroll.dispatchEvent(new Event('scroll')); scroll.scrollTop = 73; scroll.dispatchEvent(new Event('scroll')) })
   await act(async () => pane.querySelector<HTMLButtonElement>('[aria-label="返回对话列表"]')!.click())
