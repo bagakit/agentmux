@@ -220,8 +220,7 @@ function selectors(record: ConversationSourceRecord): ConversationSelector[] {
   return original.kind === 'native' ? original.item.contentParts.map((_, partIndex) => ({ kind: 'native-part', partIndex }))
     : (['content', 'toolInput', 'toolOutput'] as const).flatMap(field => original.item[field] === undefined ? [] : [{ kind: 'captured-field' as const, field }])
 }
-function time(record: ConversationSourceRecord): number | undefined {
-  const value = record.original.kind === 'native' ? record.original.item.startedAt : record.original.item.createdAt
+export function conversationOrderTime(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && Math.abs(value) <= 8.64e15 ? value : undefined
 }
 export function conversationSourceKey(source: ConversationSourceRef): string { return JSON.stringify(source.kind === 'native' ? ['native', source.providerId, source.nativeSessionId]
@@ -259,19 +258,29 @@ export function conversationCoverageWithDiagnostics(coverage: readonly Conversat
 }
 /** Select the next original tail. A clock only ranks incomparable sources. */
 export function conversationTailComesAfter(a: ConversationSourceRecord, b: ConversationSourceRecord): boolean {
-  const at = time(a), bt = time(b)
-  return at !== undefined && bt !== undefined && at !== bt ? at > bt : sourceKey(sourceOf(a)) > sourceKey(sourceOf(b))
+  const time = (record: ConversationSourceRecord) => conversationOrderTime(record.original.kind === 'native' ? record.original.item.startedAt : record.original.item.createdAt)
+  return conversationTailTimeComesAfter(time(a), time(b)) ?? (sourceKey(sourceOf(a)) > sourceKey(sourceOf(b)))
+}
+export function conversationTailTimeComesAfter(at: number | undefined, bt: number | undefined): boolean | undefined {
+  return at !== undefined && bt !== undefined && at !== bt ? at > bt : undefined
 }
 /** Prefix extension cannot reorder an already accepted suffix, even with backward clocks. */
-function mergeSources<Record extends ConversationSourceRecord>(left: Record[], right: Record[]): Record[] {
+function mergePair<Record>(left: Record[], right: Record[], later: (a: Record, b: Record) => boolean): Record[] {
   const reversed: Record[] = []
   let a = left.length - 1, b = right.length - 1
   while (a >= 0 || b >= 0) {
     if (a < 0) { reversed.push(right[b--]!); continue }
     if (b < 0) { reversed.push(left[a--]!); continue }
-    reversed.push(conversationTailComesAfter(left[a]!, right[b]!) ? left[a--]! : right[b--]!)
+    reversed.push(later(left[a]!, right[b]!) ? left[a--]! : right[b--]!)
   }
   return reversed.reverse()
+}
+function mergeSources<Record extends ConversationSourceRecord>(left: Record[], right: Record[]): Record[] {
+  return mergePair(left, right, conversationTailComesAfter)
+}
+
+export function capturedOrderLane(origin: NonNullable<ConversationCapturedItem['inputOrigin']>, hostId: string | null = null): string {
+  return JSON.stringify([hostId, origin.queueId, origin.incarnation])
 }
 
 /** Journal-backed records have a saved position independent of the capture that carries them. */
@@ -282,7 +291,7 @@ function capturedOrderStreams<Record extends ConversationSourceRecord>(captured:
   for (const record of captured) {
     const origin = record.original.kind === 'captured' ? record.original.item.inputOrigin : undefined
     if (!origin) { observations.push(record); continue }
-    const key = JSON.stringify([record.reference?.hostId ?? null, origin.queueId, origin.incarnation])
+    const key = capturedOrderLane(origin, record.reference?.hostId)
     const members = journals.get(key) ?? []
     members.push({ sequence: origin.sequence, record })
     journals.set(key, members)
@@ -293,10 +302,11 @@ function capturedOrderStreams<Record extends ConversationSourceRecord>(captured:
 }
 
 /** Merging pairs consumes O(records × log(streams)) even across many journal incarnations. */
-function mergeOrderStreams<Record extends ConversationSourceRecord>(streams: Record[][]): Record[] {
+export function mergeConversationOrderStreams<Record>(streams: Record[][], later: (a: Record, b: Record) => boolean): Record[] {
+  if (!streams.length) return []
   if (streams.length === 1) return streams[0]!
   const middle = Math.ceil(streams.length / 2)
-  return mergeSources(mergeOrderStreams(streams.slice(0, middle)), mergeOrderStreams(streams.slice(middle)))
+  return mergePair(mergeConversationOrderStreams(streams.slice(0, middle), later), mergeConversationOrderStreams(streams.slice(middle), later), later)
 }
 function validSelector(record: ConversationSourceRecord, selector: ConversationSelector): boolean {
   return record.original.kind === 'native' ? selector.kind === 'native-part' && Number.isSafeInteger(selector.partIndex) && selector.partIndex >= 0 && selector.partIndex < record.original.item.contentParts.length
@@ -525,7 +535,7 @@ function projectConversationGraph<Record extends ConversationSourceRecord, Event
   const capturedStreams = capturedOrderStreams(captured)
   const streams = [native, ...capturedStreams].filter(stream => stream.length > 0)
   // Retain original capture order in records and its witnesses; rank only the main events here.
-  const rankedRecords = capturedStreams.length === 1 ? records : mergeOrderStreams(streams)
+  const rankedRecords = capturedStreams.length === 1 ? records : mergeConversationOrderStreams(streams, conversationTailComesAfter)
   const sources = [...new Map(records.map(record => [sourceKey(sourceOf(record)), sourceOf(record)])).values()]
   const sourceSet = new Set(sources.map(sourceKey))
   for (const source of input.scope.sources) if (!sourceSet.has(sourceKey(source))) { sourceSet.add(sourceKey(source)); sources.push(source) }
