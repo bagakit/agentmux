@@ -258,12 +258,14 @@ it('newly observed other-Agent input is visible before the slow UI now clock tic
 it('an already-read source without a current Context admits its new input using the same current-time boundary', async () => {
   vi.spyOn(api.sessions, 'historySources').mockImplementation(async () => ({ sources: await fixture.client.sessionHistorySources(), warnings: [] }))
   await render(); await wait(() => expect(rawIds()).toEqual(['u', 'a']))
-  await writeFile(fixture.path, '')
   vi.setSystemTime(NOW + 1000)
   await seedCaptured([captured('readonly-fresh', 'user_message', { createdAt: Date.now(), authorAgentSessionId: 'other-agent', content: 'Original already-read input without a current Context' })])
   await act(async () => useAppStore.setState({ sessions: [] }))
   await records()
-  await wait(() => expect(overlay().querySelector('[data-record-raw-id="readonly-fresh"]')).not.toBeNull())
+  await wait(() => {
+    expect(overlay().querySelector('[data-record-raw-id="readonly-fresh"]')).not.toBeNull()
+    expect(overlay().querySelector('[data-record-raw-id="u"][data-record-source="native"]')).not.toBeNull()
+  })
   expect(Number(host.querySelector<HTMLElement>('.recent-focus__playhead')!.dataset.now)).toBe(NOW)
   const track = host.querySelector('[data-focus-timeline-id="private-agent"][data-history-only="true"]')
   expect(track, 'An already-read in-range source remains visible without a current Context').not.toBeNull()
